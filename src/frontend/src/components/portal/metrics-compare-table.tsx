@@ -1,107 +1,225 @@
 import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { MetricCell, UnitNote } from "@/components/portal/metrics-table";
+import { MetricCell } from "@/components/portal/metrics-table";
 import type { MembersGridMember } from "@/components/widgets/dashboard/members-grid";
+import { LOCALE } from "@/config/constants";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
-import { compareGaps, formatGap } from "@/lib/portal/metrics-view";
+import {
+  compareWithBest,
+  formatChange,
+  groupByTeam,
+  sharedTeam,
+} from "@/lib/portal/metrics-compare";
+import { directionNote, type PersonTeam } from "@/lib/portal/metrics-view";
 import { cn } from "@/lib/utils";
 
-const STICKY_START = "sticky start-0 z-10 bg-card";
-const GAP_SLOT = "ms-2 inline-block w-14 text-start text-xs font-normal text-muted-foreground";
+const STICKY_START = "sticky start-0 z-10";
+const HEAD_CELL = "sticky z-10 border-b bg-muted px-3 py-2 text-start align-top font-medium";
+const TEAM_ROW_CELL = "sticky top-0 z-10 h-8 border-b bg-muted";
+const BODY_CELL = "border-b px-3 py-2 text-start whitespace-nowrap tabular-nums";
+const MUTED_LINE = "block text-xs font-normal text-muted-foreground";
+const SIDE_BY_SIDE = "inline-flex items-baseline gap-1.5";
+const NAME_LIST = new Intl.ListFormat(LOCALE, { type: "conjunction" });
+
+type Person = MembersGridMember;
 
 export function MetricsCompareTable({
   people,
   keys,
   byKey,
   roles,
+  teams,
 }: {
-  people: readonly MembersGridMember[];
+  people: readonly Person[];
   keys: readonly string[];
   byKey: ReadonlyMap<string, NormalizedMetricResult>;
   roles: ReadonlyMap<string, string>;
+  teams: ReadonlyMap<string, PersonTeam>;
 }) {
   const { t } = useTranslation();
+  const many = people.length >= 3;
+  const shared = sharedTeam(
+    people.map((person) => person.entityId),
+    teams,
+  );
+  const groups = many && !shared ? groupByTeam(people, teams) : [];
+  const grouped = groups.length >= 2;
+  const columns = grouped ? groups.flatMap((group) => group.members) : people;
+  const headTop = grouped ? "top-8" : "top-0";
+  const teamName = (team: PersonTeam) => t("people.team_possessive", { name: team.name });
+
+  const headerNote = (person: Person) => {
+    const team = many || shared ? undefined : teams.get(person.entityId);
+    return [roles.get(person.entityId), team ? teamName(team) : undefined]
+      .filter(Boolean)
+      .join(" · ");
+  };
+
   return (
-    <div className="max-h-[75svh] overflow-auto">
-      <table className="w-full border-separate border-spacing-0 text-sm">
-        <caption className="sr-only">{t("metrics_view.compare_caption")}</caption>
-        <thead>
-          <tr>
-            <th
-              scope="col"
-              className={cn(STICKY_START, "top-0 z-20 border-b px-3 py-2 text-start text-xs font-medium tracking-wider text-muted-foreground uppercase")}
-            >
-              Metric
-            </th>
-            {people.map((person) => (
-              <th
-                key={person.entityId}
-                scope="col"
-                className="sticky top-0 z-10 border-b bg-card px-3 py-2 text-end font-medium"
-              >
-                <Link
-                  to="/people/$person"
-                  params={{ person: person.entityId }}
-                  className="hover:underline"
-                >
-                  {person.displayName}
-                </Link>
-                <span aria-hidden className={GAP_SLOT} />
-                {roles.get(person.entityId) ? (
-                  <span className="block pe-16 text-xs font-normal text-muted-foreground">
-                    {roles.get(person.entityId)}
-                  </span>
-                ) : null}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {keys.flatMap((key) => {
-            const result = byKey.get(key);
-            if (!result) return [];
-
-            const cells = compareGaps(
-              people.map((person) => finiteValue(result, person.entityId)),
-              result.direction,
-            );
-
-            return [
-              <tr key={key} className="hover:bg-muted/50">
-                <th
-                  scope="row"
-                  className={cn(STICKY_START, "border-b px-3 py-1.5 text-start font-normal")}
-                >
-                  {result.label}
-                  <UnitNote result={result} className="ms-1.5 text-xs" />
-                </th>
-                {people.map((person, index) => {
-                  const cell = cells[index]!;
-                  return (
-                    <td
-                      key={person.entityId}
+    <div className="flex flex-col gap-2">
+      {shared ? <p className="text-sm text-muted-foreground">{teamName(shared)}</p> : null}
+      <div className="max-h-[75svh] overflow-auto rounded-lg border bg-card">
+        <table className="w-full border-separate border-spacing-0 text-sm">
+          <caption className="sr-only">{t("metrics_view.compare_caption")}</caption>
+          <thead>
+            {grouped ? (
+              <tr>
+                <td className={cn(TEAM_ROW_CELL, STICKY_START, "z-20")} />
+                {groups.map((group) =>
+                  group.team ? (
+                    <th
+                      key={group.team.id}
+                      scope="colgroup"
+                      colSpan={group.members.length}
                       className={cn(
-                        "border-b px-3 py-1.5 text-end tabular-nums",
-                        cell.best && "font-semibold",
+                        TEAM_ROW_CELL,
+                        "border-s border-s-card bg-secondary px-3 text-start text-xs font-medium",
                       )}
                     >
-                      <MetricCell
-                        metricKey={key}
-                        byKey={byKey}
-                        entityId={person.entityId}
-                        personName={person.displayName}
-                      />
-                      {cell.best ? <span className="sr-only"> (best)</span> : null}
-                      <span className={GAP_SLOT}>{formatGap(cell.gap)}</span>
-                    </td>
-                  );
-                })}
-              </tr>,
-            ];
-          })}
-        </tbody>
-      </table>
+                      {teamName(group.team)}
+                    </th>
+                  ) : (
+                    <td key="no-team" colSpan={group.members.length} className={TEAM_ROW_CELL} />
+                  ),
+                )}
+              </tr>
+            ) : null}
+            <tr>
+              <th scope="col" className={cn(HEAD_CELL, STICKY_START, headTop, "z-20 min-w-44")}>
+                {t("metrics_view.metric")}
+              </th>
+              {columns.map((person) => {
+                const note = headerNote(person);
+                return (
+                  <th key={person.entityId} scope="col" className={cn(HEAD_CELL, headTop)}>
+                    <Link
+                      to="/people/$person"
+                      params={{ person: person.entityId }}
+                      className="hover:underline"
+                    >
+                      {person.displayName}
+                    </Link>
+                    {note ? <span className={MUTED_LINE}>{note}</span> : null}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {keys.flatMap((key) => {
+              const result = byKey.get(key);
+              if (!result) return [];
+
+              const values = columns.map((person) => finiteValue(result, person.entityId));
+              return [
+                <tr key={key} className="hover:bg-muted/50">
+                  <th
+                    scope="row"
+                    className={cn(STICKY_START, "border-b bg-card px-3 py-2 text-start font-normal")}
+                  >
+                    {result.label}
+                    <span className={MUTED_LINE}>{directionNote(result)}</span>
+                  </th>
+                  <BestCells
+                    metricKey={key}
+                    byKey={byKey}
+                    result={result}
+                    people={columns}
+                    values={values}
+                  />
+                </tr>,
+              ];
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
+}
+
+interface CellsProps {
+  metricKey: string;
+  byKey: ReadonlyMap<string, NormalizedMetricResult>;
+  result: NormalizedMetricResult;
+  people: readonly Person[];
+  values: ReadonlyArray<number | null>;
+}
+
+function BestCells({ metricKey, byKey, result, people, values }: CellsProps) {
+  const { t } = useTranslation();
+  const cells = compareWithBest(values, result);
+  const bestName = NAME_LIST.format(
+    people.filter((_, index) => cells[index]!.best).map((person) => firstName(person.displayName)),
+  );
+
+  return people.map((person, index) => {
+    const cell = cells[index]!;
+    const value = <ShownValue metricKey={metricKey} byKey={byKey} person={person} />;
+
+    return (
+      <td key={person.entityId} className={BODY_CELL}>
+        {cell.best ? (
+          <Chip better>
+            {value} <ChipNote>{t("metrics_view.best")}</ChipNote>
+          </Chip>
+        ) : cell.delta != null && cell.base != null ? (
+          <Chip better={false}>
+            {value}{" "}
+            <ChipNote>
+              {t("metrics_view.versus", {
+                delta: formatChange(cell.delta, cell.base, result),
+                name: bestName,
+              })}
+            </ChipNote>
+          </Chip>
+        ) : (
+          value
+        )}
+      </td>
+    );
+  });
+}
+
+function ShownValue({
+  metricKey,
+  byKey,
+  person,
+}: {
+  metricKey: string;
+  byKey: ReadonlyMap<string, NormalizedMetricResult>;
+  person: Person;
+}) {
+  return (
+    <MetricCell
+      metricKey={metricKey}
+      byKey={byKey}
+      entityId={person.entityId}
+      personName={person.displayName}
+      withUnit
+    />
+  );
+}
+
+function Chip({ better, children }: { better: boolean; children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        SIDE_BY_SIDE,
+        "rounded-md px-2 py-0.5 font-semibold",
+        better ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function ChipNote({ children }: { children: ReactNode }) {
+  return <span className="text-xs font-normal">{children}</span>;
+}
+
+function firstName(displayName: string): string {
+  return displayName.trim().split(/\s+/)[0] ?? displayName;
 }

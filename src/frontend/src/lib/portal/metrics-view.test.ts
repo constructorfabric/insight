@@ -10,11 +10,11 @@ import { identityPerson, pid } from "@/test/identity";
 import {
   DEFAULT_METRIC_KEYS,
   chunkKeys,
-  compareGaps,
+  columnFormula,
   defaultMetricKeys,
-  formatGap,
-  headerUnit,
+  directionNote,
   rolesById,
+  teamsById,
   keysWithData,
   metricGroups,
   metricsRows,
@@ -290,71 +290,6 @@ describe("metricGroups", () => {
   });
 });
 
-describe("compareGaps", () => {
-  it("marks the biggest value best when higher is better, with everyone else's gap in percent", () => {
-    expect(compareGaps([50, 200, null, 100], "higher_is_better")).toEqual([
-      { best: false, gap: -75 },
-      { best: true, gap: null },
-      { best: false, gap: null },
-      { best: false, gap: -50 },
-    ]);
-  });
-
-  it("marks the smallest value best when lower is better, with everyone else's excess in percent", () => {
-    expect(compareGaps([83, 698], "lower_is_better")).toEqual([
-      { best: true, gap: null },
-      { best: false, gap: 741 },
-    ]);
-  });
-
-  it("marks every person who ties for best", () => {
-    expect(compareGaps([5, 5, 8], "lower_is_better").map((cell) => cell.best)).toEqual([
-      true,
-      true,
-      false,
-    ]);
-  });
-
-  it.each([
-    ["a neutral metric", [1, 9], "neutral"],
-    ["everyone equal", [5, 5], "higher_is_better"],
-    ["a single value", [7, null], "higher_is_better"],
-    ["no values", [null, null], "lower_is_better"],
-  ] as const)("names no best with %s", (_case, values, direction) => {
-    expect(compareGaps(values, direction).some((cell) => cell.best)).toBe(false);
-  });
-
-  it("gives no percent when the best value is zero", () => {
-    expect(compareGaps([0, 4], "lower_is_better")).toEqual([
-      { best: true, gap: null },
-      { best: false, gap: null },
-    ]);
-  });
-});
-
-describe("formatGap", () => {
-  it.each([
-    [null, ""],
-    [0, "≈"],
-    [63, "+63%"],
-    [-47, "−47%"],
-  ] as const)("writes a gap of %s as %j", (gap, text) => {
-    expect(formatGap(gap)).toBe(text);
-  });
-});
-
-describe("headerUnit", () => {
-  it.each([
-    ["a count unit the title does not name", "PR size", "integer", "lines", "lines"],
-    ["a count unit the title already names", "Commits per PR", "decimal", "commits", null],
-    ["hours, which each cell writes as a duration", "Cycle time", "decimal", "h", null],
-    ["a percent, which each cell carries", "Merge rate", "percent", null, null],
-    ["no unit", "Commits", "integer", null, null],
-  ] as const)("header unit for %s", (_case, label, format, unit, shown) => {
-    expect(headerUnit(label, format, unit)).toBe(shown);
-  });
-});
-
 describe("rolesById", () => {
   it("maps each person in the tree to their job title, skipping blanks", () => {
     const tree = identityPerson("boss", { job_title: "Head of Engineering" }, [
@@ -368,5 +303,60 @@ describe("rolesById", () => {
         [pid("b"), "Software Engineer"],
       ]),
     );
+  });
+});
+
+describe("teamsById", () => {
+  it("puts each person in their manager's team, and the root in none", () => {
+    const tree = identityPerson("boss", {}, [
+      identityPerson("a", {}, [identityPerson("c")]),
+      identityPerson("b"),
+    ]);
+
+    expect(teamsById(tree)).toEqual(
+      new Map([
+        [pid("a"), { id: pid("boss"), name: "boss" }],
+        [pid("c"), { id: pid("a"), name: "a" }],
+        [pid("b"), { id: pid("boss"), name: "boss" }],
+      ]),
+    );
+  });
+
+  it("knows no team without a tree", () => {
+    expect(teamsById(null)).toEqual(new Map());
+  });
+});
+
+describe("directionNote", () => {
+  it.each([
+    ["a total where more is better", "sum", "higher_is_better", "Higher is better"],
+    ["a ratio where less is better", "ratio", "lower_is_better", "Lower is better"],
+    ["a neutral count", "distinct_count", "neutral", "Neutral"],
+    ["a median", "median", "lower_is_better", "Median · Lower is better"],
+    ["a percentile", "percentile", "higher_is_better", "Percentile · Higher is better"],
+    ["a standard deviation", "stddev", "neutral", "Std dev · Neutral"],
+  ] as const)("writes %s", (_case, computation, direction, text) => {
+    expect(directionNote({ computation, direction })).toBe(text);
+  });
+});
+
+describe("columnFormula", () => {
+  it.each([
+    ["a sum with a unit", "sum", "integer", "days", "Total · days"],
+    ["a percent ratio", "ratio", "percent", null, "Ratio · %"],
+    ["a sum of hours", "sum", "decimal", "h", "Total · h min"],
+    ["a unitless sum", "sum", "integer", null, "Total · count"],
+    ["a median", "median", "decimal", "h", "Median · h min"],
+    ["a percentile", "percentile", "decimal", "min", "Percentile · min"],
+    ["a standard deviation", "stddev", "decimal", "min", "Std dev · min"],
+    ["a unitless ratio", "ratio", "decimal", null, "Ratio"],
+    ["a unitless median", "median", "decimal", null, "Median"],
+    ["a distinct count", "distinct_count", "integer", null, "Total · count"],
+    ["a currency with no unit", "sum", "currency", null, "Total · USD"],
+    ["a currency with another unit, as the cells show USD", "sum", "currency", "EUR", "Total · USD"],
+    ["a percent that carries hours", "ratio", "percent", "h", "Ratio · %"],
+    ["a unit the label also names", "sum", "integer", "emails", "Total · emails"],
+  ] as const)("writes %s", (_case, computation, format, unit, text) => {
+    expect(columnFormula({ computation, format, unit })).toBe(text);
   });
 });

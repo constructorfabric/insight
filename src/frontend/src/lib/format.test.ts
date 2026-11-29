@@ -10,6 +10,7 @@ import {
   formatUtcAge,
   formatUtcClock,
   formatUtcInstant,
+  isClockDuration,
   metricDisplayUnit,
   roundMetricValue,
   splitMetricValue,
@@ -106,5 +107,18 @@ describe("small formatters", () => {
 
     expect(formatUtcAge("2026-08-01T10:15:00.000000", now)).toBe("7 days ago");
     expect(formatUtcAge("2026-08-01T10:15:00Z", now)).toBe("7 days ago");
+  });
+});
+
+describe("isClockDuration", () => {
+  it.each([
+    ["decimal", "h", true],
+    ["integer", "h", true],
+    ["percent", "h", false],
+    ["currency", "h", false],
+    ["decimal", "d", false],
+    ["decimal", null, false],
+  ] as const)("is %s with unit %s: %s", (format, unit, expected) => {
+    expect(isClockDuration(format, unit)).toBe(expected);
   });
 });

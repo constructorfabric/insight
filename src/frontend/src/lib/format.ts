@@ -62,6 +62,10 @@ export function formatHoursDuration(hours: number): string {
   return `${sign}${wholeHours} ${HOURS_UNIT} ${m} min`;
 }
 
+export function isClockDuration(fmt: MetricFormat, unit?: string | null): boolean {
+  return fmt !== "percent" && fmt !== "currency" && isDurationUnit(unit);
+}
+
 export function formatMetricNumber(
   v: number | null | undefined,
   fmt: MetricFormat,
