@@ -3,7 +3,13 @@ import i18n from "@/i18n";
 import type { Matrix, MatrixCell } from "@/lib/export/matrix";
 import { isDurationUnit, roundMetricValue } from "@/lib/format";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
-import { teamSum, type TeamTimePeriods } from "@/lib/portal/metrics-team-time";
+import {
+  NO_TEAM_VALUES,
+  teamSum,
+  teamValue,
+  type TeamTimePeriods,
+  type TeamValues,
+} from "@/lib/portal/metrics-team-time";
 import {
   combinedColumn,
   combinedFigure,
@@ -104,6 +110,8 @@ export interface TeamTimeExport {
   before: ReadonlyMap<string, NormalizedMetricResult>;
   memberIds: readonly string[];
   periods: TeamTimePeriods;
+  afterTeam?: TeamValues;
+  beforeTeam?: TeamValues;
 }
 
 function filePeriod(range: DateRange): string {
@@ -116,6 +124,8 @@ export function teamTimeMatrix({
   before,
   memberIds,
   periods,
+  afterTeam = NO_TEAM_VALUES,
+  beforeTeam = NO_TEAM_VALUES,
 }: TeamTimeExport): Matrix {
   const columns = [
     i18n.t("metrics_view.metric"),
@@ -127,14 +137,17 @@ export function teamTimeMatrix({
     if (!result) return [];
 
     const column = combinedColumn(key);
-    const total = (side: ReadonlyMap<string, NormalizedMetricResult>): MatrixCell => {
+    const total = (
+      side: ReadonlyMap<string, NormalizedMetricResult>,
+      given: TeamValues,
+    ): MatrixCell => {
       if (column) return combinedFigureBy(column, side, (part) => teamSum(part, memberIds));
 
       const sideResult = side.get(key);
-      const value = sideResult ? teamSum(sideResult, memberIds) : null;
+      const value = sideResult ? teamValue(key, sideResult, memberIds, given) : null;
       return value == null ? null : fileNumber(value, result);
     };
-    return [[columnTitle(key, result), total(after), total(before)]];
+    return [[columnTitle(key, result), total(after, afterTeam), total(before, beforeTeam)]];
   });
 
   return { columns, rows };

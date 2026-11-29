@@ -138,6 +138,25 @@ describe("Metrics view links", () => {
   ])("%s", (_case, raw, expected) => {
     expect(validateMetricsViewSearch(raw)).toMatchObject(expected);
   });
+
+  it.each([
+    ["a UUID", "ai.accepted_lines,personal.01a20f0f-6804-7378-a097-828d2908237a"],
+    ["capitals, underscores and hyphens", "personal.Focus_Hours-2"],
+    ["one character", "personal.x"],
+  ])("keeps a personal key whose id is %s", (_case, metrics) => {
+    expect(validateMetricsViewSearch({ metrics }).metrics, `case: ${_case}`).toBe(metrics);
+  });
+
+  it.each([
+    ["with no id", "personal."],
+    ["with a space", "personal.a b"],
+    ["with a dot in the id", "personal.a.b-c"],
+    ["with a hyphen in a built-in key", "git.pr-size"],
+  ])("drops a metric key %s", (_case, key) => {
+    expect(validateMetricsViewSearch({ metrics: `git.commits,${key}` }).metrics).toBe(
+      "git.commits",
+    );
+  });
 });
 
 describe("applySearchPatch", () => {

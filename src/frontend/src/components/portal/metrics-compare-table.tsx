@@ -1,8 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { DateRange } from "@/api/period-to-date-range";
 import { MetricCell } from "@/components/portal/metrics-table";
+import {
+  PersonalRecordsDialog,
+  type PersonalRecordsTarget,
+} from "@/components/portal/personal-records-dialog";
 import type { MembersGridMember } from "@/components/widgets/dashboard/members-grid";
 import { LOCALE } from "@/config/constants";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
@@ -13,6 +18,7 @@ import {
   sharedTeam,
 } from "@/lib/portal/metrics-compare";
 import { directionNote, type PersonTeam } from "@/lib/portal/metrics-view";
+import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { cn } from "@/lib/utils";
 
 const STICKY_START = "sticky start-0 z-10";
@@ -22,8 +28,10 @@ const BODY_CELL = "border-b px-3 py-2 text-start whitespace-nowrap tabular-nums"
 const MUTED_LINE = "block text-xs font-normal text-muted-foreground";
 const SIDE_BY_SIDE = "inline-flex items-baseline gap-1.5";
 const NAME_LIST = new Intl.ListFormat(LOCALE, { type: "conjunction" });
+const NO_PERSONAL: ReadonlyMap<string, PersonalMetricDefinition> = new Map();
 
 type Person = MembersGridMember;
+type Open = (person: Person, value: string) => void;
 
 export function MetricsCompareTable({
   people,
@@ -31,14 +39,25 @@ export function MetricsCompareTable({
   byKey,
   roles,
   teams,
+  personal = NO_PERSONAL,
+  range,
 }: {
   people: readonly Person[];
   keys: readonly string[];
   byKey: ReadonlyMap<string, NormalizedMetricResult>;
   roles: ReadonlyMap<string, string>;
   teams: ReadonlyMap<string, PersonTeam>;
+  personal?: ReadonlyMap<string, PersonalMetricDefinition>;
+  range?: DateRange;
 }) {
   const { t } = useTranslation();
+  const [records, setRecords] = useState<PersonalRecordsTarget | null>(null);
+  const opener = (key: string): Open | undefined => {
+    const metric = personal.get(key);
+    if (!metric || !range) return undefined;
+    return (person, value) =>
+      setRecords({ metric, personId: person.entityId, personName: person.displayName, value });
+  };
   const many = people.length >= 3;
   const shared = sharedTeam(
     people.map((person) => person.entityId),
@@ -128,6 +147,7 @@ export function MetricsCompareTable({
                     result={result}
                     people={columns}
                     values={values}
+                    onOpen={opener(key)}
                   />
                 </tr>,
               ];
@@ -135,6 +155,13 @@ export function MetricsCompareTable({
           </tbody>
         </table>
       </div>
+      {range ? (
+        <PersonalRecordsDialog
+          target={records}
+          range={range}
+          onClose={() => setRecords(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -145,9 +172,10 @@ interface CellsProps {
   result: NormalizedMetricResult;
   people: readonly Person[];
   values: ReadonlyArray<number | null>;
+  onOpen?: Open;
 }
 
-function BestCells({ metricKey, byKey, result, people, values }: CellsProps) {
+function BestCells({ metricKey, byKey, result, people, values, onOpen }: CellsProps) {
   const { t } = useTranslation();
   const cells = compareWithBest(values, result);
   const bestName = NAME_LIST.format(
@@ -156,7 +184,9 @@ function BestCells({ metricKey, byKey, result, people, values }: CellsProps) {
 
   return people.map((person, index) => {
     const cell = cells[index]!;
-    const value = <ShownValue metricKey={metricKey} byKey={byKey} person={person} />;
+    const value = (
+      <ShownValue metricKey={metricKey} byKey={byKey} person={person} onOpen={onOpen} />
+    );
 
     return (
       <td key={person.entityId} className={BODY_CELL}>
@@ -186,10 +216,12 @@ function ShownValue({
   metricKey,
   byKey,
   person,
+  onOpen,
 }: {
   metricKey: string;
   byKey: ReadonlyMap<string, NormalizedMetricResult>;
   person: Person;
+  onOpen?: Open;
 }) {
   return (
     <MetricCell
@@ -198,6 +230,7 @@ function ShownValue({
       entityId={person.entityId}
       personName={person.displayName}
       withUnit
+      onOpen={onOpen ? (value) => onOpen(person, value) : undefined}
     />
   );
 }

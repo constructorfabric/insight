@@ -42,9 +42,13 @@ import { readStoredMetricsPick, storeMetricsPick } from "@/lib/portal/metrics-vi
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
+import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { byFamily } from "@/lib/reports/families";
 import { useMetricDefinitionsResponse } from "@/queries/metric-definitions";
-import { useMetricsViewData } from "@/queries/metrics-view";
+import {
+  useMetricsViewData,
+  usePersonalMetricDefinitions,
+} from "@/queries/metrics-view";
 
 import { LEAVE_TEAM_TIME } from "./leave-team-time";
 import { PaneToggle } from "./pane-toggle";
@@ -55,6 +59,7 @@ import { TeamTimeBody } from "./team-time-body";
 const TEST_ID = "page-people-metrics";
 const NO_KEYS: string[] = [];
 const NO_IDS: string[] = [];
+const NO_PERSONAL: readonly PersonalMetricDefinition[] = [];
 
 function comparedNames(
   compareParam: string,
@@ -76,14 +81,22 @@ export function MetricsView() {
   const { dateRange } = usePortalPeriod();
   const orgScope = useOrgScope();
   const definitions = useMetricDefinitionsResponse();
+  const personalDefinitions = usePersonalMetricDefinitions().data ?? NO_PERSONAL;
   const showPlanned = usePortalShowPlanned();
 
   const catalog = useMemo(
     () =>
       withCombinedColumns(
-        metricsViewCatalog(definitions.data?.metrics ?? [], offeredMetricFilter(showPlanned)),
+        metricsViewCatalog(
+          [...(definitions.data?.metrics ?? []), ...personalDefinitions],
+          offeredMetricFilter(showPlanned),
+        ),
       ),
-    [definitions.data, showPlanned],
+    [definitions.data, personalDefinitions, showPlanned],
+  );
+  const personalByKey = useMemo(
+    () => new Map(personalDefinitions.map((metric) => [metric.metric_key, metric])),
+    [personalDefinitions],
   );
   const catalogKeys = useMemo(
     () => catalog.map((metric) => metric.metric_key),
@@ -179,6 +192,8 @@ export function MetricsView() {
     requestKeys,
     timeTeam ? timeTeam.memberIds : memberIds,
     timeTeam ? periods.after : dateRange,
+    personalDefinitions,
+    timeTeam,
   );
   // Known bug: Before uses today's team members, not the team before the change date.
   // https://github.com/hello1101n/insight/issues/193
@@ -186,6 +201,8 @@ export function MetricsView() {
     timeTeam ? requestKeys : NO_KEYS,
     timeTeam ? timeTeam.memberIds : NO_IDS,
     periods.before,
+    personalDefinitions,
+    timeTeam,
   );
   const byKey = useMemo(() => withCombinedResults(data.byKey), [data.byKey]);
   const beforeByKey = useMemo(() => withCombinedResults(before.byKey), [before.byKey]);
@@ -283,6 +300,7 @@ export function MetricsView() {
             members={members}
             teams={teams}
             metricKeys={metricKeys}
+            personal={personalByKey}
             after={{ ...data, byKey }}
             before={{ ...before, byKey: beforeByKey }}
             periods={periods}
@@ -299,6 +317,9 @@ export function MetricsView() {
             members={members}
             metricKeys={metricKeys}
             byKey={byKey}
+            personal={personalByKey}
+            personalPending={data.personalPending}
+            personalFailed={data.personalFailed}
             loading={data.isPending}
             range={dateRange}
             onCompareTeam={compareTeamOverTime}

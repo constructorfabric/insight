@@ -31,6 +31,7 @@ import {
 } from "@/lib/portal/metrics-view-export";
 import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { IdentityPerson } from "@/types/insight";
 
 import { EmptyNote } from "./empty-note";
@@ -48,6 +49,9 @@ export function PeopleBody({
   members,
   metricKeys,
   byKey,
+  personal,
+  personalPending,
+  personalFailed,
   loading,
   range,
   onCompareTeam,
@@ -57,6 +61,9 @@ export function PeopleBody({
   members: MembersGridMember[];
   metricKeys: readonly string[];
   byKey: Map<string, NormalizedMetricResult>;
+  personal: ReadonlyMap<string, PersonalMetricDefinition>;
+  personalPending: ReadonlySet<string>;
+  personalFailed: ReadonlySet<string>;
   loading: boolean;
   range: DateRange;
   onCompareTeam: (teamId: string) => void;
@@ -85,7 +92,11 @@ export function PeopleBody({
   });
   const inView = comparing ? compared : members;
   const inViewIds = inView.map((member) => member.entityId);
-  const columns = keysWithData(metricKeys, byKey, inViewIds);
+  const withData = new Set(keysWithData(metricKeys, byKey, inViewIds));
+  const columns = metricKeys.filter(
+    (key) => withData.has(key) || personalFailed.has(key) || personalPending.has(key),
+  );
+  const shown = columns.filter((key) => !personalPending.has(key));
   const shownSort = sort && columns.includes(sort.key) ? sort : null;
 
   const toggle = (entityId: string) =>
@@ -147,7 +158,7 @@ export function PeopleBody({
               })
             }
             filename={(extension) => metricsViewFilename(range, extension)}
-            disabled={metricKeys.length === 0 || loading}
+            disabled={metricKeys.length === 0 || loading || personalPending.size > 0}
           />
         </div>
       </div>
@@ -158,16 +169,22 @@ export function PeopleBody({
       ) : comparing ? (
         <MetricsCompareTable
           people={compared}
-          keys={columns}
+          keys={shown}
           byKey={byKey}
           roles={roles}
           teams={personTeams}
+          personal={personal}
+          range={range}
         />
       ) : (
         <MetricsTable
           rows={rows}
           groups={metricGroups(columns)}
           byKey={byKey}
+          personal={personal}
+          failed={personalFailed}
+          pending={personalPending}
+          range={range}
           roles={roles}
           sort={shownSort}
           onSort={(key) => setSort((current) => nextSort(current, key))}

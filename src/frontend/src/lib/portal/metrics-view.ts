@@ -264,7 +264,7 @@ export function computationWord(
   return COMPUTATION_LABEL[result.computation];
 }
 
-function formulaUnit(result: Pick<NormalizedMetricResult, "format" | "unit">): string | null {
+export function formulaUnit(result: Pick<NormalizedMetricResult, "format" | "unit">): string | null {
   if (isClockDuration(result.format, result.unit)) return "h min";
   if (result.format === "percent") return "%";
   if (result.format === "currency") return "USD";

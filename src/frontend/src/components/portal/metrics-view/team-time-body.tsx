@@ -17,6 +17,7 @@ import {
 import { keysWithData, type CompareTeam } from "@/lib/portal/metrics-view";
 import { teamTimeFilename, teamTimeMatrix } from "@/lib/portal/metrics-view-export";
 import { useSetPortalSearch } from "@/lib/portal/portal-search";
+import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import type { MetricsViewData } from "@/queries/metrics-view";
 
 import { EmptyNote } from "./empty-note";
@@ -27,6 +28,7 @@ export function TeamTimeBody({
   members,
   teams,
   metricKeys,
+  personal,
   after,
   before,
   periods,
@@ -39,6 +41,7 @@ export function TeamTimeBody({
   members: readonly MembersGridMember[];
   teams: readonly CompareTeam[];
   metricKeys: readonly string[];
+  personal: ReadonlyMap<string, PersonalMetricDefinition>;
   after: MetricsViewData;
   before: MetricsViewData;
   periods: TeamTimePeriods;
@@ -49,13 +52,25 @@ export function TeamTimeBody({
 }) {
   const { t } = useTranslation();
   const setSearch = useSetPortalSearch();
-  const loading = after.isPending || before.isPending;
+  const loading =
+    after.isPending ||
+    before.isPending ||
+    after.personalPending.size > 0 ||
+    before.personalPending.size > 0;
   const withData = new Set([
     ...keysWithData(metricKeys, after.byKey, team.memberIds),
     ...keysWithData(metricKeys, before.byKey, team.memberIds),
   ]);
   const keys = metricKeys.filter((key) => withData.has(key));
-  const view = { keys, after: after.byKey, before: before.byKey, memberIds: team.memberIds, periods };
+  const view = {
+    keys,
+    after: after.byKey,
+    before: before.byKey,
+    afterTeam: after.teamValues,
+    beforeTeam: before.teamValues,
+    memberIds: team.memberIds,
+    periods,
+  };
 
   return (
     <section className="flex flex-col gap-3">
@@ -99,7 +114,7 @@ export function TeamTimeBody({
           ) : loading ? (
             <CenteredSpinner className="min-h-[40vh]" />
           ) : (
-            <MetricsTeamTimeTable {...view} />
+            <MetricsTeamTimeTable {...view} personal={personal} />
           )}
         </div>
         <div className="w-full shrink-0 lg:w-80">

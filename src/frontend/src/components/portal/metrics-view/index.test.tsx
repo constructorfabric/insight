@@ -6,6 +6,7 @@ vi.mock("@tanstack/react-router", async () => {
 
 import { portalRouter } from "@/test/portal-router";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Workbook } from "exceljs";
@@ -13,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MetricDefinition } from "@/api/metric-definitions-client";
 import type { PeopleListItem } from "@/api/identity-client";
+import type { PersonalMetric } from "@/api/personal-metrics-client";
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import i18n from "@/i18n";
 import {
@@ -20,6 +22,11 @@ import {
   useMetricsViewPaneShown,
 } from "@/lib/portal/metrics-view-pane";
 import { parseNavPolicy, type InstanceNavPolicy } from "@/lib/portal/nav-policy";
+import { validateMetricsViewSearch } from "@/lib/portal/portal-search";
+import {
+  personalDefinition,
+  type PersonalMetricDefinition,
+} from "@/lib/portal/personal-metrics";
 import { EvidenceDialogContext } from "@/components/metric-evidence-context";
 import { identityPerson, peopleFromIdentityTree, pid } from "@/test/identity";
 
@@ -30,22 +37,41 @@ const mocks = vi.hoisted(() => ({
   rosterPending: false,
   rosterError: false,
   definitions: [] as MetricDefinition[],
+  personal: [] as PersonalMetricDefinition[],
+  personalCatalogError: false,
   requestedKeys: [] as readonly string[],
   requestedIds: [] as readonly string[],
   requestedPeriods: [] as Array<{ ids: readonly string[]; from: string; to: string }>,
   byPeriod: new Map<string, Map<string, NormalizedMetricResult>>(),
+  teamByPeriod: new Map<string, Map<string, number | null>>(),
+  requestedTeams: [] as Array<string | null>,
   definitionsError: false,
   refetchDefinitions: vi.fn(),
   downloadBlob: vi.fn<(blob: Blob, filename: string) => void>(),
+  fetchPersonalRecords: vi.fn(),
   policy: null as InstanceNavPolicy | null,
   data: {
     byKey: new Map<string, NormalizedMetricResult>(),
     isPending: false,
     isError: false,
+    personalPending: new Set<string>() as ReadonlySet<string>,
+    personalFailed: new Set<string>() as ReadonlySet<string>,
     refetch: vi.fn(),
   },
 }));
 
+vi.mock("@/api/personal-metrics-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/personal-metrics-client")>()),
+  fetchPersonalRecords: mocks.fetchPersonalRecords,
+}));
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: count }, (_, index) => ({ index, start: index * 44 })),
+    getTotalSize: () => count * 44,
+    measureElement: vi.fn(),
+  }),
+}));
 vi.mock("@/lib/download", () => ({ downloadBlob: mocks.downloadBlob }));
 vi.mock("@/auth", () => ({
   useViewer: () => ({ email: "boss@x", personId: mocks.personId }),
@@ -68,6 +94,7 @@ vi.mock("@/queries/visible-roster", () => ({
   }),
 }));
 vi.mock("@/queries/metric-definitions", () => ({
+  useMetricDefinition: () => null,
   useMetricDefinitionsResponse: () => ({
     data: { metrics: mocks.definitions },
     isPending: false,
@@ -80,6 +107,8 @@ vi.mock("@/queries/metrics-view", () => ({
     keys: readonly string[],
     ids: readonly string[],
     range: { from: string; to: string },
+    _personal?: unknown,
+    team?: { id: string } | null,
   ) => {
     if (ids.length === 0) {
       return { byKey: new Map(), isPending: false, isError: false, refetch: vi.fn() };
@@ -87,9 +116,16 @@ vi.mock("@/queries/metrics-view", () => ({
     mocks.requestedKeys = keys;
     mocks.requestedIds = ids;
     mocks.requestedPeriods.push({ ids, from: range.from, to: range.to });
+    mocks.requestedTeams.push(team?.id ?? null);
     const byKey = mocks.byPeriod.get(range.from);
-    return byKey ? { ...mocks.data, byKey } : mocks.data;
+    const teamValues = mocks.teamByPeriod.get(range.from) ?? new Map();
+    return byKey ? { ...mocks.data, byKey, teamValues } : { ...mocks.data, teamValues };
   },
+  usePersonalMetricDefinitions: () => ({
+    data: mocks.personalCatalogError ? undefined : mocks.personal,
+    isPending: false,
+    isError: mocks.personalCatalogError,
+  }),
 }));
 vi.mock("@/lib/portal/use-shell-layout", () => ({
   useShellLayout: () => mocks.layout,
@@ -236,8 +272,14 @@ beforeEach(() => {
   ];
   mocks.data.isPending = false;
   mocks.data.isError = false;
+  mocks.data.personalPending = new Set();
+  mocks.data.personalFailed = new Set();
+  mocks.personal = [];
+  mocks.personalCatalogError = false;
   mocks.requestedPeriods = [];
   mocks.byPeriod = new Map();
+  mocks.teamByPeriod = new Map();
+  mocks.requestedTeams = [];
   mocks.data.byKey = new Map([
     [
       "git.default_branch_commits",
@@ -1304,6 +1346,38 @@ describe("MetricsView", () => {
       expect(teamCells()).toEqual(["70 +30%", "54"]);
     });
 
+    it("shows a personal metric with the team value insight-v3 gives for each period", () => {
+      mocks.personal = [personalDefinition(personalMetric())];
+      const load = (values: Array<[string, number | null]>) =>
+        new Map([["personal.load", result("personal.load", "Support load", values)]]);
+      mocks.byPeriod.set("2026-10-15", load([[pid("a"), 10], [pid("c"), 2]]));
+      mocks.byPeriod.set("2026-10-01", load([[pid("a"), 8]]));
+      mocks.teamByPeriod.set("2026-10-15", new Map([["personal.load", 4]]));
+      mocks.teamByPeriod.set("2026-10-01", new Map([["personal.load", 3]]));
+      act(() => portalRouter.set({ ...TEAM_A, metrics: "personal.load" }));
+      render(<MetricsView />);
+
+      const cells = within(
+        within(screen.getByRole("table")).getByRole("row", { name: /^Support load/ }),
+      )
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+      expect(cells).toEqual(["4 +33%", "3"]);
+      expect(new Set(mocks.requestedTeams)).toEqual(new Set([pid("a")]));
+    });
+
+    it("waits for personal values before it draws the team's table or offers a download", () => {
+      mocks.personal = [personalDefinition(personalMetric())];
+      teamPeriods();
+      mocks.data.personalPending = new Set(["personal.load"]);
+      act(() => portalRouter.set({ ...TEAM_A, metrics: "git.default_branch_commits,personal.load" }));
+      render(<MetricsView />);
+
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    });
+
     it("puts the Compare button first and Exit compare and Download last", () => {
       act(() => portalRouter.set(TEAM_A));
       render(<MetricsView />);
@@ -1450,3 +1524,336 @@ describe("MetricsView", () => {
   });
 });
 
+function personalMetric(over: Partial<PersonalMetric> = {}): PersonalMetric {
+  return {
+    id: "load",
+    label: "Support load",
+    unit: "tickets",
+    format: "number",
+    direction: "higher_is_better",
+    description: "Tickets handled by the person",
+    calculation: "avg",
+    shared_by: { person_id: pid("a"), name: "Ada", at: "2026-01-02T03:04:05.000Z" },
+    ...over,
+  };
+}
+
+function cellsOf(name: string) {
+  const row = screen
+    .getAllByRole("rowheader")
+    .find((header) => header.textContent === name)!
+    .closest("tr")!;
+  return within(row)
+    .getAllByRole("cell")
+    .map((cell) => cell.textContent);
+}
+
+describe("MetricsView personal metrics", () => {
+  beforeEach(() => {
+    mocks.personal = [personalDefinition(personalMetric())];
+    act(() => portalRouter.set({ metrics: `${LINKED},personal.load` }));
+    mocks.data.byKey.set(
+      "personal.load",
+      result(
+        "personal.load",
+        "Support load",
+        [
+          [pid("boss"), 1],
+          [pid("a"), 3],
+          [pid("b"), 5],
+        ],
+        { unit: "tickets", format: "decimal" },
+      ),
+    );
+  });
+
+  it("the picker groups personal metrics under Custom metrics", async () => {
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await user.click(screen.getByRole("button", { name: "Metrics: 4 of 4" }));
+
+    const group = screen.getByRole("heading", { name: "Custom metrics" }).closest("section")!;
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(group).getByRole("checkbox", { name: "Support load" })).toBeChecked();
+    expect(screen.getByRole("tab", { name: /Custom metrics/ })).toBeInTheDocument();
+  });
+
+  it("drops a personal metric the reader unticks", async () => {
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await user.click(screen.getByRole("button", { name: "Metrics: 4 of 4" }));
+    await user.click(screen.getByRole("checkbox", { name: "Support load" }));
+
+    expect(mocks.requestedKeys).not.toContain("personal.load");
+    expect(portalRouter.search.metrics).toBe(
+      "git.default_branch_commits,tasks.closed,collab.messages_sent",
+    );
+  });
+
+  it("keeps a picked personal metric through the link", async () => {
+    const id = "01a20f0f-6804-7378-a097-828d2908237a";
+    mocks.personal = [personalDefinition(personalMetric({ id }))];
+    act(() => portalRouter.set({ metrics: `${LINKED},personal.${id}` }));
+    const user = userEvent.setup();
+    const first = render(<MetricsView />);
+
+    await user.click(screen.getByRole("button", { name: "Metrics: 4 of 4" }));
+    await user.click(screen.getByRole("checkbox", { name: "Messages" }));
+    first.unmount();
+    act(() => portalRouter.set(validateMetricsViewSearch({ ...portalRouter.search })));
+    render(<MetricsView />);
+
+    expect(new Set(mocks.requestedKeys)).toEqual(
+      new Set(["tasks.closed", "git.default_branch_commits", `personal.${id}`]),
+    );
+    expect(screen.getByRole("button", { name: "Metrics: 3 of 4" })).toBeInTheDocument();
+  });
+
+  it("shows a personal column under Custom metrics, with its calculation and unit", () => {
+    render(<MetricsView />);
+
+    expect(screen.getByRole("columnheader", { name: "Custom metrics" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Support load/ })).toHaveTextContent(
+      "Support loadAverage · tickets",
+    );
+    expect(cellsOf("b")).toEqual(["20", "6", "5"]);
+  });
+
+  it("shows the description and who shared a personal metric in its header's info", async () => {
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await user.click(screen.getByRole("button", { name: "About Support load" }));
+
+    expect(await screen.findByText("Tickets handled by the person")).toBeInTheDocument();
+    expect(screen.getByText("Shared by Ada, 2 Jan 2026")).toBeInTheDocument();
+  });
+
+  it("says in a personal metric's info which way is better", async () => {
+    mocks.personal = [personalDefinition(personalMetric({ direction: "lower_is_better" }))];
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await user.click(screen.getByRole("button", { name: "About Support load" }));
+
+    expect(await screen.findByText("Lower is better")).toBeInTheDocument();
+  });
+
+  it("leaves Shared by out of the info of a metric nobody shared", async () => {
+    mocks.personal = [personalDefinition(personalMetric({ shared_by: null }))];
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await user.click(screen.getByRole("button", { name: "About Support load" }));
+
+    expect(await screen.findByText("Tickets handled by the person")).toBeInTheDocument();
+    expect(screen.queryByText(/Shared by/)).not.toBeInTheDocument();
+  });
+
+  it("ranks everyone in scope by a personal metric when its header is clicked", async () => {
+    render(<MetricsView />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Sort by Support load" }));
+
+    expect(rowHeaders()).toEqual(["b", "a", "boss", "c"]);
+  });
+
+  it("a personal cell opens its records", async () => {
+    mocks.fetchPersonalRecords.mockResolvedValue({
+      columns: [
+        { key: "author", label: "Author", type: "string", sortable: false, percent: false, exact: false },
+      ],
+      rows: [{ values: { author: "Ethan Okafor" } }],
+      next_cursor: null,
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MetricsView />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^b — Support load: 5/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Support load · b" })).toBeInTheDocument();
+    expect(await within(dialog).findByText("Ethan Okafor")).toBeInTheDocument();
+    expect(within(dialog).getByText("5")).toBeInTheDocument();
+    expect(mocks.fetchPersonalRecords).toHaveBeenCalledWith(
+      "load",
+      expect.objectContaining({ person_id: pid("b") }),
+    );
+  });
+
+  it("a compared personal value opens its records", async () => {
+    mocks.fetchPersonalRecords.mockResolvedValue({
+      columns: [
+        { key: "author", label: "Author", type: "string", sortable: false, percent: false, exact: false },
+      ],
+      rows: [{ values: { author: "Ethan Okafor" } }],
+      next_cursor: null,
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MetricsView />
+      </QueryClientProvider>,
+    );
+
+    await compare(user, ["a", "b"]);
+    await user.click(screen.getByRole("button", { name: /^b — Support load: 5/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Support load · b" })).toBeInTheDocument();
+    expect(await within(dialog).findByText("Ethan Okafor")).toBeInTheDocument();
+    expect(mocks.fetchPersonalRecords).toHaveBeenCalledWith(
+      "load",
+      expect.objectContaining({ person_id: pid("b") }),
+    );
+  });
+
+  it("leaves a personal cell with no value unclickable", () => {
+    mocks.data.byKey.set(
+      "personal.load",
+      result(
+        "personal.load",
+        "Support load",
+        [
+          [pid("a"), null],
+          [pid("b"), 5],
+        ],
+        { unit: "tickets", format: "decimal" },
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MetricsView />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: /^b — Support load: 5/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^a — Support load/ })).not.toBeInTheDocument();
+  });
+
+  it("leaves a loading personal metric out of a comparison and keeps the built-in rows", async () => {
+    mocks.data.personalPending = new Set(["personal.load"]);
+    mocks.data.byKey.set(
+      "personal.load",
+      result("personal.load", "Support load", [], { period: undefined }),
+    );
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await compare(user, ["a", "b"]);
+
+    expect(rowHeaders()).toEqual([
+      "Default branch commitsHigher is better",
+      "MessagesHigher is better",
+    ]);
+  });
+
+  it("keeps a comparison's built-in values when a personal metric fails", async () => {
+    mocks.data.personalFailed = new Set(["personal.load"]);
+    mocks.data.byKey.set(
+      "personal.load",
+      result("personal.load", "Support load", [], { period: undefined }),
+    );
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await compare(user, ["a", "b"]);
+
+    const table = screen.getByRole("table");
+    const cells = (name: RegExp) =>
+      within(within(table).getByRole("row", { name }))
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+    expect(cells(/^Default branch commits/)).toEqual(["10 −50% vs b", "20 Best"]);
+    expect(cells(/^Support load/)).toEqual(["—", "—"]);
+  });
+
+  it("downloads a personal column like a built-in one", async () => {
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    const { lines } = await downloadCsv(user);
+
+    expect(lines[0]).toEqual([
+      "Person",
+      "Period",
+      "Default branch commits",
+      "Messages",
+      "Support load (tickets)",
+    ]);
+    expect(lines.find((line) => line[0] === "b")).toEqual(["b", PERIOD, "20", "6", "5"]);
+  });
+
+  it("marks only the failed personal column as not loaded and keeps the other values", () => {
+    mocks.personal = [
+      personalDefinition(personalMetric()),
+      personalDefinition(personalMetric({ id: "focus", label: "Focus hours" })),
+    ];
+    act(() => portalRouter.set({ metrics: `${LINKED},personal.load,personal.focus` }));
+    mocks.data.personalFailed = new Set(["personal.focus"]);
+    mocks.data.byKey.set(
+      "personal.focus",
+      result("personal.focus", "Focus hours", [], { period: undefined }),
+    );
+    render(<MetricsView />);
+
+    expect(screen.getByRole("columnheader", { name: /Focus hours/ })).toHaveTextContent(
+      "Could not load",
+    );
+    expect(screen.getByRole("columnheader", { name: /Support load/ })).not.toHaveTextContent(
+      "Could not load",
+    );
+    expect(screen.getByRole("columnheader", { name: /Default branch commits/ })).not.toHaveTextContent(
+      "Could not load",
+    );
+    expect(cellsOf("b")).toEqual(["20", "6", "5", "—"]);
+  });
+
+  it("shows the built-in values while a personal column loads", () => {
+    mocks.data.personalPending = new Set(["personal.load"]);
+    mocks.data.byKey.set(
+      "personal.load",
+      result("personal.load", "Support load", [], { period: undefined }),
+    );
+    render(<MetricsView />);
+
+    expect(cellsOf("b")).toEqual(["20", "6", ""]);
+    expect(screen.getByRole("columnheader", { name: /Support load/ })).toHaveTextContent(
+      "Loading",
+    );
+    expect(screen.getByRole("columnheader", { name: /Default branch commits/ })).not.toHaveTextContent(
+      "Loading",
+    );
+  });
+
+  it("offers no download while a personal column loads", () => {
+    mocks.data.personalPending = new Set(["personal.load"]);
+    render(<MetricsView />);
+
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+  });
+
+  it("opens on a personal metric the stand lists as a default", () => {
+    window.__INSIGHT_CONFIG__ = {
+      metricsView: { defaultMetrics: ["personal.load", "collab.messages_sent"] },
+    };
+    act(() => portalRouter.set({ metrics: undefined }));
+    render(<MetricsView />);
+
+    expect(new Set(mocks.requestedKeys)).toEqual(new Set(["personal.load", "collab.messages_sent"]));
+  });
+
+  it("keeps the built-in metrics when the personal catalog fails", () => {
+    mocks.personalCatalogError = true;
+    render(<MetricsView />);
+
+    expect(screen.getByRole("button", { name: "Metrics: 3 of 3" })).toBeInTheDocument();
+    expect(cellsOf("b")).toEqual(["20", "6"]);
+  });
+});

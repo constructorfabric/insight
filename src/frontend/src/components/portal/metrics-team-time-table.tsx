@@ -5,10 +5,17 @@ import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import { compareOverTime, formatChange } from "@/lib/portal/metrics-compare";
 import {
   formatPeriodRange,
+  NO_TEAM_VALUES,
   teamSum,
+  teamValue,
   type TeamTimePeriods,
+  type TeamValues,
 } from "@/lib/portal/metrics-team-time";
 import { computationWord, directionNote } from "@/lib/portal/metrics-view";
+import {
+  CALCULATION_LABEL,
+  type PersonalMetricDefinition,
+} from "@/lib/portal/personal-metrics";
 import {
   combinedColumn,
   combinedFigureBy,
@@ -19,6 +26,7 @@ import { cn } from "@/lib/utils";
 const HEAD_CELL = "sticky top-0 z-10 border-b bg-muted px-3 py-2 text-start font-medium";
 const BODY_CELL = "border-b px-3 py-2 text-start whitespace-nowrap tabular-nums";
 const NO_VALUE = "—";
+const NO_PERSONAL: ReadonlyMap<string, PersonalMetricDefinition> = new Map();
 
 export function MetricsTeamTimeTable({
   keys,
@@ -26,12 +34,18 @@ export function MetricsTeamTimeTable({
   before,
   memberIds,
   periods,
+  afterTeam = NO_TEAM_VALUES,
+  beforeTeam = NO_TEAM_VALUES,
+  personal = NO_PERSONAL,
 }: {
   keys: readonly string[];
   after: ReadonlyMap<string, NormalizedMetricResult>;
   before: ReadonlyMap<string, NormalizedMetricResult>;
   memberIds: readonly string[];
   periods: TeamTimePeriods;
+  afterTeam?: TeamValues;
+  beforeTeam?: TeamValues;
+  personal?: ReadonlyMap<string, PersonalMetricDefinition>;
 }) {
   const { t } = useTranslation();
 
@@ -60,8 +74,12 @@ export function MetricsTeamTimeTable({
             if (!result) return [];
 
             const column = combinedColumn(key);
-            const afterValue = afterResult ? teamSum(afterResult, memberIds) : null;
-            const beforeValue = beforeResult ? teamSum(beforeResult, memberIds) : null;
+            const afterValue = afterResult
+              ? teamValue(key, afterResult, memberIds, afterTeam)
+              : null;
+            const beforeValue = beforeResult
+              ? teamValue(key, beforeResult, memberIds, beforeTeam)
+              : null;
             const change = column ? null : compareOverTime(afterValue, beforeValue, result);
             const total = (
               value: number | null,
@@ -77,7 +95,7 @@ export function MetricsTeamTimeTable({
               <tr key={key} className="hover:bg-muted/50">
                 <th scope="row" className="border-b px-3 py-2 text-start font-normal">
                   {result.label}
-                  <MetricNote result={result} />
+                  <MetricNote result={result} definition={personal.get(key)} />
                 </th>
                 <td className={BODY_CELL}>
                   {total(afterValue, after)}
@@ -109,11 +127,18 @@ export function MetricsTeamTimeTable({
   );
 }
 
-function MetricNote({ result }: { result: NormalizedMetricResult }) {
+function MetricNote({
+  result,
+  definition,
+}: {
+  result: NormalizedMetricResult;
+  definition?: PersonalMetricDefinition;
+}) {
   if (result.direction === "neutral") {
-    return (
-      <span className="text-xs text-muted-foreground">{` · ${computationWord(result)}`}</span>
-    );
+    const word = definition
+      ? CALCULATION_LABEL[definition.calculation]
+      : computationWord(result);
+    return <span className="text-xs text-muted-foreground">{` · ${word}`}</span>;
   }
   return <span>{` · ${directionNote(result)}`}</span>;
 }

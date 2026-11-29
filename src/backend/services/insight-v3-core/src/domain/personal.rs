@@ -1,0 +1,222 @@
+use std::fmt;
+
+use async_trait::async_trait;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::domain::definition::{DefinitionId, DefinitionStoreError};
+use crate::domain::kinds::dataset::declaration::Declaration;
+use crate::domain::kinds::metric::answerable;
+use crate::domain::query::metric_query::{
+    Agg, ColumnKind, MetricQuery, Output, RECORD_TIME_COLUMN,
+};
+
+pub(crate) mod values;
+
+const RESERVED_PREFIX: &str = "__";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PersonalSettings {
+    /// The `as_name` of the field that names the person.
+    pub(crate) person_field: String,
+    /// The `as_name` of the aggregated numeric field read as the value.
+    pub(crate) value_field: String,
+    /// A label for the value such as `lines`, or null for none.
+    pub(crate) unit: Option<String>,
+    /// How the value is written: `number`, `percent`, `duration` or `currency`.
+    pub(crate) format: MetricFormat,
+    /// Which way is better: `higher_is_better`, `lower_is_better` or `neutral`.
+    pub(crate) direction: Direction,
+    /// What the value means, in words people read.
+    pub(crate) description: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MetricFormat {
+    Number,
+    Percent,
+    Duration,
+    Currency,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Direction {
+    HigherIsBetter,
+    LowerIsBetter,
+    Neutral,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Calculation {
+    Sum,
+    Count,
+    Avg,
+    Min,
+    Max,
+    Ratio,
+    Percent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub(crate) enum SettingsError {
+    #[error(
+        "the personal settings name person field `{0}`, which is not one of this metric's as_name values"
+    )]
+    NoPersonField(String),
+    #[error(
+        "the personal settings name person field `{0}`, which carries no person handle: \
+         set `person` on it, or read a dataset field declared with `person`"
+    )]
+    NoPersonHandle(String),
+    #[error(
+        "the personal settings name person field `{0}`, which carries an aggregate, \
+         so it names no one person"
+    )]
+    AggregatedPerson(String),
+    #[error(
+        "the personal settings name value field `{0}`, which is not one of this metric's as_name values"
+    )]
+    NoValueField(String),
+    #[error(
+        "the personal settings name value field `{0}`, which carries no `agg` or `divide`, \
+         so it gives no one value per person"
+    )]
+    NotAggregated(String),
+    #[error("the personal settings name value field `{0}`, which is not a number")]
+    NotANumber(String),
+    #[error(
+        "the personal settings name value field `{0}`, which divides a field \
+         that carries no `agg`, so it gives no one value per person"
+    )]
+    UnaggregatedRatio(String),
+    #[error(
+        "`{0}` starts with `__`, which this service keeps for the names it writes itself; \
+         give that field another `as_name`"
+    )]
+    ReservedName(String),
+    #[error(
+        "`{RECORD_TIME_COLUMN}` names the time of each personal record; \
+         give that field another `as_name`"
+    )]
+    RecordTime,
+    #[error(
+        "the metric has no time source, so a period cannot be read from it: \
+         give the metric a `time`, or read a dataset with a default clock"
+    )]
+    Clockless,
+    #[error("{0}")]
+    TimeSource(String),
+}
+
+impl PersonalSettings {
+    pub(crate) fn check_timed(
+        &self,
+        query: &MetricQuery,
+        declaration: Option<&Declaration>,
+    ) -> Result<Calculation, SettingsError> {
+        let calculation = self.check(query, declaration)?;
+
+        let timed = match declaration {
+            Some(declaration) => answerable::effective_clock(query, declaration).is_some(),
+            None => query
+                .has_clock()
+                .map_err(|error| SettingsError::TimeSource(error.to_string()))?,
+        };
+        if !timed {
+            return Err(SettingsError::Clockless);
+        }
+
+        Ok(calculation)
+    }
+
+    pub(crate) fn check(
+        &self,
+        query: &MetricQuery,
+        declaration: Option<&Declaration>,
+    ) -> Result<Calculation, SettingsError> {
+        if let Some(kept) = query
+            .output_names()
+            .into_iter()
+            .find(|name| name.starts_with(RESERVED_PREFIX))
+        {
+            return Err(SettingsError::ReservedName(kept.to_owned()));
+        }
+        if query.record_names().any(|name| name == RECORD_TIME_COLUMN) {
+            return Err(SettingsError::RecordTime);
+        }
+
+        let person = query
+            .output(&self.person_field, declaration)
+            .ok_or_else(|| SettingsError::NoPersonField(self.person_field.clone()))?;
+        if !person.carries_a_person() {
+            return Err(SettingsError::NoPersonHandle(self.person_field.clone()));
+        }
+        if calculation(person).is_some() {
+            return Err(SettingsError::AggregatedPerson(self.person_field.clone()));
+        }
+
+        let value = query
+            .output(&self.value_field, declaration)
+            .ok_or_else(|| SettingsError::NoValueField(self.value_field.clone()))?;
+        let calculation = calculation(value)
+            .ok_or_else(|| SettingsError::NotAggregated(self.value_field.clone()))?;
+        if value.divides() && !query.aggregates(&self.value_field) {
+            return Err(SettingsError::UnaggregatedRatio(self.value_field.clone()));
+        }
+        if value.kind() != ColumnKind::Number {
+            return Err(SettingsError::NotANumber(self.value_field.clone()));
+        }
+
+        Ok(calculation)
+    }
+}
+
+fn calculation(output: Output<'_>) -> Option<Calculation> {
+    if output.divides() {
+        return Some(if output.percent() {
+            Calculation::Percent
+        } else {
+            Calculation::Ratio
+        });
+    }
+
+    output.agg().map(|agg| match agg {
+        Agg::Count => Calculation::Count,
+        Agg::Sum => Calculation::Sum,
+        Agg::Avg => Calculation::Avg,
+        Agg::Min => Calculation::Min,
+        Agg::Max => Calculation::Max,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PersonalMetric {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) settings: PersonalSettings,
+    pub(crate) body: serde_json::Value,
+}
+
+#[async_trait]
+pub(crate) trait PersonalSettingsStore: Send + Sync + fmt::Debug {
+    async fn set_personal(
+        &self,
+        metric: &DefinitionId,
+        settings: Option<&PersonalSettings>,
+    ) -> Result<bool, DefinitionStoreError>;
+
+    async fn personal_of(
+        &self,
+        metric: &DefinitionId,
+    ) -> Result<Option<PersonalSettings>, DefinitionStoreError>;
+
+    async fn personal_metrics(&self) -> Result<Vec<PersonalMetric>, DefinitionStoreError>;
+}
+
+#[cfg(test)]
+mod tests;

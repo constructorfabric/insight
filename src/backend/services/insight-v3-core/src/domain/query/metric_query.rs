@@ -15,11 +15,12 @@ use thiserror::Error;
 use crate::domain::kinds::dataset::declaration::{
     BUCKET_COLUMN, Declaration, FieldType as DeclaredType,
 };
+use crate::domain::personal::SettingsError;
 use crate::domain::query::time_window::MaximumRange;
 
 pub(crate) use compiler::{Bound, bound_by, imposed_limit};
 pub(crate) use engine::TableEngine;
-pub(crate) use field::{FieldType, OrderBy, Unit, is_identifier, ratio_sql};
+pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
@@ -35,6 +36,8 @@ const FACT_ALIAS: &str = "__f";
 pub(crate) const RECORD_COLUMN: &str = "__drilldown_record";
 
 pub(crate) const TWIN_COLUMN: &str = "__drilldown_twin";
+
+pub(crate) const RECORD_TIME_COLUMN: &str = "time";
 
 const CARRIED_PREFIX: &str = "__drilldown_carried_";
 
@@ -194,6 +197,29 @@ impl MetricQuery {
         named
     }
 
+    pub(crate) fn aggregates(&self, as_name: &str) -> bool {
+        let mut aggregated: Vec<bool> = Vec::with_capacity(self.fields.len());
+        for (index, field) in self.fields.iter().enumerate() {
+            let this = match field.divide.as_deref() {
+                Some(names) => names.iter().all(|name| {
+                    self.fields[..index]
+                        .iter()
+                        .rposition(|earlier| &earlier.as_name == name)
+                        .and_then(|earlier| aggregated.get(earlier).copied())
+                        .unwrap_or(false)
+                }),
+                None => field.agg.is_some(),
+            };
+            aggregated.push(this);
+        }
+
+        self.fields
+            .iter()
+            .position(|field| field.as_name == as_name)
+            .and_then(|index| aggregated.get(index).copied())
+            .unwrap_or(false)
+    }
+
     pub(crate) fn own_clock(&self) -> Option<&str> {
         self.time.as_ref().and_then(TimeField::reads)
     }
@@ -257,30 +283,21 @@ impl MetricQuery {
         }
 
         for field in &self.fields {
-            let counted = field.agg == Some(field::Agg::Count)
-                || field.agg.is_some_and(field::Agg::arithmetic)
-                || field.divide.is_some();
-            let kind = if counted {
-                ColumnKind::Number
-            } else {
-                let declared = declaration
-                    .zip(field.reads())
-                    .and_then(|(declaration, named)| declaration.field(named))
-                    .map(|declared| declared.r#type);
-                match declared {
-                    Some(DeclaredType::Int | DeclaredType::Float) => ColumnKind::Number,
-                    Some(DeclaredType::Datetime) => ColumnKind::Date,
-                    Some(DeclaredType::String | DeclaredType::Bool) => ColumnKind::Text,
-                    None => match field.r#type {
-                        FieldType::Int | FieldType::Float => ColumnKind::Number,
-                        FieldType::String => ColumnKind::Text,
-                    },
-                }
-            };
-            kinds.push((field.as_name.clone(), kind));
+            kinds.push((field.as_name.clone(), column_kind(field, declaration)));
         }
 
         kinds
+    }
+
+    pub(crate) fn output<'a>(
+        &'a self,
+        as_name: &str,
+        declaration: Option<&'a Declaration>,
+    ) -> Option<Output<'a>> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == as_name)
+            .map(|field| Output { field, declaration })
     }
 
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {
@@ -316,6 +333,68 @@ impl MetricQuery {
             .map(TimeField::source)
             .transpose()?
             .is_some())
+    }
+}
+
+fn column_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
+    let counted = field.agg == Some(Agg::Count)
+        || field.agg.is_some_and(Agg::arithmetic)
+        || field.divide.is_some();
+    if counted {
+        return ColumnKind::Number;
+    }
+
+    read_kind(field, declaration)
+}
+
+fn read_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
+    let declared = declaration
+        .zip(field.reads())
+        .and_then(|(declaration, named)| declaration.field(named))
+        .map(|declared| declared.r#type);
+    match declared {
+        Some(DeclaredType::Int | DeclaredType::Float) => ColumnKind::Number,
+        Some(DeclaredType::Datetime) => ColumnKind::Date,
+        Some(DeclaredType::String | DeclaredType::Bool) => ColumnKind::Text,
+        None => match field.r#type {
+            FieldType::Int | FieldType::Float => ColumnKind::Number,
+            FieldType::String => ColumnKind::Text,
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Output<'a> {
+    field: &'a Field,
+    declaration: Option<&'a Declaration>,
+}
+
+impl Output<'_> {
+    pub(crate) fn carries_a_person(self) -> bool {
+        match self.declaration {
+            Some(declaration) => self
+                .field
+                .reads()
+                .and_then(|named| declaration.field(named))
+                .is_some_and(|declared| declared.person.is_some()),
+            None => self.field.person.is_some(),
+        }
+    }
+
+    pub(crate) fn kind(self) -> ColumnKind {
+        column_kind(self.field, self.declaration)
+    }
+
+    pub(crate) fn agg(self) -> Option<Agg> {
+        self.field.agg
+    }
+
+    pub(crate) fn divides(self) -> bool {
+        self.field.divide.is_some()
+    }
+
+    pub(crate) fn percent(self) -> bool {
+        self.field.percent
     }
 }
 
@@ -442,6 +521,10 @@ pub(crate) enum MetricQueryError {
     RangeExceedsMaximum(String),
     #[error(transparent)]
     Window(#[from] WindowError),
+    #[error(transparent)]
+    Personal(#[from] SettingsError),
+    #[error("a personal value needs at least one person")]
+    NoPersons,
 }
 
 #[cfg(test)]

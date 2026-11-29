@@ -255,6 +255,25 @@ describe("teamTimeMatrix Lines column", () => {
   });
 });
 
+describe("teamTimeMatrix personal metric", () => {
+  it("writes the team value insight-v3 gives, not the sum of the members", () => {
+    const average = (values: Array<[string, number | null]>) =>
+      new Map([["personal.review", result("personal.review", "Review hours", values)]]);
+
+    const matrix = teamTimeMatrix({
+      keys: ["personal.review"],
+      after: average([["p-jane", 10], ["p-sam", 2]]),
+      before: average([["p-jane", 8]]),
+      afterTeam: new Map([["personal.review", 4]]),
+      beforeTeam: new Map([["personal.review", null]]),
+      memberIds: ["p-jane", "p-sam"],
+      periods: teamTimePeriods("2026-10-15", 2),
+    });
+
+    expect(matrix.rows).toEqual([["Review hours", 4, null]]);
+  });
+});
+
 describe("metricsViewFilename", () => {
   it.each([
     ["csv", "metrics-view_2026-07-01_2026-07-31.csv"],

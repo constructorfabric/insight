@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import { teamTimePeriods } from "@/lib/portal/metrics-team-time";
 import { LINES_KEY, withCombinedResults } from "@/lib/portal/metrics-view-combined";
+import { personalDefinition } from "@/lib/portal/personal-metrics";
 
 import { MetricsTeamTimeTable } from "./metrics-team-time-table";
 
@@ -119,6 +120,70 @@ describe("MetricsTeamTimeTable", () => {
     expect(within(rowOf("Emails sent")).getByText("· Higher is better")).not.toHaveClass(
       "text-muted-foreground",
     );
+  });
+
+  it("writes a personal metric's team value from insight-v3, not the sum of its members", () => {
+    const average = (values: Values) => metric("personal.review", "Review hours", values);
+    render(
+      <MetricsTeamTimeTable
+        keys={["personal.review"]}
+        after={new Map([["personal.review", average([["alex", 10], ["jamie", 2]])]])}
+        before={new Map([["personal.review", average([["alex", 8]])]])}
+        afterTeam={new Map([["personal.review", 4]])}
+        beforeTeam={new Map([["personal.review", null]])}
+        memberIds={TEAM}
+        periods={PERIODS}
+      />,
+    );
+
+    expect(cellsOf("Review hours")).toEqual(["4", "—"]);
+  });
+
+  it("never sums a personal metric's members when insight-v3 gave no team value", () => {
+    const average = metric("personal.review", "Review hours", [["alex", 10], ["jamie", 2]]);
+    render(
+      <MetricsTeamTimeTable
+        keys={["personal.review"]}
+        after={new Map([["personal.review", average]])}
+        before={new Map([["personal.review", average]])}
+        memberIds={TEAM}
+        periods={PERIODS}
+      />,
+    );
+
+    expect(cellsOf("Review hours")).toEqual(["—", "—"]);
+  });
+
+  it("names a neutral personal metric by its own calculation", () => {
+    const review = personalDefinition({
+      id: "review",
+      label: "Review hours",
+      unit: null,
+      format: "number",
+      direction: "neutral",
+      description: null,
+      calculation: "avg",
+      shared_by: null,
+    });
+    const average = metric("personal.review", "Review hours", [["alex", 10]], {
+      direction: "neutral",
+    });
+    render(
+      <MetricsTeamTimeTable
+        keys={["personal.review"]}
+        after={new Map([["personal.review", average]])}
+        before={new Map([["personal.review", average]])}
+        afterTeam={new Map([["personal.review", 4]])}
+        beforeTeam={new Map([["personal.review", 3]])}
+        memberIds={TEAM}
+        periods={PERIODS}
+        personal={new Map([["personal.review", review]])}
+      />,
+    );
+
+    expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
+      "Review hours · Average",
+    ]);
   });
 
   it("sums the team's values in each period and writes the change after the After value", () => {
