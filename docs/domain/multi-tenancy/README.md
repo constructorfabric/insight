@@ -30,11 +30,12 @@ In plain words: what it takes for one Insight install to serve many tenants, who
 | analytics MCP `query_sql` | admin | none |
 | SQL API `POST /api/sql/query` | holder of the install-wide token | none |
 | saved queries `/v1/queries/{id}/run` | any signed-in user | a `{tenant}` parameter that the SQL can ignore |
-| custom metric `observation_sql` | any signed-in user | a filter on a `tenant_id` column that the user SQL itself produces; off today |
+| custom metric `observation_sql` | any signed-in user | a filter on the tenant column that the user SQL itself produces, so the SQL can put any tenant there |
 | insight-v3-core metrics (MCP, UI, chat) | admins write, all users run | none; a metric can name any `database.table` |
 
 - **Most silver and gold tables have no correct tenant column yet** ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
-- **The isolation PRs of [#3661](https://github.com/constructorfabric/insight/issues/3661) merged into `feature/tenant-cutover`, not into `main`.**
+- **The tenant cutover is in `main`** ([#116](https://github.com/hello1101n/insight/pull/116), 2026-11-28). Every install has one canonical tenant UUID in `insight_tenant_id`, and analytics adds the tenant predicate to every query it writes.
+- **`identity.identity_persons` has one partition for each tenant** ([#133](https://github.com/hello1101n/insight/pull/133)). The persons sync replaces the partition of each tenant on its own.
 
 ## What needs to be done
 
@@ -48,7 +49,7 @@ Rows of different tenants never mix, and no query can read the rows of another t
 - One tenant column, `insight_tenant_id`, in every staging, silver and gold table ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
 - The sort key of each silver and gold table starts with `insight_tenant_id`, so a tenant filter reads only the rows of that tenant.
 - Tenant-scoped dbt.
-- A job that writes a whole table, for example the persons sync of identity-resolution into `identity.identity_persons`, uses one partition for each tenant (`PARTITION BY insight_tenant_id`). The job replaces the partition of one tenant at a time (`REPLACE PARTITION`). Thus a sync of one tenant does not touch the rows of other tenants, and a failure stays in one tenant.
+- A job that writes a whole table, for example the persons sync of identity-resolution into `identity.identity_persons`, uses one partition for each tenant (`PARTITION BY insight_tenant_id`; done for the persons sync in [#133](https://github.com/hello1101n/insight/pull/133)). The job replaces the partition of one tenant at a time (`REPLACE PARTITION`). Thus a sync of one tenant does not touch the rows of other tenants, and a failure stays in one tenant.
 - Tenant-aware MariaDB through the gears ORM.
 
 #### 1.2 Who reads which layer
@@ -245,7 +246,8 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 | authenticator `oidc.defaultTenantId` | Uses the default when a token has no tenant. | Remove the fallback. Refuse a token with no tenant. |
 | identity-resolution: login bootstrap | Creates a person in the default tenant at the first sign-in. | Use the tenant of the session. |
 | identity-resolution: bootstrap admin | Creates the first admin in the default tenant. | Create the first admin in the tenant create operation, for each tenant. |
-| identity-resolution: persons sync and seed | Stop when MariaDB holds more than one tenant. | Process each tenant. Publish each tenant to its own partition of `identity.identity_persons`. |
+| identity-resolution: persons sync | Done ([#133](https://github.com/hello1101n/insight/pull/133)). Takes the tenants from the persons log and publishes each tenant to its own partition. | None. |
+| identity-resolution: persons seed | Seeds the configured tenant only. Refuses when `persons` holds other tenants and none under the configured one, unless `--force` ([#183](https://github.com/hello1101n/insight/pull/183)). | Take the tenant as a parameter of the run, from the tenant create operation. |
 | reconcile `ingestion.reconcile.tenantId` | `INSIGHT_TENANT_ID` overrides the tenant of every connector Secret and is part of the connection names. | Take the tenant from each connector Secret. Remove the install-wide override. |
 
 ### 3. Sign-in and routing
