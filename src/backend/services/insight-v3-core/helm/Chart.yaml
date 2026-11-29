@@ -2,5 +2,5 @@ apiVersion: v2
 name: insight-v3-core
 description: Insight v3 Core — token-authenticated raw-data ingestion
 version: 0.1.0
-appVersion: "2026.11.28.22.03-68bc3d2"
+appVersion: "2026.11.29.19.06-fa88ef3"
 type: application
