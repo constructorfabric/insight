@@ -18,6 +18,9 @@ invisible here and reads back 404. Creating one requires observation SQL that
 passes the single-SELECT gate AND emits the observation contract columns under a
 ClickHouse LIMIT-0 probe — `scratch.SCRATCH_OBSERVATION_SQL` is one that does.
 
+Creating, updating and importing one needs the admin role, so this module runs
+as an admin; the refusal of an ordinary persona is its own case.
+
 The 401 half is in `test_gateway.py`, swept over every operation at once.
 """
 
@@ -26,7 +29,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from insight_stand import ApiClient, analytics_path
+from insight_stand import ApiClient, PersonaSession, analytics_path
 
 from ..schemas import (
     CustomMetric,
@@ -49,6 +52,28 @@ pytestmark = pytest.mark.reliability
 METRICS = analytics_path("/v1/metrics")
 EXPORT = analytics_path("/v1/metrics/export")
 IMPORT = analytics_path("/v1/metrics/import")
+
+
+@pytest.fixture
+def api(admin_operator_session: PersonaSession) -> ApiClient:
+    """An admin: custom-metric writes are admin-only (constructorfabric/insight#4414)."""
+    return admin_operator_session.client
+
+
+def test_custom_metric_writes_403_without_the_admin_role(lead_session: PersonaSession) -> None:
+    """A lead may not create, update or import custom metric SQL."""
+    lead = lead_session.client
+    metric_key, source_key = scratch_metric_identity("lead")
+    body = custom_metric_body(metric_key, source_key)
+    for method, path, payload in [
+        ("POST", METRICS, body),
+        ("PUT", _metric_path(metric_key), body),
+        ("POST", IMPORT, {"metrics": [body]}),
+    ]:
+        response = lead.request(method, path, json_body=payload)
+        assert response.status_code == 403, (
+            f"{method} {path} as a lead: {response.status_code} {response.text[:300]}"
+        )
 
 
 def _metric_path(metric_key: str) -> str:

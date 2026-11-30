@@ -71,9 +71,7 @@ async fn build_preview(
         &preview_recipe,
         &preview_plan,
         &preview_profiles,
-        ReportExecutionContext {
-            tenant_id: ctx.subject_tenant_id(),
-        },
+        ReportExecutionContext { ctx: ctx.clone() },
         &runner,
         PreviewSink::default(),
     )

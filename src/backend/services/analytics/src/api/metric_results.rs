@@ -37,9 +37,8 @@ pub async fn query_metric_results(
     headers: HeaderMap,
     Json(req): Json<MetricResultsRequest>,
 ) -> Result<Json<MetricResultsResponse>, CanonicalError> {
-    let tenant_id = ctx.subject_tenant_id();
     authorize_tenant_request(&state, &req)?;
-    let req = validate_request(&state.db, tenant_id, req).await?;
+    let req = validate_request(&state.db, &ctx, req).await?;
     authorize_person_request(&state, &ctx, &headers, &req).await?;
     authorize_unattributed_request(&state, &headers, &req).await?;
 
@@ -64,7 +63,7 @@ async fn compute_metrics(
         .iter()
         .map(|metric| metric.def.key().to_owned())
         .collect::<Vec<_>>();
-    let capabilities = load_capabilities(&state.db, req.tenant_id, &metric_keys);
+    let capabilities = load_capabilities(&state.db, req.tenant_id(), &metric_keys);
     let (ranking_results, capabilities) = tokio::join!(collect_rankings(state, req), capabilities);
     let peer_population = peer_population(state.config.visibility_policy);
     let planned = plan_queries(req, &ranking_results, peer_population)?;

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream;
-use uuid::Uuid;
+use toolkit_security::SecurityContext;
 
 use crate::domain::not_ready::NotReadyReason;
 use crate::infra::identity::IdentityProfile;
@@ -18,9 +18,9 @@ use super::validation::ValidatedReportRecipe;
 
 const REPORT_QUERY_CONCURRENCY: usize = 4;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ReportExecutionContext {
-    pub(crate) tenant_id: Uuid,
+    pub(crate) ctx: SecurityContext,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -93,7 +93,7 @@ where
                     recipe,
                     plan,
                     &plan.periods,
-                    context,
+                    &context,
                     ReportQuerySubject::People(batch_ids.to_vec()),
                     runner,
                 )
@@ -115,7 +115,7 @@ where
             }
         }
         PlannedReportSubject::Tenant { id, batches } => {
-            if !profiles.is_empty() || *id != context.tenant_id {
+            if !profiles.is_empty() || *id != context.ctx.subject_tenant_id() {
                 return Err(ReportExecutionError::PlanMismatch);
             }
             for batch in batches {
@@ -127,7 +127,7 @@ where
                     recipe,
                     plan,
                     periods,
-                    context,
+                    &context,
                     ReportQuerySubject::Tenant(*id),
                     runner,
                 )
@@ -163,7 +163,7 @@ async fn execute_metric_queries<R: ReportQueryRunner>(
     recipe: &ValidatedReportRecipe,
     plan: &ReportPlan,
     periods: &[super::period::PlannedPeriod],
-    context: ReportExecutionContext,
+    context: &ReportExecutionContext,
     subject: ReportQuerySubject,
     runner: &R,
 ) -> Result<MetricQueryBatch, ReportExecutionError> {
@@ -180,7 +180,7 @@ async fn execute_metric_queries<R: ReportQueryRunner>(
             compile_report_metric_query(
                 metric_index,
                 metric,
-                context.tenant_id,
+                &context.ctx,
                 &subject,
                 from,
                 to,

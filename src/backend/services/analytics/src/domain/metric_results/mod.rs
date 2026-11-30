@@ -28,6 +28,8 @@ pub use dto::{
 pub use failure::{ViewAbsence, ViewFailure};
 #[cfg(test)]
 pub(crate) use validation::DateWindow;
+#[cfg(test)]
+pub(crate) use validation::test_ctx;
 pub(crate) use validation::{
     ValidatedEntitySelection, normalize_key, normalize_metric_key, query_row_limit,
 };

@@ -1,4 +1,9 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
+use toolkit_security::SecurityContext;
+
+use crate::domain::query_gate::custom_observation_tables;
 
 pub(crate) const GOLD_DATABASE: &str = "insight";
 
@@ -155,7 +160,10 @@ impl SourceKind {
 pub struct ObservationRelation(String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomObservationSql(String);
+pub struct CustomObservationSql {
+    sql: String,
+    tables: BTreeSet<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObservationSource {
@@ -371,23 +379,45 @@ impl ObservationRelation {
 }
 
 impl CustomObservationSql {
-    pub fn new(sql: String) -> Self {
-        Self(sql)
+    pub fn new(sql: String) -> Result<Self, String> {
+        let tables = custom_observation_tables(&sql)?;
+        Ok(Self { sql, tables })
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.sql
+    }
+
+    /// The source as a subquery whose every table read is filtered to the
+    /// caller's tenant. The tenant predicate outside it only sees what the SQL
+    /// emits, and the SQL can relabel any row it reads.
+    ///
+    /// SAFETY: subquery-level SETTINGS reach every read nested under them, and
+    /// the gate refuses SETTINGS inside the source, so nothing below can lift
+    /// the filter. A table without `insight_tenant_id` fails the query.
+    pub fn render_for(&self, ctx: &SecurityContext) -> String {
+        let tenant_id = ctx.subject_tenant_id();
+        let filters = self
+            .tables
+            .iter()
+            .map(|table| format!("'{table}': 'insight_tenant_id = \\'{tenant_id}\\''"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "(SELECT * FROM (\n{}\n) SETTINGS additional_table_filters = {{{filters}}})",
+            self.sql
+        )
     }
 }
 
 impl ObservationSource {
-    pub fn render_from_clause(&self) -> String {
+    pub fn render_from_clause(&self, ctx: &SecurityContext) -> String {
         match self {
             Self::Managed(relation) => {
                 let (database, table) = relation.table_ref();
                 format!("{database}.{table}")
             }
-            Self::Custom(sql) => format!("({})", sql.as_str()),
+            Self::Custom(sql) => sql.render_for(ctx),
         }
     }
 

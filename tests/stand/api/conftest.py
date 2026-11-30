@@ -67,9 +67,9 @@ def api(lead_session: PersonaSession) -> ApiClient:
     """An authenticated client, for cases that are not about who is calling.
 
     A lead rather than an admin on purpose: every analytics operation but
-    `/v1/usage/summary` is open to any authenticated caller — so an ordinary
-    persona is what those endpoints actually face. The usage summary takes
-    `admin_operator_session` directly, and uses this client for its refusal case.
+    `/v1/usage/summary` and the custom-metric writes is open to any authenticated
+    caller — so an ordinary persona is what those endpoints actually face. The
+    admin-only ones take `admin_operator_session` and use a lead for the refusal.
     """
     return lead_session.client
 

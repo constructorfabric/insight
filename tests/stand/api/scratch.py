@@ -75,9 +75,9 @@ NON_UUID: Final[str] = "not-a-uuid"
 UNKNOWN_METRIC_KEY: Final[str] = "example.absent_metric"
 
 #: Observation SQL that the single-SELECT gate accepts and the author-time column
-#: probe passes: one read emitting every observation-contract column, wrapped by
-#: the compiler as `FROM (<sql>)`. Self-contained so it runs on any ClickHouse —
-#: `system.one` has exactly one row — and carries only synthetic placeholder data.
+#: probe passes: one row emitting every observation-contract column. It names no
+#: table — a table the source reads must carry `insight_tenant_id` — so it runs
+#: on any ClickHouse and carries only synthetic placeholder data.
 SCRATCH_OBSERVATION_SQL: Final[str] = (
     "SELECT "
     "generateUUIDv4() AS insight_tenant_id, "
@@ -89,8 +89,7 @@ SCRATCH_OBSERVATION_SQL: Final[str] = (
     "now() AS observed_at, "
     "toFloat64(0) AS value, "
     "'' AS subject_key, "
-    "map('bucket', 'default') AS dimensions "
-    "FROM system.one"
+    "map('bucket', 'default') AS dimensions"
 )
 
 #: Rows this session created that have NO name to namespace — a person-role

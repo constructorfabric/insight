@@ -698,7 +698,7 @@ mod tests {
 
     fn request(person_ids: Vec<&str>, from: &str, to: &str) -> ValidatedMetricResultsRequest {
         ValidatedMetricResultsRequest {
-            tenant_id: uuid::Uuid::from_u128(0x1967),
+            ctx: crate::domain::metric_results::test_ctx(uuid::Uuid::from_u128(0x1967)),
             entity: ValidatedEntitySelection::Person {
                 ids: person_ids
                     .into_iter()

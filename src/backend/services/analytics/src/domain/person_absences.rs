@@ -69,7 +69,7 @@ fn compile(request: &ValidatedMetricResultsRequest) -> Option<CompiledQuery> {
         .compare_to
         .map_or(request.to, |window| request.to.max(window.to));
     params.extend([latest.to_string(), earliest.to_string()]);
-    params.push(request.tenant_id.to_string());
+    params.push(request.tenant_id().to_string());
     let source_id = account_source_uuid_expr("a");
     let account_id = account_id_expr("a");
     let sql = format!(
@@ -149,7 +149,7 @@ mod tests {
 
     fn request() -> Result<ValidatedMetricResultsRequest, Box<dyn std::error::Error>> {
         Ok(ValidatedMetricResultsRequest {
-            tenant_id: Uuid::from_u128(1),
+            ctx: crate::domain::metric_results::test_ctx(Uuid::from_u128(1)),
             entity: ValidatedEntitySelection::Person {
                 ids: vec![Uuid::from_u128(2)],
             },
@@ -192,7 +192,7 @@ mod tests {
     fn tenant_requests_do_not_load_person_context() -> R {
         let mut request = request()?;
         request.entity = ValidatedEntitySelection::Tenant {
-            id: request.tenant_id,
+            id: request.tenant_id(),
         };
         assert!(compile(&request).is_none());
         Ok(())
@@ -240,7 +240,7 @@ mod tests {
         prepare_warehouse(&client).await?;
 
         let mut request = request()?;
-        request.tenant_id = Uuid::new_v4();
+        request.ctx = crate::domain::metric_results::test_ctx(Uuid::new_v4());
         let person = Uuid::new_v4();
         request.entity = ValidatedEntitySelection::Person { ids: vec![person] };
         let source = Uuid::new_v4().to_string();
@@ -251,7 +251,7 @@ mod tests {
              SELECT ?, 'bamboohr', toUUID(UUIDNumToString(sipHash128(?))),
                     'account-example', toUUID(?), now64(6)",
             )
-            .bind(request.tenant_id.to_string())
+            .bind(request.tenant_id().to_string())
             .bind(source.as_str())
             .bind(person.to_string())
             .execute()
@@ -259,21 +259,21 @@ mod tests {
 
         for (tenant, account_source, account, from, to) in [
             (
-                request.tenant_id,
+                request.tenant_id(),
                 source.as_str(),
                 " ACCOUNT-EXAMPLE ",
                 "2025-05-31",
                 "2025-06-02",
             ),
             (
-                request.tenant_id,
+                request.tenant_id(),
                 "other-source",
                 "account-example",
                 "2025-04-01",
                 "2025-04-30",
             ),
             (
-                request.tenant_id,
+                request.tenant_id(),
                 source.as_str(),
                 "unmapped-account",
                 "2025-04-01",

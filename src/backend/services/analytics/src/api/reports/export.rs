@@ -98,9 +98,7 @@ async fn export_report_inner(
         &recipe,
         &plan,
         &profiles,
-        ReportExecutionContext {
-            tenant_id: ctx.subject_tenant_id(),
-        },
+        ReportExecutionContext { ctx: ctx.clone() },
         &runner,
         sink,
     );

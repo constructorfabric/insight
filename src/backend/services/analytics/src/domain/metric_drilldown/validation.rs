@@ -1,5 +1,6 @@
 use sea_orm::{DatabaseConnection, FromQueryResult, Statement, Value};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::api::error::MetricError;
@@ -12,8 +13,8 @@ use crate::domain::metric_results::{normalize_key, normalize_metric_key};
 use super::capability::EvidenceInputRow;
 use super::capability::healthy_evidence;
 use super::cursor::{
-    EvidenceSnapshot, decode_cursor, evidence_snapshot_id, selection_fingerprint,
-    verify_evidence_snapshot,
+    EvidenceSnapshot, decode_cursor, ensure_same_snapshot, evidence_snapshot_id,
+    selection_fingerprint,
 };
 use super::dto::{
     DEFAULT_PAGE_LIMIT, EvidenceInput, EvidencePlan, MAX_DISPLAY_DIMENSIONS, MAX_ENTITY_PERSONS,
@@ -47,13 +48,13 @@ use super::error::{
 pub async fn validate_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: MetricDrilldownRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
         db,
         ch,
-        tenant_id,
+        ctx,
         CommonRequest {
             metric_key: req.metric_key,
             entity: req.entity,
@@ -73,14 +74,14 @@ pub async fn validate_request(
 pub async fn validate_export_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: &MetricDrilldownExportRequest,
     limit: usize,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
         db,
         ch,
-        tenant_id,
+        ctx,
         CommonRequest {
             metric_key: req.metric_key.clone(),
             entity: req.entity.clone(),
@@ -163,9 +164,10 @@ fn normalize_entity(
 async fn validate_common(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     request: CommonRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
+    let tenant_id = ctx.subject_tenant_id();
     let CommonRequest {
         metric_key,
         entity,
@@ -224,7 +226,7 @@ async fn validate_common(
         sort,
         search,
     };
-    let snapshot_id = match evidence_snapshot_id(ch, &plan.relation).await? {
+    let snapshot_id = match evidence_snapshot_id(ch, ctx, &plan.relation).await? {
         EvidenceSnapshot::Pinned(snapshot_id) => snapshot_id,
         EvidenceSnapshot::NotReady(reason) => {
             return Ok(ValidatedDrilldown::NotReady(Box::new(NotReadyDrilldown {
@@ -237,15 +239,13 @@ async fn validate_common(
     };
     let fingerprint = selection_fingerprint(tenant_id, &selection, &columns)?;
     let cursor = resume_from(
-        ch,
         cursor,
-        &plan,
+        &snapshot_id,
         &fingerprint,
         &columns,
         &selection.sort,
         shape,
-    )
-    .await?;
+    )?;
     Ok(ValidatedDrilldown::Ready(Box::new(
         ValidatedMetricDrilldown {
             selection,
@@ -262,10 +262,9 @@ async fn validate_common(
     )))
 }
 
-async fn resume_from(
-    ch: &insight_clickhouse::Client,
+fn resume_from(
     cursor: Option<String>,
-    plan: &EvidencePlan,
+    snapshot_id: &str,
     fingerprint: &str,
     columns: &[MetricDrilldownColumn],
     sort: &MetricDrilldownSort,
@@ -275,7 +274,7 @@ async fn resume_from(
         return Ok(None);
     };
     let envelope = decode_cursor(&value)?;
-    verify_evidence_snapshot(ch, &plan.relation, &envelope.snapshot_id).await?;
+    ensure_same_snapshot(snapshot_id, &envelope.snapshot_id)?;
     if envelope.fingerprint != fingerprint {
         return invalid("cursor", "cursor does not match the metric selection");
     }

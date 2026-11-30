@@ -13,6 +13,8 @@ mod validation;
 pub(crate) use capability::load_capabilities;
 pub(crate) use compiler::{compile_query, decode_evidence_rows};
 pub(crate) use cursor::verify_evidence_snapshot;
+#[cfg(test)]
+pub(crate) use cursor::{EvidenceSnapshot, evidence_snapshot_id};
 pub(crate) use dto::{
     EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow, MAX_EXPORT_ROWS,
     MetricDrilldownCapability, MetricDrilldownColumn, MetricDrilldownEntity,

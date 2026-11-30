@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use chrono::{Datelike, Duration, NaiveDate};
 use sea_orm::DatabaseConnection;
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::api::error::MetricError;
@@ -85,7 +86,7 @@ pub struct DateWindow {
 
 #[derive(Debug)]
 pub struct ValidatedMetricResultsRequest {
-    pub tenant_id: Uuid,
+    pub ctx: SecurityContext,
     pub entity: ValidatedEntitySelection,
     pub from: NaiveDate,
     pub to: NaiveDate,
@@ -93,7 +94,21 @@ pub struct ValidatedMetricResultsRequest {
     pub metrics: Vec<ValidatedMetricRequest>,
 }
 
+/// A caller in `tenant_id`, for fixtures that build a validated request.
+#[cfg(test)]
+pub(crate) fn test_ctx(tenant_id: Uuid) -> SecurityContext {
+    SecurityContext::builder()
+        .subject_id(Uuid::from_u128(0x5eed))
+        .subject_tenant_id(tenant_id)
+        .build()
+        .unwrap_or_else(|_| unreachable!("subject_id + subject_tenant_id are set"))
+}
+
 impl ValidatedMetricResultsRequest {
+    pub fn tenant_id(&self) -> Uuid {
+        self.ctx.subject_tenant_id()
+    }
+
     pub fn asks_unattributed(&self) -> bool {
         self.metrics
             .iter()
@@ -156,9 +171,10 @@ struct RequestShape {
 
 pub async fn validate_request(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: MetricResultsRequest,
 ) -> Result<ValidatedMetricResultsRequest, CanonicalError> {
+    let tenant_id = ctx.subject_tenant_id();
     let shape = validate_request_shape(&req, tenant_id)?;
     let RequestShape {
         entity,
@@ -245,7 +261,7 @@ pub async fn validate_request(
     }
 
     let validated = ValidatedMetricResultsRequest {
-        tenant_id,
+        ctx: ctx.clone(),
         entity,
         from,
         to,
@@ -1456,7 +1472,8 @@ mod tests {
         value.observation = ObservationSource::Custom(
             crate::domain::metric_definitions::definition::CustomObservationSql::new(
                 "SELECT 1".to_owned(),
-            ),
+            )
+            .unwrap_or_else(|reason| panic!("fixture SQL must pass the gate: {reason}")),
         );
         let refused = [
             ("ratio", ratio_definition()),
@@ -1549,7 +1566,7 @@ mod tests {
     fn projected_view_limit_counts_timeseries_buckets() {
         let def = sum_definition(vec![]);
         let validated = ValidatedMetricResultsRequest {
-            tenant_id: Uuid::nil(),
+            ctx: test_ctx(Uuid::nil()),
             entity: ValidatedEntitySelection::Person {
                 ids: (0..100).map(|i| Uuid::from_u128(i + 1)).collect(),
             },
@@ -1582,7 +1599,7 @@ mod tests {
             }),
         };
         let validated = ValidatedMetricResultsRequest {
-            tenant_id: Uuid::nil(),
+            ctx: test_ctx(Uuid::nil()),
             entity: ValidatedEntitySelection::Person {
                 ids: vec![Uuid::from_u128(1)],
             },
@@ -1614,7 +1631,7 @@ mod tests {
     #[test]
     fn projected_view_limit_counts_histogram_bins() {
         let validated = ValidatedMetricResultsRequest {
-            tenant_id: Uuid::nil(),
+            ctx: test_ctx(Uuid::nil()),
             entity: ValidatedEntitySelection::Person {
                 ids: (0..501).map(|i| Uuid::from_u128(i + 1)).collect(),
             },
@@ -1640,7 +1657,7 @@ mod tests {
     fn projected_view_limit_allows_small_requests() {
         let def = sum_definition(vec![]);
         let validated = ValidatedMetricResultsRequest {
-            tenant_id: Uuid::nil(),
+            ctx: test_ctx(Uuid::nil()),
             entity: ValidatedEntitySelection::Person {
                 ids: vec![Uuid::from_u128(1)],
             },

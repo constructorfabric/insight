@@ -309,14 +309,16 @@ fn classify_inputs(rows: Vec<InputRow>) -> HashMap<Uuid, ClassifiedInputs> {
                 ObservationRelation::parse(&row.source_ref)
                     .map(|relation| (role, ObservationSource::Managed(relation)))
             }
-            (Some(role), Some(SourceKind::CustomObservationSql)) => {
-                row.observation_sql.clone().map(|sql| {
-                    (
-                        role,
-                        ObservationSource::Custom(CustomObservationSql::new(sql)),
-                    )
-                })
-            }
+            (Some(role), Some(SourceKind::CustomObservationSql)) => row
+                .observation_sql
+                .clone()
+                .and_then(|sql| match CustomObservationSql::new(sql) {
+                    Ok(sql) => Some((role, ObservationSource::Custom(sql))),
+                    Err(reason) => {
+                        tracing::error!(%reason, "stored custom observation SQL fails the gate");
+                        None
+                    }
+                }),
             _ => None,
         };
         let Some((role, observation)) = observation else {
@@ -1210,7 +1212,9 @@ mod tests {
         let built = build_definition(&row, std::slice::from_ref(&value), vec![])
             .unwrap_or_else(|_| panic!("a percentile row with q builds"));
         assert_eq!(
-            built.observation_source().render_from_clause(),
+            built
+                .observation_source()
+                .render_from_clause(&crate::domain::metric_results::test_ctx(Uuid::nil())),
             "insight.ci_metric_observations"
         );
         match built.spec {
@@ -1232,7 +1236,9 @@ mod tests {
             .unwrap_or_else(|_| panic!("a stddev row builds"));
         assert!(matches!(built.spec, ComputationSpec::Stddev { .. }));
         assert_eq!(
-            built.observation_source().render_from_clause(),
+            built
+                .observation_source()
+                .render_from_clause(&crate::domain::metric_results::test_ctx(Uuid::nil())),
             "insight.ci_metric_observations"
         );
     }

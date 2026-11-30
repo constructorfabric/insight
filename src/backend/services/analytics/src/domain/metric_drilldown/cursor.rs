@@ -2,6 +2,7 @@ use base64::Engine;
 use insight_clickhouse::MissingRelation;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 use uuid::Uuid;
 
@@ -54,12 +55,17 @@ pub(super) fn selection_fingerprint(
 
 pub async fn verify_evidence_snapshot(
     ch: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     relation: &EvidenceRelation,
     expected: &str,
 ) -> Result<(), CanonicalError> {
-    let EvidenceSnapshot::Pinned(current) = evidence_snapshot_id(ch, relation).await? else {
+    let EvidenceSnapshot::Pinned(current) = evidence_snapshot_id(ch, ctx, relation).await? else {
         return Err(snapshot_expired());
     };
+    ensure_same_snapshot(&current, expected)
+}
+
+pub(super) fn ensure_same_snapshot(current: &str, expected: &str) -> Result<(), CanonicalError> {
     if current != expected {
         return Err(snapshot_expired());
     }
@@ -77,13 +83,14 @@ fn snapshot_expired() -> CanonicalError {
 }
 
 #[derive(Debug)]
-pub(super) enum EvidenceSnapshot {
+pub(crate) enum EvidenceSnapshot {
     Pinned(String),
     NotReady(NotReadyReason),
 }
 
-pub(super) async fn evidence_snapshot_id(
+pub(crate) async fn evidence_snapshot_id(
     ch: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     relation: &EvidenceRelation,
 ) -> Result<EvidenceSnapshot, CanonicalError> {
     let (database, table) = relation.table_ref();
@@ -113,17 +120,27 @@ pub(super) async fn evidence_snapshot_id(
         ));
     };
 
+    let tenant = ctx.subject_tenant_id().to_string();
     let identity = ch
         .query(
             // SAFETY: CAST to String, and coalesce every scalar subquery. A scalar
             // subquery is Nullable-typed, which makes `concat` return
             // Nullable(String) and the row decode fail against this String field.
+            //
+            // INVARIANT: every read is the caller's tenant — the id rides in
+            // the cursor the caller holds, so it must not count another's rows.
             "SELECT CAST(concat(\
-                 toString(coalesce((SELECT count() FROM identity.identity_persons), 0)), ':', \
-                 toString(coalesce((SELECT max(id) FROM identity.identity_persons), 0)), ':', \
-                 toString(coalesce((SELECT max(_version) FROM identity.identity_inputs), 0)) \
+                 toString(coalesce((SELECT count() FROM identity.identity_persons \
+                     WHERE insight_tenant_id = ?), 0)), ':', \
+                 toString(coalesce((SELECT max(id) FROM identity.identity_persons \
+                     WHERE insight_tenant_id = ?), 0)), ':', \
+                 toString(coalesce((SELECT max(_version) FROM identity.identity_inputs \
+                     WHERE insight_tenant_id = ?), 0)) \
              ) AS String) AS snapshot_id",
         )
+        .bind(tenant.as_str())
+        .bind(tenant.as_str())
+        .bind(tenant.as_str())
         .fetch_one::<EvidenceSnapshotRow>()
         .await
         .map(|row| row.snapshot_id);
@@ -197,7 +214,12 @@ mod tests {
         let relation = EvidenceRelation::parse("git_metric_evidence")
             .unwrap_or_else(|| panic!("evidence relation must parse"));
 
-        let pinned = evidence_snapshot_id(&ch, &relation).await;
+        let pinned = evidence_snapshot_id(
+            &ch,
+            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            &relation,
+        )
+        .await;
 
         assert!(
             pinned.is_err(),

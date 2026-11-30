@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::metric_definitions::MetricDefinition;
@@ -126,7 +127,7 @@ impl ReportQueryRunner for ClickHouseReportQueryRunner<'_> {
 pub(crate) fn compile_report_metric_query(
     metric_index: usize,
     metric: &MetricDefinition,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     subject: &ReportQuerySubject,
     from: NaiveDate,
     to: NaiveDate,
@@ -147,7 +148,7 @@ pub(crate) fn compile_report_metric_query(
         ReportBucket::Quarter => QueryBucket::Quarter,
         ReportBucket::Year => QueryBucket::Year,
     };
-    let compiled = compile_report_timeseries_query(metric, tenant_id, entity, from, to, bucket);
+    let compiled = compile_report_timeseries_query(metric, ctx, entity, from, to, bucket);
 
     ReportMetricQuery {
         metric_index,
@@ -177,7 +178,7 @@ mod tests {
         let query = compile_report_metric_query(
             3,
             &metric(),
-            tenant_id,
+            &crate::domain::metric_results::test_ctx(tenant_id),
             &ReportQuerySubject::People(vec![person_id]),
             date("2026-01-10"),
             date("2026-06-20"),

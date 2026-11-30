@@ -1515,3 +1515,368 @@ async fn an_order_a_list_cannot_take_is_refused_before_the_store_is_asked() -> T
     }
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
+async fn every_custom_metric_write_is_refused_without_the_admin_role() -> TestResult {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let identity = spawn_identity_me(&[SOME_OTHER_ROLE]).await?;
+    let metric = json!({
+        "metric_key": "custom.admin_only",
+        "label": "Admin only",
+        "entity_type": "person",
+        "format": "integer",
+        "direction": "higher_is_better",
+        "computation": "sum",
+        "source_key": "custom_admin_only",
+        "observation_sql": "SELECT 1",
+        "measures": ["events"],
+        "dimensions": [],
+        "inputs": [{"role": "value", "measure_key": "events"}],
+    });
+
+    for (method, uri, body) in [
+        ("POST", "/v1/metrics", metric.clone()),
+        ("PUT", "/v1/metrics/custom.admin_only", metric.clone()),
+        (
+            "POST",
+            "/v1/metrics/import",
+            json!({"metrics": [metric.clone()]}),
+        ),
+    ] {
+        let app = app_with_identity(db.clone(), Uuid::now_v7(), identity.clone());
+
+        let resp = app.oneshot(json_req(method, uri, &body)?).await?;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+    Ok(())
+}
+
+/// A custom metric over `table`, which holds both tenants' rows: the source
+/// relabels every row it reads as `tenant`, so only the tenant binding keeps
+/// the other tenant's rows out.
+fn relabelling_custom_metric(metric_key: &str, source_key: &str, observation_sql: &str) -> Value {
+    json!({
+        "metric_key": metric_key,
+        "label": "Two tenants",
+        "entity_type": "person",
+        "format": "integer",
+        "direction": "higher_is_better",
+        "computation": "sum",
+        "source_key": source_key,
+        "observation_sql": observation_sql,
+        "measures": ["events"],
+        "dimensions": [],
+        "inputs": [{"role": "value", "measure_key": "events"}],
+    })
+}
+
+fn relabelling_sql(tenant: Uuid, source_key: &str, from: &str) -> String {
+    format!(
+        "SELECT toUUID('{tenant}') AS insight_tenant_id, '{source_key}' AS source_key, \
+         'person' AS entity_type, entity_id, metric_date, 'events' AS measure_key, \
+         now64(3) AS observed_at, value, CAST(NULL AS Nullable(String)) AS subject_key, \
+         CAST([] AS Array(Tuple(key String, value String, label Nullable(String)))) AS dimensions \
+         FROM {from}"
+    )
+}
+
+/// Both tenants' rows for the same person and day: the caller's value 1, the
+/// other tenant's 100.
+async fn create_two_tenant_table(
+    ch: &insight_clickhouse::Client,
+    table: &str,
+    tenant: Uuid,
+    other_tenant: Uuid,
+) -> anyhow::Result<()> {
+    ch.query(&format!(
+        "CREATE TABLE {table} (insight_tenant_id UUID, entity_id String, metric_date Date, \
+         value Float64) ENGINE = MergeTree ORDER BY insight_tenant_id"
+    ))
+    .execute()
+    .await?;
+    ch.query(&format!(
+        "INSERT INTO {table} VALUES ('{tenant}', '{VISIBLE_PERSON}', '2026-07-05', 1), \
+         ('{other_tenant}', '{VISIBLE_PERSON}', '2026-07-05', 100)"
+    ))
+    .execute()
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live MariaDB + ClickHouse (INTEGRATION_TESTS_MARIADB_URL / _CLICKHOUSE_URL)"]
+async fn a_tenants_custom_metric_answers_only_its_own_rows_and_stays_invisible_to_another_tenant()
+-> TestResult {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let Some(ch) = live_ch_or_skip() else {
+        return Ok(());
+    };
+    let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    let suffix = tenant.simple().to_string();
+    let table = format!("custom_two_tenant_{suffix}");
+    let metric_key = format!("custom.k{suffix}");
+    let source_key = format!("custom_s{suffix}");
+    create_two_tenant_table(&ch, &table, tenant, other_tenant).await?;
+
+    let identity = spawn_identity_with_roles(&[VISIBLE_PERSON], true).await?;
+    let app = |tenant| app_with_identity_and_ch(db.clone(), tenant, identity.clone(), ch.clone());
+    let metric_path = format!("/v1/metrics/{metric_key}");
+    let result: anyhow::Result<()> = async {
+        let created = app(tenant)
+            .oneshot(json_req(
+                "POST",
+                "/v1/metrics",
+                &relabelling_custom_metric(
+                    &metric_key,
+                    &source_key,
+                    &relabelling_sql(tenant, &source_key, &table),
+                ),
+            )?)
+            .await?;
+        anyhow::ensure!(
+            created.status() == StatusCode::CREATED,
+            "an admin creates the custom metric, got {}",
+            created.status()
+        );
+
+        let results_body = json!({
+            "entity": {"type": "person", "ids": [VISIBLE_PERSON.to_string()]},
+            "period": {"from": "2026-07-01", "to": "2026-07-28"},
+            "metrics": [{
+                "metric_key": metric_key,
+                "views": [{"view": "period"}, {"view": "timeseries", "bucket": "day"}]
+            }]
+        });
+        let resp = app(tenant)
+            .oneshot(json_req("POST", "/v1/metric-results", &results_body)?)
+            .await?;
+        anyhow::ensure!(resp.status() == StatusCode::OK, "got {}", resp.status());
+        let body = body_json(resp).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        let period = &body["metrics"][0]["views"][0];
+        anyhow::ensure!(
+            entity_field(&period["values"], VISIBLE_PERSON, "value") == json!(1.0),
+            "the period must hold only the caller's row, got {period}"
+        );
+        let series = &body["metrics"][0]["views"][1];
+        anyhow::ensure!(
+            entity_field(&series["series"], VISIBLE_PERSON, "total") == json!(1.0),
+            "the timeseries must hold only the caller's row, got {series}"
+        );
+
+        let listed = app(other_tenant).oneshot(get("/v1/metrics")?).await?;
+        anyhow::ensure!(listed.status() == StatusCode::OK, "got {}", listed.status());
+        let listed = body_json(listed)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        anyhow::ensure!(
+            !listed.to_string().contains(&metric_key),
+            "another tenant must not list the custom metric, got {listed}"
+        );
+        let fetched = app(other_tenant).oneshot(get(&metric_path)?).await?;
+        anyhow::ensure!(
+            fetched.status() == StatusCode::NOT_FOUND,
+            "another tenant must not read the custom metric, got {}",
+            fetched.status()
+        );
+        let queried = app(other_tenant)
+            .oneshot(json_req("POST", "/v1/metric-results", &results_body)?)
+            .await?;
+        anyhow::ensure!(
+            queried.status() != StatusCode::OK,
+            "another tenant must not query the custom metric, got {}",
+            queried.status()
+        );
+        Ok(())
+    }
+    .await;
+    let _ = app(tenant)
+        .oneshot(json_req("DELETE", &metric_path, &json!({}))?)
+        .await;
+    let _ = ch
+        .query(&format!("DROP TABLE IF EXISTS {table}"))
+        .execute()
+        .await;
+    result.map_err(Into::into)
+}
+
+#[tokio::test]
+#[ignore = "requires live MariaDB + ClickHouse (INTEGRATION_TESTS_MARIADB_URL / _CLICKHOUSE_URL)"]
+async fn custom_sql_that_would_escape_the_tenant_binding_is_refused_at_save() -> TestResult {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let Some(ch) = live_ch_or_skip() else {
+        return Ok(());
+    };
+    let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    let suffix = tenant.simple().to_string();
+    let table = format!("custom_two_tenant_{suffix}");
+    let source_key = format!("custom_s{suffix}");
+    create_two_tenant_table(&ch, &table, tenant, other_tenant).await?;
+
+    let identity = spawn_identity_with_roles(&[VISIBLE_PERSON], true).await?;
+    let source = |from: &str| relabelling_sql(tenant, &source_key, from);
+    let refused = [
+        (
+            "an override of the binding",
+            format!(
+                "{} SETTINGS additional_table_filters = {{}}",
+                source(&table)
+            ),
+        ),
+        (
+            "a nested override of the binding",
+            source(&format!(
+                "(SELECT * FROM {table} SETTINGS additional_table_filters = {{}})"
+            )),
+        ),
+        ("a FORMAT clause", format!("{} FORMAT JSON", source(&table))),
+        (
+            "a dictionary read",
+            source(&format!(
+                "{table} WHERE dictHas('identity.people', tuple(entity_id))"
+            )),
+        ),
+        (
+            "a Join-table read",
+            source(&format!(
+                "{table} WHERE joinGet('identity.people', 'id', entity_id) != ''"
+            )),
+        ),
+        (
+            "IN over a table name",
+            source(&format!(
+                "{table} WHERE (insight_tenant_id, entity_id) IN {table}"
+            )),
+        ),
+        (
+            "the function form of IN",
+            source(&format!(
+                "{table} WHERE in((insight_tenant_id, entity_id), {table})"
+            )),
+        ),
+        (
+            "a table function",
+            source(&format!("view(SELECT * FROM {table})")),
+        ),
+        (
+            "a table without a tenant column",
+            source(
+                "(SELECT '' AS entity_id, today() AS metric_date, 1.0 AS value FROM system.one)",
+            ),
+        ),
+    ];
+
+    for (shape, sql) in refused {
+        let metric_key = format!("custom.k{}", Uuid::now_v7().simple());
+        let app = app_with_identity_and_ch(db.clone(), tenant, identity.clone(), ch.clone());
+        let resp = app
+            .oneshot(json_req(
+                "POST",
+                "/v1/metrics",
+                &relabelling_custom_metric(&metric_key, &source_key, &sql),
+            )?)
+            .await?;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "{shape} must be refused at save"
+        );
+    }
+    let _ = ch
+        .query(&format!("DROP TABLE IF EXISTS {table}"))
+        .execute()
+        .await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live ClickHouse (INTEGRATION_TESTS_CLICKHOUSE_URL)"]
+async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_alone() -> TestResult
+{
+    use crate::domain::metric_definitions::EvidenceRelation;
+    use crate::domain::metric_drilldown::{
+        EvidenceSnapshot, evidence_snapshot_id, verify_evidence_snapshot,
+    };
+    use crate::domain::metric_results::test_ctx;
+
+    let Some(ch) = live_ch_or_skip() else {
+        return Ok(());
+    };
+    let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    let family = format!("test_{}", tenant.simple());
+    let relation = format!("insight.{family}_metric_evidence");
+    create_evidence_relation(&ch, &relation).await?;
+    create_identity_journal(&ch).await?;
+    let Some(evidence) = EvidenceRelation::parse(&format!("{family}_metric_evidence")) else {
+        return Err("the evidence relation name must parse".into());
+    };
+    let (ctx, other_ctx) = (test_ctx(tenant), test_ctx(other_tenant));
+    let pin = |ctx| {
+        let (ch, evidence) = (ch.clone(), evidence.clone());
+        async move {
+            match evidence_snapshot_id(&ch, &ctx, &evidence).await {
+                Ok(EvidenceSnapshot::Pinned(snapshot)) => Ok(snapshot),
+                other => Err(anyhow::anyhow!("expected a pinned snapshot, got {other:?}")),
+            }
+        }
+    };
+
+    let result: anyhow::Result<()> = async {
+        name_person(&ch, tenant, Uuid::now_v7(), "Ada").await?;
+        let pinned = pin(ctx.clone()).await?;
+        let counts = pinned.split(':').skip(1).collect::<Vec<_>>();
+        anyhow::ensure!(
+            counts.first() == Some(&"1"),
+            "the snapshot must count only this tenant's one person, got {pinned}"
+        );
+
+        for name in ["Bob", "Cy", "Di"] {
+            name_person(&ch, other_tenant, Uuid::now_v7(), name).await?;
+        }
+        ch.query(
+            "INSERT INTO identity.identity_inputs (unique_key, insight_tenant_id, \
+             insight_source_id, insight_source_type, value_type, value_field_name, \
+             operation_type, _synced_at, _version) \
+             SELECT ?, toUUID(?), generateUUIDv4(), 'test', 'email', 'email', 'upsert', \
+                    now64(3), 9223372036854775807",
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(other_tenant.to_string())
+        .execute()
+        .await?;
+        let other_pinned = pin(other_ctx.clone()).await?;
+
+        anyhow::ensure!(
+            pin(ctx.clone()).await? == pinned,
+            "another tenant's identity writes must not move this tenant's snapshot"
+        );
+        verify_evidence_snapshot(&ch, &ctx, &evidence, &pinned)
+            .await
+            .map_err(|e| anyhow::anyhow!("this tenant's cursor must stay valid: {e:?}"))?;
+        anyhow::ensure!(
+            other_pinned != pinned,
+            "the other tenant pins its own snapshot, got {other_pinned}"
+        );
+
+        name_person(&ch, tenant, Uuid::now_v7(), "Eve").await?;
+        anyhow::ensure!(
+            verify_evidence_snapshot(&ch, &ctx, &evidence, &pinned)
+                .await
+                .is_err(),
+            "this tenant's own identity writes still expire its cursor"
+        );
+        Ok(())
+    }
+    .await;
+    let _ = ch
+        .query(&format!("DROP TABLE IF EXISTS {relation}"))
+        .execute()
+        .await;
+    result.map_err(Into::into)
+}
