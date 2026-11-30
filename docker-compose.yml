@@ -629,6 +629,7 @@ services:
       # Resolves the testclient public_key_paths against the mounted dev keys
       # (dev-compose.sh generates testclient.pub.pem there; nothing committed).
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/app/keys"
+      APP__gears__authenticator__config__service_tokens__services__testclient__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       APP__gears__authenticator__config__mcp_oauth__enabled: "${MCP_ENABLED:-false}"
       APP__gears__authenticator__config__mcp_oauth__public_url: "${MCP_PUBLIC_URL:-}"
       APP__gears__authenticator__config__mcp_oauth__allow_insecure_private_network: "true"

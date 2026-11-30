@@ -255,6 +255,10 @@ echo "==> run the IdP background-refresher loop (step 10.4: outage + invalid_gra
 AUTH_BASE="http://localhost:$AUTH_PORT" \
   cargo test --release -p authenticator --test e2e_refresher -- --ignored --nocapture
 
+echo "==> run the two-tenant isolation checks against the rig Redis"
+E2E_REDIS_URL=redis://localhost:6399 \
+  cargo test --release -p authenticator --bin authenticator tenant_isolation_tests -- --ignored --nocapture
+
 echo "==> run the service-token loop (step 06)"
 AUTH_BASE="http://localhost:$AUTH_PORT" \
   TOKEN_ENDPOINT="http://localhost:$TOKEN_PORT/internal/token" \

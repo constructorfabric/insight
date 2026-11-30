@@ -107,3 +107,4 @@ gears:
           testclient:
             public_key_paths: ["testclient.pub.pem"]
             roles: ["service", "session_admin"]
+            tenants: ["00000000-df51-5b42-9538-d2b56b7ee953"]

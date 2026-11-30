@@ -152,3 +152,6 @@ gears:
             # session_admin authorizes the admin revoke-by-user operation —
             # dev/e2e only; real registry entries earn it via a gitops PR.
             roles: ["service", "session_admin"]
+            # The only tenants testclient may mint for. docker-compose.yml sets
+            # it to TENANT_DEFAULT_ID, the tenant the dev stand seeds.
+            tenants: ["00000000-df51-5b42-9538-d2b56b7ee953"]

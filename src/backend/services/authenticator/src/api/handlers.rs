@@ -193,7 +193,7 @@ pub async fn callback(
         return login_error_redirect(&state.cfg.default_return_to, "access_denied");
     };
 
-    let idp = match oidc
+    let mut idp = match oidc
         .exchange_code_pkce(&code, &login_state.pkce_verifier, &login_state.nonce)
         .await
     {
@@ -207,15 +207,16 @@ pub async fn callback(
         }
     };
 
-    if idp.identity.tenant_id.trim().is_empty() {
+    let Ok(tenant_id) = Uuid::parse_str(idp.identity.tenant_id.trim()) else {
         tracing::warn!(
             target: "audit",
-            event = "login_denied_no_tenant",
+            event = "login_denied_invalid_tenant",
             idp_sub = %idp.identity.sub,
-            "login denied: id_token carried no tenant and no default_tenant_id is set"
+            "login denied: id_token tenant is missing or not a UUID, and no default_tenant_id is set"
         );
         return login_error_redirect(&state.cfg.default_return_to, "access_denied");
-    }
+    };
+    idp.identity.tenant_id = tenant_id.to_string();
 
     if let Some(old_token) = cookie::read(&jar)
         && let Ok(Some((old_sid, _))) = state.sessions.resolve_by_token(&old_token).await
@@ -769,6 +770,9 @@ pub async fn refresh(
     if record.expires_at <= now || record.absolute_expires_at <= now {
         return unauthenticated_clear_cookie(jar);
     }
+    if Uuid::parse_str(&record.tenant_id).is_err() {
+        return revoke_invalid_tenant_session(&state, jar, &session_id).await;
+    }
 
     if !rate_limit_or_open(&state, "refresh", &session_id, {
         crate::ratelimit::BucketSpec {
@@ -858,6 +862,23 @@ pub async fn refresh(
     refresh_ok(&state, jar, &new_token, new_expires_at, now)
 }
 
+async fn revoke_invalid_tenant_session(
+    state: &AppState,
+    jar: CookieJar,
+    session_id: &str,
+) -> Response {
+    tracing::warn!(
+        target: "audit",
+        event = "refresh_denied_invalid_tenant",
+        session_id = %session_id,
+        "refresh denied: session tenant is not a UUID; session revoked"
+    );
+    if let Err(e) = state.sessions.revoke_session(session_id).await {
+        return internal_problem("session_revoke", &e);
+    }
+    unauthenticated_clear_cookie(jar)
+}
+
 fn refresh_ok(
     state: &AppState,
     jar: CookieJar,
@@ -932,7 +953,7 @@ pub async fn sessions_list(Extension(state): Extension<Arc<AppState>>, jar: Cook
 
     let sessions = match state
         .sessions
-        .list_user_sessions(&record.person_id, now)
+        .list_user_sessions(&record.tenant_id, &record.person_id, now)
         .await
     {
         Ok(s) => s,
@@ -1020,7 +1041,11 @@ pub async fn sessions_revoke_all(
         Err(e) => return internal_problem("session_store", &e),
     };
 
-    let revoked = match state.sessions.revoke_user_sessions(&record.person_id).await {
+    let revoked = match state
+        .sessions
+        .revoke_user_sessions(&record.tenant_id, &record.person_id)
+        .await
+    {
         Ok(n) => n,
         Err(e) => return internal_problem("session_revoke_all", &e),
     };
@@ -1071,7 +1096,7 @@ pub async fn admin_revoke_user_sessions(
 
     match state
         .authn_client
-        .revoke_user_sessions(&person_id.to_string())
+        .revoke_user_sessions(&ctx, &person_id.to_string())
         .await
     {
         Ok(revoked) => {
@@ -1263,25 +1288,30 @@ async fn revoke_by_sub_fallback(
     idp_sub: &str,
 ) -> anyhow::Result<u64> {
     let session_ids = state.sessions.sessions_by_idp_sub(issuer, idp_sub).await?;
-    let mut persons: Vec<String> = Vec::new();
+    let mut persons: Vec<(String, String)> = Vec::new();
     for sid in &session_ids {
-        if let Some(record) = state.sessions.load_session(sid).await?
-            && !persons.contains(&record.person_id)
-        {
-            persons.push(record.person_id);
+        if let Some(record) = state.sessions.load_session(sid).await? {
+            let key = (record.tenant_id, record.person_id);
+            if !persons.contains(&key) {
+                persons.push(key);
+            }
         }
     }
     let mut revoked = 0u64;
-    for person_id in &persons {
+    for (tenant_id, person_id) in &persons {
         tracing::warn!(
             target: "audit",
             event = "back_channel_logout_sub_fallback",
             idp_sub,
+            tenant_id = %tenant_id,
             person_id = %person_id,
-            "back-channel logout_token carried no sid: revoking ALL sessions for this user \
+            "back-channel logout_token carried no sid: revoking ALL sessions for this user in this tenant \
              (OIDC-compliant fallback — configure the IdP to emit sid to narrow the blast radius)"
         );
-        revoked += state.sessions.revoke_user_sessions(person_id).await?;
+        revoked += state
+            .sessions
+            .revoke_user_sessions(tenant_id, person_id)
+            .await?;
     }
     Ok(revoked)
 }
@@ -1471,6 +1501,10 @@ fn internal_problem(context: &str, err: &anyhow::Error) -> Response {
         .create()
         .into_response()
 }
+
+#[cfg(test)]
+#[path = "tenant_isolation_tests.rs"]
+mod tenant_isolation_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

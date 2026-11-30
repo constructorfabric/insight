@@ -262,10 +262,10 @@ The system **MUST NOT** extend the session on any other endpoint. A stale cookie
 
 The system **MUST**:
 
-1. **Persist sessions** -- record every active session server-side with all fields needed to validate, refresh, and revoke it (person, tenants, roles snapshot, IdP linkage, IdP refresh token and expiries, timestamps, hard cap, CSRF token). Key family `{asm}:session:{session_id}`.
-2. **Maintain the token-credential mapping** `{asm}:token:{token}` to `session_id`, TTL-bounded (see 5.2, 5.4).
-3. **Store the linked JWT** at `{asm}:jwt:{session_id}` (see 5.6).
-4. **Maintain a per-user session index** for "list my devices" and "log out everywhere" in sub-linear time. Key family `{asm}:user_sessions:{person_id}`.
+1. **Persist sessions** -- record every active session server-side with all fields needed to validate, refresh, and revoke it (person, tenants, roles snapshot, IdP linkage, IdP refresh token and expiries, timestamps, hard cap, CSRF token). Key family `{asm}:session:<session_id>`.
+2. **Maintain the token-credential mapping** `{asm}:token:<token>` to `session_id`, TTL-bounded (see 5.2, 5.4).
+3. **Store the linked JWT** at `{asm}:jwt:<session_id>` (see 5.6).
+4. **Maintain a per-user session index** for "list my devices" and "log out everywhere" in sub-linear time. Key family `{asm}:user_sessions:<tenant_id>:<person_id>`, so a revoke in one tenant never reaches another tenant.
 5. **Maintain an IdP-sid lookup** resolving `(iss, idp_sid)` from back-channel logout tokens to local sessions. Key family `{asm}:sid_index:*`.
 6. **Maintain the IdP refresh schedule** `{asm}:idp_refresh_due` so the background refresher can find sessions due for refresh without scanning (see 5.12).
 7. **Make create / refresh / revoke atomic** -- session record, token mapping, linked JWT, and all indexes change in one pipeline; a partial failure **MUST NOT** leave them out of sync. Revocation deletes session **and** linked JWT together.
@@ -313,7 +313,7 @@ Session revoke/logout **MUST** delete the session and the linked JWT in one pipe
 
 The system **MUST** expose `GET /internal/authz` on the main listener as the gateway's `auth_request` target:
 
-1. Read the `__Host-sid` cookie, resolve `{asm}:token:{token}` to `session_id`, load the session; on miss return **401**.
+1. Read the `__Host-sid` cookie, resolve `{asm}:token:<token>` to `session_id`, load the session; on miss return **401**.
 2. On hit, read the linked JWT; serve it as-is while fresh, reissue ahead of expiry per 5.6.
 3. Respond `200` with the JWT in the `X-Gateway-Jwt` response header (`Bearer <jwt>`).
 4. A `200` response **MUST** carry `Cache-Control: max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)` so the gateway-side exchange cache can never serve a JWT past its travel margin. Any non-200 response **MUST** carry `Cache-Control: no-store` -- a cached 401 would lock out a user who just logged in.

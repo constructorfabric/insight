@@ -5,6 +5,19 @@ mod common;
 use authenticator_sdk::ServiceTokenClient;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
+use uuid::Uuid;
+
+const ALLOWED_TENANT: Uuid = Uuid::from_u128(0x0000_0000_df51_5b42_9538_d2b5_6b7e_e953);
+const OTHER_TENANT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_000b);
+
+fn ctx(tenant: Uuid) -> SecurityContext {
+    SecurityContext::builder()
+        .subject_id(Uuid::from_u128(1))
+        .subject_tenant_id(tenant)
+        .build()
+        .unwrap()
+}
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
@@ -74,10 +87,10 @@ async fn service_token_full_loop() {
     let endpoint = token_endpoint();
     let client =
         ServiceTokenClient::from_key_file("testclient", testclient_key_path(), &endpoint).unwrap();
-    let tenant = "tenant-a";
+    let tenant = ctx(ALLOWED_TENANT);
 
     let bearer = client
-        .bearer(tenant)
+        .bearer(&tenant)
         .await
         .expect("bearer() should mint a tenant-scoped token");
     let jwt = bearer
@@ -95,17 +108,18 @@ async fn service_token_full_loop() {
         claims.roles
     );
     assert_eq!(
-        claims.tenant_id, tenant,
+        claims.tenant_id,
+        ALLOWED_TENANT.to_string(),
         "the requested tenant is carried in the token"
     );
 
     let assertion = client.make_assertion().unwrap();
     client
-        .post(&assertion, tenant)
+        .post(&assertion, &tenant)
         .await
         .expect("first use of an assertion succeeds");
     assert!(
-        client.post(&assertion, tenant).await.is_err(),
+        client.post(&assertion, &tenant).await.is_err(),
         "a replayed assertion must be rejected"
     );
 
@@ -113,13 +127,17 @@ async fn service_token_full_loop() {
     let impostor = ServiceTokenClient::from_key_pem("testclient", &wrong_priv, &endpoint).unwrap();
     let forged = impostor.make_assertion().unwrap();
     assert!(
-        impostor.post(&forged, tenant).await.is_err(),
+        impostor.post(&forged, &tenant).await.is_err(),
         "an assertion signed with an unregistered key must be rejected"
     );
 
+    let refused = client
+        .fetch(&ctx(OTHER_TENANT))
+        .await
+        .expect_err("a tenant outside the service's allowlist must be refused");
     assert!(
-        client.fetch("").await.is_err(),
-        "a service token must name a tenant; an unscoped request is rejected"
+        format!("{refused:?}").contains("403"),
+        "refusal must be 403, got {refused:?}"
     );
 }
 

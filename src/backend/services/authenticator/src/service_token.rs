@@ -29,6 +29,7 @@ const SERVICE_SUBJECT_TYPE: &str = "service";
 struct RegistryEntry {
     keys: Vec<DecodingKey>,
     roles: Vec<String>,
+    tenants: Vec<Uuid>,
 }
 
 pub struct ServiceRegistry {
@@ -68,11 +69,21 @@ impl ServiceRegistry {
                     )
                 })?);
             }
+            let tenants = entry
+                .tenants
+                .iter()
+                .map(|t| {
+                    Uuid::parse_str(t).with_context(|| {
+                        format!("service_tokens.services.{name}.tenants: {t:?} is not a UUID")
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?;
             entries.insert(
                 name.clone(),
                 RegistryEntry {
                     keys,
                     roles: entry.roles.clone(),
+                    tenants,
                 },
             );
         }
@@ -159,7 +170,7 @@ fn build_service_claims(
     cfg: &AuthenticatorConfig,
     service: &str,
     registry_roles: &[String],
-    tenant_id: &str,
+    tenant_id: Uuid,
     now: u64,
 ) -> GatewayClaims {
     let mut roles = registry_roles.to_vec();
@@ -172,7 +183,7 @@ fn build_service_claims(
     );
     GatewayClaims {
         sub: subject.to_string(),
-        tenant_id: tenant_id.to_owned(),
+        tenant_id: tenant_id.to_string(),
         roles,
         sub_type: SERVICE_SUBJECT_TYPE.to_owned(),
         sid: format!("service:{service}"),
@@ -237,13 +248,13 @@ async fn token_handler(
             "TENANT_REQUIRED",
         );
     }
-    if requested_tenant.contains(',') {
+    let Ok(requested_tenant) = Uuid::parse_str(requested_tenant) else {
         return bad_request(
             "tenant_id",
-            "a service token must name exactly one tenant",
-            "MULTIPLE_TENANTS",
+            "a service token must name exactly one tenant UUID",
+            "INVALID_TENANT",
         );
-    }
+    };
 
     let verified = match verify_assertion(
         &state.service_registry,
@@ -258,6 +269,23 @@ async fn token_handler(
             return unauthenticated(reason);
         }
     };
+
+    let Some(entry) = state.service_registry.get(&verified.service) else {
+        return unauthenticated("unknown_service");
+    };
+    if !entry.tenants.contains(&requested_tenant) {
+        tracing::warn!(
+            target: "audit",
+            event = "service_token_denied_tenant",
+            service = %verified.service,
+            tenant_id = %requested_tenant,
+            "service token denied: tenant not in the service's allowlist"
+        );
+        return ServiceTokenError::permission_denied()
+            .with_reason("tenant_not_allowed")
+            .create()
+            .into_response();
+    }
 
     let now = now_secs();
     let guard_ttl = verified.exp.saturating_sub(now) + st.clock_skew_leeway_seconds;
@@ -279,10 +307,6 @@ async fn token_handler(
                 .into_response();
         }
     }
-
-    let Some(entry) = state.service_registry.get(&verified.service) else {
-        return unauthenticated("unknown_service");
-    };
 
     let claims = build_service_claims(
         &state.cfg,
@@ -384,6 +408,10 @@ fn bad_request(field: &str, message: &str, code: &str) -> Response {
 }
 
 #[cfg(test)]
+#[path = "service_token_tenant_isolation_tests.rs"]
+mod tenant_isolation_tests;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
@@ -423,6 +451,7 @@ mod tests {
                 public_keys: vec![pub_pem.to_owned()],
                 public_key_paths: vec![],
                 roles: vec!["service".to_owned()],
+                tenants: vec![Uuid::from_u128(0xa).to_string()],
             },
         );
         let cfg = ServiceTokensConfig {
@@ -481,6 +510,21 @@ mod tests {
             verify_assertion(&reg, AUD, 60, 30, &a).unwrap_err(),
             "unknown_service"
         );
+    }
+
+    #[test]
+    fn registry_refuses_a_tenant_allowlist_entry_that_is_not_a_uuid() {
+        let (_, pub_pem) = keypair();
+        let mut cfg = ServiceTokensConfig::default();
+        cfg.services.insert(
+            "testclient".to_owned(),
+            crate::config::ServiceRegistryEntry {
+                public_keys: vec![pub_pem],
+                tenants: vec!["tenant-a".to_owned()],
+                ..Default::default()
+            },
+        );
+        assert!(ServiceRegistry::build(&cfg).is_err());
     }
 
     #[test]
@@ -558,7 +602,7 @@ mod tests {
             jwt_audience: "internal-services".to_owned(),
             ..Default::default()
         };
-        let claims = build_service_claims(&cfg, "seeder", &[], "", 1_000);
+        let claims = build_service_claims(&cfg, "seeder", &[], Uuid::from_u128(0xa), 1_000);
         assert_eq!(
             claims.sub,
             Uuid::new_v5(&Uuid::NAMESPACE_URL, b"service:seeder").to_string()
@@ -566,7 +610,7 @@ mod tests {
         assert_eq!(claims.sub_type, "service");
         assert_eq!(claims.sid, "service:seeder");
         assert!(claims.roles.contains(&"service".to_owned()));
-        assert_eq!(claims.tenant_id, "");
+        assert_eq!(claims.tenant_id, Uuid::from_u128(0xa).to_string());
         assert_eq!(claims.exp, 1_000 + cfg.service_tokens.token_ttl_seconds);
     }
 
@@ -577,7 +621,7 @@ mod tests {
             &cfg,
             "perms",
             &["service".to_owned(), "revoke".to_owned()],
-            "t-1",
+            Uuid::from_u128(0xb),
             1_000,
         );
         assert_eq!(
@@ -585,6 +629,6 @@ mod tests {
             1,
             "service role must not be duplicated"
         );
-        assert_eq!(claims.tenant_id, "t-1");
+        assert_eq!(claims.tenant_id, Uuid::from_u128(0xb).to_string());
     }
 }

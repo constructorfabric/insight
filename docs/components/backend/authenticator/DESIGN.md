@@ -78,7 +78,7 @@ The authenticator is a plain HTTP service: no proxying, no K8s API access, no st
 | Requirement | Design Response |
 |---|---|
 | `cpt-insightspec-fr-auth-oidc-login` | Confidential OIDC client with PKCE; IdP tokens stored in the session record only; session-fixation revoke on callback |
-| `cpt-insightspec-fr-auth-session-model` | Stable `session_id` (UUIDv7) keys everything; `{asm}:token:{token}` mapping is the only rotating artifact |
+| `cpt-insightspec-fr-auth-session-model` | Stable `session_id` (UUIDv7) keys everything; `{asm}:token:<token>` mapping is the only rotating artifact |
 | `cpt-insightspec-fr-auth-session-cookie` | `__Host-`-prefixed opaque cookie, TTL 600 s default, set on `/auth/callback` |
 | `cpt-insightspec-fr-auth-session-refresh` | New mapping write + old-mapping grace TTL; `refresh_at` with 90 s margin and 120 s jitter window |
 | `cpt-insightspec-fr-auth-session-store` | Redis keyspace in 3.7: session HASH, token mapping, linked JWT, ZSET index, sid index, refresh-due ZSET; MULTI/EXEC pipelines |
@@ -257,12 +257,12 @@ The authenticator is an idiomatic gears-rust gear built on the published `cf-gea
 
 | Entity | Purpose | Storage |
 |---|---|---|
-| `Session` | Active login of one user on one device; stable identity (`session_id`, UUIDv7); holds person, tenants, roles snapshot, IdP linkage, IdP refresh token, expiries, CSRF token | Redis HASH `{asm}:session:{session_id}` |
-| `SessionToken` | Rotating cookie credential; maps token to `session_id` | Redis STRING `{asm}:token:{token}` |
-| `LinkedJwt` | The signed gateway JWT linked 1:1 to the session | Redis STRING `{asm}:jwt:{session_id}` |
-| `UserSessionIndex` | All `session_id`s for one person, scored by expiry | Redis ZSET `{asm}:user_sessions:{person_id}` |
-| `SidIndex` | Map (OIDC issuer, OIDC sid) to local sessions | Redis SET `{asm}:sid_index:{iss}:{idp_sid}` |
-| `LoginState` | Per-login transient state (PKCE verifier, nonce) | Redis HASH `{asm}:login_state:{state}`, TTL 5 min |
+| `Session` | Active login of one user on one device; stable identity (`session_id`, UUIDv7); holds person, tenants, roles snapshot, IdP linkage, IdP refresh token, expiries, CSRF token | Redis HASH `{asm}:session:<session_id>` |
+| `SessionToken` | Rotating cookie credential; maps token to `session_id` | Redis STRING `{asm}:token:<token>` |
+| `LinkedJwt` | The signed gateway JWT linked 1:1 to the session | Redis STRING `{asm}:jwt:<session_id>` |
+| `UserSessionIndex` | All `session_id`s for one person, scored by expiry | Redis ZSET `{asm}:user_sessions:<tenant_id>:<person_id>` |
+| `SidIndex` | Map (OIDC issuer, OIDC sid) to local sessions | Redis SET `{asm}:sid_index:<iss>:<idp_sid>` |
+| `LoginState` | Per-login transient state (PKCE verifier, nonce) | Redis HASH `{asm}:login_state:<state>`, TTL 5 min |
 | `IdpRefreshSchedule` | Sessions due for IdP token refresh, scored by due time | Redis ZSET `{asm}:idp_refresh_due` |
 | `ServiceRegistryEntry` | Service name, public key(s) (inline or by file path), allowed roles | Gitops-reviewable config (mounted) |
 | `SigningKey` | Current + previous JWT signing keys | Mounted K8s Secret, in-process cache |
@@ -367,7 +367,7 @@ Does not call the OIDC provider. Does not authenticate requests by itself. Does 
 The gateway's `auth_request` target -- the session check and JWT injection behind one subrequest.
 
 ##### Responsibility scope
-`GET /internal/authz`: resolve `{asm}:token:{token}` to `session_id`, load session, read the linked JWT; under the reissue age, return it as-is; past it, rebuild claims from the session record, sign, `SET {asm}:jwt:{session_id} NX EX` (parallel requests converge on one canonical JWT), return the winner. Emit `X-Gateway-Jwt` and the `Cache-Control` header (`max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)` on 200, `no-store` otherwise).
+`GET /internal/authz`: resolve `{asm}:token:<token>` to `session_id`, load session, read the linked JWT; under the reissue age, return it as-is; past it, rebuild claims from the session record, sign, `SET {asm}:jwt:{session_id} NX EX` (parallel requests converge on one canonical JWT), return the winner. Emit `X-Gateway-Jwt` and the `Cache-Control` header (`max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)` on 200, `no-store` otherwise).
 
 ##### Responsibility boundaries
 Never writes session state other than the JWT slot. Never sets cookies (the subrequest response's `Set-Cookie` would be discarded by nginx anyway). No correlation-id generation -- the response is cacheable; correlation ids are minted at the edge.
@@ -735,7 +735,7 @@ This module's "database" is Redis. All keys carry the `{asm}:` prefix (authentic
 ```mermaid
 graph LR
     P[person_id]
-    IDX["{asm}:user_sessions:{person_id}<br/>ZSET - score = expires_at"]
+    IDX["{asm}:user_sessions:{tenant_id}:{person_id}<br/>ZSET - score = expires_at"]
     S["{asm}:session:{session_id}<br/>HASH"]
     T1["{asm}:token:{token}<br/>STRING -> session_id"]
     T2["{asm}:token:{old_token}<br/>STRING -> session_id (grace TTL)"]
@@ -754,7 +754,7 @@ graph LR
     S -. scheduled refresh .-> DUE
 ```
 
-#### Key: `{asm}:token:{token}`
+#### Key: `{asm}:token:<token>`
 
 **Type**: Redis STRING. Value: `session_id`.
 
@@ -762,7 +762,7 @@ graph LR
 
 **TTL**: session `expires_at` for the live mapping; `grace_ms` (PX) for the superseded one.
 
-#### Key: `{asm}:session:{session_id}`
+#### Key: `{asm}:session:<session_id>`
 
 **Type**: Redis HASH. Keyed by the **stable** `session_id` (UUIDv7), never by the cookie value.
 
@@ -788,7 +788,7 @@ graph LR
 
 **Redis TTL**: matches `expires_at`; re-set on every refresh.
 
-#### Key: `{asm}:jwt:{session_id}`
+#### Key: `{asm}:jwt:<session_id>`
 
 **Type**: Redis STRING. Value: the full signed gateway JWT.
 
@@ -796,9 +796,11 @@ graph LR
 
 **TTL**: `jwt_reissue_after_seconds` on NX fill; bounded overall by the session's lifecycle.
 
-#### Key: `{asm}:user_sessions:{person_id}`
+#### Key: `{asm}:user_sessions:<tenant_id>:<person_id>`
 
 **Type**: Redis ZSET. Member: `session_id`. Score: `expires_at`.
+
+**Tenant scope**: the key holds the tenant of the session. "Log out everywhere", admin revoke by person, and the back-channel `sub` fallback revoke sessions in one tenant only. Admin revoke uses the tenant of the caller's `SecurityContext`. Indexes from builds that keyed by person only are not read; their sessions expire at their TTL.
 
 **Why ZSET, not SET** (DD-BFF-03): active sessions, expired entries, and inline cleanup are each one `ZRANGEBYSCORE` / `ZREMRANGEBYSCORE`. Rotation never touches this index -- members are stable `session_id`s; only refresh updates the score.
 
@@ -806,21 +808,21 @@ graph LR
 
 **Upgrade from pre-TTL builds**: indexes written before this scheme carry no TTL, and writer-driven cleanup only reaches indexes a writer touches. Flush `{asm}:*` at upgrade (sessions are ephemeral; users re-login); otherwise pre-upgrade sessions live out their TTL with a possible listing/revocation blind spot.
 
-#### Key: `{asm}:sid_index:{iss}:{idp_sid}`
+#### Key: `{asm}:sid_index:<iss>:<idp_sid>`
 
 **Type**: Redis SET of `session_id`.
 
 **Purpose**: Resolve back-channel `logout_token` (`iss` + `sid`) to local sessions. Never churned by rotation.
 
-#### Key: `{asm}:login_state:{state}`
+#### Key: `{asm}:login_state:<state>`
 
 **Type**: Redis HASH. Fields: `pkce_verifier`, `nonce`, `redirect_to`, `override_email` (view-as target, DD-AUTH-09; empty on normal logins). **TTL**: 5 minutes, one-shot. The live count is capped (layer-2 rate limiting).
 
-#### Key: `{asm}:logout_jti:{iss}:{jti}`
+#### Key: `{asm}:logout_jti:<iss>:<jti>`
 
 **Type**: Redis STRING presence flag, `SET NX`. Replay guard for back-channel logout tokens. **TTL**: `(iat + max_clock_skew + grace) - now`. The same pattern guards `/internal/token` assertion `jti`s (next key).
 
-#### Key: `{asm}:svc_jti:{service}:{jti}`
+#### Key: `{asm}:svc_jti:<service>:<jti>`
 
 **Type**: Redis STRING presence flag, `SET NX EX`. One-shot replay guard for RFC 7523 service-token client assertions (DD-AUTH-05): the token issuer sets it the first time a `jti` is seen for a service and rejects any later reuse. **TTL**: the assertion's remaining lifetime plus `service_tokens.clock_skew_leeway_seconds`, so an assertion cannot be replayed within its own validity window and the key expires once it no longer could be accepted.
 
@@ -830,7 +832,7 @@ graph LR
 
 **Purpose**: The refresher's schedule -- `ZRANGEBYSCORE ... 0 now`, no scanning. Maintained in the same pipelines as the session record.
 
-#### Key: `{asm}:sub_index:{iss}:{idp_sub}`
+#### Key: `{asm}:sub_index:<iss>:<idp_sub>`
 
 **Type**: Redis SET of `session_id`. Maintained in the create/revoke pipelines like the sid index.
 
@@ -842,13 +844,13 @@ graph LR
 
 **Purpose**: Counts live `{asm}:login_state:*` entries for the layer-2 login cap (counting via SCAN per login would be pathological). Written/removed in the login-state pipelines; the janitor trims expired members.
 
-#### Key: `{asm}:rl:{class}:{key}`
+#### Key: `{asm}:rl:<class>:<key>`
 
 **Type**: Redis HASH (`tokens`, `ts`), driven by an atomic Lua token-bucket script; self-expiring.
 
-**Purpose**: Layer-2 rate-limit buckets — `{asm}:rl:refresh:{session_id}` and `{asm}:rl:callback:{state}` (DESIGN section 4.4).
+**Purpose**: Layer-2 rate-limit buckets — `{asm}:rl:refresh:<session_id>` and `{asm}:rl:callback:<state>` (DESIGN section 4.4).
 
-#### Keys: `{asm}:leader:{worker}`, `{asm}:refresh_lock:{session_id}`
+#### Keys: `{asm}:leader:<worker>`, `{asm}:refresh_lock:<session_id>`
 
 **Type**: Redis STRING locks (`SET NX PX`).
 
@@ -935,7 +937,7 @@ Service tokens (DD-AUTH-05) are configured under a nested `service_tokens` secti
 | `service_tokens.public_key_dir` | *(empty)* | Directory that relative `public_key_paths` resolve against. Env-overridable so dev/e2e can point it at a generated-key dir without committing key material. |
 | `service_tokens.services` | `{}` | The registry: service name -> entry (below). |
 
-Each registry entry names the service's public key(s) either **inline** (`public_keys`, used by prod/gitops -- public keys are not secrets) or by **file** (`public_key_paths`, resolved against `public_key_dir`, used by dev/e2e so no key material is committed); the two are merged. There is **no per-service tenant flag** -- service tokens are always tenant-scoped (see DD-AUTH-05):
+Each registry entry names the service's public key(s) either **inline** (`public_keys`, used by prod/gitops -- public keys are not secrets) or by **file** (`public_key_paths`, resolved against `public_key_dir`, used by dev/e2e so no key material is committed); the two are merged. Service tokens are always tenant-scoped (see DD-AUTH-05). Each entry lists the tenant UUIDs the service may mint a token for in `tenants`. The token endpoint refuses a tenant that is not a UUID (400) or not in the list (403):
 
 ```yaml
 service_tokens:
@@ -954,9 +956,10 @@ service_tokens:
           -----END PUBLIC KEY-----
       # public_key_paths: ["<service>.pub.pem"]
       roles: ["service"]      # baked into the token; "service" is always added
+      tenants: ["<tenant-uuid>"]  # required; a list or one space-separated string
 ```
 
-Validation at boot: every registered entry must carry at least one key (inline or by path) -- each is parsed into a verifier, so a malformed or missing key fails the gear at boot, not on the first request -- and `audience` must be non-empty whenever `services` is non-empty, and `token_bind_addr` must differ from the main `bind_addr`. The assertion `jti` replay guard reuses the `logout_jti` `SET NX EX` pattern under `{asm}:svc_jti:{service}:{jti}` (see 3.7). Dev/compose seed a single `testclient` entry via `public_key_paths`; the keypair is **generated at bring-up** (like the gateway signing key) and never committed. No real registry entry ships in the chart by default.
+Validation at boot: every registered entry must carry at least one key (inline or by path) and at least one tenant UUID -- each is parsed into a verifier, so a malformed or missing key fails the gear at boot, not on the first request -- and `audience` must be non-empty whenever `services` is non-empty, and `token_bind_addr` must differ from the main `bind_addr`. The assertion `jti` replay guard reuses the `logout_jti` `SET NX EX` pattern under `{asm}:svc_jti:<service>:<jti>` (see 3.7). Dev/compose seed a single `testclient` entry via `public_key_paths`; the keypair is **generated at bring-up** (like the gateway signing key) and never committed. No real registry entry ships in the chart by default.
 
 ### 3.10 Gear Anatomy
 
@@ -1031,7 +1034,7 @@ Decisions that predate this spec, recorded here with their original IDs (code an
 - **DD-BFF-02 -- Explicit session refresh, no sliding TTL**: only `POST /auth/refresh` extends the session; API traffic never does. Unchanged (TTL default now 600 s).
 - **DD-BFF-03 -- ZSET for the user-session index**: score = expiry makes listing and inline cleanup O(log N). Unchanged; members are now stable `session_id`s, so rotation no longer touches the index at all.
 - **DD-BFF-09 -- Workers coordinate via Redis lock**: one leader per pass, no extra K8s objects. Unchanged; now also covers the IdP refresher.
-- **DD-ROUTER-03 -- Redis-backed JWT storage (not in-memory)**: multi-pod correctness and single-DEL invalidation. Unchanged in spirit; the key is now `{asm}:jwt:{session_id}` with a login-time fill instead of `router:jwt_cache:{sid}` with a lazy fill.
+- **DD-ROUTER-03 -- Redis-backed JWT storage (not in-memory)**: multi-pod correctness and single-DEL invalidation. Unchanged in spirit; the key is now `{asm}:jwt:<session_id>` with a login-time fill instead of `router:jwt_cache:{sid}` with a lazy fill.
 - **DD-ROUTER-09 -- JWT storage size cap**: bounded by per-entry TTL plus Redis `allkeys-lru`; losing an entry only costs a re-sign. Unchanged.
 - **DD-ROUTER-10 -- Fill uses `SET ... NX EX`**: parallel reissues converge on one canonical JWT per session per window. Unchanged, applied to the reissue-ahead path.
 
@@ -1044,7 +1047,7 @@ Decisions that predate this spec, recorded here with their original IDs (code an
 
 ### DD-AUTH-01: JWT Minted at Login, Linked 1:1 to the Session
 
-**Decision**: The gateway JWT is created at `/auth/callback` in the same pipeline as the session, stored at `{asm}:jwt:{session_id}`, served as-is while under the reissue age, and reissued ahead of expiry.
+**Decision**: The gateway JWT is created at `/auth/callback` in the same pipeline as the session, stored at `{asm}:jwt:<session_id>`, served as-is while under the reissue age, and reissued ahead of expiry.
 
 **Why**:
 - The hot path becomes two Redis reads -- no signing, no claim rebuilding per request.
@@ -1055,7 +1058,7 @@ Decisions that predate this spec, recorded here with their original IDs (code an
 
 ### DD-AUTH-02: Session Identity / Credential Split
 
-**Decision**: Stable `session_id` (UUIDv7) as the universal server-side key and JWT `sid`; the cookie value is only an `{asm}:token:{token}` mapping. Rotation = write new mapping + let the old one expire after `grace_ms`. No `RENAME`, no ZSET member replacement, no sid-index churn, no dedicated swap/grace key family.
+**Decision**: Stable `session_id` (UUIDv7) as the universal server-side key and JWT `sid`; the cookie value is only an `{asm}:token:<token>` mapping. Rotation = write new mapping + let the old one expire after `grace_ms`. No `RENAME`, no ZSET member replacement, no sid-index churn, no dedicated swap/grace key family.
 
 **Why**:
 - Conflating cookie value = session id = Redis key = `sid` claim was the actual bug behind the earlier design's stale-`sid` problem and heavyweight rotation pipeline.
@@ -1135,7 +1138,7 @@ Decisions that predate this spec, recorded here with their original IDs (code an
 
 ### DD-AUTH-10: Single-Slot Session Keyspace (`{asm}:` Hash Tag)
 
-**Decision**: The session-management key prefix is the Redis Cluster hash tag itself: every key starts with `{asm}:`, so all session keys hash to one cluster slot.
+**Decision**: The session-management key prefix is the Redis Cluster hash tag itself: every key starts with `{asm}:`, so all session keys hash to one cluster slot. In key names in this document, `{asm}` is literal text and `<name>` is a value.
 
 **Why**: The store's guarantees rest on multi-key atomics — the `MULTI/EXEC` create/revoke pipelines, the 4-key rotation CAS, and the guarded refresh store — and Redis Cluster only permits them within one slot. A shared tag preserves every one of them verbatim. Finer-grained tags cannot work here: the token→session lookup knows only the cookie token (no tag derivable), and the refresh schedule and login-state cap are deliberately global structures. Sharding is not the goal — auth traffic is orders of magnitude below one shard's capacity — cluster support is about HA and infra standardization, and a replica-backed slot preserves both.
 

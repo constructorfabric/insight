@@ -138,8 +138,8 @@ impl KeyStore {
 
     pub fn sign(&self, claims: &GatewayClaims) -> anyhow::Result<String> {
         anyhow::ensure!(
-            !claims.tenant_id.trim().is_empty(),
-            "refusing to sign a gateway JWT with an empty tenant_id (sub={})",
+            uuid::Uuid::parse_str(&claims.tenant_id).is_ok(),
+            "refusing to sign a gateway JWT whose tenant_id is not a UUID (sub={})",
             claims.sub
         );
         let mut header = Header::new(Algorithm::ES256);
@@ -150,8 +150,8 @@ impl KeyStore {
 
     pub fn sign_mcp_access_token(&self, claims: &McpAccessClaims) -> anyhow::Result<String> {
         anyhow::ensure!(
-            !claims.tenant_id.trim().is_empty(),
-            "refusing to sign an MCP access token with an empty tenant_id"
+            uuid::Uuid::parse_str(&claims.tenant_id).is_ok(),
+            "refusing to sign an MCP access token whose tenant_id is not a UUID"
         );
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(self.current.kid.clone());
@@ -208,6 +208,8 @@ mod tests {
     use p256::elliptic_curve::Generate as _;
     use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
 
+    const TENANT: &str = "00000000-0000-4000-8000-00000000000a";
+
     fn gen_pem() -> String {
         p256::SecretKey::generate()
             .to_pkcs8_pem(LineEnding::LF)
@@ -218,7 +220,7 @@ mod tests {
     fn sample_claims() -> GatewayClaims {
         GatewayClaims {
             sub: "person-123".to_owned(),
-            tenant_id: "t-a".to_owned(),
+            tenant_id: TENANT.to_owned(),
             roles: vec!["user".to_owned(), "admin".to_owned()],
             sub_type: "user".to_owned(),
             sid: "sid-xyz".to_owned(),
@@ -241,26 +243,20 @@ mod tests {
 
         let claims = store.verify(&jwt, "internal-services").unwrap();
         assert_eq!(claims.sub, "person-123");
-        assert_eq!(claims.tenant_id, "t-a");
+        assert_eq!(claims.tenant_id, TENANT);
         assert_eq!(claims.roles, vec!["user", "admin"]);
         assert_eq!(claims.sub_type, "user");
         assert_eq!(claims.aud, "internal-services");
     }
 
     #[test]
-    fn sign_refuses_empty_tenant() {
+    fn sign_refuses_a_tenant_that_is_not_a_uuid() {
         let store = KeyStore::from_pem_for_test(&gen_pem()).unwrap();
-        let mut claims = sample_claims();
-        claims.tenant_id = String::new();
-        assert!(
-            store.sign(&claims).is_err(),
-            "empty tenant_id must be refused"
-        );
-        claims.tenant_id = "   ".to_owned();
-        assert!(
-            store.sign(&claims).is_err(),
-            "whitespace tenant_id must be refused"
-        );
+        for bad in ["", "   ", "t-a", "tenant-a,tenant-b"] {
+            let mut claims = sample_claims();
+            claims.tenant_id = bad.to_owned();
+            assert!(store.sign(&claims).is_err(), "{bad:?} must be refused");
+        }
     }
 
     #[test]

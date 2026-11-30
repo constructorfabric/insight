@@ -190,8 +190,8 @@ fn token_key(token: &str) -> String {
 fn jwt_key(session_id: &str) -> String {
     format!("{{asm}}:jwt:{session_id}")
 }
-fn user_sessions_key(person_id: &str) -> String {
-    format!("{{asm}}:user_sessions:{person_id}")
+fn user_sessions_key(tenant_id: &str, person_id: &str) -> String {
+    format!("{{asm}}:user_sessions:{tenant_id}:{person_id}")
 }
 fn sid_index_key(iss: &str, idp_sid: &str) -> String {
     format!("{{asm}}:sid_index:{iss}:{idp_sid}")
@@ -358,7 +358,7 @@ impl SessionManager {
                 .with_expiration(redis::SetExpiry::EX(s.jwt_reissue_after_seconds)),
         )
         .ignore();
-        let ukey = user_sessions_key(&r.person_id);
+        let ukey = user_sessions_key(&r.tenant_id, &r.person_id);
         let created = i64::try_from(r.created_at).unwrap_or(0);
         let absolute = i64::try_from(r.absolute_expires_at).unwrap_or(i64::MAX);
         pipe.zrembyscore(&ukey, 0, created).ignore();
@@ -375,7 +375,7 @@ impl SessionManager {
             .arg("GT")
             .ignore();
         if !r.impersonator_person_id.is_empty() {
-            let ikey = user_sessions_key(&r.impersonator_person_id);
+            let ikey = user_sessions_key(&r.tenant_id, &r.impersonator_person_id);
             pipe.zrembyscore(&ikey, 0, created).ignore();
             pipe.zadd(&ikey, &s.session_id, absolute).ignore();
             pipe.cmd("EXPIREAT")
@@ -513,7 +513,7 @@ impl SessionManager {
             .key(session_key(session_id))
             .key(token_key(new_token))
             .key(token_key(&record.current_token))
-            .key(user_sessions_key(&record.person_id))
+            .key(user_sessions_key(&record.tenant_id, &record.person_id))
             .arg(presented_token)
             .arg(session_id)
             .arg(expires_at)
@@ -782,12 +782,17 @@ impl SessionManager {
 
     pub async fn list_user_sessions(
         &self,
+        tenant_id: &str,
         person_id: &str,
         now: u64,
     ) -> anyhow::Result<Vec<(String, SessionRecord)>> {
         let mut conn = self.conn.clone();
         let session_ids: Vec<String> = conn
-            .zrangebyscore(user_sessions_key(person_id), format!("({now}"), "+inf")
+            .zrangebyscore(
+                user_sessions_key(tenant_id, person_id),
+                format!("({now}"),
+                "+inf",
+            )
             .await
             .context("list user sessions by score")?;
         let mut out = Vec::with_capacity(session_ids.len());
@@ -809,11 +814,14 @@ impl SessionManager {
         pipe.del(session_key(session_id)).ignore();
         pipe.del(jwt_key(session_id)).ignore();
         pipe.del(token_key(&r.current_token)).ignore();
-        pipe.zrem(user_sessions_key(&r.person_id), session_id)
+        pipe.zrem(user_sessions_key(&r.tenant_id, &r.person_id), session_id)
             .ignore();
         if !r.impersonator_person_id.is_empty() {
-            pipe.zrem(user_sessions_key(&r.impersonator_person_id), session_id)
-                .ignore();
+            pipe.zrem(
+                user_sessions_key(&r.tenant_id, &r.impersonator_person_id),
+                session_id,
+            )
+            .ignore();
         }
         if let Some(sid) = &r.idp_sid {
             pipe.srem(sid_index_key(&r.idp_iss, sid), session_id)
@@ -830,9 +838,13 @@ impl SessionManager {
         Ok(true)
     }
 
-    pub async fn revoke_user_sessions(&self, person_id: &str) -> anyhow::Result<u64> {
+    pub async fn revoke_user_sessions(
+        &self,
+        tenant_id: &str,
+        person_id: &str,
+    ) -> anyhow::Result<u64> {
         let mut conn = self.conn.clone();
-        let ukey = user_sessions_key(person_id);
+        let ukey = user_sessions_key(tenant_id, person_id);
         let session_ids: Vec<String> = conn
             .zrange(&ukey, 0, -1)
             .await

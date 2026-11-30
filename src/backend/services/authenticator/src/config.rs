@@ -126,6 +126,8 @@ pub struct ServiceRegistryEntry {
     pub public_keys: Vec<String>,
     pub public_key_paths: Vec<String>,
     pub roles: Vec<String>,
+    #[serde(deserialize_with = "de_list")]
+    pub tenants: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -233,7 +235,7 @@ pub struct AuthenticatorConfig {
     pub jwt_audience: String,
 
     pub redirect_uri: String,
-    #[serde(deserialize_with = "de_scopes")]
+    #[serde(deserialize_with = "de_list")]
     pub oidc_scopes: Vec<String>,
     pub default_return_to: String,
     pub return_to_prefix: String,
@@ -260,7 +262,7 @@ pub struct AuthenticatorConfig {
     pub mcp_oauth: McpOAuthConfig,
 }
 
-fn de_scopes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+fn de_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum ListOrStr {
@@ -411,36 +413,49 @@ impl AuthenticatorConfig {
             "return_to_prefix {prefix:?} must be a site-relative path prefix ending in '/'"
         );
 
-        let st = &self.service_tokens;
-        anyhow::ensure!(
-            !st.token_bind_addr.trim().is_empty(),
-            "service_tokens.token_bind_addr is required (empty)"
-        );
-        anyhow::ensure!(
-            st.token_bind_addr != self.bind_addr,
-            "service_tokens.token_bind_addr ({}) must differ from bind_addr",
-            st.token_bind_addr
-        );
-        if !st.services.is_empty() {
-            anyhow::ensure!(
-                !st.audience.trim().is_empty(),
-                "service_tokens.audience is required when services are registered"
-            );
-            anyhow::ensure!(
-                st.assertion_max_lifetime_seconds > 0,
-                "service_tokens.assertion_max_lifetime_seconds must be > 0"
-            );
-            for (name, entry) in &st.services {
-                anyhow::ensure!(
-                    !entry.public_keys.is_empty() || !entry.public_key_paths.is_empty(),
-                    "service_tokens.services.{name} has no public_keys or public_key_paths"
-                );
-            }
-        }
-
+        validate_service_tokens(&self.service_tokens, &self.bind_addr)?;
         validate_mcp_oauth(&self.mcp_oauth)?;
         Ok(())
     }
+}
+
+fn validate_service_tokens(st: &ServiceTokensConfig, bind_addr: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !st.token_bind_addr.trim().is_empty(),
+        "service_tokens.token_bind_addr is required (empty)"
+    );
+    anyhow::ensure!(
+        st.token_bind_addr != bind_addr,
+        "service_tokens.token_bind_addr ({}) must differ from bind_addr",
+        st.token_bind_addr
+    );
+    if !st.services.is_empty() {
+        anyhow::ensure!(
+            !st.audience.trim().is_empty(),
+            "service_tokens.audience is required when services are registered"
+        );
+        anyhow::ensure!(
+            st.assertion_max_lifetime_seconds > 0,
+            "service_tokens.assertion_max_lifetime_seconds must be > 0"
+        );
+        for (name, entry) in &st.services {
+            anyhow::ensure!(
+                !entry.public_keys.is_empty() || !entry.public_key_paths.is_empty(),
+                "service_tokens.services.{name} has no public_keys or public_key_paths"
+            );
+            anyhow::ensure!(
+                !entry.tenants.is_empty(),
+                "service_tokens.services.{name}.tenants is required (empty)"
+            );
+            for tenant in &entry.tenants {
+                anyhow::ensure!(
+                    uuid::Uuid::parse_str(tenant).is_ok(),
+                    "service_tokens.services.{name}.tenants entry {tenant:?} is not a UUID"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_required_fields(config: &AuthenticatorConfig) -> anyhow::Result<()> {
@@ -689,6 +704,39 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
     }
 
     #[test]
+    fn every_service_must_name_the_tenant_uuids_it_may_mint_for() {
+        let service = |tenants: &[&str]| ServiceRegistryEntry {
+            public_key_paths: vec!["svc.pub.pem".to_owned()],
+            tenants: tenants.iter().map(|t| (*t).to_owned()).collect(),
+            ..ServiceRegistryEntry::default()
+        };
+        let config_with = |entry: ServiceRegistryEntry| {
+            let mut cfg = valid_config();
+            cfg.service_tokens.audience = "http://authn:8093/internal/token".to_owned();
+            cfg.service_tokens.services = HashMap::from([("svc".to_owned(), entry)]);
+            cfg
+        };
+
+        assert!(
+            config_with(service(&["00000000-0000-4000-8000-00000000000a"]))
+                .validate()
+                .is_ok()
+        );
+        for bad in [&[][..], &["tenant-a"][..], &[""][..]] {
+            assert!(
+                config_with(service(bad)).validate().is_err(),
+                "should reject tenants {bad:?}"
+            );
+        }
+
+        let entry: ServiceRegistryEntry = serde_yaml::from_str(
+            "tenants: \"00000000-0000-4000-8000-00000000000a 00000000-0000-4000-8000-00000000000b\"",
+        )
+        .expect("a space-separated env string parses");
+        assert_eq!(entry.tenants.len(), 2);
+    }
+
+    #[test]
     fn dev_config_service_tokens_deserialize_and_build() {
         use p256::SecretKey;
         use p256::elliptic_curve::Generate as _;
@@ -702,6 +750,10 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
         assert!(st.audience.contains("/internal/token"));
         let testclient = st.services.get("testclient").expect("testclient entry");
         assert_eq!(testclient.public_key_paths, vec!["testclient.pub.pem"]);
+        assert_eq!(
+            testclient.tenants,
+            vec!["00000000-df51-5b42-9538-d2b56b7ee953"]
+        );
         assert!(
             testclient.public_keys.is_empty(),
             "no key material should be committed inline in the dev config"

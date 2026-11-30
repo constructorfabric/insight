@@ -47,8 +47,10 @@ serviceTokens:
   # Directory that relative `public_key_paths` resolve against (leave empty to
   # use absolute paths or inline `public_keys`).
   publicKeyDir: ""
-  # name -> { public_keys: [<inline PEM>...] | public_key_paths: [<file>...], roles: [...] }
-  # Service tokens are always tenant-scoped; there is no per-service tenant flag.
+  # name -> { public_keys: [<inline PEM>...] | public_key_paths: [<file>...], roles: [...],
+  #          tenants: [<tenant UUID>...] }
+  # Service tokens are always tenant-scoped. `tenants` (required) lists the only
+  # tenants the service may mint a token for; any other tenant is refused.
   services: {}
 
 # CSRF Origin-allowlist fallback (PRD 5.11) for state-changing /auth/*
