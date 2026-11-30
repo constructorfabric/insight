@@ -159,13 +159,6 @@ def test_a_step_deadline_that_is_not_a_number_fails_the_render() -> None:
     assert "dbtStepDeadlineSeconds must be a positive whole number" in result.stderr
 
 
-def test_the_field_value_map_loader_is_given_the_tenant(manifests: list[dict[str, Any]]) -> None:
-    job = _by_name(manifests, "Job", "insight-clickhouse-field-value-map")
-    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
-
-    assert env["INSIGHT_TENANT_ID"] == TENANT
-
-
 def _render_failure(overrides: list[str]) -> str:
     result = subprocess.run(
         ["helm", "template", "insight", str(CHART), "--values", str(CHART / "tests" / "values.yaml"), *overrides],

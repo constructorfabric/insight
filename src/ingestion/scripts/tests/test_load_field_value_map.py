@@ -2,11 +2,13 @@
 
 Parsing, in-bundle de-duplication and the anti-join are free functions over
 values, so the whole decision logic is exercised without ClickHouse; only the
-statement text is asserted for the write path.
+statement text is asserted for the write path. The two-tenant load runs against
+a real ClickHouse when TENANT_MIGRATION_TEST_CH_URL is set.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import urllib.error
 import urllib.parse
@@ -28,7 +30,6 @@ from load_field_value_map import (
     deduplicate,
     defaults_insert_statement,
     insert_statement,
-    install_tenant,
     load_roles,
     main,
     parse_bundle,
@@ -39,15 +40,16 @@ from load_field_value_map import (
     read_task_config,
     roles_insert_statement,
     select_missing,
-    stamp,
     task_values_insert_statement,
 )
 
+TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+OTHER_TENANT = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 HEADER = "insight_tenant_id\tinsight_source_id\tdata_source\tfield\tsource_key\tdisplay_name\ttarget_value\tnote"
-ROW = "zz-test\tsrc-1\tjira\tissue_type\tstory\tStory\ttask"
-OTHER_ROW = "zz-test\tsrc-1\tgithub\tissue_type\t10404\tDefect\tbug"
-DEFAULT_ROW = "zz-test\tsrc-1\tissue_type\ttask"
-RESOLUTION_ROW = "zz-test\tsrc-1\tjira\tresolution\t1\tFixed\tfixed"
+ROW = f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory\ttask"
+OTHER_ROW = f"{TENANT}\tsrc-1\tgithub\tissue_type\t10404\tDefect\tbug"
+DEFAULT_ROW = f"{TENANT}\tsrc-1\tissue_type\ttask"
+RESOLUTION_ROW = f"{TENANT}\tsrc-1\tjira\tresolution\t1\tFixed\tfixed"
 
 
 def parse(text: str, name: str = "a.tsv") -> list[Mapping]:
@@ -60,15 +62,15 @@ def parse_default(text: str, name: str = "defaults.tsv") -> list[Default]:
 
 class TestParsing:
     def test_business_columns_become_a_mapping(self):
-        assert parse(ROW) == [Mapping("zz-test", "src-1", "jira", "issue_type", "story", "Story", "task")]
+        assert parse(ROW) == [Mapping(TENANT, "src-1", "jira", "issue_type", "story", "Story", "task")]
 
     def test_a_quoted_value_may_carry_the_delimiter(self):
-        mapping = parse('zz-test\tsrc-1\tjira\tissue_type\tstory\t"Story\tor Task"\ttask\tunquoted, with a comma')[0]
+        mapping = parse(f'{TENANT}\tsrc-1\tjira\tissue_type\tstory\t"Story\tor Task"\ttask\tunquoted, with a comma')[0]
         assert (mapping.display_name, mapping.note) == ("Story\tor Task", "unquoted, with a comma")
 
     def test_padding_around_a_value_is_dropped(self):
-        line = "  zz-test \t src-1\tjira\t issue_type \t story \tStory\t task "
-        assert parse(line) == [Mapping("zz-test", "src-1", "jira", "issue_type", "story", "Story", "task")]
+        line = f"  {TENANT} \t src-1\tjira\t issue_type \t story \tStory\t task "
+        assert parse(line) == [Mapping(TENANT, "src-1", "jira", "issue_type", "story", "Story", "task")]
 
     @pytest.mark.parametrize(
         ("line", "expected"),
@@ -111,10 +113,10 @@ class TestParsing:
     @pytest.mark.parametrize(
         ("line", "problem"),
         [
-            ("zz-test\tsrc-1\tjira\tissue_type\tstory\tStory", "expected 7-8 tab-separated columns, got 6"),
+            (f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory", "expected 7-8 tab-separated columns, got 6"),
             (f"{ROW}\ta\tb", "expected 7-8 tab-separated columns, got 9"),
-            ("zz-test\t\tjira\tissue_type\tstory\tStory\ttask", "columns 2-7 are all required"),
-            ("zz-test\tsrc-1\tjira\tissue_type\tstory\tStory\t", "columns 2-7 are all required"),
+            (f"{TENANT}\t\tjira\tissue_type\tstory\tStory\ttask", "columns 2-7 are all required"),
+            (f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory\t", "columns 2-7 are all required"),
         ],
         ids=["too-few", "too-many", "blank-source", "blank-last-required"],
     )
@@ -125,7 +127,7 @@ class TestParsing:
 
     @pytest.mark.parametrize(
         "line",
-        ["zz-test\tsrc-1\tjira\tissue_type\tstory\t\ttask", "zz-test\tsrc-1\tjira\tissue_type\tstory\ttask"],
+        [f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\t\ttask", f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\ttask"],
         ids=["blank", "omitted"],
     )
     def test_a_decision_without_the_name_it_was_made_against_is_rejected(self, line):
@@ -136,10 +138,10 @@ class TestParsing:
     def test_a_field_outside_the_supported_set_is_rejected_naming_the_set(self):
         expected = "field 'status' is not supported; supported fields: issue_type, resolution"
         with pytest.raises(MappingFileError, match=expected):
-            parse("zz-test\tsrc-1\tjira\tstatus\tdone\tDone\ttask")
+            parse(f"{TENANT}\tsrc-1\tjira\tstatus\tdone\tDone\ttask")
 
     def test_a_resolution_decision_is_accepted(self):
-        assert parse(RESOLUTION_ROW) == [Mapping("zz-test", "src-1", "jira", "resolution", "1", "Fixed", "fixed")]
+        assert parse(RESOLUTION_ROW) == [Mapping(TENANT, "src-1", "jira", "resolution", "1", "Fixed", "fixed")]
 
     @pytest.mark.parametrize(
         ("value", "problem"),
@@ -151,15 +153,15 @@ class TestParsing:
     )
     def test_a_resolution_target_outside_the_domain_is_rejected(self, value, problem):
         with pytest.raises(MappingFileError, match=problem):
-            parse(f"zz-test\tsrc-1\tjira\tresolution\t1\tFixed\t{value}")
+            parse(f"{TENANT}\tsrc-1\tjira\tresolution\t1\tFixed\t{value}")
 
     @pytest.mark.parametrize(
         ("line", "problem"),
         [
-            ("zz-test\tsrc-1\tjira\tissue_type\tstory\tStory\tbugg", "'bugg' for field 'issue_type' is not one of"),
-            ("zz-test\tsrc-1\tjira\tissue_type\tstory\tStory\tBug", "'Bug' for field 'issue_type' is not one of"),
+            (f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory\tbugg", "'bugg' for field 'issue_type' is not one of"),
+            (f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory\tBug", "'Bug' for field 'issue_type' is not one of"),
             (
-                "zz-test\tsrc-1\tjira\tissue_type\tstory\tStory\tdone",
+                f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory\tdone",
                 "'done' for field 'issue_type' is not one of bug, task, unknown",
             ),
         ],
@@ -207,7 +209,7 @@ class TestAntiJoin:
 
     def test_a_key_without_a_stored_decision_is_written(self):
         mapping = parse(ROW)[0]
-        assert select_missing([mapping], {("zz-other", "src-1", "jira", "issue_type", "story")}) == [mapping]
+        assert select_missing([mapping], {(OTHER_TENANT, "src-1", "jira", "issue_type", "story")}) == [mapping]
 
     def test_a_stored_decision_is_matched_on_the_key_alone(self):
         """A different target_value for a stored key is still a stored decision."""
@@ -233,7 +235,7 @@ class TestInsertStatement:
             "data_source String, field String, source_key String, display_name String, "
             "target_value String, note String') "
         )
-        assert body == "zz-test\tsrc-1\tjira\tissue_type\tstory\tStory\ttask\tnote text\n"
+        assert body == f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tStory\ttask\tnote text\n"
 
     def test_all_rows_go_out_in_one_statement(self):
         mappings = parse(f"{ROW}\n{OTHER_ROW}\n")
@@ -248,7 +250,7 @@ class TestInsertStatement:
 
 class TestDefaultsParsing:
     def test_the_four_columns_become_a_default(self):
-        assert parse_default(DEFAULT_ROW) == [Default("zz-test", "src-1", "issue_type", "task")]
+        assert parse_default(DEFAULT_ROW) == [Default(TENANT, "src-1", "issue_type", "task")]
 
     @pytest.mark.parametrize(
         "text",
@@ -261,9 +263,9 @@ class TestDefaultsParsing:
     @pytest.mark.parametrize(
         ("line", "problem"),
         [
-            ("zz-test\tsrc-1\tissue_type", "expected 4 tab-separated columns, got 3"),
+            (f"{TENANT}\tsrc-1\tissue_type", "expected 4 tab-separated columns, got 3"),
             (f"{DEFAULT_ROW}\textra", "expected 4 tab-separated columns, got 5"),
-            ("zz-test\tsrc-1\t\ttask", "columns 2-4 are all required"),
+            (f"{TENANT}\tsrc-1\t\ttask", "columns 2-4 are all required"),
         ],
         ids=["too-few", "too-many", "blank-field"],
     )
@@ -275,11 +277,11 @@ class TestDefaultsParsing:
     def test_a_field_outside_the_supported_set_is_rejected_naming_the_set(self):
         expected = "field 'status' is not supported; supported fields: issue_type, resolution"
         with pytest.raises(MappingFileError, match=expected):
-            parse_default("zz-test\tsrc-1\tstatus\ttask")
+            parse_default(f"{TENANT}\tsrc-1\tstatus\ttask")
 
     def test_a_resolution_default_is_accepted(self):
-        assert parse_default("zz-test\tsrc-1\tresolution\twontfix") == [
-            Default("zz-test", "src-1", "resolution", "wontfix")
+        assert parse_default(f"{TENANT}\tsrc-1\tresolution\twontfix") == [
+            Default(TENANT, "src-1", "resolution", "wontfix")
         ]
 
     @pytest.mark.parametrize(
@@ -292,7 +294,7 @@ class TestDefaultsParsing:
     )
     def test_a_default_value_outside_the_field_domain_is_rejected(self, value, problem):
         with pytest.raises(MappingFileError, match=problem):
-            parse_default(f"zz-test\tsrc-1\tissue_type\t{value}")
+            parse_default(f"{TENANT}\tsrc-1\tissue_type\t{value}")
 
 
 class TestDefaultsAntiJoin:
@@ -302,7 +304,7 @@ class TestDefaultsAntiJoin:
 
     def test_a_key_without_a_stored_decision_is_written(self):
         default = parse_default(DEFAULT_ROW)[0]
-        assert select_missing([default], {("zz-other", "src-1", "issue_type")}) == [default]
+        assert select_missing([default], {(OTHER_TENANT, "src-1", "issue_type")}) == [default]
 
     def test_duplicates_are_collapsed_before_the_anti_join(self):
         defaults = parse_default(f"{DEFAULT_ROW}\n{DEFAULT_ROW.replace('task', 'unknown')}\n")
@@ -321,10 +323,10 @@ class TestDefaultsInsertStatement:
         assert head.endswith(
             "'gitops' FROM input('insight_tenant_id String, insight_source_id String, field String, default_value String') "
         )
-        assert body == "zz-test\tsrc-1\tissue_type\ttask\n"
+        assert body == f"{TENANT}\tsrc-1\tissue_type\ttask\n"
 
     def test_all_rows_go_out_in_one_statement(self):
-        defaults = parse_default(f"{DEFAULT_ROW}\nzz-test\tsrc-2\tissue_type\tunknown\n")
+        defaults = parse_default(f"{DEFAULT_ROW}\n{TENANT}\tsrc-2\tissue_type\tunknown\n")
         sql = defaults_insert_statement(defaults, recorded_by="gitops")
         assert sql.count("INSERT INTO") == 1
         assert sql.partition("FORMAT TSV\n")[2].count("\n") == 2
@@ -338,7 +340,7 @@ class TestBundleRouting:
         (tmp_path / "defaults.tsv").write_text(f"{DEFAULT_ROW}\n")
         mappings, defaults = read_bundle(tmp_path)
         assert [m.source_key for m in mappings] == ["story"]
-        assert defaults == [Default("zz-test", "src-1", "issue_type", "task")]
+        assert defaults == [Default(TENANT, "src-1", "issue_type", "task")]
 
     def test_a_defaults_line_is_never_parsed_as_a_mapping(self, tmp_path):
         (tmp_path / "defaults.tsv").write_text(f"{DEFAULT_ROW}\n")
@@ -386,7 +388,7 @@ class TestTsvEscaping:
     )
     @pytest.mark.parametrize("column", ["display_name", "note"], ids=["display_name", "note"])
     def test_a_delimiter_inside_a_value_round_trips(self, value, column):
-        mapping = Mapping("zz-test", "src-1", "jira", "issue_type", "story", "Story", "task", "")
+        mapping = Mapping(TENANT, "src-1", "jira", "issue_type", "story", "Story", "task", "")
         mapping = Mapping(*[value if field == column else getattr(mapping, field) for field in mapping.__annotations__])
         body = insert_statement([mapping], recorded_by="gitops").partition("FORMAT TSV\n")[2]
 
@@ -394,7 +396,7 @@ class TestTsvEscaping:
         fields = body.rstrip("\n").split("\t")
         assert len(fields) == 8, "the value must not open a second column"
         assert [unescape(field) for field in fields] == [
-            "zz-test",
+            TENANT,
             "src-1",
             "jira",
             "issue_type",
@@ -405,14 +407,14 @@ class TestTsvEscaping:
         ]
 
     def test_a_quoted_tab_from_the_bundle_reaches_the_wire_escaped(self):
-        mapping = parse('zz-test\tsrc-1\tjira\tissue_type\tstory\t"Done\tand dusted"\ttask')[0]
+        mapping = parse(f'{TENANT}\tsrc-1\tjira\tissue_type\tstory\t"Done\tand dusted"\ttask')[0]
         body = insert_statement([mapping], recorded_by="gitops").partition("FORMAT TSV\n")[2]
-        assert body == "zz-test\tsrc-1\tjira\tissue_type\tstory\tDone\\tand dusted\ttask\t\n"
+        assert body == f"{TENANT}\tsrc-1\tjira\tissue_type\tstory\tDone\\tand dusted\ttask\t\n"
 
     def test_every_row_still_ends_on_its_own_line(self):
         mappings = [
-            Mapping("zz-test", "src-1", "jira", "issue_type", "story", "A\nB", "task"),
-            Mapping("zz-test", "src-1", "jira", "issue_type", "bug", "C\tD", "bug"),
+            Mapping(TENANT, "src-1", "jira", "issue_type", "story", "A\nB", "task"),
+            Mapping(TENANT, "src-1", "jira", "issue_type", "bug", "C\tD", "bug"),
         ]
         body = insert_statement(mappings, recorded_by="gitops").partition("FORMAT TSV\n")[2]
         assert body.count("\n") == 2
@@ -539,8 +541,8 @@ class TestHttpTimeout:
             execute("SELECT 1")
 
 
-ROLE_ROW = "zz-test\tsrc-1\tyoutrack\t92-9\testimate\t0\tminutes\t60"
-VALUE_ROW = "zz-test\tsrc-1\tyoutrack\t92-2\t97-1\tIn Progress\tin_progress"
+ROLE_ROW = f"{TENANT}\tsrc-1\tyoutrack\t92-9\testimate\t0\tminutes\t60"
+VALUE_ROW = f"{TENANT}\tsrc-1\tyoutrack\t92-2\t97-1\tIn Progress\tin_progress"
 
 
 class TestTaskConfig:
@@ -548,12 +550,12 @@ class TestTaskConfig:
 
     def test_a_role_line_becomes_a_binding(self):
         assert parse_roles([("roles.tsv", f"{ROLE_ROW}\tminutes, not seconds\n")]) == [
-            Role("zz-test", "src-1", "youtrack", "92-9", "estimate", "0", "minutes", "60", "minutes, not seconds")
+            Role(TENANT, "src-1", "youtrack", "92-9", "estimate", "0", "minutes", "60", "minutes, not seconds")
         ]
 
     def test_a_value_line_becomes_a_decision(self):
         assert parse_task_values([("task-values.tsv", f"{VALUE_ROW}\n")]) == [
-            TaskValue("zz-test", "src-1", "youtrack", "92-2", "97-1", "In Progress", "in_progress")
+            TaskValue(TENANT, "src-1", "youtrack", "92-2", "97-1", "In Progress", "in_progress")
         ]
 
     @pytest.mark.parametrize(
@@ -563,7 +565,7 @@ class TestTaskConfig:
             (ROLE_ROW.replace("\t0\t", "\tfirst\t"), "precedence 'first' is not an integer 0-255"),
             (ROLE_ROW.replace("minutes", "weeks"), "value_unit 'weeks' is not one of"),
             (ROLE_ROW.replace("\t60", "\t0"), "unit_multiplier '0' is not a positive number"),
-            ("zz-test\tsrc-1\tyoutrack\t92-9\testimate", "expected 8-9 tab-separated columns, got 5"),
+            (f"{TENANT}\tsrc-1\tyoutrack\t92-9\testimate", "expected 8-9 tab-separated columns, got 5"),
         ],
         ids=["role", "precedence", "unit", "multiplier", "width"],
     )
@@ -604,7 +606,7 @@ class TestTaskConfig:
         executed: list[str] = []
 
         def fetch_rows(sql: str) -> list[list[str]]:
-            return [["1"]] if "system.tables" in sql else [["zz-test", "src-1", "youtrack", "92-9"]]
+            return [["1"]] if "system.tables" in sql else [[TENANT, "src-1", "youtrack", "92-9"]]
 
         assert load_roles(roles, recorded_by="gitops", execute=executed.append, fetch_rows=fetch_rows) == 1
         assert executed[0].count("\t92-10\t") == 1 and "\t92-9\t" not in executed[0]
@@ -621,38 +623,19 @@ class TestTaskConfig:
             assert "toDateTime64(0, 3), now64(3)" in sql and "'gitops'" in sql
 
 
-TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+class TestBundleTenant:
+    @pytest.mark.parametrize("tenant", ["", "example-main-legacy", TENANT.upper(), TENANT[:-1]])
+    @pytest.mark.parametrize(
+        ("parser", "row"),
+        [(parse_bundle, ROW), (parse_defaults, DEFAULT_ROW), (parse_roles, ROLE_ROW), (parse_task_values, VALUE_ROW)],
+        ids=["map", "defaults", "roles", "task-values"],
+    )
+    def test_a_row_without_a_lowercase_uuid_tenant_is_refused(self, parser, row, tenant):
+        with pytest.raises(MappingFileError, match=r"a\.tsv:1: insight_tenant_id .* is not a lowercase UUID"):
+            parser([("a.tsv", row.replace(TENANT, tenant, 1))])
 
-
-class TestInstallTenant:
-    @pytest.mark.parametrize("header", ["", HEADER + "\n", HEADER.replace("insight_tenant_id", "tenant_id", 1) + "\n"])
-    @pytest.mark.parametrize("first", ["zz-test", "", TENANT])
-    def test_every_row_is_stamped_with_the_install_tenant_whatever_the_first_column_says(self, header, first):
-        rows = parse(header + ROW.replace("zz-test", first, 1))
-
-        assert stamp(rows, TENANT) == [Mapping(TENANT, "src-1", "jira", "issue_type", "story", "Story", "task")]
-
-    def test_every_table_kind_is_stamped(self):
-        rows = [
-            *parse_default(DEFAULT_ROW),
-            *parse_roles([("roles.tsv", ROLE_ROW)]),
-            *parse_task_values([("task-values.tsv", VALUE_ROW)]),
-        ]
-
-        assert {row.tenant_id for row in stamp(rows, TENANT)} == {TENANT}
-
-    @pytest.mark.parametrize("value", [None, "", TENANT.upper(), "zz-test"])
-    def test_a_missing_or_malformed_tenant_is_refused(self, monkeypatch, value):
-        if value is None:
-            monkeypatch.delenv("INSIGHT_TENANT_ID", raising=False)
-        else:
-            monkeypatch.setenv("INSIGHT_TENANT_ID", value)
-
-        with pytest.raises(MappingFileError, match="INSIGHT_TENANT_ID"):
-            install_tenant()
-
-    def test_main_writes_the_install_tenant_and_refuses_without_one(self, monkeypatch, tmp_path):
-        (tmp_path / "jira.tsv").write_text(ROW + "\n")
+    def test_main_writes_each_row_under_its_own_tenant(self, monkeypatch, tmp_path):
+        (tmp_path / "jira.tsv").write_text(f"{ROW}\n{ROW.replace(TENANT, OTHER_TENANT)}\n")
         monkeypatch.setenv("FIELD_VALUE_MAP_DIR", str(tmp_path))
         sent: list[str] = []
         monkeypatch.setattr(
@@ -660,9 +643,57 @@ class TestInstallTenant:
             lambda: (sent.append, lambda sql: [["1"]] if "system.tables" in sql else []),
         )
 
-        monkeypatch.delenv("INSIGHT_TENANT_ID", raising=False)
-        assert main() == 1 and sent == []
-
-        monkeypatch.setenv("INSIGHT_TENANT_ID", TENANT)
         assert main() == 0
-        assert len(sent) == 1 and TENANT in sent[0] and "zz-test" not in sent[0]
+        body = sent[0].partition("FORMAT TSV\n")[2]
+        assert [line.split("\t")[0] for line in body.splitlines()] == [TENANT, OTHER_TENANT]
+
+
+LIVE_CH_URL = os.environ.get("TENANT_MIGRATION_TEST_CH_URL")
+
+
+@pytest.mark.skipif(not LIVE_CH_URL, reason="TENANT_MIGRATION_TEST_CH_URL is not set")
+class TestTwoTenantsLive:
+    """One tenant's bundle never touches another tenant's rows, against a real ClickHouse."""
+
+    @pytest.fixture
+    def client(self, monkeypatch):
+        monkeypatch.setenv("CLICKHOUSE_URL", LIVE_CH_URL)
+        monkeypatch.setenv("CLICKHOUSE_USER", os.environ.get("TENANT_MIGRATION_TEST_CH_USER", "default"))
+        monkeypatch.setenv("CLICKHOUSE_PASSWORD", os.environ.get("TENANT_MIGRATION_TEST_CH_PASSWORD", ""))
+        monkeypatch.delenv("CLICKHOUSE_CLUSTER_MODE", raising=False)
+        execute, fetch_rows = _http_client()
+        execute("CREATE DATABASE IF NOT EXISTS config")
+        execute("DROP TABLE IF EXISTS config.task_value_map SYNC")
+        execute(
+            "CREATE TABLE config.task_value_map (insight_tenant_id String, insight_source_id String, "
+            "data_source String, field_id String, value_id String, valid_from DateTime64(3), "
+            "recorded_at DateTime64(3), canonical_value String, value_display String, is_deleted UInt8 DEFAULT 0, "
+            "note String, recorded_by String) ENGINE = MergeTree ORDER BY tuple()"
+        )
+        yield execute, fetch_rows
+        execute("DROP TABLE IF EXISTS config.task_value_map SYNC")
+
+    def test_loading_tenant_b_leaves_tenant_a_unchanged(self, client, monkeypatch, tmp_path):
+        _, fetch_rows = client
+        rows_sql = (
+            "SELECT insight_tenant_id, value_id, canonical_value, recorded_at FROM config.task_value_map "
+            "ORDER BY insight_tenant_id, value_id"
+        )
+        monkeypatch.setenv("FIELD_VALUE_MAP_DIR", str(tmp_path))
+        bundle = tmp_path / "task-values.tsv"
+
+        bundle.write_text(f"{VALUE_ROW}\n")
+        assert main() == 0
+        tenant_a = fetch_rows(rows_sql)
+        assert [row[:3] for row in tenant_a] == [[TENANT, "97-1", "in_progress"]]
+
+        other = VALUE_ROW.replace(TENANT, OTHER_TENANT).replace("In Progress\tin_progress", "Done\tdone")
+        bundle.write_text(f"{other}\n{other.replace('97-1', '97-2')}\n")
+        assert main() == 0
+
+        stored = fetch_rows(rows_sql)
+        assert [row for row in stored if row[0] == TENANT] == tenant_a
+        assert [row[:3] for row in stored if row[0] == OTHER_TENANT] == [
+            [OTHER_TENANT, "97-1", "done"],
+            [OTHER_TENANT, "97-2", "done"],
+        ]

@@ -48,10 +48,10 @@ one vendor value of a field, today the status lifecycle category:
 
     insight_tenant_id  insight_source_id  data_source  field_id  value_id  value_display  canonical_value  [note]
 
-The first column is the tenant. Its value is ignored: every row is written
-under the install's tenant, INSIGHT_TENANT_ID (authenticator.oidc.defaultTenantId),
-so a bundle written under a former tenant, or with the column left empty, loads
-as the install's. A header line may name it `insight_tenant_id` or `tenant_id`.
+The first column is the tenant the row belongs to, a lowercase UUID; a row
+without one is rejected. Every key carries it, so one tenant's bundle never
+touches another tenant's rows. A header line may name it `insight_tenant_id` or
+`tenant_id`.
 
 The operator states business columns only. `valid_from` / `recorded_at` /
 `recorded_by` are the loader's, which is what makes a hand-written file unable
@@ -60,7 +60,6 @@ baseline and applies to all history; a later correction is an operator INSERT
 with a real `valid_from`, and this loader never touches it.
 
 Required env (set by the Hook Job):
-    INSIGHT_TENANT_ID    the install's tenant, a lowercase UUID
     CLICKHOUSE_URL       e.g. http://ch-host:8123
     CLICKHOUSE_USER, CLICKHOUSE_PASSWORD
     CLICKHOUSE_CLUSTER_MODE  true -> every request carries the session a replicated
@@ -81,7 +80,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -100,6 +99,7 @@ RESERVED_FILES = frozenset({DEFAULTS_FILE, ROLES_FILE, VALUES_FILE})
 DEFAULT_DIR = "/config/field-value-map"
 DEFAULT_RECORDED_BY = "gitops"
 DEFAULT_TIMEOUT = 30.0
+TENANT_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 # INVARIANT: the bundle parser accepts a quoted field holding a tab or a newline,
 # so every field must carry ClickHouse's documented TabSeparated escapes before
@@ -251,7 +251,7 @@ def _parse_files[RowT: Keyed](
                 if fields[0].lower() in ("insight_tenant_id", "tenant_id"):
                     continue
 
-            problem = rejection(fields)
+            problem = rejection(fields) or _tenant_problem(fields[0])
             if problem:
                 errors.append(f"{name}:{reader.line_num}: {problem}")
                 continue
@@ -278,6 +278,12 @@ def parse_roles(files: Iterable[tuple[str, str]]) -> list[Role]:
 def parse_task_values(files: Iterable[tuple[str, str]]) -> list[TaskValue]:
     width = len(VALUE_KEY_COLUMNS) + len(VALUE_VALUE_COLUMNS)
     return _parse_files(files, rejection=_task_values_rejection, build=lambda fields: TaskValue(*(*fields, "")[:width]))
+
+
+def _tenant_problem(tenant: str) -> str | None:
+    if not TENANT_UUID.match(tenant):
+        return f"insight_tenant_id {tenant!r} is not a lowercase UUID"
+    return None
 
 
 def _rejection(fields: Sequence[str]) -> str | None:
@@ -387,22 +393,6 @@ def read_task_config(directory: Path) -> tuple[list[Role], list[TaskValue]]:
     if errors:
         raise MappingFileError("\n".join(errors))
     return roles, values
-
-
-TENANT_ENV = "INSIGHT_TENANT_ID"
-TENANT_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-
-
-def install_tenant() -> str:
-    """The install's tenant; every row is written under it, whatever the bundle's first column says."""
-    tenant = os.environ.get(TENANT_ENV) or ""
-    if not TENANT_UUID.match(tenant):
-        raise MappingFileError(f"{TENANT_ENV} must be the install's tenant as a lowercase UUID, got {tenant!r}")
-    return tenant
-
-
-def stamp[RowT](rows: Iterable[RowT], tenant: str) -> list[RowT]:
-    return [replace(row, tenant_id=tenant) for row in rows]  # type: ignore[type-var]
 
 
 def deduplicate[RowT: Keyed](rows: Iterable[RowT]) -> list[RowT]:
@@ -712,7 +702,6 @@ def main() -> int:
         return 0
 
     try:
-        tenant = install_tenant()
         mappings, defaults = read_bundle(directory)
         roles, values = read_task_config(directory)
     except MappingFileError as error:
@@ -723,7 +712,6 @@ def main() -> int:
         LOG.warning("no data rows — nothing to load", extra={"dir": str(directory)})
         return 0
 
-    mappings, defaults, roles, values = (stamp(rows, tenant) for rows in (mappings, defaults, roles, values))
     execute, fetch_rows = _http_client()
     inserted = load(mappings, recorded_by=recorded_by, execute=execute, fetch_rows=fetch_rows)
     defaults_inserted = load_defaults(defaults, recorded_by=recorded_by, execute=execute, fetch_rows=fetch_rows)
