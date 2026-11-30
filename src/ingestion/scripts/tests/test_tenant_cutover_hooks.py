@@ -17,6 +17,8 @@ TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 CM = "insight-tenant-cutover"
 
 # A kubectl that keeps the cluster in a JSON file: just the verbs the script uses.
+# `managers` stands for managedFields: a patch of `.spec` adds kubectl-patch, as
+# the API server does for a CronWorkflow's schemaless `.spec`.
 FAKE_KUBECTL = r"""
 import json, os, sys
 path = os.environ["FAKE_CLUSTER"]
@@ -30,8 +32,11 @@ def save():
     json.dump(state, open(path, "w"))
 
 def items(kind):
-    return [{"metadata": {"name": n, "labels": o.get("labels", {})}, "spec": {"suspend": o["suspend"]},
-             "status": {"phase": o.get("phase", "")}} for n, o in state[kind].items()]
+    return [{"metadata": {"name": n, "labels": o.get("labels", {}), "resourceVersion": "7",
+                          **({"managedFields": [{"manager": m.split(":")[0], "operation": m.split(":")[1]}
+                                                for m in o.get("managers", [])]}
+                             if "--show-managed-fields" in rest else {})},
+             "spec": {"suspend": o["suspend"]}, "status": {"phase": o.get("phase", "")}} for n, o in state[kind].items()]
 
 verb, rest = args[0], args[1:]
 if verb == "get":
@@ -61,7 +66,14 @@ elif verb == "create" and rest[0] == "-o":
 elif verb == "delete":
     state["configmaps"].pop(rest[1])
 elif verb == "patch":
-    state[rest[0] + "s"][rest[1]]["suspend"] = json.loads(rest[5])["spec"]["suspend"]
+    obj, patch = state[rest[0] + "s"][rest[1]], json.loads(rest[5])
+    if "spec" in patch:
+        obj["suspend"] = patch["spec"]["suspend"]
+        if rest[0] == "cronworkflow" and "kubectl-patch:Update" not in obj.setdefault("managers", []):
+            obj["managers"].append("kubectl-patch:Update")
+    if "managedFields" in patch.get("metadata", {}):
+        assert patch["metadata"]["resourceVersion"] == "7"
+        obj["managers"] = [f"{m['manager']}:{m['operation']}" for m in patch["metadata"]["managedFields"]]
 elif verb == "label":
     pass
 else:
@@ -81,8 +93,12 @@ def _cluster(**overrides: object) -> dict[str, object]:
         "workflows": {},
         "cronjobs": {"insight-identity-resolution-seed": {"suspend": False}},
         "cronworkflows": {
-            "insight-reconcile-loop": {"suspend": False, "labels": {"app.kubernetes.io/component": "reconcile-loop"}},
-            "insight-data-quality": {"suspend": True},
+            "insight-reconcile-loop": {
+                "suspend": False,
+                "labels": {"app.kubernetes.io/component": "reconcile-loop"},
+                "managers": ["helm:Apply"],
+            },
+            "insight-data-quality": {"suspend": True, "managers": ["helm:Apply"]},
             "jira-main-examplel-sync": {
                 "suspend": False,
                 "labels": {
@@ -238,3 +254,30 @@ def test_a_failed_rebuild_reports_loudly_resumes_the_writers_and_is_not_submitte
     assert _suspended(resumed)["zoom-main-0f6b3c2e-sync"] is True
     assert post.returncode == 0 and "no rebuild" in post.stdout
     assert list(after["workflows"]) == ["tenant-cutover-rebuild-x"]
+
+
+def _spec_owners(cluster: dict) -> dict[str, list[str]]:
+    return {n: o.get("managers", []) for n, o in cluster["cronworkflows"].items()}
+
+
+def test_every_deploy_gives_helm_back_the_spec_an_earlier_suspend_patch_took(tmp_path: Path) -> None:
+    stale = _cluster()
+    stale["cronworkflows"]["insight-reconcile-loop"]["managers"].append("kubectl-patch:Update")
+    stale["cronworkflows"]["zoom-main-0f6b3c2e-sync"]["managers"] = ["kubectl-patch:Update"]
+
+    result, cluster = _run(tmp_path, "pre", stale, plan=0)
+
+    assert result.returncode == 0, result.stderr
+    assert _spec_owners(cluster)["insight-reconcile-loop"] == ["helm:Apply"], "else helm's apply conflicts on .spec"
+    assert _spec_owners(cluster)["zoom-main-0f6b3c2e-sync"] == ["kubectl-patch:Update"], "helm does not apply syncs"
+    assert _suspended(cluster) == _suspended(stale)
+
+
+def test_the_suspend_and_resume_patches_leave_helm_owning_its_cronworkflows(tmp_path: Path) -> None:
+    _, migrated = _run(tmp_path, "pre", _cluster())
+    _, resumed = _run(tmp_path, "resume", migrated)
+
+    for cluster in (migrated, resumed):
+        owners = _spec_owners(cluster)
+        assert owners["insight-reconcile-loop"] == owners["insight-data-quality"] == ["helm:Apply"]
+    assert set(_suspended(migrated).values()) == {True}

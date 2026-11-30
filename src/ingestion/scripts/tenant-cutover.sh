@@ -5,6 +5,8 @@
 #                             has work, record every writer's suspend state in a
 #                             ConfigMap, suspend them, wait until nothing runs,
 #                             migrate. Nothing to do: exits at once, suspends nothing.
+#                             Either way first gives helm back the `.spec` of the
+#                             chart's CronWorkflows (release_specs).
 #   tenant-cutover.sh post    post-install/post-upgrade hook: when the ConfigMap
 #                             exists, submit one background full-refresh rebuild
 #                             (the tenant-cutover-rebuild WorkflowTemplate). Does
@@ -65,6 +67,26 @@ recorded_state() { k get configmap "$CUTOVER_CONFIGMAP" -o jsonpath='{.data.stat
 
 set_suspend() {  # kind name true|false
   k patch "$1" "$2" --type merge -p "{\"spec\":{\"suspend\":$3}}" >/dev/null
+}
+
+# A CronWorkflow's `.spec` is schemaless, so server-side apply owns it as one
+# field: patching `suspend` makes `kubectl-patch` own the whole `.spec`, and
+# helm's next apply of the chart's CronWorkflows (reconcile, data quality) fails
+# on the conflict. Drop that entry from every CronWorkflow helm applies: helm
+# owns `.spec` again, and its apply, which renders no `suspend`, unsuspends them.
+release_specs() {
+  local workflows patches name patch
+  workflows="$(k get cronworkflows --show-managed-fields -o json)" || return 1
+  patches="$(jq -r '.items[] | .metadata as $m
+    | select(any($m.managedFields[]?; .manager == "helm" and .operation == "Apply")
+        and any($m.managedFields[]?; .manager == "kubectl-patch"))
+    | $m.name, ({metadata: {resourceVersion: $m.resourceVersion,
+        managedFields: [$m.managedFields[] | select(.manager != "kubectl-patch")]}} | tojson)' \
+    <<<"$workflows")" || return 1
+  while read -r name && read -r patch; do
+    k patch cronworkflow "$name" --type merge -p "$patch" >/dev/null || return 1
+    log "gave .spec of cronworkflow/$name back to helm"
+  done <<<"$patches"
 }
 
 suspend_writers() {
@@ -184,6 +206,7 @@ on_pre_exit() {
 
 cmd_pre() {
   local rc=0 state
+  release_specs
   # shellcheck disable=SC2086 # TENANT_MIGRATION is a command line
   (cd "$SCRIPT_DIR" && $TENANT_MIGRATION plan --exit-code) || rc=$?
   case "$rc" in
@@ -206,6 +229,7 @@ cmd_pre() {
   fi
 
   suspend_writers
+  release_specs
   wait_idle
   rc=0
   migrate || rc=$?
@@ -294,6 +318,7 @@ cmd_resume() {
     return 0
   fi
   restore_writers cutover
+  release_specs
   k delete configmap "$CUTOVER_CONFIGMAP" >/dev/null
   log "cutover complete: writers resumed, syncs left to reconcile, configmap/$CUTOVER_CONFIGMAP deleted"
 }
