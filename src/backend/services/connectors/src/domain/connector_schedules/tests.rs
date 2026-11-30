@@ -11,6 +11,7 @@ fn live(origin: ScheduleOrigin, cron: &str) -> LiveSchedule {
         timezone: Some("UTC".to_owned()),
         origin: Some(origin),
         suspended: false,
+        suspension_etag: None,
         observed_at: chrono::DateTime::UNIX_EPOCH,
     }
 }

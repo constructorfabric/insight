@@ -71,7 +71,7 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
             .with_precondition_violation("schedule", error.to_string(), "EDIT_UNAVAILABLE")
             .with_override(Http::status_code(409))
             .create(),
-        Error::ResetUnavailable => {
+        Error::ResetUnavailable | Error::SuspensionUnavailable => {
             let canonical = ConnectorScheduleError::failed_precondition()
                 .with_precondition_violation("schedule", error.to_string(), "EDIT_UNAVAILABLE")
                 .with_override(Http::status_code(409))
@@ -96,12 +96,22 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
                 revision: Some(revision),
             };
         }
-        Error::InvalidMatch => ConnectorScheduleError::invalid_argument()
-            .with_field_violation("If-Match", error.to_string(), "INVALID")
+        Error::SuspensionStale => ConnectorScheduleError::failed_precondition()
+            .with_precondition_violation("If-Match", error.to_string(), "STALE")
+            .with_override(Http::status_code(412))
             .create(),
+        Error::InvalidMatch | Error::InvalidSuspensionMatch => {
+            ConnectorScheduleError::invalid_argument()
+                .with_field_violation("If-Match", error.to_string(), "INVALID")
+                .create()
+        }
         Error::Invalid(problem) => invalid(&problem.field, problem.problem),
         Error::UnschedulableResources(problem) => unschedulable(problem),
-        Error::NotChanged(_) | Error::ResourcesNotChanged(_) | Error::RestoreFailed(_) | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
+        Error::SuspensionUnconfirmed
+        | Error::NotChanged(_)
+        | Error::ResourcesNotChanged(_)
+        | Error::RestoreFailed(_)
+        | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
             .with_detail(error.to_string())
             .create(),
         Error::Database(error) => unavailable(&error),
@@ -109,9 +119,14 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
         Error::StoredCrons(error) | Error::StoredResources(error) => unavailable(&error),
         Error::Cluster(error) => unavailable(&error),
         Error::Lock(error) => unavailable(&error),
-        Error::LockBusy => CanonicalError::service_unavailable()
-            .with_detail("The schedule was not changed: the instance is busy or no save slot is free; try again")
-            .create(),
+        Error::LockBusy => {
+            let canonical = CanonicalError::service_unavailable()
+                .with_detail("The schedule was not changed: the instance is busy or no save slot is free; try again")
+                .create();
+            let mut response = ScheduleError::from(canonical);
+            response.problem.context["reason"] = "INSTANCE_BUSY".into();
+            return response;
+        }
         Error::Task(error) => unavailable(&error),
         Error::ClusterIdentity | Error::WorkflowName => unavailable(&error),
     };

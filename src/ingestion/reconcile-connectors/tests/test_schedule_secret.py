@@ -122,10 +122,8 @@ class Cursor:
             assert role not in roles
             roles[role] = {"grants": [f"GRANT USAGE ON *.* TO `{role}`"], "members": [], "admins": [[self.user, "%"]]}
         elif sql.startswith("GRANT SELECT"):
-            table = sql.split("`")[2].split()[0].lstrip(".")
-            privileges = "SELECT (`connector`, `source_id`), DELETE" if table == "connector_schedules" else "SELECT"
-            database, role = sql.split("`")[1::2]
-            grant = f"GRANT {privileges} ON `{database}`.`{table}` TO `{role}`"
+            role = sql.rsplit("`", 2)[1]
+            grant = sql
             if grant not in roles[role]["grants"]:
                 roles[role]["grants"].append(grant)
         elif sql.startswith(("GRANT `", "SET DEFAULT ROLE")):

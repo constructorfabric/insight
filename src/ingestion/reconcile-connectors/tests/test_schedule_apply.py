@@ -22,13 +22,25 @@ from test_render_cronworkflow import _render
 from test_schedule_account import create_schedule_schema
 
 
+@pytest.fixture(autouse=True)
+def existing_cronworkflow(monkeypatch: pytest.MonkeyPatch) -> None:
+    job = {"metadata": {"annotations": {applier.suspension.MANAGED: "true"}}, "spec": {}}
+    monkeypatch.setattr(applier.suspension, "cronworkflow", MagicMock(return_value=job))
+    monkeypatch.setattr(applier.suspension, "patch", MagicMock())
+    monkeypatch.setattr(
+        applier.suspension, "read", MagicMock(return_value=applier.suspension.Suspension(False, False, False, "0"))
+    )
+
+
 @pytest.mark.parametrize("crons", [["0 8 * * *"], [], None])
 def test_fresh_instance_read_and_apply_share_the_named_lock(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, crons: list[str] | None
 ) -> None:
     database.fetchall.side_effect = [
         [(1,)],
+        [(1,)],
         [] if crons is None else [("example", "main", 8, json.dumps(crons), None)],
+        [(1,)],
         [(1,)],
     ]
     events = []
@@ -36,10 +48,12 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     applied = []
 
     def apply(manifest: str) -> None:
-        assert events == ["GET_LOCK(SHA2(CONCAT(DATABASE(),", "connector,"], events
+        assert events == ["GET_LOCK(SHA2(CONCAT(DATABASE(),"] * 2 + ["connector,"], events
         applied.append(yaml.safe_load(manifest))
 
-    monkeypatch.setattr(applier, "apply", apply)
+    monkeypatch.setattr(
+        applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
+    )
     manifest = _render("0 2 * * *").stdout
     applier.run(ENV, "example", "main", manifest)
     assert applied[0]["spec"]["schedules"] == (crons or ["0 2 * * *"])
@@ -51,16 +65,18 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     assert options["init_command"] == "SET SESSION max_statement_time=61"
     database.fetchone.assert_not_called()
     calls = database.execute.call_args_list
-    assert calls[0].args == ("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", ("example/main", 60))
-    assert calls[1].args[1] == ("example", "main")
-    assert "WHERE connector = %s AND source_id = %s" in calls[1].args[0]
-    assert calls[-1].args == ("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))", ("example/main",))
+    assert calls[1].args == ("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", ("example/main", 60))
+    assert calls[2].args[1] == ("example", "main")
+    assert "WHERE connector = %s AND source_id = %s" in calls[2].args[0]
+    assert calls[-2].args == ("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))", ("example/main",))
 
 
 def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
     database.fetchall.return_value = [(0,)]
     apply = MagicMock()
-    monkeypatch.setattr(applier, "apply", apply)
+    monkeypatch.setattr(
+        applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
+    )
     with pytest.raises(applier.ScheduleReadError, match="lock is busy"):
         applier.run(ENV, "example", "main", "unused")
     database.execute.assert_called_once()
@@ -72,11 +88,13 @@ def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: p
 def test_failures_release_the_lock_without_changing_a_schedule(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    database.fetchall.side_effect = [[(1,)], [("example", "main", 8, '["0 8 * * *"]', None)], [(1,)]]
+    database.fetchall.side_effect = [[(1,)], [(1,)], [("example", "main", 8, '["0 8 * * *"]', None)], [(1,)], [(1,)]]
     if failure == "read":
-        database.fetchall.side_effect = [[(1,)], RuntimeError("synthetic read failure"), [(1,)]]
+        database.fetchall.side_effect = [[(1,)], [(1,)], RuntimeError("synthetic read failure"), [(1,)], [(1,)]]
     apply = MagicMock(side_effect=RuntimeError("synthetic apply failure"))
-    monkeypatch.setattr(applier, "apply", apply)
+    monkeypatch.setattr(
+        applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
+    )
     with pytest.raises(RuntimeError, match="synthetic"):
         applier.run(ENV, "example", "main", _render("0 2 * * *").stdout)
     assert database.execute.call_args.args[0].startswith("SELECT RELEASE_LOCK")
@@ -86,7 +104,9 @@ def test_failures_release_the_lock_without_changing_a_schedule(
 def test_unreachable_database_never_applies(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pymysql, "connect", MagicMock(side_effect=RuntimeError("synthetic outage")))
     apply = MagicMock()
-    monkeypatch.setattr(applier, "apply", apply)
+    monkeypatch.setattr(
+        applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
+    )
     with pytest.raises(RuntimeError):
         applier.run(ENV, "example", "main", "unused")
     apply.assert_not_called()
@@ -95,9 +115,11 @@ def test_unreachable_database_never_applies(monkeypatch: pytest.MonkeyPatch) -> 
 def test_release_failure_keeps_the_successful_apply_answer(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    database.fetchall.side_effect = [[(1,)], [], [(0,)]]
+    database.fetchall.side_effect = [[(1,)], [(1,)], [], [(0,)], [(1,)]]
     apply = MagicMock()
-    monkeypatch.setattr(applier, "apply", apply)
+    monkeypatch.setattr(
+        applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
+    )
     monkeypatch.setattr(sys, "stdin", io.StringIO(_render("0 2 * * *").stdout))
     monkeypatch.setattr(sys, "argv", ["apply_connector_schedule.py", "--connector", "example", "--source-id", "main"])
     for key, value in ENV.items():
@@ -116,7 +138,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
     binaries = tmp_path / "bin"
     binaries.mkdir()
     kubectl = binaries / "kubectl"
-    kubectl.write_text(f"#!/bin/sh\ncat > {shlex.quote(str(output))}\n")
+    kubectl.write_text(f'#!/bin/sh\n[ "$1" = -n ] || cat > {shlex.quote(str(output))}\n')
     kubectl.chmod(0o755)
     with connect({**env, "CONNECTOR_SCHEDULES_DB_NAME": "mysql"}) as connection, connection.cursor() as cursor:
         cursor.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- names are generated by the test
@@ -208,7 +230,8 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
         + "    connection = MagicMock()\n"
         "    connection.__enter__.return_value = connection\n"
         "    cursor = connection.cursor.return_value.__enter__.return_value\n"
-        f"    cursor.fetchall.side_effect = [[{(0,) if mode == 'locked' else (1,)!r}], [('example-connector', 'main', 8, {json.dumps(crons)!r}, None)], [(1,)]]\n"
+        f"    cursor.fetchall.side_effect = [[{(0,) if mode == 'locked' else (1,)!r}], [(1,)], [('example-connector', 'main', 8, {json.dumps(crons)!r}, None)], [(1,)], [(1,)]]\n"
+        "    cursor.fetchone.return_value = (0, 0, 0, '0')\n"
         "    def record(sql, parameters):\n"
         f"        with Path({str(journal)!r}).open('a') as out: out.write(sql + '\\n')\n"
         "    cursor.execute.side_effect = record\n"
@@ -218,7 +241,7 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
     binaries = tmp_path / "bin"
     binaries.mkdir()
     kubectl = binaries / "kubectl"
-    kubectl.write_text(f"#!/bin/sh\ncat > {shlex.quote(str(applied))}\n")
+    kubectl.write_text(f'#!/bin/sh\n[ "$1" = -n ] || cat > {shlex.quote(str(applied))}\n')
     kubectl.chmod(0o755)
     deployment = tmp_path / "deployment.yaml"
     deployment.write_text(_render("0 2 * * *").stdout)
@@ -228,6 +251,7 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
     export CONNECTOR_SCHEDULES_DB_USER=example_reader CONNECTOR_SCHEDULES_DB_PASSWORD=synthetic-password
     export PYTHONPATH={shlex.quote(str(modules))}:"${{PYTHONPATH-}}"
     export PATH={shlex.quote(str(binaries))}:"$PATH"
+    argo_cutover_generation() {{ :; }}
     reconcile_resolve_schedule() {{ printf 'api\\n0 3 * * *'; }}
     reconcile_resolve_deployment_schedule() {{ printf 'default\\n0 2 * * *'; }}
     argo_render_cronworkflow() {{
@@ -248,8 +272,9 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
         assert yaml.safe_load(applied.read_text())["spec"]["schedules"] == (crons or ["0 2 * * *"])
         queries = journal.read_text().splitlines()
         assert queries[0].startswith("SELECT GET_LOCK")
-        assert "WHERE connector = %s AND source_id = %s" in queries[1]
-        assert queries[2].startswith("SELECT RELEASE_LOCK")
+        assert queries[1].startswith("SELECT GET_LOCK")
+        assert "WHERE connector = %s AND source_id = %s" in queries[2]
+        assert queries[-1].startswith("SELECT RELEASE_LOCK")
 
 
 @pytest.mark.parametrize("submit", [False, True], ids=["cron", "one-shot"])
@@ -262,14 +287,25 @@ def test_reconcile_snapshots_the_settings_read_under_the_instance_lock(
         manifest = yaml.safe_dump({"spec": workflow})
     saved = {"dbt_query_memory_bytes": 5 * 2**30, "identity_cpu_millis": 1250}
     defaults = {"dbt_query_memory_bytes": 3 * 2**30, "dbt_cpu_millis": 500}
-    database.fetchall.side_effect = [[(1,)], [("example", "main", 8, '["0 8 * * *"]', json.dumps(saved))], [(1,)]]
+    database.fetchall.side_effect = [
+        [(1,)],
+        [(1,)],
+        [("example", "main", 8, '["0 8 * * *"]', json.dumps(saved))],
+        [(1,)],
+        [(1,)],
+    ]
     applied = MagicMock()
 
     def locked(manifest: str) -> None:
         assert not database.execute.call_args.args[0].startswith("SELECT RELEASE_LOCK")
         applied(manifest)
 
-    monkeypatch.setattr(applier, "create" if submit else "apply", locked)
+    if submit:
+        monkeypatch.setattr(applier, "create", locked)
+    else:
+        monkeypatch.setattr(
+            applier.suspension, "patch", lambda _job, _pause, _choice, manifest: locked(yaml.safe_dump(manifest))
+        )
     applier.run(ENV | {"CONNECTOR_RESOURCE_DEFAULTS": json.dumps(defaults)}, "example", "main", manifest, submit=submit)
 
     result = yaml.safe_load(applied.call_args.args[0])
@@ -290,11 +326,13 @@ def test_reconcile_removes_a_cleared_source_allocation_only_when_managed(
     manifest = _render("0 2 * * *").stdout
     connection = "11111111-1111-1111-1111-111111111111"
     kube_output = {"managed": "true\n", "legacy": '\n{"airbyte_cpu_millis":1000}', "absent": "\n"}
-    database.fetchall.side_effect = [[(1,)], [], [(1,)]]
+    database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
     apply = MagicMock()
     clear = MagicMock()
     monkeypatch.setattr(applier.subprocess, "run", MagicMock(return_value=MagicMock(stdout=kube_output[prior])))
-    monkeypatch.setattr(applier, "apply", apply)
+    monkeypatch.setattr(
+        applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
+    )
     monkeypatch.setattr(applier, "clear_airbyte_sizes", clear)
     applier.run(ENV, "example", "main", manifest, connection_id=connection)
 

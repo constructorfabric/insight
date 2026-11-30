@@ -12,9 +12,20 @@ const mocks = vi.hoisted(() => ({
     data: undefined as ScheduleRead | undefined,
     isPending: false,
     isError: false,
+    dataUpdatedAt: 0,
     refetch: vi.fn(),
   },
   save: vi.fn(),
+  suspend: vi.fn(),
+  resetSuspension: vi.fn(),
+  suspension: {
+    isPending: false,
+    isError: false,
+    isRefused: false,
+    error: null as Error | null,
+    submittedAt: 0,
+    variables: undefined as { suspended: boolean; etag: string } | undefined,
+  },
   write: { isPending: false },
   toast: vi.fn(),
 }));
@@ -30,6 +41,11 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
 }));
 vi.mock("@/queries/connector-health", () => ({
   useConnectorSchedule: () => mocks.query,
+  useConnectorScheduleSuspension: () => ({
+    ...mocks.suspension,
+    mutate: mocks.suspend,
+    reset: mocks.resetSuspension,
+  }),
   useWriteConnectorSchedule: () => ({
     ...mocks.write,
     mutateAsync: mocks.save,
@@ -68,6 +84,7 @@ export function read(): ScheduleRead {
         ...row.schedule!,
         origin: "default",
         observed_at: NOW,
+        suspension_etag: '"suspend-current"',
       },
       requested: {
         crons: ["0 6 * * *"],
@@ -85,8 +102,17 @@ beforeEach(() => {
   mocks.query.data = read();
   mocks.query.isError = false;
   mocks.query.isPending = false;
+  mocks.query.dataUpdatedAt = 0;
   mocks.query.refetch.mockReset();
   mocks.save.mockReset();
+  mocks.suspend.mockReset();
+  mocks.resetSuspension.mockReset();
+  mocks.suspension.isPending = false;
+  mocks.suspension.isError = false;
+  mocks.suspension.isRefused = false;
+  mocks.suspension.error = null;
+  mocks.suspension.submittedAt = 0;
+  mocks.suspension.variables = undefined;
   mocks.write.isPending = false;
   mocks.toast.mockReset();
 });

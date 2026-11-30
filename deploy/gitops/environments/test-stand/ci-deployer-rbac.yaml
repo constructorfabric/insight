@@ -99,7 +99,7 @@ rules:
     verbs: [create]
   - apiGroups: [admissionregistration.k8s.io]
     resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
-    resourceNames: [insight-airbyte-trigger.insight]
+    resourceNames: [insight-airbyte-trigger.insight, insight-tenant-cutover-hook.insight]
     verbs: [get, update, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

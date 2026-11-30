@@ -6,7 +6,7 @@ import type {
   ConnectorHealth,
   ScheduleRead,
 } from "@/api/connector-health-client";
-import { ConnectorsApiError } from "@/api/connectors-client";
+import { ConnectorsApiError, isScheduleBusy } from "@/api/connectors-client";
 import { Alert, Button, toast } from "@gears-frontx/ui-kit";
 import { ConnectorScheduleHeader } from "./connector-schedule-header";
 import { ConnectorScheduleStatus } from "./connector-schedule-status";
@@ -23,6 +23,7 @@ import { instanceKey } from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import {
   useConnectorSchedule,
+  useConnectorScheduleSuspension,
   useWriteConnectorSchedule,
 } from "@/queries/connector-health";
 import { useConnectorScheduleAuthor } from "@/queries/connector-schedule-author";
@@ -40,6 +41,7 @@ export function ConnectorSchedulePane({
   const { t } = useTranslation();
   const query = useConnectorSchedule(row, polling);
   const write = useWriteConnectorSchedule(row);
+  const suspension = useConnectorScheduleSuspension(row);
   const [failedRevision, setFailedRevision] = useState<number>();
   const [editing, setEditing] = useState(false);
   const [scheduleBody, captureScheduleHeight] = useHeightTransition(editing);
@@ -170,6 +172,32 @@ export function ConnectorSchedulePane({
   const override = isScheduleOverride(request);
   const differs = schedule?.status === "pending" || schedule?.status === null;
   const live = schedule ? schedule.live : row.schedule;
+  const suspended = schedule?.live?.suspended;
+  const pauseState = schedule?.suspension;
+  const manualPaused = pauseState?.manual ?? suspended;
+  const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
+  const suspensionObserved =
+    !query.isError &&
+    suspensionETag &&
+    (query.dataUpdatedAt > suspension.submittedAt ||
+      suspensionETag !== suspension.variables?.etag);
+  const suspensionConfirmed =
+    suspensionObserved &&
+    !suspension.isRefused &&
+    manualPaused !== undefined &&
+    suspension.variables?.suspended === manualPaused;
+  const suspensionNeedsRead =
+    suspension.isError &&
+    suspension.variables !== undefined &&
+    !suspensionObserved;
+  const suspensionConflict =
+    suspension.error instanceof ConnectorsApiError &&
+    suspension.error.status === 412;
+  const { isError: suspensionFailed, reset: resetSuspension } = suspension;
+  useEffect(() => {
+    if (suspensionFailed && suspensionConfirmed) resetSuspension();
+  }, [suspensionFailed, suspensionConfirmed, resetSuspension]);
+
   const displayed = differs
     ? override
       ? { crons: request.crons, timezone: "UTC", suspended: false }
@@ -204,22 +232,74 @@ export function ConnectorSchedulePane({
             loading={query.isPending && !schedule && row.source_id != null}
           >
             {schedule && (
-              <Button
-                ref={editButton}
-                type="button"
-                size="sm"
-                variant="outline"
-                className="ml-auto"
-                disabled={write.isPending}
-                onClick={() => {
-                  captureScheduleHeight();
-                  setEditing(true);
-                }}
-              >
-                {t("common.actions.edit")}
-              </Button>
+              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+                {suspensionETag &&
+                  manualPaused !== undefined &&
+                  suspended !== undefined &&
+                  schedule.status !== null &&
+                  !query.isError && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        write.isPending ||
+                        suspension.isPending ||
+                        suspensionNeedsRead
+                      }
+                      onClick={() =>
+                        suspension.mutate({
+                          suspended: !manualPaused,
+                          etag: suspensionETag,
+                        })
+                      }
+                    >
+                      {t(
+                        manualPaused
+                          ? "connectors.schedule.resume"
+                          : "connectors.schedule.pause"
+                      )}
+                    </Button>
+                  )}
+                <Button
+                  ref={editButton}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={write.isPending}
+                  onClick={() => {
+                    captureScheduleHeight();
+                    setEditing(true);
+                  }}
+                >
+                  {t("common.actions.edit")}
+                </Button>
+              </div>
             )}
           </ConnectorScheduleHeader>
+          {pauseState &&
+            (pauseState.manual ||
+              pauseState.technical ||
+              pauseState.legacy ||
+              pauseState.pending) && (
+              <div
+                className="space-y-1 text-sm text-muted-foreground"
+                aria-live="polite"
+              >
+                {pauseState.manual && (
+                  <p>{t("connectors.schedule.pause_manual")}</p>
+                )}
+                {pauseState.technical && (
+                  <p>{t("connectors.schedule.pause_cutover")}</p>
+                )}
+                {pauseState.legacy && (
+                  <p>{t("connectors.schedule.pause_legacy")}</p>
+                )}
+                {pauseState.pending && (
+                  <p>{t("connectors.schedule.pause_pending")}</p>
+                )}
+              </div>
+            )}
           {override && (
             <p className="text-xs text-muted-foreground">
               {t("connectors.schedule.request_author", {
@@ -261,6 +341,17 @@ export function ConnectorSchedulePane({
               {visibleRetryError.summary}
               {visibleRetryError.details && (
                 <ConnectorScheduleDetails text={visibleRetryError.details} />
+              )}
+            </Alert>
+          )}
+          {suspension.isError && !suspensionConfirmed && (
+            <Alert role="alert" variant="destructive">
+              {t(
+                suspensionConflict
+                  ? "connectors.schedule.suspension_conflict"
+                  : isScheduleBusy(suspension.error)
+                    ? "connectors.schedule.suspension_busy"
+                    : "connectors.schedule.suspension_error"
               )}
             </Alert>
           )}

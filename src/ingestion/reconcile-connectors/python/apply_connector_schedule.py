@@ -9,11 +9,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import connector_suspension as suspension
 import yaml
 from instance_resources import AIRBYTE_MANAGED, InstanceResources, render_resources
 from read_connector_schedules import ScheduleReadError, validate_response
 from schedule_database import connect
-from schedule_lock import LOCK_TIMEOUT_SECS, instance_lock
+from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
 
 if TYPE_CHECKING:
     import pymysql
@@ -84,6 +85,35 @@ def deploy(
         clear_airbyte_sizes(connection_id)
 
 
+def deploy_schedule(
+    connection: pymysql.Connection,
+    connector: str,
+    source_id: str,
+    manifest: str,
+    requested: InstanceResources,
+    defaults: InstanceResources,
+    connection_id: str | None,
+) -> None:
+    document = yaml.safe_load(manifest)
+    metadata = document["metadata"]
+    job = suspension.cronworkflow(metadata["namespace"], metadata["name"])
+    if job is None:
+        state = suspension.read(connection, connector, source_id)
+        document["spec"]["suspend"] = state.effective
+        metadata.setdefault("annotations", {}).update({suspension.MANAGED: "true", suspension.CHOICE: state.choice})
+        create(render_resources(yaml.safe_dump(document, sort_keys=False), requested, defaults, cron=True))
+        return
+    clear = (
+        connection_id is not None
+        and not requested.over(defaults).has_airbyte_sizes()
+        and manages_airbyte_sizes(manifest)
+    )
+    rendered = render_resources(manifest, requested, defaults, cron=True, managed=clear)
+    suspension.sync(connection, connector, source_id, job, yaml.safe_load(rendered))
+    if clear and connection_id is not None:
+        clear_airbyte_sizes(connection_id)
+
+
 def locked_apply(
     connection: pymysql.Connection,
     connector: str,
@@ -93,8 +123,11 @@ def locked_apply(
     *,
     submit: bool,
     connection_id: str | None,
-) -> None:
-    with instance_lock(connection, connector, source_id), connection.cursor() as cursor:
+    catalog_generation: str | None = None,
+) -> bool:
+    with cutover_lock(connection), instance_lock(connection, connector, source_id), connection.cursor() as cursor:
+        if submit and suspension.read(connection, connector, source_id).technical:
+            return False
         cursor.execute(
             "SELECT connector, source_id, revision, "
             "CASE WHEN OCTET_LENGTH(crons) <= 4096 THEN crons ELSE NULL END, "
@@ -107,9 +140,14 @@ def locked_apply(
         schedules = validate_response({"version": 1, "schedules": entries})
         requested = InstanceResources.model_validate_json(rows[0][4] or "{}") if schedules else InstanceResources()
 
-        if not submit:
-            manifest = render_schedule(manifest, schedules[0].crons if schedules else ())
-        deploy(manifest, requested, defaults, submit=submit, connection_id=connection_id)
+        if submit:
+            deploy(manifest, requested, defaults, submit=True, connection_id=connection_id)
+        else:
+            if catalog_generation:
+                suspension.mark_catalog_ready(connection, connector, source_id, catalog_generation)
+            rendered = render_schedule(manifest, schedules[0].crons if schedules else ())
+            deploy_schedule(connection, connector, source_id, rendered, requested, defaults, connection_id)
+        return True
 
 
 def run(
@@ -120,13 +158,23 @@ def run(
     *,
     submit: bool = False,
     connection_id: str | None = None,
-) -> None:
+    catalog_generation: str | None = None,
+) -> bool:
     defaults = InstanceResources.model_validate_json(env.get("CONNECTOR_RESOURCE_DEFAULTS") or "{}")
     if not any(key.startswith("CONNECTOR_SCHEDULES_DB_") for key in env):
         deploy(manifest, InstanceResources(), defaults, submit=submit, connection_id=connection_id)
-        return
+        return True
     with connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
-        locked_apply(connection, connector, source_id, manifest, defaults, submit=submit, connection_id=connection_id)
+        return locked_apply(
+            connection,
+            connector,
+            source_id,
+            manifest,
+            defaults,
+            submit=submit,
+            connection_id=connection_id,
+            catalog_generation=catalog_generation,
+        )
 
 
 def main() -> int:
@@ -135,21 +183,23 @@ def main() -> int:
     parser.add_argument("--source-id", required=True)
     parser.add_argument("--create", action="store_true")
     parser.add_argument("--connection-id")
+    parser.add_argument("--catalog-generation")
     args = parser.parse_args()
     try:
-        run(
+        applied = run(
             os.environ,
             args.connector,
             args.source_id,
             sys.stdin.read(),
             submit=args.create,
             connection_id=args.connection_id,
+            catalog_generation=args.catalog_generation,
         )
     except Exception as error:
         reason = str(error) if isinstance(error, ScheduleReadError) else type(error).__name__
         print(f"schedule apply failed: {reason}", file=sys.stderr)
         return 1
-    return 0
+    return 0 if applied else 3
 
 
 if __name__ == "__main__":

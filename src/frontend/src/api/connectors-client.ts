@@ -13,3 +13,10 @@ export class ConnectorsApiError extends Error {
     this.body = body;
   }
 }
+
+export function isScheduleBusy(error: unknown): boolean {
+  if (!(error instanceof ConnectorsApiError) || error.status !== 503)
+    return false;
+  const body = error.body as { context?: { reason?: string } } | null;
+  return body?.context?.reason === "INSTANCE_BUSY";
+}

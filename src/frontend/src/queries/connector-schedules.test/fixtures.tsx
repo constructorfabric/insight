@@ -18,6 +18,7 @@ vi.mock("@/api/connector-health-client", () => ({
   getConnectorHealth: vi.fn(),
   getConnectorSchedule: vi.fn(),
   putConnectorSchedule: vi.fn(),
+  putConnectorScheduleSuspension: vi.fn(),
   deleteConnectorSchedule: vi.fn(),
 }));
 

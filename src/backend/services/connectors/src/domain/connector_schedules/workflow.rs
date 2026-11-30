@@ -1,5 +1,6 @@
 use kube::api::DynamicObject;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::dto::{InheritedSchedule, LiveSchedule, ScheduleOrigin};
 use super::{Error, Instance, Resources, resources, validation::Crons};
@@ -9,6 +10,9 @@ mod tests;
 
 pub(super) const DEPLOYMENT: &str = "insight.cyberfabric.com/deployment-schedule";
 pub(super) const ORIGIN: &str = "insight.cyberfabric.com/schedule-origin";
+const SUSPENSION_REVISION: &str = "insight.cyberfabric.com/suspension-revision";
+const SUSPENSION_CHOICE: &str = "insight.cyberfabric.com/suspension-choice";
+const SUSPENSION_MANAGED: &str = "insight.cyberfabric.com/suspension-managed";
 
 pub(crate) fn identity_matches(
     object: &DynamicObject,
@@ -64,6 +68,19 @@ pub(super) fn live(object: &DynamicObject) -> Result<LiveSchedule, Error> {
         .map(|v| v.as_bool().ok_or(Error::ClusterIdentity))
         .transpose()?
         .unwrap_or(false);
+    let suspension_etag = object
+        .metadata
+        .uid
+        .as_deref()
+        .filter(|uid| !uid.is_empty())
+        .zip(object.metadata.generation)
+        .map(|(uid, generation)| {
+            let revision = suspension_revision(object);
+            format!(
+                "\"suspend-{uid}-{generation}-{revision}-{}\"",
+                u8::from(suspended)
+            )
+        });
     let origin = object
         .metadata
         .annotations
@@ -75,6 +92,7 @@ pub(super) fn live(object: &DynamicObject) -> Result<LiveSchedule, Error> {
         timezone,
         origin,
         suspended,
+        suspension_etag,
         observed_at: chrono::Utc::now(),
     })
 }
@@ -123,6 +141,62 @@ pub(super) fn patch(object: &DynamicObject, target: &InheritedSchedule) -> Resul
     Ok(json!({
         "metadata": {"uid": uid, "resourceVersion": version, "annotations": {ORIGIN: target.origin}},
         "spec": {"schedules": target.crons, "timezone": "UTC"}
+    }))
+}
+
+pub(super) fn suspension_revision(object: &DynamicObject) -> Uuid {
+    object
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(SUSPENSION_REVISION))
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn suspension_choice(object: &DynamicObject) -> Option<&str> {
+    object
+        .metadata
+        .annotations
+        .as_ref()?
+        .get(SUSPENSION_CHOICE)
+        .map(String::as_str)
+}
+
+pub(super) fn unmanaged_pause(object: &DynamicObject) -> bool {
+    object.data["spec"]["suspend"].as_bool() == Some(true)
+        && object
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(SUSPENSION_MANAGED))
+            .is_none_or(|value| value != "true")
+}
+
+pub(super) fn patch_suspension(
+    object: &DynamicObject,
+    suspended: bool,
+    revision: Uuid,
+    choice: &str,
+) -> Result<Value, Error> {
+    let uid = object
+        .metadata
+        .uid
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or(Error::ClusterIdentity)?;
+    let version = object
+        .metadata
+        .resource_version
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or(Error::ClusterIdentity)?;
+    Ok(json!({
+        "metadata": {
+            "uid": uid, "resourceVersion": version,
+            "annotations": {SUSPENSION_REVISION: revision, SUSPENSION_MANAGED: "true", SUSPENSION_CHOICE: choice}
+        },
+        "spec": {"suspend": suspended}
     }))
 }
 

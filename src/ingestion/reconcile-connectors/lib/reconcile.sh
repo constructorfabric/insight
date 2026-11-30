@@ -1181,6 +1181,7 @@ reconcile_converge_connection_name() {
 reconcile_catalog_tag() {
   local key="$1|$2"
   [[ "$1" == "cdk" ]] && key="$1|$3"
+  [[ -n "${4:-}" ]] && key+="|$4"
   python3 -c 'import hashlib, sys
 print("catalog:" + hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "${key}"
 }
@@ -1723,10 +1724,16 @@ _reconcile_one_connector() {
   # the schedule is left as it is (a schedule the cutover suspended stays
   # suspended, one not yet created is not created) and no sync is triggered.
   # A connection created this pass was created from a fresh discover.
-  local catalog_tag catalog_have catalog="current"
-  catalog_tag="$(reconcile_catalog_tag "${type}" "${version}" "${cdk_image}")"
+  local catalog_tag catalog_have cutover_generation catalog="current"
   catalog_have="$(printf '%s' "${conn_result}" | tail -1 | awk -F'\t' '{print $3}')"
-  if [[ "${conn_action}" == "created" ]]; then
+  if ! cutover_generation="$(argo_cutover_generation)"; then
+    log_line ERROR "${name}: could not read tenant cutover state; schedule and sync left unchanged"
+    return 1
+  fi
+  catalog_tag="$(reconcile_catalog_tag "${type}" "${version}" "${cdk_image}" "${cutover_generation}")"
+  if [[ -z "${conn_id}" ]]; then
+    cutover_generation=""
+  elif [[ "${conn_action}" == "created" && -z "${cutover_generation}" ]]; then
     catalog="refreshed"
   elif [[ -n "${conn_id}" && ( "${def_action}" == "republish" || "${catalog_have}" != "${catalog_tag}" ) ]]; then
     if reconcile_refresh_catalog "${name}" "${src_id}" "${conn_id}"; then
@@ -1757,7 +1764,7 @@ _reconcile_one_connector() {
       else
         local apply_rc=0 apply_error
         apply_error="$(argo_apply_cronworkflow "${name}" "${conn_name}" "${schedule}" "${tenant}" \
-                                "${source_id_label}" "${dbt_select}" "${schedule_origin}" "${deployment}" "${conn_id}" 2>&1 >/dev/null)" \
+                                "${source_id_label}" "${dbt_select}" "${schedule_origin}" "${deployment}" "${conn_id}" "${cutover_generation}" 2>&1 >/dev/null)" \
           || apply_rc=$?
         apply_error="$(argo_error_reason "${apply_error}")"
         argo_log_schedule_release_failure "${name}" "${apply_rc}" "${apply_error}"
@@ -1771,10 +1778,8 @@ _reconcile_one_connector() {
           log_line ERROR "${name}: applied Argo CronWorkflow but failed to remove the ones named for a former tenant"
           rc=1
         elif [[ "${catalog}" == "refreshed" ]]; then
-          # The catalog now matches the definition, so the schedule may run:
-          # this releases one the tenant cutover left suspended. Any other
-          # pass leaves `suspend` to whoever set it.
-          if ! argo_resume_cronworkflow "${name}" "${tenant}" "${source_id_label}" >/dev/null; then
+          if [[ -z "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] \
+              && ! argo_resume_cronworkflow "${name}" "${tenant}" "${source_id_label}" >/dev/null; then
             log_line ERROR "${name}: refreshed the catalog but failed to unsuspend its CronWorkflow"
             rc=1
           elif [[ -n "${conn_id}" ]] && ! reconcile_record_catalog "${name}" "${conn_id}" "${catalog_tag}"; then
@@ -1796,17 +1801,20 @@ _reconcile_one_connector() {
       else
         log_line INFO "${name}: would trigger a one-shot sync (bump_kind=${def_bump_kind})"
       fi
-    elif argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
-                                  "${source_id_label}" "${dbt_select}" \
-                                   "${def_bump_kind}" >/dev/null 2>&1; then
-      if [[ "${def_bump_kind}" == "major" ]]; then
+    else
+      local trigger_rc=0
+      argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
+        "${source_id_label}" "${dbt_select}" "${def_bump_kind}" >/dev/null 2>&1 || trigger_rc=$?
+      if [[ "${trigger_rc}" -eq 3 ]]; then
+        log_line INFO "${name}: one-shot sync blocked by tenant cutover"
+      elif [[ "${trigger_rc}" -ne 0 ]]; then
+        log_line ERROR "${name}: failed to trigger sync"
+        rc=1
+      elif [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: triggered a one-shot sync with dbt --full-refresh (bump_kind=major)"
       else
         log_line INFO "${name}: triggered a one-shot sync"
       fi
-    else
-      log_line ERROR "${name}: failed to trigger sync"
-      rc=1
     fi
   fi
   # silence unused-arg shellcheck warning

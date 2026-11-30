@@ -27,15 +27,29 @@ def account_name(env: Mapping[str, str]) -> str:
     )
 
 
+def table_grants(database: str, principal: str) -> set[str]:
+    return {
+        f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v1` TO {principal}",
+        f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v2` TO {principal}",
+        f"GRANT SELECT (`connector`, `source_id`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
+        (
+            f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
+            f"UPDATE (`legacy_paused`, `catalog_generation`) ON `{database}`.`connector_suspensions` TO {principal}"
+        ),
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{database}`.`connector_cutover_pause` TO {principal}",
+    }
+
+
+def canonical_grant(grant: str) -> str:
+    return re.sub(
+        r"\((`[a-z_]+`(?:, `[a-z_]+`)*)\)", lambda columns: "(" + ", ".join(sorted(columns[1].split(", "))) + ")", grant
+    )
+
+
 def allowed_grants(user: str, role: str, database: str, *, for_role: bool) -> set[str]:
-    principal = f"`{role}`" if for_role else f"`{user}`@`%`"
     if for_role:
-        return {
-            f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v1` TO {principal}",
-            f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v2` TO {principal}",
-            f"GRANT SELECT (`connector`, `source_id`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
-            f"GRANT SELECT (`source_id`, `connector`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
-        }
+        return {canonical_grant(grant) for grant in table_grants(database, f"`{role}`")}
+    principal = f"`{user}`@`%`"
     return {f"GRANT `{role}` TO {principal}", f"SET DEFAULT ROLE `{role}` FOR {principal}"}
 
 
@@ -43,7 +57,7 @@ def check_grants(grants: list[str], user: str, role: str, database: str, *, for_
     principal = f"`{role}`" if for_role else f"`{user}`@`%`"
     usage = re.escape(f"GRANT USAGE ON *.* TO {principal}") + r"(?: IDENTIFIED BY PASSWORD '[*A-F0-9]+')?"
     allowed = allowed_grants(user, role, database, for_role=for_role)
-    if any(grant not in allowed and not re.fullmatch(usage, grant) for grant in grants):
+    if any(canonical_grant(grant) not in allowed and not re.fullmatch(usage, grant) for grant in grants):
         raise AccountConflict
 
 
@@ -113,15 +127,8 @@ def provision(env: Mapping[str, str]) -> None:
             cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
                 f"CREATE ROLE `{role}`", None
             )
-        cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
-            f"GRANT SELECT ON `{database}`.connector_schedule_requests_v1 TO `{role}`", None
-        )
-        cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
-            f"GRANT SELECT ON `{database}`.connector_schedule_requests_v2 TO `{role}`", None
-        )
-        cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
-            f"GRANT SELECT (connector, source_id), DELETE ON `{database}`.connector_schedules TO `{role}`", None
-        )
+        for grant in sorted(table_grants(database, f"`{role}`")):
+            cursor.execute(grant, None)
         cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
             f"GRANT `{role}` TO %s@'%%'", (user,)
         )

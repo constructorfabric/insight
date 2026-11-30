@@ -8,6 +8,7 @@ import {
   deleteConnectorSchedule,
   getConnectorSchedule,
   putConnectorSchedule,
+  putConnectorScheduleSuspension,
   type ConnectorSchedule,
 } from "./connector-health-client";
 
@@ -32,6 +33,32 @@ const body: ConnectorSchedule = {
 };
 
 beforeEach(() => fetchMock.mockReset());
+
+it.each([true, false])(
+  "sends the suspension ETag with the desired state (%s)",
+  async (suspended) => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(body), { headers: { ETag: '"3"' } })
+    );
+    await expect(
+      putConnectorScheduleSuspension(instance, '"suspend-current"', suspended)
+    ).resolves.toEqual({
+      schedule: body,
+      etag: '"3"',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/connectors/v1/connectors/example%2Ftracker/main%3F/schedule/suspension",
+      {
+        method: "PUT",
+        headers: {
+          "If-Match": '"suspend-current"',
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ suspended }),
+      }
+    );
+  }
+);
 
 it.each(["GET", "PUT", "DELETE"])(
   "%s encodes the instance, retains the ETag and uses If-Match for writes",

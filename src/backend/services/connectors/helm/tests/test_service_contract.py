@@ -342,12 +342,17 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
         assert "drift" not in path.stem, relative
         body = path.read_text()
         if path == schedules / "mod.rs":
-            body = re.sub(
-                r"tokio::spawn\(\s*async move \{ save_locked\(&state, &instance, revision, change, caller\)"
-                r"\.await \}\s*\.in_current_span\(\),\s*\)\s*\.await\?",
-                "",
-                body,
-            )
+            for write in (
+                "save_locked(&state, &instance, revision, change, caller)",
+                "set_suspension_locked(&state, &instance, suspended, &etag, caller)",
+            ):
+                body = re.sub(
+                    r"tokio::spawn\(\s*async move \{\s*"
+                    + re.escape(write)
+                    + r"\.await\s*\}\s*\.in_current_span\(\),\s*\)\s*\.await\?",
+                    "",
+                    body,
+                )
         if path == schedules / "timing.rs":
             body = body.replace("tokio::task::spawn_blocking(move || reconcile_times(&object, Utc::now())).await", "")
         assert not task.search(body), relative

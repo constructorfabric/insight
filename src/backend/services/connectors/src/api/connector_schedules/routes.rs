@@ -5,7 +5,7 @@ use toolkit::api::{
 };
 
 use crate::domain::connector_schedules::{
-    dto::{ScheduleRequest, ScheduleResponse},
+    dto::{ScheduleRequest, ScheduleResponse, SuspensionRequest},
     resources::Resources,
 };
 
@@ -96,7 +96,55 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         .handler(super::delete)
         .register(router, openapi);
 
-    router
+    register_suspension(router, openapi)
+}
+
+fn register_suspension(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
+    OperationBuilder::put("/v1/connectors/{connector}/{source_id}/schedule/suspension")
+        .operation_id("connectors_api.schedules.put_suspension")
+        .summary("Pause or resume scheduled syncs for a connector instance (admin)")
+        .authenticated()
+        .no_license_required()
+        .path_param("connector", "Connector name")
+        .path_param("source_id", "Connector instance source id")
+        .param(
+            ParamSpec::header("If-Match")
+                .required(true)
+                .description("ETag of the manual pause from suspension.etag"),
+        )
+        .json_request::<SuspensionRequest>(openapi, "Desired suspension state")
+        .json_response_with_schema::<ScheduleResponse>(
+            openapi,
+            StatusCode::OK,
+            "Schedule state after confirming the live suspension",
+        )
+        .response_header(etag())
+        .json_response_with_schema::<ScheduleResponse>(
+            openapi,
+            StatusCode::ACCEPTED,
+            "Manual pause saved. The live suspension awaits confirmation.",
+        )
+        .response_header(etag())
+        .standard_errors(openapi)
+        .error_409(openapi)
+        .error_503(openapi)
+        .problem_response(
+            openapi,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type application/json required",
+        )
+        .problem_response(
+            openapi,
+            StatusCode::PRECONDITION_FAILED,
+            "Stale suspension ETag",
+        )
+        .problem_response(
+            openapi,
+            StatusCode::PRECONDITION_REQUIRED,
+            "If-Match required",
+        )
+        .handler(super::put_suspension)
+        .register(router, openapi)
 }
 
 fn register_resources(router: Router, openapi: &dyn OpenApiRegistry) -> Router {

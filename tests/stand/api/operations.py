@@ -197,10 +197,16 @@ CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
 ) + tuple(
     Operation(
         method,
-        connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule"),
+        connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule{suffix}"),
         "connectors",
     )
-    for method in ("GET", "PUT", "PATCH", "DELETE")
+    for method, suffix in (
+        ("GET", ""),
+        ("PUT", ""),
+        ("PATCH", ""),
+        ("DELETE", ""),
+        ("PUT", "/suspension"),
+    )
 )
 
 ALL_OPERATIONS: Final[tuple[Operation, ...]] = (

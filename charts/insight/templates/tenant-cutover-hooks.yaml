@@ -49,6 +49,57 @@ render here instead of failing at the hook.
 {{- fail "clickhouse.clusterMode: the tenant cutover supports a single-node ClickHouse only (it refuses replicated tables, which would fail every deploy at its pre-upgrade hook)" }}
 {{- end }}
 {{- $airbyteNs := include "insight.airbyte.namespace" . }}
+{{- $admission := printf "%s.%s" $name .Release.Namespace }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" $admission) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $admission }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE]
+        resources: [workflows]
+  validations:
+    - expression: >-
+        !object.metadata.?ownerReferences.orValue([]).exists(owner,
+          owner.kind == "CronWorkflow" && owner.apiVersion == "argoproj.io/v1alpha1") &&
+        object.?spec.?workflowTemplateRef.?name.orValue("") != "ingestion-pipeline"
+      message: Tenant cutover is blocking new ingestion workflows.
+---
+{{- end }}
+{{- if not (lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" $admission) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $admission }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-4"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  policyName: {{ $admission }}
+  paramRef:
+    name: {{ include "insight.fullname" . }}-tenant-cutover
+    namespace: {{ .Release.Namespace }}
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+  validationActions: [Deny]
+---
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -178,6 +229,7 @@ spec:
           command: [bash, /ingestion/scripts/tenant-cutover.sh, pre]
           env:
             {{- include "insight.tenantCutover.env" . | nindent 12 }}
+            {{- include "insight.connectorSchedulesEnv" . | nindent 12 }}
             - name: IDLE_TIMEOUT_SECONDS
               value: {{ .Values.ingestion.tenantCutover.idleTimeoutSeconds | quote }}
             - name: CLICKHOUSE_URL

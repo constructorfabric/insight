@@ -237,3 +237,22 @@ def test_the_identity_map_views_are_rebuilt_in_the_first_step(manifests: list[di
 
     assert "tag:identity:map" in select.split()
     assert exclude == select
+
+
+def test_cutover_admission_precedes_migration_and_blocks_only_new_workflows(manifests: list[dict[str, Any]]) -> None:
+    name = "insight-tenant-cutover-hook.default"
+    policy = _by_name(manifests, "ValidatingAdmissionPolicy", name)
+    binding = _by_name(manifests, "ValidatingAdmissionPolicyBinding", name)
+    assert policy["spec"]["matchConstraints"]["resourceRules"] == [
+        {"apiGroups": ["argoproj.io"], "apiVersions": ["v1alpha1"], "operations": ["CREATE"], "resources": ["workflows"]}
+    ]
+    assert binding["spec"]["paramRef"]["name"] == "insight-tenant-cutover"
+    assert binding["spec"]["paramRef"]["parameterNotFoundAction"] == "Allow"
+    assert binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"] == {
+        "kubernetes.io/metadata.name": "default"
+    }
+    def hook_weight(resource: dict[str, Any]) -> int:
+        return int(resource["metadata"]["annotations"]["helm.sh/hook-weight"])
+
+    pre = _by_name(manifests, "Job", "insight-tenant-cutover-pre")
+    assert hook_weight(policy) < hook_weight(binding) < hook_weight(pre)

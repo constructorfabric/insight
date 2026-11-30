@@ -19,6 +19,7 @@ type OpenApiDocument = {
     > &
       Record<
         | "ScheduleResponse"
+        | "SuspensionState"
         | "ResourceState"
         | "LiveSchedule"
         | "InheritedSchedule"
@@ -156,6 +157,7 @@ it("returns contract fields and UUID attribution in schedule and health response
   expect(initial.reconcile_interval_secs).toBeNull();
   expect(initial).not.toHaveProperty("next_attempt_at");
   fields(initial, schemas.ScheduleResponse);
+  fields(initial.suspension, schemas.SuspensionState);
   fields(initial.resources, schemas.ResourceState);
   expect(initial.resources).toEqual({
     requested: {},
@@ -314,3 +316,27 @@ it.each(["pending", "read_error"])(
     ).toBeNull();
   }
 );
+
+it("preserves the suspension ETag when health loads before the detail", async () => {
+  mocks.summary("example-tracker", "main", {
+    crons: ["0 3 * * *"],
+    suspended: false,
+  });
+  const initial = await (await fetch(url)).json();
+  expect(initial.suspension.etag).toEqual(expect.any(String));
+  expect(initial.live.suspension_etag).toBe(initial.suspension.etag);
+  const pause = await fetch(url + "/suspension", {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      "If-Match": initial.suspension.etag,
+    },
+    body: JSON.stringify({ suspended: true }),
+  });
+  expect(pause.status).toBe(200);
+  const paused = await pause.json();
+  expect(paused.live.suspended).toBe(true);
+  expect(paused.suspension.manual).toBe(true);
+  expect(paused.suspension.etag).not.toBe(initial.suspension.etag);
+  expect(paused.live.suspension_etag).toBe(paused.suspension.etag);
+});

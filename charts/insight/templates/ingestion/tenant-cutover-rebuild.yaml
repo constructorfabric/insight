@@ -163,5 +163,8 @@ spec:
         command: [bash, /ingestion/scripts/tenant-cutover.sh, {{ index $step 1 }}]
         env:
           {{- include "insight.tenantCutover.env" $ | nindent 10 }}
+          {{- if eq (index $step 1) "resume" }}
+          {{- include "insight.connectorSchedulesEnv" $ | nindent 10 }}
+          {{- end }}
 {{- end }}
 {{- end }}

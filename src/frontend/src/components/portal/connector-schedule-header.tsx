@@ -31,6 +31,7 @@ export function ConnectorScheduleHeader({
       <div
         data-slot="schedule-header-status"
         className="flex min-w-0 items-center"
+        aria-live="polite"
       >
         {loading ? (
           <span className="text-xs text-muted-foreground">

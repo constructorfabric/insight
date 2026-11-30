@@ -10,9 +10,20 @@ from ..schemas import ProblemDocument
 from ..schemas.connectors import ScheduleResponse
 
 UNKNOWN = connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule")
+SUSPENSION = f"{UNKNOWN}/suspension"
 DISABLED = "cluster connection is unavailable"
 BODIES = {"PUT": {"crons": ["0 6 * * *"]}, "PATCH": {"dbt_cpu_millis": 500}}
 UNCHANGED = {"PATCH": "resources were not changed"}
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.reliability
+def test_suspension_requires_a_configured_instance(admin_operator_session: PersonaSession) -> None:
+    response = admin_operator_session.client.put(
+        SUSPENSION, headers={"If-Match": '"suspend-unknown"'}, json_body={"suspended": True}
+    )
+    assert response.status_code == 404, response.text
+    assert response.parse(ProblemDocument).status == 404
 
 
 @pytest.fixture(scope="module")

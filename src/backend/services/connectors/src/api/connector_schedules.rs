@@ -5,7 +5,7 @@ mod routes;
 use std::sync::Arc;
 
 use axum::extract::{Extension, Path};
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, body::Bytes};
 use toolkit::api::OpenApiRegistry;
@@ -13,7 +13,7 @@ use toolkit_security::SecurityContext;
 
 use super::{AppState, require_admin};
 use crate::domain::connector_schedules::{self as domain, Change, Instance, Revision};
-use domain::dto::ScheduleResponse;
+use domain::dto::{ScheduleResponse, SuspensionRequest};
 use error::{ScheduleError, admin_only, domain_error};
 
 pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
@@ -118,6 +118,34 @@ async fn delete(
     Ok(reply(response))
 }
 
+async fn put_suspension(
+    Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
+    headers: HeaderMap,
+    Path((connector, source_id)): Path<(String, String)>,
+    request: Result<Json<SuspensionRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, ScheduleError> {
+    require_admin(&state, &headers, admin_only).await?;
+    let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
+    body::require_json(&headers)?;
+    let Json(request) = request.map_err(|error| error::invalid("body", error.body_text()))?;
+    let etag = suspension_if_match(&headers).map_err(domain_error)?;
+    let response =
+        domain::set_suspension(&state, &instance, request.suspended, etag, ctx.subject_id())
+            .await
+            .map_err(domain_error)?;
+    let status = if response
+        .suspension
+        .as_ref()
+        .is_some_and(|pause| pause.pending)
+    {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, reply(response)).into_response())
+}
+
 fn if_match(headers: &HeaderMap) -> Result<Revision, domain::Error> {
     let mut values = headers.get_all(header::IF_MATCH).iter();
     let raw = values
@@ -128,6 +156,26 @@ fn if_match(headers: &HeaderMap) -> Result<Revision, domain::Error> {
         return Err(domain::Error::InvalidMatch);
     }
     Revision::parse(raw)
+}
+
+fn suspension_if_match(headers: &HeaderMap) -> Result<String, domain::Error> {
+    let mut values = headers.get_all(header::IF_MATCH).iter();
+    let raw = values
+        .next()
+        .ok_or(domain::Error::MissingMatch)?
+        .to_str()
+        .map_err(|_| domain::Error::InvalidSuspensionMatch)?;
+    let tag = raw
+        .strip_prefix("\"suspend-")
+        .and_then(|tag| tag.strip_suffix('"'));
+    if values.next().is_some()
+        || !tag.is_some_and(|tag| {
+            !tag.is_empty() && tag.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        return Err(domain::Error::InvalidSuspensionMatch);
+    }
+    Ok(raw.to_owned())
 }
 
 fn reply(response: ScheduleResponse) -> Response {

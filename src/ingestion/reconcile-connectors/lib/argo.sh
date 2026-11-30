@@ -189,6 +189,12 @@ argo_log_schedule_release_failure() {
   fi
 }
 
+argo_cutover_generation() {
+  if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]]; then
+    python3 "${ARGO_PY_DIR}/connector_suspension.py" generation
+  fi
+}
+
 argo_apply_cronworkflow() {
   local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"
@@ -218,6 +224,9 @@ argo_apply_cronworkflow() {
     apply_command=(python3 "${ARGO_PY_DIR}/apply_connector_schedule.py" --connector "$connector" --source-id "$insight_source_id")
     if [[ -n "$managed_connection" ]]; then
       apply_command+=(--connection-id "$managed_connection")
+    fi
+    if [[ -n "${10:-}" ]]; then
+      apply_command+=(--catalog-generation "${10}")
     fi
   fi
   if ! apply_out="$(printf '%s' "$rendered" | "${apply_command[@]}" 2>&1)"; then
@@ -327,7 +336,7 @@ argo_submit_sync_trigger() {
   local connector="$1" connection_name="$2" tenant="$3"
   local insight_source_id="$4" dbt_select="$5"
   local bump_kind="${6:-none}"
-  local rendered create_out
+  local rendered create_out create_rc=0
   rendered="$(python3 "${ARGO_PY_DIR}/render_sync_trigger.py" \
     --connector "$connector" \
     --connection-name "$connection_name" \
@@ -340,9 +349,12 @@ argo_submit_sync_trigger() {
   if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}${CONNECTOR_RESOURCE_DEFAULTS:-}" ]]; then
     create_command=(python3 "${ARGO_PY_DIR}/apply_connector_schedule.py" --create --connector "$connector" --source-id "$insight_source_id")
   fi
-  if ! create_out="$(printf '%s' "$rendered" | "${create_command[@]}" 2>&1)"; then
-    printf '%s: kubectl create failed: %s\n' \
-      "$connector" "$create_out" >&2
+  create_out="$(printf '%s' "$rendered" | "${create_command[@]}" 2>&1)" || create_rc=$?
+  if [[ "$create_rc" -ne 0 ]]; then
+    if [[ "$create_rc" -eq 3 && "${create_command[0]}" == python3 ]]; then
+      return 3
+    fi
+    printf '%s: kubectl create failed: %s\n' "$connector" "$create_out" >&2
     return 1
   fi
   printf '%s\n' "$create_out"

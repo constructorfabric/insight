@@ -66,6 +66,18 @@ pub(super) async fn harness_with_cluster(
     admin: bool,
     workflow: crate::infra::cluster_stub::Stub,
 ) -> Result<Harness, Box<dyn std::error::Error>> {
+    let cluster = workflow.cluster.clone();
+    harness_with_client(db, ch_url, ctx, admin, workflow, cluster).await
+}
+
+pub(super) async fn harness_with_client(
+    db: DatabaseConnection,
+    ch_url: &str,
+    ctx: SecurityContext,
+    admin: bool,
+    workflow: crate::infra::cluster_stub::Stub,
+    cluster: crate::infra::cluster::Cluster,
+) -> Result<Harness, Box<dyn std::error::Error>> {
     let roles = if admin {
         json!([{"role_id": "a4d11000-0000-4000-8000-000000000001"}])
     } else {
@@ -81,7 +93,7 @@ pub(super) async fn harness_with_cluster(
         let _ = axum::serve(listener, identity_app).await;
     });
     let mut state = state(db, ch_url, identity);
-    Arc::get_mut(&mut state).ok_or("shared state")?.cluster = workflow.cluster.clone();
+    Arc::get_mut(&mut state).ok_or("shared state")?.cluster = cluster;
     let app = router(Arc::clone(&state), ctx);
     Ok(Harness {
         app,

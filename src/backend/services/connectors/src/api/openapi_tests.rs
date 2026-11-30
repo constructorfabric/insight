@@ -9,7 +9,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
     let paths = json["paths"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paths object missing"))?;
-    assert_eq!(paths.len(), 4);
+    assert_eq!(paths.len(), 5);
     for (path, operation_id) in [
         (
             "/v1/connector-health",
@@ -39,6 +39,30 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
             "{method}"
         );
     }
+    let suspension = &paths["/v1/connectors/{connector}/{source_id}/schedule/suspension"]["put"];
+    assert_eq!(
+        suspension["operationId"],
+        "connectors_api.schedules.put_suspension"
+    );
+    assert_eq!(
+        suspension["security"],
+        serde_json::json!([{ "bearerAuth": [] }])
+    );
+
+    assert!(
+        suspension["parameters"]
+            .as_array()
+            .is_some_and(|parameters| {
+                parameters.iter().any(|parameter| {
+                    parameter["name"] == "If-Match"
+                        && parameter["in"] == "header"
+                        && parameter["required"] == true
+                })
+            })
+    );
+    for status in ["200", "202", "409", "412", "428", "503"] {
+        assert!(suspension["responses"][status].is_object());
+    }
 
     let schemas = json["components"]["schemas"]
         .as_object()
@@ -51,6 +75,8 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         "IngestionIntensityResponse",
         "IngestionPoint",
         "ScheduleOrigin",
+        "SuspensionRequest",
+        "SuspensionState",
         "Series",
         "SyncFact",
         "SyncHistoryResponse",

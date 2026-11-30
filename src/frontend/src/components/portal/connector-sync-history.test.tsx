@@ -169,6 +169,9 @@ it("selects a run from the status strip and shows its page", async () => {
       /11:49:00/
     )
   ).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "Selected run" })).toHaveFocus()
+  );
 
   const newer = within(strip).getByRole("button", { name: /12:00:00/ });
   newer.focus();

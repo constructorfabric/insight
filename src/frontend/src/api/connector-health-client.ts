@@ -73,6 +73,7 @@ export interface AppliedSchedule {
 
 export interface LiveSchedule extends AppliedSchedule {
   observed_at: string;
+  suspension_etag?: string | null;
 }
 
 export interface ConnectorHealth extends ConnectorInstance {
@@ -124,8 +125,17 @@ export interface ConnectorResourceState {
   read_error: string | null;
 }
 
+export interface ScheduleSuspension {
+  manual: boolean;
+  technical: boolean;
+  legacy: boolean;
+  etag: string;
+  pending: boolean;
+}
+
 export interface ConnectorSchedule {
   resources?: ConnectorResourceState;
+  suspension?: ScheduleSuspension | null;
   connector: string;
   source_id: string;
   revision: number;
@@ -148,17 +158,18 @@ async function scheduleRequest(
   instance: ConnectorInstanceRef,
   method: "GET" | "PUT" | "DELETE",
   etag?: string,
-  crons?: string[]
+  body?: { crons: string[] } | { suspended: boolean }
 ): Promise<ScheduleRead> {
   const headers: Record<string, string> = {};
   if (etag !== undefined) headers["If-Match"] = etag;
   if (method === "PUT") headers["Content-Type"] = "application/json";
+  const action = body && "suspended" in body ? "/suspension" : "";
   const res = await fetchWithAuth(
-    `${CONNECTORS_BASE}/connectors/${encodeURIComponent(instance.connector)}/${encodeURIComponent(instance.source_id ?? "")}/schedule`,
+    `${CONNECTORS_BASE}/connectors/${encodeURIComponent(instance.connector)}/${encodeURIComponent(instance.source_id ?? "")}/schedule${action}`,
     {
       method,
       headers,
-      body: method === "PUT" ? JSON.stringify({ crons }) : undefined,
+      body: body === undefined ? undefined : JSON.stringify(body),
     }
   );
   if (!res.ok)
@@ -179,7 +190,12 @@ export const putConnectorSchedule = (
   instance: ConnectorInstanceRef,
   etag: string,
   crons: string[]
-) => scheduleRequest(instance, "PUT", etag, crons);
+) => scheduleRequest(instance, "PUT", etag, { crons });
+export const putConnectorScheduleSuspension = (
+  instance: ConnectorInstanceRef,
+  etag: string,
+  suspended: boolean
+) => scheduleRequest(instance, "PUT", etag, { suspended });
 export const deleteConnectorSchedule = (
   instance: ConnectorInstanceRef,
   etag: string

@@ -1,9 +1,69 @@
 use axum::http::StatusCode;
+use clickhouse::test::{Mock, handlers};
 use sea_orm::{DbBackend, MockDatabase};
 use serde_json::json;
 use tower::ServiceExt;
 
-use super::support::{R, body, context, harness, request};
+use super::support::{ConfiguredInstanceRecord, R, body, context, harness, request};
+
+#[tokio::test]
+async fn suspension_requires_admin_a_boolean_and_a_suspension_etag() -> R {
+    for (admin, suspended, etag, expected) in [
+        (false, json!(true), None, StatusCode::FORBIDDEN),
+        (true, json!("true"), None, StatusCode::BAD_REQUEST),
+        (true, json!(true), None, StatusCode::PRECONDITION_REQUIRED),
+        (true, json!(true), Some("\"0\""), StatusCode::BAD_REQUEST),
+        (true, json!(true), Some("*"), StatusCode::BAD_REQUEST),
+    ] {
+        let fixture = harness(
+            MockDatabase::new(DbBackend::MySql).into_connection(),
+            "http://127.0.0.1:1",
+            context("user", &[])?,
+            admin,
+        )
+        .await?;
+        let response = fixture
+            .app
+            .clone()
+            .oneshot(request(
+                "PUT",
+                "/v1/connectors/example-tracker/main/schedule/suspension",
+                etag,
+                &json!({"suspended": suspended}),
+            )?)
+            .await?;
+        assert_eq!(response.status(), expected);
+        assert!(fixture.workflow.patches().await.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_checks_membership_even_when_all_write_slots_are_busy() -> R {
+    let clickhouse = Mock::new();
+    clickhouse.add(handlers::provide(Vec::<ConfiguredInstanceRecord>::new()));
+    let fixture = harness(
+        MockDatabase::new(DbBackend::MySql).into_connection(),
+        clickhouse.url(),
+        context("user", &[])?,
+        true,
+    )
+    .await?;
+    let _slots = fixture.state.schedule_slots.acquire_many(4).await?;
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/v1/connectors/example-tracker/main/schedule/suspension",
+            Some("\"suspend-current\""),
+            &json!({"suspended": true}),
+        )?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(fixture.workflow.patches().await.is_empty());
+    Ok(())
+}
 
 #[tokio::test]
 async fn resource_patch_rejects_out_of_range_values_and_unknown_fields() -> R {

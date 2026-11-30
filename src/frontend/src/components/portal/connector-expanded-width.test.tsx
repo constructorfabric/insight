@@ -20,6 +20,7 @@ vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => ({ data: mocks.health }),
   useConnectorSchedule: () => ({ data: mocks.schedule }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
+  useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
   useConnectorSyncs: () => ({
     data: {
       ...instance,
@@ -98,7 +99,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
       "max-w-full",
       "min-w-0",
       "grid-cols-1",
-      "@min-[58rem]:grid-cols-[clamp(19rem,24%,26rem)_minmax(0,1fr)]",
+      "@min-[58rem]:grid-cols-[clamp(24rem,24%,26rem)_minmax(0,1fr)]",
       "[overflow-wrap:anywhere]",
       "whitespace-normal"
     );

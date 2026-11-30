@@ -9,6 +9,12 @@ pub(crate) struct ScheduleRequest {
     pub crons: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SuspensionRequest {
+    pub suspended: bool,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct RequestedSchedule {
     pub crons: Vec<String>,
@@ -31,6 +37,7 @@ pub(crate) struct LiveSchedule {
     pub timezone: Option<String>,
     pub origin: Option<ScheduleOrigin>,
     pub suspended: bool,
+    pub suspension_etag: Option<String>,
     pub observed_at: DateTime<Utc>,
 }
 
@@ -59,6 +66,8 @@ pub(crate) struct ScheduleResponse {
     pub resources: super::resources::ResourceState,
     pub requested: Option<RequestedSchedule>,
     pub live: Option<LiveSchedule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suspension: Option<SuspensionState>,
     pub inherited: Option<InheritedSchedule>,
     pub status: Option<ScheduleStatus>,
     pub read_error: Option<String>,
@@ -67,7 +76,21 @@ pub(crate) struct ScheduleResponse {
     pub reconcile_interval_secs: Option<i64>,
 }
 
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The API exposes independent suspension flags."
+)]
+pub(crate) struct SuspensionState {
+    pub manual: bool,
+    pub technical: bool,
+    pub legacy: bool,
+    pub etag: String,
+    pub pending: bool,
+}
+
 impl toolkit::api::api_dto::RequestApiDto for ScheduleRequest {}
+impl toolkit::api::api_dto::RequestApiDto for SuspensionRequest {}
 impl toolkit::api::api_dto::ResponseApiDto for ScheduleResponse {}
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]

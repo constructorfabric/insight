@@ -328,6 +328,12 @@
           "suspended": {
             "type": "boolean"
           },
+          "suspension_etag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "timezone": {
             "type": [
               "string",
@@ -816,6 +822,16 @@
                 "$ref": "#/components/schemas/ScheduleStatus"
               }
             ]
+          },
+          "suspension": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SuspensionState"
+              }
+            ]
           }
         },
         "required": [
@@ -870,6 +886,45 @@
         "required": [
           "kind",
           "started_at"
+        ],
+        "type": "object"
+      },
+      "SuspensionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "suspended": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "suspended"
+        ],
+        "type": "object"
+      },
+      "SuspensionState": {
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "legacy": {
+            "type": "boolean"
+          },
+          "manual": {
+            "type": "boolean"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "technical": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "manual",
+          "technical",
+          "legacy",
+          "etag",
+          "pending"
         ],
         "type": "object"
       },
@@ -1891,6 +1946,205 @@
           }
         ],
         "summary": "Request connector schedules (admin)"
+      }
+    },
+    "/v1/connectors/{connector}/{source_id}/schedule/suspension": {
+      "put": {
+        "operationId": "connectors_api.schedules.put_suspension",
+        "parameters": [
+          {
+            "description": "Connector name",
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Connector instance source id",
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "ETag of the manual pause from suspension.etag",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuspensionRequest"
+              }
+            }
+          },
+          "description": "Desired suspension state",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleResponse"
+                }
+              }
+            },
+            "description": "Schedule state after confirming the live suspension",
+            "headers": {
+              "ETag": {
+                "description": "Single quoted decimal schedule revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleResponse"
+                }
+              }
+            },
+            "description": "Manual pause saved. The live suspension awaits confirmation.",
+            "headers": {
+              "ETag": {
+                "description": "Single quoted decimal schedule revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stale suspension ETag"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content-Type application/json required"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "If-Match required"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Pause or resume scheduled syncs for a connector instance (admin)"
       }
     },
     "/v1/ingestion/intensity": {

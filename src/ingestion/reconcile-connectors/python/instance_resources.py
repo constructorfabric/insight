@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 _PARAMETER = "sync_resources"
 AIRBYTE_MANAGED = "insight.cyberfabric.com/airbyte-resources-managed"
-_DEPLOYMENT = "insight.cyberfabric.com/deployment-resources"
+DEPLOYMENT_RESOURCES = "insight.cyberfabric.com/deployment-resources"
 Cpu = Annotated[int, Field(ge=1, le=2**32 - 1)]
 Memory = Annotated[int, Field(ge=1, le=2**53 - 1)]
 QueryMemory = Annotated[int, Field(ge=2, le=2**53 - 1)]
@@ -62,7 +62,7 @@ def render_resources(
     if cron:
         annotations = document["metadata"]["annotations"]
         if inherited != "{}":
-            annotations[_DEPLOYMENT] = inherited
+            annotations[DEPLOYMENT_RESOURCES] = inherited
         if managed or effective_settings.has_airbyte_sizes():
             annotations[AIRBYTE_MANAGED] = "true"
         spec = spec["workflowSpec"]

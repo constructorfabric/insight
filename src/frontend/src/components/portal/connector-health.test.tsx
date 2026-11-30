@@ -62,6 +62,7 @@ vi.mock("@/queries/connector-health", () => ({
     isError: false,
   }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
+  useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
 }));
 
 import { AppTooltips, openTooltip } from "@/test/tooltip";

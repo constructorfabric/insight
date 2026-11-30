@@ -34,6 +34,8 @@ def create_schedule_schema(cursor: SSCursor) -> None:
     assert len(statements) == 2
     history = migration.with_name("m20261124_000001_ingestion_history.rs").read_text().split("async fn down", 1)[0]
     statements.extend(re.findall(r'^            "([^"]+)",', history, re.MULTILINE))
+    suspension = migration.with_name("m20261130_000001_connector_suspensions.rs").read_text()
+    statements.extend(re.findall(r'\.execute_unprepared\(\s*"([^"]+)"\s*,?\s*\)', suspension))
     for statement in statements:
         cursor.execute(statement, None)
 
@@ -61,17 +63,15 @@ def test_provisioning_failure_names_its_stage_and_exception_class(
     assert captured.err == "schedule account provisioning failed: RuntimeError\n"
 
 
-def test_provisioning_grants_only_view_reads_and_schedule_deletion(database: MagicMock) -> None:
+def test_provisioning_restricts_schedule_and_suspension_writes(database: MagicMock) -> None:
     database.__iter__.side_effect = lambda: iter([])
     account.provision(ACCOUNT_ENV)
     calls = [call.args for call in database.execute.call_args_list]
     grants = [sql for sql, _ in calls if sql.startswith("GRANT")]
-    assert grants == [
-        "GRANT SELECT ON `connectors`.connector_schedule_requests_v1 TO `example_schedule_role`",
-        "GRANT SELECT ON `connectors`.connector_schedule_requests_v2 TO `example_schedule_role`",
-        "GRANT SELECT (connector, source_id), DELETE ON `connectors`.connector_schedules TO `example_schedule_role`",
-        "GRANT `example_schedule_role` TO %s@'%%'",
-    ]
+    assert set(grants) == account.table_grants("connectors", "`example_schedule_role`") | {
+        "GRANT `example_schedule_role` TO %s@'%%'"
+    }
+    assert not any("manual_paused" in grant or "manual_revision" in grant for grant in grants)
     assert ("CREATE USER %s@'%%' IDENTIFIED BY %s", ("example_schedule", "synthetic-account-password")) in calls
     assert not any(sql.startswith(("ALTER", "REVOKE")) for sql, _ in calls)
     assert calls[-1] == ("SET DEFAULT ROLE `example_schedule_role` FOR %s@'%%'", ("example_schedule",))
@@ -135,6 +135,8 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
             assert list(cursor) == [("sibling",)]
             forbidden = [
                 "SELECT * FROM connector_schedules",
+                "INSERT INTO connector_suspensions (connector, source_id, manual_paused) VALUES ('example', 'main', TRUE)",
+                "UPDATE connector_suspensions SET manual_paused = TRUE",
                 "INSERT INTO connector_schedule_requests_v1 VALUES ('example', 'main', 1, '[]')",
                 "UPDATE connector_schedule_requests_v1 SET revision=2",
                 "DELETE FROM connector_schedule_requests_v1",

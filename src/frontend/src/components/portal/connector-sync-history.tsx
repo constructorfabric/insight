@@ -121,7 +121,7 @@ export function ConnectorSyncHistory({
       className={cn(
         "sticky left-4 grid w-[calc(100cqw-2rem)] max-w-full min-w-0 grid-cols-1 items-start gap-2 py-1 [overflow-wrap:anywhere] whitespace-normal sm:py-2",
         schedule &&
-          "@min-[58rem]:my-2 @min-[58rem]:grid-cols-[clamp(19rem,24%,26rem)_minmax(0,1fr)] @min-[58rem]:items-stretch @min-[58rem]:gap-0 @min-[58rem]:rounded-lg @min-[58rem]:border @min-[58rem]:bg-card @min-[58rem]:py-0"
+          "@min-[58rem]:my-2 @min-[58rem]:grid-cols-[clamp(24rem,24%,26rem)_minmax(0,1fr)] @min-[58rem]:items-stretch @min-[58rem]:gap-0 @min-[58rem]:rounded-lg @min-[58rem]:border @min-[58rem]:bg-card @min-[58rem]:py-0"
       )}
     >
       {schedule && (

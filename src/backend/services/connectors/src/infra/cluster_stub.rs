@@ -22,6 +22,8 @@ pub(crate) enum Scenario {
     LostResponse,
     LostUnreadable,
     LatePatch(bool),
+    LatePatchUnreadable,
+    RecreatedOnPatch(bool),
     Missing,
     AnnotationAbsent,
     Mismatch,
@@ -67,7 +69,7 @@ impl Stub {
                 .unwrap_or(source)
         );
         let mut object = json!({"apiVersion":"argoproj.io/v1alpha1", "kind":"CronWorkflow",
-            "metadata":{"name":name, "namespace":"example", "uid":"example-uid", "resourceVersion":"7",
+            "metadata":{"name":name, "namespace":"example", "uid":"example-uid", "resourceVersion":"7", "generation":1,
                 "labels":{"insight.cyberfabric.com/connector":connector, "insight.cyberfabric.com/tenant":"tenant01", "app.kubernetes.io/component":"connector-sync"},
                 "annotations":{"insight.cyberfabric.com/schedule-origin":"descriptor", "insight.cyberfabric.com/deployment-schedule":"{\"origin\":\"descriptor\",\"crons\":[\"0 4 * * *\"]}", "example.test/unrelated":"retained"}},
             "spec":{"schedules":["0 4 * * *"], "timezone":"UTC", "suspend":false, "workflowSpec":{"arguments":{"parameters":[{"name":"insight_source_id", "value":source}]}}}});
@@ -183,6 +185,9 @@ async fn read(State(state): State<Arc<Mutex<StateData>>>, Path(name): Path<Strin
     if state.scenario == Scenario::Missing {
         return failure(404);
     }
+    if state.scenario == Scenario::LatePatchUnreadable && state.pending_patch.is_some() {
+        return failure(500);
+    }
     if matches!(
         state.scenario,
         Scenario::Unreadable | Scenario::LostUnreadable
@@ -225,9 +230,22 @@ async fn patch(
     state.field_managers.push(params.field_manager);
     state.patches.push(patch.clone());
     let fence = patch.get("spec").is_none();
-    if !fence && matches!(state.scenario, Scenario::LatePatch(_)) {
+    if !fence
+        && matches!(
+            state.scenario,
+            Scenario::LatePatch(_) | Scenario::LatePatchUnreadable
+        )
+    {
         state.pending_patch = Some(patch);
         return failure(500);
+    }
+    if let Scenario::RecreatedOnPatch(suspended) = state.scenario
+        && state.patches.len() == 1
+    {
+        state.object["metadata"]["uid"] = json!("replacement-uid");
+        state.object["metadata"]["resourceVersion"] = json!("20");
+        state.object["spec"]["suspend"] = json!(suspended);
+        return failure(409);
     }
     if fence
         && state.scenario == Scenario::LatePatch(true)
@@ -273,10 +291,25 @@ fn commit(state: &mut StateData, patch: &Value) -> bool {
     {
         return false;
     }
+    let previous_spec = state.object["spec"].clone();
     if state.scenario != Scenario::Mismatch
         && let Some(parameters) = patch.pointer("/spec/workflowSpec/arguments/parameters")
     {
         state.object["spec"]["workflowSpec"]["arguments"]["parameters"] = parameters.clone();
+    }
+    if state.scenario != Scenario::Mismatch
+        && let Some(suspended) = patch.pointer("/spec/suspend")
+    {
+        state.object["spec"]["suspend"] = suspended.clone();
+        for annotation in [
+            "insight.cyberfabric.com/suspension-revision",
+            "insight.cyberfabric.com/suspension-managed",
+            "insight.cyberfabric.com/suspension-choice",
+        ] {
+            if let Some(value) = patch["metadata"]["annotations"].get(annotation) {
+                state.object["metadata"]["annotations"][annotation] = value.clone();
+            }
+        }
     }
     if patch["spec"].get("schedules").is_some() && state.scenario != Scenario::Mismatch {
         state.object["spec"]["schedules"] = patch["spec"]["schedules"].clone();
@@ -293,6 +326,12 @@ fn commit(state: &mut StateData, patch: &Value) -> bool {
     {
         state.object["metadata"]["annotations"]["insight.cyberfabric.com/schedule-fence"] =
             marker.clone();
+    }
+    if state.object["spec"] != previous_spec {
+        let generation = state.object["metadata"]["generation"]
+            .as_i64()
+            .unwrap_or_default();
+        state.object["metadata"]["generation"] = json!(generation + 1);
     }
     let version = state.object["metadata"]["resourceVersion"]
         .as_str()

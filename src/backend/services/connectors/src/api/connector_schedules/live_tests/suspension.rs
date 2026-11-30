@@ -1,0 +1,155 @@
+use sea_orm::ConnectionTrait;
+
+use super::*;
+use crate::infra::cluster_stub::Scenario;
+
+async fn put_pause(
+    app: &axum::Router,
+    history: &Mock,
+    uri: &str,
+    etag: Option<&str>,
+    suspended: bool,
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    if etag.is_some() {
+        history.add(handlers::provide([configured_instance_record()]));
+    }
+    let response = app
+        .clone()
+        .oneshot(request("PUT", uri, etag, &json!({"suspended": suspended}))?)
+        .await?;
+    Ok((response.status(), body(response).await?))
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable INTEGRATION_TESTS_MARIADB_URL database"]
+async fn manual_pause_persists_after_refusal_and_its_etag_is_independent_of_cutover() -> R {
+    let Some(db) = connect_or_skip().await? else {
+        return Ok(());
+    };
+    let (connector, uri) = identity();
+    let uri = format!("{uri}/suspension");
+    let history = Mock::new();
+    let h = harness_for_cluster(
+        db.clone(),
+        history.url(),
+        context("user", &[])?,
+        true,
+        Scenario::Missing,
+        &connector,
+    )
+    .await?;
+    let initial = "\"suspend-0\"";
+    let (status, _) = put_pause(&h.app, &history, &uri, None, true).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
+    let (status, _) = put_pause(&h.app, &history, &uri, Some(initial), true).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let job = h.workflow.object().await;
+    h.workflow.replace(job, Scenario::Refuse(403)).await;
+    let (status, saved) = put_pause(&h.app, &history, &uri, Some(initial), true).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{saved}");
+    assert_eq!(saved["suspension"]["manual"], true);
+    assert_eq!(saved["suspension"]["pending"], true);
+    assert_eq!(saved["live"]["suspended"], false);
+    let etag = saved["suspension"]["etag"]
+        .as_str()
+        .ok_or("suspension.etag")?;
+    assert_ne!(etag, initial);
+
+    let (status, _) = put_pause(&h.app, &history, &uri, Some(initial), false).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+    db.execute_unprepared(
+        "INSERT INTO connector_cutover_pause (id, phase, generation) VALUES (1, 'active', UUID())",
+    )
+    .await?;
+    let result = async {
+        let job = h.workflow.object().await;
+        h.workflow.replace(job, Scenario::Accept).await;
+        let (status, resumed) = put_pause(&h.app, &history, &uri, Some(etag), false).await?;
+        assert_eq!(status, StatusCode::OK, "{resumed}");
+        assert_eq!(resumed["suspension"]["manual"], false);
+        assert_eq!(resumed["suspension"]["technical"], true);
+        assert_eq!(resumed["suspension"]["pending"], false);
+        assert_eq!(resumed["live"]["suspended"], true);
+        Ok(())
+    }
+    .await;
+    db.execute_unprepared("DELETE FROM connector_cutover_pause WHERE id = 1")
+        .await?;
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL and an isolated SCHEDULE_TEST_KUBE_NAMESPACE"]
+async fn manual_pause_api_changes_a_real_cronworkflow() -> R {
+    use kube::api::{Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, PostParams};
+
+    let Ok(namespace) = std::env::var("SCHEDULE_TEST_KUBE_NAMESPACE") else {
+        return Ok(());
+    };
+    let Some(db) = connect_or_skip().await? else {
+        return Ok(());
+    };
+    let (connector, uri) = identity();
+    let uri = format!("{uri}/suspension");
+    let history = Mock::new();
+    let client = kube::Client::try_default().await?;
+    let cluster = crate::infra::cluster::Cluster::new(client.clone(), &namespace, "tenant01");
+    let stub =
+        crate::infra::cluster_stub::Stub::start(Scenario::Accept, &connector, "main").await?;
+    let mut job: DynamicObject = serde_json::from_value(stub.object().await)?;
+    job.metadata.namespace = Some(namespace.clone());
+    job.metadata.uid = None;
+    job.metadata.resource_version = None;
+    job.metadata.generation = None;
+    job.data["spec"]["schedules"] = json!(["0 0 29 2 *"]);
+    job.data["spec"]["workflowSpec"]["entrypoint"] = json!("hold");
+    job.data["spec"]["workflowSpec"]["templates"] = json!([{"name": "hold", "suspend": {}}]);
+    let h = harness_with_client(
+        db,
+        history.url(),
+        context("user", &[])?,
+        true,
+        stub,
+        cluster,
+    )
+    .await?;
+    let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
+        "argoproj.io",
+        "v1alpha1",
+        "CronWorkflow",
+    ));
+    let jobs: Api<DynamicObject> = Api::namespaced_with(client, &namespace, &resource);
+    let name = job
+        .metadata
+        .name
+        .clone()
+        .ok_or("CronWorkflow name missing")?;
+    jobs.create(&PostParams::default(), &job).await?;
+    let result: R = async {
+        let (status, paused) =
+            put_pause(&h.app, &history, &uri, Some("\"suspend-0\""), true).await?;
+        if status != StatusCode::OK || paused["suspension"]["manual"] != true {
+            return Err(format!("Pause returned {status}: {paused}").into());
+        }
+        let observed = jobs.get(&name).await?;
+        if observed.data["spec"]["suspend"] != true {
+            return Err("CronWorkflow did not pause".into());
+        }
+        let etag = paused["suspension"]["etag"]
+            .as_str()
+            .ok_or("suspension.etag")?;
+        let (status, resumed) = put_pause(&h.app, &history, &uri, Some(etag), false).await?;
+        if status != StatusCode::OK || resumed["suspension"]["manual"] != false {
+            return Err(format!("Resume returned {status}: {resumed}").into());
+        }
+        let observed = jobs.get(&name).await?;
+        if observed.data["spec"]["suspend"] != false {
+            return Err("CronWorkflow did not resume".into());
+        }
+        Ok(())
+    }
+    .await;
+    jobs.delete(&name, &DeleteParams::default()).await?;
+    result
+}
