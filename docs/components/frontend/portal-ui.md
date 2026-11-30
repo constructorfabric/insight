@@ -191,7 +191,7 @@ Every page and every independently loaded section distinguishes:
 - Single missing reading: inline "not tracked", never zero.
 - Planned pages: hidden unless enabled in Settings; marked when shown; never a default landing. Installation config can hide or mark planned any page.
 - Delete: confirmation stating the consequence (folder: what happens to its dashboards). Same for anything widening who sees a dashboard (a grant; moving into a shared folder). Delete drawn destructive.
-- View-as: every screen says whose view it is, with a way back. Demonstration data: marked.
+- Demonstration data: marked.
 - Light and dark themes; colour carries the same meaning in both.
 - Charts: lines and areas join readings with straight segments. A line marks every reading up to 31 points and none beyond, where hover gives the value. A reading with no neighbours always gets a dot, since it draws no line.
 - Chart colours: twelve series slots built on FrontX's Fabric palette, in the order blue, amber, cyan, teal, pink, violet, then six further hues chosen to stay apart from the first six. A one-series chart is blue. Each slot keeps its hue in dark, a lighter step of it. From seven series on, colour alone cannot keep every pair apart under colour blindness, so the legend names each series.

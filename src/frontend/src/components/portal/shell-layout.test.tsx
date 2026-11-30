@@ -40,9 +40,6 @@ vi.mock("@/lib/portal/use-person-sections", () => ({
   usePersonSectionStandings: () => [],
   useSelectedPersonSection: () => null,
 }));
-vi.mock("@/components/view-as-banner", () => ({
-  ViewAsBanner: () => <div data-testid="view-as-banner" />,
-}));
 vi.mock("@/components/portal/custom-nav", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/portal/custom-nav")>()),
   HomeDashboardsGroup: () => null,
@@ -370,13 +367,5 @@ describe("the global controls stay reachable while reading", () => {
     expect(bar?.className).toContain("top-0");
     expect(bar?.className).toContain("bg-background");
     expect(bar?.className).toMatch(/z-\d+/);
-  });
-});
-
-describe("what the shell must never drop", () => {
-  it("renders the impersonation banner — a view-as session needs its exit", async () => {
-    const { PortalLayout } = await import("./portal-layout");
-    render(<PortalLayout />);
-    expect(screen.getByTestId("view-as-banner")).toBeInTheDocument();
   });
 });

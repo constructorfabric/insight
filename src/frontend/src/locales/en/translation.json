@@ -480,11 +480,6 @@
   "error_boundary": {
     "title": "Something went wrong"
   },
-  "view_as_banner": {
-    "title": "Viewing as {{email}}",
-    "description": "You are signed in as {{impersonator}} and seeing the portal as this person.",
-    "exit": "Exit view-as"
-  },
   "identities": {
     "title": "Identities",
     "subtitle": "Who each account belongs to — review what the resolver could not decide, and correct what it did.",
