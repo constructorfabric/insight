@@ -10,7 +10,9 @@ and suspends nothing. Otherwise it records every CronWorkflow's and the identity
 seed CronJob's suspend state in the ConfigMap <fullname>-tenant-cutover,
 suspends them, waits until no Workflow runs and no Airbyte job is active, and
 migrates. A failure puts every table and every writer back and fails the
-deploy; the previous release keeps running.
+deploy; the previous release keeps running. A completed cutover (or one with
+nothing to migrate) writes a row to config.tenant_cutover_done; while that row
+exists the hook does nothing else, so it runs once.
 
 post-install,post-upgrade, weight 400 — after clickhouse-migrate (200) and
 field-value-map (300). While the ConfigMap exists it submits one Workflow from

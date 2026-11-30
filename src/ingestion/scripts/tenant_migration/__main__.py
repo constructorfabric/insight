@@ -3,6 +3,8 @@
     python3 -m tenant_migration plan [--exit-code]
     python3 -m tenant_migration apply
     python3 -m tenant_migration finalize
+    python3 -m tenant_migration is-done
+    python3 -m tenant_migration mark-done
 
 The tenant is INSIGHT_TENANT_ID (authenticator.oidc.defaultTenantId), a
 lowercase UUID; nothing else is read. Every MergeTree table in `bronze_*`,
@@ -22,6 +24,8 @@ less free space than `DISK_HEADROOM` (2) times what those tables take.
 original it already swapped out and exits 2 (3 when that undo failed too). Run
 with every writer stopped (the chart's pre-upgrade hook does). `finalize` drops
 the backups, orphans included, by hand, once the install is proven.
+`is-done` exits 0 once `mark-done` has written the one row of `config.tenant_cutover_done`
+(the chart's hook writes it when the cutover completed), 1 before.
 
 Required env: CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, INSIGHT_TENANT_ID.
 """
@@ -46,6 +50,8 @@ PENDING = 1
 FAILED = 2
 #: The run failed and some table could not be put back: writers must stay stopped.
 UNDO_FAILED = 3
+#: The cutover runs once: the hook writes this row when it completes and checks it first.
+DONE_TABLE = "config.tenant_cutover_done"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -56,6 +62,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands.add_parser("apply")
     commands.add_parser("finalize")
+    commands.add_parser("is-done")
+    commands.add_parser("mark-done")
     return parser
 
 
@@ -71,7 +79,21 @@ def run(args: argparse.Namespace, ch: ClickHouse) -> int:
     if args.command == "finalize":
         print("\n".join(f"dropped {r}" for r in migration.finalize(ch)) or "nothing to finalize")
         return 0
+    if args.command == "is-done":
+        done = ch.scalar(
+            "SELECT count() FROM system.tables WHERE database = 'config' AND name = 'tenant_cutover_done'"
+            " AND total_rows > 0"
+        )
+        return 0 if done else PENDING
     tenant = parse_tenant(os.environ.get(TENANT_ENV), TENANT_ENV)
+    if args.command == "mark-done":
+        ch.execute(
+            "CREATE TABLE IF NOT EXISTS config.tenant_cutover_done (tenant String, done_at DateTime DEFAULT now())"
+            " ENGINE = MergeTree ORDER BY tuple()"
+        )
+        ch.execute("INSERT INTO config.tenant_cutover_done (tenant) SELECT {tenant:String}", params={"tenant": tenant})
+        print(f"recorded the cutover as done in {DONE_TABLE}")
+        return 0
     print(f"tenant: {tenant} (from {TENANT_ENV})")
     plans = _plan(ch, tenant)
     print(render(plans), flush=True)

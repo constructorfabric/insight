@@ -126,7 +126,9 @@ def _run(
     (bin_dir / "kubectl").chmod(0o755)
     (lib / "airbyte.sh").write_text(FAKE_AIRBYTE)
     (bin_dir / "fake-migration").write_text(
-        f'#!/bin/sh\necho "$@" >> {tmp_path}/migration.log\n[ "$1" = plan ] && exit {plan}\nexit {apply}\n'
+        f'#!/bin/sh\necho "$@" >> {tmp_path}/migration.log\n[ "$1" = plan ] && exit {plan}\n'
+        f'[ "$1" = is-done ] && {{ [ -e {tmp_path}/done ] && exit 0; exit 1; }}\n'
+        f'[ "$1" = mark-done ] && {{ touch {tmp_path}/done; exit 0; }}\nexit {apply}\n'
     )
     (bin_dir / "fake-migration").chmod(0o755)
     state = tmp_path / "cluster.json"
@@ -165,6 +167,20 @@ def test_with_nothing_to_migrate_pre_suspends_nothing_and_post_submits_nothing(t
     assert _suspended(after_post) == _suspended(before)
     assert not any(c.startswith(("patch", "create")) for c in after_post["calls"])
     assert after_post["workflows"] == {}
+    assert (tmp_path / "done").exists(), "nothing to migrate is done too"
+
+
+def test_once_done_pre_neither_plans_nor_suspends(tmp_path: Path) -> None:
+    (tmp_path / "done").touch()
+    before = _cluster()
+
+    result, cluster = _run(tmp_path, "pre", before, plan=1)
+
+    assert result.returncode == 0, result.stderr
+    assert "cutover is done" in result.stdout
+    assert (tmp_path / "migration.log").read_text().splitlines() == ["is-done"]
+    assert _suspended(cluster) == _suspended(before)
+    assert not any(c.startswith(("patch", "create")) for c in cluster["calls"])
 
 
 def test_pre_suspends_every_writer_migrates_and_keeps_them_suspended(tmp_path: Path) -> None:
@@ -172,8 +188,14 @@ def test_pre_suspends_every_writer_migrates_and_keeps_them_suspended(tmp_path: P
 
     assert result.returncode == 0, result.stderr
     assert set(_suspended(cluster).values()) == {True}
-    assert (tmp_path / "migration.log").read_text().splitlines() == ["plan --exit-code", "apply"]
+    assert (tmp_path / "migration.log").read_text().splitlines() == [
+        "is-done",
+        "plan --exit-code",
+        "apply",
+        "mark-done",
+    ]
     assert CM in cluster["configmaps"]
+    assert (tmp_path / "done").exists()
 
 
 @pytest.mark.parametrize("apply", [2, 143])
@@ -185,6 +207,7 @@ def test_a_failed_migration_puts_the_writers_back_and_forgets_the_state(tmp_path
     assert result.returncode != 0
     assert _suspended(cluster) == _suspended(before), "the previous release keeps running: its syncs too"
     assert cluster["configmaps"] == {}
+    assert not (tmp_path / "done").exists(), "a failed migration is not done: the next deploy runs it again"
 
 
 def test_a_failed_undo_keeps_the_writers_stopped_for_the_next_deploy(tmp_path: Path) -> None:

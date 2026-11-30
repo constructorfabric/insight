@@ -5,6 +5,9 @@
 #                             has work, record every writer's suspend state in a
 #                             ConfigMap, suspend them, wait until nothing runs,
 #                             migrate. Nothing to do: exits at once, suspends nothing.
+#                             Migrated or nothing to do, it writes a row to
+#                             config.tenant_cutover_done; while that row exists
+#                             `pre` does nothing else, so the cutover runs once.
 #                             Either way first gives helm back the `.spec` of the
 #                             chart's CronWorkflows (release_specs).
 #   tenant-cutover.sh post    post-install/post-upgrade hook: when the ConfigMap
@@ -204,15 +207,30 @@ on_pre_exit() {
   fi
 }
 
+# The cutover runs once: once it has completed (config.tenant_cutover_done holds
+# a row), `pre` checks nothing else, so no later deploy migrates any tenant.
+mark_done() {
+  # shellcheck disable=SC2086 # TENANT_MIGRATION is a command line
+  (cd "$SCRIPT_DIR" && $TENANT_MIGRATION mark-done)
+}
+
 cmd_pre() {
   local rc=0 state
   release_specs
+  # shellcheck disable=SC2086 # TENANT_MIGRATION is a command line
+  (cd "$SCRIPT_DIR" && $TENANT_MIGRATION is-done) || rc=$?
+  case "$rc" in
+    0) log "the tenant cutover is done (config.tenant_cutover_done); nothing to do"; return 0 ;;
+    1) rc=0 ;;
+    *) err "tenant_migration is-done failed (exit $rc)"; return 1 ;;
+  esac
   # shellcheck disable=SC2086 # TENANT_MIGRATION is a command line
   (cd "$SCRIPT_DIR" && $TENANT_MIGRATION plan --exit-code) || rc=$?
   case "$rc" in
     0)
       cm_exists && log "the rebuild of an earlier deploy has not finished; writers stay suspended until it does"
       log "nothing to migrate"
+      mark_done
       return 0 ;;
     1) ;;
     *) err "tenant_migration plan failed (exit $rc)"; return 1 ;;
@@ -236,6 +254,7 @@ cmd_pre() {
   case "$rc" in
     0)
       PRE_DONE=1
+      mark_done || err "could not record the cutover as done; the next deploy finds nothing to migrate and records it"
       log "migrated; writers stay suspended until the post-upgrade rebuild finishes" ;;
     3)
       PRE_KEEP=1
