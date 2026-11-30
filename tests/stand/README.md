@@ -145,7 +145,9 @@ All page tests and `ui/test_portal_navigation.py` carry `stand_smoke` and
 `reliability`; run them with `-m stand_smoke`.
 
 Page checks cover rendering, loading completion, visible errors and failed
-requests. Navigation keeps its expected zones and entries in the test and
+requests. With a `data_window` in the manifest, the portal opens on at most 30
+seeded days, ending on the window's last day or today (UTC), whichever is
+earlier. With an empty one, it opens on its default period. Navigation keeps its expected zones and entries in the test and
 reports additional entries without failing. Planned display mode is enabled
 before page scripts run; the Planned group, New actions, WorkChart and the org
 tree are excluded from visits and discovery. Dashboard folders are excluded,

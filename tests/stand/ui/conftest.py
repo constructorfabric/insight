@@ -185,10 +185,12 @@ def browser_page_with_planned_off_for(
 def portal_smoke_for(
     browser_page_for: Callable[[str], Page], base_url: str, stand_manifest: Manifest
 ) -> Iterator[Callable[[str], PortalPage]]:
-    start, end = query_window(
-        stand_manifest, max_days=SMOKE_WINDOW_DAYS - 1, end_by=datetime.now(UTC).date()
-    )
-    search = urlencode({"from": start, "to": end})
+    path = PortalShell.PATH
+    if stand_manifest.data_window:
+        start, end = query_window(
+            stand_manifest, max_days=SMOKE_WINDOW_DAYS - 1, end_by=datetime.now(UTC).date()
+        )
+        path = f"{PortalShell.PATH}?{urlencode({'from': start, 'to': end})}"
     with ExitStack() as observers:
 
         def portal_for(name: str) -> PortalPage:
@@ -196,7 +198,7 @@ def portal_smoke_for(
             watch = PageWatch(page.context, base_url)
             observers.enter_context(watch.observing(os.environ.get("INSIGHT_FORCE_500") or None))
             shell = PortalShell(page)
-            shell.go(f"{PortalShell.PATH}?{search}")
+            shell.go(path)
             return PortalPage(shell, watch)
 
         yield portal_for
