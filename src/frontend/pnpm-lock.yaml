@@ -19,6 +19,11 @@ overrides:
   '@babel/core': '>=7.29.6 <8'
   '@gears-frontx/ui-kit': 0.5.1
 
+patchedDependencies:
+  '@gears-frontx/ui-kit@0.5.1':
+    hash: 2cdb27dee99540a740e8e30d6a540393f24b21b8f1d6ae966a4286f6897ae29d
+    path: patches/@gears-frontx__ui-kit@0.5.1.patch
+
 importers:
 
   .:
@@ -34,7 +39,7 @@ importers:
         version: 0.3.0
       '@gears-frontx/ui-kit':
         specifier: 0.5.1
-        version: 0.5.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(exceljs@4.4.0)(immer@11.1.16)(react-dom@19.3.1(react@19.3.1))(react-is@19.2.6)(react@19.3.1)(redux@5.0.1)(use-sync-external-store@1.7.0(react@19.3.1))
+        version: 0.5.1(patch_hash=2cdb27dee99540a740e8e30d6a540393f24b21b8f1d6ae966a4286f6897ae29d)(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(exceljs@4.4.0)(immer@11.1.16)(react-dom@19.3.1(react@19.3.1))(react-is@19.2.6)(react@19.3.1)(redux@5.0.1)(use-sync-external-store@1.7.0(react@19.3.1))
       '@sentry/react':
         specifier: 11.10.0
         version: 11.10.0(react@19.3.1)
@@ -209,7 +214,7 @@ importers:
         version: 0.6.0(@gears-frontx/gts-plugin@0.6.1)
       '@gears-frontx/ui-kit':
         specifier: 0.5.1
-        version: 0.5.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(exceljs@4.4.0)(immer@11.1.16)(react-dom@19.3.1(react@19.3.1))(react-is@19.2.6)(react@19.3.1)(redux@5.0.1)(use-sync-external-store@1.7.0(react@19.3.1))
+        version: 0.5.1(patch_hash=2cdb27dee99540a740e8e30d6a540393f24b21b8f1d6ae966a4286f6897ae29d)(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(exceljs@4.4.0)(immer@11.1.16)(react-dom@19.3.1(react@19.3.1))(react-is@19.2.6)(react@19.3.1)(redux@5.0.1)(use-sync-external-store@1.7.0(react@19.3.1))
       '@marcbachmann/cel-js':
         specifier: 8.0.0
         version: 8.0.0
@@ -4575,7 +4580,7 @@ snapshots:
     dependencies:
       bowser: 2.11.0
 
-  '@gears-frontx/ui-kit@0.5.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(exceljs@4.4.0)(immer@11.1.16)(react-dom@19.3.1(react@19.3.1))(react-is@19.2.6)(react@19.3.1)(redux@5.0.1)(use-sync-external-store@1.7.0(react@19.3.1))':
+  '@gears-frontx/ui-kit@0.5.1(patch_hash=2cdb27dee99540a740e8e30d6a540393f24b21b8f1d6ae966a4286f6897ae29d)(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(exceljs@4.4.0)(immer@11.1.16)(react-dom@19.3.1(react@19.3.1))(react-is@19.2.6)(react@19.3.1)(redux@5.0.1)(use-sync-external-store@1.7.0(react@19.3.1))':
     dependencies:
       '@atlaskit/pragmatic-drag-and-drop': 1.7.7
       '@atlaskit/pragmatic-drag-and-drop-hitbox': 1.1.0

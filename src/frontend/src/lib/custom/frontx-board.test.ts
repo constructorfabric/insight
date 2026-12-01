@@ -944,6 +944,31 @@ describe("frontxBoard data", () => {
     });
   });
 
+  it("names a pie slice whose label is null with a dash, as a series with no name", () => {
+    const pie: Widget = {
+      type: "pie",
+      metric: "m",
+      label: "state",
+      value: "n",
+    };
+    const answer = {
+      columns: ["state", "n"],
+      rows: [
+        ["open", 3],
+        [null, 2],
+        [2024, 1],
+      ],
+    };
+
+    expect(drawnData(pie, [], answer).data).toEqual({
+      slices: [
+        { label: "open", value: 3 },
+        { label: "—", value: 2 },
+        { label: 2024, value: 1 },
+      ],
+    });
+  });
+
   it("writes a true or false value as its text, as the current chart and table do, since FrontX takes text and numbers only", () => {
     const answer = {
       columns: ["automated", "n"],
@@ -1025,6 +1050,25 @@ describe("frontxBoard x values", () => {
         "Dec 31, 2026",
         "Jan 1, 2027",
       ]);
+    }
+  );
+
+  it.each<[string, Widget]>([
+    ["line over buckets", LINE],
+    ["bar", BAR],
+    ["bar with a series column", STACKED],
+  ])(
+    "writes the month and year for monthly buckets of a %s, and keeps the day for other dates",
+    (kind, body) => {
+      expect(
+        xs(body, ["2023-04-01", "2023-05-01 00:00:00", "team", null]),
+        kind
+      ).toEqual(["Apr 2023", "May 2023", "team", null]);
+      expect(xs(body, ["2023-05-01", "2023-05-08"]), kind).toEqual([
+        "May 1",
+        "May 8",
+      ]);
+      expect(xs(body, ["2023-05-01"]), kind).toEqual(["May 1"]);
     }
   );
 
@@ -1173,7 +1217,7 @@ describe("frontxBoard percent columns", () => {
   });
 });
 
-describe("frontxBoard percent table cells", () => {
+describe("frontxBoard table number cells", () => {
   type GridColumn = Parameters<typeof shownTextOf>[1];
   type GridValue = Parameters<typeof shownTextOf>[0];
   const TABLE: Widget = { type: "table", metric: "m", columns: ["rate"] };
@@ -1197,6 +1241,50 @@ describe("frontxBoard percent table cells", () => {
       groupedNumber(value, "%")
     );
   });
+
+  it.each([
+    4321.789, 4321, 10, 9.876, 1.2249, 0.5, 0, -2.25, -3.14159, 1234567.25,
+    123456789012,
+  ])("writes the number table cell %d as the current table does", (value) => {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      widget("w", TABLE),
+    ]);
+    const [cell] = dashboardOf(board).layout.cells;
+    const [column] = (cell.widget.render as { columns: GridColumn[] }).columns;
+    const { data } = drawnData(TABLE, [], {
+      columns: ["rate"],
+      rows: [[value]],
+    });
+    const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+    expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+      groupedNumber(value)
+    );
+  });
+
+  it.each([12.345, 0.0149, 125.5])(
+    "writes the duration table cell %d h from its exact value, as the current table does",
+    (value) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        { ...widget("w", TABLE), units: { rate: "h" } },
+      ]);
+      const [cell] = dashboardOf(board).layout.cells;
+      const [column] = (cell.widget.render as { columns: GridColumn[] })
+        .columns;
+      const { data } = drawnData(
+        TABLE,
+        [],
+        { columns: ["rate"], rows: [[value]] },
+        undefined,
+        { rate: "h" }
+      );
+      const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+      expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+        groupedNumber(value, "h")
+      );
+    }
+  );
 });
 
 describe("frontxBoard duration columns", () => {
@@ -1714,6 +1802,23 @@ describe("frontxBoard new types", () => {
           { x: "Nov 4", y: "Borealis", value: null },
         ],
       },
+    });
+  });
+
+  it("writes the month and year on the x of a matrix heatmap over monthly buckets", () => {
+    const answer = {
+      columns: ["bucket", "team", "n"],
+      rows: [
+        ["2026-10-01", "Atlas", 4],
+        ["2026-11-01", "Atlas", 2],
+      ],
+    };
+
+    expect(drawnData(MATRIX, [], answer, "PQC").data).toEqual({
+      rows: [
+        { x: "Oct 2026", y: "Atlas", value: 4 },
+        { x: "Nov 2026", y: "Atlas", value: 2 },
+      ],
     });
   });
 

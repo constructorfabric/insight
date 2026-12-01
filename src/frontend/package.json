@@ -102,6 +102,9 @@
       "uuid@8": ">=11.1.1 <12",
       "@babel/core": ">=7.29.6 <8",
       "@gears-frontx/ui-kit": "0.5.1"
+    },
+    "patchedDependencies": {
+      "@gears-frontx/ui-kit@0.5.1": "patches/@gears-frontx__ui-kit@0.5.1.patch"
     }
   },
   "msw": {

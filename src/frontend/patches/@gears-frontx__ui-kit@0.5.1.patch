@@ -1,0 +1,7 @@
+diff --git a/dist/chunks/skeleton.BhWSzPnI.css b/dist/chunks/skeleton.BhWSzPnI.css
+index 9a23a904d221a5be681a5e179964771f7bc9d2b0..a589d8cf6d162b56193bfe4d38558ac02a178095 100644
+--- a/dist/chunks/skeleton.BhWSzPnI.css
++++ b/dist/chunks/skeleton.BhWSzPnI.css
+@@ -1 +1 @@
+-._skeleton_vj633_15{border-radius:var(--radius-md);background-color:var(--muted);animation:_pulse_vj633_1 2s cubic-bezier(.4,0,.6,1) infinite}@media(prefers-reduced-motion:reduce){._skeleton_vj633_15{animation:none}}@keyframes _pulse_vj633_1{50%{opacity:.5}}
++._skeleton_vj633_15{border-radius:var(--radius-md);background-color:var(--border);animation:_pulse_vj633_1 2s cubic-bezier(.4,0,.6,1) infinite}@media(prefers-reduced-motion:reduce){._skeleton_vj633_15{animation:none}}@keyframes _pulse_vj633_1{50%{opacity:.5}}
