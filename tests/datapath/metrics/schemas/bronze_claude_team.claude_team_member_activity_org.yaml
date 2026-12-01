@@ -1,0 +1,36 @@
+# JSON schema for bronze_claude_team.claude_team_member_activity_org (all real columns).
+# Mirrors the connector InlineSchemaLoader (connectors/ai/claude-team/connector.yaml
+# — stream claude_team_member_activity_org, the envelope of the same
+# GET /api/organizations/{org}/analytics/activity/users response) plus the 4
+# _airbyte_* CDK columns. One row per page of a read: total is the day's
+# active-member count AS OF THE READ that returned it, members_returned the members
+# that page returned; the page and the read are in unique_key so neither another
+# page nor a later read overwrites it.
+schemas:
+  bronze_claude_team.claude_team_member_activity_org:
+    $schema: http://json-schema.org/draft-07/schema#
+    type: object
+    additionalProperties: false
+    properties:
+      _airbyte_raw_id: { type: string }
+      _airbyte_extracted_at: { type: string, format: date-time }
+      _airbyte_meta: { type: string }
+      _airbyte_generation_id: { type: integer }
+      insight_tenant_id: { type: [string, "null"] }
+      insight_source_id: { type: [string, "null"] }
+      unique_key: { type: string }
+      collected_at: { type: [string, "null"] }
+      data_source: { type: [string, "null"] }
+      metric_date: { type: [string, "null"] }
+      total: { type: [number, "null"] }
+      total_basis: { type: [string, "null"] }
+      page: { type: [number, "null"] }
+      page_size: { type: [number, "null"] }
+      has_more: { type: [boolean, "null"] }
+      sort: { type: [string, "null"] }
+      order: { type: [string, "null"] }
+      artifact_type: { type: [string, "null"] }
+      truncated: { type: [boolean, "null"] }
+      data_as_of: { type: [string, "null"] }
+      median_spend_us_dollars: { type: [number, "null"] }
+      members_returned: { type: [integer, "null"] }

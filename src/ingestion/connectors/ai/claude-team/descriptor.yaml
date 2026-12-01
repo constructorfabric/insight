@@ -123,7 +123,16 @@ name: claude-team
 # 5.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog, and `tenant_migration` renames the column of stored Bronze first.
-version: "5.2.0"
+# 5.3.0: adds the claude_team_member_activity stream, one row per member per
+#   read, and its _org envelope, one row per page per read, and
+#   claude_team__ai_assistant_usage maps their chat and Cowork counters into
+#   class_ai_assistant_usage behind a per-read gate that admits a read only when
+#   its envelope pages prove the walk whole and its distinct members match what
+#   the pages returned. MINOR per ADR-0015: new Bronze streams the destination
+#   creates on the next sync and a new staging relation dbt creates; no
+#   existing column or output changes, so nothing re-materializes and no
+#   warehouse heal ships with it.
+version: "5.3.0"
 # Daily at 23:50 UTC, as late in the day as the boundary allows. The seat
 # endpoint reports the billing month in progress and carries no history, so a
 # month's spend is frozen at the last read INSIDE it and whatever follows is

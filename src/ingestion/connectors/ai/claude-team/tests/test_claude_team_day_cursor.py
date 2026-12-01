@@ -1,6 +1,6 @@
 """The day cursor must never ask for more than one calendar day at a time.
 
-Both code-metrics streams stamp `metric_date` from the request window's start,
+Every daily stream stamps `metric_date` from the request window's start,
 because the vendor returns no date inside the per-user object. A window covering
 two days therefore files the second day's rows under the first, and nothing
 downstream can tell them apart.
@@ -18,7 +18,12 @@ from freezegun import freeze_time
 from connector_tests import get_source
 
 _CONNECTOR = "ai/claude-team"
-_DAY_CURSOR_STREAMS = ["claude_team_code_metrics", "claude_team_code_metrics_org"]
+_DAY_CURSOR_STREAMS = [
+    "claude_team_code_metrics",
+    "claude_team_code_metrics_org",
+    "claude_team_member_activity",
+    "claude_team_member_activity_org",
+]
 
 
 def _config(start_date: str | None = None) -> dict[str, str]:

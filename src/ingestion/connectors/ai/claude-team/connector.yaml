@@ -21,6 +21,11 @@
 #   5. claude_team_code_metrics_org — the org-level half of the same
 #                                  response (PR attribution, top-user
 #                                  rankings); per-day, no pagination
+#   6. claude_team_member_activity — per-member, per-day dashboard
+#                                  activity; page-paginated
+#   7. claude_team_member_activity_org — the envelope of every page
+#                                  of the same walk (paging flags, the
+#                                  day's active-member total)
 
 version: "7.0.4"
 type: DeclarativeSource
@@ -566,6 +571,274 @@ streams:
             path: [metric_date]
             value: "{{ stream_interval.start_time }}"
 
+  # ── Stream 6: claude_team_member_activity ───────────────────────────
+  # Per-member, per-day activity across chat, Cowork, Claude Code,
+  # projects and artifacts: the dashboard's own member table. Every field
+  # the row carries is kept; staging maps chat and Cowork.
+  - type: DeclarativeStream
+    name: claude_team_member_activity
+    primary_key:
+      - metric_date
+      - account_uuid
+      - email
+      - collected_at
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          metric_date: { type: string }
+          account_uuid: { type: string }
+          name: { type: [string, "null"] }
+          email: { type: [string, "null"] }
+          role: { type: [string, "null"] }
+          seat_tier: { type: [string, "null"] }
+          chat_count: { type: [number, "null"] }
+          message_count: { type: [number, "null"] }
+          projects_created_count: { type: [number, "null"] }
+          projects_used_count: { type: [number, "null"] }
+          pull_request_count: { type: [number, "null"] }
+          code_session_count: { type: [number, "null"] }
+          file_edit_count: { type: [number, "null"] }
+          cowork_session_count: { type: [number, "null"] }
+          cowork_message_count: { type: [number, "null"] }
+          artifacts_created_count: { type: [number, "null"] }
+          code_artifacts_created_count: { type: [number, "null"] }
+          cowork_artifacts_created_count: { type: [number, "null"] }
+          days_active: { type: [number, "null"] }
+          estimated_spend_us_dollars: { type: [number, "null"] }
+          last_active: { type: [string, "null"] }
+          marble_heron_message_count: { type: [number, "null"] }
+    retriever:
+      type: SimpleRetriever
+      requester: &member_activity_requester
+        type: HttpRequester
+        url_base: "{{ config['proxy_url'] }}"
+        path: "/api/organizations/{{ config['claude_org_id'] }}/analytics/activity/users"
+        http_method: GET
+        request_headers:
+          Authorization: "Bearer {{ config['proxy_auth_token'] }}"
+        request_parameters:
+          # Every other accepted sort drops members whose sorted field is zero.
+          sort: "days_active"
+          order: "desc"
+          page: "{{ next_page_token['next_page_token'] if next_page_token else 1 }}"
+          page_size: "100"
+        error_handler:
+          type: DefaultErrorHandler
+          response_filters:
+            - type: HttpResponseFilter
+              http_codes: [403]
+              action: IGNORE
+              error_message: "claude.ai returned 403 — the session is not an organisation Owner or Primary Owner. Stream skipped, sync continues."
+            # INVARIANT: every status that names its own handling is matched before
+            # the member-list check below. That check's predicate cannot see the
+            # status, so an error body reaching it fails the read at once: a
+            # transient status missing here is no longer retried.
+            - type: HttpResponseFilter
+              http_codes: [429]
+              action: RATE_LIMITED
+            - type: HttpResponseFilter
+              http_codes: [408, 409, 425, 499,
+                           500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
+                           512, 513, 514, 515, 516, 517, 518, 519, 520, 521, 522, 523,
+                           524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535,
+                           536, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547,
+                           548, 549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 559,
+                           560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571,
+                           572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583,
+                           584, 585, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595,
+                           596, 597, 598, 599]
+              action: RETRY
+            # WORKAROUND: a day before the vendor's data floor is a 400 whose JSON
+            # error names the floor. Matching that parsed message, not the status,
+            # keeps a floor the vendor moves later from failing every sync at the
+            # stuck cursor; text in an HTML page or a retried status never matches.
+            - type: HttpResponseFilter
+              predicate: "{{ 'is only available from' in ((response.get('error') or {}).get('message') or '') }}"
+              action: IGNORE
+              error_message: "claude.ai holds no member activity for this day (before its data floor). Day skipped, sync continues."
+            - type: HttpResponseFilter
+              http_codes: [401]
+              action: FAIL
+              failure_type: config_error
+              error_message: "claude-team-proxy answered 401: it refused the bearer token, or the claude.ai session it holds has expired. Check proxy_auth_token and the session key installed on the proxy."
+            - type: HttpResponseFilter
+              http_codes: [404]
+              action: FAIL
+              failure_type: config_error
+              error_message: "claude-team-proxy answered 404: the organisation or the route was not found. Check claude_org_id and proxy_url."
+            - type: HttpResponseFilter
+              http_codes: [400]
+              action: FAIL
+              failure_type: system_error
+              error_message: "claude.ai refused the member activity request: {{ (response.get('error') or {}).get('message') or 'HTTP 400' }}"
+            # WORKAROUND: any other answer without a member list (an HTML page from
+            # the proxy's browser, a JSON body without `members`, a status no filter
+            # above names) decodes to no records; fail instead of reading it as an
+            # empty day the cursor then moves past.
+            - type: HttpResponseFilter
+              predicate: "{{ response.get('members') is none }}"
+              action: FAIL
+              failure_type: system_error
+              error_message: "claude.ai answered the member activity request without a member list, so the day cannot be read. The logged request names the status."
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [members]
+      # Every member ties on a one-day read, so no page walk is exact; the
+      # staging gate rejects a read whose distinct members differ from the
+      # members its pages returned.
+      paginator: &member_activity_paginator
+        type: DefaultPaginator
+        pagination_strategy:
+          type: CursorPagination
+          cursor_value: "{{ response['page'] + 1 }}"
+          stop_condition: "{{ not response.get('has_more') }}"
+    incremental_sync: &member_activity_cursor
+      type: DatetimeBasedCursor
+      cursor_field: metric_date
+      cursor_datetime_formats:
+        - "%Y-%m-%d"
+      datetime_format: "%Y-%m-%d"
+      start_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ config.get('start_date') or day_delta(-7, format='%Y-%m-%d') }}"
+        datetime_format: "%Y-%m-%d"
+        min_datetime: "2026-01-01"
+      lookback_window: P2D
+      step: P1D
+      cursor_granularity: P1D
+      start_time_option:
+        type: RequestOption
+        field_name: start_date
+        inject_into: request_parameter
+      end_time_option:
+        type: RequestOption
+        field_name: end_date
+        inject_into: request_parameter
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          # INVARIANT: the read is in the key. Keyed on day and member alone, a
+          # later read of the day replaces this read's rows, and the gate can then
+          # neither judge this read nor fall back to it when the later one fails.
+          # The member is the gate's identity, account_uuid else the lowercased
+          # email, so two members without a uuid never collapse into one row.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record.get('account_uuid') or ((record.get('email') or '') | trim | lower) }}-{{ record['collected_at'] }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+          - type: AddedFieldDefinition
+            path: [metric_date]
+            value: "{{ stream_interval.start_time }}"
+
+  # ── Stream 7: claude_team_member_activity_org ───────────────────────
+  # The envelope of every page of the same walk, with the number of members
+  # that page returned. The staging gate judges each read of
+  # claude_team_member_activity by it: pages 1..n ending on has_more false,
+  # one `total` throughout, nothing truncated, and as many distinct members
+  # stored as the pages returned. The two streams walk the pages in separate
+  # requests.
+  - type: DeclarativeStream
+    name: claude_team_member_activity_org
+    primary_key:
+      - metric_date
+      - page
+      - collected_at
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
+          unique_key: { type: string }
+          collected_at: { type: string }
+          data_source: { type: string }
+          metric_date: { type: string }
+          total: { type: [number, "null"] }
+          total_basis: { type: [string, "null"] }
+          page: { type: [number, "null"] }
+          page_size: { type: [number, "null"] }
+          has_more: { type: [boolean, "null"] }
+          sort: { type: [string, "null"] }
+          order: { type: [string, "null"] }
+          artifact_type: { type: [string, "null"] }
+          truncated: { type: [boolean, "null"] }
+          data_as_of: { type: [string, "null"] }
+          median_spend_us_dollars: { type: [number, "null"] }
+          members_returned: { type: integer }
+    retriever:
+      type: SimpleRetriever
+      requester: *member_activity_requester
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+        # INVARIANT: an empty day (total 0, no members) stores nothing, or this
+        # cursor passes the member cursor on every quiet day. A page that counts
+        # members it does not return is kept, so that day is reported, not silent.
+        record_filter:
+          type: RecordFilter
+          condition: "{{ (record.get('members') or []) | length > 0 or (record.get('total') or 0) > 0 }}"
+      paginator: *member_activity_paginator
+    incremental_sync: *member_activity_cursor
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [members_returned]
+            value: "{{ (record.get('members') or []) | length }}"
+            value_type: integer
+      - type: RemoveFields
+        field_pointers:
+          - [members]
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [collected_at]
+            value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          # INVARIANT: the page and the read are in the key, so every page of every
+          # read keeps its own envelope; `total` is true only as of its own read.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['page'] }}-{{ record['collected_at'] }}"
+          - type: AddedFieldDefinition
+            path: [data_source]
+            value: insight_claude_team
+          - type: AddedFieldDefinition
+            path: [metric_date]
+            value: "{{ stream_interval.start_time }}"
+
 spec:
   type: Spec
   connection_specification:
@@ -617,13 +890,15 @@ spec:
         order: 4
       start_date:
         type: string
-        title: Start Date (code_metrics only)
+        title: Start Date (daily streams)
         description: |
-          Earliest date to backfill `claude_team_code_metrics` from
-          (YYYY-MM-DD). Default: 7 days ago. Set to "2025-11-24" for a
-          full historical backfill (the earliest observed data point
-          for the test organisation). Has no effect on the other three
-          streams which are full-snapshot.
+          Earliest date to backfill the daily streams
+          (`claude_team_code_metrics`, `claude_team_member_activity` and
+          their `_org` envelopes) from (YYYY-MM-DD). Default: 7 days ago.
+          Each stream starts no earlier than its own floor: "2025-11-24"
+          for the Claude Code streams, "2026-01-01" for the member
+          activity streams. Has no effect on the three full-snapshot
+          streams.
         default: ""
         order: 5
     additionalProperties: true

@@ -1,0 +1,14 @@
+{
+  "members": [],
+  "total": 0,
+  "total_basis": "active",
+  "page": 1,
+  "page_size": 100,
+  "has_more": false,
+  "sort": "days_active",
+  "order": "desc",
+  "artifact_type": null,
+  "truncated": false,
+  "data_as_of": "2026-08-19",
+  "median_spend_us_dollars": 0.0
+}

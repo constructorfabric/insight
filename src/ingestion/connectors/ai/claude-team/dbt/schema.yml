@@ -26,6 +26,16 @@ sources:
           warn_after: {count: 72, period: hour}
           error_after: {count: 120, period: hour}
       - name: claude_team_overage_spend   # per-seat spend snapshot — sync-liveness default
+      - name: claude_team_member_activity   # windowed per-member day activity
+        loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
+      - name: claude_team_member_activity_org   # per-read envelope; total is the completeness reference
+        loaded_at_field: parseDateTimeBestEffortOrNull(metric_date)
+        freshness:
+          warn_after: {count: 72, period: hour}
+          error_after: {count: 120, period: hour}
 
 models:
   - name: claude_team__ai_dev_usage
@@ -148,6 +158,71 @@ models:
           Vendor `status`, lower-cased. Describes the seat as of the read, not
           as of `day` — the endpoint restates it for every day in the rolling
           window, so it is not a per-day fact and must not be filtered on.
+
+  - name: claude_team__ai_assistant_usage
+    description: >
+      Bronze → Silver: Claude Team per-member per-day chat and Cowork usage →
+      class_ai_assistant_usage (tool='claude', source='claude_team'). Sourced
+      from claude_team_member_activity. A read reaches staging only when its
+      envelope pages in claude_team_member_activity_org run 1..n ending on
+      has_more false, report one `total`, none is `truncated`, every member row
+      has an identity (account_uuid, else the lowercased email), and its
+      distinct members equal the members its pages returned (macro
+      claude_team_member_activity_reads). Each member is served from the newest
+      admitted read that holds them, so a rejected read changes nothing.
+      chat: conversation_count ← chat_count, message_count ← message_count.
+      cowork: session_count ← cowork_session_count, message_count ←
+      cowork_message_count. A surface row is emitted only when one of those
+      counters is above zero. The whole member row is kept in
+      surface_metrics_json. Column contract matches
+      claude_enterprise__ai_assistant_usage.
+    columns:
+      - name: unique_key
+        description: "Composite dedup key: tenant-source-email-day-surface"
+        tests: [not_null, unique]
+      - name: insight_tenant_id
+        description: "Tenant isolation key — required by the class contract."
+        tests: [not_null, not_empty]
+      - name: insight_source_id
+        description: "Connector instance that produced the row."
+        tests: [not_null]
+      - name: email
+        description: "Work email (lowercased) — identity key"
+        tests: [not_null]
+      - name: day
+        description: "Usage date (UTC) — toDate(metric_date)"
+        tests: [not_null]
+      - name: tool
+        description: "Always 'claude'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude']
+      - name: surface
+        description: "'chat' or 'cowork'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['chat', 'cowork']
+      - name: session_count
+        description: "cowork → cowork_session_count. NULL for chat."
+      - name: conversation_count
+        description: "chat → chat_count. NULL for cowork."
+      - name: message_count
+        description: "chat → message_count; cowork → cowork_message_count."
+      - name: surface_metrics_json
+        description: "Every field of the member row, as strings."
+      - name: source
+        description: "Always 'claude_team'"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['claude_team']
+      - name: _version
+        tests: [not_null]
 
   - name: claude_team__ai_overage
     description: >

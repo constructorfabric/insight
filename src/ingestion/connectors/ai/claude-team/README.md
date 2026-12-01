@@ -1,6 +1,6 @@
 # Claude Team Connector
 
-Extracts claude.ai Team plan data (organization roster, pending invites, overage spend, and per-user Claude Code metrics) into the Bronze layer.
+Extracts claude.ai Team plan data (organization roster, pending invites, overage spend, per-user Claude Code metrics, and per-member daily activity across chat, Cowork and Claude Code) into the Bronze layer.
 
 **Authentication model**: this connector talks to a **customer-deployed proxy** (not to claude.ai directly). The proxy holds the claude.ai sessionKey cookie inside the customer's environment; Insight authenticates to the proxy with a shared bearer token. The session cookie never enters Insight infrastructure.
 
@@ -11,6 +11,7 @@ Proxy source code, Dockerfile, and deployment docs:
 
 - [Chat and Cowork PRD](specs/CHAT-AND-COWORK-PRD.md) sets what Team tenants get from chat and Cowork usage.
 - [Chat and Cowork design](specs/CHAT-AND-COWORK-DESIGN.md) sets how the streams read, gate and map that data.
+- [Paged read completeness](specs/PAGED-READ-COMPLETENESS.md) records the open paging problem both daily per-member reads share.
 
 
 ## Prerequisites
@@ -21,6 +22,7 @@ Proxy source code, Dockerfile, and deployment docs:
 4. Insight and the customer have exchanged the bearer token (`proxy_auth_token`) out-of-band.
 5. To collect `claude_team_code_metrics`, the account associated with the sessionKey must have access to Claude Code usage metrics within the org.
 6. To collect `claude_team_overage_spend`, the sessionKey must have `billing:view` permission. If absent, the stream is silently skipped (sync stays GREEN, zero records).
+7. To collect `claude_team_member_activity`, the sessionKey must belong to an organisation Owner or Primary Owner, who alone see Team plan usage analytics. Otherwise the endpoint returns 403, both member activity streams are skipped (sync stays GREEN, zero records), and the `assert_ai_assistant_usage_stream_not_silent` check reports the instance.
 
 ## K8s Secret
 
@@ -50,7 +52,7 @@ stringData:
 | `claude_org_id` | Yes | UUID of the claude.ai organisation. Find via DevTools console: `fetch('/api/organizations').then(r=>r.json()).then(console.table)` |
 | `proxy_url` | Yes | Base URL of the customer-deployed claude-team-proxy. No default — must be set per installation. |
 | `proxy_auth_token` | Yes | Bearer token sent as `Authorization: Bearer <token>` on every request to the proxy. Must match the proxy's `PROXY_AUTH_TOKEN` env var. |
-| `start_date` | No | Earliest date for `claude_team_code_metrics` backfill (YYYY-MM-DD). Default: 7 days ago. Absolute earliest: `2025-11-24`. Has no effect on the three snapshot streams. |
+| `start_date` | No | Earliest date for the daily streams' backfill (YYYY-MM-DD): `claude_team_code_metrics`, `claude_team_member_activity` and their `_org` envelopes. Default: 7 days ago. Each stream starts no earlier than its floor: `2025-11-24` for the Claude Code streams, `2026-01-01` for the member activity streams. Has no effect on the three snapshot streams. |
 
 > **The claude.ai sessionKey is NOT in this Secret.** It lives only on the customer's proxy container. Cookie rotation is the customer's responsibility — Insight never sees it.
 
@@ -75,6 +77,8 @@ These fields are added to every record by the connector — do **not** put them 
 | `claude_team_overage_spend` | `GET /api/organizations/{org}/overage_spend_limits` | Full refresh | — | — | PageIncrement (100/page) | `{tenant}-{source}-{account_uuid}-{YYYY-MM-DD}` |
 | `claude_team_code_metrics` | `GET /api/claude_code/metrics_aggs/users` | Incremental | `metric_date` | P1D | OffsetIncrement (100/page) | `{tenant}-{source}-{date}-{email}` |
 | `claude_team_code_metrics_org` | `GET /api/claude_code/metrics_aggs/users` | Incremental | `metric_date` | P1D | None (envelope, not the `users` array) | `{tenant}-{source}-{date}` |
+| `claude_team_member_activity` | `GET /api/organizations/{org}/analytics/activity/users` | Incremental | `metric_date` | P1D | `page` (100/page) until `has_more` is false | `{tenant}-{source}-{date}-{member}-{read time}`, the member being `account_uuid`, else the lowercased email |
+| `claude_team_member_activity_org` | `GET /api/organizations/{org}/analytics/activity/users` | Incremental | `metric_date` | P1D | The same pages; each page's envelope, not the `members` array | `{tenant}-{source}-{date}-{page}-{read time}` |
 
 ### Notes
 
@@ -82,7 +86,10 @@ These fields are added to every record by the connector — do **not** put them 
 - **`claude_team_overage_spend`**: requires `billing:view` permission on the sessionKey. Returns HTTP 403 if absent; the error handler marks the stream as empty and continues the sync. The key carries the read day because the endpoint reports only the billing month in progress and keeps no history, so one API object is one reading of a seat: keyed on the seat alone Bronze held one row per seat and no closed month could be reproduced, and keyed on seat-and-month it held each month's closing figure but overwrote the readings inside the month, leaving the spend part way through a month nowhere. `snapshot_date` carries the same day in the record. A re-run on the same day replaces its own row rather than adding a second.
 - **`claude_team_code_metrics`**: one API request per day in the backfill window (P1D step). The endpoint is the most expensive (~3–13 s per page due to API-side aggregation). The `metric_date` field is injected by the connector — the API omits it from per-user objects.
 - **`claude_team_code_metrics_org`**: the same request as `claude_team_code_metrics`, but the record is the response envelope rather than its `users` array, so it captures the org-level `pr_attribution` and top-user rankings. One request and one row per day; the per-user array and the paging flag are stripped so the roster is not stored twice. No Silver target — the AI class contracts are per-person, and the vendor keeps no history of these values, so Bronze is where they are retained.
-- **Hard floor `2025-11-24`**: the earliest date for which data exists in the reference org. Going earlier returns empty pages. Operators with older data can override via `start_date`.
+- **`claude_team_member_activity`**: one request per page per day, sorted by `days_active`, the one accepted sort that keeps members whose other counters are zero. Every field of the member row is kept, and every read keeps its own rows, so a later read never replaces an earlier one; `claude_team__ai_assistant_usage` maps its chat and Cowork counters into `class_ai_assistant_usage`. Every member ties on the sort, so a page walk can skip or repeat a member. Staging admits a read only when its envelope pages run 1..n ending on `has_more` false, report one `total`, none is `truncated`, every member row has an identity (its `account_uuid`, else its lowercased email), and its distinct members equal the members its pages returned. `total` decides nothing, because the vendor can count accounts it does not return. `assert_ai_assistant_usage_read_was_complete` reports every day no read of which was admitted, and `assert_ai_assistant_usage_vendor_counts_are_served` records a served day short of the vendor's count. Throttling is rate-limited, and 408, 409, 425, 499 and every 5xx are retried. A 401 or 404 fails with the setting to check, and any other 400 with the vendor's reason. Every other answer without a `members` list, such as an HTML page from the proxy's browser, fails the stream instead of reading as an empty day.
+- **`claude_team_member_activity_org`**: the envelope of every page of the same walk, one row per page per read, carrying `total` (members the vendor counts as active that day), `truncated`, the paging fields and `members_returned`, the members that page returned. Stored for a page that returned members or counts any; an empty day stores nothing. The two streams walk the pages in separate requests.
+- **Hard floor `2025-11-24`** for the Claude Code streams: their cursor starts no earlier than this date, whatever `start_date` says.
+- **Hard floor `2026-01-01`** for the member activity streams: the vendor answers an earlier day with HTTP 400 `Data is only available from <date> onwards.` The connector reads that answer as an empty day, matched on the JSON error's message and only after the retryable statuses, so a floor the vendor moves later skips the days before it instead of failing the sync. The same words in an HTML page or a retried status do not match, and any other 400 still fails the read.
 
 ## Silver Targets
 

@@ -214,13 +214,15 @@ models:
     description: >
       Unified per-person per-day AI assistant surface usage. Covers
       Claude Enterprise chat, office (Excel/PowerPoint), cowork, and cross
-      (surface-agnostic counters, currently web_search) surfaces.
+      (surface-agnostic counters, currently web_search) surfaces, Claude Team
+      chat and cowork, and ChatGPT Team chat.
       One row per (tenant, email, day, surface).
       CONTRACT — activity invariant: a row exists ONLY when the person had real
       activity on the surface that day. Every staging model in the
       silver:class_ai_assistant_usage tag must gate emission on its surface
-      counters (claude-enterprise: per-surface counter filters; chatgpt-team:
-      chat counter filter). Downstream consumers
+      counters (claude-enterprise: per-surface counter filters; claude-team:
+      chat and cowork counter filters; chatgpt-team: chat counter filter).
+      Downstream consumers
       (insight.ai_metric_observations active_day) rely on row existence and
       must NOT re-derive activity from counters.
     columns:
@@ -249,8 +251,9 @@ models:
       - name: tool
         description: >
           AI assistant vendor discriminator. 'claude' for Claude Enterprise
-          surfaces (chat / cowork / excel / powerpoint / cross). Future:
-          'chatgpt' (OpenAI Compliance API), 'gemini'.
+          surfaces (chat / cowork / excel / powerpoint / cross) and Claude Team
+          surfaces (chat / cowork). 'chatgpt' for ChatGPT Team chat. Future:
+          'gemini'.
         tests:
           - not_null
           - accepted_values:
@@ -273,21 +276,21 @@ models:
           Number of distinct sessions on the surface.
           excel → excel_session_count.
           powerpoint → powerpoint_session_count.
-          cowork → cowork_session_count.
+          cowork → cowork_session_count (Enterprise and Team).
           chat → NULL (Claude.ai chat is not session-bounded in the API).
           cross → NULL.
       - name: conversation_count
         description: >
           Number of distinct conversations.
-          chat → chat_conversation_count.
+          chat → chat_conversation_count (Enterprise), chat_count (Team).
           excel / powerpoint / cowork / cross → NULL.
       - name: message_count
         description: >
           Total messages on the surface.
-          chat → chat_message_count.
+          chat → chat_message_count (Enterprise), message_count (Team).
           excel → excel_message_count.
           powerpoint → powerpoint_message_count.
-          cowork → cowork_message_count.
+          cowork → cowork_message_count (Enterprise and Team).
           cross → NULL.
       - name: action_count
         description: >
@@ -329,15 +332,16 @@ models:
       - name: surface_metrics_json
         description: >
           Raw JSON blob for the surface (chat_metrics_json / office_metrics_json /
-          cowork_metrics_json) for future field extraction without Bronze re-query.
+          cowork_metrics_json; the whole member row for Claude Team) for future
+          field extraction without Bronze re-query.
           NULL for surface='cross'.
       - name: source
-        description: "Staging-model discriminator: 'claude_enterprise' | 'chatgpt_team' | future sources"
+        description: "Staging-model discriminator: 'claude_enterprise' | 'claude_team' | 'chatgpt_team' | future sources"
         tests:
           - not_null
           - accepted_values:
               arguments:
-                values: ['claude_enterprise', 'chatgpt_team']
+                values: ['claude_enterprise', 'claude_team', 'chatgpt_team']
       - name: data_source
         description: "Framework source discriminator."
         tests:

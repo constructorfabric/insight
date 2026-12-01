@@ -7,6 +7,7 @@ from connector_tests import ConfigBuilder
 PROXY_URL = "https://proxy.invalid"
 ORG_ID = "org-1"
 METRICS_URL = f"{PROXY_URL}/api/claude_code/metrics_aggs/users"
+MEMBER_ACTIVITY_URL = f"{PROXY_URL}/api/organizations/{ORG_ID}/analytics/activity/users"
 
 
 class ClaudeTeamConfigBuilder(ConfigBuilder):

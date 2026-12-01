@@ -1,0 +1,50 @@
+spec_version: 1
+description: >
+  Metrics: ai.chat_assistant_conversations, ai.assistant_messages and
+  ai.active_days, fed by Claude Team chat and Cowork usage.
+  How it's computed (bronze → silver → gold):
+    • bronze: the dashboard's per-member daily activity, one row per member per
+      read, plus one envelope per page of that read
+    • silver: a read whose pages are whole and whose distinct members equal the
+      members its pages returned becomes the day's state; each member row yields
+      a chat row (chats → conversations, messages → messages) and a Cowork row
+      (sessions, Cowork messages), each only when one of its own counters is
+      above zero
+    • gold:   conversations sum chat rows; messages sum both surfaces; a person is
+      active on a day with any row
+
+  One read of Jan 05, one page returning three members:
+    alice  4 chats · 20 messages · 2 Cowork sessions · 7 Cowork messages
+           (her row arrives twice, as a re-sync does, and must not double)
+    bob    Cowork only: 1 session · 3 messages
+    carol  Claude Code only, so she counts toward the page's three and
+           yields no assistant row
+  Cases: each counter lands on its own surface; a member active on two
+  surfaces is one active day; a Code-only member serves no assistant metric.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+    - $ref: ../templates/people.yaml#/templates/bob
+    - $ref: ../templates/people.yaml#/templates/carol
+
+  bronze_claude_team.claude_team_member_activity_org:
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-01-05", unique_key: ma-org-20260105-p1-r5, total: 3, members_returned: 3,
+        _airbyte_extracted_at: "2026-01-05T23:50:00Z", _airbyte_meta: '{"sync_id":5,"changes":[]}' }
+
+  bronze_claude_team.claude_team_member_activity:
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-01-05",
+        unique_key: ma-alice-20260105, chat_count: 4, message_count: 20,
+        cowork_session_count: 2, cowork_message_count: 7,
+        _airbyte_extracted_at: "2026-01-05T23:50:00Z", _airbyte_meta: '{"sync_id":5,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-01-05",
+        unique_key: ma-alice-20260105, chat_count: 4, message_count: 20,
+        cowork_session_count: 2, cowork_message_count: 7,
+        _airbyte_extracted_at: "2026-01-05T23:50:00Z", _airbyte_meta: '{"sync_id":5,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-01-05",
+        unique_key: ma-bob-20260105, cowork_session_count: 1, cowork_message_count: 3,
+        _airbyte_extracted_at: "2026-01-05T23:50:00Z", _airbyte_meta: '{"sync_id":5,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/carol, metric_date: "2026-01-05",
+        unique_key: ma-carol-20260105, code_session_count: 3,
+        _airbyte_extracted_at: "2026-01-05T23:50:00Z", _airbyte_meta: '{"sync_id":5,"changes":[]}' }

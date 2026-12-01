@@ -1,0 +1,23 @@
+{
+  "account_uuid": "00000000-0000-4000-8000-000000000001",
+  "name": "Example User",
+  "email": "user1@example.com",
+  "role": "user",
+  "seat_tier": "team_standard",
+  "chat_count": 3,
+  "message_count": 14,
+  "projects_created_count": 0,
+  "projects_used_count": 1,
+  "pull_request_count": 0,
+  "code_session_count": 2,
+  "file_edit_count": 0,
+  "cowork_session_count": 1,
+  "cowork_message_count": 5,
+  "artifacts_created_count": 1,
+  "code_artifacts_created_count": 0,
+  "cowork_artifacts_created_count": 0,
+  "days_active": 1,
+  "estimated_spend_us_dollars": 0.42,
+  "last_active": "2026-08-19",
+  "marble_heron_message_count": 0
+}

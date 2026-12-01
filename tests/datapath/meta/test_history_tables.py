@@ -46,6 +46,7 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "chatgpt_team__identity_inputs",
         "claude_enterprise__ai_assistant_usage",
         "claude_enterprise__ai_dev_usage",
+        "claude_team__ai_assistant_usage",
         "claude_team__ai_dev_usage",
         "claude_team__identity_inputs",
         "cursor__ai_dev_usage",
