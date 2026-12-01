@@ -59,7 +59,7 @@ Architecture-shaping decisions are captured as ADRs in
 - [`cpt-insightspec-adr-0002-read-from-mariadb-persons`](ADR/0002-read-from-mariadb-persons.md) — Read From the MariaDB `persons` Table.
 - [`cpt-insightspec-adr-0003-latest-per-source-semantics`](ADR/0003-latest-per-source-semantics.md) — Latest-Per-Source Lookup Semantics.
 - [`cpt-insightspec-adr-0004-lowercase-email-lookup`](ADR/0004-lowercase-email-lookup.md) — Lowercase Emails on Storage and Lookup (**Superseded by ADR-0011**).
-- [`cpt-insightspec-adr-0005-tenant-context-strategy`](ADR/0005-tenant-context-strategy.md) — Composite Tenant Context With JWT Stub.
+- [`cpt-insightspec-adr-0005-tenant-context-strategy`](ADR/0005-tenant-context-strategy.md) — Composite Tenant Context With JWT Stub (**Superseded by ADR-0016**).
 - [`cpt-insightspec-adr-0006-display-name-split-fallback`](ADR/0006-display-name-split-fallback.md) — Display-Name Split Fallback.
 - [`cpt-insightspec-adr-0007-value-type-routing`](ADR/0007-value-type-routing.md) — `value_type` Routing.
 - [`cpt-insightspec-adr-0008-bamboohr-identity-inputs-extension`](ADR/0008-bamboohr-identity-inputs-extension.md) — Extend BambooHR `identity_inputs`.
@@ -70,6 +70,7 @@ Architecture-shaping decisions are captured as ADRs in
 - [`cpt-insightspec-adr-0015-self-scoped-visibility-read-without-admin`](ADR/0015-self-scoped-visibility-read-without-admin.md) — `POST /v1/visible-persons` answers the caller's own visible set without the admin gate.
 - [`cpt-insightspec-adr-0013-roles-hard-delete-with-in-use-guard`](ADR/0013-roles-hard-delete-with-in-use-guard.md) — `roles` hard-DELETE guarded by active-assignment count (422 `urn:insight:error:role_in_use`).
 - [`cpt-insightspec-adr-0014-last-admin-protection`](ADR/0014-last-admin-protection.md) — Refuse to revoke the last active admin assignment in a tenant.
+- [`cpt-insightspec-adr-0016-tenant-from-gateway-jwt`](ADR/0016-tenant-from-gateway-jwt.md) — The tenant comes only from the verified gateway JWT; no tenant header, no config fallback on requests.
 
 #### Functional Drivers
 
@@ -79,7 +80,7 @@ Architecture-shaping decisions are captured as ADRs in
 | `cpt-insightspec-fr-identity-lookup-resolve-by-person-id` | `value_type='person_id'` needs no resolution step: `api/handlers.rs::resolve_person_id_mode` validates the UUID (nil and non-UUID are 400s, never a silent empty resolution), rejects the source fields (a person id is tenant-wide), and confirms the person exists in the tenant via `persons_repo::person_exists`; an unobserved id yields no candidate so the handler answers 404 like an unknown email. Visibility applies unchanged, so a person's name and their metrics answer to ONE permission — the SPA routes on `person_id` since the identity cutover, and a person without a current email is reachable only this way. |
 | [`cpt-insightspec-fr-identity-lookup-hydrate`](PRD.md#hydrate-person-attributes) | `persons_repo::fetch_person_observations` runs a `ROW_NUMBER() OVER (PARTITION BY ...)` CTE returning one row per (source, value_type); the assembler in `domain/profile.rs` then picks the latest across sources. |
 | [`cpt-insightspec-fr-identity-lookup-404`](PRD.md#not-found-returns-rfc-7807) | The profile handler returns an RFC 7807 body with `type=urn:insight:error:person_not_found`, `status=404` when the resolve step matches nothing. |
-| [`cpt-insightspec-fr-identity-lookup-400-tenant`](PRD.md#missing-tenant-returns-rfc-7807) | The tenant comes from the verified JWT's `tenant_id` claim (oidc-authn-plugin SecurityContext); when no tenant resolves the handler returns an RFC 7807 body (`type=urn:insight:error:tenant_unresolved`, `status=400`). |
+| [`cpt-insightspec-fr-identity-lookup-400-tenant`](PRD.md#missing-tenant-returns-rfc-7807) | The tenant comes only from the verified JWT's `tenant_id` claim (oidc-authn-plugin SecurityContext, `subject_tenant_id`). A nil tenant gives `400` (`failed_precondition`, violation type `tenant_unresolved`) from `api/gate.rs::require_caller`. No header and no config value is a request tenant (ADR-0016). |
 | [`cpt-insightspec-fr-identity-lookup-parent`](PRD.md#surface-parent-attributes-when-present) | `handlers::resolve_parent` reads the single CURRENT parent edge from `org_chart` filtered to the configured `org_chart_source_type` (BambooHR by default — Phase 2 of #348), then hydrates the parent's own observations to fill `supervisor_email` (parent's email), `supervisor_name` (parent's display name), and the legacy `parent_*` triple (`parent_email` = parent's email, `parent_id` = parent's `value_type='id'` on the same source instance, `parent_person_id` = the edge's `parent_person_id`). The `ParentProjection` flows into the profile assembler; stale `value_type='parent_*'` observations in `persons` are ignored. |
 | [`cpt-insightspec-fr-identity-lookup-subordinates`](PRD.md#recursively-expand-subordinates) | `handlers::resolve_subordinates` walks `persons_repo::current_children_for_parent` recursively via `hydrate_children`, filters edges to the configured `org_chart_source_type`, hydrates each child with the same recursion (depth-counted), and feeds the resulting list into the response's `subordinates`. Cycle protection is a visited-set of `person_id`s; depth cap reads from the gear config's `max_depth`. The same recursion serves `/v1/profiles`. |
 | [`cpt-insightspec-fr-identity-routing-name-split`](PRD.md#display-name-split-fallback) | The display-name split fallback runs after assembly when both `first_name` and `last_name` observations are missing. |
@@ -146,16 +147,18 @@ A schema evolution (column rename, index addition) touches one place;
 the repository is purely binding + materialisation. This keeps the
 "how" of the latest-per-source CTE auditable in one place.
 
-#### Tenant from the verified JWT, config default opt-in
+#### Tenant only from the verified JWT
 
-- [ ] `p1` - **ID**: `cpt-insightspec-principle-identity-tenant-composite`
+- [ ] `p1` - **ID**: `cpt-insightspec-principle-identity-tenant-from-jwt`
 
-The tenant is the `tenant_id` claim of the gateway JWT verified by the
-oidc-authn-plugin (mapped to `subject_tenant_id` in the
-SecurityContext). The config `tenant_default_id` is an opt-in default
-for single-tenant clusters (and the bootstrap-admin seed).
-Multi-tenant production overlays leave the default empty: a tenant from
-the outside world never passes.
+The tenant of a request is the `tenant_id` claim of the gateway JWT.
+The oidc-authn-plugin verifies the JWT and maps the claim to
+`subject_tenant_id` in the SecurityContext. The service reads no request
+header for the tenant. A header is not signed, so it never names the
+tenant. The config `tenant_default_id` is not a request fallback. It
+names the install tenant for the persons-seed runner, the migrate-time
+first-admin bootstrap and the install-tenant check of
+`POST /internal/persons/provision` (ADR-0016).
 
 #### Fail fast at startup, not at first request
 
@@ -237,7 +240,7 @@ but production stays structured JSON for log aggregation parity.
 | `PersonSourceId` | One source-native id binding for the `ids[]` projection on the profile response. Fields: `insight_source_type`, `insight_source_id`, `value`. | Domain-level shape; wire form is `ProfileIdEntry`. |
 | `ValueTypes` | Constants enumerating canonical `value_type` strings. | Free-form on the DB side; the enumeration documents the set the assembler projects. |
 | Persons reader | Repository functions in `infra/db/persons_repo.rs` — `resolve_person_ids_by_email` / `fetch_person_observations` (lookup), `resolve_person_ids_by_source_id` / `current_source_ids_for_person` (profile resolution), `current_parents_for_child` / `current_children_for_parent` (org_chart reads). | The infra layer's read surface over `persons` / `org_chart`. |
-| Tenant context | The verified JWT's `tenant_id` claim, mapped by the oidc-authn-plugin into the SecurityContext (`subject_tenant_id`). | Config `tenant_default_id` is an opt-in default for single-tenant clusters. |
+| Tenant context | The verified JWT's `tenant_id` claim, mapped by the oidc-authn-plugin into the SecurityContext (`subject_tenant_id`). | The only tenant source of a request (ADR-0016). |
 | `LookupOptions` | Lookup options passed from the API layer into hydration: `expand_subordinates`, `max_depth`, `org_chart_source_type`. Parent hydration is unconditional (always populated when an `org_chart` edge exists); only the subordinates recursion is gated. | Bound from the gear config (`GearConfig`) per request. Defaults: `expand_subordinates: true`, `max_depth: 16`, `org_chart_source_type: "bamboohr"`. |
 
 ### 3.2 Component Model
@@ -469,19 +472,16 @@ api-gateway  →  identity-resolution  →  oidc-authn-plugin (tenant from JWT)
 ```
 caller  →  identity-resolution  →  tenant resolution
                                        │
-                            (no tenant_id claim, no default)
+                          (nil subject_tenant_id)
                                        │
                                        ▼
-                            RFC 7807 problem body
-                                       │
-                                       ▼
-                       400 + RFC 7807 problem-details
+                    400 failed_precondition (tenant_unresolved)
 ```
 
-The tenant comes from the verified JWT's `tenant_id` claim, with the
-config `tenant_default_id` as an opt-in fallback; if neither yields a
-tenant, the endpoint returns
-`urn:insight:error:tenant_unresolved` with status 400.
+The tenant comes only from the verified JWT's `tenant_id` claim. When
+the SecurityContext has a nil tenant, the endpoint returns `400`
+(`failed_precondition`, violation type `tenant_unresolved`). No header
+and no config value replaces a missing claim.
 
 #### Startup with migration
 
@@ -735,7 +735,7 @@ Configuration is the gears-rust host config: YAML section
 | `max_depth` | `16` | Max org-tree recursion depth (cycle-safe). |
 | `clickhouse_url`, `clickhouse_database`, `clickhouse_user`, `clickhouse_password` | `""` / `identity` / `""` / `""` | ClickHouse HTTP coordinates (port 8123) for reading `identity_inputs` (persons-seed input). |
 | `clickhouse_cluster_mode`, `clickhouse_cluster_name` | `false` / `""` | Warehouse topology: whether the relations the persons-sync creates must replicate (`Replicated*` engines, read-after-write settings on the publish). The name is the chart's shared contract; the service never emits `ON CLUSTER`. |
-| `tenant_default_id` | _empty_ | Optional; opt-in for single-tenant clusters and the bootstrap-admin seed. |
+| `tenant_default_id` | _empty_ | The install tenant. The chart sets it from `authenticator.oidc.defaultTenantId`. The persons-seed runner and the first-admin bootstrap write under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it (ADR-0016). |
 | `bootstrap_admin_person_id` | _empty_ | Optional; migrate-time first-admin bootstrap. |
 
 ### 4.2 Logging shape

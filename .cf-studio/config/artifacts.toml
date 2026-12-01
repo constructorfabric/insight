@@ -297,6 +297,11 @@ kind = "ADR"
 path = "docs/components/backend/identity-resolution/identity/specs/ADR/0014-last-admin-protection.md"
 name = "ADR-0014: Last-Admin Protection on person_roles Revoke"
 
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0016-tenant-from-gateway-jwt.md"
+name = "ADR-0016: Tenant Only From the Verified Gateway JWT"
+
 [[systems]]
 name = "Identity Resolution"
 slug = "ir"

@@ -141,8 +141,9 @@ as the `tenant_id` claim of the signed gateway JWT.
 **ID**: `cpt-insightspec-actor-identity-argo`
 
 **Role**: Internal compute callers that may need person metadata when
-materialising Gold tables or running ad-hoc reconciliations. Carry
-the tenant context via the same header.
+materialising Gold tables or running ad-hoc reconciliations. Send a
+service token from the authenticator. The token carries the tenant in
+its signed `tenant_id` claim.
 
 #### MariaDB
 
@@ -176,10 +177,10 @@ visible row is well-formed per the routing rules in ADR-0007.
   reconnect later" mode.
 - **No in-memory cache.** Every lookup hits MariaDB. Memory budget
   (NFR-2) reflects the absence of cache, not its presence.
-- **Tenant claim mandatory in prod.** With `tenant_default_id`
-  unset, every request must carry a verified gateway JWT with a
-  `tenant_id` claim (oidc-authn-plugin). Dev / local clusters may pin
-  a default tenant in values; production overlays leave it empty.
+- **Tenant claim mandatory.** Every request must carry a verified
+  gateway JWT with a `tenant_id` claim (oidc-authn-plugin). The
+  service reads no tenant header and has no config fallback on
+  requests (ADR-0016).
 
 ## 4. Scope
 
@@ -198,8 +199,7 @@ visible row is well-formed per the routing rules in ADR-0007.
 - `GET /health` — DB ping (200 if reachable, 503 otherwise).
 - `GET /healthz` — process liveness (200 `text/plain "ok"`).
 - Tenant resolution from the verified gateway JWT's `tenant_id`
-  claim, with optional fallback to the `tenant_default_id` config.
-  Same resolution used by every endpoint.
+  claim only. Every endpoint uses the same resolution.
 - Lowercase-email lookup against `value_type = 'email'`.
 - Display-name split fallback when explicit `first_name` /
   `last_name` observations are absent.
@@ -285,15 +285,14 @@ error; callers must distinguish it from server failures.
 
 - [x] `p1` - **ID**: `cpt-insightspec-fr-identity-lookup-400-tenant`
 
-The system **MUST** return `400 Bad Request` with an RFC 7807
-problem-details body of type
-`urn:insight:error:tenant_unresolved` when no tenant resolves from the
-verified JWT's `tenant_id` claim and no `tenant_default_id` is
-configured.
+The system **MUST** return `400 Bad Request` with a problem-details
+body (`failed_precondition`, violation type `tenant_unresolved`) when
+the verified JWT gives no tenant. The system **MUST NOT** read the
+tenant from a request header or from config.
 
-**Rationale**: Silently defaulting a tenant in a multi-tenant
-deployment is a data-leak risk. The signed claim wins; the config
-default is opt-in for single-tenant clusters.
+**Rationale**: A header is not signed, so a client can name any tenant
+in it. A config default silently gives a tenant to a caller without
+one. On a multi-tenant install both are data leaks (ADR-0016).
 
 **Actors**: `cpt-insightspec-actor-platform-sre`
 
@@ -771,8 +770,8 @@ shape — both are additive (non-breaking) per the policy below.
 body with the org-tree projection from the BambooHR slice of
 `org_chart` (`identity.org_chart_source_type` config knob — defaults
 to `bamboohr`). Comparison is case-insensitive at the storage layer
-(ADR-0011). Tenant supplied via the verified JWT's `tenant_id` claim
-or config default.
+(ADR-0011). The tenant comes from the verified JWT's `tenant_id`
+claim.
 Returns 200 + body on hit, 404 + RFC 7807 on miss, 400 + RFC 7807 on
 missing tenant, 5xx on service error.
 
@@ -785,7 +784,7 @@ stable across minor versions.
 ```http
 GET /v1/persons/alice@example.com
 Accept: application/json
-X-Insight-Tenant-Id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+Authorization: Bearer <gateway JWT with tenant_id claim>
 ```
 
 No request body. Path parameter `{email}` carries the lookup key
@@ -837,9 +836,9 @@ No request body. Path parameter `{email}` carries the lookup key
 **Response 404 Not Found** — `RFC 7807` body, `type:
 urn:insight:error:person_not_found`.
 
-**Response 400 Bad Request** — `RFC 7807` body, `type:
-urn:insight:error:tenant_unresolved` when neither header nor
-`tenant_default_id` resolve a tenant UUID.
+**Response 400 Bad Request** — problem-details body
+(`failed_precondition`, violation type `tenant_unresolved`) when the
+verified JWT gives no tenant.
 
 #### `POST /v1/profiles` — Profile resolution
 
@@ -1069,8 +1068,7 @@ descendant is already in their visible set. Matches the Phase-2
 behaviour of `subordinates[]` on `/v1/persons`.
 
 **Tenant scoping**: via the same tenant resolution as
-the other endpoints (verified JWT `tenant_id` claim → config
-default). The `org_chart.insight_source_type` filter is pinned to
+the other endpoints (the verified JWT `tenant_id` claim only). The `org_chart.insight_source_type` filter is pinned to
 the gear config's `org_chart_source_type`, identical to the Phase-2
 endpoints.
 
@@ -1078,8 +1076,8 @@ endpoints.
 
 - **`401 urn:insight:error:caller_unresolved`** — missing
   `X-Insight-Person-Id` header.
-- **`400 urn:insight:error:tenant_unresolved`** — no tenant header
-  and no `tenant_default_id` configured.
+- **`400 tenant_unresolved`** (`failed_precondition`) — the
+  verified JWT gives no tenant.
 - **`400 urn:insight:error:invalid_depth`** — `depth < 0`.
 - **`404 urn:insight:error:person_not_found`** — root does not exist
   in the tenant OR caller cannot see it.
@@ -1105,7 +1103,7 @@ Known fields (snake-case, env override
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `database_url` | URL string | — | MariaDB connection (`mysql://user:pass@host:port/db`). Required. |
-| `tenant_default_id` | UUID | — | Fallback tenant when the JWT carries no resolvable tenant. Useful for single-tenant clusters and local dev; also scopes the bootstrap-admin seed. |
+| `tenant_default_id` | UUID | — | The install tenant, set from `authenticator.oidc.defaultTenantId`. The persons-seed runner and the first-admin bootstrap write under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it as a tenant (ADR-0016). |
 | `expand_subordinates` | bool | `true` | Kill switch for the recursive org-tree walk on `/v1/profiles`. |
 | `max_depth` | int | `16` | Hard cap on the recursion depth. |
 | `org_chart_source_type` | string | `bamboohr` | Which `insight_source_type` drives the org-tree projection on `/v1/profiles`. |
@@ -1148,7 +1146,7 @@ non-breaking.
 - Seed pipeline has populated at least one `value_type='email'`
   observation for the target tenant.
 - Caller's request carries a verified gateway JWT with a `tenant_id`
-  claim, or the service is configured with a `tenant_default_id`.
+  claim.
 
 **Main Flow**:
 1. api-gateway receives an analytics request that needs person
@@ -1169,8 +1167,8 @@ non-breaking.
 - **No observation matches**: service returns 404 + RFC 7807 problem
   details; api-gateway includes a `person_unresolved` flag in the
   analytics response.
-- **No tenant**: service returns 400 +
-  `urn:insight:error:tenant_unresolved`; api-gateway returns 401 to
+- **No tenant**: service returns 400 (`failed_precondition`,
+  violation type `tenant_unresolved`); api-gateway returns 401 to
   the original caller (the missing tenant means the principal was
   not properly resolved).
 
@@ -1200,8 +1198,7 @@ non-breaking.
 - [ ] The same integration test returns 404 + RFC 7807 body for an
       unknown email.
 - [ ] The same integration test returns 400 +
-      `urn:insight:error:tenant_unresolved` when the request carries
-      no resolvable tenant and no default is configured.
+      `tenant_unresolved` when the verified JWT gives no tenant.
 - [ ] `cargo test -p identity-resolution` passes (unit + integration)
       on a fresh checkout.
 - [ ] Helm template renders `Service`, `Deployment`, `Secret`, and
@@ -1242,6 +1239,6 @@ non-breaking.
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | `persons` schema evolves under us | Reader SQL drifts and silently returns wrong fields. | Centralise SQL with the repositories in `src/infra/db/`; integration tests pin column names. |
-| Misconfigured `tenant_default_id` in multi-tenant cluster | Wrong-tenant data served to a caller whose JWT lacks a tenant. | The signed JWT claim always wins; the chart sets `tenant_default_id` only from `authenticator.oidc.defaultTenantId`, the install's one tenant, and refuses to render with any other tenant key. |
+| A tenant source other than the signed JWT claim | Wrong-tenant data served to a caller that names a tenant in a header, or whose JWT has no tenant. | The service reads the tenant only from the verified JWT claim (ADR-0016). `tenant_default_id` is never a request tenant; the chart sets it only from `authenticator.oidc.defaultTenantId` and refuses to render with any other tenant key. |
 | Seed pipeline never runs on a fresh cluster | Every lookup returns 404 indefinitely. | `/health` only checks DB reachability — the operator sees green pods and an empty `persons` table; document the post-install seed step in the README. |
 | BambooHR connector evolves the `value_type` set | New observations are silently ignored. | Hardcoded routing in ADR-0007 + integration test that asserts the projection of each known `value_type`. |
