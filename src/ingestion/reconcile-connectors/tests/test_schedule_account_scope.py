@@ -67,6 +67,22 @@ def test_exact_role_grants_are_accepted_and_extra_write_privileges_are_refused(c
         account.check_grants(grants, "example", "example_role", "example", for_role=True)
 
 
+def test_the_narrower_suspensions_grant_of_an_older_release_is_accepted() -> None:
+    older = (
+        "GRANT SELECT, INSERT (`catalog_generation`, `connector`, `legacy_paused`, `source_id`), "
+        "UPDATE (`catalog_generation`, `legacy_paused`) ON `example`.`connector_suspensions` TO `example_role`"
+    )
+    account.check_grants([older], "example", "example_role", "example", for_role=True)
+    with pytest.raises(AccountConflict):
+        account.check_grants(
+            [older.replace("UPDATE (", "UPDATE (`manual_paused`, ")],
+            "example",
+            "example_role",
+            "example",
+            for_role=True,
+        )
+
+
 def test_deploy_adds_delete_privileges_to_an_existing_view_only_role(tmp_path: Path) -> None:
     result, _, _ = hook(tmp_path, "absent")
     assert result.returncode == 0, result.stderr

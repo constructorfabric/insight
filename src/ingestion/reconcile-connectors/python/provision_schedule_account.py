@@ -32,11 +32,21 @@ def table_grants(database: str, principal: str) -> set[str]:
         f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v1` TO {principal}",
         f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v2` TO {principal}",
         f"GRANT SELECT (`connector`, `source_id`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
+        # INVARIANT: MariaDB checks UPDATE on every inserted column of INSERT ... ON DUPLICATE KEY UPDATE.
         (
             f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
-            f"UPDATE (`legacy_paused`, `catalog_generation`) ON `{database}`.`connector_suspensions` TO {principal}"
+            f"UPDATE (`connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
+            f"ON `{database}`.`connector_suspensions` TO {principal}"
         ),
         f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{database}`.`connector_cutover_pause` TO {principal}",
+    }
+
+
+def narrower_grants(database: str, principal: str) -> set[str]:
+    # INVARIANT: the role grant of releases without #247; provisioning widens it. Delete once every install ran #247.
+    return {
+        f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
+        f"UPDATE (`legacy_paused`, `catalog_generation`) ON `{database}`.`connector_suspensions` TO {principal}"
     }
 
 
@@ -48,7 +58,10 @@ def canonical_grant(grant: str) -> str:
 
 def allowed_grants(user: str, role: str, database: str, *, for_role: bool) -> set[str]:
     if for_role:
-        return {canonical_grant(grant) for grant in table_grants(database, f"`{role}`")}
+        principal = f"`{role}`"
+        return {
+            canonical_grant(grant) for grant in table_grants(database, principal) | narrower_grants(database, principal)
+        }
     principal = f"`{user}`@`%`"
     return {f"GRANT `{role}` TO {principal}", f"SET DEFAULT ROLE `{role}` FOR {principal}"}
 

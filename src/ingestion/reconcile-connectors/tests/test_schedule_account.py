@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+import connector_suspension as suspension
 import provision_schedule_account as account
 import pymysql
 import pytest
@@ -17,6 +18,7 @@ from test_connector_schedule_client import ENV
 if TYPE_CHECKING:
     from pymysql.cursors import SSCursor
 
+GENERATION = "00000000-0000-4000-8000-000000000001"
 ACCOUNT_ENV = {
     **ENV,
     "CONNECTOR_SCHEDULES_ACCOUNT_USER": "example_schedule",
@@ -133,6 +135,16 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
             run(runtime, "example", "main")
             cursor.execute("SELECT source_id FROM connector_schedules")
             assert list(cursor) == [("sibling",)]
+            cursor.execute(
+                "INSERT INTO connector_cutover_pause (id, phase, generation) VALUES (1, 'catalog', %s)", (GENERATION,)
+            )
+            suspended_job = {"metadata": {"annotations": {}}, "spec": {"suspend": True}}
+            with connect(runtime) as connection:
+                for _ in range(2):
+                    suspension.mark_catalog_ready(connection, "example", "main", GENERATION)
+                    suspension.remember_legacy(connection, "example", "main", suspended_job)
+            cursor.execute("SELECT connector, source_id, catalog_generation, legacy_paused FROM connector_suspensions")
+            assert list(cursor) == [("example", "main", GENERATION, 1)]
             forbidden = [
                 "SELECT * FROM connector_schedules",
                 "INSERT INTO connector_suspensions (connector, source_id, manual_paused) VALUES ('example', 'main', TRUE)",
