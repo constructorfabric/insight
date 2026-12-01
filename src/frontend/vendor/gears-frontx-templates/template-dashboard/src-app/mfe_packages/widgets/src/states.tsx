@@ -119,7 +119,8 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts = {
 /** The empty state every widget owns: valid data that meets its data type's empty condition, with the cell's text when it gives one. */
 export function WidgetEmpty({ texts, text }: { texts: WidgetTexts; text?: string }) {
   return (
-    <Empty className={styles.fill}>
+    // WORKAROUND: The kit caps an Empty at a max-width of 32rem. The empty state fills its cell as every widget does, so no short box stands at the cell's left.
+    <Empty className={styles.fill} style={{ maxWidth: 'none' }}>
       <EmptyHeader>
         <EmptyTitle>{text || texts.empty}</EmptyTitle>
       </EmptyHeader>

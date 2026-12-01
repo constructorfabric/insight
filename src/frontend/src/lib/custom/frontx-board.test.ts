@@ -20,6 +20,8 @@ import {
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
 // WORKAROUND: the FrontX widgets write a number with this module, and the package does not export it.
 import { formatValue } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/format";
+// WORKAROUND: the FrontX grid writes a cell with this module, and the package does not export it.
+import { shownTextOf } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
 
 const CLOCK = { field: "day", from: "metric" } as const;
 
@@ -286,7 +288,7 @@ describe("frontxBoard", () => {
     expect(board.widgets.size).toBe(3);
   });
 
-  it("sends the range only for a widget with a clock on a board with time ranges", () => {
+  it("sends the chosen range only for a widget with a clock on a board with time ranges", () => {
     const [line, pie] = cells(
       [{ widget: "line" }, { widget: "pie" }],
       ["P7D", "P30D"]
@@ -308,6 +310,7 @@ describe("frontxBoard", () => {
     expect(bound(plain).data.request).toEqual({
       method: "POST",
       path: "/api/v3/v1/dashboards/board/widgets/line/run",
+      body: { range: "inf", bucket: true },
     });
     expect(plain.widget).not.toHaveProperty("description");
   });
@@ -328,6 +331,51 @@ describe("frontxBoard", () => {
     expect(cells([{ widget: "line" }])[0].widget.empty_text).toBe("No data.");
   });
 
+  it.each<[string, DashboardWidget, string[] | undefined, object]>([
+    [
+      "a line over buckets with a clock on a board with no window over all time",
+      WIDGETS.line,
+      undefined,
+      { body: { range: "inf", bucket: true } },
+    ],
+    [
+      "a bar over teams on a board with no window with no range",
+      WIDGETS.bar,
+      undefined,
+      {},
+    ],
+    [
+      "a line over buckets with no clock on a board with no window with no range",
+      widget("line", WIDGETS.line.body, null),
+      undefined,
+      {},
+    ],
+    [
+      "a line over buckets on a board with a window over that window",
+      WIDGETS.line,
+      ["P30D"],
+      { body: { bucket: true }, variables: { range: "range" } },
+    ],
+  ])(
+    "runs %s, in the cell and its larger view",
+    (_, drawn, timeRanges, sent) => {
+      const board = frontxBoard(
+        "board",
+        read([{ widget: drawn.id }], timeRanges),
+        [drawn]
+      );
+      const [cell] = dashboardOf(board).layout.cells;
+
+      for (const instance of [cell.widget, cell.larger_view]) {
+        expect((instance as unknown as Bound).data.request).toEqual({
+          method: "POST",
+          path: `/api/v3/v1/dashboards/board/widgets/${drawn.id}/run`,
+          ...sent,
+        });
+      }
+    }
+  );
+
   it("asks for buckets only when the widget draws the bucket column", () => {
     const [bar] = cells([{ widget: "bar" }], ["P7D"]);
 
@@ -347,8 +395,8 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("puts framed cells two in a row, and raises a low cell beside a high one to the high one's height", () => {
-    const drawn = cells([
+  it("sizes each cell by its own widget alone, whatever stands beside it", () => {
+    const items: DashboardItem[] = [
       { widget: "stat" },
       { widget: "line" },
       { widget: "stat" },
@@ -358,29 +406,33 @@ describe("frontxBoard", () => {
       { widget: "gone" },
       { widget: "pie" },
       { widget: "stat" },
-    ]);
-
-    expect(drawn.map((cell) => cell.height ?? "frameless")).toEqual([
-      "high",
-      "high",
-      "low",
-      "low",
-      "frameless",
-      "low",
-      "low",
-      "high",
-      "high",
-    ]);
-  });
-
-  it("leaves a lone low cell at the end of a run low", () => {
-    const drawn = cells([
       { widget: "line" },
       { widget: "pie" },
       { widget: "stat" },
-    ]);
+    ];
+    const sizeOf = ({ size, height }: { size: string; height?: string }) => ({
+      size,
+      height,
+    });
+    const alone = (item: DashboardItem) => sizeOf(cells([item])[0]);
 
-    expect(drawn.map((cell) => cell.height)).toEqual(["high", "high", "low"]);
+    expect(cells(items).map(sizeOf)).toEqual(items.map(alone));
+    expect(alone({ widget: "stat" })).toEqual({
+      size: "medium",
+      height: "low",
+    });
+    expect(alone({ widget: "gone" })).toEqual({
+      size: "medium",
+      height: "low",
+    });
+    expect(alone({ widget: "line" })).toEqual({
+      size: "medium",
+      height: "high",
+    });
+    expect(alone({ widget: "pie" })).toEqual({
+      size: "medium",
+      height: "high",
+    });
   });
 
   it("writes value labels only on a bar that asks for them, and a legend and a stack only on a bar with a series column", () => {
@@ -440,10 +492,15 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("labels every bar and lets FrontX turn the labels only when the names do not fit level", () => {
-    const [bar, stacked] = cells([{ widget: "bar" }, { widget: "stacked" }]);
+  it("labels every x of a line, an area and a bar, and lets FrontX turn the labels only when they do not fit level", () => {
+    const [line, area, bar, stacked] = cells([
+      { widget: "line" },
+      { widget: "area" },
+      { widget: "bar" },
+      { widget: "stacked" },
+    ]);
 
-    for (const cell of [bar, stacked]) {
+    for (const cell of [line, area, bar, stacked]) {
       expect(cell.widget.render, cell.widget.title).toMatchObject({
         x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       });
@@ -466,10 +523,6 @@ describe("frontxBoard", () => {
       x_axis: { type: "category" },
       y_axis: { type: "value" },
     });
-    expect(line.widget.render).toMatchObject({
-      x_axis: { type: "category" },
-    });
-    expect(line.widget.render).not.toHaveProperty("x_axis.tick_angle");
     for (const cell of [line, bar, stacked]) {
       const render = cell.widget.render as Record<string, object>;
       expect(render.x_axis, cell.widget.title).not.toHaveProperty("label");
@@ -581,6 +634,7 @@ describe("frontxAnswer", () => {
         outcome: [null, "failed", "ok"],
         runs: [null, 1, 3, 10],
       },
+      seriesGrid: [],
       shownRows: result.rows,
     });
   });
@@ -591,6 +645,7 @@ describe("frontxAnswer", () => {
       rows: [],
       at: { a: 0 },
       distinct: { a: [] },
+      seriesGrid: [],
       shownRows: [],
     });
   });
@@ -686,24 +741,170 @@ describe("frontxBoard data", () => {
       ],
     };
 
+    const at = (ys: (number | null)[]) =>
+      ["Atlas", "Borealis", "Cobalt", "Delta", "Ember"].map((x, index) => ({
+        x,
+        y: ys[index],
+      }));
+
     expect(drawnData(stacked, [], answer).data).toEqual({
       series: [
-        { name: "—", points: [{ x: "Delta", y: 5 }] },
-        { name: "7", points: [{ x: "Ember", y: 6 }] },
-        {
-          name: "failed",
-          points: [
-            { x: "Atlas", y: 1 },
-            { x: "Cobalt", y: null },
-          ],
-        },
-        {
-          name: "ok",
-          points: [
-            { x: "Atlas", y: 3 },
-            { x: "Borealis", y: 2 },
-          ],
-        },
+        { name: "—", points: at([null, null, null, 5, null]) },
+        { name: "7", points: at([null, null, null, null, 6]) },
+        { name: "failed", points: at([1, null, null, null, null]) },
+        { name: "ok", points: at([3, 2, null, null, null]) },
+      ],
+    });
+  });
+
+  it("links a table cell whose whole text is a web address, as the current table does", () => {
+    const table: Widget = { type: "table", metric: "m", columns: ["repo"] };
+    const answer = {
+      columns: ["repo"],
+      rows: [
+        ["https://git.example.com/team/app"],
+        ["http://git.example.com/team/app"],
+        ["see https://git.example.com/team/app"],
+        ["javascript:alert(1)"],
+        [7],
+        [null],
+      ],
+    };
+
+    expect(drawnData(table, [], answer).data).toEqual({
+      rows: [
+        [
+          {
+            text: "https://git.example.com/team/app",
+            href: "https://git.example.com/team/app",
+          },
+        ],
+        [
+          {
+            text: "http://git.example.com/team/app",
+            href: "http://git.example.com/team/app",
+          },
+        ],
+        ["see https://git.example.com/team/app"],
+        ["javascript:alert(1)"],
+        [7],
+        [null],
+      ],
+      total_rows: 6,
+    });
+  });
+
+  it("gives every series each x in row order, so the dates of a series that starts later stay in place", () => {
+    const stacked: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "bucket",
+      y: "runs",
+      series: "outcome",
+    };
+    const answer = {
+      columns: ["bucket", "outcome", "runs"],
+      rows: [
+        ["2026-11-01", "ok", 3],
+        ["2026-11-02", "failed", 1],
+        ["2026-11-02", "ok", 2],
+        ["2026-11-03", "failed", 4],
+      ],
+    };
+
+    const { series } = drawnData(stacked, [], answer).data as {
+      series: { name: string; points: { x: unknown; y: unknown }[] }[];
+    };
+    // FrontX lists the categories of a category axis in the order the series first deliver them.
+    const categories = [
+      ...new Set(series.flatMap(({ points }) => points.map(({ x }) => x))),
+    ];
+
+    expect(categories).toEqual(["Nov 1", "Nov 2", "Nov 3"]);
+    expect(series).toEqual([
+      {
+        name: "failed",
+        points: [
+          { x: "Nov 1", y: null },
+          { x: "Nov 2", y: 1 },
+          { x: "Nov 3", y: 4 },
+        ],
+      },
+      {
+        name: "ok",
+        points: [
+          { x: "Nov 1", y: 3 },
+          { x: "Nov 2", y: 2 },
+          { x: "Nov 3", y: null },
+        ],
+      },
+    ]);
+  });
+
+  it("writes a labelled bar's value with at most one decimal, as the current chart does", () => {
+    const answer = {
+      columns: ["team", "spend"],
+      rows: [
+        ["Atlas", 17.377],
+        ["Borealis", 1.492],
+        ["Cobalt", -0.25],
+        ["Delta", 2],
+        ["Ember", null],
+      ],
+    };
+    const ys = (body: Widget, percents: string[] = []) =>
+      (
+        drawnData(body, percents, answer).data as {
+          series: { points: { y: unknown }[] }[];
+        }
+      ).series[0].points.map(({ y }) => y);
+    const bar: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team",
+      y: "spend",
+      labels: true,
+    };
+
+    expect(ys(bar)).toEqual([17.4, 1.5, -0.3, 2, null]);
+    expect(ys({ ...bar, labels: false })).toEqual([
+      17.377,
+      1.492,
+      -0.25,
+      2,
+      null,
+    ]);
+    expect(ys(bar, ["spend"])).toEqual([
+      expect.closeTo(0.17377),
+      expect.closeTo(0.01492),
+      expect.closeTo(-0.0025),
+      expect.closeTo(0.02),
+      null,
+    ]);
+  });
+
+  it("adds up the rows a series repeats at one x, as the current stacked chart does", () => {
+    const stacked: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team",
+      y: "runs",
+      series: "outcome",
+    };
+    const answer = {
+      columns: ["team", "outcome", "runs"],
+      rows: [
+        ["Atlas", "ok", 3],
+        ["Atlas", "ok", 2],
+        ["Atlas", "failed", null],
+        ["Atlas", "failed", null],
+      ],
+    };
+
+    expect(drawnData(stacked, [], answer).data).toEqual({
+      series: [
+        { name: "failed", points: [{ x: "Atlas", y: null }] },
+        { name: "ok", points: [{ x: "Atlas", y: 5 }] },
       ],
     });
   });
@@ -740,6 +941,44 @@ describe("frontxBoard data", () => {
           { label: "closed", value: null },
         ],
       },
+    });
+  });
+
+  it("writes a true or false value as its text, as the current chart and table do, since FrontX takes text and numbers only", () => {
+    const answer = {
+      columns: ["automated", "n"],
+      rows: [
+        [true, 3],
+        [false, 2],
+      ],
+    };
+    const pie: Widget = {
+      type: "pie",
+      metric: "m",
+      label: "automated",
+      value: "n",
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "automated", y: "n" };
+    const table: Widget = {
+      type: "table",
+      metric: "m",
+      columns: ["automated", "n"],
+    };
+
+    expect(drawnData(pie, [], answer).data).toEqual({
+      slices: [
+        { label: "true", value: 3 },
+        { label: "false", value: 2 },
+      ],
+    });
+    expect(drawnData(bar, [], answer).data).toMatchObject({
+      series: [{ points: [{ x: "true" }, { x: "false" }] }],
+    });
+    expect(drawnData(table, [], answer).data).toMatchObject({
+      rows: [
+        ["true", 3],
+        ["false", 2],
+      ],
     });
   });
 
@@ -890,7 +1129,7 @@ describe("frontxBoard percent columns", () => {
     }
   );
 
-  it("gives a percent table column a percent format with one decimal and its fraction, and leaves the others", () => {
+  it("gives a percent table column a percent format and its rounded fraction, and leaves the others", () => {
     const table: Widget = {
       type: "table",
       metric: "m",
@@ -915,7 +1154,7 @@ describe("frontxBoard percent columns", () => {
         {
           key: "c1",
           title: "rate",
-          value_format: { value_type: "percent", decimals: 1 },
+          value_format: { value_type: "percent" },
         },
         { key: "c2", title: "runs" },
       ],
@@ -931,6 +1170,32 @@ describe("frontxBoard percent columns", () => {
         total_rows: 3,
       },
     });
+  });
+});
+
+describe("frontxBoard percent table cells", () => {
+  type GridColumn = Parameters<typeof shownTextOf>[1];
+  type GridValue = Parameters<typeof shownTextOf>[0];
+  const TABLE: Widget = { type: "table", metric: "m", columns: ["rate"] };
+
+  it.each([
+    97.5, 87.04, 87, 12.345, 10, 9.876, 1.2249, 1.2, 0.5, 0, -2.25, -0.001,
+    1234.56,
+  ])("writes the percent table cell %d as the current table does", (value) => {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", TABLE), percents: ["rate"] },
+    ]);
+    const [cell] = dashboardOf(board).layout.cells;
+    const [column] = (cell.widget.render as { columns: GridColumn[] }).columns;
+    const { data } = drawnData(TABLE, ["rate"], {
+      columns: ["rate"],
+      rows: [[value]],
+    });
+    const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+    expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+      groupedNumber(value, "%")
+    );
   });
 });
 
@@ -1067,7 +1332,7 @@ describe("frontxBoard duration columns", () => {
         {
           key: "c2",
           title: "rate",
-          value_format: { value_type: "percent", decimals: 1 },
+          value_format: { value_type: "percent" },
         },
       ],
     });
@@ -1307,7 +1572,7 @@ describe("frontxBoard options", () => {
       legend_position: "bottom",
       unlisted_type: "area",
       unlisted_stack_group: "outcome",
-      x_axis: { type: "category" },
+      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
     });
     expect(drawnData(body, [], answer).data).toEqual({
@@ -1340,12 +1605,18 @@ describe("frontxBoard options", () => {
       legend_position: "bottom",
       unlisted_type: "line",
       reference_lines: [{ value: 2 }],
-      x_axis: { type: "category" },
+      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
-        { name: "failed", points: [{ x: "Atlas", y: 1 }] },
+        {
+          name: "failed",
+          points: [
+            { x: "Atlas", y: 1 },
+            { x: "Borealis", y: null },
+          ],
+        },
         {
           name: "ok",
           points: [

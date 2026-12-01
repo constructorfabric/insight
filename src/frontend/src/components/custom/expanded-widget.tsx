@@ -26,6 +26,7 @@ export function ExpandedWidget({
   heading,
   options,
   allTime,
+  windowed,
   onClose,
 }: {
   dashboard: string;
@@ -33,6 +34,7 @@ export function ExpandedWidget({
   heading: string;
   options: RunOptions | undefined;
   allTime: boolean;
+  windowed: boolean;
   onClose: () => void;
 }) {
   const { isAdmin } = useIsAdmin();
@@ -74,7 +76,7 @@ export function ExpandedWidget({
             widget={widget.body}
             result={result.data}
             error={result.error}
-            windowed={Boolean(options)}
+            windowed={windowed}
             pending={result.isPending || result.isFetching}
             onRetry={() => void result.refetch()}
             fillHeight

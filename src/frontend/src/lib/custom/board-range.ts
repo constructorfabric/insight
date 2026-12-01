@@ -6,7 +6,7 @@ import { isRangeToken, toInterval } from "./time-range";
 export function selectedRange(
   offered: string[] | undefined,
   fallback: string | undefined,
-  fromUrl: string | undefined,
+  fromUrl: string | undefined
 ): string | undefined {
   if (!offered || offered.length === 0) return undefined;
 
@@ -21,20 +21,23 @@ export function selectedRange(
   return offered[0];
 }
 
+const ALL_TIME = "inf";
+
+// INVARIANT: a run with a clock and no range returns one total row and no bucket column. So a bucket series on a board with no window asks for all time.
 export function runOptions(
   widget: DashboardWidget,
-  range: string | undefined,
+  range: string | undefined
 ): RunOptions | undefined {
-  return range && widget.clock
-    ? { range, bucket: drawsBucket(widget.body) }
-    : undefined;
-}
+  if (!widget.clock) return undefined;
 
-const ALL_TIME = "inf";
+  const bucket = drawsBucket(widget.body);
+  if (range) return { range, bucket };
+  return bucket ? { range: ALL_TIME, bucket } : undefined;
+}
 
 export function previousOptions(
   widget: Widget,
-  options: RunOptions | undefined,
+  options: RunOptions | undefined
 ): RunOptions | undefined {
   const bounded = options?.range !== undefined && options.range !== ALL_TIME;
   const compares = widget.type === "stat" && widget.compare !== undefined;

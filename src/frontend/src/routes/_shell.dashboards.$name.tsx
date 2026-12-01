@@ -309,11 +309,19 @@ function DashboardItems({
           heading={widgetHeading(expanded)}
           options={runOptions(expanded, range)}
           allTime={drawnOverAllTime(expanded, range)}
+          windowed={drawnOverWindow(expanded, range)}
           onClose={() => setSearch({ widget: undefined }, { replace: true })}
         />
       ) : null}
     </>
   );
+}
+
+function drawnOverWindow(
+  widget: DashboardWidget,
+  range: string | undefined
+): boolean {
+  return Boolean(range) && Boolean(widget.clock);
 }
 
 function drawnOverAllTime(
@@ -390,7 +398,7 @@ function DashboardWidgetSlot({
       result={resultState.data}
       previous={previousState.data}
       error={resultState.error}
-      windowed={Boolean(options)}
+      windowed={drawnOverWindow(widget, range)}
       pending={resultState.isPending || resultState.isFetching}
       onRetry={() => void resultState.refetch()}
       onPointClick={isAdmin ? () => setDrilldown(true) : undefined}

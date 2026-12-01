@@ -559,17 +559,29 @@ describe("/dashboards/$name — the window it is read over", () => {
     y: "total",
   };
 
-  function board(extra: Record<string, unknown>, clocked = true) {
+  const BAR: Widget = {
+    type: "bar",
+    metric: "opened",
+    x: "team",
+    y: "total",
+  };
+
+  function board(
+    extra: Record<string, unknown>,
+    clocked = true,
+    body: Widget = LINE,
+    rows: unknown[][] = [["2026-09-01", 2]]
+  ) {
     vi.mocked(customClient.fetchDashboardRead).mockResolvedValue({
       ...READ,
       body: { title: "Engineering", widgets: ["opened_line"], ...extra },
     });
     vi.mocked(customClient.fetchDashboardWidgets).mockResolvedValue([
-      drawn("opened_line", LINE, clocked ? CLOCK : null),
+      drawn("opened_line", body, clocked ? CLOCK : null),
     ]);
     vi.mocked(customClient.runDashboardWidget).mockResolvedValue({
-      columns: ["bucket", "total"],
-      rows: [["2026-09-01", 2]],
+      columns: ["bucket", "team", "total"],
+      rows: rows.map(([bucket, total]) => [bucket, "platform", total]),
     });
     portalRouter.go("/dashboards/engineering");
   }
@@ -583,7 +595,7 @@ describe("/dashboards/$name — the window it is read over", () => {
       );
     });
 
-  it("shows no picker, and asks for no window, when the board offers none", async () => {
+  it("shows no picker when the board offers none", async () => {
     board({});
 
     render(<Component />, { wrapper });
@@ -594,7 +606,64 @@ describe("/dashboards/$name — the window it is read over", () => {
     expect(
       screen.queryByRole("button", { name: "Last 30 days" })
     ).not.toBeInTheDocument();
-    await ran(undefined);
+  });
+
+  it.each<[string, Widget, boolean, Record<string, unknown>, unknown]>([
+    [
+      "a line over buckets with a clock on a board with no window over all time",
+      LINE,
+      true,
+      {},
+      { range: "inf", bucket: true },
+    ],
+    [
+      "a bar over teams on a board with no window with no range",
+      BAR,
+      true,
+      {},
+      undefined,
+    ],
+    [
+      "a line over buckets with no clock on a board with no window with no range",
+      LINE,
+      false,
+      {},
+      undefined,
+    ],
+    [
+      "a line over buckets on a board with a window over that window",
+      LINE,
+      true,
+      { time_ranges: ["P30D"], default_range: "P30D" },
+      { range: "P30D", bucket: true },
+    ],
+  ])("runs %s", async (_, body, clocked, extra, options) => {
+    board(extra, clocked, body);
+
+    render(<Component />, { wrapper });
+
+    await ran(options);
+    for (const [, , sent] of vi.mocked(customClient.runDashboardWidget).mock
+      .calls) {
+      expect(sent).toEqual(options);
+    }
+  });
+
+  it("says No data, not an empty window, for an empty series on a board with no window, in the card and expanded", async () => {
+    board({}, true, LINE, []);
+
+    render(<Component />, { wrapper });
+
+    expect(await screen.findByText("No data.")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Expand Widget" })
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Widget" });
+
+    expect(await within(dialog).findByText("No data.")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Nothing in this window. Try a wider range.")
+    ).not.toBeInTheDocument();
   });
 
   it("opens on the board's default and asks the server for it", async () => {

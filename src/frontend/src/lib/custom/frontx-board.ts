@@ -23,6 +23,7 @@ import {
   type Widget,
 } from "@/api/custom-client";
 import { BAR_MAX_PX } from "@/components/chart-series";
+import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
@@ -37,6 +38,7 @@ export interface FrontxBoard {
 export interface FrontxAnswer extends MetricResult {
   at: Record<string, number>;
   distinct: Record<string, unknown[]>;
+  seriesGrid: unknown[][];
   shownRows: unknown[][];
   previous?: FrontxAnswer | null;
 }
@@ -60,16 +62,22 @@ const cel = JSON.stringify;
 
 const column = (name: string) => `int(response.at[${cel(name)}])`;
 
-// WORKAROUND: a value_format fixes its decimals, and the current stat shows at most one decimal
+// WORKAROUND: a value_format fixes its decimals, and the current stat and table show at most one decimal
 // from 10 up and two below. CEL has no round.
 const rounded = (value: string) =>
   `cel.bind(n, ${value}, cel.bind(k, n >= 10.0 || n <= -10.0 ? 10.0 : 100.0, double(int(n * k + (n < 0.0 ? -0.5 : 0.5))) / k))`;
 
+// WORKAROUND: FrontX writes a value label with up to three decimals, and the current chart writes at most one. CEL has no round.
+const tenths = (value: string) =>
+  `cel.bind(n, ${value}, double(int(n * 10.0 + (n < 0.0 ? -0.5 : 0.5))) / 10.0)`;
+
+type Rounding = (value: string) => string;
+
 // WORKAROUND: CEL types both ternary branches alike, so a nullable number goes through dyn.
 // INVARIANT: an Insight percent column holds 0 to 100, and a FrontX percent format reads a fraction.
-const number = (row: string, at: string, percent = false, round = false) => {
+const number = (row: string, at: string, percent = false, round?: Rounding) => {
   const value = `double(${row}[${at}])`;
-  return `(${row}[${at}] == null ? dyn(null) : dyn(${round ? rounded(value) : value}${percent ? " / 100.0" : ""}))`;
+  return `(${row}[${at}] == null ? dyn(null) : dyn(${round ? round(value) : value}${percent ? " / 100.0" : ""}))`;
 };
 
 type ValueFormat = NonNullable<WidgetInstance["value_format"]>;
@@ -79,8 +87,6 @@ type FormatOf = (...columns: string[]) => ValueFormat | undefined;
 const PERCENT = { value_type: "percent" } as const;
 
 const SINCE_PREVIOUS = "since the previous period";
-
-const PERCENT_COLUMN = { value_type: "percent", decimals: 1 } as const;
 
 const isPercent = (format: ValueFormat | undefined) =>
   format?.value_type === "percent";
@@ -92,10 +98,12 @@ const formatted = (format: ValueFormat | undefined) =>
   format ? { value_format: format } : {};
 
 const BARS = { max_bar_width: BAR_MAX_PX };
-// Each bar keeps a whole label: FrontX turns the labels only when the names do not fit level.
-const BAR_TICKS = {
-  x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
-};
+
+const EVERY_X_LABEL = {
+  type: "category",
+  tick_labels: "every",
+  tick_angle: "auto",
+} as const;
 
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
 function formatOf({ percents = [], units = {} }: DashboardWidget): FormatOf {
@@ -113,6 +121,12 @@ const DATE = cel(String.raw`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`);
 const MONTHS = cel(
   "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
 );
+
+// INVARIANT: the current table links a cell whose whole text is an http or https address.
+const LINK = cel(String.raw`^https?://\S+$`);
+
+const linked = (value: string) =>
+  `(type(${value}) == string && ${value}.matches(${LINK}) ? dyn({'text': ${value}, 'href': ${value}}) : dyn(${value}))`;
 
 const isDate = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${DATE}))`;
@@ -141,14 +155,19 @@ function runRequest(
   windowed: boolean
 ): DashboardRequest {
   const path = runPath(dashboard, widget.id);
-  if (!windowed || !widget.clock) return { method: "POST", path };
+  if (windowed && widget.clock) {
+    return {
+      method: "POST",
+      path,
+      body: { bucket: drawsBucket(widget.body) },
+      variables: { range: "range" },
+    };
+  }
 
-  return {
-    method: "POST",
-    path,
-    body: { bucket: drawsBucket(widget.body) },
-    variables: { range: "range" },
-  };
+  const unwindowed = runOptions(widget, undefined);
+  return unwindowed
+    ? { method: "POST", path, body: unwindowed }
+    : { method: "POST", path };
 }
 
 interface Drawn {
@@ -163,20 +182,24 @@ interface Note {
 }
 
 // INVARIANT: no chart sets drill_down. With it, FrontX draws a "Show data" row inside the cell under the frame's own actions.
+type PointOf = (row: string, xAt: string, yAt: string) => string;
+
 function chart(
   x: string,
   y: string,
   format: ValueFormat | undefined,
   render: Record<string, unknown>,
-  series: (point: string, value: string) => string
+  series: (point: PointOf, value: string) => string,
+  round?: Rounding
 ): Drawn {
-  const point = `{'x': ${shortDate("r[x]")}, 'y': ${number("r", "y", isPercent(format))}}`;
+  const point: PointOf = (row, xAt, yAt) =>
+    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format), round)}}`;
 
   return {
     ...formatted(format),
     type: "cartesian_chart",
     render: {
-      x_axis: { type: "category" },
+      x_axis: EVERY_X_LABEL,
       y_axis: { type: "value" },
       ...render,
     },
@@ -188,7 +211,8 @@ function oneSeries(
   widget: { x: string; y: string },
   kind: string,
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {}
+  render: Record<string, unknown> = {},
+  round?: Rounding
 ): Drawn {
   return chart(
     widget.x,
@@ -200,7 +224,8 @@ function oneSeries(
       legend_position: "none",
     },
     (point, name) =>
-      `[{'name': ${name}, 'points': response.rows.map(r, ${point})}]`
+      `[{'name': ${name}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`,
+    round
   );
 }
 
@@ -210,7 +235,8 @@ const seriesName = `(v == null ? ${cel(NO_NAME)} : string(v))`;
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {}
+  render: Record<string, unknown> = {},
+  round?: Rounding
 ): Drawn {
   const values = `response.distinct[${cel(widget.series)}]`;
 
@@ -220,7 +246,8 @@ function seriesPerValue(
     format,
     { ...render, legend_position: "bottom" },
     (point) =>
-      `cel.bind(s, ${column(widget.series)}, ${values}.map(v, {'name': ${seriesName}, 'points': response.rows.filter(r, r[s] == v).map(r, ${point})}))`
+      `${values}.map(v, {'name': ${seriesName}, 'points': response.seriesGrid.filter(g, g[1] == v).map(g, ${point("g", "0", "2")})})`,
+    round
   );
 }
 
@@ -246,7 +273,12 @@ function previousFigure(
   round: boolean
 ): string {
   const previous = "response.previous";
-  const figure = number(`${previous}.rows[0]`, "p", percent, round);
+  const figure = number(
+    `${previous}.rows[0]`,
+    "p",
+    percent,
+    round ? rounded : undefined
+  );
 
   return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${figure}))`;
 }
@@ -381,10 +413,7 @@ function scatter(
 function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
   switch (widget.type) {
     case "table": {
-      const formats = widget.columns.map((name) => {
-        const shown = format(name);
-        return isPercent(shown) ? PERCENT_COLUMN : shown;
-      });
+      const formats = widget.columns.map((name) => format(name));
       return {
         type: "grid",
         render: {
@@ -396,7 +425,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           column_widths: "content",
           page_sizes: [TABLE_ROWS],
         },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true) : `r[${column(name)}]`)).join(", ")}]), 'total_rows': size(response.rows)}`,
+        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true, rounded) : linked(`r[${column(name)}]`))).join(", ")}]), 'total_rows': size(response.rows)}`,
       };
     }
     case "line":
@@ -419,27 +448,35 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       const share = widget.series !== undefined && widget.stack === "percent";
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
       const width = widget.labels && isDuration(shown) ? {} : BARS;
+      const round = widget.labels && !shown ? tenths : undefined;
       const render = {
         ...width,
-        ...BAR_TICKS,
         ...(widget.colors ? { series_tones: widget.colors } : {}),
         ...(widget.horizontal ? { orientation: "horizontal" } : {}),
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
       };
       if (widget.series) {
-        return seriesPerValue({ ...widget, series: widget.series }, shown, {
-          ...render,
-          unlisted_stack_group: widget.series,
-          ...(widget.labels
-            ? { value_labels: "always", stack_labels: "total" }
-            : {}),
-        });
+        return seriesPerValue(
+          { ...widget, series: widget.series },
+          shown,
+          {
+            ...render,
+            unlisted_stack_group: widget.series,
+            ...(widget.labels
+              ? { value_labels: "always", stack_labels: "total" }
+              : {}),
+          },
+          round
+        );
       }
-      return oneSeries(widget, "bar", shown, {
-        ...render,
-        value_labels: widget.labels ? "always" : "never",
-      });
+      return oneSeries(
+        widget,
+        "bar",
+        shown,
+        { ...render, value_labels: widget.labels ? "always" : "never" },
+        round
+      );
     }
     case "stat": {
       const shown = format(widget.value);
@@ -463,7 +500,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
               }
             : {}),
         },
-        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, {'value': ${number("response.rows[0]", "v", percent, round)}${reference}}))`,
+        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, {'value': ${number("response.rows[0]", "v", percent, round ? rounded : undefined)}${reference}}))`,
       };
     }
     case "pie": {
@@ -588,33 +625,6 @@ function itemKeys(items: DashboardItem[]): string[] {
   });
 }
 
-// WORKAROUND: the kit Grid moves a low cell beside a high one to a row of its own, and the current board keeps the two
-// side by side. So each two framed cells in a row get the taller height of the two.
-function paired(cells: DashboardCell[]): DashboardCell[] {
-  const out: DashboardCell[] = [];
-  let row: DashboardCell[] = [];
-  const flush = () => {
-    const high = row.some((cell) => cell.height === "high");
-    out.push(
-      ...row.map((cell) => (high ? { ...cell, height: "high" as const } : cell))
-    );
-    row = [];
-  };
-
-  for (const cell of cells) {
-    if (cell.frame === false) {
-      flush();
-      out.push(cell);
-      continue;
-    }
-    row.push(cell);
-    if (row.length === 2) flush();
-  }
-  flush();
-
-  return out;
-}
-
 export function frontxBoard(
   id: string,
   read: DashboardRead,
@@ -669,7 +679,7 @@ export function frontxBoard(
     id: dashboardId,
     title: read.body.title || read.name,
     // INVARIANT: Insight draws two medium cells in a row, and a flexible grid packs three.
-    layout: { cells: paired(cells), flexible: false },
+    layout: { cells, flexible: false },
   };
 
   return {
@@ -703,10 +713,20 @@ function largestRows(result: MetricResult, value: string): unknown[][] {
 // WORKAROUND: CEL has no list indexOf, no group function, no sort and no slice, so the answer carries
 // each column's position, its distinct values in the order the current stacked chart uses, and the rows a cell shows:
 // the first rows of a table, or the largest tiles of a treemap.
+// INVARIANT: FrontX data holds text, numbers and null only, so any other value goes as its text, as the current chart and table write it.
+const scalar = (value: unknown) =>
+  value === null || typeof value === "string" || typeof value === "number"
+    ? value
+    : String(value);
+
 export function frontxAnswer(
-  result: MetricResult,
+  answer: MetricResult,
   widget: Widget
 ): FrontxAnswer {
+  const result = {
+    ...answer,
+    rows: answer.rows.map((row) => row.map(scalar)),
+  };
   const at = Object.fromEntries(
     result.columns.map((name, index) => [name, index])
   );
@@ -724,9 +744,41 @@ export function frontxAnswer(
     ...result,
     at,
     distinct,
+    seriesGrid: seriesGrid(result, widget),
     shownRows:
       widget.type === "treemap"
         ? largestRows(result, widget.value)
         : result.rows.slice(0, TABLE_ROWS),
   };
+}
+
+// WORKAROUND: a FrontX category axis orders its categories as the series first deliver them, and CEL has no sum,
+// so each series carries every x in row order, with the rows it repeats at one x added up, as the current stacked chart does.
+function seriesGrid(result: MetricResult, widget: Widget): unknown[][] {
+  if (widget.type !== "line" && widget.type !== "area" && widget.type !== "bar")
+    return [];
+  if (widget.series === undefined) return [];
+
+  const xAt = result.columns.indexOf(widget.x);
+  const seriesAt = result.columns.indexOf(widget.series);
+  const yAt = result.columns.indexOf(widget.y);
+  if (xAt < 0 || seriesAt < 0 || yAt < 0) return [];
+
+  const sums = new Map<unknown, Map<unknown, number | null>>();
+  for (const row of result.rows) {
+    const atX = sums.get(row[seriesAt]) ?? new Map<unknown, number | null>();
+    sums.set(row[seriesAt], atX);
+
+    const before = atX.get(row[xAt]) ?? null;
+    const amount = row[yAt] == null ? Number.NaN : Number(row[yAt]);
+    atX.set(
+      row[xAt],
+      Number.isFinite(amount) ? (before ?? 0) + amount : before
+    );
+  }
+
+  const xs = [...new Set(result.rows.map((row) => row[xAt]))];
+  return xs.flatMap((x) =>
+    [...sums].map(([value, atX]) => [x, value, atX.get(x) ?? null])
+  );
 }

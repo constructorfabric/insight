@@ -219,7 +219,7 @@
                     "every"
                   ],
                   "default": "auto",
-                  "description": "auto skips tick labels that would collide, and on a category axis keeps the first and the last category labelled; every labels each category, thinning out to every second, third and so on only when the labels cannot fit; a value or time axis has no categories, so there every acts as auto. On a category axis, with either value, a level label longer than its room is first cut with an ellipsis: on a vertical chart to its category's band, on a horizontal chart to its category column. A cut label keeps at least 10 characters and as many more as two categories need to read apart; the tooltip, the data view and the text alternative show the whole name. Without it, auto."
+                  "description": "auto skips tick labels that would collide, and on a category axis keeps the first and the last category labelled; every labels each category, thinning out to every second, third and so on only when the labels cannot fit; a value or time axis has no categories, so there every acts as auto. On a category axis, with either value, a label longer than its room is first cut with an ellipsis: a level label on a vertical chart to its category's band, a turned label to a third of the chart's height, and a category of a horizontal chart to its column, a third of the chart's width. A cut label keeps at least 10 characters. A level label on a vertical chart keeps as many more as two categories need to read apart, and the labels thin out when they do not fit. A turned label and a category of a horizontal chart never grow past their room, so two names that differ only after it show the same label. The tooltip, the data view and the text alternative show each whole name. Without it, auto."
                 },
                 "tick_angle": {
                   "enum": [
@@ -229,7 +229,7 @@
                     "auto"
                   ],
                   "default": 0,
-                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them, so a tilted label is never cut. auto turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when no turn fits every label, the turn that labels more categories, -45 on a tie; a value or time axis stays level. Without it, 0."
+                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them. On a category axis it grows to a third of the chart's height at most, and a longer label is cut with an ellipsis to fit it, by the rule of tick_labels. auto turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when no turn fits every label, the turn that labels more categories, -45 on a tie; a value or time axis stays level. Without it, 0."
                 }
               }
             },

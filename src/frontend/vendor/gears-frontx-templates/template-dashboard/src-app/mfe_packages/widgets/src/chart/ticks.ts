@@ -25,12 +25,13 @@ function cut(text: string, length: number) {
 /**
  * The tick text of each category label for a room of `room` characters: a longer label is cut with an ellipsis, to no
  * fewer than MIN_CUT_TICK characters, and kept longer where a shorter cut would make two different labels read alike.
+ * A `bounded` room never grows: two labels that read alike at its length stay alike, and their tooltips name them.
  * A text not among the labels stays whole.
  */
-export function cutTicks(labels: string[], room: number): (text: string) => string {
+export function cutTicks(labels: string[], room: number, bounded = false): (text: string) => string {
   const distinct = [...new Set(labels)];
   for (let length = Math.max(MIN_CUT_TICK, Math.floor(room)); ; length += 1) {
     const cuts = new Map(distinct.map((label) => [label, cut(label, length)]));
-    if (new Set(cuts.values()).size === distinct.length) return (text) => cuts.get(text) ?? text;
+    if (bounded || new Set(cuts.values()).size === distinct.length) return (text) => cuts.get(text) ?? text;
   }
 }

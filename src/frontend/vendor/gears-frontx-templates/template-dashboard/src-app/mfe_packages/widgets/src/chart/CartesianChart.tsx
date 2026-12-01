@@ -544,27 +544,35 @@ export function CartesianChart({
   const xTitle = render.x_axis?.label ? AXIS_TITLE : 0;
   const rows = rowsOf(data, axis);
   const secondary = data.series.some((_, index) => onSecondary(index));
+  // The plot's width with no left margin: the chart less its value axes, or less the right margin without a secondary axis.
+  const levelPlotWidth = width - primaryWidth - (secondary ? secondaryWidth : 8);
+  // INVARIANT: With bars, Recharts gives each category a band and puts its tick in the middle of the band. Without bars, the first tick is on the plot's left edge.
+  const bands = axis === 'category' && data.series.some((series) => typeOf(series.name) === 'bar') ? rows.length : 0;
+  // The left margin for a first label that runs `run` px left of its tick. The label can use the y axis and half of the first band.
+  // The margin makes each band narrower, so the margin solves margin = run - primaryWidth - (levelPlotWidth - margin) / (2 × bands).
+  const leftMarginOf = (run: number) => Math.max(0, Math.ceil(bands > 0 ? (2 * bands * (run - primaryWidth) - levelPlotWidth) / (2 * bands - 1) : run - primaryWidth));
   // `auto` turns the category ticks only as far as each band needs to hold its whole label: level, then 45°, then 90°.
   // When no turn fits every band, 90° wins only where it labels more bands: 45° keeps the axis lower.
   const autoAngle = (): 0 | -45 | -90 => {
     if (axis !== 'category' || rows.length === 0 || width === 0) return 0;
-    const plot = width - primaryWidth - (secondary ? secondaryWidth : 8);
     const longest = rows.reduce((max, row) => Math.max(max, tickText(row.x ?? null).length), 0);
-    if (longest * TICK_CHAR_WIDTH + TICK_GAP.every <= plot / rows.length) return 0;
-    const overhang = Math.max(0, Math.ceil(tickText(rows[0].x ?? null).length * TICK_CHAR_WIDTH * Math.SQRT1_2) - primaryWidth);
-    const turned = (plot - overhang) / rows.length;
+    if (longest * TICK_CHAR_WIDTH + TICK_GAP.every <= levelPlotWidth / rows.length) return 0;
+    const overhang = leftMarginOf(Math.ceil(tickText(rows[0].x ?? null).length * TICK_CHAR_WIDTH * Math.SQRT1_2));
+    const turned = (levelPlotWidth - overhang) / rows.length;
     if (TICK_TEXT_HEIGHT * Math.SQRT2 <= turned) return -45;
-    return Math.ceil((TICK_TEXT_HEIGHT * rows.length) / plot) < Math.ceil((TICK_TEXT_HEIGHT * Math.SQRT2) / turned) ? -90 : -45;
+    return Math.ceil((TICK_TEXT_HEIGHT * rows.length) / levelPlotWidth) < Math.ceil((TICK_TEXT_HEIGHT * Math.SQRT2) / turned) ? -90 : -45;
   };
   const askedAngle = render.x_axis?.tick_angle ?? 0;
   // tick_angle turns the x ticks under the plot; a horizontal chart writes its categories level beside it.
   const angle = compact || render.orientation === 'horizontal' ? 0 : askedAngle === 'auto' ? autoAngle() : askedAngle;
   const legend = compact && data.series.length <= 1 ? 'none' : render.legend_position;
   const sine = Math.sin((Math.abs(angle) * Math.PI) / 180);
+  // A turned category label is cut to keep the x axis to a third of the chart's height, as a horizontal chart keeps its categories to a third of its width.
+  const turnedChars = angle === 0 ? Infinity : Math.max(0, height / 3 - 16 - xTitle) / sine / TICK_CHAR_WIDTH;
   // The x axis height for tick labels of up to `longest` characters at the tick angle, with the x title.
   const xAxisHeight = (longest: number) => (angle === 0 ? 30 : Math.ceil(longest * TICK_CHAR_WIDTH * sine) + 16) + xTitle;
   // A rotated label runs left of its tick: the first one's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
-  const overhangOf = (firstLabel: number) => (angle === 0 ? 0 : Math.max(0, Math.ceil(firstLabel * TICK_CHAR_WIDTH * Math.cos((Math.abs(angle) * Math.PI) / 180)) - primaryWidth));
+  const overhangOf = (firstLabel: number) => (angle === 0 ? 0 : leftMarginOf(Math.ceil(firstLabel * TICK_CHAR_WIDTH * Math.cos((Math.abs(angle) * Math.PI) / 180))));
   const xTick = { angle, tick: angle === 0 ? TICK : ONE_LINE_TICK, textAnchor: angle === 0 ? ('middle' as const) : ('end' as const) };
 
   // Scatter series on a value or time x axis carry their own x and y per point, so the chart draws each series on two value axes.
@@ -761,7 +769,7 @@ export function CartesianChart({
   // Value labels: `auto` writes them when each bar is wide enough. Bars of one stack share a slot; Recharts gives the slots 80% of a category.
   const barSlots = new Set(data.series.map((series, index) => (typeOf(series.name) === 'bar' ? (optionOf(series.name)?.stack_group ?? `s${index}`) : null)).filter(Boolean)).size;
   // A rotated label runs left of its tick: the first category's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
-  const firstLabel = rows.length > 0 ? tickText(rows[0].x ?? null).length : 0;
+  const firstLabel = rows.length > 0 ? Math.min(tickText(rows[0].x ?? null).length, axis === 'category' ? turnedChars : Infinity) : 0;
   const rotatedOverhang = horizontal ? 0 : overhangOf(firstLabel);
   const longest = rows.reduce((max, row) => Math.max(max, tickText(row.x ?? null).length), 0);
   // A horizontal chart writes its categories beside the plot: the axis takes their width, up to a third of the chart.
@@ -769,7 +777,7 @@ export function CartesianChart({
   const categoryWidth = Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + 12, categoryColumn) + (render.x_axis?.label ? AXIS_TITLE : 0);
   // A value axis along a horizontal chart is as tall as its ticks, and its own title when it has one.
   const valueAxisHeight = (side: 'primary' | 'secondary') => 30 + ((side === 'primary' ? render.y_axis : render.y_axis_secondary)?.label ? AXIS_TITLE : 0);
-  const plotWidth = horizontal ? width - categoryWidth - 8 : width - primaryWidth - (secondary ? secondaryWidth : 8) - rotatedOverhang;
+  const plotWidth = horizontal ? width - categoryWidth - 8 : levelPlotWidth - rotatedOverhang;
   // A horizontal bar's thickness: its share of the plot's height.
   const plotHeight = height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8;
   const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
@@ -782,9 +790,10 @@ export function CartesianChart({
   const every = axis === 'category' && render.x_axis?.tick_labels === 'every';
   const slot = rows.length > 0 ? (horizontal ? plotHeight : plotWidth) / rows.length : 0;
   // A category label longer than its room is cut with an ellipsis: a horizontal chart's room is its category column, a
-  // level label's its band less the gap between labels. A turned label runs across its band and stays whole.
-  const tickRoom = horizontal ? categoryColumn - 12 : angle === 0 && slot > 0 ? slot - TICK_GAP[every ? 'every' : 'auto'] : Infinity;
-  const categoryTick = cutTicks(axis === 'category' ? rows.map((row) => tickText(row.x ?? null)) : [], tickRoom / TICK_CHAR_WIDTH);
+  // level label's its band less the gap between labels, a turned label's a third of the chart's height.
+  // The column and the third of the height are bounds, so a cut never grows past them to tell two names apart.
+  const tickRoom = horizontal ? categoryColumn - 12 : angle !== 0 ? turnedChars * TICK_CHAR_WIDTH : slot > 0 ? slot - TICK_GAP[every ? 'every' : 'auto'] : Infinity;
+  const categoryTick = cutTicks(axis === 'category' ? rows.map((row) => tickText(row.x ?? null)) : [], tickRoom / TICK_CHAR_WIDTH, horizontal || angle !== 0);
   const axisTick = (value: string | number | null) => categoryTick(tickText(value));
   const longestTick = rows.reduce((max, row) => Math.max(max, axisTick(row.x ?? null).length), 0);
   const needed = horizontal ? TICK_TEXT_HEIGHT : angle === 0 ? longestTick * TICK_CHAR_WIDTH + TICK_GAP.every : TICK_TEXT_HEIGHT / sine;
@@ -940,7 +949,7 @@ export function CartesianChart({
                   minTickGap={every ? 0 : TICK_GAP.auto}
                   interval={axis === 'category' ? categoryInterval : undefined}
                   {...xTick}
-                  height={xAxisHeight(longest)}
+                  height={xAxisHeight(axis === 'category' ? longestTick : longest)}
                 />
               )}
               {valueAxis('primary')}
@@ -1007,6 +1016,12 @@ export function CartesianChart({
                 // The hover dot marks a delivered point only, never a drawn-only value between a line's points.
                 const activeDot = (dot: { cx?: number; cy?: number; payload?: Row }) =>
                   typeof dot.payload?.[`v${index}`] === 'number' ? <circle cx={dot.cx} cy={dot.cy} r={4} fill={`var(--color-${key})`} stroke="var(--background)" strokeWidth={2} /> : <g />;
+                // A delivered point with no drawn value on either side has no segment, so a dot shows it.
+                const has = (row: number, value: 'v' | 's') => typeof rows[row]?.[`${value}${index}`] === 'number';
+                const loneDot = (dot: { cx?: number; cy?: number; index?: number }) => {
+                  const at = dot.index ?? -1;
+                  return has(at, 'v') && !has(at - 1, 's') && !has(at + 1, 's') ? <circle key={at} cx={dot.cx} cy={dot.cy} r={3} fill={`var(--color-${key})`} /> : <g key={at} />;
+                };
                 switch (typeOf(series.name)) {
                   case 'bar':
                     return (
@@ -1043,7 +1058,7 @@ export function CartesianChart({
                     return <Scatter key={key} {...axes} zAxisId={sizedSeries.includes(index) ? `z${index}` : undefined} dataKey={key} fill={`var(--color-${key})`} isAnimationActive={false} />;
                   default:
                     return (
-                      <Line key={key} {...axes} dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} strokeWidth={2} dot={false} activeDot={activeDot} isAnimationActive={false}>
+                      <Line key={key} {...axes} dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} strokeWidth={2} dot={loneDot} activeDot={activeDot} isAnimationActive={false}>
                         {name}
                         {extremes}
                       </Line>
