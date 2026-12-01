@@ -17,7 +17,7 @@ request (never stored) to the proxy for the clone.
    personal, group or project access token all work; a group or project token
    sees only its own scope, so the instance-wide mode and the `users` stream
    need a personal one.
-2. A reachable git-cli-proxy deployment and its bearer token. In-cluster the
+2. A reachable git-cli-proxy deployment and its HMAC key. In-cluster the
    umbrella composes both (`insight-git-cli-proxy-config`).
 
 ## K8s Secret
@@ -40,8 +40,8 @@ stringData:
   gitlab_start_date: "2026-01-01"
 ```
 
-The proxy's address and bearer token are absent by design: the chart owns both
-and reconcile injects them.
+The proxy's address and source token are absent by design: the chart owns the
+address and the key, and reconcile injects the address and a token it signs for the source.
 
 `gitlab_start_date` is the one bound: no stream fetches anything older, and a
 project nobody has touched since it is never cloned.

@@ -70,7 +70,7 @@ impl GearConfig {
             missing.push("serve_concurrency (page-serve cap, > 0)");
         }
         if self.proxy_token.is_empty() {
-            missing.push("proxy_token (service-to-service bearer token)");
+            missing.push("proxy_token (HMAC key that signs the source tokens)");
         }
         let watermark = crate::engine::disk::Budget {
             total_bytes: self.disk_budget_bytes,

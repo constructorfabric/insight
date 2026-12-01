@@ -22,7 +22,13 @@ impl fmt::Display for ValidationErrors {
 
 impl std::error::Error for ValidationErrors {}
 
-const RESERVED_HEADERS: &[&str] = &["authorization", "x-correlation-id", "cookie"];
+const RESERVED_HEADERS: &[&str] = &[
+    "authorization",
+    "x-correlation-id",
+    "cookie",
+    "x-tenant-id",
+    "x-source-id",
+];
 const RESERVED_PREFIX: &str = "x-forwarded-";
 
 pub fn validate(config: &RouteConfig) -> Result<(), ValidationErrors> {

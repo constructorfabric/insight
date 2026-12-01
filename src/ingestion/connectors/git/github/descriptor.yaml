@@ -104,7 +104,9 @@ name: github
 # 10.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog, and `tenant_migration` renames the column of stored Bronze first.
-version: "10.2.0"
+# 10.2.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
+#   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
+version: "10.2.1"
 schedule: "0 */4 * * *"
 workflow: sync
 

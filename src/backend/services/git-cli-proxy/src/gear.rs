@@ -108,7 +108,7 @@ impl RestApiCapability for GitCliProxyGear {
         router: Router,
         openapi: &dyn OpenApiRegistry,
     ) -> anyhow::Result<Router> {
-        Ok(crate::api::register_routes(router, openapi, self.state()?))
+        crate::api::register_routes(router, openapi, self.state()?)
     }
 }
 

@@ -1598,7 +1598,7 @@ _reconcile_one_connector() {
 
   # Fields the platform owns rather than the tenant. The K8s Secret carries
   # connector-specific credentials only; identity (`insight_tenant_id`,
-  # `insight_source_id`) and the git-cli-proxy address/token are added here so
+  # `insight_source_id`) and the git-cli-proxy address and source token are added here so
   # the operator never has to duplicate them into the secret payload.
   local injected_json="{}" uses_git_proxy
   # Lowercased: parse_descriptor prints the YAML boolean as Python renders it
@@ -1612,8 +1612,11 @@ _reconcile_one_connector() {
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
       return 0
     fi
-    injected_json="$(GIT_PROXY_URL_VAL="${GIT_PROXY_URL}" GIT_PROXY_TOKEN_VAL="${GIT_PROXY_TOKEN}" \
-      python3 -c 'import os, json; print(json.dumps({"git_proxy_url": os.environ["GIT_PROXY_URL_VAL"], "git_proxy_token": os.environ["GIT_PROXY_TOKEN_VAL"]}))')"
+    if ! injected_json="$(python3 "${_RECONCILE_PY_DIR}/git_proxy_injection.py" "${tenant_id}" "${source_id_label}")"; then
+      reconcile__log ERROR "${name}" "cannot mint the git-cli-proxy token for this source"
+      _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      return 1
+    fi
   fi
 
   local settings_json

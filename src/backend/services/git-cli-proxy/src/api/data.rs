@@ -18,6 +18,7 @@ use crate::engine::runner::GitError;
 use crate::engine::store::{Freshness, RepoGuard, StoreError};
 
 use super::AppState;
+use super::auth::TokenScope;
 use super::error::ApiError;
 use super::request::{
     BadRequest, Caller, Paging, RequestContext, ShaFilter, ValidatedQuery, clamp_page_size,
@@ -204,11 +205,12 @@ pub struct FileChangeRow {
 
 pub async fn list_commits(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(scope): Extension<TokenScope>,
     headers: HeaderMap,
     ValidatedQuery(query): ValidatedQuery<CommitsQuery>,
 ) -> Result<Response, ApiError> {
     let repo = required_param(query.repo.as_deref(), "repo")?;
-    let context = RequestContext::from_parts(&headers, repo, state.clone_url_policy())?;
+    let context = RequestContext::from_parts(&scope, &headers, repo, state.clone_url_policy())?;
     let paging = Paging::parse(query.page_token.as_deref(), query.page_size)?;
     let selected = parse_sha_filter(query.sha.as_deref())?;
 
@@ -285,11 +287,12 @@ pub async fn list_commits(
 
 pub async fn list_file_changes(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(scope): Extension<TokenScope>,
     headers: HeaderMap,
     ValidatedQuery(query): ValidatedQuery<FileChangesQuery>,
 ) -> Result<Response, ApiError> {
     let repo = required_param(query.repo.as_deref(), "repo")?;
-    let context = RequestContext::from_parts(&headers, repo, state.clone_url_policy())?;
+    let context = RequestContext::from_parts(&scope, &headers, repo, state.clone_url_policy())?;
     let paging = Paging::parse(query.page_token.as_deref(), query.page_size)?;
     let selected = parse_sha_filter(query.sha.as_deref())?;
     let include_patch = query.include_patch.unwrap_or(true);
@@ -432,11 +435,12 @@ fn emit_file_changes(
 
 pub async fn list_branches(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(scope): Extension<TokenScope>,
     headers: HeaderMap,
     ValidatedQuery(query): ValidatedQuery<BranchesQuery>,
 ) -> Result<Response, ApiError> {
     let repo = required_param(query.repo.as_deref(), "repo")?;
-    let context = RequestContext::from_parts(&headers, repo, state.clone_url_policy())?;
+    let context = RequestContext::from_parts(&scope, &headers, repo, state.clone_url_policy())?;
     let paging = Paging::parse(query.page_token.as_deref(), query.page_size)?;
 
     let (page, _slot) = read_snapshot(&state, &context, &paging, |guard: RepoGuard| {
@@ -463,11 +467,12 @@ pub async fn list_branches(
 
 pub async fn list_authors(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(scope): Extension<TokenScope>,
     headers: HeaderMap,
     ValidatedQuery(query): ValidatedQuery<AuthorsQuery>,
 ) -> Result<Response, ApiError> {
     let repo = required_param(query.repo.as_deref(), "repo")?;
-    let context = RequestContext::from_parts(&headers, repo, state.clone_url_policy())?;
+    let context = RequestContext::from_parts(&scope, &headers, repo, state.clone_url_policy())?;
     let paging = Paging::parse(query.page_token.as_deref(), query.page_size)?;
 
     let (page, _slot) = read_snapshot(&state, &context, &paging, |guard: RepoGuard| {
@@ -494,10 +499,11 @@ pub async fn list_authors(
 
 pub async fn list_author_changes(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(scope): Extension<TokenScope>,
     headers: HeaderMap,
     ValidatedQuery(query): ValidatedQuery<AuthorChangesQuery>,
 ) -> Result<Response, ApiError> {
-    let caller = Caller::from_headers(&headers)?;
+    let caller = Caller::from_headers(&scope, &headers)?;
     let since_us = match query
         .changed_since
         .as_deref()

@@ -227,7 +227,7 @@ definitions:
         http_codes: [401]
         action: FAIL
         failure_type: config_error
-        error_message: The git-cli-proxy rejected git_proxy_token; it must match the token the proxy was started with
+        error_message: The git-cli-proxy rejected git_proxy_token; reconcile mints it for this source from the key the proxy was started with
       - type: HttpResponseFilter
         http_codes: [429]
         action: RETRY
@@ -271,8 +271,6 @@ definitions:
       type: BearerAuthenticator
       api_token: "{{ config['git_proxy_token'] }}"
     request_headers:
-      X-Tenant-Id: "{{ config['insight_tenant_id'] }}"
-      X-Source-Id: "{{ config['insight_source_id'] }}"
       X-Git-Username: x-access-token
       X-Git-Token: "{{ config['github_token'] }}"
       # GitHub reports `size` in kilobytes; the proxy reserves cache headroom

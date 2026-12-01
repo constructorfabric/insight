@@ -38,8 +38,8 @@ pub fn register_routes(
     host_router: Router,
     openapi: &dyn OpenApiRegistry,
     state: Arc<AppState>,
-) -> Router {
-    let bearer = auth::ProxyAuth::new(state.config.proxy_token.clone());
+) -> anyhow::Result<Router> {
+    let bearer = auth::ProxyAuth::new(&state.config.proxy_token)?;
 
     let v1 = build_operations(Router::new(), openapi)
         .layer(axum::middleware::from_fn(bound_handler))
@@ -54,7 +54,7 @@ pub fn register_routes(
         ))
         .layer(insight_log_context::LogContextLayer::new());
 
-    host_router.merge(v1)
+    Ok(host_router.merge(v1))
 }
 
 #[cfg(test)]
@@ -460,19 +460,22 @@ mod tests {
         }
         if identity {
             builder = builder
-                .header("x-tenant-id", "t")
-                .header("x-source-id", "s")
                 .header("x-git-username", "u")
                 .header("x-git-token", "p");
         }
         let request = builder.body(Body::empty()).unwrap_or_default();
-        match register_routes(Router::new(), &OpenApiRegistryImpl::new(), state())
-            .oneshot(request)
-            .await
-        {
+        let Ok(router) = register_routes(Router::new(), &OpenApiRegistryImpl::new(), state())
+        else {
+            panic!("the router must build")
+        };
+        match router.oneshot(request).await {
             Ok(response) => response,
             Err(never) => match never {},
         }
+    }
+
+    fn valid_token() -> String {
+        super::auth::scope_token("t0ken", uuid::Uuid::from_u128(1), "s")
     }
 
     async fn status_of(uri: &str, bearer: Option<&str>, identity: bool) -> StatusCode {
@@ -541,7 +544,7 @@ mod tests {
             "/v1/authors/changes",
         ] {
             assert_eq!(
-                status_of(uri, Some("t0ken"), false).await,
+                status_of(uri, Some(&valid_token()), false).await,
                 StatusCode::BAD_REQUEST,
                 "{uri} without identity headers must be a bad request"
             );
@@ -551,7 +554,7 @@ mod tests {
     #[tokio::test]
     async fn missing_repo_parameter_is_a_bad_request() {
         assert_eq!(
-            status_of("/v1/commits", Some("t0ken"), true).await,
+            status_of("/v1/commits", Some(&valid_token()), true).await,
             StatusCode::BAD_REQUEST
         );
     }
@@ -559,7 +562,12 @@ mod tests {
     #[tokio::test]
     async fn malformed_page_token_is_a_bad_request() {
         assert_eq!(
-            status_of("/v1/commits?repo=x&page_token=!!!", Some("t0ken"), true).await,
+            status_of(
+                "/v1/commits?repo=x&page_token=!!!",
+                Some(&valid_token()),
+                true
+            )
+            .await,
             StatusCode::BAD_REQUEST
         );
     }
@@ -572,7 +580,7 @@ mod tests {
             "/v1/authors/changes?page_token=!!!",
         ] {
             assert_eq!(
-                status_of(uri, Some("t0ken"), true).await,
+                status_of(uri, Some(&valid_token()), true).await,
                 StatusCode::BAD_REQUEST,
                 "must refuse: {uri}"
             );
@@ -583,7 +591,7 @@ mod tests {
     async fn the_change_feed_of_a_source_nobody_fetched_is_an_empty_page() {
         let response = response_for(
             "/v1/authors/changes?changed_since=2026-01-01T00:00:00Z",
-            Some("t0ken"),
+            Some(&valid_token()),
             true,
         )
         .await;
@@ -601,26 +609,27 @@ mod tests {
 
     #[tokio::test]
     async fn every_rejection_carries_the_problem_envelope() {
+        let token = valid_token();
         let cases: Vec<(&str, &str, Option<&str>, bool)> = vec![
             ("no bearer", "/v1/commits?repo=x", None, true),
             ("wrong bearer", "/v1/commits?repo=x", Some("wrong"), true),
-            ("missing repo", "/v1/commits", Some("t0ken"), true),
+            ("missing repo", "/v1/commits", Some(&token), true),
             (
                 "non-numeric page_size",
                 "/v1/commits?repo=x&page_size=abc",
-                Some("t0ken"),
+                Some(&token),
                 true,
             ),
             (
                 "non-boolean include_patch",
                 "/v1/file-changes?repo=x&include_patch=yes",
-                Some("t0ken"),
+                Some(&token),
                 true,
             ),
             (
                 "missing identity headers",
                 "/v1/branches?repo=x",
-                Some("t0ken"),
+                Some(&token),
                 false,
             ),
         ];

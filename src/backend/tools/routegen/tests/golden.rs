@@ -271,6 +271,8 @@ fn rejects_reserved_strip_headers() {
         "X-Correlation-Id",
         "X-Forwarded-For",
         "Cookie",
+        "X-Tenant-ID",
+        "X-Source-Id",
     ] {
         let e = reject(&format!(
             "version: 1\ndefaults:\n  strip_request_headers: [{header}]\nroutes: []\n"
@@ -280,12 +282,19 @@ fn rejects_reserved_strip_headers() {
 }
 
 #[test]
-fn allows_x_tenant_id_in_strip_list() {
-    let ok = generate(
-        "version: 1\ndefaults:\n  strip_request_headers: [X-Tenant-ID]\nroutes: []\n",
-        &Settings::default(),
-    );
-    assert!(ok.is_ok(), "{ok:?}");
+fn every_api_location_strips_the_tenant_and_source_headers() {
+    let conf = generate(&fixture("full.routes.yaml"), &Settings::default())
+        .expect("generate should succeed");
+    let api_locations = conf.matches("access_by_lua_block").count();
+    assert!(api_locations > 0, "the fixture must have /api locations");
+    for header in ["X-Tenant-Id", "X-Source-Id"] {
+        assert_eq!(
+            conf.matches(&format!("proxy_set_header {header} \"\";"))
+                .count(),
+            api_locations,
+            "every /api location must clear {header}"
+        );
+    }
 }
 
 #[test]

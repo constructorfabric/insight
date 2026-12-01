@@ -320,7 +320,7 @@ mod tests {
     async fn maps_every_failure_to_its_documented_status() {
         let cases: Vec<(ApiError, StatusCode)> = vec![
             (
-                BadRequest::MissingHeader("x-tenant-id").into(),
+                BadRequest::MissingHeader("x-git-username").into(),
                 StatusCode::BAD_REQUEST,
             ),
             (StoreError::AuthRejected.into(), StatusCode::UNAUTHORIZED),

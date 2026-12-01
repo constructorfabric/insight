@@ -4,9 +4,30 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use toolkit_security::crypto::mac::HmacSha256;
+
 type R = Result<(), Box<dyn std::error::Error>>;
 
 const TOKEN: &str = "boot-t0ken";
+const TENANT: &str = "00000000-0000-0000-0000-00000000000a";
+const SOURCE: &str = "source-1";
+
+fn scope_token(signing_key: &str) -> String {
+    let Ok(key) = HmacSha256::new(signing_key.as_bytes()) else {
+        panic!("test key must be usable")
+    };
+    let header = B64.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+    let claims = B64.encode(format!(
+        r#"{{"aud":"git-cli-proxy","source_id":"{SOURCE}","tenant_id":"{TENANT}"}}"#
+    ));
+    let signed = format!("{header}.{claims}");
+    let Ok(tag) = key.sign(signed.as_bytes()) else {
+        panic!("test signing must work")
+    };
+    format!("{signed}.{}", B64.encode(tag))
+}
 
 struct Server {
     child: Child,
@@ -350,9 +371,7 @@ async fn get_json(
         let response = client
             .get(&url)
             .query(&[("repo", repo)])
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "tenant-1")
-            .header("x-source-id", "source-1")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .send()
@@ -401,15 +420,30 @@ async fn boots_and_enforces_bearer_auth() -> R {
         .await?;
     assert_eq!(wrong.status(), 401, "wrong token must be rejected");
 
-    let no_identity = client
+    let header_identity = client
         .get(format!("{base}/v1/branches?repo=x"))
         .bearer_auth(TOKEN)
+        .header("x-tenant-id", TENANT)
+        .header("x-source-id", "s")
+        .header("x-git-username", "u")
+        .header("x-git-token", "p")
+        .send()
+        .await?;
+    assert_eq!(
+        header_identity.status(),
+        401,
+        "the signing key plus identity headers is not a scope token"
+    );
+
+    let no_identity = client
+        .get(format!("{base}/v1/branches?repo=x"))
+        .bearer_auth(scope_token(TOKEN))
         .send()
         .await?;
     assert_eq!(
         no_identity.status(),
         400,
-        "the proxy token alone is not an identity"
+        "a scope token without git credentials is a bad request"
     );
     Ok(())
 }
@@ -427,9 +461,7 @@ async fn non_http_origins_are_refused_in_the_shipped_configuration() -> R {
         let response = client
             .get(format!("{base}/v1/branches"))
             .query(&[("repo", origin)])
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "t")
-            .header("x-source-id", "s")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .send()
@@ -518,9 +550,7 @@ async fn paginates_commits_with_a_snapshot_bound_cursor() -> R {
     let first_page: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str()), ("page_size", "1")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -544,9 +574,7 @@ async fn paginates_commits_with_a_snapshot_bound_cursor() -> R {
             ("page_size", "1"),
             ("page_token", token),
         ])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -597,9 +625,7 @@ async fn pagination_never_drops_commits_with_non_monotonic_dates() -> R {
         let page: serde_json::Value = client
             .get(format!("{base}/v1/commits"))
             .query(&params)
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "tenant-1")
-            .header("x-source-id", "source-1")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .send()
@@ -665,9 +691,7 @@ async fn since_returns_every_reachable_commit_at_or_after_it() -> R {
     let filtered: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str()), ("since", "2026-08-02T00:00:00Z")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -773,9 +797,7 @@ async fn a_deleted_branch_stops_being_enumerated_even_when_a_tag_pins_it() -> R 
     let after: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str())])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .header("x-max-staleness", "0")
@@ -804,9 +826,7 @@ async fn a_branch_replaced_by_one_nested_under_its_name_is_served() -> R {
         client
             .get(format!("{base}/v1/branches"))
             .query(&[("repo", repo.as_str())])
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "tenant-1")
-            .header("x-source-id", "source-1")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .header("x-max-staleness", "0")
@@ -867,9 +887,7 @@ async fn a_fetch_that_changed_nothing_keeps_live_page_tokens_valid() -> R {
             client
                 .get(format!("{base}/v1/commits"))
                 .query(&params)
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p")
                 .header("x-max-staleness", staleness)
@@ -975,9 +993,7 @@ async fn an_interrupted_sync_resumes_without_losing_a_commit() -> R {
             client
                 .get(format!("{base}/v1/commits"))
                 .query(&params)
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p")
                 .send()
@@ -1040,9 +1056,7 @@ async fn a_page_token_from_another_repository_is_refused() -> R {
     let first: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", mine.as_str()), ("page_size", "1")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -1060,9 +1074,7 @@ async fn a_page_token_from_another_repository_is_refused() -> R {
             ("page_size", "1"),
             ("page_token", token),
         ])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -1096,9 +1108,7 @@ async fn sha_filter_selects_one_commit_across_both_endpoints() -> R {
             client
                 .get(url)
                 .query(&[("repo", repo.as_str()), ("sha", sha.as_str())])
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p")
                 .send()
@@ -1124,9 +1134,7 @@ async fn sha_filter_selects_one_commit_across_both_endpoints() -> R {
     let rejected = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str()), ("sha", "nothex")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -1168,9 +1176,7 @@ async fn branches_honour_page_size_and_paginate_by_name() -> R {
             let mut request = client
                 .get(format!("{base}/v1/branches"))
                 .query(&[("repo", repo.as_str()), ("page_size", "2")])
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p");
             if let Some(token) = token {

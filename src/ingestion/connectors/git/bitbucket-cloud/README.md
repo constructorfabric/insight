@@ -53,8 +53,8 @@ stringData:
   bitbucket_start_date: "2026-01-01"
 ```
 
-The proxy's address and bearer token are absent by design: the chart owns both
-and reconcile injects them, so nothing here tracks the proxy's port or rotates
+The proxy's address and source token are absent by design: the chart owns the
+address and the key, and reconcile injects the address and a token it signs for the source, so nothing here tracks the proxy's port or rotates
 with its token.
 
 `bitbucket_start_date` is the one bound: no stream fetches anything older, and a

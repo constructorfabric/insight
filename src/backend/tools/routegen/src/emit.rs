@@ -522,6 +522,9 @@ fn emit_api_location_block(
     }
     c.push_str("            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n");
     c.push_str("            proxy_set_header X-Forwarded-Proto $scheme;\n");
+    // SAFETY: a client must never name the tenant or the source; only a verified token does.
+    c.push_str("            proxy_set_header X-Tenant-Id \"\";\n");
+    c.push_str("            proxy_set_header X-Source-Id \"\";\n");
     for header in &config.defaults.strip_request_headers {
         writeln!(c, "            proxy_set_header {header} \"\";")?;
     }

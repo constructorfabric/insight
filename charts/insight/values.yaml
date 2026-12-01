@@ -853,10 +853,9 @@ gitCliProxy:
     serveConcurrency: 4
     caCertPath: ""
   caCertSecret: ""
-  # Bearer token the proxy requires on every /v1 request. Empty = generated on
-  # first install and reused on every upgrade; reconcile hands it to the
-  # connectors, so an operator never needs to see or copy it. Set it only to
-  # pin a specific value.
+  # HMAC key of the proxy. Empty = generated on first install and reused on
+  # every upgrade. Reconcile signs one source token for each connector with this
+  # key. The key itself never goes to a connector. Set it only to pin a value.
   #
   # Under `credentials.autoGenerate: false` — which every gitops overlay runs —
   # the chart emits no Secret at all and this value is unused: pre-create

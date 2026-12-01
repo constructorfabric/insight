@@ -1,7 +1,9 @@
 # The service is consumed ONLY by Airbyte connector pods: it is never routed
 # through the platform gateway, never called by another service, and never by a
-# user. The service's own bearer token (`proxy_token` in the config Secret)
-# enforces that; the optional NetworkPolicy below adds defence in depth.
+# user. Each request carries a source token that reconcile signs with
+# `proxy_token` (the HMAC key in the config Secret). The proxy takes the tenant
+# and the source from that token only. The optional NetworkPolicy below adds
+# defence in depth.
 
 # Must be 1. The chart refuses to render anything else: the per-repository
 # locks, the LRU state and the single-flight map live in one process, so a

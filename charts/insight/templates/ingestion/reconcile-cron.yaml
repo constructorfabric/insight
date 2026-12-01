@@ -165,9 +165,9 @@ spec:
               value: {{ printf "%s-reconcile" (include "insight.fullname" .) | quote }}
             {{- if .Values.gitCliProxy.deploy }}
             # Injected into the source config of every connector whose
-            # descriptor sets platform_config.git_proxy — the chart owns the
-            # address and the token, so no connector Secret carries either and
-            # a port change cannot desync them.
+            # descriptor sets platform_config.git_proxy. The chart owns the
+            # address and the HMAC key. Reconcile signs a source token with the
+            # key, so no connector Secret carries the address or a token.
             #
             # Namespace-qualified: the connector pods that resolve this run in
             # the Airbyte namespace, not this release's, where the bare service

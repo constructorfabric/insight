@@ -43,6 +43,8 @@ def test_login_injects_verifiable_jwt_and_applies_hygiene(client):
             "Cookie": f"__Host-sid={sid}; keep=1",
             "Authorization": "Bearer FORGED",
             "X-Correlation-Id": "forged-corr",
+            "X-Tenant-Id": "00000000-0000-0000-0000-00000000000b",
+            "X-Source-Id": "forged-source",
         },
     )
     status, _, body = resp
@@ -61,6 +63,9 @@ def test_login_injects_verifiable_jwt_and_applies_hygiene(client):
     corr = echoed.get("x-correlation-id", "")
     assert corr and corr != "forged-corr"
     assert UUID_V7.match(corr), corr
+
+    assert "x-tenant-id" not in echoed, "a client must not name the tenant"
+    assert "x-source-id" not in echoed, "a client must not name the source"
 
 
 def test_correlation_ids_are_unique_per_request(client):

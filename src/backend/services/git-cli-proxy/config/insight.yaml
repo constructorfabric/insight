@@ -47,7 +47,7 @@ gears:
       # Concurrency cap for heavy git operations (clone / fetch / repack).
       heavy_ops_concurrency: 0
       serve_concurrency: 0
-      # Service-to-service bearer token for /v1. Never committed.
+      # HMAC key that signs the source tokens for /v1. Never committed.
       proxy_token: ""
       # PEM bundle for a self-hosted vendor behind a private CA. Empty = the
       # system trust store, which is correct for the public clouds.
