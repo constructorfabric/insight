@@ -34,6 +34,28 @@
         ],
         "type": "object"
       },
+      "Band": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "min": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "min"
+        ],
+        "type": "object"
+      },
       "ChatRequest": {
         "properties": {
           "history": {
@@ -70,6 +92,78 @@
         ],
         "type": "object"
       },
+      "ContextMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ValueFormat"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ContextSource"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description",
+          "format",
+          "source"
+        ],
+        "type": "object"
+      },
+      "ContextSource": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "value"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/FactorSource"
+              }
+            },
+            "required": [
+              "source",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "denominator": {
+                "$ref": "#/components/schemas/FactorSource"
+              },
+              "kind": {
+                "enum": [
+                  "ratio"
+                ],
+                "type": "string"
+              },
+              "numerator": {
+                "$ref": "#/components/schemas/FactorSource"
+              }
+            },
+            "required": [
+              "numerator",
+              "denominator",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CountShape": {
         "properties": {
           "op": {
@@ -87,6 +181,12 @@
           "value"
         ],
         "type": "object"
+      },
+      "Decomposition": {
+        "enum": [
+          "shapley"
+        ],
+        "type": "string"
       },
       "DefinitionRequest": {
         "properties": {
@@ -209,6 +309,82 @@
         ],
         "type": "object"
       },
+      "Factor": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/ScoringDirection"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FactorSource"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weight": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "source",
+          "direction",
+          "weight"
+        ],
+        "type": "object"
+      },
+      "FactorSource": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "builtin"
+                ],
+                "type": "string"
+              },
+              "metric_key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "metric_key",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "personal"
+                ],
+                "type": "string"
+              },
+              "metric_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "metric_id",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "GrantRequest": {
         "properties": {
           "level": {
@@ -302,6 +478,12 @@
             "$ref": "#/components/schemas/LeafShape"
           }
         ]
+      },
+      "Normalization": {
+        "enum": [
+          "org_relative"
+        ],
+        "type": "string"
       },
       "NotificationResponse": {
         "properties": {
@@ -433,6 +615,35 @@
         ],
         "type": "string"
       },
+      "Pillar": {
+        "additionalProperties": false,
+        "properties": {
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/Factor"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "weight": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "weight",
+          "factors"
+        ],
+        "type": "object"
+      },
       "PreviewDraft": {
         "additionalProperties": false,
         "description": "What the form asks before a rule is saved: what a check of this metric,\nwindow and condition would find now.",
@@ -544,6 +755,53 @@
         "required": [
           "dataset",
           "raw_data"
+        ],
+        "type": "object"
+      },
+      "RecalculateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "compare_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compare_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config_version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "description": "Calculate and return a summary. Do not store a run.",
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string"
+          },
+          "scoring_version": {
+            "description": "A new scoring version for this run. A value that differs from the config's saves a copy of the config with it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -739,6 +997,87 @@
         ],
         "type": "object"
       },
+      "ScoringConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/Band"
+            },
+            "type": "array"
+          },
+          "context": {
+            "items": {
+              "$ref": "#/components/schemas/ContextMetric"
+            },
+            "type": "array"
+          },
+          "decomposition": {
+            "$ref": "#/components/schemas/Decomposition"
+          },
+          "min_factors": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "min_peers": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "normalization": {
+            "$ref": "#/components/schemas/Normalization"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "pillars": {
+            "items": {
+              "$ref": "#/components/schemas/Pillar"
+            },
+            "type": "array"
+          },
+          "scoring_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "show_ranks": {
+            "type": "boolean"
+          },
+          "winsor_high": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "winsor_low": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "show_ranks",
+          "normalization",
+          "decomposition",
+          "winsor_low",
+          "winsor_high",
+          "min_factors",
+          "min_peers",
+          "bands",
+          "pillars",
+          "context"
+        ],
+        "type": "object"
+      },
+      "ScoringDirection": {
+        "enum": [
+          "higher_is_better",
+          "lower_is_better"
+        ],
+        "type": "string"
+      },
       "SortBody": {
         "properties": {
           "direction": {
@@ -890,6 +1229,13 @@
         "type": "object"
       },
       "Value": {},
+      "ValueFormat": {
+        "enum": [
+          "number",
+          "percent"
+        ],
+        "type": "string"
+      },
       "ValuesRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6184,6 +6530,243 @@
           }
         },
         "summary": "Store raw JSON data",
+        "x-toolkit-visibility": "exposed"
+      }
+    },
+    "/v1/scoring": {
+      "get": {
+        "operationId": "insight_v3_core.scoring.read",
+        "parameters": [
+          {
+            "description": "One person id. Omit it for the list of everyone the caller can see.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The latest run: a list, or one person's score when `person` is set"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Read the latest scoring run for the people the caller can see",
+        "x-toolkit-visibility": "exposed"
+      }
+    },
+    "/v1/scoring/config": {
+      "get": {
+        "operationId": "insight_v3_core.scoring.config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The config and its version"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Read the latest scoring config, or the built-in default when none is saved",
+        "x-toolkit-visibility": "exposed"
+      },
+      "put": {
+        "operationId": "insight_v3_core.scoring.config.put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScoringConfig"
+              }
+            }
+          },
+          "description": "The scoring config",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new version number"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Save a new scoring config version. Older versions stay as they were",
+        "x-toolkit-visibility": "exposed"
+      }
+    },
+    "/v1/scoring/runs": {
+      "post": {
+        "operationId": "insight_v3_core.scoring.runs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecalculateRequest"
+              }
+            }
+          },
+          "description": "The window and an optional config version",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new run id and how many people were scored"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Calculate a new scoring run for a window. Earlier runs stay as they were",
         "x-toolkit-visibility": "exposed"
       }
     },

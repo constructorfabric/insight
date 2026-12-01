@@ -209,7 +209,8 @@ impl CustomSurfaces {
             state,
             tool_router: Self::tool_router()
                 + Self::alert_tool_router()
-                + Self::personal_tool_router(),
+                + Self::personal_tool_router()
+                + Self::scoring_tool_router(),
         }
     }
 
@@ -1228,6 +1229,180 @@ impl ServerHandler for CustomSurfaces {
                  list_alert_destinations names where one may go.",
             )
     }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ScoringWindow {
+    /// First day of the window, `YYYY-MM-DD`.
+    from: String,
+    /// The day after the last day of the window, `YYYY-MM-DD`.
+    to: String,
+    /// First day of the previous window. Set it with `compare_to`.
+    compare_from: Option<String>,
+    /// The day after the last day of the previous window.
+    compare_to: Option<String>,
+    /// A saved config version. Omit it to use the latest saved config, or the built-in default.
+    config_version: Option<u64>,
+    /// A new scoring version label, for example 1.1. A value that differs from the config's saves a copy of the config with it. Omit it to keep the current label.
+    scoring_version: Option<String>,
+    /// Return the summary and do not store a run.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[tool_router(router = scoring_tool_router)]
+impl CustomSurfaces {
+    #[tool(
+        name = "get_scoring_config",
+        description = "Reads the latest scoring config, or one version when `version` is set. A config names the pillars, the factors (a built-in metric key or a personal metric id), the weights, the direction, the winsorised org-relative scale, the band thresholds and the context-only metrics. Nothing is saved until set_scoring_config. When no version is saved, the answer is the built-in default and `saved` is false."
+    )]
+    async fn get_scoring_config(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<VersionRequest>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let stored = match request.version {
+            Some(version) => self.state.scoring().config(version).await,
+            None => self.state.scoring().latest_config().await,
+        };
+        match stored {
+            Ok(Some(config)) => CallToolResult::structured(json!({
+                "version": config.version,
+                "saved": true,
+                "created_by": config.created_by,
+                "config": config.document,
+            })),
+            Ok(None) if request.version.is_some() => {
+                refuse("that scoring config version was not found")
+            }
+            Ok(None) => CallToolResult::structured(json!({
+                "version": null,
+                "saved": false,
+                "config": crate::domain::scoring::default_config(),
+            })),
+            Err(error) => {
+                tracing::error!(%error, "the scoring config could not be read");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+
+    #[tool(
+        name = "set_scoring_config",
+        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative, the only scale: a winsorised percentile of the whole tenant. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional scoring_version is the label the page shows, for example 1.1; omit it to keep the current label. Optional expected_version is the version you read. A different current version is refused."
+    )]
+    async fn set_scoring_config(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<SaveScoringConfig>,
+    ) -> CallToolResult {
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        match crate::api::scoring::store_config(
+            &self.state,
+            &caller,
+            request.config,
+            request.expected_version,
+        )
+        .await
+        {
+            Ok(version) => CallToolResult::structured(json!({ "version": version })),
+            Err(error) => refuse(&error.to_string()),
+        }
+    }
+
+    #[tool(
+        name = "list_scoring_configs",
+        description = "Lists saved scoring config versions, newest first. Each version stays as it was saved. A run records the version it used."
+    )]
+    async fn list_scoring_configs(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        match self.state.scoring().list_configs().await {
+            Ok(configs) => CallToolResult::structured(json!({
+                "versions": configs.iter().map(|config| json!({
+                    "version": config.version,
+                    "created_by": config.created_by,
+                })).collect::<Vec<_>>(),
+            })),
+            Err(error) => {
+                tracing::error!(%error, "the scoring config versions could not be listed");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+
+    #[tool(
+        name = "recalculate_scores",
+        description = "Calculates one scoring run for the whole tenant and stores it. The page then shows each caller only the people they can see, with rank and median computed on that set. from and to bound the window, to is the day after the last day. compare_from and compare_to are optional, set together, and must have the same length. dry_run returns the summary and stores nothing. A run that scores nobody is not stored. Personal metrics must be shared with everyone. scoring_version is optional: a new label saves a copy of the config with that label, and the run uses it."
+    )]
+    async fn recalculate_scores(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(window): Parameters<ScoringWindow>,
+    ) -> CallToolResult {
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        let request = crate::api::scoring::RecalculateRequest {
+            from: window.from,
+            to: window.to,
+            compare_from: window.compare_from,
+            compare_to: window.compare_to,
+            config_version: window.config_version,
+            scoring_version: window.scoring_version,
+            dry_run: window.dry_run,
+        };
+        match crate::api::scoring::run_calculation(&self.state, caller, request).await {
+            Ok(body) => CallToolResult::structured(body),
+            Err(error) => refuse(&error.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, JsonSchema)]
+struct SaveScoringConfig {
+    /// The version you last read. Omit it to append the next version.
+    expected_version: Option<u64>,
+    #[schemars(flatten)]
+    config: crate::domain::scoring::ScoringConfig,
+}
+
+impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let expected_version = match value.get("expected_version") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(version) => {
+                Some(serde_json::from_value(version.clone()).map_err(serde::de::Error::custom)?)
+            }
+        };
+        if let Some(object) = value.as_object_mut() {
+            object.remove("expected_version");
+        }
+        let config = crate::domain::scoring::ScoringConfig::deserialize(value)
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            expected_version,
+            config,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct VersionRequest {
+    /// A config version. Omit it to read the latest.
+    version: Option<u64>,
 }
 
 fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {

@@ -978,7 +978,8 @@ frontend:
     # entries absent from this list are treated as live. Planned entries are
     # toggled by the viewer's "Show planned sections" switch. A path in both
     # lists is hidden.
-    planned: []
+    planned:
+      - "zone:people/item:scoring"
   metricsView:
     # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.
     defaultMetrics: []

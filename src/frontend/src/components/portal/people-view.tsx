@@ -2,12 +2,15 @@ import { useEffect } from "react";
 
 import { EmployeesView } from "@/components/portal/employees-view";
 import { MetricsView } from "@/components/portal/metrics-view";
+import { ScoringScreen } from "@/components/portal/scoring-view";
 import { TeamStateView } from "@/components/portal/team-state-view";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import {
   usePortalNavActions,
 } from "@/lib/portal/portal-nav";
+import { itemPlanned } from "@/lib/portal/nav-policy";
+import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { claimScopeSync } from "@/lib/portal/route-scope-sync";
 
 export function PeopleView({
@@ -18,6 +21,7 @@ export function PeopleView({
   item: string | null;
 }) {
   useSyncScopeFromRoute(person);
+  const showPlanned = usePortalShowPlanned();
 
   if (item === "median-by-role") {
     return (
@@ -29,6 +33,9 @@ export function PeopleView({
   }
   if (item === "metrics") {
     return <MetricsView />;
+  }
+  if (item === "scoring" && (showPlanned || !itemPlanned("people", "scoring"))) {
+    return <ScoringScreen person={person} />;
   }
   return <TeamStateView />;
 }

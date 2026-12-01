@@ -15,6 +15,7 @@ pub(crate) mod personal;
 pub(crate) mod pins;
 pub(crate) mod query;
 pub(crate) mod record_link;
+pub(crate) mod scoring;
 pub(crate) mod sharing;
 pub(crate) mod surfaces;
 pub(crate) mod tags;

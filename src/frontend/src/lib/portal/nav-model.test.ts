@@ -15,7 +15,7 @@ import {
   ZONES,
   zoneItems,
 } from "./nav-model";
-import { EMPTY_NAV_PATHS, EMPTY_NAV_POLICY, parseNavPaths } from "./nav-policy";
+import { EMPTY_NAV_PATHS, EMPTY_NAV_POLICY, parseNavPaths, parseNavPolicy } from "./nav-policy";
 
 const defaults = ZONES.map((z) => [z.id, defaultZoneItem(z.id)] as const);
 
@@ -239,14 +239,23 @@ describe("peopleItemsFor", () => {
   it("names the team views for an organisation with reporting lines", () => {
     const items = peopleItemsFor(false);
 
-    expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics"]);
-    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["My team", "Roster · by role", "Metrics view"]);
+    expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics", "scoring"]);
+    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["My team", "Roster · by role", "Metrics view", "Scoring"]);
   });
 
   it("names the same views for an organisation with no reporting lines", () => {
     const items = peopleItemsFor(true);
 
-    expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics"]);
-    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view"]);
+    expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics", "scoring"]);
+    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view", "Scoring"]);
+  });
+
+  it.each([false, true])("lists a planned Scoring only while planned sections are on (flat: %s)", (flat) => {
+    const policy = parseNavPolicy({ planned: ["zone:people/item:scoring"] });
+    const ids = (showPlanned: boolean) =>
+      orderByReadiness(peopleItemsFor(flat, policy), showPlanned).map((item) => item.id);
+
+    expect(ids(false)).toEqual(["roster", "employees", "metrics"]);
+    expect(ids(true)).toEqual(["roster", "employees", "metrics", "scoring"]);
   });
 });

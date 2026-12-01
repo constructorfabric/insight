@@ -40,6 +40,9 @@ fn the_document_covers_every_route_this_service_serves() {
         "/v1/personal-metrics",
         "/v1/personal-metrics/values",
         "/v1/personal-metrics/{id}/records",
+        "/v1/scoring",
+        "/v1/scoring/config",
+        "/v1/scoring/runs",
         "/v1/chat",
     ] {
         assert!(

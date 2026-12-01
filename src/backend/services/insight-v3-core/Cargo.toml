@@ -32,6 +32,7 @@ grpc_hub = { workspace = true }
 service_discovery = { workspace = true }
 types_registry = { workspace = true }
 
+authenticator-sdk = { workspace = true }
 anyhow = { workspace = true }
 jsonwebtoken = { workspace = true }
 rmcp = { workspace = true }

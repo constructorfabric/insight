@@ -107,6 +107,7 @@ CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_r
 # see AUTHENTICATOR_IDENTITY_URL below.
 IDENTITY_URL=$(yq -r '.identityUrl // ""' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
+ANALYTICS_URL="http://${RELEASE}-analytics:8081"
 
 # The authenticator's login-bootstrap resolve
 # (GET /internal/persons/by-external-id / by-email-override) only exists on
@@ -362,6 +363,9 @@ EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
+# Scoring reads the tenant with a service token. This secret does not set
+# service_token_endpoint, service_private_key_path, or tenant_id. The private
+# key is not in git. An empty credential refuses the run.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \
@@ -372,6 +376,7 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_name="${CH_CLUSTER_NAME}" \
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
     --from-literal=APP__gears__insight_v3_core__config__identity_url="${IDENTITY_URL}" \
+    --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}"} \
     --dry-run=client -o yaml \

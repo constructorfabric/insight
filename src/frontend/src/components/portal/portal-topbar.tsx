@@ -24,8 +24,8 @@ import { useVisibilityPolicy } from "@/queries/identity-me";
 import { cn } from "@/lib/utils";
 
 export function PortalTopBar() {
-  const { zone: activeZone } = useNavLocation();
-  const filtered = activeZone !== "manage" && activeZone !== "custom";
+  const { zone: activeZone, item } = useNavLocation();
+  const filtered = activeZone !== "manage" && activeZone !== "custom" && item !== "scoring";
 
   return (
     <div

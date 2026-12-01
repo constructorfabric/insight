@@ -68,6 +68,16 @@ describe("landingDecision", () => {
       "keep",
     ],
     [
+      "an IC keeps their own people page",
+      { zone: "people", ...resolved, canSeeOthers: false, isAdmin: false, ownPage: true },
+      "keep",
+    ],
+    [
+      "an IC on someone else's people page is reset",
+      { zone: "people", ...resolved, canSeeOthers: false, isAdmin: false, ownPage: false },
+      "reset",
+    ],
+    [
       "an IC on an org zone is reset",
       { zone: "directions", ...resolved, canSeeOthers: false, isAdmin: false },
       "reset",

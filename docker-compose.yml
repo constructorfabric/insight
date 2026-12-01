@@ -546,6 +546,13 @@ services:
       APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
       APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
       APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
+      APP__gears__insight_v3_core__config__analytics_url: "http://analytics:8081"
+      # The scoring run reads the tenant through a service principal. The
+      # authenticator registers `insight-v3` and dev-compose.sh generates the key.
+      APP__gears__insight_v3_core__config__service_name: "insight-v3"
+      APP__gears__insight_v3_core__config__service_token_endpoint: "http://authenticator:8093/internal/token"
+      APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
+      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       # Dev-only value — see .env.compose.example.
       APP__gears__insight_v3_core__config__ingest_token: "${INSIGHT_V3_INGEST_TOKEN:-insight-v3-core-local-dev-ingest-token}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
@@ -569,6 +576,8 @@ services:
       APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
       APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
       APP__gears__insight_v3_core__config__external_sources: *external-sources
+    volumes:
+      - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro
     command:
       - "/app/insight-v3-core" # <watched path>
       - "--"
@@ -630,6 +639,7 @@ services:
       # (dev-compose.sh generates testclient.pub.pem there; nothing committed).
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/app/keys"
       APP__gears__authenticator__config__service_tokens__services__testclient__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__authenticator__config__service_tokens__services__insight-v3__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       APP__gears__authenticator__config__mcp_oauth__enabled: "${MCP_ENABLED:-false}"
       APP__gears__authenticator__config__mcp_oauth__public_url: "${MCP_PUBLIC_URL:-}"
       APP__gears__authenticator__config__mcp_oauth__allow_insecure_private_network: "true"

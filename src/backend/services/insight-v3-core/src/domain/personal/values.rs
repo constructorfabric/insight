@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Number, Value};
 
 use crate::domain::access::{Caller, Grantee, PersonId};
-use crate::domain::definition::{DefinitionId, DefinitionKind};
+use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionStoreError};
 use crate::domain::folders::DefinitionStore;
 use crate::domain::metric_run::MetricRuns;
 use crate::domain::personal::{Calculation, PersonalMetric};
@@ -35,6 +35,16 @@ pub(crate) struct Asked {
     pub(crate) persons: Vec<PersonId>,
     pub(crate) teams: Vec<Team>,
     pub(crate) window: Window,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ShareError {
+    #[error("personal metric `{0}` was not found")]
+    Missing(String),
+    #[error("personal metric `{0}` is not shared with everyone")]
+    NotEveryone(String),
+    #[error(transparent)]
+    Store(DefinitionStoreError),
 }
 
 #[derive(Debug)]
@@ -93,6 +103,46 @@ impl<'a> PersonalMetrics<'a> {
         }
 
         Ok(listed)
+    }
+
+    /// Metrics a scoring run may read. An administrator grant does not count:
+    /// the value is stored on a shared run, so the metric must be shared with everyone.
+    pub(crate) async fn scoring_metrics(
+        &self,
+        ids: &[DefinitionId],
+    ) -> Result<Vec<PersonalMetric>, ShareError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stored: HashMap<String, PersonalMetric> = self
+            .store
+            .personal_metrics()
+            .await
+            .map_err(ShareError::Store)?
+            .into_iter()
+            .map(|held| (held.id.clone(), held))
+            .collect();
+
+        let mut metrics = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(held) = stored.get(id.as_str()).cloned() else {
+                return Err(ShareError::Missing(id.as_str().to_owned()));
+            };
+            let grants = self
+                .store
+                .grants_of(Shared::Metric(id))
+                .await
+                .map_err(ShareError::Store)?;
+            if !grants
+                .iter()
+                .any(|grant| grant.grantee == Grantee::Everyone)
+            {
+                return Err(ShareError::NotEveryone(id.as_str().to_owned()));
+            }
+            metrics.push(held);
+        }
+
+        Ok(metrics)
     }
 
     pub(crate) async fn asked(

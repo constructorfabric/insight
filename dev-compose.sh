@@ -222,17 +222,25 @@ ensure_authenticator_dev_key() {
 # Never committed (same gitignored dir as the signing key).
 ensure_service_token_dev_key() {
   local dir="$1"
-  local key="$dir/testclient.key.pem"
-  local pub="$dir/testclient.pub.pem"
-  [[ -f "$pub" ]] && return 0
-  echo "=== Generating dev service-token keypair for the authenticator ($pub) ==="
+  ensure_one_service_key "$dir" testclient || return 1
+  ensure_one_service_key "$dir" insight-v3 || return 1
+}
+
+ensure_one_service_key() {
+  local dir="$1" name="$2"
+  local key="$dir/${name}.key.pem"
+  local pub="$dir/${name}.pub.pem"
+  [[ -f "$pub" && -f "$key" ]] && return 0
+  echo "=== Generating dev service-token keypair ($pub) ==="
   # ec_param_enc:named_curve for the same LibreSSL reason as the signing key above.
   if ! openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out "$key" 2>/dev/null; then
     echo "WARN: openssl unavailable — service tokens will not work without $pub" >&2
     return 1
   fi
   openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null
-  chmod 600 "$key"
+  # The insight-v3 container reads its private half as uid 1000. The directory
+  # is gitignored and the key is generated per checkout.
+  chmod 644 "$key"
 }
 
 # Generate the dev-only self-signed TLS cert for the `authn-tls` front (SAN

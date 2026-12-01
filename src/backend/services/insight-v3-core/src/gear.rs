@@ -166,6 +166,7 @@ impl Gear for InsightV3CoreGear {
         let config = config.validate()?;
         let db = sea_orm::Database::connect(config.database_url()).await?;
         let db_for_alerts = db.clone();
+        let db_for_scoring = db.clone();
         let definitions = Arc::new(crate::store::definitions::MariaDefinitions::new(db.clone()));
         let datasets = crate::api::Datasets::new(
             Arc::new(crate::store::datasets::MariaDatasets::new(
@@ -218,6 +219,22 @@ impl Gear for InsightV3CoreGear {
                 limits: alerts.limits(),
                 destinations: alerts.destinations(),
             });
+        }
+        let mut app = app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::new(
+            db_for_scoring,
+        )));
+        if !config.analytics_url().is_empty() {
+            app = app.with_analytics_url(config.analytics_url().to_owned());
+        }
+        if let Some(credential) = config.service_credential() {
+            let service = crate::api::scoring::ScoringService::open(
+                credential.name,
+                std::path::Path::new(credential.key_path),
+                credential.endpoint,
+                credential.tenant_id,
+            )
+            .map_err(|error| anyhow::anyhow!("scoring service credential: {error}"))?;
+            app = app.with_scoring_service(service);
         }
         let app = Arc::new(
             app.with_record_links(crate::domain::record_link::RecordLinks::new(

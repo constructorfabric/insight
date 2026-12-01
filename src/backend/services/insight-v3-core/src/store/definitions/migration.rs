@@ -26,6 +26,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261021_000011_dashboard_ownership::Migration),
             Box::new(m20261026_000012_folders_lock::Migration),
             Box::new(m20261124_000013_personal_metrics::Migration),
+            Box::new(m20261128_000014_scoring::Migration),
         ]
     }
 }
@@ -307,6 +308,8 @@ mod m20261026_000012_folders_lock;
 
 mod m20261124_000013_personal_metrics;
 
+mod m20261128_000014_scoring;
+
 mod m20261015_000008_alert_context_columns {
     use super::{DbErr, MigrationName, MigrationTrait, SchemaManager, apply_sql};
 
@@ -379,6 +382,7 @@ mod tests {
                 "m20261021_000011_dashboard_ownership",
                 "m20261026_000012_folders_lock",
                 "m20261124_000013_personal_metrics",
+                "m20261128_000014_scoring",
             ],
             "a migration's name is the ledger's key, so it is written down here"
         );

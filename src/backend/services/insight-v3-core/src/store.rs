@@ -6,6 +6,7 @@ pub(crate) mod datasets;
 pub(crate) mod definitions;
 pub(crate) mod identity;
 pub(crate) mod providers;
+pub(crate) mod scoring;
 
 fn like_escaped(needle: &str) -> String {
     needle

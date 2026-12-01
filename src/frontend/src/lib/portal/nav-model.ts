@@ -26,6 +26,7 @@ import {
   Share2,
   Sparkles,
   Star,
+  Gauge,
   Table2,
   Ticket,
   TrendingUp,
@@ -299,18 +300,21 @@ type PeopleItems = readonly [
   PaneItem & { id: "roster" },
   PaneItem & { id: "employees" },
   PaneItem & { id: "metrics" },
+  PaneItem & { id: "scoring" },
 ];
 
 export const PEOPLE_ITEMS: PeopleItems = [
   { id: "roster", label: { key: "nav.items.my_team" }, icon: Users },
   { id: "employees", label: { key: "nav.items.roster_by_role" }, icon: List },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
+  { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
 const FLAT_PEOPLE_ITEMS: PeopleItems = [
   { id: "roster", label: { key: "nav.items.overview" }, icon: LayoutGrid },
   { id: "employees", label: { key: "nav.items.roster" }, icon: Users },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
+  { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
 export function peopleItemsFor(

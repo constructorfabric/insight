@@ -50,6 +50,7 @@ export const MANAGE_SURFACES: SlugTable = [
 export const TEAM_VIEWS: SlugTable = [
   ["roster", "employees"],
   ["metrics", "metrics"],
+  ["score", "scoring"],
 ];
 const TEAM_DEFAULT = "roster";
 

@@ -155,3 +155,7 @@ gears:
             # The only tenants testclient may mint for. docker-compose.yml sets
             # it to TENANT_DEFAULT_ID, the tenant the dev stand seeds.
             tenants: ["00000000-df51-5b42-9538-d2b56b7ee953"]
+          insight-v3:
+            public_key_paths: ["insight-v3.pub.pem"]
+            roles: ["service"]
+            tenants: ["00000000-df51-5b42-9538-d2b56b7ee953"]
