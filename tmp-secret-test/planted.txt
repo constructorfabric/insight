@@ -1,0 +1,2 @@
+Synthetic test value for the secrets (diff) check. Do not merge.
+https://user:token@jira.example.com/
