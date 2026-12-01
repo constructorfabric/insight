@@ -97,16 +97,13 @@ class JobList(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     data: tuple[ListedJob, ...]
-    next: str | None = None
 
     def ids(self, connection: UUID) -> tuple[int, ...]:
         ids = tuple(job.id for job in self.data)
         if (
             len(ids) > 2
-            or (len(ids) < 2 and self.next)
             or any(job.connection != connection or job.kind != "sync" for job in self.data)
-            or len(ids) == 2
-            and ids[0] <= ids[1]
+            or (len(ids) == 2 and ids[0] <= ids[1])
         ):
             raise ValueError("Unexpected Airbyte sync history")
         return ids
