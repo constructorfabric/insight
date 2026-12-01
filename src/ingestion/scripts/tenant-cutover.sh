@@ -262,7 +262,7 @@ check_previous_cutover() {
 wait_for_workflow_admission() {
   local deadline=$((SECONDS + 120)) result
   while (( SECONDS < deadline )); do
-    result="$(k create --dry-run=server --request-timeout=10s -f - 2>&1 <<'YAML'
+    result="$(k create --dry-run=server -f - 2>&1 <<'YAML'
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
