@@ -18,6 +18,7 @@ import { resolveZoneItem } from "@/lib/portal/nav-model";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useIcPerson } from "@/queries/ic-dashboard";
+import { useRelease } from "@/queries/release";
 
 export function AppSidebarFooter({
   onNavigate,
@@ -31,6 +32,7 @@ export function AppSidebarFooter({
   const { email: viewerEmail, personId: viewerPersonId } = useViewer();
   const viewerQ = useIcPerson(viewerPersonId ?? "");
   const viewer = viewerQ.data ?? null;
+  const release = useRelease().data;
 
   const primaryEmail = viewer?.email ?? viewerEmail;
   const primary = (viewer ? personName(viewer) : null) ?? primaryEmail;
@@ -83,6 +85,12 @@ export function AppSidebarFooter({
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+      ) : null}
+      {release ? (
+        <div className="flex min-w-0 flex-col px-2 text-xs leading-tight text-sidebar-foreground/60">
+          <span className="truncate">{release.version}</span>
+          <span className="truncate">{release.build}</span>
+        </div>
       ) : null}
     </>
   );

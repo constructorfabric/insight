@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactElement, ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 
@@ -116,35 +118,62 @@ function linkOf(label: string): HTMLElement {
   return entry(label).querySelector('[data-testid="link"]') as HTMLElement;
 }
 
+const fetchMock = () => globalThis.fetch as ReturnType<typeof vi.fn>;
+
+function renderFooter(ui: ReactElement): QueryClient {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  return client;
+}
+
+function releaseFile(status: number, body: string, contentType: string) {
+  fetchMock().mockImplementation(
+    async () =>
+      new Response(body, { status, headers: { "Content-Type": contentType } }),
+  );
+}
+
 beforeEach(() => {
   currentPath = "/";
   mocks.openFeedback.mockClear();
+  vi.stubGlobal("fetch", vi.fn());
+  releaseFile(404, "<html>404 Not Found</html>", "text/html");
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("AppSidebarFooter", () => {
   it("names the portal's Manage surfaces", () => {
-    render(<AppSidebarFooter />);
+    renderFooter(<AppSidebarFooter />);
 
     expect(linkOf("What's new")).toHaveAttribute("data-to", "/manage/news");
   });
 
   it("marks the Manage surface the portal is showing", () => {
     currentPath = "/manage/news";
-    render(<AppSidebarFooter />);
+    renderFooter(<AppSidebarFooter />);
 
     expect(entry("What's new")).toHaveAttribute("data-active", "true");
   });
 
   it("marks nothing when Manage shows another surface", () => {
     currentPath = "/manage/assistant";
-    render(<AppSidebarFooter />);
+    renderFooter(<AppSidebarFooter />);
 
     expect(entry("What's new")).toHaveAttribute("data-active", "false");
   });
 
   it("marks nothing from a zone the portal is not showing", () => {
     currentPath = "/people/019e2800-0000-7000-8000-00000000a11c";
-    render(<AppSidebarFooter />);
+    renderFooter(<AppSidebarFooter />);
 
     expect(entry("What's new")).toHaveAttribute("data-active", "false");
   });
@@ -152,7 +181,7 @@ describe("AppSidebarFooter", () => {
   it("reports a navigation", async () => {
     const user = userEvent.setup();
     const onNavigate = vi.fn();
-    render(<AppSidebarFooter onNavigate={onNavigate} />);
+    renderFooter(<AppSidebarFooter onNavigate={onNavigate} />);
 
     await user.click(screen.getByText("What's new"));
     expect(onNavigate).toHaveBeenCalledTimes(1);
@@ -160,7 +189,7 @@ describe("AppSidebarFooter", () => {
 
   it("asks the shell for the feedback dialog and dismisses the menu it sits in", async () => {
     const onNavigate = vi.fn();
-    render(<AppSidebarFooter onNavigate={onNavigate} />);
+    renderFooter(<AppSidebarFooter onNavigate={onNavigate} />);
 
     await userEvent.click(entry("Feedback"));
 
@@ -169,14 +198,36 @@ describe("AppSidebarFooter", () => {
   });
 
   it("offers feedback without navigating anywhere", () => {
-    render(<AppSidebarFooter />);
+    renderFooter(<AppSidebarFooter />);
 
     expect(entry("Feedback").querySelector('[data-testid="link"]')).toBeNull();
   });
 
   it("leaves feedback out where the shell already offers it", () => {
-    render(<AppSidebarFooter showFeedback={false} />);
+    renderFooter(<AppSidebarFooter showFeedback={false} />);
 
     expect(screen.queryByText("Feedback")).toBeNull();
+  });
+
+  it("shows the installed version and its build", async () => {
+    releaseFile(
+      200,
+      JSON.stringify({ version: "1.2.3", build: "2026.01.01.00.00-abc1234" }),
+      "application/json",
+    );
+
+    renderFooter(<AppSidebarFooter />);
+
+    expect(await screen.findByText("1.2.3")).toBeInTheDocument();
+    expect(screen.getByText("2026.01.01.00.00-abc1234")).toBeInTheDocument();
+  });
+
+  it("shows no release when the install publishes none", async () => {
+    const client = renderFooter(<AppSidebarFooter />);
+
+    await waitFor(() => expect(fetchMock()).toHaveBeenCalled());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(screen.queryByText(/^\d+\.\d+\.\d+/)).toBeNull();
   });
 });

@@ -57,6 +57,10 @@ spec:
               mountPath: /usr/share/nginx/html/config.js
               subPath: config.js
               readOnly: true
+            # INVARIANT: a directory mount, never subPath: kubelet refreshes it in place, and a backend-only upgrade keeps this pod running.
+            - name: release
+              mountPath: /usr/share/nginx/html/release
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /healthz
@@ -79,3 +83,7 @@ spec:
         - name: runtime-config
           configMap:
             name: {{ include "insight-frontend.fullname" . }}-runtime
+        - name: release
+          configMap:
+            name: {{ .Release.Name }}-release
+            optional: true

@@ -19,6 +19,7 @@ import { LoginError } from "@/components/login-error";
 import { ThemeProvider } from "@/components/theme-provider";
 import i18n from "@/i18n";
 import { queryClient } from "@/query-client";
+import { releaseQuery } from "@/queries/release";
 import { initSentry } from "@/sentry";
 import { startUsageTelemetry } from "@/telemetry";
 import { recordScreens } from "@/usage-collection";
@@ -67,6 +68,7 @@ function startUsageCollection(): void {
 }
 
 function renderApp(): void {
+  void queryClient.prefetchQuery(releaseQuery);
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

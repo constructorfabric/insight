@@ -47,6 +47,13 @@ server {
         }
     }
 
+    # INVARIANT: a missing release file answers 404, never the app page.
+    location ^~ /release/ {
+        try_files $uri =404;
+        add_header Cache-Control "no-cache" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
     location /healthz {
         access_log off;
         default_type text/plain;
