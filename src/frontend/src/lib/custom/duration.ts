@@ -1,4 +1,5 @@
 import type { DurationUnit } from "@/api/custom-client";
+import { formatHoursDuration, HOURS_UNIT } from "@/lib/format";
 
 const UNIT_MS: Record<DurationUnit, number> = {
   ms: 1,
@@ -27,6 +28,8 @@ const PARTS: readonly [label: string, size: number, step: number][] = [
 const NEXT_LABEL: Record<string, string> = { d: "h", h: "m", m: "s" };
 
 export function durationText(value: number, unit: DurationUnit): string {
+  if (unit === HOURS_UNIT) return formatHoursDuration(value);
+
   const sign = value < 0 ? "-" : "";
   const ms = Math.abs(value) * UNIT_MS[unit];
   if (Math.round(ms) === 0) return `0${UNIT_LABEL[unit]}`;

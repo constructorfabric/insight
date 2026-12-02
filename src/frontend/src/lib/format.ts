@@ -1,4 +1,4 @@
-import { format, formatDistance, parseISO } from "date-fns";
+import { format, formatDistance, isValid, parseISO } from "date-fns";
 import { enUS } from "date-fns/locale";
 
 import type { MetricFormat } from "@/api/metric-results-client";
@@ -155,6 +155,23 @@ function withZone(iso: string): string {
 // WORKAROUND: parseISO reads a zone-less date-time as local time, so dropping the zone renders the UTC digits unshifted.
 export function formatUtcClock(iso: string, pattern = "d MMM"): string {
   return formatDate(iso.replace(" ", "T").replace(/Z$/i, ""), pattern);
+}
+
+const TABLE_DATE =
+  /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?Z?$/i;
+
+const AT_MIDNIGHT = /^\d{4}-\d{2}-\d{2}(?:[ T]00:00(?::00(?:\.0+)?)?)?Z?$/i;
+
+export function formatTableDate(value: unknown): string | null {
+  if (typeof value !== "string" || !TABLE_DATE.test(value)) return null;
+  if (!isValid(parseISO(value.replace(" ", "T").replace(/Z$/i, "")))) {
+    return null;
+  }
+
+  return formatUtcClock(
+    value,
+    AT_MIDNIGHT.test(value) ? "d MMM yyyy" : "d MMM yyyy, HH:mm"
+  );
 }
 
 function trimTrailingZero(s: string): string {

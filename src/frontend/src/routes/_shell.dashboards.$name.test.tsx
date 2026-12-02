@@ -158,7 +158,7 @@ describe("/dashboards/$name", () => {
     render(<Component />, { wrapper });
 
     expect(
-      await screen.findByRole("cell", { name: "2026-09-01" })
+      await screen.findByRole("cell", { name: "1 Sep 2026" })
     ).toBeInTheDocument();
     expect(await screen.findByRole("cell", { name: "59" })).toBeInTheDocument();
     expect(customClient.fetchDashboardWidgets).toHaveBeenCalledWith(
@@ -431,7 +431,7 @@ describe("/dashboards/$name", () => {
       await screen.findByText("Merge commits excluded.")
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("cell", { name: "2026-09-01" })
+      await screen.findByRole("cell", { name: "1 Sep 2026" })
     ).toBeInTheDocument();
   });
 

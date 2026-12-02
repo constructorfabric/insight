@@ -104,9 +104,9 @@ export function CustomBarChart({
                 position={horizontal ? "right" : "top"}
                 className="fill-foreground"
                 fontSize={11}
-                // WORKAROUND: a Recharts label wraps at a space to the bar's width, so a two-part duration keeps a no-break space.
+                // WORKAROUND: a Recharts label wraps at a space to the bar's width, so a duration keeps no-break spaces.
                 formatter={(value) =>
-                  compactNumber(value, unit).replace(" ", " ")
+                  compactNumber(value, unit).replaceAll(" ", " ")
                 }
               />
             )}

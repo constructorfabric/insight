@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DrilldownColumn } from "@/api/custom-client";
+import { formatMetricValue } from "@/lib/format";
 
 import { drawable } from "./drilldown";
 
@@ -71,7 +72,12 @@ describe("drawable", () => {
   );
 
   it.each<[string, DrilldownColumn, unknown, unknown]>([
-    ["hours", { ...column("lead", "number"), unit: "h" }, 52.4, "2d 4h"],
+    [
+      "hours",
+      { ...column("lead", "number"), unit: "h" },
+      52.4,
+      formatMetricValue(52.4, "decimal", "h"),
+    ],
     ["milliseconds", { ...column("wait", "number"), unit: "ms" }, 120, "120ms"],
     [
       "a missing duration",

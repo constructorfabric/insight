@@ -68,6 +68,26 @@
                       }
                     },
                     {
+                      "type": "object",
+                      "required": [
+                        "text",
+                        "value"
+                      ],
+                      "additionalProperties": false,
+                      "description": "A value shown as text: the cell shows text, which the search matches, and a sort orders the cell by value, as it orders a string or a number. A date written in words, such as 15 Sep 2026 with the value 2026-09-15, so sorts by its date.",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        }
+                      }
+                    },
+                    {
                       "type": "array",
                       "maxItems": 60,
                       "description": "A sparkline: one point per step, a null point being a gap. Allowed in a sparkline column only: in any other column it fails the grid's own check.",

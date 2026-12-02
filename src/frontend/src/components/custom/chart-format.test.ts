@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { formatMetricValue } from "@/lib/format";
+
 import {
   categoryTick,
   compactNumber,
@@ -41,10 +43,16 @@ describe("chart-format", () => {
   });
 
   it("writes a duration column as at most two parts, compact or grouped", () => {
-    expect(groupedNumber(52, "h")).toBe("2d 4h");
     expect(compactNumber(200, "min")).toBe("3h 20m");
     expect(groupedNumber("45", "s")).toBe("45s");
     expect(groupedNumber(null, "ms")).toBe("—");
+  });
+
+  it("writes an hours column as the built-in metrics do, compact or grouped", () => {
+    expect(groupedNumber(16_078.517, "h")).toBe(
+      formatMetricValue(16_078.517, "decimal", "h")
+    );
+    expect(compactNumber(52, "h")).toBe(formatMetricValue(52, "decimal", "h"));
   });
 
   it("leaves a missing number as a dash rather than printing null", () => {

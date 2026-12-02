@@ -30,6 +30,15 @@
       "type": "boolean",
       "description": "Optional, for a duration only. When true, the value shows as its two largest whole parts with narrow unit labels: 52 h shows as 2d 4h and 90 s as 1m 30s. Each part rounds to the precision of the part after it and carries, so 59.6 s shows as 1m. A part has no group separator: 1234.5 d shows as 1234d 12h. A value below one second shows in whole milliseconds. Not allowed with decimals when true. Without it, or when false, the value shows in its unit."
     },
+    "compound_from": {
+      "enum": [
+        "d",
+        "h",
+        "min",
+        "s"
+      ],
+      "description": "Optional, for a compound duration only. The larger of the two parts it shows: the value shows in this part and the part after it only, rounded to the part after it, and a part of 0 is left out. The count of the first part has group separators. With h, 16078.5 h shows as 16,078h 30m and 0.5 h as 30m. Without it, the two largest whole parts."
+    },
     "currency": {
       "type": "string",
       "pattern": "^[A-Z]{3}$",
@@ -150,6 +159,25 @@
         "not": {
           "required": [
             "decimals"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "compound"
+        ],
+        "properties": {
+          "compound": {
+            "const": true
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "compound_from"
           ]
         }
       }

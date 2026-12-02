@@ -27,6 +27,7 @@ import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
+import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
   dashboardId: string;
@@ -53,6 +54,9 @@ const TREEMAP_GROUP = 40;
 
 // INVARIANT: a FrontX funnel stage label holds 1 to 80 characters.
 const FUNNEL_LABEL = 80;
+
+// INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
+const TONE_NAME = 64;
 
 const NO_NAME = "—";
 
@@ -112,7 +116,10 @@ function formatOf({ percents = [], units = {} }: DashboardWidget): FormatOf {
 
     const unit = units[columns[0]];
     if (!unit || columns.some((name) => units[name] !== unit)) return undefined;
-    return { value_type: "duration", unit, compound: true };
+    // INVARIANT: an Insight duration in hours shows hours and minutes and never days, as the built-in metrics do.
+    return unit === HOURS_UNIT
+      ? { value_type: "duration", unit, compound: true, compound_from: unit }
+      : { value_type: "duration", unit, compound: true };
   };
 }
 
@@ -245,7 +252,16 @@ function oneSeries(
 }
 
 // INVARIANT: the transform binds `v` to one distinct value of the series column.
-const seriesName = `(v == null ? ${cel(NO_NAME)} : string(v))`;
+const seriesName = `(v == null || string(v) == '' ? ${cel(NO_NAME)} : string(v))`;
+
+// INVARIANT: a blank series value draws as the dash, so its tone goes by the dash too.
+function seriesTones(colors: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(colors)
+      .map(([name, tone]) => [name === "" ? NO_NAME : name, tone])
+      .filter(([name]) => [...name].length <= TONE_NAME)
+  );
+}
 
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
@@ -282,6 +298,7 @@ function targetLines(
 }
 
 // INVARIANT: the host adds `previous` only to the answer of a compared stat over a bounded range.
+// INVARIANT: a change from 0 has no percent, so a stat that is not a percent gets no reference of 0, as the current stat shows no change.
 function previousFigure(
   value: string,
   percent: boolean,
@@ -294,8 +311,11 @@ function previousFigure(
     percent,
     round ? rounded : undefined
   );
+  const comparable = percent
+    ? figure
+    : `cel.bind(f, ${figure}, type(f) == double && f == 0.0 ? dyn(null) : f)`;
 
-  return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${figure}))`;
+  return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${comparable}))`;
 }
 
 const clipped = (text: string, most: number) =>
@@ -311,7 +331,12 @@ function heatmap(
   format: ValueFormat | undefined,
   daily: boolean
 ): Drawn {
-  const value = number("r", "v", isPercent(format));
+  const value = number(
+    "r",
+    "v",
+    isPercent(format),
+    isDuration(format) ? undefined : rounded
+  );
 
   if (widget.y !== undefined) {
     return {
@@ -471,7 +496,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       const round = widget.labels && !shown ? tenths : undefined;
       const render = {
         ...width,
-        ...(widget.colors ? { series_tones: widget.colors } : {}),
+        ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
         ...(widget.horizontal ? { orientation: "horizontal" } : {}),
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
@@ -718,6 +743,7 @@ export function frontxBoard(
   };
 }
 
+// INVARIANT: FrontX fails a whole treemap on one value below 0, and a tile of 0 or below has no area.
 function largestRows(result: MetricResult, value: string): unknown[][] {
   const at = result.columns.indexOf(value);
   const size = (row: unknown[]) => {
@@ -726,6 +752,7 @@ function largestRows(result: MetricResult, value: string): unknown[][] {
   };
 
   return result.rows
+    .filter((row) => row[at] == null || size(row) > 0)
     .toSorted((a, b) => size(b) - size(a))
     .slice(0, TREEMAP_ITEMS);
 }
@@ -738,6 +765,12 @@ const scalar = (value: unknown) =>
   value === null || typeof value === "string" || typeof value === "number"
     ? value
     : String(value);
+
+// INVARIANT: a FrontX grid sorts a cell by its value, so a date cell keeps the warehouse text, which sorts as its date.
+const tableValue = (value: unknown) => {
+  const text = formatTableDate(value);
+  return text === null ? value : { text, value };
+};
 
 export function frontxAnswer(
   answer: MetricResult,
@@ -768,7 +801,7 @@ export function frontxAnswer(
     shownRows:
       widget.type === "treemap"
         ? largestRows(result, widget.value)
-        : result.rows.slice(0, TABLE_ROWS),
+        : result.rows.slice(0, TABLE_ROWS).map((row) => row.map(tableValue)),
   };
 }
 

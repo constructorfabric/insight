@@ -12,6 +12,7 @@ import {
   orderedThenCapped,
   type RowOrder,
 } from "@/lib/custom/row-order";
+import { formatTableDate } from "@/lib/format";
 import { TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 import {
@@ -34,6 +35,9 @@ function Cell({ value, unit }: { value: unknown; unit: ValueUnit }) {
   if (unit || typeof value === "number") {
     return <>{groupedNumber(value, unit)}</>;
   }
+
+  const date = formatTableDate(value);
+  if (date) return <>{date}</>;
 
   const text = String(value);
   if (!/^https?:\/\/\S+$/.test(text)) return <>{text}</>;

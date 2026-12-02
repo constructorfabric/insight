@@ -134,6 +134,33 @@ describe("<CustomTable>", () => {
     expect(drawn()).toEqual(["9", "2", "10"]);
   });
 
+  it("writes a date cell as a date, with its time unless at midnight, and orders it by its date", async () => {
+    const user = userEvent.setup();
+    render(
+      <CustomTable
+        result={{
+          columns: ["day"],
+          rows: [
+            ["2026-10-02 00:00:00"],
+            ["2026-09-15 14:30:00"],
+            ["2026-08-01 00:00:00.000"],
+          ],
+        }}
+      />
+    );
+
+    const drawn = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.querySelectorAll("td")[1]?.textContent);
+
+    expect(drawn()).toEqual(["2 Oct 2026", "15 Sep 2026, 14:30", "1 Aug 2026"]);
+
+    await user.click(screen.getByRole("button", { name: "Order by day" }));
+    expect(drawn()).toEqual(["1 Aug 2026", "15 Sep 2026, 14:30", "2 Oct 2026"]);
+  });
+
   it("orders the whole result before it caps what it draws", async () => {
     const user = userEvent.setup();
     render(

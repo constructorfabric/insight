@@ -7,6 +7,7 @@ import {
   formatMetricNumber,
   formatMetricValue,
   formatPp,
+  formatTableDate,
   formatUtcAge,
   formatUtcClock,
   formatUtcInstant,
@@ -91,6 +92,33 @@ describe("small formatters", () => {
   it("formatUtcClock shows the instant's own UTC clock, not the reader's", () => {
     expect(formatUtcClock("2026-08-16 16:46:32.000", "d MMM HH:mm")).toBe("16 Aug 16:46");
     expect(formatUtcClock("2026-08-16T16:46:32Z", "d MMM HH:mm")).toBe("16 Aug 16:46");
+  });
+
+  it.each([
+    ["2026-09-15 00:00:00.000", "15 Sep 2026"],
+    ["2026-11-01 00:00:00", "1 Nov 2026"],
+    ["2026-09-15", "15 Sep 2026"],
+    ["2026-09-15T00:00:00Z", "15 Sep 2026"],
+    ["2026-09-15 14:30:00", "15 Sep 2026, 14:30"],
+    ["2026-09-15T14:30:45.123Z", "15 Sep 2026, 14:30"],
+    ["2026-09-15 00:00:30", "15 Sep 2026, 00:00"],
+  ])(
+    "formatTableDate writes %s as a date, with its time unless at midnight",
+    (value, text) => {
+      expect(formatTableDate(value)).toBe(text);
+    }
+  );
+
+  it.each([
+    "2026-02-31",
+    "2026-09-15 25:00:00",
+    "2026-09-15-build",
+    "2026-09-15T10:00:00+02:00",
+    "team",
+    20260915,
+    null,
+  ])("formatTableDate leaves %s, which is no warehouse date, as it is", (value) => {
+    expect(formatTableDate(value)).toBeNull();
   });
 
   it("formatUtcInstant reads a zone-less timestamp as UTC, not local", () => {
