@@ -388,6 +388,11 @@ fn put_metric_tells_a_client_how_to_combine_metrics() {
         description.contains("\"field\": \"incidents.count\""),
         "{description}"
     );
+    assert!(
+        description.contains("\"add\": [\"a_members\", \"b_members\"]"),
+        "{description}"
+    );
+    assert!(description.contains("\"when\": [{"), "{description}");
 }
 
 #[test]

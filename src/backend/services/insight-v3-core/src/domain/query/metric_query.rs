@@ -266,6 +266,13 @@ impl MetricQuery {
         })
     }
 
+    pub(crate) fn unit_of(&self, column: &str) -> Option<Unit> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == column)
+            .and_then(|field| field.unit)
+    }
+
     pub(crate) fn own_order(&self) -> Option<(&str, bool)> {
         self.order_by
             .as_ref()

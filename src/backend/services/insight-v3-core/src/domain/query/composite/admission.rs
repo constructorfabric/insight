@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
-use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
+use crate::domain::query::metric_query::{ColumnKind, MetricQuery, Unit};
 
 use super::{Alias, Composite, CompositeError, Field};
 
@@ -17,6 +17,7 @@ pub(crate) struct Candidate<'a> {
 pub(crate) struct Admitted {
     dated: bool,
     kinds: Vec<(String, ColumnKind)>,
+    units: Vec<(String, Option<Unit>)>,
 }
 
 impl Admitted {
@@ -32,6 +33,10 @@ impl Admitted {
         kinds.extend(self.kinds.iter().cloned());
 
         kinds
+    }
+
+    pub(crate) fn held_unit(&self, field: &str) -> Option<Unit> {
+        unit_held(&self.units, field)
     }
 }
 
@@ -77,20 +82,30 @@ impl Composite {
             };
             kinds.push((key.clone(), kind));
         }
+        let mut units: Vec<(String, Option<Unit>)> = Vec::with_capacity(self.fields.len());
         for field in &self.fields {
-            let kind = match field {
-                Field::Pick { alias, column, .. } => value_kind(children, &keys, alias, column)?,
-                Field::Ratio { .. } => ColumnKind::Number,
+            let (kind, read_unit) = match field {
+                Field::Pick { alias, column, .. } => value_of(children, &keys, alias, column)?,
+                Field::Ratio { .. } => (ColumnKind::Number, None),
+                Field::Total {
+                    as_name, addends, ..
+                } => (
+                    ColumnKind::Number,
+                    added_unit(as_name, addends, &kinds, &units)?,
+                ),
             };
             if field.unit().is_some() && kind != ColumnKind::Number {
                 return Err(CompositeError::Unit(field.as_name().to_owned()));
             }
             kinds.push((field.as_name().to_owned(), kind));
+            // INVARIANT: a `unit` on a field changes the label of the value, not the value.
+            units.push((field.as_name().to_owned(), read_unit.or(field.unit())));
         }
 
         Ok(Admitted {
             dated: first.dated,
             kinds,
+            units,
         })
     }
 }
@@ -128,12 +143,12 @@ fn keys_differ(child: &Candidate<'_>, keys: &BTreeSet<&str>) -> CompositeError {
     }
 }
 
-fn value_kind(
+fn value_of(
     children: &[Candidate<'_>],
     keys: &BTreeSet<&str>,
     alias: &str,
     column: &str,
-) -> Result<ColumnKind, CompositeError> {
+) -> Result<(ColumnKind, Option<Unit>), CompositeError> {
     let Some(child) = children.iter().find(|child| child.alias.as_str() == alias) else {
         return Err(CompositeError::Unread(alias.to_owned()));
     };
@@ -145,13 +160,60 @@ fn value_kind(
         .collect();
 
     match kind_of(&child.kinds, column) {
-        Some(kind) if values.contains(column) => Ok(kind),
+        Some(kind) if values.contains(column) => Ok((kind, child.query.unit_of(column))),
         Some(_) | None => Err(CompositeError::NotAValue {
             alias: alias.to_owned(),
             column: column.to_owned(),
             values: listed(&values),
         }),
     }
+}
+
+fn added_unit(
+    as_name: &str,
+    addends: &[String],
+    kinds: &[(String, ColumnKind)],
+    units: &[(String, Option<Unit>)],
+) -> Result<Option<Unit>, CompositeError> {
+    if let Some(name) = addends
+        .iter()
+        .find(|name| kind_of(kinds, name) != Some(ColumnKind::Number))
+    {
+        return Err(CompositeError::NotANumber {
+            as_name: as_name.to_owned(),
+            name: name.clone(),
+        });
+    }
+
+    let Some((first, rest)) = addends.split_first() else {
+        return Ok(None);
+    };
+    let first_unit = unit_held(units, first);
+    if let Some(other) = rest
+        .iter()
+        .find(|name| unit_held(units, name) != first_unit)
+    {
+        return Err(CompositeError::Units {
+            as_name: as_name.to_owned(),
+            first: first.clone(),
+            first_unit: unit_named(first_unit),
+            other: other.clone(),
+            other_unit: unit_named(unit_held(units, other)),
+        });
+    }
+
+    Ok(first_unit)
+}
+
+fn unit_held(units: &[(String, Option<Unit>)], field: &str) -> Option<Unit> {
+    units
+        .iter()
+        .find(|(named, _)| named == field)
+        .and_then(|(_, unit)| *unit)
+}
+
+fn unit_named(unit: Option<Unit>) -> String {
+    unit.map_or("no unit", Unit::as_str).to_owned()
 }
 
 fn kind_of(kinds: &[(String, ColumnKind)], column: &str) -> Option<ColumnKind> {

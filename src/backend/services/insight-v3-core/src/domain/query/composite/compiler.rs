@@ -37,6 +37,22 @@ impl Folded {
             self.units.insert(as_name.to_owned(), unit);
         }
     }
+
+    fn total(&mut self, as_name: &str, addends: &[String], unit: Option<Unit>) {
+        let whole = addends
+            .iter()
+            .all(|name| self.column_types.get(name) == Some(&FieldType::Int));
+        let field_type = if whole {
+            FieldType::Int
+        } else {
+            FieldType::Float
+        };
+        self.column_types.insert(as_name.to_owned(), field_type);
+
+        if let Some(unit) = unit {
+            self.units.insert(as_name.to_owned(), unit);
+        }
+    }
 }
 
 impl Composite {
@@ -58,7 +74,7 @@ impl Composite {
         let backticked: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
 
         let (arms, binds) = self.stacked(children, &backticked);
-        let folded = self.folded(children);
+        let folded = self.folded(admitted, children);
 
         let mut selected = backticked.clone();
         selected.extend(folded.parts);
@@ -126,7 +142,7 @@ impl Composite {
         (arms, binds)
     }
 
-    fn folded(&self, children: &[Stacked<'_>]) -> Folded {
+    fn folded(&self, admitted: &Admitted, children: &[Stacked<'_>]) -> Folded {
         let mut folded = Folded::default();
         if let Some(first) = children.first() {
             for key in &self.group_by {
@@ -167,6 +183,13 @@ impl Composite {
 
                     ratio_sql(numerator, denominator, *percent)
                 }
+                Field::Total {
+                    as_name, addends, ..
+                } => {
+                    folded.total(as_name, addends, admitted.held_unit(as_name));
+
+                    total_sql(addends)
+                }
             };
             if let Some(unit) = field.unit() {
                 folded.units.insert(field.as_name().to_owned(), unit);
@@ -188,6 +211,12 @@ fn picked(index: usize, adds_up: bool) -> String {
     } else {
         one
     }
+}
+
+fn total_sql(addends: &[String]) -> String {
+    let terms: Vec<String> = addends.iter().map(|name| format!("`{name}`")).collect();
+
+    format!("({})", terms.join(" + "))
 }
 
 fn slot(index: usize) -> String {

@@ -61,13 +61,11 @@ fn last_week(bucketed: bool) -> Window {
     }
 }
 
-fn compiled(
-    composite: &Composite,
-    children: &[(&str, MetricQuery)],
-    window: &Window,
-) -> CompiledQuery {
-    let people = People::new("identity");
-    let paired: Vec<(&Alias, &MetricQuery)> = composite
+fn paired<'a>(
+    composite: &'a Composite,
+    children: &'a [(&str, MetricQuery)],
+) -> Vec<(&'a Alias, &'a MetricQuery)> {
+    composite
         .combine()
         .iter()
         .map(|combined| {
@@ -79,24 +77,38 @@ fn compiled(
             };
             (&combined.alias, child)
         })
-        .collect();
+        .collect()
+}
 
-    let candidates: Vec<Candidate<'_>> = paired
-        .iter()
-        .map(|&(alias, child)| Candidate {
+fn admitted(
+    composite: &Composite,
+    children: &[(&str, MetricQuery)],
+) -> Result<Admitted, CompositeError> {
+    let candidates: Vec<Candidate<'_>> = paired(composite, children)
+        .into_iter()
+        .map(|(alias, child)| Candidate {
             alias,
             query: child,
             kinds: child.column_kinds(None, false),
             dated: EffectiveClock::of_table(child).is_some(),
         })
         .collect();
-    let admitted = composite
-        .admit(&candidates)
+
+    composite.admit(&candidates)
+}
+
+fn compiled(
+    composite: &Composite,
+    children: &[(&str, MetricQuery)],
+    window: &Window,
+) -> CompiledQuery {
+    let people = People::new("identity");
+    let admitted = admitted(composite, children)
         .unwrap_or_else(|error| panic!("the children are admitted: {error}"));
 
-    let stacked: Vec<Stacked<'_>> = paired
-        .iter()
-        .map(|&(alias, child)| {
+    let stacked: Vec<Stacked<'_>> = paired(composite, children)
+        .into_iter()
+        .map(|(alias, child)| {
             let compiled = child
                 .compile_subquery(&people, window, TableEngine::MergeTree, None)
                 .unwrap_or_else(|error| panic!("the child compiles: {error}"));
@@ -453,7 +465,7 @@ fn a_composite_body_that_does_not_hold_together_is_refused() {
                 { "as_name": "incidents", "field": "incidents.count", "divide": ["a", "b"] },
                 { "as_name": "deploys", "field": "deploys.count" }
             ] }),
-            "exactly one of `field` or `divide`",
+            "exactly one of `field`, `divide` or `add`",
         ),
         (
             json!({ "order_by": { "field": "count" } }),
@@ -462,28 +474,98 @@ fn a_composite_body_that_does_not_hold_together_is_refused() {
     ];
 
     for (overrides, said) in cases {
-        let mut body = json!({
-            "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
-            "group_by": ["team"],
-            "fields": [
+        refused_saying(&overrides, said);
+    }
+}
+
+#[test]
+fn an_add_field_that_does_not_hold_together_is_refused() {
+    let cases = [
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "both", "divide": ["incidents", "deploys"], "add": ["incidents", "deploys"] }
+            ] }),
+            "exactly one of `field`, `divide` or `add`",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents"] }
+            ] }),
+            "`total` must add two or more earlier fields",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents", "outages"] }
+            ] }),
+            "`total` adds `outages`",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "total", "add": ["incidents", "deploys"] },
                 { "as_name": "incidents", "field": "incidents.count" },
                 { "as_name": "deploys", "field": "deploys.count" }
-            ]
-        });
-        for (key, value) in overrides.as_object().into_iter().flatten() {
-            body[key] = value.clone();
-        }
+            ] }),
+            "`total` adds `incidents`",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents", "incidents"] }
+            ] }),
+            "`total` adds `incidents` more than once",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents", "deploys", "incidents"] }
+            ] }),
+            "`total` adds `incidents` more than once",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents", "deploys"], "percent": true }
+            ] }),
+            "only a `divide` is a percentage",
+        ),
+    ];
 
-        let refusal = serde_json::from_value::<Composite>(body.clone());
-
-        let Err(error) = refusal else {
-            panic!("should be refused: {body}");
-        };
-        assert!(
-            error.to_string().contains(said),
-            "should say {said:?} for {body}: {error}"
-        );
+    for (overrides, said) in cases {
+        refused_saying(&overrides, said);
     }
+}
+
+fn refused_saying(overrides: &Value, said: &str) {
+    let mut body = json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "incidents", "field": "incidents.count" },
+            { "as_name": "deploys", "field": "deploys.count" }
+        ]
+    });
+    for (key, value) in overrides.as_object().into_iter().flatten() {
+        body[key] = value.clone();
+    }
+
+    let refusal = serde_json::from_value::<Composite>(body.clone());
+
+    let Err(error) = refusal else {
+        panic!("should be refused: {body}");
+    };
+    assert!(
+        error.to_string().contains(said),
+        "should say {said:?} for {body}: {error}"
+    );
 }
 
 #[test]
@@ -566,4 +648,376 @@ fn a_composite_field_that_is_not_a_number_cannot_carry_a_unit() {
         composite.admit(&candidates),
         Err(CompositeError::Unit(ref name)) if name == "latest"
     ));
+}
+
+fn per_org(table: &str, group_by: &[&str], fields: &[Value]) -> MetricQuery {
+    let mut selected: Vec<Value> = group_by
+        .iter()
+        .map(|key| json!({ "column": key, "type": "string", "as_name": key }))
+        .collect();
+    selected.extend(fields.iter().cloned());
+
+    query(json!({
+        "table": table,
+        "time": { "column": "occurred_at" },
+        "fields": selected,
+        "group_by": group_by,
+        "filters": []
+    }))
+}
+
+fn both_orgs(group_by: &[&str], fields: &[Value]) -> [(&'static str, MetricQuery); 2] {
+    [
+        ("a", per_org("activity_a", group_by, fields)),
+        ("b", per_org("activity_b", group_by, fields)),
+    ]
+}
+
+fn over_both_orgs(extra: Value) -> Composite {
+    let mut body = json!({ "combine": { "a": "activity-a", "b": "activity-b" } });
+    if let Value::Object(entries) = extra {
+        for (key, value) in entries {
+            body[key.as_str()] = value;
+        }
+    }
+
+    composite(body)
+}
+
+#[test]
+fn a_total_adds_one_measure_over_two_sources_into_one_row() {
+    let children = both_orgs(
+        &[],
+        &[json!({ "agg": "count", "type": "int", "as_name": "members" })],
+    );
+    let window = Window::legacy();
+    let a_sql = subquery_sql(&children[0].1, &window);
+    let b_sql = subquery_sql(&children[1].1, &window);
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_members", "field": "a.members" },
+            { "as_name": "b_members", "field": "b.members" },
+            { "as_name": "members", "add": ["a_members", "b_members"] }
+        ]
+    }));
+
+    let compiled = compiled(&composite, &children, &window);
+
+    assert_eq!(
+        compiled.sql(),
+        format!(
+            "SELECT coalesce(any(`__c0`), 0) AS `a_members`, \
+             coalesce(any(`__c1`), 0) AS `b_members`, \
+             (`a_members` + `b_members`) AS `members` \
+             FROM (SELECT `members` AS `__c0`, NULL AS `__c1` FROM ({a_sql}) \
+             UNION ALL SELECT NULL AS `__c0`, `members` AS `__c1` FROM ({b_sql})) LIMIT 1000"
+        )
+    );
+    assert_eq!(compiled.column_type("members"), Some(FieldType::Int));
+}
+
+#[test]
+fn a_total_ranks_every_key_either_source_has_reading_zero_for_the_other() {
+    let children = both_orgs(
+        &["member"],
+        &[json!({ "column": "spend", "type": "float", "agg": "sum", "as_name": "spend" })],
+    );
+    let composite = over_both_orgs(json!({
+        "group_by": ["member"],
+        "fields": [
+            { "as_name": "a_spend", "field": "a.spend" },
+            { "as_name": "b_spend", "field": "b.spend" },
+            { "as_name": "spend", "add": ["a_spend", "b_spend"] }
+        ],
+        "order_by": { "field": "spend", "direction": "desc" },
+        "limit": 10
+    }));
+
+    let compiled = compiled(&composite, &children, &Window::legacy());
+
+    assert!(
+        compiled.sql().starts_with(
+            "SELECT `member`, coalesce(any(`__c0`), 0) AS `a_spend`, \
+             coalesce(any(`__c1`), 0) AS `b_spend`, (`a_spend` + `b_spend`) AS `spend` FROM ("
+        ),
+        "{}",
+        compiled.sql()
+    );
+    assert!(
+        compiled
+            .sql()
+            .ends_with(" GROUP BY `member` ORDER BY `spend` DESC LIMIT 10"),
+        "{}",
+        compiled.sql()
+    );
+    assert_eq!(compiled.column_type("spend"), Some(FieldType::Float));
+}
+
+#[test]
+fn a_share_divides_one_total_by_another() {
+    let children = both_orgs(
+        &[],
+        &[
+            json!({ "column": "active", "type": "int", "agg": "sum", "as_name": "active" }),
+            json!({ "agg": "count", "type": "int", "as_name": "seats" }),
+        ],
+    );
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_active", "field": "a.active" },
+            { "as_name": "b_active", "field": "b.active" },
+            { "as_name": "a_seats", "field": "a.seats" },
+            { "as_name": "b_seats", "field": "b.seats" },
+            { "as_name": "active", "add": ["a_active", "b_active"] },
+            { "as_name": "seats", "add": ["a_seats", "b_seats"] },
+            { "as_name": "active_share", "divide": ["active", "seats"], "percent": true }
+        ]
+    }));
+
+    let compiled = compiled(&composite, &children, &Window::legacy());
+
+    assert!(
+        compiled.sql().contains(
+            ", (`a_active` + `b_active`) AS `active`, (`a_seats` + `b_seats`) AS `seats`, \
+             (100 * (`active` / nullIf(`seats`, 0))) AS `active_share` FROM ("
+        ),
+        "{}",
+        compiled.sql()
+    );
+    assert_eq!(compiled.percents(), ["active_share".to_owned()]);
+}
+
+#[test]
+fn a_funnel_over_two_sources_needs_one_metric_per_source() {
+    let stages = ["invited", "joined", "active", "paying"];
+    let stage_counts: Vec<Value> = stages
+        .iter()
+        .map(|stage| {
+            json!({
+                "agg": "count", "type": "int", "as_name": stage,
+                "when": [{ "column": "stage", "type": "string", "op": "eq", "value": stage }]
+            })
+        })
+        .collect();
+    let children = both_orgs(&[], &stage_counts);
+    let mut fields = Vec::new();
+    for stage in stages {
+        fields.push(json!({ "as_name": format!("a_{stage}"), "field": format!("a.{stage}") }));
+        fields.push(json!({ "as_name": format!("b_{stage}"), "field": format!("b.{stage}") }));
+    }
+    for stage in stages {
+        fields
+            .push(json!({ "as_name": stage, "add": [format!("a_{stage}"), format!("b_{stage}")] }));
+    }
+    let composite = over_both_orgs(json!({ "fields": fields }));
+
+    let compiled = compiled(&composite, &children, &Window::legacy());
+
+    for stage in stages {
+        let total = format!(", (`a_{stage}` + `b_{stage}`) AS `{stage}`");
+        assert!(
+            compiled.sql().contains(&total),
+            "should select {total}: {}",
+            compiled.sql()
+        );
+    }
+}
+
+#[test]
+fn a_total_reads_in_the_unit_its_addends_share() {
+    let children = [
+        (
+            "a",
+            per_org(
+                "activity_a",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                    json!({ "column": "spent", "type": "int", "agg": "sum", "as_name": "spent" }),
+                ],
+            ),
+        ),
+        (
+            "b",
+            per_org(
+                "activity_b",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                ],
+            ),
+        ),
+    ];
+    let cases = [
+        (
+            json!(["a_minutes", "b_minutes"]),
+            json!(null),
+            Some(Unit::Minutes),
+        ),
+        (
+            json!(["a_spent_in_minutes", "b_minutes"]),
+            json!(null),
+            Some(Unit::Minutes),
+        ),
+        (
+            json!(["b_minutes_read_as_hours", "a_minutes"]),
+            json!(null),
+            Some(Unit::Minutes),
+        ),
+        (
+            json!(["a_minutes", "b_minutes"]),
+            json!("h"),
+            Some(Unit::Hours),
+        ),
+    ];
+
+    for (addends, unit, expected) in cases {
+        let composite = over_both_orgs(json!({
+            "fields": [
+                { "as_name": "a_minutes", "field": "a.minutes" },
+                { "as_name": "a_spent_in_minutes", "field": "a.spent", "unit": "min" },
+                { "as_name": "b_minutes", "field": "b.minutes" },
+                { "as_name": "b_minutes_read_as_hours", "field": "b.minutes", "unit": "h" },
+                { "as_name": "total", "add": addends, "unit": unit }
+            ]
+        }));
+
+        let compiled = compiled(&composite, &children, &Window::legacy());
+
+        assert_eq!(
+            compiled.unit_of("total"),
+            expected,
+            "should read {expected:?} for {addends} with unit {unit}"
+        );
+    }
+}
+
+#[test]
+fn a_total_of_fields_in_different_units_is_refused() {
+    let children = [
+        (
+            "a",
+            per_org(
+                "activity_a",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                    json!({ "column": "seconds", "type": "int", "agg": "sum", "as_name": "seconds", "unit": "s" }),
+                ],
+            ),
+        ),
+        (
+            "b",
+            per_org(
+                "activity_b",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                    counted(),
+                ],
+            ),
+        ),
+    ];
+    let cases = [
+        (json!(["a_minutes", "a_seconds"]), "a_seconds"),
+        (json!(["a_minutes", "b_minutes", "b_count"]), "b_count"),
+        (json!(["b_count", "a_minutes"]), "a_minutes"),
+    ];
+
+    for (addends, odd) in cases {
+        let composite = over_both_orgs(json!({
+            "fields": [
+                { "as_name": "a_minutes", "field": "a.minutes" },
+                { "as_name": "a_seconds", "field": "a.seconds" },
+                { "as_name": "b_minutes", "field": "b.minutes" },
+                { "as_name": "b_count", "field": "b.count" },
+                { "as_name": "total", "add": addends }
+            ]
+        }));
+
+        let refusal = admitted(&composite, &children);
+
+        assert!(
+            matches!(
+                refusal,
+                Err(CompositeError::Units { ref as_name, ref other, .. })
+                    if as_name == "total" && other == odd
+            ),
+            "should refuse {addends} at {odd}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_total_compares_the_unit_a_column_holds_not_the_unit_a_pick_names() {
+    let children = [
+        (
+            "a",
+            per_org(
+                "activity_a",
+                &[],
+                &[
+                    json!({ "column": "seconds", "type": "int", "agg": "sum", "as_name": "seconds", "unit": "s" }),
+                ],
+            ),
+        ),
+        (
+            "b",
+            per_org(
+                "activity_b",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                ],
+            ),
+        ),
+    ];
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_seconds_read_as_minutes", "field": "a.seconds", "unit": "min" },
+            { "as_name": "b_minutes", "field": "b.minutes" },
+            { "as_name": "total", "add": ["a_seconds_read_as_minutes", "b_minutes"] }
+        ]
+    }));
+
+    let refusal = admitted(&composite, &children);
+
+    let Err(error) = refusal else {
+        panic!("should refuse to add seconds to minutes: {refusal:?}");
+    };
+    assert!(
+        error
+            .to_string()
+            .starts_with("`total` adds `a_seconds_read_as_minutes` (s) and `b_minutes` (min);"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_total_of_a_field_that_is_not_a_number_is_refused() {
+    let children = both_orgs(
+        &[],
+        &[
+            counted(),
+            json!({ "column": "opened", "type": "string", "agg": "max", "as_name": "latest" }),
+        ],
+    );
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_latest", "field": "a.latest" },
+            { "as_name": "b_count", "field": "b.count" },
+            { "as_name": "total", "add": ["b_count", "a_latest"] }
+        ]
+    }));
+
+    let refusal = admitted(&composite, &children);
+
+    assert!(
+        matches!(
+            refusal,
+            Err(CompositeError::NotANumber { ref as_name, ref name })
+                if as_name == "total" && name == "a_latest"
+        ),
+        "{refusal:?}"
+    );
 }

@@ -257,6 +257,64 @@ async fn a_windowed_composite_answers_each_team_once_per_bucket() {
 }
 
 #[tokio::test]
+async fn a_total_answers_a_member_that_one_source_has_with_that_sources_value() {
+    let Some(client) = live_client() else {
+        return;
+    };
+    let mut stand = Stand::new(client);
+    let schema = "(member String, spend Float64) ENGINE = MergeTree ORDER BY member";
+    let spend_a = stand
+        .table(
+            "spend_a",
+            schema,
+            &["('ada', 10)", "('ada', 5)", "('bob', 7)"],
+        )
+        .await;
+    let spend_b = stand.table("spend_b", schema, &["('cy', 20)"]).await;
+    let per_member = |table: &str| {
+        json!({
+            "table": table,
+            "fields": [
+                { "column": "member", "type": "string", "as_name": "member" },
+                { "column": "spend", "type": "float", "agg": "sum", "as_name": "spend" }
+            ],
+            "group_by": ["member"]
+        })
+    };
+    stand.metric("spend-a", &per_member(&spend_a)).await;
+    stand.metric("spend-b", &per_member(&spend_b)).await;
+    stand
+        .metric(
+            COMPOSITE,
+            &json!({
+                "combine": { "a": "spend-a", "b": "spend-b" },
+                "group_by": ["member"],
+                "fields": [
+                    { "as_name": "a_spend", "field": "a.spend" },
+                    { "as_name": "b_spend", "field": "b.spend" },
+                    { "as_name": "spend", "add": ["a_spend", "b_spend"] }
+                ],
+                "order_by": { "field": "spend", "direction": "desc" }
+            }),
+        )
+        .await;
+
+    let result = stand.run(People::new("identity"), &request(None)).await;
+
+    assert_eq!(result.columns, ["member", "a_spend", "b_spend", "spend"]);
+    assert_eq!(
+        cells(&result),
+        rows(&[
+            &["cy", "0", "20", "20"],
+            &["ada", "15", "0", "15"],
+            &["bob", "7", "0", "7"],
+        ])
+    );
+
+    stand.drop_all().await;
+}
+
+#[tokio::test]
 async fn a_child_resolving_people_by_name_combines_on_the_name() {
     let Some(client) = live_client() else {
         return;

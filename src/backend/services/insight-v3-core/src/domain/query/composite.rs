@@ -3,7 +3,7 @@ mod compiler;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -19,6 +19,7 @@ pub(crate) use compiler::Stacked;
 
 const FEWEST_COMBINED: usize = 2;
 const MOST_COMBINED: usize = 4;
+const FEWEST_ADDENDS: usize = 2;
 
 const RESERVED_PREFIX: &str = "__";
 
@@ -71,18 +72,25 @@ enum Field {
         percent: bool,
         unit: Option<Unit>,
     },
+    Total {
+        as_name: String,
+        addends: Vec<String>,
+        unit: Option<Unit>,
+    },
 }
 
 impl Field {
     fn as_name(&self) -> &str {
         match self {
-            Self::Pick { as_name, .. } | Self::Ratio { as_name, .. } => as_name,
+            Self::Pick { as_name, .. }
+            | Self::Ratio { as_name, .. }
+            | Self::Total { as_name, .. } => as_name,
         }
     }
 
     fn unit(&self) -> Option<Unit> {
         match self {
-            Self::Pick { unit, .. } | Self::Ratio { unit, .. } => *unit,
+            Self::Pick { unit, .. } | Self::Ratio { unit, .. } | Self::Total { unit, .. } => *unit,
         }
     }
 }
@@ -109,6 +117,8 @@ struct RawField {
     #[serde(default)]
     divide: Option<[String; 2]>,
     #[serde(default)]
+    add: Option<Vec<String>>,
+    #[serde(default)]
     percent: bool,
     #[serde(default)]
     unit: Option<Unit>,
@@ -118,8 +128,8 @@ impl TryFrom<RawField> for Field {
     type Error = CompositeError;
 
     fn try_from(raw: RawField) -> Result<Self, Self::Error> {
-        match (raw.field, raw.divide) {
-            (Some(read), None) if !raw.percent => {
+        match (raw.field, raw.divide, raw.add) {
+            (Some(read), None, None) if !raw.percent => {
                 let Some((alias, column)) = read.split_once('.') else {
                     return Err(CompositeError::Pick(read));
                 };
@@ -134,15 +144,35 @@ impl TryFrom<RawField> for Field {
                     unit: raw.unit,
                 })
             }
-            (None, Some([numerator, denominator])) => Ok(Self::Ratio {
+            (None, Some([numerator, denominator]), None) => Ok(Self::Ratio {
                 as_name: raw.as_name,
                 numerator,
                 denominator,
                 percent: raw.percent,
                 unit: raw.unit,
             }),
-            (Some(_), None) => Err(CompositeError::Percent(raw.as_name)),
-            (Some(_), Some(_)) | (None, None) => Err(CompositeError::FieldShape(raw.as_name)),
+            (None, None, Some(addends)) if !raw.percent => {
+                if addends.len() < FEWEST_ADDENDS {
+                    return Err(CompositeError::Addends(raw.as_name));
+                }
+                let mut named = BTreeSet::new();
+                if let Some(name) = addends.iter().find(|name| !named.insert(name.as_str())) {
+                    return Err(CompositeError::AddedTwice {
+                        as_name: raw.as_name,
+                        name: name.clone(),
+                    });
+                }
+
+                Ok(Self::Total {
+                    as_name: raw.as_name,
+                    addends,
+                    unit: raw.unit,
+                })
+            }
+            (Some(_), None, None) | (None, None, Some(_)) => {
+                Err(CompositeError::Percent(raw.as_name))
+            }
+            _ => Err(CompositeError::FieldShape(raw.as_name)),
         }
     }
 }
@@ -233,6 +263,14 @@ fn check_names(
                     }
                 }
             }
+            Field::Total { addends, .. } => {
+                if let Some(name) = addends.iter().find(|name| !values.contains(&name.as_str())) {
+                    return Err(CompositeError::Add {
+                        as_name: as_name.to_owned(),
+                        name: name.clone(),
+                    });
+                }
+            }
         }
         values.push(as_name);
     }
@@ -299,10 +337,14 @@ pub(crate) enum CompositeError {
     Key(String),
     #[error("a composite must have at least one field")]
     NoFields,
-    #[error("`{0}` must name exactly one of `field` or `divide`")]
+    #[error("`{0}` must name exactly one of `field`, `divide` or `add`")]
     FieldShape(String),
-    #[error("`{0}` reads a combined metric's column as it is; only a `divide` is a percentage")]
+    #[error("`{0}` is not a `divide`; only a `divide` is a percentage")]
     Percent(String),
+    #[error("`{0}` must add two or more earlier fields")]
+    Addends(String),
+    #[error("`{as_name}` adds `{name}` more than once; an `add` names each field once")]
+    AddedTwice { as_name: String, name: String },
     #[error("`{0}` must read a combined metric's column as `<alias>.<column>`")]
     Pick(String),
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
@@ -316,6 +358,21 @@ pub(crate) enum CompositeError {
     UnknownAlias { as_name: String, alias: String },
     #[error("`{as_name}` divides `{name}`, which no earlier field of this composite produces")]
     Divide { as_name: String, name: String },
+    #[error("`{as_name}` adds `{name}`, which no earlier field of this composite produces")]
+    Add { as_name: String, name: String },
+    #[error("`{as_name}` adds `{name}`, which is not a number")]
+    NotANumber { as_name: String, name: String },
+    #[error(
+        "`{as_name}` adds `{first}` ({first_unit}) and `{other}` ({other_unit}); every field it \
+         adds must hold the same unit, and a `unit` on a field changes its label, not its value"
+    )]
+    Units {
+        as_name: String,
+        first: String,
+        first_unit: String,
+        other: String,
+        other_unit: String,
+    },
     #[error("`{0}` is combined but no field reads it")]
     Unread(String),
     #[error("`{0}` cannot order the rows: it is not a column of this composite")]
