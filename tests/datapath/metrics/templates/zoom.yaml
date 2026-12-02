@@ -1,4 +1,5 @@
-# Reusable Zoom records (bronze_zoom.meetings, bronze_zoom.participants, bronze_zoom.users).
+# Reusable Zoom records (bronze_zoom.meetings, bronze_zoom.participants, bronze_zoom.users,
+# bronze_zoom.joined_meetings).
 # Bases list every schema field (unused = null). _airbyte_extracted_at sits in the future on purpose:
 # zoom__meeting_sessions only stitches meetings extracted within its lookback window of now().
 templates:
@@ -137,3 +138,18 @@ templates:
     user_created_at: null
     employee_unique_id: null
     last_client_version: null
+
+  zoom_joined_meeting:
+    _airbyte_raw_id: "00000000-0000-0000-0000-000000000000"
+    _airbyte_extracted_at: "2030-01-01T00:00:00"
+    _airbyte_meta: "{}"
+    _airbyte_generation_id: 0
+    uuid: null
+    id: null
+    user_id: null
+    user_email: null
+    join_time: null
+    leave_time: null
+    insight_tenant_id: "{{ tenant }}"
+    insight_source_id: "zoom-test"
+    unique_key: null

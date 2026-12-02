@@ -229,6 +229,8 @@ models:
           uuid until the meeting is stitched). Empty when the source reports
           only a daily count (M365). Gold emits one meetings_attended row per
           key, so a person who joined a meeting from two addresses counts it once.
+      - name: external_meeting_keys
+        description: "External meetings from attended_meeting_keys (Zoom only). Empty on M365 rows."
       - name: audio_duration_seconds
         description: >
           Seconds the participant spent with audio active.

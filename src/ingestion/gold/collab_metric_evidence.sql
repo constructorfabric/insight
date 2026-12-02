@@ -96,6 +96,7 @@ meeting_source AS (
         date AS metric_date,
         meetings_attended + ifNull(calls_count, 0) AS meetings_and_calls_attended,
         attended_meeting_keys,
+        external_meeting_keys,
         meetings_organized,
         -- INVARIANT: the Teams kinds add up to meetings_attended exactly: the
         -- splits are capped by the total, and whatever the total holds beyond
@@ -119,6 +120,10 @@ meeting_source AS (
             [tuple('tool', tool_value, tool_label), tuple('kind', tool_value, tool_label)]
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS tool_kind_dimensions,
+        CAST(
+            [tuple('tool', tool_value, tool_label), tuple('kind', 'zoom_external', 'Zoom external')]
+            AS Array(Tuple(key String, value String, label Nullable(String)))
+        ) AS external_kind_dimensions,
         CAST(
             [tuple('tool', tool_value, tool_label), tuple('kind', 'teams_scheduled', 'Teams scheduled')]
             AS Array(Tuple(key String, value String, label Nullable(String)))
@@ -428,7 +433,7 @@ attendance_measures AS (
         'meetings_attended' AS measure_key,
         toNullable(toFloat64(1)) AS value,
         toNullable(concat(insight_source_id, ':', meeting_key)) AS subject_key,
-        tool_kind_dimensions AS dimensions,
+        if(has(external_meeting_keys, meeting_key), external_kind_dimensions, tool_kind_dimensions) AS dimensions,
         'source_summary' AS granularity,
         'meeting' AS record_label,
         map('meeting', meeting_key) AS details

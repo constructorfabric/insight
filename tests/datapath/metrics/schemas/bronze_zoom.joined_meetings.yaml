@@ -1,0 +1,20 @@
+# Mirrors the bronze_zoom.joined_meetings table destination-clickhouse creates.
+schemas:
+  bronze_zoom.joined_meetings:
+    $schema: http://json-schema.org/draft-07/schema#
+    type: object
+    additionalProperties: false
+    properties:
+      _airbyte_raw_id: {type: string}
+      _airbyte_extracted_at: {type: string, format: date-time}
+      _airbyte_meta: {type: string}
+      _airbyte_generation_id: {type: integer}
+      uuid: {type: [string, "null"]}
+      id: {type: [number, "null"]}
+      user_id: {type: [string, "null"]}
+      user_email: {type: [string, "null"]}
+      join_time: {type: string}
+      leave_time: {type: [string, "null"]}
+      insight_tenant_id: {type: [string, "null"]}
+      insight_source_id: {type: [string, "null"]}
+      unique_key: {type: string}

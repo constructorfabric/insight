@@ -46,7 +46,9 @@ name: zoom
 # 7.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog, and `tenant_migration` renames the column of stored Bronze first.
-version: "7.2.0"
+# 7.3.0: new `joined_meetings` stream with external meetings (#4426).
+# MINOR per ADR-0015: republish + catalog refresh, no full refresh.
+version: "7.3.0"
 schedule: 0 3 * * *
 dbt_select: tag:zoom+
 workflow: sync

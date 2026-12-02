@@ -26,6 +26,10 @@ sources:
         freshness:
           warn_after: {count: 96, period: hour}
           error_after: {count: 168, period: hour}
+      - name: joined_meetings
+        description: "External meeting sessions our users joined. Times are `MM/DD/YYYY HH:MM`, UTC."
+        # INVARIANT: weeks without external meetings are normal.
+        freshness: null
 
 models:
   - name: zoom__users_snapshot
@@ -145,7 +149,9 @@ models:
       - name: attended_meeting_keys
         description: >
           The logical meetings meetings_attended counts, sorted; the same
-          company-time rule applies to both.
+          company-time rule applies to both. External meetings use their uuid.
+      - name: external_meeting_keys
+        description: "External meetings from attended_meeting_keys."
       - name: date
         tests:
           - not_null
@@ -161,6 +167,7 @@ models:
           Recurring meetings reusing the same ID across days remain separate
           logical meetings. Back-to-back PMI sessions with < 5-min gap may
           still be merged (known trade-off, see issue #258).
+          Includes external meetings, counted on the day of the first join.
       - name: meetings_organized
         description: >
           Meetings the user organized as host, from bronze_zoom.meetings, on
@@ -180,6 +187,7 @@ models:
           a session that crosses UTC midnight counts entirely on its join day.
           video_duration_seconds and screen_share_duration_seconds count the same
           overlap for sessions with a camera or a share.
+          External meetings add join-to-leave time, without video or share time.
 
 
   - name: zoom__guest_identity_inputs

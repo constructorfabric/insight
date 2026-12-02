@@ -20,7 +20,8 @@ WHERE (measure_key = 'meetings_attended' AND NOT arrayExists(d -> tupleElement(d
             OR (tupleElement(d, 1) = 'kind'
                 AND (measure_key != 'meetings_attended'
                     OR tupleElement(d, 2) NOT IN (
-                        'teams_scheduled', 'teams_adhoc', 'teams_other', 'teams_call', 'zoom'
+                        'teams_scheduled', 'teams_adhoc', 'teams_other', 'teams_call', 'zoom',
+                        'zoom_external'
                     )))
             OR tupleElement(d, 2) = ''
             OR tupleElement(d, 3) IS NULL

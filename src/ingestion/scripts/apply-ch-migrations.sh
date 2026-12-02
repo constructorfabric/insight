@@ -560,9 +560,24 @@ ALTER TABLE ${db}.${table} MODIFY COLUMN attended_meeting_keys Array(String) AFT
 SQL
 }
 
+# Same positional invariant: external_meeting_keys follows attended_meeting_keys.
+# INVARIANT: repairs releases without #4426 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
+heal_collab_meeting_external_keys() {
+  local db="$1" table="$2"
+  ch_table_exists "$db" "$table" || return 0
+  echo "  ${db}.${table}"
+  run_ch <<SQL
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS external_meeting_keys Array(String) AFTER attended_meeting_keys;
+ALTER TABLE ${db}.${table} MODIFY COLUMN external_meeting_keys Array(String) AFTER attended_meeting_keys;
+SQL
+}
+
 heal_collab_meeting_table staging m365__collab_meeting_activity
 heal_collab_meeting_table staging zoom__collab_meeting_activity
 heal_collab_meeting_table silver class_collab_meeting_activity
+heal_collab_meeting_external_keys staging m365__collab_meeting_activity
+heal_collab_meeting_external_keys staging zoom__collab_meeting_activity
+heal_collab_meeting_external_keys silver class_collab_meeting_activity
 
 echo "=== Healing collab-chat contract schema ==="
 # Same positional invariant: collab chat rows gained the account triple after

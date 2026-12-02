@@ -76,6 +76,9 @@
 
 {%- set participants = source('bronze_zoom', 'participants') %}
 {%- set meetings = source('bronze_zoom', 'meetings') %}
+{%- set joined_meetings = source('bronze_zoom', 'joined_meetings') %}
+{%- set joined_at = "parseDateTimeOrNull(join_time, '%m/%d/%Y %H:%i', 'UTC')" %}
+{%- set left_at = "parseDateTimeOrNull(leave_time, '%m/%d/%Y %H:%i', 'UTC')" %}
 WITH
 {%- if is_incremental() %}
 -- INVARIANT: the watermark is the source EXTRACT time, not the meeting date, because
@@ -103,6 +106,12 @@ dates_to_rebuild AS (
     SELECT DISTINCT toDate(parseDateTimeBestEffortOrNull(start_time), 'UTC') AS date
     FROM {{ meetings }}
     WHERE uuid IN (SELECT meeting_uuid FROM recently_extracted_meetings)
+    UNION DISTINCT
+    SELECT DISTINCT toDate({{ joined_at }}, 'UTC') AS date
+    FROM {{ joined_meetings }}
+    WHERE _airbyte_extracted_at
+          > {{ instance_incremental_watermark('collected_at', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}
+      AND {{ joined_at }} IS NOT NULL
 ),
 
 meetings_in_scope AS (
@@ -398,6 +407,77 @@ attended_days AS (
     GROUP BY insight_tenant_id, insight_source_id, person_key, date
 ),
 
+external_sessions AS (
+    -- INVARIANT: a meeting in bronze_zoom.meetings is internal.
+    SELECT
+        {{ bronze_tenant() }} AS insight_tenant_id,
+        insight_source_id,
+        uuid AS meeting_uuid,
+        lower(user_email) AS person_key,
+        user_email,
+        {{ joined_at }} AS joined_at,
+        {{ left_at }} AS left_at,
+        _airbyte_extracted_at AS extracted_at
+    FROM {{ joined_meetings }}
+    WHERE uuid IS NOT NULL AND uuid != ''
+      AND user_email IS NOT NULL AND user_email != ''
+      AND {{ joined_at }} IS NOT NULL
+      AND {{ left_at }} > {{ joined_at }}
+      AND (insight_tenant_id, insight_source_id, uuid) NOT IN (
+          SELECT {{ bronze_tenant() }}, insight_source_id, uuid
+          FROM {{ meetings }}
+          WHERE uuid IS NOT NULL
+      )
+    {%- if is_incremental() %}
+      AND toDate({{ joined_at }}, 'UTC') IN (SELECT date FROM dates_to_rebuild)
+    {%- endif %}
+    -- WORKAROUND: each sync reads the report again; keep the latest row.
+    ORDER BY _airbyte_extracted_at DESC
+    LIMIT 1 BY insight_tenant_id, insight_source_id, meeting_uuid, person_key, joined_at
+),
+
+external_presence AS (
+    -- INVARIANT: overlapping sessions of one person count once.
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        meeting_uuid,
+        person_key,
+        min(user_email) AS user_email,
+        toDate(min(joined_at), 'UTC') AS date,
+        arrayFold(
+            (merged, span) -> if(
+                length(merged) > 0 AND span.1 <= merged[-1].2,
+                arrayPushBack(arrayPopBack(merged), (merged[-1].1, greatest(merged[-1].2, span.2))),
+                arrayPushBack(merged, span)
+            ),
+            arraySort(groupArray((
+                toInt64(toUnixTimestamp(assumeNotNull(joined_at))),
+                toInt64(toUnixTimestamp(assumeNotNull(left_at)))
+            ))),
+            CAST([], 'Array(Tuple(Int64, Int64))')
+        ) AS presence_spans,
+        max(extracted_at) AS extracted_at
+    FROM external_sessions
+    GROUP BY insight_tenant_id, insight_source_id, meeting_uuid, person_key
+),
+
+external_days AS (
+    -- INVARIANT: Zoom reports only meetings with 2+ participants, so all time counts.
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        person_key,
+        date,
+        min(user_email) AS attendee_email,
+        toInt64(uniqExact(meeting_uuid)) AS meetings_attended,
+        arraySort(groupUniqArray(meeting_uuid)) AS external_meeting_keys,
+        toInt64(sum(arraySum(span -> span.2 - span.1, presence_spans))) AS audio_duration_seconds,
+        max(extracted_at) AS extracted_at
+    FROM external_presence
+    GROUP BY insight_tenant_id, insight_source_id, person_key, date
+),
+
 hosted_sessions AS (
     SELECT
         {{ bronze_tenant() }} AS insight_tenant_id,
@@ -467,12 +547,34 @@ person_days AS (
         toUInt8(1)                    AS from_attendance,
         meetings_attended,
         attended_meeting_keys,
+        CAST([] AS Array(String))     AS external_meeting_keys,
         audio_duration_seconds,
         video_duration_seconds,
         screen_share_duration_seconds,
         toInt64(0)                    AS meetings_organized,
         extracted_at
     FROM attended_days
+    UNION ALL
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        person_key,
+        date,
+        attendee_email                AS contact_email,
+        ''                            AS display_name,
+        'email'                       AS account_source_type,
+        ''                            AS account_source_id,
+        ''                            AS account_id,
+        toUInt8(1)                    AS from_attendance,
+        meetings_attended,
+        external_meeting_keys         AS attended_meeting_keys,
+        external_meeting_keys,
+        audio_duration_seconds,
+        toInt64(0)                    AS video_duration_seconds,
+        toInt64(0)                    AS screen_share_duration_seconds,
+        toInt64(0)                    AS meetings_organized,
+        extracted_at
+    FROM external_days
     UNION ALL
     SELECT
         insight_tenant_id,
@@ -487,6 +589,7 @@ person_days AS (
         toUInt8(0)                    AS from_attendance,
         toInt64(0)                    AS meetings_attended,
         CAST([] AS Array(String))     AS attended_meeting_keys,
+        CAST([] AS Array(String))     AS external_meeting_keys,
         toInt64(0)                    AS audio_duration_seconds,
         toInt64(0)                    AS video_duration_seconds,
         toInt64(0)                    AS screen_share_duration_seconds,
@@ -521,6 +624,7 @@ SELECT
     any(account_source_id) AS account_source_id,
     any(account_id) AS account_id,
     arraySort(groupUniqArrayArray(attended_meeting_keys)) AS attended_meeting_keys,
+    arraySort(groupUniqArrayArray(external_meeting_keys)) AS external_meeting_keys,
     toUnixTimestamp64Milli(now64()) AS _version
 FROM person_days
 {%- if is_incremental() %}

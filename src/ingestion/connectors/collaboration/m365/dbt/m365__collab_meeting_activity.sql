@@ -46,6 +46,7 @@ WITH newest_extract AS (
         '' AS account_id,
         -- The daily report names no meetings.
         CAST([] AS Array(String)) AS attended_meeting_keys,
+        CAST([] AS Array(String)) AS external_meeting_keys,
         toUnixTimestamp64Milli(now64()) AS _version,
         coalesce(isLicensed, false) = true AS licensed
     FROM {{ source('bronze_m365', 'teams_activity') }} FINAL
