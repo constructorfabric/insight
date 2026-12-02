@@ -71,13 +71,7 @@ impl MetricQuery {
             return Err(MetricQueryError::ClocklessWindow);
         }
 
-        if let Some(maximum) = self.maximum()?
-            && !maximum.allows(window)
-        {
-            return Err(MetricQueryError::RangeExceedsMaximum(
-                self.max_range.clone().unwrap_or_default(),
-            ));
-        }
+        self.check_maximum(window)?;
 
         if let Some(clock) = clock {
             let filters = self
@@ -99,6 +93,23 @@ impl MetricQuery {
             .transpose()
     }
 
+    fn check_maximum(&self, window: &Window) -> Result<(), MetricQueryError> {
+        let Some(maximum) = self.maximum()? else {
+            return Ok(());
+        };
+        let Window::Requested { asked, .. } = window else {
+            return Ok(());
+        };
+
+        // INVARIANT: a previous run is admitted exactly when its current run is admitted (a_previous_run_is_admitted_exactly_when_its_current_run_is_admitted).
+        if maximum.allows(*asked) {
+            return Ok(());
+        }
+        Err(MetricQueryError::RangeExceedsMaximum(
+            self.max_range.clone().unwrap_or_default(),
+        ))
+    }
+
     fn dataset_clock(
         &self,
         window: &Window,
@@ -111,13 +122,7 @@ impl MetricQuery {
             return Err(MetricQueryError::ClocklessWindow);
         }
 
-        if let Some(maximum) = self.maximum()?
-            && !maximum.allows(window)
-        {
-            return Err(MetricQueryError::RangeExceedsMaximum(
-                self.max_range.clone().unwrap_or_default(),
-            ));
-        }
+        self.check_maximum(window)?;
         if window.grain().is_some() && as_names.contains(BUCKET_COLUMN) {
             return Err(MetricQueryError::BucketAlias);
         }

@@ -12,16 +12,8 @@ use crate::domain::query::metric::{COMBINE_KEY, Metric};
 use crate::domain::query::metric_query::TableEngine;
 use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{CompiledQuery, MetricQuery, MetricQueryError, People};
-use crate::domain::query::time_window::{Bounds, Grain, Window};
+use crate::domain::query::time_window::Window;
 use crate::domain::violation::{Reason, Violation};
-
-const A_WINDOW: Window = Window::Requested {
-    bounds: Bounds::Finite {
-        from: chrono::DateTime::UNIX_EPOCH,
-        to: chrono::DateTime::UNIX_EPOCH,
-    },
-    grain: Some(Grain::Day),
-};
 
 pub(crate) async fn check(
     body: &Value,
@@ -87,7 +79,7 @@ async fn check_composite(
         .map_err(KindError::Composite)?;
     if children.dated() {
         children
-            .compile(composite, over.people, &A_WINDOW, over.database)
+            .compile(composite, over.people, &Window::EMPTY, over.database)
             .map_err(KindError::Composite)?;
     }
 
@@ -149,7 +141,7 @@ fn compiles(
 
     if dated {
         metric
-            .compile_window(people, &A_WINDOW, TableEngine::Other, over)
+            .compile_window(people, &Window::EMPTY, TableEngine::Other, over)
             .map_err(KindError::Compile)?;
         metric
             .undated_query(TableEngine::Other, over)

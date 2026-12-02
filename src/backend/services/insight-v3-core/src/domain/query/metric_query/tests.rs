@@ -3,7 +3,7 @@ use serde_json::json;
 use super::field::{MAX_IDENTIFIER_CHARS, coerce_value};
 use super::*;
 use crate::domain::query::metric_query::TableEngine;
-use crate::domain::query::time_window::{RequestedRange, Window};
+use crate::domain::query::time_window::{RequestedRange, Window, WindowRequest};
 
 fn query(value: serde_json::Value) -> MetricQuery {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("valid metric: {error}"))
@@ -296,6 +296,107 @@ fn finite_metric_caps_reject_wider_and_unbounded_windows() {
         ),
         Err(MetricQueryError::RangeExceedsMaximum(_))
     ));
+}
+
+fn admissions(range: &str, max_range: &str, now: &str) -> (bool, bool) {
+    let metric = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "max_range": max_range,
+        "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
+    }));
+    let at = chrono::DateTime::parse_from_rfc3339(now)
+        .unwrap_or_else(|error| panic!("`{now}` parses: {error}"))
+        .to_utc();
+    let current = WindowRequest::parse(Some(range), None)
+        .unwrap_or_else(|error| panic!("`{range}` parses: {error}"));
+    let previous = current
+        .clone()
+        .previous()
+        .unwrap_or_else(|error| panic!("`{range}` has a previous period: {error}"));
+
+    let admitted = |request: &WindowRequest| {
+        let window = request
+            .resolve(at)
+            .unwrap_or_else(|error| panic!("`{range}` resolves at {now}: {error}"));
+        match metric.compile_window(&people(), &window, TableEngine::MergeTree, None) {
+            Ok(_) => true,
+            Err(MetricQueryError::RangeExceedsMaximum(_)) => false,
+            Err(error) => panic!("only the maximum may refuse `{range}` at {now}: {error}"),
+        }
+    };
+
+    (admitted(&current), admitted(&previous))
+}
+
+#[test]
+fn a_calendar_month_the_maximum_admits_also_admits_the_longer_month_before() {
+    assert_eq!(
+        admissions("PMC", "P30D", "2026-12-02T09:00:00Z"),
+        (true, true),
+        "should admit November and the 31-day October before it"
+    );
+}
+
+#[test]
+fn a_calendar_month_wider_than_the_maximum_refuses_its_previous_month_too() {
+    assert_eq!(
+        admissions("PMC", "P30D", "2026-11-15T09:00:00Z"),
+        (false, false),
+        "should refuse October and the 30-day September before it"
+    );
+}
+
+#[test]
+fn a_rolling_range_admits_its_previous_period_as_it_admits_its_current_one() {
+    for (range, max_range, admitted) in [("P30D", "P30D", true), ("P1Y", "P30D", false)] {
+        assert_eq!(
+            admissions(range, max_range, "2026-09-10T15:00:00Z"),
+            (admitted, admitted),
+            "{range} under max_range {max_range}"
+        );
+    }
+}
+
+#[test]
+fn a_previous_run_is_admitted_exactly_when_its_current_run_is_admitted() {
+    let ranges = [
+        "PDC",
+        "P7D",
+        "P30D",
+        "PMC",
+        "PQC",
+        "P1Y",
+        "2026-10-01/2026-11-01",
+        "2027-02-01/2027-03-01",
+    ];
+    let maximums = ["P7D", "P30D", "P91D", "P1M", "P3M", "P1Y"];
+    let instants = [
+        "2026-01-01T00:00:00Z",
+        "2026-03-31T23:00:00Z",
+        "2026-04-30T23:00:00Z",
+        "2026-11-15T09:00:00Z",
+        "2026-12-02T09:00:00Z",
+        "2026-12-31T23:00:00Z",
+        "2027-02-28T12:00:00Z",
+        "2027-03-01T00:00:00Z",
+        "2027-05-10T09:00:00Z",
+        "2028-02-29T12:00:00Z",
+        "2028-03-01T00:00:00Z",
+        "2028-05-10T09:00:00Z",
+    ];
+
+    for range in ranges {
+        for max_range in maximums {
+            for now in instants {
+                let (current, previous) = admissions(range, max_range, now);
+                assert_eq!(
+                    current, previous,
+                    "{range} under max_range {max_range} at {now}: current admitted {current}, previous admitted {previous}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

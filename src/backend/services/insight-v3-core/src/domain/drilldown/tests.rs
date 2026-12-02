@@ -8,7 +8,7 @@ use crate::domain::query::metric_query::{
     ColumnKind, FilterBind, MetricQuery, People, RECORD_COLUMN, TWIN_COLUMN, TableEngine,
     carried_column,
 };
-use crate::domain::query::time_window::Window;
+use crate::domain::query::time_window::{RequestedRange, Window};
 
 fn column(key: &str, kind: ColumnKind) -> Column {
     Column {
@@ -347,10 +347,10 @@ fn the_fingerprint_moves_with_anything_a_page_is_bound_to() {
     let base = a_bound_page().digest();
     assert_eq!(base, a_bound_page().digest());
 
-    let unbounded = Window::Requested {
-        bounds: crate::domain::query::time_window::Bounds::Unbounded,
-        grain: None,
-    };
+    let unbounded = RequestedRange::AllTime
+        .resolve(chrono::DateTime::UNIX_EPOCH)
+        .unwrap_or_else(|error| panic!("an unbounded range resolves: {error}"))
+        .unbucketed();
     let cases = [
         (
             "the metric's name",

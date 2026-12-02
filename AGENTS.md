@@ -156,6 +156,8 @@ Tooling owns layout and correctness lints: rustfmt plus clippy pedantic (deny) i
 
 - Parse, don't validate: convert raw input into a typed shape at the boundary and pass the typed value through, never a raw string across layers.
 - States that cannot coexist are made unrepresentable in the type rather than checked at runtime.
+- Do not let code depend on a fact that is true only by coincidence. Example: a check that is correct only while two windows have the same length. Put the fact in a type, so that the wrong use does not compile. If a type cannot hold it, add a test that states the fact and fails when it breaks.
+- A change can alter what a value means: its length, unit, nullability, or the rows that a query returns. Then find every reader of that value, not only the callers of the function that makes it.
 
 ### Tests
 
