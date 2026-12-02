@@ -1,7 +1,7 @@
 {{ config(
     materialized='table',
     engine=insight_engine('MergeTree'),
-    order_by=['insight_source_id', 'issue_id'],
+    order_by=['insight_tenant_id', 'insight_source_id', 'issue_id'],
     schema=var('gold_database'),
     alias='task_issue_state',
     tags=['gold'],
