@@ -129,6 +129,9 @@ class TestCheckConnection:
 
 MALFORMED_CONFIGS = [
     {k: v for k, v in CONFIG.items() if k != "insight_tenant_id"},
+    {**CONFIG, "insight_tenant_id": ""},
+    {**CONFIG, "insight_tenant_id": "  "},
+    {**CONFIG, "insight_source_id": ""},
     {**CONFIG, "insight_source_id": {"owner": PERSONAL}},
     {**CONFIG, "hubspot_access_token": [PERSONAL]},
     {**CONFIG, "hubspot_start_date": {"by": PERSONAL}},

@@ -25,6 +25,7 @@ def _issue(
     value: object,
     field_type: str = "MultiEnumIssueCustomField",
     observed: str = "2026-01-10T00:00:00",
+    resolved: int | None = None,
 ) -> None:
     field = {
         "id": "issue-field",
@@ -44,7 +45,9 @@ def _issue(
             "reporter_id": "user-1",
             "project_id": "project-1",
             "custom_fields_json": json.dumps([field]),
-            "issue_json": json.dumps({"summary": "Synthetic issue", "description": "", "links": []}),
+            "issue_json": json.dumps(
+                {"summary": "Synthetic issue", "description": "", "links": [], "resolved": resolved}
+            ),
         },
         observed,
     )
@@ -339,3 +342,27 @@ def test_every_text_reference_of_two_tenants_resolves(case: Warehouse) -> None:
     _seed_text_classes(case)
 
     case.dbt("test", "--select", "assert_text_refs_resolve")
+
+
+RESOLUTIONS = {TENANT: 1767571200000, OTHER_TENANT: 1767657600000}
+
+
+def test_each_tenant_dates_a_closure_by_its_own_resolution_at_a_shared_instant(case: Warehouse) -> None:
+    for tenant, resolved in RESOLUTIONS.items():
+        _issue(
+            case,
+            tenant,
+            {"id": "fixed", "name": "Fixed", "isResolved": True, "$type": "StateBundleElement"},
+            "StateIssueCustomField",
+            resolved=resolved,
+        )
+    case.build()
+
+    found = _per_tenant(
+        case,
+        "SELECT insight_tenant_id, toString(toUnixTimestamp64Milli(event_at)) AS value"
+        " FROM staging.youtrack__task_field_history"
+        f" WHERE insight_source_id = '{SOURCE}' AND field_id = 'field-1' AND event_kind = 'snapshot_diff'",
+    )
+
+    assert found == {tenant: str(resolved) for tenant, resolved in RESOLUTIONS.items()}

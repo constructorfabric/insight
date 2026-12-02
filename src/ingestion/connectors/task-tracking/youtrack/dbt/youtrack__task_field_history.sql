@@ -36,7 +36,7 @@ WITH changes AS (
         {{ youtrack_timestamp("JSONExtractRaw(payload, 'resolved')") }} AS resolved_at
     -- INVARIANT: deduplicated by key, not FINAL; FINAL merges whole payloads in memory.
     FROM {{ ref('youtrack__issue_observations') }}
-    LIMIT 1 BY insight_source_id, issue_id, observed_at
+    LIMIT 1 BY insight_tenant_id, insight_source_id, issue_id, observed_at
 ), bounded_snapshots AS (
     -- known_at: the field's last event before the snapshot, or its previous snapshot.
     SELECT s.*, r.resolved_at AS resolved_at, nullIf(e.event_at, toDateTime64(0, 3)) AS last_event_at,

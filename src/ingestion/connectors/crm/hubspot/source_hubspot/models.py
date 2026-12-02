@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 RawRecord = dict[str, JsonValue]
+NonBlank = Annotated[str, Field(pattern=r"\S")]
 
 
 def _empty_list_if_null(value: object) -> object:
@@ -50,8 +51,8 @@ class _HubspotModel(BaseModel):
 
 
 class HubspotConfig(_HubspotModel):
-    insight_tenant_id: str
-    insight_source_id: str
+    insight_tenant_id: NonBlank
+    insight_source_id: NonBlank
     hubspot_access_token: str = Field(repr=False)
     hubspot_start_date: str | None = None
     hubspot_property_selection: str | None = None
