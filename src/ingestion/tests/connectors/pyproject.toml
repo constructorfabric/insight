@@ -10,10 +10,10 @@ readme = "README.md"
 # CI runs 3.12.
 requires-python = ">=3.10,<3.13"
 dependencies = [
-    # The line of the `airbyte/source-declarative-manifest` image the deployed
-    # nocode connectors run on; the mock suites must validate and behave as
-    # that runtime does. Bump in lockstep with the runtime, not the manifests.
-    "airbyte-cdk>=7.27.0,<8",
+    # INVARIANT: equals the major-7 `source-declarative-manifest` image in
+    # deploy/gitops/environments/local/airbyte-manifest-versions.sql.
+    # meta/test_cdk_pin.py fails when the two differ.
+    "airbyte-cdk==7.27.0",
     "pytest>=8.0",
     "freezegun>=1.5",
     # HttpMocker's transport backend — an optional extra of the CDK, required here.

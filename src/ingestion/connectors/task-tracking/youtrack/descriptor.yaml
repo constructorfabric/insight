@@ -30,7 +30,11 @@ name: youtrack
 # 3.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog, and `tenant_migration` renames the column of stored Bronze first.
-version: "3.2.0"
+# 3.3.0: the activity feed filter renders a bool. CDK 7.27 read a rendered None
+#   as true, so an issue target without idReadable added an empty term to the
+#   issue search. MINOR per ADR-0015: the manifest has to reach Airbyte, and no
+#   stored row changes meaning.
+version: "3.3.0"
 schedule: 0 2 * * *
 workflow: sync
 dbt_select: tag:youtrack+

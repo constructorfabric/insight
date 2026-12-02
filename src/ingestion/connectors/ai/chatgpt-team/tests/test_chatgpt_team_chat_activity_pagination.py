@@ -13,10 +13,20 @@ from __future__ import annotations
 
 import json
 
+import pytest
 import yaml
+from airbyte_cdk.sources.declarative.interpolation.jinja import JinjaInterpolation
 from airbyte_cdk.test.entrypoint_wrapper import EntrypointOutput
 from config import ACCOUNT_ID, PROXY_URL, ChatGptTeamConfigBuilder
-from connector_tests import ANY_QUERY_PARAMS, HttpMocker, HttpRequest, HttpResponse, connector_dir, load_fixture, read_stream
+from connector_tests import (
+    ANY_QUERY_PARAMS,
+    HttpMocker,
+    HttpRequest,
+    HttpResponse,
+    connector_dir,
+    load_fixture,
+    read_stream,
+)
 from freezegun import freeze_time
 
 _CONNECTOR = "ai/chatgpt-team"
@@ -31,6 +41,12 @@ _NEXT_CURSOR = "cursor-b"
 def _retriever() -> dict:
     manifest = yaml.safe_load((connector_dir(_CONNECTOR) / "connector.yaml").read_text())
     return next(s for s in manifest["streams"] if s.get("name") == _STREAM)["retriever"]
+
+
+def _query_id_predicate() -> str:
+    manifest = yaml.safe_load((connector_dir(_CONNECTOR) / "connector.yaml").read_text())
+    filters = manifest["definitions"]["chat_activity_error_handler"]["response_filters"]
+    return next(f for f in filters if f.get("action") == "FAIL")["predicate"]
 
 
 def _page_size() -> int:
@@ -88,6 +104,47 @@ def test_a_follow_up_page_sends_the_cursor_with_the_query_id(http_mocker: HttpMo
     emails = _read(http_mocker)
 
     assert sorted(emails) == sorted(first + second), "the walk did not read each person of the day once"
+
+
+def test_an_empty_last_page_ends_the_day(http_mocker: HttpMocker) -> None:
+    """A day with exactly one full page answers the follow-up with no users, no
+    next_cursor and a query_id. That is the normal end of a day, not a failure."""
+    page_size = _page_size()
+    first = _emails("first", page_size)
+
+    http_mocker.get(HttpRequest(_URL, query_params=_params(page_size)), _page(first, _NEXT_CURSOR, _QUERY_ID))
+    http_mocker.get(
+        HttpRequest(_URL, query_params=_params(page_size, cursor=_NEXT_CURSOR, query_id=_QUERY_ID)),
+        _page([], None, _QUERY_ID),
+    )
+
+    emails = _read(http_mocker)
+
+    assert sorted(emails) == sorted(first), "an empty last page must end the day green"
+
+
+def test_the_stop_condition_compares_against_the_page_size() -> None:
+    strategy = _retriever()["paginator"]["pagination_strategy"]
+
+    assert f"last_page_size < {strategy['page_size']}" in strategy["stop_condition"], (
+        f"the stop condition must name page_size {strategy['page_size']} as a literal: {strategy['stop_condition']}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ({"users": [], "next_cursor": None, "query_id": _QUERY_ID}, False),
+        ({"users": [], "next_cursor": "", "query_id": None}, False),
+        ({"users": [], "next_cursor": _NEXT_CURSOR, "query_id": _QUERY_ID}, False),
+        ({"users": [], "next_cursor": _NEXT_CURSOR, "query_id": None}, True),
+    ],
+)
+def test_the_query_id_check_renders_a_bool(response: dict, expected: bool) -> None:
+    """Older CDKs read a rendered None as true, so the check must render True or False."""
+    rendered = JinjaInterpolation().eval(_query_id_predicate(), config={}, response=response)
+
+    assert rendered is expected, f"should render {expected} for {response!r}, rendered {rendered!r}"
 
 
 def test_a_short_page_ends_the_day_even_with_a_next_cursor(http_mocker: HttpMocker) -> None:

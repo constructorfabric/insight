@@ -1239,7 +1239,9 @@ streams:
                       field_path: [activities]
                     record_filter:
                       type: RecordFilter
-                      condition: "{{ (record.get('target') or {}).get('$type') == 'Issue' and (record.get('target') or {}).get('idReadable') }}"
+                      # INVARIANT: the condition renders a bool. CDK 7.27 reads a rendered None as
+                      # true, so a target without idReadable reached the issue search.
+                      condition: "{{ (record.get('target') or {}).get('$type') == 'Issue' and (record.get('target') or {}).get('idReadable') not in (none, '') }}"
                 incremental_sync:
                   type: DatetimeBasedCursor
                   cursor_field: timestamp

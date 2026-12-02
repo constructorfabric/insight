@@ -81,8 +81,21 @@ written to the GitHub job summary on CI).
   `load_fixture(__file__, "name.json", **overrides)` and override only the
   fields the case exercises. Shapes come from real API payloads, values are
   synthetic — never commit real customer data, tokens, or hostnames.
-- The `airbyte-cdk` pin tracks the `airbyte/source-declarative-manifest` image
-  line the deployed nocode connectors run on; bump it with the runtime.
+- The harness pins `airbyte-cdk` to the exact version of the
+  `airbyte/source-declarative-manifest` image that Airbyte uses for major
+  version 7. The source of truth is
+  [`airbyte-manifest-versions.sql`](../../../../deploy/gitops/environments/local/airbyte-manifest-versions.sql).
+  `meta/test_cdk_pin.py` fails when the two differ. Change both in one commit.
+- Run a suite on a different CDK version with
+  `uv run --with airbyte-cdk==<version> python -m pytest <path>`.
+  Do not use `.venv/bin/pytest` for this: it keeps the CDK of the `.venv`.
+- Make every `condition`, `predicate` and `stop_condition` render `True` or
+  `False`. CDK 7.27 reads a rendered `None` as true, so
+  `{{ a and b.get('x') }}` passes when `x` is missing. Write
+  `{{ a and b.get('x') not in (none, '') }}`. `meta/test_condition_renders.py`
+  renders each one with every field missing and with every field present, and
+  fails on a result that is not a bool. Add an exception to its allowlist only
+  with a reason.
 - CDK interpolation literal-evals rendered Jinja values: a numeric-string id in
   `{{ record['id'] }}` becomes an `int` in the emitted record (and in the
   generated schema — cf. `jira_projects.project_id: number`).

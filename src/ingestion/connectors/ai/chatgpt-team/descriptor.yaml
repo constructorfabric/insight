@@ -124,7 +124,12 @@ name: chatgpt-team
 # 3.6.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog, and `tenant_migration` renames the column of stored Bronze first.
-version: "3.6.0"
+# 3.7.0: the chat activity walk reaches the end of a day again. The stop
+#   condition read a `page_size` variable that the CDK of the runtime image does
+#   not supply, and the query_id check rendered None, which that CDK reads as
+#   true. Each sync failed on the last page of a day. MINOR per ADR-0015: the
+#   manifest has to reach Airbyte, and no stored row changes meaning.
+version: "3.7.0"
 # Daily at 04:00 UTC — off-peak. The customer's proxy runs a single browser
 # instance, so we avoid scheduling chatgpt-team next to anything else that
 # may also hit it (same rationale as claude-team).
