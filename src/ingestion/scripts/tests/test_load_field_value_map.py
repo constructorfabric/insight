@@ -3,7 +3,7 @@
 Parsing, in-bundle de-duplication and the anti-join are free functions over
 values, so the whole decision logic is exercised without ClickHouse; only the
 statement text is asserted for the write path. The two-tenant load runs against
-a real ClickHouse when TENANT_MIGRATION_TEST_CH_URL is set.
+a real ClickHouse when INGESTION_SCRIPTS_TEST_CH_URL is set.
 """
 
 from __future__ import annotations
@@ -648,18 +648,18 @@ class TestBundleTenant:
         assert [line.split("\t")[0] for line in body.splitlines()] == [TENANT, OTHER_TENANT]
 
 
-LIVE_CH_URL = os.environ.get("TENANT_MIGRATION_TEST_CH_URL")
+LIVE_CH_URL = os.environ.get("INGESTION_SCRIPTS_TEST_CH_URL")
 
 
-@pytest.mark.skipif(not LIVE_CH_URL, reason="TENANT_MIGRATION_TEST_CH_URL is not set")
+@pytest.mark.skipif(not LIVE_CH_URL, reason="INGESTION_SCRIPTS_TEST_CH_URL is not set")
 class TestTwoTenantsLive:
     """One tenant's bundle never touches another tenant's rows, against a real ClickHouse."""
 
     @pytest.fixture
     def client(self, monkeypatch):
         monkeypatch.setenv("CLICKHOUSE_URL", LIVE_CH_URL)
-        monkeypatch.setenv("CLICKHOUSE_USER", os.environ.get("TENANT_MIGRATION_TEST_CH_USER", "default"))
-        monkeypatch.setenv("CLICKHOUSE_PASSWORD", os.environ.get("TENANT_MIGRATION_TEST_CH_PASSWORD", ""))
+        monkeypatch.setenv("CLICKHOUSE_USER", os.environ.get("INGESTION_SCRIPTS_TEST_CH_USER", "default"))
+        monkeypatch.setenv("CLICKHOUSE_PASSWORD", os.environ.get("INGESTION_SCRIPTS_TEST_CH_PASSWORD", ""))
         monkeypatch.delenv("CLICKHOUSE_CLUSTER_MODE", raising=False)
         execute, fetch_rows = _http_client()
         execute("CREATE DATABASE IF NOT EXISTS config")

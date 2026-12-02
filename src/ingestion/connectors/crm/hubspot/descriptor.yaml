@@ -14,7 +14,7 @@ name: hubspot
 #   destination adds it on the next sync, so no full refresh is needed.
 # 3.15.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 version: "3.17.0"
 type: cdk
 schedule: "0 6 * * *"

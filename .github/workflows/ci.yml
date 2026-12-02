@@ -526,9 +526,9 @@ jobs:
       - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
         working-directory: ${{ matrix.entry.root }}
         env:
-          TENANT_MIGRATION_TEST_CH_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
-          TENANT_MIGRATION_TEST_CH_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
-          TENANT_MIGRATION_TEST_CH_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          INGESTION_SCRIPTS_TEST_CH_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
+          INGESTION_SCRIPTS_TEST_CH_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          INGESTION_SCRIPTS_TEST_CH_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
         run: |
           set -uo pipefail
           mkdir -p "$GITHUB_WORKSPACE/coverage"

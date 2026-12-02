@@ -65,7 +65,6 @@ export CLICKHOUSE_CLUSTER_NAME="${CLICKHOUSE_CLUSTER_NAME:-}"
 
 source "$SCRIPT_DIR/lib/ch-topology.sh"
 source "$SCRIPT_DIR/lib/retired-relations.sh"
-source "$SCRIPT_DIR/lib/heal-identity-map-tenant.sh"
 source "$SCRIPT_DIR/lib/warehouse-floor.sh"
 
 bash "$SCRIPT_DIR/create-databases.sh"
@@ -93,9 +92,6 @@ echo "=== Dropping gold identity backups the views superseded ==="
 drop_superseded_gold_backup insight metric_entity_cohorts_current
 drop_superseded_gold_backup insight identity_resolution_coverage
 
-echo "=== Dropping identity map views that predate their tenant ==="
-heal_identity_map_tenants
-
 echo "=== Applying ClickHouse migrations ==="
 # A migration that creates a relation spells its engine family behind the
 # `/*@@REPLICATED@@*/` marker, which ch_render_topology expands for the
@@ -118,15 +114,6 @@ drop_retired_table_if_empty identity aliases
 # INVARIANT: bronze of zendesk connector 2.x, which 3.0.0 no longer writes; each drops only while empty.
 for table in support_tickets support_ticket_ids support_agents support_ticket_events zendesk_satisfaction_ratings; do
   drop_retired_table_if_empty bronze_zendesk "${table}"
-done
-# INVARIANT: bronze of the old Slack connector — `users` keyed by `slack_user_id`, `messages` by `user`,
-# and `channels`, which the current connector does not write. None carries `user_id`; the current
-# connector's `users` and `messages` do, and it recreates them on its first sync. Each drops only
-# while empty and in that old shape: one holding rows is left in place for an operator.
-for table in users messages channels; do
-  ch_table_exists bronze_slack "${table}" || continue
-  [[ -z "$(ch_column_type bronze_slack "${table}" user_id)" ]] || continue
-  drop_retired_table_if_empty bronze_slack "${table}"
 done
 # INVARIANT: can fire at the floor: any dropped materialized view leaves its inner table behind.
 drop_orphaned_inner_tables insight
@@ -267,8 +254,6 @@ SQL
 # Counts only the rows the pairs can actually fill: a key no issue stream ever
 # delivered stays NULL forever, and counting it would re-run the rebuild on
 # every deploy. Worklogs carry Jira's own issueId and count whenever it is set.
-# Bronze names its tenant `insight_tenant_id` and its source `insight_source_id`:
-# the pre-upgrade hook's tenant_migration renamed both before this runs.
 _jira_rows_needing_issue_id() {
   local table="$1" own="0" t=insight_tenant_id ti=insight_tenant_id tk=insight_tenant_id
   [[ "${table}" == "jira_worklogs" ]] && own="issueId IS NOT NULL"

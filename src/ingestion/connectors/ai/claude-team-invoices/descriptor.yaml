@@ -11,7 +11,7 @@ name: claude-team-invoices
 #   prices a seat's billed tier by.
 # 1.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 version: "1.3.0"
 type: cdk
 schedule: "0 4 * * *" # daily at 04:00 UTC — invoices are monthly; a daily pass keeps a new one within a day

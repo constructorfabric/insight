@@ -5,10 +5,10 @@
 # old table is rebuilt into the new shape here. Its rows exist nowhere else —
 # bronze forgets the first extraction as its parts merge — so this is a copy,
 # counted against the original, swapped in, counted again, and only then is the
-# original dropped. The tenant is the one the pre-upgrade tenant_migration
-# stamped on the old table; without it, it comes from the source's bronze rows,
-# a source bronze no longer holds keeps an empty tenant, and a source bronze
-# holds under more than one tenant refuses the heal.
+# original dropped. The tenant is the one the old table carries; without it,
+# it comes from the source's bronze rows, a source bronze no longer holds keeps
+# an empty tenant, and a source bronze holds under more than one tenant refuses
+# the heal.
 #
 # Guarded on the exact engine the topology needs, so a converged warehouse pays
 # one SELECT and a table left on the wrong family is rebuilt. Column order and

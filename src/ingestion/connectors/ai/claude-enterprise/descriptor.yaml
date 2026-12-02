@@ -21,10 +21,10 @@ name: claude-enterprise
 #   refreshed; nothing already stored changes meaning.
 # 3.4.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
 # MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 # 3.5.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 version: "3.5.0"
 schedule: "0 11 * * *"   # daily at 11:00 UTC — accommodates Anthropic's 10:00 UTC aggregation
 workflow: sync

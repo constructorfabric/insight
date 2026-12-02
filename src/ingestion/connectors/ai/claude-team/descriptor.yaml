@@ -119,10 +119,10 @@ name: claude-team
 #   both overage models keep full_refresh=false and are not rebuilt.
 # 5.1.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
 # MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 # 5.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 # 5.3.0: adds the claude_team_member_activity stream, one row per member per
 #   read, and its _org envelope, one row per page per read, and
 #   claude_team__ai_assistant_usage maps their chat and Cowork counters into

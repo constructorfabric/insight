@@ -7,7 +7,7 @@ type: cdk
 #   refreshed; nothing already stored changes meaning.
 # 1.27.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 version: "1.28.0"
 # On-prem Active Directory user directory via LDAP/LDAPS (ldap3).
 # Sibling of ms-entra (cloud Entra ID): same class_people / identity_inputs

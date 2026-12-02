@@ -266,8 +266,8 @@ COMPONENTS = [
         "lang": "python",
         "root": "src/ingestion/scripts",
         "cov_package": "load_field_value_map",
-        # The tenant migration's integration suite runs against a real
-        # ClickHouse (TENANT_MIGRATION_TEST_CH_URL) and skips without one.
+        # The live field-value-map tests run against a real ClickHouse
+        # (INGESTION_SCRIPTS_TEST_CH_URL) and skip without one.
         "live_ch": True,
         # The ClickHouse is a container, and the small runner has no Docker.
         "runner": "large",

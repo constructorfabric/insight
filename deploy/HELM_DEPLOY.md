@@ -116,8 +116,6 @@ Generate the tenant ID, then read the rest off the cluster. Each dependency may 
 
 A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Sign-in reads the tenant from the id_token claim named by `authenticator.oidc.tenantClaim`, default `tenant_id`, and falls back to this value only when the claim is absent — so if your IdP asserts that claim, give it this same UUID.
 
-An install that already holds data from a release that read the tenant from those keys moves to this value on its next deploy, by the chart's cutover hooks: see [TENANT_IDENTITY_UPGRADE.md](TENANT_IDENTITY_UPGRADE.md).
-
 ```sh
 uuidgen | tr '[:upper:]' '[:lower:]'    # no uuidgen? python3 -c 'import uuid; print(uuid.uuid4())'
 ```
@@ -383,7 +381,7 @@ helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
 
 - Add `--version <x.y.z>` to pin a chart release; omit it for the latest published one.
 - `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
-- The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.66 (or 0.6.126 on release-2026.09) first, then this release.
+- The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install

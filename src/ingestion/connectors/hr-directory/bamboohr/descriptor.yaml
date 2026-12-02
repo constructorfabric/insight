@@ -7,7 +7,7 @@ type: cdk
 #   refreshed; nothing already stored changes meaning.
 # 2.22.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 version: "2.23.0"
 schedule: 0 * * * *
 dbt_select: tag:bamboohr+

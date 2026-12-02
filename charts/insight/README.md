@@ -360,7 +360,7 @@ Before going to prod:
       Use `helm install --dry-run=server` to check whether Helm finds your Secret.
   - Rendering under a GitOps controller (`helm template`): set `deploymentMode: gitops` and `autoGenerate: false`, and supply the config Secrets out-of-band — the validator refuses `gitops` + `autoGenerate: true`.
 - [ ] Configure OIDC under `authenticator.oidc.*`: `issuerUrl`, `clientId`, `redirectUri`, and the client secret via a Secret (never inline in a committed values file).
-- [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID equal to the tenant your IdP asserts; the only tenant key the chart reads. Upgrading an install that already holds data: [`deploy/TENANT_IDENTITY_UPGRADE.md`](../../deploy/TENANT_IDENTITY_UPGRADE.md).
+- [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID equal to the tenant your IdP asserts; the only tenant key the chart reads.
 - [ ] Provide `insight-authenticator-signing-keys` (ES256 `current.pem`) — not auto-generated.
 - [ ] With `global.insightV3Core.deploy` on, on every install path — GitOps or imperative — provide `insight-v3-core-token` with a `token` key of at least 32 bytes (`openssl rand -hex 32`). The v3 Deployment reads it by `secretKeyRef` (`insightV3Core.ingest.tokenSecret` / `.tokenKey`); without the Secret the pod does not start. Rotation: [raw-data ingest guide](../../deploy/RAW_DATA_INGEST.md).
 - [ ] Attach routes to the shared Gateway: `gateway.route`, `frontend.route` (TLS terminates at the Gateway listener)

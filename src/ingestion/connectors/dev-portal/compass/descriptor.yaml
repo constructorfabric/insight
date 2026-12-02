@@ -13,10 +13,10 @@ type: nocode
 #   refreshed; nothing already stored changes meaning.
 # 1.2.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
 # MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 # 1.3.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 version: "1.3.0"
 # Daily is a floor, not a preference: the Compass event feed is a rolling
 # window with no backfill, so a skipped run loses deployment events for good.

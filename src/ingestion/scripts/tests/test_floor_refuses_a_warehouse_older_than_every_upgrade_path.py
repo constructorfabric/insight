@@ -67,7 +67,7 @@ def test_a_warehouse_below_the_floor_is_refused_by_name(tmp_path: Path) -> None:
     assert result.returncode != 0, result
     assert REACHED_THE_END not in result.stdout, "the hook carried on over a warehouse below the floor"
     assert "staging.cursor__ai_dev_usage.tool_label" in result.stderr, result.stderr
-    assert "0.7.66" in result.stderr and "0.6.126" in result.stderr, "the refusal must name the releases to go through"
+    assert "0.7.232" in result.stderr, "the refusal must name the release to go through"
 
 
 def test_a_probe_that_did_not_answer_is_not_read_as_at_the_floor(tmp_path: Path) -> None:
@@ -94,6 +94,12 @@ def test_the_probe_states_each_kind_of_fact(fact: str, tmp_path: Path) -> None:
     _, sent = run("", tmp_path)
 
     assert fact in sent, f"the floor probe should carry {fact}"
+
+
+def test_the_probe_refuses_the_column_names_before_the_tenant_cutover(tmp_path: Path) -> None:
+    _, sent = run("", tmp_path)
+
+    assert "name IN ('tenant_id', 'source_id')" in sent, "the floor probe should refuse a pre-cutover warehouse"
 
 
 def test_the_guard_runs_before_any_migration_or_heal() -> None:

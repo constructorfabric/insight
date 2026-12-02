@@ -8,9 +8,13 @@ releases whose shape it repairs and the condition under which it can be deleted.
 
 The floor is the oldest warehouse this release upgrades from, `CH_FLOOR_RELEASES`
 in [`lib/warehouse-floor.sh`](../../src/ingestion/scripts/lib/warehouse-floor.sh):
-umbrella 0.7.66 on main and 0.6.126 on release-2026.09. The hook refuses a
-warehouse below it before any migration or heal runs, and names the release to
-deploy first.
+umbrella 0.7.232. The hook refuses a warehouse below it before any migration or
+heal runs, and names the release to deploy first.
+
+The floor is also the last release with the tenant cutover. A warehouse that
+still has a `tenant_id` or `source_id` column in `bronze_*`, `config`,
+`staging`, `silver` or `insight` is below the floor. The cutover tables
+(`*__tenant_backup*`, `*__tenant_copy`) are not examined.
 
 ## Retired in #4062
 

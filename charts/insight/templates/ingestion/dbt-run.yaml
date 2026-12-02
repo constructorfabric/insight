@@ -38,10 +38,6 @@ spec:
           # "false" runs incremental.
           - name: dbt_full_refresh
             default: "false"
-          # The step's deadline; the tenant cutover's whole-graph rebuild
-          # passes a longer one.
-          - name: active_deadline_seconds
-            default: "7200"
           # Operator-pinned values from umbrella chart. Submitter may override
           # per-call but typically just submits and gets these defaults baked in
           # at chart-render time. `insight.<dep>.host/port` helpers resolve the
@@ -62,7 +58,7 @@ spec:
       synchronization:
         mutexes:
           - name: {{ `"ch-{{inputs.parameters.lock_group}}"` }}
-      activeDeadlineSeconds: {{ `"{{inputs.parameters.active_deadline_seconds}}"` }}
+      activeDeadlineSeconds: 7200
       outputs:
         parameters:
           - name: dbt-pod-uid

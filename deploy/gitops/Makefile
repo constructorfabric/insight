@@ -104,13 +104,8 @@ VALUES           ?= environments/$(ENV)/values.yaml
 CONNECTOR_SETTINGS ?= environments/$(ENV)/connector-settings.yaml
 UMBRELLA_VALUES  = -f $(VALUES) $(if $(wildcard $(CONNECTOR_SETTINGS)),-f $(CONNECTOR_SETTINGS))
 # Covers rollout waits plus the post-upgrade clickhouse-migrate hook, whose
-# heals can mutate large relations. Helm returns as soon as the release is ready,
-# so a long timeout costs only a failing deploy its wait. An upgrade that can cut the tenant over needs at least 3h, and no
-# --rollback-on-failure (deploy/TENANT_IDENTITY_UPGRADE.md): the chart is told
-# the timeout and refuses to render an upgrade below it.
-TIMEOUT          ?= 3h
-# TIMEOUT in seconds, for the chart: a Go duration of h, m and s parts (e.g. 3h, 2h30m, 10800s).
-TIMEOUT_SECONDS   = $(shell echo '$(TIMEOUT)' | awk '{ t = 0; s = $$0; while (match(s, /^[0-9]+[hms]/)) { n = substr(s, 1, RLENGTH - 1); u = substr(s, RLENGTH, 1); t += n * (u == "h" ? 3600 : u == "m" ? 60 : 1); s = substr(s, RLENGTH + 1) } if (s != "") t = 0; print t }')
+# heals can mutate large relations — give it room before --rollback-on-failure rolls back.
+TIMEOUT          ?= 30m
 RENDER_DIR       := .deploy
 
 # yq trap: `//` treats an explicit `false` as absent, so CREATE_NS/ATOMIC
@@ -129,10 +124,8 @@ CRED_MODE        := $(shell yq -r '.credentials.deploymentMode' $(VALUES) 2>/dev
 
 HELM_NS_FLAG     := $(if $(filter false,$(CREATE_NS)),,--create-namespace)
 # `--rollback-on-failure` rolls back to the PREVIOUS chart and deletes the pods holding the
-# failure's evidence — a downgrade here. It is off unless `deploy.atomic: true`:
-# a rollback during or after the tenant cutover's migration puts the previous
-# release on tables it cannot read (deploy/TENANT_IDENTITY_UPGRADE.md).
-HELM_ROLLBACK_FLAG := $(if $(filter true,$(ATOMIC)),--rollback-on-failure,)
+# failure's evidence — a downgrade here. `deploy.atomic: false` turns it off.
+HELM_ROLLBACK_FLAG := $(if $(filter false,$(ATOMIC)),,--rollback-on-failure)
 HELM_WAIT_FLAG     := $(if $(DEPLOY_WAIT),--wait=$(DEPLOY_WAIT),--wait)
 
 # Extra flags appended to helm invocations. Default empty.
@@ -717,7 +710,6 @@ deploy-insight: sync-clean vpn-up kube-ctx confirm values-present chart-present 
 		$(UMBRELLA_VALUES) \
 		$$(cat $(REALIP_ARGS)) \
 		$(HELM_WAIT_FLAG) $(HELM_ROLLBACK_FLAG) --timeout $(TIMEOUT) \
-		--set ingestion.tenantCutover.helmTimeoutSeconds=$(TIMEOUT_SECONDS) \
 		--history-max 10 \
 		2>&1 | tee $$LOG || rc=$$?; \
 	if [ "$$(yq -r '.system.loki // false' $(INVENTORY) 2>/dev/null)" = "true" ]; then \

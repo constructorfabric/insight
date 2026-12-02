@@ -120,10 +120,10 @@ name: chatgpt-team
 #   Airbyte, and no stored row changes meaning.
 # 3.5.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
 # MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 # 3.6.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog, and `tenant_migration` renames the column of stored Bronze first.
+# catalog.
 # 3.7.0: the chat activity walk reaches the end of a day again. The stop
 #   condition read a `page_size` variable that the CDK of the runtime image does
 #   not supply, and the query_id check rendered None, which that CDK reads as
