@@ -297,6 +297,20 @@ reconcile_cascade_delete() {
 # @cpt-end:cpt-insightspec-algo-reconcile-cascade-delete-cronworkflow:p1
 
 # ---------------------------------------------------------------------------
+# reconcile__json_field <field>
+# Prints a non-empty top-level field of the JSON object on stdin. Fails when
+# the input is not JSON or the field is empty, so a failed create is an error.
+# ---------------------------------------------------------------------------
+reconcile__json_field() {
+  python3 -c '
+import json, sys
+value = json.load(sys.stdin).get(sys.argv[1]) or ""
+print(value)
+sys.exit(0 if value else 1)
+' "$1"
+}
+
+# ---------------------------------------------------------------------------
 # reconcile_classify_change <current_cfg_json> <target_cfg_json>
 # Heuristic: any change in fields that re-tenant the source (host, db,
 # schema, account, workspace, organization, repository, stream slice) is
@@ -306,7 +320,7 @@ reconcile_cascade_delete() {
 reconcile_classify_change() {
   local current_json="$1" target_json="$2"
   python3 "${_RECONCILE_PY_DIR}/classify_change.py" \
-    "${current_json}" "${target_json}"
+    <(printf '%s' "${current_json}") <(printf '%s' "${target_json}")
 }
 
 # ---------------------------------------------------------------------------
@@ -814,7 +828,10 @@ reconcile_sources() {
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-name
   workspace_id="$(ab_workspace_id)"
-  sources_json="$(ab_list_sources "${workspace_id}")"
+  if ! sources_json="$(ab_list_sources "${workspace_id}")" || [[ -z "${sources_json}" ]]; then
+    reconcile__log ERROR "${connector_name}" "Source listing failed. Reconcile stops before a create."
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-name
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-none
@@ -831,9 +848,12 @@ for s in json.load(sys.stdin):
         "would create source ${expected_source_name}"
     else
       local created
-      created="$(ab_create_source "${workspace_id}" "${definition_id}" \
-                  "${expected_source_name}" "${target_cfg_json}")"
-      source_id="$(printf '%s' "${created}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("sourceId",""))')"
+      if ! created="$(ab_create_source "${workspace_id}" "${definition_id}" \
+                  "${expected_source_name}" "${target_cfg_json}")" \
+          || ! source_id="$(reconcile__json_field sourceId <<<"${created}")"; then
+        reconcile__log ERROR "${connector_name}" "source ${expected_source_name} create failed"
+        return 1
+      fi
       reconcile__log CHANGE "${connector_name}" "source ${source_id} created"
       _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
     fi
@@ -843,10 +863,13 @@ for s in json.load(sys.stdin):
   # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-none
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-stale-def
-  current_cfg_json="$(printf '%s' "${sources_json}" \
-    | python3 "${_RECONCILE_PY_DIR}/select_source_config_by_name.py" \
-        "${expected_source_name}")"
-  change_class="$(reconcile_classify_change "${current_cfg_json}" "${target_cfg_json}")"
+  if ! current_cfg_json="$(printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/select_source_config_by_name.py" \
+            "${expected_source_name}")" \
+      || ! change_class="$(reconcile_classify_change "${current_cfg_json}" "${target_cfg_json}")"; then
+    reconcile__log ERROR "${connector_name}" "source ${source_id} config diff failed — the source stays as it is"
+    return 1
+  fi
   case "${change_class}" in
     breaking)
       action="recreate"
@@ -880,16 +903,23 @@ for s in json.load(sys.stdin):
         reconcile__log CHANGE "${connector_name}" \
           "would update source ${source_id} with new credentials"
       else
-        ab_update_source "${source_id}" "${target_cfg_json}" \
-          "${expected_source_name}" >/dev/null
+        if ! ab_update_source "${source_id}" "${target_cfg_json}" \
+            "${expected_source_name}" >/dev/null; then
+          reconcile__log ERROR "${connector_name}" "source ${source_id} update failed — the source keeps its old config"
+          return 1
+        fi
         reconcile__log INFO "${connector_name}" "source ${source_id} updated"
         _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
       fi
       # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-return-update
       ;;
-    noop|*)
+    noop)
       action="noop"
       _RECONCILE_NOOP=$((_RECONCILE_NOOP + 1))
+      ;;
+    *)
+      reconcile__log ERROR "${connector_name}" "source ${source_id} config diff gave '${change_class}' — the source stays as it is"
+      return 1
       ;;
   esac
   printf '%s\t%s\n' "${action}" "${source_id}"
@@ -1313,28 +1343,32 @@ reconcile_recreate_with_state() {
 
   # If caller didn't supply, find the (single) connection for this source.
   if [[ -z "${connection_id}" ]]; then
-    local conns
-    conns="$(ab_list_connections "${workspace_id}")"
-    connection_id="$(printf '%s' "${conns}" \
-      | python3 "${_RECONCILE_PY_DIR}/select_connection_by_source.py" "${source_id}")"
+    if ! connection_id="$(ab_list_connections "${workspace_id}" \
+          | python3 "${_RECONCILE_PY_DIR}/select_connection_by_source.py" "${source_id}")"; then
+      reconcile__log ERROR "${source_name}" "Connection listing failed. The recreate stops before a delete."
+      return 1
+    fi
   fi
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
-  local state_json="" state_backup=""
+  # INVARIANT: the state goes to the backup Secret before the delete. A pass
+  # that stops after the delete leaves no source, and the next pass restores
+  # the state onto the connection it creates.
+  local state_json="" state_backed_up=0
   if [[ -n "${connection_id}" ]]; then
     if ! state_json="$(ab_get_state "${connection_id}")"; then
-      reconcile__log ERROR "${source_name}" "state export failed — aborting recreate"
+      reconcile__log ERROR "${source_name}" "State export for connection ${connection_id} failed. The recreate stops before a delete."
       return 1
     fi
-    # Persist the exported state to a 0600 tempfile *before* destructive
-    # ab_delete_source so an operator can re-import via the legacy
-    # /api/v1/state/create_or_update endpoint if a later step in this
-    # function fails and the in-memory state_json is lost.
-    state_backup="$(mktemp -t insight-state.XXXXXX)" \
-      && chmod 600 "${state_backup}" \
-      && printf '%s' "${state_json}" > "${state_backup}" \
-      || { reconcile__log ERROR "${source_name}" "state backup tempfile failed — aborting"; return 1; }
-    reconcile__log INFO "${source_name}" "state backup: ${state_backup}"
+  fi
+  if [[ -n "${connection_id}" ]] && reconcile_state_is_set "${state_json}"; then
+    if ! printf '%s' "${state_json}" | state_backup_put "${source_name}"; then
+      reconcile__log ERROR "${source_name}" \
+        "State backup to Secret ${RECONCILE_STATE_BACKUP_SECRET:-} failed. The recreate stops before a delete."
+      return 1
+    fi
+    reconcile__log INFO "${source_name}" "State of ${source_name} is in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}."
+    state_backed_up=1
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
 
@@ -1345,15 +1379,22 @@ reconcile_recreate_with_state() {
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-  ab_delete_source "${source_id}" >/dev/null
+  if ! ab_delete_source "${source_id}" >/dev/null; then
+    reconcile__log ERROR "${source_name}" "Delete of source ${source_id} failed. The recreate stops before a create."
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-create
   local new_source_json new_source_id
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-  new_source_json="$(ab_create_source "${workspace_id}" "${definition_id}" \
-                      "${source_name}" "${target_cfg_json}")"
-  new_source_id="$(printf '%s' "${new_source_json}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("sourceId",""))')"
+  if ! new_source_json="$(ab_create_source "${workspace_id}" "${definition_id}" \
+                      "${source_name}" "${target_cfg_json}")" \
+      || ! new_source_id="$(reconcile__json_field sourceId <<<"${new_source_json}")"; then
+    reconcile__log ERROR "${source_name}" \
+      "Source create failed after the delete. The state stays in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}; the next pass restores it."
+    return 1
+  fi
 
   # Airbyte connection re-created with scheduleType=manual; Argo
   # CronWorkflow is the sole scheduler (see bootstrap branch of
@@ -1366,24 +1407,21 @@ reconcile_recreate_with_state() {
   tags_json="$(ab_resolve_tags "${workspace_id}" "${tag_names_json}")"
   local new_conn_json new_connection_id
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-  new_conn_json="$(ab_create_connection "${workspace_id}" "${new_source_id}" \
+  if ! new_conn_json="$(ab_create_connection "${workspace_id}" "${new_source_id}" \
                     "${destination_id}" "${source_name}-conn" "${schedule_json}" \
-                    "${tags_json}" "" "${namespace_format}")"
-  new_connection_id="$(printf '%s' "${new_conn_json}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("connectionId",""))')"
+                    "${tags_json}" "" "${namespace_format}")" \
+      || ! new_connection_id="$(reconcile__json_field connectionId <<<"${new_conn_json}")"; then
+    reconcile__log ERROR "${source_name}" \
+      "Connection create for source ${new_source_id} failed. The state stays in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}; the next pass restores it."
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-create
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-import
-  if [[ -n "${state_json}" && -n "${new_connection_id}" ]]; then
-    # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-    # state restore failure on a fresh recreate means the new connection
-    # will resync from cursor zero; surface the error so an operator can
-    # re-import from the state_backup tempfile instead of silently
-    # losing cursors.
-    if ! ab_create_or_update_state "${new_connection_id}" "${state_json}" >/dev/null; then
-      reconcile__log ERROR "${source_name}" \
-        "state restore failed for new connection ${new_connection_id} — recover from ${state_backup}"
-      return 1
-    fi
+  # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
+  if [[ "${state_backed_up}" -eq 1 ]] \
+      && ! reconcile_restore_state_backup "${connector_name}" "${source_name}" "${new_connection_id}"; then
+    return 1
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-import
 
@@ -1624,11 +1662,17 @@ _reconcile_one_connector() {
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 1
   fi
-  injected_json="$(python3 -c 'import json, sys; print(json.dumps({**json.loads(sys.argv[1]), **json.loads(sys.argv[2])}, sort_keys=True))' \
-    "${injected_json}" "${settings_json}")"
+  # INVARIANT: a settings value can exceed the size of one exec argument, so
+  # config JSON reaches a helper through stdin or a file, never through argv.
+  if ! injected_json="$(python3 -c 'import json, sys; print(json.dumps({**json.load(open(sys.argv[1])), **json.load(open(sys.argv[2]))}, sort_keys=True))' \
+      <(printf '%s' "${injected_json}") <(printf '%s' "${settings_json}"))" || [[ -z "${injected_json}" ]]; then
+    reconcile__log ERROR "${name}" "cannot merge the settings into the injected platform fields — the source stays as it is"
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
 
   if [[ "${injected_json}" != "{}" ]]; then
-    if ! cfg_hash="$(python3 "${_RECONCILE_PY_DIR}/platform_cfg_hash.py" "${cfg_hash}" "${injected_json}")" \
+    if ! cfg_hash="$(printf '%s' "${injected_json}" | python3 "${_RECONCILE_PY_DIR}/platform_cfg_hash.py" "${cfg_hash}")" \
         || [[ -z "${cfg_hash}" ]]; then
       reconcile__log ERROR "${name}" "cannot fold the injected platform fields into the cfg-hash"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
@@ -1637,9 +1681,14 @@ _reconcile_one_connector() {
   fi
 
   local source_cfg_json
-  source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
-    --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
-    --injected "${injected_json}" <<<"${secret_data_json}")"
+  if ! source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
+      --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
+      --injected-file <(printf '%s' "${injected_json}") <<<"${secret_data_json}")" \
+      || [[ -z "${source_cfg_json}" ]]; then
+    reconcile__log ERROR "${name}" "cannot compose the source config — the source stays as it is"
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
 
   # Destination ClickHouse schema (bronze namespace) comes ONLY from
   # descriptor.connection.namespace — no bronze_<slug> fallback. Missing/empty

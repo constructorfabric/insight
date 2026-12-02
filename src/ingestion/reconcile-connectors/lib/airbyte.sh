@@ -595,7 +595,7 @@ print(json.dumps({
   "name": sys.argv[3],
   "connectionConfiguration": json.load(sys.stdin),
 }))
-' "${workspace_id}" "${definition_id}" "${name}")
+' "${workspace_id}" "${definition_id}" "${name}") || return 1
   ab__curl POST /api/v1/sources/create "${body}"
 }
 
@@ -617,7 +617,7 @@ payload = {
 if sys.argv[2]:
     payload["name"] = sys.argv[2]
 print(json.dumps(payload))
-' "${source_id}" "${name}")
+' "${source_id}" "${name}") || return 1
   ab__curl POST /api/v1/sources/update "${body}"
 }
 
@@ -731,13 +731,13 @@ ab_update_connection_sync_catalog() {
   if ! current="$(ab_get_connection "${connection_id}")"; then
     return 1
   fi
-  body=$(SYNC_CATALOG_ENV="${sync_catalog_json}" \
-         SOURCE_CATALOG_ID_ENV="${source_catalog_id}" python3 -c '
-import sys, os, json
+  body=$(python3 -c '
+import sys, json
 conn = json.load(sys.stdin)
-conn["syncCatalog"] = json.loads(os.environ["SYNC_CATALOG_ENV"])
-if os.environ["SOURCE_CATALOG_ID_ENV"]:
-    conn["sourceCatalogId"] = os.environ["SOURCE_CATALOG_ID_ENV"]
+with open(sys.argv[1]) as catalog:
+    conn["syncCatalog"] = json.load(catalog)
+if sys.argv[2]:
+    conn["sourceCatalogId"] = sys.argv[2]
 # /connections/update accepts a subset; keep only the fields Airbyte
 # requires for the update call. Forwarding the full response body works on
 # current versions but pruning to the documented update schema is safer.
@@ -750,7 +750,7 @@ allowed = {
 }
 payload = {k: v for k, v in conn.items() if k in allowed}
 print(json.dumps(payload))
-' <<<"${current}")
+' <(printf '%s' "${sync_catalog_json}") "${source_catalog_id}" <<<"${current}") || return 1
   ab__curl POST /api/v1/connections/update "${body}"
 }
 
@@ -1023,22 +1023,22 @@ payload = {
   "destinationId": sys.argv[3],
   "name":          sys.argv[4],
   "tags":          json.loads(sys.argv[6]),
-  "syncCatalog":   json.loads(sys.argv[7]),
+  "syncCatalog":   json.load(sys.stdin),
   "status":        "active",
 }
 schedule = json.loads(sys.argv[5]) or {}
 payload.update(schedule)
-ns_fmt = sys.argv[8]
+ns_fmt = sys.argv[7]
 if ns_fmt:
     payload["namespaceDefinition"] = "customformat"
     payload["namespaceFormat"]     = ns_fmt
-src_catalog_id = sys.argv[9]
+src_catalog_id = sys.argv[8]
 if src_catalog_id:
     payload["sourceCatalogId"] = src_catalog_id
 print(json.dumps(payload))
 ' "${workspace_id}" "${source_id}" "${destination_id}" "${name}" \
-  "${schedule_json}" "${tags_json}" "${sync_catalog_json}" "${namespace_format}" \
-  "${source_catalog_id}")
+  "${schedule_json}" "${tags_json}" "${namespace_format}" \
+  "${source_catalog_id}" <<<"${sync_catalog_json}") || return 1
   ab__curl POST /api/v1/connections/create "${body}"
 }
 
@@ -1088,9 +1088,9 @@ ab_create_or_update_state() {
 import sys, json
 payload = {
     "connectionId": sys.argv[1],
-    "connectionState": json.loads(sys.argv[2]),
+    "connectionState": json.load(sys.stdin),
 }
 print(json.dumps(payload))
-' "${connection_id}" "${state_json}")
+' "${connection_id}" <<<"${state_json}") || return 1
   ab__curl POST /api/v1/state/create_or_update "${body}"
 }

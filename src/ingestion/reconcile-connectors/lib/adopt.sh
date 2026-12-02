@@ -248,9 +248,13 @@ _adopt_one_connector() {
 for x in json.load(sys.stdin): print(x)')
 
   local matching_connections
-  matching_connections="$(python3 \
-    "${_ADOPT_LIB_DIR}/../python/match_connections_to_definitions.py" \
-    "${sources_json}" "${connections_json}" "${definition_ids_json}")"
+  if ! matching_connections="$(python3 \
+      "${_ADOPT_LIB_DIR}/../python/match_connections_to_definitions.py" \
+      <(printf '%s' "${sources_json}") <(printf '%s' "${connections_json}") \
+      <(printf '%s' "${definition_ids_json}"))"; then
+    log_line ERROR "${name}: matching connections to definitions failed"
+    return 1
+  fi
   if [[ -z "${matching_connections}" ]]; then
     adopt_warn_orphan "${name}" "no connection found for any of ${def_count} matching definition(s) — skipping"
     _ADOPT_SKIPPED=$((_ADOPT_SKIPPED + 1))

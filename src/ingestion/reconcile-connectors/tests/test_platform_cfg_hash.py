@@ -22,7 +22,7 @@ PROXY = {"git_proxy_url": "https://proxy.example.com", "git_proxy_token": "token
 def digest(secret_hash: str, injected: dict | str) -> subprocess.CompletedProcess[str]:
     injected_json = injected if isinstance(injected, str) else json.dumps(injected)
     return subprocess.run(
-        [sys.executable, str(SCRIPT), secret_hash, injected_json], capture_output=True, text=True, check=False
+        [sys.executable, str(SCRIPT), secret_hash], input=injected_json, capture_output=True, text=True, check=False
     )
 
 

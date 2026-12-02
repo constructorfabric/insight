@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Classify a source-config change as 'noop' / 'non-breaking' / 'breaking'.
 
-CLI: classify_change.py <current_json> <target_json>
+CLI: classify_change.py <current_json_path> <target_json_path>
 Stdout: 'noop' | 'breaking' | 'non-breaking'.
 
 Comparison rules:
@@ -21,10 +21,11 @@ Comparison rules:
     field drifted.
   - 'noop' fires when no drift detected.
 """
+
 import json
 import re
 import sys
-
+from pathlib import Path
 
 _BREAKING_RE = re.compile(
     r"^(host|hostname|database|schema|catalog|account|workspace|tenant|orgId|organization|repository|stream)$",
@@ -39,10 +40,10 @@ def _is_masked(v) -> bool:
 
 def main() -> int:
     if len(sys.argv) != 3:
-        sys.stderr.write("classify_change: expected 2 args (current, target)\n")
+        sys.stderr.write("classify_change: expected 2 args (current path, target path)\n")
         return 2
-    current = json.loads(sys.argv[1] or "{}")
-    target = json.loads(sys.argv[2] or "{}")
+    current = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8") or "{}")
+    target = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8") or "{}")
 
     drift_breaking = False
     drift_nonbreaking = False

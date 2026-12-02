@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fold injected platform fields into a Secret's cfg-hash.
 
-CLI:    platform_cfg_hash.py <secret_cfg_hash> <injected_json>
+CLI:    platform_cfg_hash.py <secret_cfg_hash>
+Stdin:  the injected fields as a JSON object.
 Stdout: hex SHA-256 digest, no trailing newline.
 Exit:   0 on success, 1 when injected_json is not a JSON object.
 
@@ -21,11 +22,11 @@ def platform_cfg_hash(secret_cfg_hash: str, injected: dict[str, str]) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("platform_cfg_hash: expected 2 args (secret_cfg_hash, injected_json)\n")
+    if len(sys.argv) != 2:
+        sys.stderr.write("platform_cfg_hash: expected 1 arg (secret_cfg_hash)\n")
         return 2
     try:
-        injected = json.loads(sys.argv[2] or "{}") or {}
+        injected = json.loads(sys.stdin.read() or "{}") or {}
     except json.JSONDecodeError as exc:
         sys.stderr.write(f"platform_cfg_hash: bad JSON: {exc}\n")
         return 1
