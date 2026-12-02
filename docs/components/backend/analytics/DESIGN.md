@@ -184,7 +184,7 @@ The service reads the gold, silver and identity relations and writes nothing the
 
 - [ ] `p1` - **ID**: `cpt-insightspec-constraint-analytics-tenant-claim`
 
-The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the single-tenant resolver; there is no tenant header. Every read of readings, drilldown, reports and absences carries the tenant predicate bound to the session tenant; there is no switch to turn it off. Custom SQL observations carry whatever tenant their author emits. The SQL explorer is not filtered by tenant.
+The tenant is the signed `tenant_id` claim of the gateway JWT, resolved by the single-tenant resolver; there is no tenant header. Every read of readings, drilldown, reports, absences, usage and person names goes through `insight_clickhouse::Client::scoped` with the caller's `SecurityContext`. The server then filters each relation the statement reads, in joins, CTEs and subqueries too, to the session tenant (`additional_table_filters`). A relation without the tenant column fails the read. There is no switch to turn it off. Custom SQL observations run under the same binding, and their rows carry whatever tenant column their author emits. The SQL explorer is not filtered by tenant.
 
 ## 3. Technical Architecture
 

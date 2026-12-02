@@ -232,6 +232,7 @@ async fn collect_rankings(
                 let comment = format!("metric-results:ranking:{}", ranking.key.rank_metric_key);
                 let outcome = match fetch_rows::<RankingQueryRow>(
                     &state,
+                    &req.ctx,
                     ranking.query,
                     QueryKind::Ranking,
                     &comment,
@@ -268,14 +269,19 @@ async fn execute_planned(
     match planned {
         PlannedQuery::PeriodBatch { items, query } => {
             let comment = batch_log_comment("period", &items);
-            let outcome =
-                match fetch_rows::<PeriodWideRow>(state, query, QueryKind::PeriodBatch, &comment)
-                    .await
-                {
-                    Ok(rows) => demux_period_rows(&items, rows, req.compare_to.is_some())
-                        .map_err(|e| assembly_failure(&e, &comment)),
-                    Err(absence) => Err(absence),
-                };
+            let outcome = match fetch_rows::<PeriodWideRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::PeriodBatch,
+                &comment,
+            )
+            .await
+            {
+                Ok(rows) => demux_period_rows(&items, rows, req.compare_to.is_some())
+                    .map_err(|e| assembly_failure(&e, &comment)),
+                Err(absence) => Err(absence),
+            };
             match outcome {
                 Ok(rows_by_item) => items
                     .iter()
@@ -289,14 +295,20 @@ async fn execute_planned(
         }
         PlannedQuery::PeerBatch { items, query } => {
             let comment = batch_log_comment("peer", &items);
-            let outcome =
-                match fetch_rows::<PeerWideRow>(state, query, QueryKind::PeerBatch, &comment).await
-                {
-                    Ok(rows) => {
-                        demux_peer_rows(&items, rows).map_err(|e| assembly_failure(&e, &comment))
-                    }
-                    Err(absence) => Err(absence),
-                };
+            let outcome = match fetch_rows::<PeerWideRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::PeerBatch,
+                &comment,
+            )
+            .await
+            {
+                Ok(rows) => {
+                    demux_peer_rows(&items, rows).map_err(|e| assembly_failure(&e, &comment))
+                }
+                Err(absence) => Err(absence),
+            };
             match outcome {
                 Ok(rows_by_item) => items
                     .iter()
@@ -344,37 +356,54 @@ async fn build_single_view(
             bucket, dimensions, ..
         } => {
             let comment = format!("metric-results:timeseries:{}", def.key());
-            let rows =
-                fetch_rows::<TimeseriesQueryRow>(state, query, QueryKind::Timeseries, &comment)
-                    .await?;
+            let rows = fetch_rows::<TimeseriesQueryRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::Timeseries,
+                &comment,
+            )
+            .await?;
             build_timeseries_view(def, req, bucket, &dimensions, rows)
                 .map_err(|e| assembly_failure(&e, &comment))
         }
         UnbatchedView::Breakdown { dimensions } => {
             let comment = format!("metric-results:breakdown:{}", def.key());
-            let rows =
-                fetch_rows::<BreakdownQueryRow>(state, query, QueryKind::Breakdown, &comment)
-                    .await?;
+            let rows = fetch_rows::<BreakdownQueryRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::Breakdown,
+                &comment,
+            )
+            .await?;
             build_breakdown_view(req, &dimensions, rows, &state.external_links)
                 .map_err(|e| assembly_failure(&e, &comment))
         }
         UnbatchedView::Rollup { dimensions } => {
             let comment = format!("metric-results:rollup:{}", def.key());
             let rows =
-                fetch_rows::<RollupQueryRow>(state, query, QueryKind::Rollup, &comment).await?;
+                fetch_rows::<RollupQueryRow>(state, &req.ctx, query, QueryKind::Rollup, &comment)
+                    .await?;
             build_rollup_view(&dimensions, rows).map_err(|e| assembly_failure(&e, &comment))
         }
         UnbatchedView::Histogram => {
             let comment = format!("metric-results:histogram:{}", def.key());
-            let rows =
-                fetch_rows::<HistogramQueryRow>(state, query, QueryKind::Histogram, &comment)
-                    .await?;
+            let rows = fetch_rows::<HistogramQueryRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::Histogram,
+                &comment,
+            )
+            .await?;
             Ok(build_histogram_view(req, rows))
         }
         UnbatchedView::PooledHistogram { dimensions } => {
             let comment = format!("metric-results:pooled-histogram:{}", def.key());
             let rows = fetch_rows::<PooledHistogramQueryRow>(
                 state,
+                &req.ctx,
                 query,
                 QueryKind::PooledHistogram,
                 &comment,
@@ -385,9 +414,14 @@ async fn build_single_view(
         }
         UnbatchedView::Unattributed => {
             let comment = format!("metric-results:unattributed:{}", def.key());
-            let rows =
-                fetch_rows::<UnattributedQueryRow>(state, query, QueryKind::Unattributed, &comment)
-                    .await?;
+            let rows = fetch_rows::<UnattributedQueryRow>(
+                state,
+                &req.ctx,
+                query,
+                QueryKind::Unattributed,
+                &comment,
+            )
+            .await?;
             build_unattributed_view(rows).map_err(|e| assembly_failure(&e, &comment))
         }
     }
@@ -437,6 +471,7 @@ fn view_result(
 
 async fn fetch_rows<T>(
     state: &Arc<AppState>,
+    ctx: &SecurityContext,
     query: CompiledQuery,
     kind: QueryKind,
     log_comment: &str,
@@ -444,7 +479,7 @@ async fn fetch_rows<T>(
 where
     T: serde::de::DeserializeOwned,
 {
-    fetch_json_rows(&state.ch, &query.sql, &query.params, kind, log_comment)
+    fetch_json_rows(&state.ch, ctx, &query.sql, &query.params, kind, log_comment)
         .await
         .map_err(|error| match error {
             QueryFetchError::Submit(message) | QueryFetchError::Fetch(message) => {

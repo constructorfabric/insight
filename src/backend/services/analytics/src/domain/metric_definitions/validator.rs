@@ -16,7 +16,7 @@ use crate::domain::metric_definitions::repository::{
     managed_definition_validation_specs, source_evidence_contracts, update_definition_status,
     update_definitions_for_source_status, update_evidence_status, update_source_status,
 };
-use crate::domain::metric_drilldown::with_evidence_query_limits;
+use crate::domain::metric_drilldown::with_system_evidence_query_limits;
 
 mod coverage;
 
@@ -442,7 +442,7 @@ impl MetricDefinitionValidator {
              FROM system.columns \
              WHERE database = ? AND table = ?"
         );
-        let mut query = self.ch.query(&sql);
+        let mut query = self.ch.system_query(&sql);
         query = query.bind(database).bind(table);
         let row: ColumnProbeRow = query.fetch_one().await?;
         if row.total_columns == 0 {
@@ -474,7 +474,7 @@ impl MetricDefinitionValidator {
         );
         let row: ColumnProbeRow = self
             .ch
-            .query(&sql)
+            .system_query(&sql)
             .bind(database)
             .bind(table)
             .fetch_one()
@@ -503,7 +503,8 @@ impl MetricDefinitionValidator {
         let observation_sql =
             evidence_observation_dates_sql(observation_database, observation_table, expected.len());
         let mut observation_query =
-            with_evidence_query_limits(self.ch.query(&observation_sql)).bind(source_key);
+            with_system_evidence_query_limits(self.ch.system_query(&observation_sql))
+                .bind(source_key);
         for measure in expected {
             observation_query = observation_query.bind(&measure.measure_key);
         }
@@ -513,7 +514,8 @@ impl MetricDefinitionValidator {
 
         let (database, table) = relation.table_ref();
         let sql = evidence_contract_sql(database, table, expected.len(), window_start.is_some());
-        let mut query = with_evidence_query_limits(self.ch.query(&sql)).bind(source_key);
+        let mut query =
+            with_system_evidence_query_limits(self.ch.system_query(&sql)).bind(source_key);
         for measure in expected {
             query = query.bind(&measure.measure_key);
         }
@@ -543,7 +545,11 @@ impl MetricDefinitionValidator {
     ) -> Result<MeasureDates, clickhouse::error::Error> {
         let (database, table) = relation.table_ref();
         let sql = measure_dates_sql(database, table, measure_keys.len());
-        let mut query = self.ch.query(&sql).bind(source_key).bind(entity_type);
+        let mut query = self
+            .ch
+            .system_query(&sql)
+            .bind(source_key)
+            .bind(entity_type);
         for measure_key in measure_keys {
             query = query.bind(*measure_key);
         }
@@ -583,7 +589,7 @@ impl MetricDefinitionValidator {
         let sql = dimension_coverage_sql(database, table, measure_windows.len());
         let mut query = self
             .ch
-            .query(&sql)
+            .system_query(&sql)
             .bind(dimension)
             .bind(source_key)
             .bind(entity_type);

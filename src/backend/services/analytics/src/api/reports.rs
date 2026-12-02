@@ -66,7 +66,7 @@ async fn build_preview(
     let mut preview_plan =
         plan_report(&preview_recipe, &preview_profiles, limits).map_err(map_planning_error)?;
     preview_plan.columns = full_plan.columns.clone();
-    let runner = ClickHouseReportQueryRunner::new(&state.ch);
+    let runner = ClickHouseReportQueryRunner::new(&state.ch, ctx);
     let execution = execute_report(
         &preview_recipe,
         &preview_plan,

@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 
 use super::metrics::{self, ErrorClass, QueryKind, QueryOutcome};
@@ -32,6 +33,7 @@ impl QueryFetchError {
 
 pub(crate) async fn fetch_json_rows<T>(
     client: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     sql: &str,
     params: &[String],
     kind: QueryKind,
@@ -41,7 +43,7 @@ where
     T: DeserializeOwned,
 {
     let started = Instant::now();
-    let result = fetch_json_rows_inner(client, sql, params, log_comment).await;
+    let result = fetch_json_rows_inner(client, ctx, sql, params, log_comment).await;
 
     match &result {
         Ok(_) => metrics::record_query(kind, QueryOutcome::Success, started.elapsed()),
@@ -55,6 +57,7 @@ where
 
 async fn fetch_json_rows_inner<T>(
     client: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     sql: &str,
     params: &[String],
     log_comment: &str,
@@ -62,7 +65,19 @@ async fn fetch_json_rows_inner<T>(
 where
     T: DeserializeOwned,
 {
-    let mut query = client.query(sql).with_setting("log_comment", log_comment);
+    let mut query = client
+        .scoped(ctx)
+        .and_then(|scoped| scoped.query(sql))
+        .and_then(|query| query.with_setting("log_comment", log_comment))
+        .map_err(|error| {
+            log_query_failure(
+                &error.to_string(),
+                log_comment,
+                sql,
+                "Tenant scope refused the ClickHouse query",
+            );
+            QueryFetchError::Submit(error.to_string())
+        })?;
     for param in params {
         query = query.bind(param.as_str());
     }

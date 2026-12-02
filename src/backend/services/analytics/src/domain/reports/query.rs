@@ -58,11 +58,12 @@ pub(crate) trait ReportQueryRunner: Sync {
 
 pub(crate) struct ClickHouseReportQueryRunner<'a> {
     client: &'a insight_clickhouse::Client,
+    ctx: &'a SecurityContext,
 }
 
 impl<'a> ClickHouseReportQueryRunner<'a> {
-    pub(crate) fn new(client: &'a insight_clickhouse::Client) -> Self {
-        Self { client }
+    pub(crate) fn new(client: &'a insight_clickhouse::Client, ctx: &'a SecurityContext) -> Self {
+        Self { client, ctx }
     }
 }
 
@@ -72,6 +73,7 @@ impl ReportQueryRunner for ClickHouseReportQueryRunner<'_> {
         let log_comment = format!("report:timeseries:{}", query.metric_key);
         let rows = match fetch_json_rows::<TimeseriesQueryRow>(
             self.client,
+            self.ctx,
             &query.compiled.sql,
             &query.compiled.params,
             QueryKind::Report,

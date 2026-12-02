@@ -41,7 +41,7 @@ async fn query_log_distinguishes_memory_and_query_errors_by_pod_tag() -> Result<
         let tag = format!("{tag_prefix}:pod={pod}");
         let sent = app
             .ch
-            .query("SELECT throwIf(1,?,toInt32(?))")
+            .system_query("SELECT throwIf(1,?,toInt32(?))")
             .bind(message)
             .bind(code)
             .with_setting("allow_custom_error_code_in_throwif", "1")
@@ -57,7 +57,7 @@ async fn query_log_distinguishes_memory_and_query_errors_by_pod_tag() -> Result<
         }
         stages.push(stage);
     }
-    app.ch.query("SYSTEM FLUSH LOGS").execute().await?;
+    app.ch.system_query("SYSTEM FLUSH LOGS").execute().await?;
     let end = Utc::now();
     for stage in &mut stages {
         stage.finished_at = Some(end);
@@ -105,14 +105,14 @@ async fn query_lookup_tolerates_clock_skew_at_both_stage_boundaries() -> Result<
     let before = Utc::now();
     let sent = app
         .ch
-        .query("SELECT throwIf(1,'User memory limit exceeded',toInt32(241))")
+        .system_query("SELECT throwIf(1,'User memory limit exceeded',toInt32(241))")
         .with_setting("allow_custom_error_code_in_throwif", "1")
         .with_setting("log_comment", &tag)
         .execute()
         .await;
     assert!(sent.is_err(), "the fixture query should fail");
     let after = Utc::now();
-    app.ch.query("SYSTEM FLUSH LOGS").execute().await?;
+    app.ch.system_query("SYSTEM FLUSH LOGS").execute().await?;
     for (offset, expected) in [(-90, false), (-30, true), (30, true), (90, false)] {
         let skew = chrono::Duration::seconds(offset);
         let failure = query(&app.ch, "", &tag, before + skew, after + skew).await?;
@@ -139,13 +139,13 @@ async fn identity_failure_is_recovered_from_a_late_query_log_after_restart() -> 
     let tag = format!("insight:sync={uid}:stage=identity-seed:pod={pod}");
     let sent = app
         .ch
-        .query("SELECT throwIf(1,'fixture',toInt32(47))")
+        .system_query("SELECT throwIf(1,'fixture',toInt32(47))")
         .with_setting("allow_custom_error_code_in_throwif", "1")
         .with_setting("log_comment", &tag)
         .execute()
         .await;
     assert!(sent.is_err(), "the fixture query should fail");
-    app.ch.query("SYSTEM FLUSH LOGS").execute().await?;
+    app.ch.system_query("SYSTEM FLUSH LOGS").execute().await?;
     let mut restarted = fixture_state().await?;
     restarted.cluster.namespace = app.cluster.namespace.clone();
     drop(app);
@@ -283,13 +283,15 @@ async fn fixture_state() -> Result<AppState> {
 }
 
 async fn log_query(ch: &insight_clickhouse::Client, tag: &str, count: u64) -> Result<u64> {
-    ch.query("SELECT length(groupArray(toString(number))) FROM numbers(?) SETTINGS max_threads=1")
-        .bind(count)
-        .with_setting("log_comment", tag)
-        .execute()
-        .await?;
-    ch.query("SYSTEM FLUSH LOGS").execute().await?;
-    Ok(ch.query(
+    ch.system_query(
+        "SELECT length(groupArray(toString(number))) FROM numbers(?) SETTINGS max_threads=1",
+    )
+    .bind(count)
+    .with_setting("log_comment", tag)
+    .execute()
+    .await?;
+    ch.system_query("SYSTEM FLUSH LOGS").execute().await?;
+    Ok(ch.system_query(
         "SELECT max(memory_usage) FROM system.query_log WHERE log_comment=? AND type='QueryFinish'"
     ).bind(tag).fetch_one().await?)
 }

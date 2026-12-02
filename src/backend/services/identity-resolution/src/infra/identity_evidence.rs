@@ -3,6 +3,7 @@ use std::time::Duration;
 use clickhouse::Row;
 use insight_clickhouse::{Client, Config, MissingRelation};
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::review_queue::AccountDescription;
@@ -77,8 +78,7 @@ const FOLD_SQL_TEMPLATE: &str = r"
             AND lengthUTF8(value) <= {MAX_ID_CHARS}
         )                                               AS binding_id
     FROM identity.identity_inputs
-    WHERE insight_tenant_id = toUUID(?)
-      AND source_account_id IS NOT NULL AND source_account_id != ''
+    WHERE source_account_id IS NOT NULL AND source_account_id != ''
     GROUP BY source_type, source_id, account_id
 ";
 
@@ -165,24 +165,27 @@ pub struct AfterAccount<'a> {
     pub account_id: &'a str,
 }
 
+#[must_use]
+pub fn evidence_client(url: &str, database: &str, user: &str, password: &str) -> Client {
+    let mut config = Config::new(url, database).with_query_timeout(READ_TIMEOUT);
+    if !user.is_empty() {
+        config = config.with_auth(user, password);
+    }
+    Client::new(config)
+}
+
 pub struct ClickHouseEvidenceReader {
     client: Client,
-    tenant: Uuid,
+    ctx: SecurityContext,
 }
 
 impl ClickHouseEvidenceReader {
     #[must_use]
-    pub fn new(client: Client, tenant: Uuid) -> Self {
-        Self { client, tenant }
-    }
-
-    #[must_use]
-    pub fn connect(url: &str, database: &str, user: &str, password: &str, tenant: Uuid) -> Self {
-        let mut config = Config::new(url, database).with_query_timeout(READ_TIMEOUT);
-        if !user.is_empty() {
-            config = config.with_auth(user, password);
+    pub fn new(client: Client, ctx: &SecurityContext) -> Self {
+        Self {
+            client,
+            ctx: ctx.clone(),
         }
-        Self::new(Client::new(config), tenant)
     }
 
     pub async fn accounts(&self) -> anyhow::Result<EvidenceSnapshot> {
@@ -193,8 +196,8 @@ impl ClickHouseEvidenceReader {
         );
         let read = self
             .client
-            .query(&sql)
-            .bind(self.tenant.to_string())
+            .scoped(&self.ctx)?
+            .query(&sql)?
             .fetch_all()
             .await;
         let rows: Vec<FoldedRow> = match read {
@@ -241,8 +244,7 @@ impl ClickHouseEvidenceReader {
 const EXISTS_SQL: &str = r"
     SELECT count() AS hits
     FROM identity.identity_inputs
-    WHERE insight_tenant_id = toUUID(?)
-      AND insight_source_type = ?
+    WHERE insight_source_type = ?
       AND toString(insight_source_id) = ?
       AND source_account_id = ?
     LIMIT 1
@@ -251,8 +253,7 @@ const EXISTS_SQL: &str = r"
 const SOURCES_SQL: &str = r"
     SELECT DISTINCT ifNull(insight_source_type, '') AS source_type
     FROM identity.identity_inputs
-    WHERE insight_tenant_id = toUUID(?)
-      AND source_account_id IS NOT NULL AND source_account_id != ''
+    WHERE source_account_id IS NOT NULL AND source_account_id != ''
       AND ifNull(insight_source_type, '') != ''
     ORDER BY source_type
 ";
@@ -360,7 +361,7 @@ impl ClickHouseEvidenceReader {
     ) -> anyhow::Result<AccountPage> {
         let sql = list_sql(needle.is_some(), !sources.is_empty(), after.is_some());
 
-        let mut query = self.client.query(&sql).bind(self.tenant.to_string());
+        let mut query = self.client.scoped(&self.ctx)?.query(&sql)?;
         if !sources.is_empty() {
             query = query.bind(sources);
         }
@@ -406,8 +407,8 @@ impl ClickHouseEvidenceReader {
     pub async fn has_account(&self, account: &SourceAccountKey) -> anyhow::Result<bool> {
         let row: Result<Option<CountRow>, _> = self
             .client
-            .query(EXISTS_SQL)
-            .bind(self.tenant.to_string())
+            .scoped(&self.ctx)?
+            .query(EXISTS_SQL)?
             .bind(account.source_type.as_str())
             .bind(account.source_id.to_string())
             .bind(account.account_id.as_str())
@@ -424,8 +425,8 @@ impl ClickHouseEvidenceReader {
     pub async fn sources(&self) -> anyhow::Result<Vec<String>> {
         let read = self
             .client
-            .query(SOURCES_SQL)
-            .bind(self.tenant.to_string())
+            .scoped(&self.ctx)?
+            .query(SOURCES_SQL)?
             .fetch_all()
             .await;
         let rows: Vec<SourceTypeRow> = match read {
@@ -436,42 +437,44 @@ impl ClickHouseEvidenceReader {
 
         Ok(rows.into_iter().map(|row| row.source_type).collect())
     }
+}
 
-    pub async fn observed_account(
-        &self,
-        source_type: &str,
-        account_id: &str,
-    ) -> anyhow::Result<Option<ObservedAccount>> {
-        let row: Result<Option<ObservedRow>, _> = self
-            .client
-            .query(OBSERVED_ACCOUNT_SQL)
-            .bind(self.tenant.to_string())
-            .bind(source_type)
-            .bind(account_id)
-            .fetch_optional()
-            .await;
+pub async fn observed_account(
+    client: &Client,
+    tenant: Uuid,
+    source_type: &str,
+    account_id: &str,
+) -> anyhow::Result<Option<ObservedAccount>> {
+    // SAFETY: the caller is a service, not the tenant. The tenant is the
+    // provisioning tenant that `login_bootstrap::provisioning_tenant` checked.
+    let row: Result<Option<ObservedRow>, _> = client
+        .system_query(OBSERVED_ACCOUNT_SQL)
+        .bind(tenant.to_string())
+        .bind(source_type)
+        .bind(account_id)
+        .fetch_optional()
+        .await;
 
-        let found = match row {
-            Ok(found) => found,
-            Err(e) if MissingRelation::from_error(&e).is_some() => None,
-            Err(e) => return Err(e.into()),
-        };
+    let found = match row {
+        Ok(found) => found,
+        Err(e) if MissingRelation::from_error(&e).is_some() => None,
+        Err(e) => return Err(e.into()),
+    };
 
-        let Some(row) = found.filter(|r| !r.source_id.trim().is_empty()) else {
-            return Ok(None);
-        };
+    let Some(row) = found.filter(|r| !r.source_id.trim().is_empty()) else {
+        return Ok(None);
+    };
 
-        let source_id = Uuid::parse_str(row.source_id.trim())?;
-        if source_id.is_nil() {
-            return Ok(None);
-        }
-
-        Ok(Some(ObservedAccount {
-            source_id,
-            is_closed: row.latest_op == "DELETE",
-            email: non_empty(row.email),
-        }))
+    let source_id = Uuid::parse_str(row.source_id.trim())?;
+    if source_id.is_nil() {
+        return Ok(None);
     }
+
+    Ok(Some(ObservedAccount {
+        source_id,
+        is_closed: row.latest_op == "DELETE",
+        email: non_empty(row.email),
+    }))
 }
 
 fn non_empty(value: String) -> Option<String> {
@@ -486,42 +489,53 @@ fn non_empty(value: String) -> Option<String> {
 mod tests {
     use super::*;
 
-    const TENANT_PREDICATE: &str = "insight_tenant_id = toUUID(?)";
-
-    #[test]
-    fn every_evidence_read_sees_only_the_callers_tenant() {
-        for (read, sql) in [
+    fn scoped_reads() -> [(&'static str, String); 4] {
+        [
             ("fold", fold_sql()),
             ("listing", list_sql(true, true, true)),
             ("sources", SOURCES_SQL.to_owned()),
             ("existence", EXISTS_SQL.to_owned()),
-            ("login bootstrap", OBSERVED_ACCOUNT_SQL.to_owned()),
-        ] {
+        ]
+    }
+
+    #[test]
+    fn every_scoped_evidence_read_is_one_the_tenant_scope_accepts() -> anyhow::Result<()> {
+        let client = Client::new(Config::new("http://localhost:8123", "identity"));
+        let ctx = SecurityContext::builder()
+            .subject_id(Uuid::from_u128(1))
+            .subject_tenant_id(Uuid::from_u128(2))
+            .build()?;
+
+        for (read, sql) in scoped_reads() {
             assert!(
-                sql.contains(TENANT_PREDICATE),
-                "should scope to one tenant: {read}"
+                client.scoped(&ctx)?.query(&sql).is_ok(),
+                "the tenant scope should accept: {read}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_scoped_evidence_read_binds_no_tenant_of_its_own() {
+        for (read, sql) in scoped_reads() {
+            assert!(
+                !sql.contains("insight_tenant_id"),
+                "the scope binds the tenant, not the SQL: {read}"
             );
         }
     }
 
     #[test]
-    fn the_tenant_is_the_first_value_every_evidence_read_binds() {
-        for (read, sql) in [
-            ("fold", fold_sql()),
-            ("listing", list_sql(true, true, true)),
-            ("sources", SOURCES_SQL.to_owned()),
-            ("existence", EXISTS_SQL.to_owned()),
-            ("login bootstrap", OBSERVED_ACCOUNT_SQL.to_owned()),
-        ] {
-            let first_placeholder = sql.find('?');
-            let tenant_placeholder = sql
-                .find(TENANT_PREDICATE)
-                .map(|at| at + TENANT_PREDICATE.len() - 2);
-            assert_eq!(
-                first_placeholder, tenant_placeholder,
-                "the tenant must be bound first: {read}"
-            );
-        }
+    fn the_login_bootstrap_read_binds_the_provisioning_tenant_first() {
+        const TENANT_PREDICATE: &str = "insight_tenant_id = toUUID(?)";
+
+        let first_placeholder = OBSERVED_ACCOUNT_SQL.find('?');
+        let tenant_placeholder = OBSERVED_ACCOUNT_SQL
+            .find(TENANT_PREDICATE)
+            .map(|at| at + TENANT_PREDICATE.len() - 2);
+
+        assert!(tenant_placeholder.is_some());
+        assert_eq!(first_placeholder, tenant_placeholder);
     }
 
     #[test]
@@ -646,13 +660,13 @@ mod tests {
     #[test]
     fn every_placeholder_of_the_listing_has_a_value_bound_to_it() {
         for (case, filtered, by_source, resuming, expected) in [
-            ("browse", false, false, false, 2),
-            ("search", true, false, false, 2 + needle_probes()),
-            ("browse, resumed", false, false, true, 6),
-            ("search, resumed", true, false, true, 6 + needle_probes()),
-            ("browse one source", false, true, false, 3),
-            ("search one source", true, true, false, 3 + needle_probes()),
-            ("everything on", true, true, true, 7 + needle_probes()),
+            ("browse", false, false, false, 1),
+            ("search", true, false, false, 1 + needle_probes()),
+            ("browse, resumed", false, false, true, 5),
+            ("search, resumed", true, false, true, 5 + needle_probes()),
+            ("browse one source", false, true, false, 2),
+            ("search one source", true, true, false, 2 + needle_probes()),
+            ("everything on", true, true, true, 6 + needle_probes()),
         ] {
             assert_eq!(
                 list_sql(filtered, by_source, resuming).matches('?').count(),
@@ -692,14 +706,13 @@ mod tests {
     }
 
     #[test]
-    fn the_sources_read_is_tenant_scoped_distinct_ordered_and_skips_empty_account_ids() {
+    fn the_sources_read_is_distinct_ordered_and_skips_empty_account_ids() {
         let sql = SOURCES_SQL.split_whitespace().collect::<Vec<_>>().join(" ");
 
         for needle in [
             "SELECT DISTINCT",
             "FROM identity.identity_inputs",
-            "WHERE insight_tenant_id = toUUID(?)",
-            "source_account_id IS NOT NULL AND source_account_id != ''",
+            "WHERE source_account_id IS NOT NULL AND source_account_id != ''",
             "ORDER BY source_type",
         ] {
             assert!(sql.contains(needle), "missing `{needle}` in: {sql}");

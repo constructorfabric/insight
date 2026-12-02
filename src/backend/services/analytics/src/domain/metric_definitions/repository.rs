@@ -1212,9 +1212,7 @@ mod tests {
         let built = build_definition(&row, std::slice::from_ref(&value), vec![])
             .unwrap_or_else(|_| panic!("a percentile row with q builds"));
         assert_eq!(
-            built
-                .observation_source()
-                .render_from_clause(&crate::domain::metric_results::test_ctx(Uuid::nil())),
+            built.observation_source().render_from_clause(),
             "insight.ci_metric_observations"
         );
         match built.spec {
@@ -1236,9 +1234,7 @@ mod tests {
             .unwrap_or_else(|_| panic!("a stddev row builds"));
         assert!(matches!(built.spec, ComputationSpec::Stddev { .. }));
         assert_eq!(
-            built
-                .observation_source()
-                .render_from_clause(&crate::domain::metric_results::test_ctx(Uuid::nil())),
+            built.observation_source().render_from_clause(),
             "insight.ci_metric_observations"
         );
     }

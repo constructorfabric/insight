@@ -49,7 +49,7 @@ impl Live {
     async fn run(&self, sql: &str) -> R {
         self.writer
             .client
-            .query(&sql.replace("{table}", self.table()))
+            .system_query(&sql.replace("{table}", self.table()))
             .execute()
             .await?;
         Ok(())
@@ -75,7 +75,7 @@ impl Live {
         let rows: String = self
             .writer
             .client
-            .query(&format!(
+            .system_query(&format!(
                 "SELECT arrayStringConcat(groupArray(formatRow('TSV', *)), '') \
                  FROM (SELECT * FROM identity.`{}` WHERE insight_tenant_id = ? ORDER BY id)",
                 self.table()
@@ -86,7 +86,7 @@ impl Live {
         let parts: Vec<String> = self
             .writer
             .client
-            .query(
+            .system_query(
                 "SELECT name FROM system.parts \
                  WHERE database = 'identity' AND table = ? AND active AND partition = ? \
                  ORDER BY name",
@@ -102,7 +102,7 @@ impl Live {
         Ok(self
             .writer
             .client
-            .query(&format!(
+            .system_query(&format!(
                 "SELECT id FROM identity.`{}` WHERE insight_tenant_id = ? ORDER BY id",
                 self.table()
             ))

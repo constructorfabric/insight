@@ -93,7 +93,7 @@ async fn export_report_inner(
         generation,
     )
     .map_err(map_export_error)?;
-    let runner = ClickHouseReportQueryRunner::new(&state.ch);
+    let runner = ClickHouseReportQueryRunner::new(&state.ch, ctx);
     let execution = execute_report(
         &recipe,
         &plan,

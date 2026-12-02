@@ -58,7 +58,7 @@ async fn apply_migration(ch: &insight_clickhouse::Client, migration: &str) {
         if statement.trim().is_empty() {
             continue;
         }
-        ch.query(statement)
+        ch.system_query(statement)
             .execute()
             .await
             .unwrap_or_else(|error| panic!("migration statement failed: {error}\n{statement}"));
@@ -66,7 +66,7 @@ async fn apply_migration(ch: &insight_clickhouse::Client, migration: &str) {
 }
 
 async fn truncate(ch: &insight_clickhouse::Client) {
-    ch.query(&format!("TRUNCATE TABLE {TABLE}"))
+    ch.system_query(&format!("TRUNCATE TABLE {TABLE}"))
         .execute()
         .await
         .expect("truncate");
@@ -145,7 +145,7 @@ async fn insert(ch: &insight_clickhouse::Client, rows: &[Row<'_>]) {
          schedules, schedule_timezone, schedule_origin, schedule_suspended) VALUES {}",
         values.join(", ")
     );
-    ch.query(&sql).execute().await.expect("insert");
+    ch.system_query(&sql).execute().await.expect("insert");
 }
 
 fn sync<'a>(job_id: &'a str, connector: &'a str, status: &'a str, updated: &'a str) -> Row<'a> {
@@ -240,7 +240,7 @@ impl Stamps {
 async fn the_ledger_reads_answer_from_real_rows() {
     let Some(ch) = client_or_skip() else { return };
     let _guard = crate::test_support::SYNC_EVENTS_LOCK.lock().await;
-    ch.query("CREATE DATABASE IF NOT EXISTS ingestion_history")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS ingestion_history")
         .execute()
         .await
         .expect("create sync history database");
@@ -608,7 +608,7 @@ async fn a_missing_relation_is_recognised_by_its_real_error() {
     let Some(ch) = client_or_skip() else { return };
 
     let error = ch
-        .query("SELECT 1 FROM ingestion_history.no_such_table")
+        .system_query("SELECT 1 FROM ingestion_history.no_such_table")
         .fetch_all::<u8>()
         .await
         .expect_err("reading a table that is not there must fail");

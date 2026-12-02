@@ -7,7 +7,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 async fn configured_instances_follow_the_latest_completed_tick(
     ch: &insight_clickhouse::Client,
 ) -> R {
-    ch.query("TRUNCATE TABLE ingestion_history.sync_events")
+    ch.system_query("TRUNCATE TABLE ingestion_history.sync_events")
         .execute()
         .await?;
 
@@ -17,7 +17,7 @@ async fn configured_instances_follow_the_latest_completed_tick(
     let pass_completed_ms = (now - Duration::minutes(10)).timestamp_millis();
     let incomplete_pass_ms = (now - Duration::minutes(5)).timestamp_millis();
 
-    ch.query(
+    ch.system_query(
         "INSERT INTO ingestion_history.sync_events \
          (ts, tick_id, connector, tenant_id, source_id, event, schedules, \
           schedule_timezone, schedule_origin, schedule_suspended) VALUES \
@@ -47,7 +47,7 @@ async fn configured_instances_follow_the_latest_completed_tick(
     .execute()
     .await?;
 
-    ch.query(
+    ch.system_query(
         "INSERT INTO ingestion_history.sync_events \
          (ts, tick_id, connector, tenant_id, source_id, event) VALUES \
          (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', \
@@ -72,7 +72,7 @@ async fn configured_instances_follow_the_latest_completed_tick(
             "{source} is absent from the latest completed tick"
         );
     }
-    ch.query("TRUNCATE TABLE ingestion_history.sync_events")
+    ch.system_query("TRUNCATE TABLE ingestion_history.sync_events")
         .execute()
         .await?;
     Ok(())
@@ -91,7 +91,7 @@ async fn membership_reads_only_instances_in_the_newest_sealed_tick() -> R {
         config = config.with_auth(user, password);
     }
     let ch = insight_clickhouse::Client::new(config);
-    ch.query("CREATE DATABASE IF NOT EXISTS ingestion_history")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS ingestion_history")
         .execute()
         .await?;
     let migration = include_str!(
@@ -106,7 +106,7 @@ async fn membership_reads_only_instances_in_the_newest_sealed_tick() -> R {
         .split(';')
         .filter(|statement| !statement.trim().is_empty())
     {
-        ch.query(statement).execute().await?;
+        ch.system_query(statement).execute().await?;
     }
     configured_instances_follow_the_latest_completed_tick(&ch).await
 }

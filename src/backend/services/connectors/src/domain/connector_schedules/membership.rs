@@ -21,7 +21,7 @@ pub(super) async fn require(
     instance: &Instance,
 ) -> Result<(), Error> {
     let record = ch
-        .query(CONFIGURED_INSTANCE_SQL)
+        .system_query(CONFIGURED_INSTANCE_SQL)
         .bind(instance.connector.as_str())
         .bind(instance.source_id.as_str())
         .fetch_optional::<ConfiguredInstanceRecord>()

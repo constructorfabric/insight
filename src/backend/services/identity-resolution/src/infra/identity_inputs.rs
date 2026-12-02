@@ -74,7 +74,7 @@ impl IdentityInputsReader for ClickHouseIdentityInputsReader {
     async fn stream(&self, tenant_id: Uuid) -> anyhow::Result<Vec<IdentityInputRow>> {
         let rows: Vec<InputRow> = self
             .client
-            .query(STREAM_SQL)
+            .system_query(STREAM_SQL)
             .bind(tenant_id.to_string())
             .fetch_all()
             .await?;

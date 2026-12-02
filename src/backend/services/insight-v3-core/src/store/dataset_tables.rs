@@ -115,7 +115,7 @@ impl DatasetTables {
         let statement = READ_PAGE.replace("{order}", page.order);
         let rows = self
             .client
-            .query(&statement)
+            .system_query(&statement)
             .bind(Identifier(table))
             .bind(page.limit)
             .bind(page.offset)
@@ -130,7 +130,7 @@ impl DatasetTables {
     pub(crate) async fn count(&self, table: &str) -> Result<u64, DatasetTableError> {
         let rows = self
             .client
-            .query(COUNT_ROWS)
+            .system_query(COUNT_ROWS)
             .bind(Identifier(table))
             .fetch_all::<CountRow>();
         let found = tokio::time::timeout(self.read_timeout, rows)

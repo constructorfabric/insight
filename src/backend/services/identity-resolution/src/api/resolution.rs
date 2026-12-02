@@ -23,7 +23,7 @@ use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, 
 use crate::domain::seed::{KnownBinding, SourceAccountKey};
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo, seed_repo};
 use crate::infra::identity_evidence::{
-    AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
+    self, AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
 };
 
 const DEFAULT_ACCOUNT_SEARCH_LIMIT: u64 = 20;
@@ -235,7 +235,7 @@ pub async fn detach(
 
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
-    require_known_account(&state, tenant, &account).await?;
+    require_known_account(&state, &ctx, &account).await?;
 
     let new_person_id = Uuid::now_v7();
     let targets = vec![Target {
@@ -273,7 +273,7 @@ pub async fn exclude(
 
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
-    require_known_account(&state, tenant, &account).await?;
+    require_known_account(&state, &ctx, &account).await?;
 
     let targets = vec![Target {
         account,
@@ -516,9 +516,10 @@ const OUTCOME_REFUSED: &str = "refused";
 
 async fn require_known_account(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     account: &SourceAccountKey,
 ) -> Result<(), CanonicalError> {
+    let tenant = ctx.subject_tenant_id();
     let bindings =
         resolution_repo::current_bindings(&state.db, tenant, std::slice::from_ref(account))
             .await
@@ -527,7 +528,7 @@ async fn require_known_account(
         return Ok(());
     }
 
-    let reader = evidence_reader(state, tenant);
+    let reader = evidence_reader(state, ctx);
     let observed = reader
         .has_account(account)
         .await
@@ -758,7 +759,7 @@ pub async fn attention(
 
     let sources = parse_sources(params.source.as_deref())?;
     let kinds = parse_kinds(params.kind.as_deref())?;
-    let (review, truncated) = build_review(&state, tenant).await?;
+    let (review, truncated) = build_review(&state, &ctx).await?;
 
     let limit = params.limit.map_or(DEFAULT_QUEUE_LIMIT, |l| {
         usize::try_from(l).unwrap_or(1).clamp(1, MAX_QUEUE_LIMIT)
@@ -943,7 +944,7 @@ pub async fn search_accounts(
     );
     let resume = account_resume_from(params.cursor.as_deref(), tenant, &scope)?;
 
-    let reader = evidence_reader(&state, tenant);
+    let reader = evidence_reader(&state, &ctx);
     let page = reader
         .list(
             (!needle.is_empty()).then_some(needle.as_str()),
@@ -1038,7 +1039,7 @@ pub async fn sources(
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state.db, &ctx).await?;
 
-    let items = evidence_reader(&state, ctx.subject_tenant_id())
+    let items = evidence_reader(&state, &ctx)
         .sources()
         .await
         .map_err(|e| internal(&e, "failed to read the sources"))?;
@@ -1287,7 +1288,7 @@ pub async fn person_accounts(
     let bindings = resolution_repo::current_bindings(&state.db, tenant, &accounts)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
-    let evidence = read_evidence(&state, tenant).await?;
+    let evidence = read_evidence(&state, &ctx).await?;
     let by_account: HashMap<&SourceAccountKey, &AccountEvidence> =
         evidence.accounts.iter().map(|e| (&e.account, e)).collect();
 
@@ -1323,8 +1324,12 @@ const KIND_SPEC: ListSpec = ListSpec {
     max_chars: 40,
 };
 
-async fn build_review(state: &AppState, tenant: Uuid) -> Result<(Review, bool), CanonicalError> {
-    let evidence = read_evidence(state, tenant).await?;
+async fn build_review(
+    state: &AppState,
+    ctx: &SecurityContext,
+) -> Result<(Review, bool), CanonicalError> {
+    let tenant = ctx.subject_tenant_id();
+    let evidence = read_evidence(state, ctx).await?;
     let bindings = resolution_repo::current_bindings_in_tenant(
         &state.db,
         tenant,
@@ -1377,18 +1382,24 @@ async fn candidate_cards(
         .map_err(|e| internal(&e, "failed to read candidate cards"))
 }
 
-pub(super) fn evidence_reader(state: &AppState, tenant: Uuid) -> ClickHouseEvidenceReader {
-    ClickHouseEvidenceReader::connect(
+pub(super) fn evidence_client(state: &AppState) -> insight_clickhouse::Client {
+    identity_evidence::evidence_client(
         &state.config.clickhouse_url,
         &state.config.clickhouse_database,
         &state.config.clickhouse_user,
         &state.config.clickhouse_password,
-        tenant,
     )
 }
 
-async fn read_evidence(state: &AppState, tenant: Uuid) -> Result<EvidenceSnapshot, CanonicalError> {
-    evidence_reader(state, tenant)
+fn evidence_reader(state: &AppState, ctx: &SecurityContext) -> ClickHouseEvidenceReader {
+    ClickHouseEvidenceReader::new(evidence_client(state), ctx)
+}
+
+async fn read_evidence(
+    state: &AppState,
+    ctx: &SecurityContext,
+) -> Result<EvidenceSnapshot, CanonicalError> {
+    evidence_reader(state, ctx)
         .accounts()
         .await
         .map_err(|e| internal(&e, "failed to read connector evidence"))

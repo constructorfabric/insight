@@ -22,6 +22,7 @@ use crate::domain::profile::{
 };
 use crate::domain::profile_batch::{self, BatchProfilesError};
 use crate::infra::db::{persons_repo, resolution_repo, roles_repo, subchart_repo};
+use crate::infra::identity_evidence;
 
 pub async fn resolve_profile(
     Extension(state): Extension<Arc<AppState>>,
@@ -216,8 +217,8 @@ pub async fn internal_provision_person(
         return Ok(Json(person_response(external_id, person_id)));
     }
 
-    let observed = super::resolution::evidence_reader(&state, tenant)
-        .observed_account(source_type, external_id)
+    let evidence = super::resolution::evidence_client(&state);
+    let observed = identity_evidence::observed_account(&evidence, tenant, source_type, external_id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "login bootstrap: connector evidence lookup failed");

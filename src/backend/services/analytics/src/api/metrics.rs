@@ -171,16 +171,22 @@ async fn probe_observation_sql(
     // the planner's storage-scan estimate before `LIMIT 0` applies, so any cap
     // rejects every real (multi-row) source while `LIMIT 0` already keeps the
     // read at zero rows.
-    let from = source.render_for(ctx);
-    let probe = format!(
-        "SELECT {OBSERVATION_CONTRACT_COLUMNS} FROM {from} LIMIT 0 \
-         SETTINGS max_execution_time = {PROBE_MAX_EXECUTION_SECS}, max_result_rows = 0, \
-         timeout_overflow_mode = 'throw'"
-    );
+    let from = source.render();
+    let probe = format!("SELECT {OBSERVATION_CONTRACT_COLUMNS} FROM {from} LIMIT 0");
 
     let run = async {
-        let mut cursor = ch.query(&probe).fetch_bytes("JSONEachRow")?;
-        cursor.collect().await.map(|_| ())
+        let mut cursor = ch
+            .scoped(ctx)?
+            .query(&probe)?
+            .with_setting("max_execution_time", PROBE_MAX_EXECUTION_SECS.to_string())?
+            .with_setting("max_result_rows", "0")?
+            .with_setting("timeout_overflow_mode", "throw")?
+            .fetch_bytes("JSONEachRow")?;
+        cursor
+            .collect()
+            .await
+            .map(|_| ())
+            .map_err(insight_clickhouse::Error::from)
     };
 
     let outcome = match tokio::time::timeout(PROBE_DEADLINE, run).await {
@@ -282,12 +288,14 @@ mod probe_live_tests {
         Some(insight_clickhouse::Client::new(config))
     }
 
+    const PROBE_TENANT: Uuid = Uuid::from_u128(0x2337);
+
     async fn create_contract_table(
         ch: &insight_clickhouse::Client,
         rows: u32,
     ) -> Result<String, insight_clickhouse::Error> {
         let table = format!("probe_live_{}", Uuid::now_v7().simple());
-        ch.query(&format!(
+        ch.system_query(&format!(
             "CREATE TABLE {table} (insight_tenant_id UUID, source_key String, entity_type String, \
              entity_id UUID, metric_date Date, measure_key String, observed_at DateTime64(3), \
              value Float64, subject_key Nullable(String), \
@@ -296,7 +304,7 @@ mod probe_live_tests {
         ))
         .execute()
         .await?;
-        ch.query(&format!(
+        ch.system_query(&format!(
             "INSERT INTO {table} SELECT generateUUIDv4(), 'probe', 'person', generateUUIDv4(), \
              toDate('2026-01-01') + number, 'measure', now64(3), number, NULL, [] \
              FROM numbers({rows})"
@@ -308,7 +316,7 @@ mod probe_live_tests {
 
     async fn drop_table(ch: &insight_clickhouse::Client, table: &str) {
         let _ = ch
-            .query(&format!("DROP TABLE IF EXISTS {table}"))
+            .system_query(&format!("DROP TABLE IF EXISTS {table}"))
             .execute()
             .await;
     }
@@ -323,7 +331,7 @@ mod probe_live_tests {
 
         let result = probe_observation_sql(
             &ch,
-            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            &crate::domain::metric_results::test_ctx(PROBE_TENANT),
             &format!("SELECT * FROM {table}"),
         )
         .await;
@@ -343,7 +351,7 @@ mod probe_live_tests {
             return Ok(());
         };
         let table = format!("probe_live_{}", Uuid::now_v7().simple());
-        ch.query(&format!(
+        ch.system_query(&format!(
             "CREATE TABLE {table} (value Float64) ENGINE = MergeTree ORDER BY tuple()"
         ))
         .execute()
@@ -351,7 +359,7 @@ mod probe_live_tests {
 
         let result = probe_observation_sql(
             &ch,
-            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            &crate::domain::metric_results::test_ctx(PROBE_TENANT),
             &format!(
                 "SELECT toUUID('{}') AS insight_tenant_id, * FROM {table}",
                 Uuid::nil()
@@ -376,7 +384,7 @@ mod probe_live_tests {
 
         let result = probe_observation_sql(
             &ch,
-            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            &crate::domain::metric_results::test_ctx(PROBE_TENANT),
             "SELECT 1 AS insight_tenant_id",
         )
         .await;

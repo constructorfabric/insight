@@ -114,7 +114,7 @@ impl Stand {
 
 async fn execute(client: &insight_clickhouse::Client, sql: &str) {
     client
-        .query(sql)
+        .system_query(sql)
         .execute()
         .await
         .unwrap_or_else(|error| panic!("`{sql}` runs: {error}"));

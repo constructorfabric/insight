@@ -26,6 +26,7 @@ pub(crate) async fn load(
 
     let context = fetch_json_rows(
         client,
+        &request.ctx,
         &query.sql,
         &query.params,
         QueryKind::AbsenceContext,
@@ -142,7 +143,7 @@ mod tests {
              ENGINE = MergeTree ORDER BY (source_type, insight_source_id, account_id)",
             ABSENCE_TABLE,
         ] {
-            client.query(statement).execute().await?;
+            client.system_query(statement).execute().await?;
         }
         Ok(())
     }
@@ -245,7 +246,7 @@ mod tests {
         request.entity = ValidatedEntitySelection::Person { ids: vec![person] };
         let source = Uuid::new_v4().to_string();
         client
-            .query(
+            .system_query(
                 "INSERT INTO identity.account_assignment
              (insight_tenant_id, source_type, insight_source_id, account_id, person_id, created_at)
              SELECT ?, 'bamboohr', toUUID(UUIDNumToString(sipHash128(?))),
@@ -288,7 +289,7 @@ mod tests {
             ),
         ] {
             client
-                .query(
+                .system_query(
                     "INSERT INTO silver.class_person_absences
                  SELECT ?, ?, 'bamboohr', ?, ?, toDate(?), toDate(?)",
                 )

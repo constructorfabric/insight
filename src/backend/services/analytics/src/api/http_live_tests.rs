@@ -415,16 +415,16 @@ async fn metric_results_answers_200_with_generic_error_views_when_clickhouse_is_
 }
 
 async fn create_identity_relations(ch: &insight_clickhouse::Client) -> anyhow::Result<()> {
-    ch.query("CREATE DATABASE IF NOT EXISTS identity")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS identity")
         .execute()
         .await?;
-    ch.query(
+    ch.system_query(
         "CREATE TABLE IF NOT EXISTS identity.person_map (insight_tenant_id String, email String, person_id UUID) \
          ENGINE = MergeTree ORDER BY (insight_tenant_id, email)",
     )
     .execute()
     .await?;
-    ch.query(
+    ch.system_query(
         "CREATE TABLE IF NOT EXISTS identity.account_assignment \
          (insight_tenant_id String, source_type String, insight_source_id UUID, account_id String, \
           person_id UUID, created_at DateTime64(6)) \
@@ -441,7 +441,7 @@ async fn map_email(
     email: &str,
     person_id: Uuid,
 ) -> anyhow::Result<()> {
-    ch.query("INSERT INTO identity.person_map SELECT ?, ?, toUUID(?)")
+    ch.system_query("INSERT INTO identity.person_map SELECT ?, ?, toUUID(?)")
         .bind(tenant_id.to_string())
         .bind(email)
         .bind(person_id.to_string())
@@ -458,7 +458,7 @@ async fn bind_account(
     account: &ObservedAccount<'_>,
     person_id: Uuid,
 ) -> anyhow::Result<()> {
-    ch.query(
+    ch.system_query(
         "INSERT INTO identity.account_assignment \
          SELECT ?, ?, toUUID(UUIDNumToString(sipHash128(?))), ?, toUUID(?), now64(6)",
     )
@@ -485,10 +485,10 @@ async fn create_observation_relation(
     ch: &insight_clickhouse::Client,
     relation: &str,
 ) -> anyhow::Result<()> {
-    ch.query("CREATE DATABASE IF NOT EXISTS insight")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS insight")
         .execute()
         .await?;
-    ch.query(&format!(
+    ch.system_query(&format!(
         "CREATE TABLE {relation} (insight_tenant_id UUID, source_key String, entity_type String, \
          entity_id String, account_source_type String, account_source_id String, \
          account_id String, metric_date Date, measure_key String, observed_at DateTime64(3), \
@@ -515,7 +515,7 @@ async fn metric_results_mixes_data_and_not_ready_views_in_one_response() -> Test
     let relation = format!("insight.test_{suffix}_metric_observations");
     create_observation_relation(&ch, &relation).await?;
     let person_email = format!("person-{suffix}@example.test");
-    ch.query(&format!(
+    ch.system_query(&format!(
         "INSERT INTO {relation} SELECT '{tenant}', 'test_{suffix}', 'person', '{person_email}', \
          '', '', '', \
          toDate('2026-07-05') + number, 'value_count', now64(3), toFloat64(number + 1), NULL, [] \
@@ -576,7 +576,7 @@ async fn metric_results_mixes_data_and_not_ready_views_in_one_response() -> Test
     }
     .await;
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {relation}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {relation}"))
         .execute()
         .await;
     fixture.delete(&db).await?;
@@ -616,7 +616,7 @@ async fn another_tenants_identity_never_claims_this_tenants_observations() -> Te
         source_id: &account_source,
         account_id: &account_id,
     };
-    ch.query(&format!(
+    ch.system_query(&format!(
         "INSERT INTO {relation} VALUES \
          ('{tenant}', 'test_{suffix}', 'person', '{shared_email}', '', '', '', \
           toDate('2026-07-05'), 'value_count', now64(3), 1, NULL, []), \
@@ -689,7 +689,7 @@ async fn another_tenants_identity_never_claims_this_tenants_observations() -> Te
     }
     .await;
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {relation}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {relation}"))
         .execute()
         .await;
     fixture.delete(&db).await?;
@@ -702,10 +702,10 @@ async fn create_evidence_relation(
     ch: &insight_clickhouse::Client,
     relation: &str,
 ) -> anyhow::Result<()> {
-    ch.query("CREATE DATABASE IF NOT EXISTS insight")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS insight")
         .execute()
         .await?;
-    ch.query(&format!(
+    ch.system_query(&format!(
         "CREATE TABLE {relation} (insight_tenant_id String, source_key String, entity_type String, \
          entity_id String, account_source_type String, account_source_id String, \
          account_id String, metric_date Date, observed_at Nullable(DateTime64(3)), \
@@ -722,10 +722,10 @@ async fn create_evidence_relation(
 
 /// The identity journal a drilldown pins its cursor to and names a roster from.
 async fn create_identity_journal(ch: &insight_clickhouse::Client) -> anyhow::Result<()> {
-    ch.query("CREATE DATABASE IF NOT EXISTS identity")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS identity")
         .execute()
         .await?;
-    ch.query(
+    ch.system_query(
         "CREATE TABLE IF NOT EXISTS identity.identity_inputs \
          (unique_key String, insight_tenant_id UUID, insight_source_id UUID, \
           insight_source_type String, source_account_id Nullable(String), value_type String, \
@@ -735,7 +735,7 @@ async fn create_identity_journal(ch: &insight_clickhouse::Client) -> anyhow::Res
     )
     .execute()
     .await?;
-    ch.query(
+    ch.system_query(
         "CREATE TABLE IF NOT EXISTS identity.identity_persons \
          (id UInt64, value_type String, insight_source_type String, insight_source_id UUID, \
           insight_tenant_id UUID, value_id Nullable(String), value_full_text Nullable(String), \
@@ -755,7 +755,7 @@ async fn name_person(
     person_id: Uuid,
     display_name: &str,
 ) -> anyhow::Result<()> {
-    ch.query(
+    ch.system_query(
         "INSERT INTO identity.identity_persons \
          (id, value_type, insight_source_type, insight_source_id, insight_tenant_id, \
           value_effective, person_id, author_person_id, created_at, _synced_at) \
@@ -842,7 +842,7 @@ async fn insert_shared_identity_evidence(
     let suffix = tenant.simple().to_string();
     let shared_email = format!("shared-{suffix}@example.test");
     let (account_source, account_id) = (account.source_id, account.account_id);
-    ch.query(&format!(
+    ch.system_query(&format!(
         "INSERT INTO {relation} VALUES \
          ('{tenant}', 'test_{suffix}', 'person', '{shared_email}', '', '', '', \
           '2026-07-05', NULL, 'value_count', 'by-email', 'commit', 'event', '', 1, NULL, [], map()), \
@@ -958,7 +958,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
     }
     .await;
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {relation}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {relation}"))
         .execute()
         .await;
     fixture.delete(&db).await?;
@@ -1060,10 +1060,10 @@ async fn a_drilldown_over_a_built_relation_pages_the_records_behind_the_measure(
     let suffix = fixture.tenant_id.simple().to_string();
     let evidence = format!("insight.test_{suffix}_metric_evidence");
     let person_email = format!("person-{suffix}@example.test");
-    ch.query("CREATE DATABASE IF NOT EXISTS insight")
+    ch.system_query("CREATE DATABASE IF NOT EXISTS insight")
         .execute()
         .await?;
-    ch.query(&format!(
+    ch.system_query(&format!(
         "CREATE TABLE {evidence} (insight_tenant_id String, source_key String, entity_type String, \
          entity_id String, account_source_type String, account_source_id String, \
          account_id String, metric_date Date, observed_at Nullable(DateTime64(3)), \
@@ -1075,7 +1075,7 @@ async fn a_drilldown_over_a_built_relation_pages_the_records_behind_the_measure(
     ))
     .execute()
     .await?;
-    ch.query(&format!(
+    ch.system_query(&format!(
         "INSERT INTO {evidence} VALUES ('{tenant}', 'test_{suffix}', 'person', \
          '{person_email}', '', '', '', toDate('2026-07-05'), now64(3), 'value_count', \
          'rec-1', 'commit', 'event', 'first commit', 1.0, NULL, [], map())",
@@ -1114,7 +1114,7 @@ async fn a_drilldown_over_a_built_relation_pages_the_records_behind_the_measure(
     }
     .await;
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {evidence}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {evidence}"))
         .execute()
         .await;
     fixture.delete(&db).await?;
@@ -1591,13 +1591,13 @@ async fn create_two_tenant_table(
     tenant: Uuid,
     other_tenant: Uuid,
 ) -> anyhow::Result<()> {
-    ch.query(&format!(
+    ch.system_query(&format!(
         "CREATE TABLE {table} (insight_tenant_id UUID, entity_id String, metric_date Date, \
          value Float64) ENGINE = MergeTree ORDER BY insight_tenant_id"
     ))
     .execute()
     .await?;
-    ch.query(&format!(
+    ch.system_query(&format!(
         "INSERT INTO {table} VALUES ('{tenant}', '{VISIBLE_PERSON}', '2026-07-05', 1), \
          ('{other_tenant}', '{VISIBLE_PERSON}', '2026-07-05', 100)"
     ))
@@ -1698,7 +1698,7 @@ async fn a_tenants_custom_metric_answers_only_its_own_rows_and_stays_invisible_t
         .oneshot(json_req("DELETE", &metric_path, &json!({}))?)
         .await;
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {table}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {table}"))
         .execute()
         .await;
     result.map_err(Into::into)
@@ -1789,7 +1789,7 @@ async fn custom_sql_that_would_escape_the_tenant_binding_is_refused_at_save() ->
         );
     }
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {table}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {table}"))
         .execute()
         .await;
     Ok(())
@@ -1839,7 +1839,7 @@ async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_a
         for name in ["Bob", "Cy", "Di"] {
             name_person(&ch, other_tenant, Uuid::now_v7(), name).await?;
         }
-        ch.query(
+        ch.system_query(
             "INSERT INTO identity.identity_inputs (unique_key, insight_tenant_id, \
              insight_source_id, insight_source_type, value_type, value_field_name, \
              operation_type, _synced_at, _version) \
@@ -1875,7 +1875,7 @@ async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_a
     }
     .await;
     let _ = ch
-        .query(&format!("DROP TABLE IF EXISTS {relation}"))
+        .system_query(&format!("DROP TABLE IF EXISTS {relation}"))
         .execute()
         .await;
     result.map_err(Into::into)

@@ -80,7 +80,7 @@ impl MetricRunner {
         let (database, table) = self.people.persons();
         let counted = self
             .client
-            .query(COUNT_PERSON)
+            .system_query(COUNT_PERSON)
             .bind(Identifier(database))
             .bind(Identifier(table))
             .bind(person.to_string())
@@ -123,7 +123,7 @@ impl MetricRunner {
         let database = database.unwrap_or_default();
         let rows = self
             .client
-            .query(READ_UUID)
+            .system_query(READ_UUID)
             .bind(database)
             .bind(database)
             .bind(table)
@@ -188,7 +188,7 @@ impl MetricRunner {
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        let mut query = self.client.query(sql);
+        let mut query = self.client.system_query(sql);
         for bind in binds {
             query = bind.bind_onto(query);
         }

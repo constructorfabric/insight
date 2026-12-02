@@ -99,11 +99,11 @@ pub(super) async fn a_configured_row_before_the_schedule_migration_reads_as_unkn
     ch: &insight_clickhouse::Client,
     at: &Stamps,
 ) {
-    ch.query(&format!("DROP TABLE {TABLE}"))
+    ch.system_query(&format!("DROP TABLE {TABLE}"))
         .execute()
         .await
         .expect("drop schedule table");
-    ch.query(&format!(
+    ch.system_query(&format!(
         "CREATE TABLE {TABLE} (
             event_id         UUID DEFAULT generateUUIDv4(),
             ts               DateTime64(3, 'UTC') DEFAULT now64(3),
@@ -126,7 +126,7 @@ pub(super) async fn a_configured_row_before_the_schedule_migration_reads_as_unkn
     .execute()
     .await
     .expect("create table before schedule columns");
-    ch.query(&format!(
+    ch.system_query(&format!(
         "INSERT INTO {TABLE} (ts, tick_id, connector, tenant_id, source_id, event) \
          VALUES (toDateTime64('{}', 3, 'UTC'), 'tick-before-schedule', 'example-tracker', '{TENANT}', 'main', 'connector.configured')",
         at.tick_1,

@@ -9,6 +9,8 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use insight_clickhouse::{Error, ScopedQuery};
+
 use super::super::person_names::named_persons;
 use super::super::roster_names::{self, Naming, Roster};
 use super::super::{AppState, forwarded_authorization, require_admin};
@@ -42,8 +44,8 @@ fn people_query(
     binds: &WindowBinds,
     order: Order<PeopleSort>,
     search: Option<&PeopleSearch<'_>>,
-) -> clickhouse::query::Query {
-    let mut query = binds.query(ch, &people_sql(order, search));
+) -> Result<ScopedQuery, Error> {
+    let mut query = binds.query(ch, &people_sql(order, search))?;
     if let Some(search) = search {
         query = query
             .bind(binds.tenant.as_str())
@@ -52,7 +54,7 @@ fn people_query(
             .bind(search.rostered);
     }
 
-    query.bind(binds.tenant.as_str())
+    Ok(query.bind(binds.tenant.as_str()))
 }
 
 fn people_sql(order: Order<PeopleSort>, search: Option<&PeopleSearch<'_>>) -> String {
@@ -237,6 +239,7 @@ pub async fn get_usage_people(
         rostered: &rostered,
     });
     let rows = people_query(&state.ch, &binds, order, search.as_ref())
+        .map_err(read_error)?
         .fetch_all::<UsagePersonRow>()
         .await
         .map_err(read_error)?;
@@ -264,6 +267,7 @@ pub async fn get_usage_pages(
 
     let items = binds
         .query(&state.ch, &by_page_sql(&visitors(), order))
+        .map_err(read_error)?
         .fetch_all::<UsagePage>()
         .await
         .map_err(read_error)?;
@@ -288,6 +292,7 @@ pub async fn get_usage_actions(
 
     let items = binds
         .query(&state.ch, &actions_sql(&visitors(), order))
+        .map_err(read_error)?
         .fetch_all::<UsageEvent>()
         .await
         .map_err(read_error)?;

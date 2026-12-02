@@ -42,6 +42,9 @@ COMPONENTS = [
         "lang": "rust",
         "root": "src/backend",
         "package": "insight-clickhouse",
+        # live_ch: the two-tenant scope test reads a real ClickHouse
+        # (INTEGRATION_TESTS_CLICKHOUSE_URL) and skips without one.
+        "live_ch": True,
         "paths": ["src/backend/libs/insight-clickhouse"],
     },
     # cover=False (mirrors identity-resolution): the crate is an I/O shell over

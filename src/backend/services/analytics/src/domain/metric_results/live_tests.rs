@@ -124,9 +124,10 @@ fn request() -> ValidatedMetricResultsRequest {
 
 async fn fetch_rows<T: DeserializeOwned>(
     ch: &insight_clickhouse::Client,
+    req: &ValidatedMetricResultsRequest,
     query: &CompiledQuery,
 ) -> anyhow::Result<Vec<T>> {
-    let mut ch_query = ch.query(&query.sql);
+    let mut ch_query = ch.scoped(&req.ctx)?.query(&query.sql)?;
     for param in &query.params {
         ch_query = ch_query.bind(param.as_str());
     }
@@ -164,7 +165,7 @@ async fn a_windowed_period_batch_answers_each_window_from_one_scan() -> anyhow::
         let scale = multiplier.unwrap_or(1.0);
 
         let query = compile_period_batch_query(&[&def], &req, &[]);
-        let rows: Vec<PeriodWideRow> = fetch_rows(&ch, &query)
+        let rows: Vec<PeriodWideRow> = fetch_rows(&ch, &req, &query)
             .await
             .map_err(|e| anyhow::anyhow!("multiplier {multiplier:?}: {e}"))?;
         let items = vec![BatchItem {
@@ -262,7 +263,7 @@ async fn a_windowed_breakdown_reports_presence_apart_from_value() -> anyhow::Res
     let dimensions = vec!["repository".to_owned()];
 
     let query = compile_breakdown_query(&def, &req, &dimensions, &[]);
-    let rows: Vec<BreakdownQueryRow> = fetch_rows(&ch, &query).await?;
+    let rows: Vec<BreakdownQueryRow> = fetch_rows(&ch, &req, &query).await?;
     let view = build_breakdown_view(&req, &dimensions, rows, &ExternalSourceRegistry::default())?;
     let MetricResultViewDto::Breakdown { values, .. } = view else {
         anyhow::bail!("expected a breakdown view");
@@ -337,7 +338,7 @@ async fn a_windowed_breakdown_transforms_every_window_column() -> anyhow::Result
     let dimensions = vec!["tool".to_owned()];
 
     let query = compile_breakdown_query(&def, &req, &dimensions, &[]);
-    let rows: Vec<BreakdownQueryRow> = fetch_rows(&ch, &query).await?;
+    let rows: Vec<BreakdownQueryRow> = fetch_rows(&ch, &req, &query).await?;
 
     let view = build_breakdown_view(&req, &dimensions, rows, &ExternalSourceRegistry::default())?;
     let MetricResultViewDto::Breakdown { values, .. } = view else {
@@ -378,7 +379,7 @@ async fn timeseries_over_nullable_metric_date_builds_every_bucket() -> anyhow::R
 
     for bucket in [Bucket::Day, Bucket::Week, Bucket::Month] {
         let query = compile_timeseries_query(&def, &req, bucket.into(), &[], &[], None);
-        let rows: Vec<TimeseriesQueryRow> = fetch_rows(&ch, &query)
+        let rows: Vec<TimeseriesQueryRow> = fetch_rows(&ch, &req, &query)
             .await
             .map_err(|e| anyhow::anyhow!("bucket {bucket:?}: {e}"))?;
 
@@ -435,7 +436,7 @@ async fn capped_timeseries_over_nullable_metric_date_builds() -> anyhow::Result<
         &[],
         Some(&group_limit),
     );
-    let rows: Vec<TimeseriesQueryRow> = fetch_rows(&ch, &query).await?;
+    let rows: Vec<TimeseriesQueryRow> = fetch_rows(&ch, &req, &query).await?;
 
     let view = build_timeseries_view(&def, &req, Bucket::Day, &dimensions, rows)?;
     let MetricResultViewDto::Timeseries { series, .. } = view else {
@@ -457,7 +458,7 @@ async fn a_real_missing_relation_error_reads_as_not_ready() -> anyhow::Result<()
     };
 
     let error = match ch
-        .query("SELECT * FROM relation_absent_for_this_test")
+        .system_query("SELECT * FROM relation_absent_for_this_test")
         .fetch_bytes("JSONEachRow")
     {
         Err(e) => e.to_string(),
@@ -518,7 +519,7 @@ impl TwoTenantTables {
             ),
             format!("CREATE VIEW {view} AS SELECT * FROM {observations}"),
         ] {
-            ch.query(&statement).execute().await?;
+            ch.system_query(&statement).execute().await?;
         }
         Ok(tables)
     }
@@ -527,7 +528,7 @@ impl TwoTenantTables {
         for table in [&self.view, &self.observations, &self.weights] {
             let _ = self
                 .ch
-                .query(&format!("DROP TABLE IF EXISTS {table}"))
+                .system_query(&format!("DROP TABLE IF EXISTS {table}"))
                 .execute()
                 .await;
         }
@@ -569,7 +570,7 @@ async fn callers_period_total(
         );
         let req = request();
         let query = compile_period_batch_query(&[&def], &req, &[]);
-        let rows = fetch_rows::<PeriodWideRow>(&ch, &query).await?;
+        let rows = fetch_rows::<PeriodWideRow>(&ch, &req, &query).await?;
         let items = vec![BatchItem {
             metric_index: 0,
             view_index: 0,

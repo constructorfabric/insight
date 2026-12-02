@@ -1758,8 +1758,8 @@ fn bucket_expr(bucket: QueryBucket) -> &'static str {
     }
 }
 
-fn observation_table(source: &ObservationSource, ctx: &SecurityContext) -> String {
-    source.render_from_clause(ctx)
+fn observation_table(source: &ObservationSource) -> String {
+    source.render_from_clause()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1844,7 +1844,7 @@ fn resolved_observation_from(
     scan: ScanScope,
     params: &mut Vec<String>,
 ) -> ObservationRead {
-    let table = observation_table(source, &person_scope.request().ctx);
+    let table = observation_table(source);
     let resolution = EntityResolution::of(source, &person_scope.request().entity);
     if resolution == EntityResolution::Canonical {
         return ObservationRead {
@@ -2640,10 +2640,7 @@ mod tests {
     #[test]
     fn custom_source_reads_from_the_inline_sql_with_the_tenant_filter_outside() {
         let def = custom_sum_metric();
-        let bound = format!(
-            "FROM (SELECT * FROM (\n{CUSTOM_SQL}\n) SETTINGS additional_table_filters = \
-             {{'joined': 'insight_tenant_id = \\'{TEST_TENANT_STR}\\''}})"
-        );
+        let bound = format!("FROM (\n{CUSTOM_SQL}\n)");
         let ts = compile_timeseries_query(&def, &request(), QueryBucket::Day, &[], &[], None);
         assert!(ts.sql.contains(&bound), "{}", ts.sql);
         assert!(!ts.sql.contains("insight.ai_metric_observations"));

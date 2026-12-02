@@ -217,7 +217,7 @@ pub(crate) async fn read_health(
     ch: &insight_clickhouse::Client,
 ) -> Result<LedgerFacts, clickhouse::error::Error> {
     let sealed = match ch
-        .query(&SEALED_TICK_SQL)
+        .system_query(&SEALED_TICK_SQL)
         .fetch_optional::<SealedTickRow>()
         .await
     {
@@ -227,10 +227,10 @@ pub(crate) async fn read_health(
     };
 
     let (interval, syncs, configured) = tokio::try_join!(
-        ch.query(&READ_INTERVAL_SQL)
+        ch.system_query(&READ_INTERVAL_SQL)
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
-        ch.query(&LAST_SYNC_SQL)
+        ch.system_query(&LAST_SYNC_SQL)
             .bind(CONNECTOR_LIMIT)
             .fetch_all::<SyncRow>(),
         configured_set(ch, sealed.as_ref().map(|tick| tick.tick_id.as_str())),
@@ -255,7 +255,7 @@ async fn configured_set(
         return Ok(HashMap::new());
     };
     let rows = ch
-        .query(&CONFIGURED_SET_SQL)
+        .system_query(&CONFIGURED_SET_SQL)
         .bind(tick_id)
         .fetch_all::<ConnectorRow>()
         .await?;
@@ -269,11 +269,11 @@ pub(crate) async fn read_syncs(
 ) -> Result<Vec<LastSync>, clickhouse::error::Error> {
     let query = match scope {
         Some((tenant_id, source_id)) => ch
-            .query(&INSTANCE_HISTORY_SQL)
+            .system_query(&INSTANCE_HISTORY_SQL)
             .bind(connector)
             .bind(tenant_id.as_str())
             .bind(source_id.as_str()),
-        None => ch.query(&SYNC_HISTORY_SQL).bind(connector),
+        None => ch.system_query(&SYNC_HISTORY_SQL).bind(connector),
     };
     let rows = match query.bind(HISTORY_WINDOW).fetch_all::<HistoryRow>().await {
         Ok(rows) => rows,

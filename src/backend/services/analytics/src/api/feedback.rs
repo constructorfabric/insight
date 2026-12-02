@@ -110,7 +110,7 @@ pub async fn list_feedback(
         .map_err(read_error)?;
 
     let senders = senders(&rows);
-    let names = person_names::lookup(&state.ch, tenant, &senders).await;
+    let names = person_names::lookup(&state.ch, &ctx, &senders).await;
     let roster =
         roster_names::roster(&state.identity, &senders, forwarded_authorization(&headers)).await;
 

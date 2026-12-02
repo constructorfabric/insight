@@ -317,7 +317,7 @@ pub async fn get_ingestion_intensity(
 
     let mut request = state
         .ch
-        .query(&intensity_sql(grain, series, scope.is_some()));
+        .system_query(&intensity_sql(grain, series, scope.is_some()));
     for (setting, value) in aggregation_settings() {
         request = request.with_setting(setting, value);
     }

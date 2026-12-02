@@ -1,9 +1,6 @@
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
-use toolkit_security::SecurityContext;
 
-use crate::domain::query_gate::custom_observation_tables;
+use crate::domain::query_gate::validate_custom_observation_sql;
 
 pub(crate) const GOLD_DATABASE: &str = "insight";
 
@@ -162,7 +159,6 @@ pub struct ObservationRelation(String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomObservationSql {
     sql: String,
-    tables: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,44 +376,32 @@ impl ObservationRelation {
 
 impl CustomObservationSql {
     pub fn new(sql: String) -> Result<Self, String> {
-        let tables = custom_observation_tables(&sql)?;
-        Ok(Self { sql, tables })
+        validate_custom_observation_sql(&sql)?;
+        Ok(Self { sql })
     }
 
     pub fn as_str(&self) -> &str {
         &self.sql
     }
 
-    /// The source as a subquery whose every table read is filtered to the
-    /// caller's tenant. The tenant predicate outside it only sees what the SQL
-    /// emits, and the SQL can relabel any row it reads.
+    /// The source as a subquery. The tenant predicate outside it only sees
+    /// what the SQL emits, and the SQL can relabel any row it reads.
     ///
-    /// SAFETY: subquery-level SETTINGS reach every read nested under them, and
-    /// the gate refuses SETTINGS inside the source, so nothing below can lift
-    /// the filter. A table without `insight_tenant_id` fails the query.
-    pub fn render_for(&self, ctx: &SecurityContext) -> String {
-        let tenant_id = ctx.subject_tenant_id();
-        let filters = self
-            .tables
-            .iter()
-            .map(|table| format!("'{table}': 'insight_tenant_id = \\'{tenant_id}\\''"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "(SELECT * FROM (\n{}\n) SETTINGS additional_table_filters = {{{filters}}})",
-            self.sql
-        )
+    /// SAFETY: run it only through `insight_clickhouse::Scoped`, which binds
+    /// every table the SQL reads to the caller's tenant.
+    pub fn render(&self) -> String {
+        format!("(\n{}\n)", self.sql)
     }
 }
 
 impl ObservationSource {
-    pub fn render_from_clause(&self, ctx: &SecurityContext) -> String {
+    pub fn render_from_clause(&self) -> String {
         match self {
             Self::Managed(relation) => {
                 let (database, table) = relation.table_ref();
                 format!("{database}.{table}")
             }
-            Self::Custom(sql) => sql.render_for(ctx),
+            Self::Custom(sql) => sql.render(),
         }
     }
 

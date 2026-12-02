@@ -205,7 +205,7 @@ async fn query(
          ORDER BY (exception_code>0) DESC, event_time_microseconds DESC
          LIMIT 1 SETTINGS max_execution_time=1,skip_unavailable_shards=0"
     );
-    let mut query = ch.query(&sql);
+    let mut query = ch.system_query(&sql);
     if !cluster.is_empty() {
         query = query.bind(cluster);
     }

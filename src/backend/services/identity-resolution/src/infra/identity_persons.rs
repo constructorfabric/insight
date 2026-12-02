@@ -142,7 +142,7 @@ impl ClickHouseIdentityPersonsWriter {
     async fn target_state(&self) -> anyhow::Result<Target> {
         let created: u64 = self
             .client
-            .query("SELECT count() FROM system.tables WHERE database = ? AND name = ?")
+            .system_query("SELECT count() FROM system.tables WHERE database = ? AND name = ?")
             .bind(DATABASE)
             .bind(&self.target)
             .fetch_one()
@@ -157,7 +157,7 @@ impl ClickHouseIdentityPersonsWriter {
     async fn read_layout(&self) -> anyhow::Result<Layout> {
         let keys: Option<TableKeys> = self
             .client
-            .query(
+            .system_query(
                 "SELECT partition_key, sorting_key FROM system.tables \
                  WHERE database = ? AND name = ?",
             )
@@ -171,7 +171,7 @@ impl ClickHouseIdentityPersonsWriter {
 
         let columns: Vec<TableColumn> = self
             .client
-            .query(
+            .system_query(
                 "SELECT name, type FROM system.columns \
                  WHERE database = ? AND table = ? ORDER BY position",
             )
@@ -187,7 +187,7 @@ impl ClickHouseIdentityPersonsWriter {
         // Code 289 means a stale quorum record.
         let probe = self
             .client
-            .consistent_query(&format!("SELECT count() FROM {DATABASE}.`{}`", self.target))
+            .system_consistent_query(&format!("SELECT count() FROM {DATABASE}.`{}`", self.target))
             .fetch_one::<u64>()
             .await;
         match probe {
@@ -216,12 +216,12 @@ impl ClickHouseIdentityPersonsWriter {
         let published_ms: i64 = match tenant {
             Some(tenant) => {
                 self.client
-                    .query(&format!("{select} WHERE insight_tenant_id = ?"))
+                    .system_query(&format!("{select} WHERE insight_tenant_id = ?"))
                     .bind(tenant)
                     .fetch_one()
                     .await?
             }
-            None => self.client.query(&select).fetch_one().await?,
+            None => self.client.system_query(&select).fetch_one().await?,
         };
         anyhow::ensure!(
             published_ms <= synced_at.timestamp_millis(),
@@ -235,7 +235,7 @@ impl ClickHouseIdentityPersonsWriter {
     async fn drop_stale_stagings(&self) {
         let stale: Result<Vec<String>, _> = self
             .client
-            .query(
+            .system_query(
                 "SELECT name FROM system.tables \
                  WHERE database = ? AND name LIKE ? \
                    AND metadata_modification_time < now() - INTERVAL ? SECOND",
@@ -289,7 +289,7 @@ impl ClickHouseIdentityPersonsWriter {
 
         let count: u64 = self
             .client
-            .consistent_query(&format!("SELECT count() FROM {DATABASE}.`{staging}`"))
+            .system_consistent_query(&format!("SELECT count() FROM {DATABASE}.`{staging}`"))
             .fetch_one()
             .await?;
         let expected = rows.len() as u64;
@@ -353,7 +353,7 @@ impl ClickHouseIdentityPersonsWriter {
 
         let count: u64 = self
             .client
-            .consistent_query(&format!("SELECT count() FROM {DATABASE}.`{table}`"))
+            .system_consistent_query(&format!("SELECT count() FROM {DATABASE}.`{table}`"))
             .fetch_one()
             .await?;
         let expected = rows.len() as u64;
@@ -404,7 +404,7 @@ impl ClickHouseIdentityPersonsWriter {
     async fn partition_count(&self, tenant: Uuid) -> anyhow::Result<u64> {
         Ok(self
             .client
-            .query(&format!(
+            .system_query(&format!(
                 "SELECT count() FROM {DATABASE}.`{}` WHERE insight_tenant_id = ?",
                 self.target
             ))
@@ -416,7 +416,7 @@ impl ClickHouseIdentityPersonsWriter {
     async fn probe_published_max_id(&self, tenant: Uuid) -> anyhow::Result<Option<u64>> {
         let probed: Result<Vec<Option<u64>>, _> = self
             .client
-            .query(&format!(
+            .system_query(&format!(
                 "SELECT if(count() = 0, NULL, max(id)) FROM {DATABASE}.`{}` \
                  WHERE insight_tenant_id = ?",
                 self.target

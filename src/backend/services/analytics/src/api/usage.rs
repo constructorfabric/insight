@@ -2,6 +2,8 @@ use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
+use insight_clickhouse::{Error, ScopedQuery};
+
 use super::ADMIN_ONLY;
 use super::error::UsageError;
 use crate::domain::date_window::{self, Window, WindowError};
@@ -61,26 +63,30 @@ fn visitors() -> String {
 }
 
 #[derive(Debug)]
-struct WindowBinds {
+struct WindowBinds<'a> {
+    ctx: &'a SecurityContext,
     tenant: String,
     since: String,
     until: String,
 }
 
-impl WindowBinds {
-    fn new(ctx: &SecurityContext, window: &Window) -> Self {
+impl<'a> WindowBinds<'a> {
+    fn new(ctx: &'a SecurityContext, window: &Window) -> Self {
         Self {
+            ctx,
             tenant: ctx.subject_tenant_id().to_string(),
             since: window.since.to_string(),
             until: window.until.to_string(),
         }
     }
 
-    fn query(&self, ch: &insight_clickhouse::Client, sql: &str) -> clickhouse::query::Query {
-        ch.query(sql)
+    fn query(&self, ch: &insight_clickhouse::Client, sql: &str) -> Result<ScopedQuery, Error> {
+        Ok(ch
+            .scoped(self.ctx)?
+            .query(sql)?
             .bind(self.tenant.as_str())
             .bind(self.since.as_str())
-            .bind(self.until.as_str())
+            .bind(self.until.as_str()))
     }
 }
 
@@ -90,8 +96,7 @@ fn admin_only() -> CanonicalError {
         .create()
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
-fn read_error(error: clickhouse::error::Error) -> CanonicalError {
+fn read_error(error: impl std::fmt::Display) -> CanonicalError {
     tracing::error!(error = %error, "usage summary query failed");
     CanonicalError::internal("failed to read usage").create()
 }

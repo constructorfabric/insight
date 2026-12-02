@@ -62,11 +62,11 @@ pub async fn query_metric_drilldown(
         }
     };
 
-    let names = roster_names(&state, &req).await?;
+    let names = roster_names(&state, &ctx, &req).await?;
     req.search_person_ids = people_named_like(&names, req.selection.search.as_deref());
 
     let log_comment = format!("metric-drilldown:page:{}", req.plan.definition.key());
-    let rows = match fetch_rows(&state, &req, QueryKind::DrilldownPage, &log_comment).await? {
+    let rows = match fetch_rows(&state, &ctx, &req, QueryKind::DrilldownPage, &log_comment).await? {
         EvidenceRead::Rows(rows) => rows,
         EvidenceRead::NotReady(reason) => {
             return Ok(Json(not_ready_page(&req, &names, reason)?));
@@ -114,7 +114,7 @@ pub async fn export_metric_drilldown(
             .await;
         }
     };
-    let names = roster_names(&state, &validated).await?;
+    let names = roster_names(&state, &ctx, &validated).await?;
     validated.search_person_ids = people_named_like(&names, validated.selection.search.as_deref());
 
     let evidence = match collect_export_rows(&state, &ctx, &validated, deadline).await? {
@@ -167,6 +167,7 @@ pub async fn export_metric_drilldown(
 
 async fn roster_names(
     state: &AppState,
+    ctx: &SecurityContext,
     validated: &ValidatedMetricDrilldown,
 ) -> Result<BTreeMap<String, String>, CanonicalError> {
     if !presents_person(validated) {
@@ -182,12 +183,7 @@ async fn roster_names(
     let _permit = acquire_query_permit().await?;
     let names = tokio::time::timeout(
         QUERY_TIMEOUT,
-        person_names::lookup_bounded(
-            &state.ch,
-            validated.tenant_id,
-            &ids,
-            with_evidence_query_limits,
-        ),
+        person_names::lookup_bounded(&state.ch, ctx, &ids, with_evidence_query_limits),
     )
     .await
     .unwrap_or_else(|_| {
@@ -303,7 +299,13 @@ async fn collect_export_rows(
     let started = Instant::now();
     let Ok(fetched) = tokio::time::timeout_at(
         deadline,
-        fetch_rows(state, validated, QueryKind::DrilldownExport, &log_comment),
+        fetch_rows(
+            state,
+            ctx,
+            validated,
+            QueryKind::DrilldownExport,
+            &log_comment,
+        ),
     )
     .await
     else {
@@ -441,12 +443,13 @@ enum EvidenceRead {
 
 async fn fetch_rows(
     state: &Arc<AppState>,
+    ctx: &SecurityContext,
     req: &crate::domain::metric_drilldown::ValidatedMetricDrilldown,
     kind: QueryKind,
     log_comment: &str,
 ) -> Result<EvidenceRead, CanonicalError> {
     let started = Instant::now();
-    let result = fetch_rows_inner(state, req, kind, log_comment).await;
+    let result = fetch_rows_inner(state, ctx, req, kind, log_comment).await;
 
     let outcome = match &result {
         Ok(_) => QueryOutcome::Success,
@@ -458,6 +461,7 @@ async fn fetch_rows(
 
 async fn fetch_rows_inner(
     state: &Arc<AppState>,
+    ctx: &SecurityContext,
     req: &crate::domain::metric_drilldown::ValidatedMetricDrilldown,
     kind: QueryKind,
     log_comment: &str,
@@ -466,11 +470,17 @@ async fn fetch_rows_inner(
     // byte collection below — the hold is the MAX_CONCURRENT_QUERIES cap.
     let _permit = acquire_query_permit().await?;
     let (sql, params) = compile_query(req)?;
-    let base = state
+    let scoped = state
         .ch
-        .query(&sql)
-        .with_setting("log_comment", log_comment);
-    let mut query = with_evidence_query_limits(base).with_setting("max_threads", "2");
+        .scoped(ctx)
+        .and_then(|scoped| scoped.query(&sql))
+        .and_then(|query| query.with_setting("log_comment", log_comment))
+        .and_then(with_evidence_query_limits)
+        .and_then(|query| query.with_setting("max_threads", "2"));
+    let mut query = match scoped {
+        Ok(query) => query,
+        Err(error) => return read_outcome(&error.to_string(), kind, log_comment),
+    };
     for param in params {
         query = query.bind(param);
     }

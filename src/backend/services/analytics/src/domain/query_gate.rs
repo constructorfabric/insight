@@ -1,11 +1,10 @@
-use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-use sqlparser::ast::{Expr, ObjectName, Query, Statement, TableFactor, Visit as _, Visitor};
+use sqlparser::ast::{Query, Statement, Visit as _, Visitor};
 use sqlparser::dialect::ClickHouseDialect;
-use sqlparser::keywords::Keyword;
-use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer};
+
+use insight_clickhouse::scope::parse_read_statements;
 
 const DENIED_TABLE_FUNCTIONS: &[&str] = &[
     "remote",
@@ -39,27 +38,6 @@ const DENIED_TABLE_FUNCTIONS: &[&str] = &[
     "executable",
     "merge",
     "dictionary",
-];
-
-// Table functions that generate rows instead of reading stored ones, so there
-// is no tenant to bind them to.
-const GENERATING_TABLE_FUNCTIONS: &[&str] = &["numbers", "zeros", "values", "generate_series"];
-
-// Scalar functions that read a dictionary or a Join table past the per-table
-// tenant filter (`dictGet*`, `dictHas`, `joinGet*`, ...).
-const STORED_DATA_FUNCTION_PREFIXES: &[&str] = &["dict", "joinget"];
-
-// The function form of `IN`, whose right side may name a table the parser
-// sees as a plain identifier.
-const IN_FUNCTIONS: &[&str] = &[
-    "in",
-    "notin",
-    "nullin",
-    "notnullin",
-    "globalin",
-    "globalnotin",
-    "globalnullin",
-    "globalnotnullin",
 ];
 
 const ADMIN_ONLY_DATABASES: &[&str] = &["product_usage"];
@@ -135,13 +113,6 @@ fn query_output_control(query: &Query) -> Option<QueryOutputControl> {
 }
 
 pub fn validate_custom_observation_sql(sql: &str) -> Result<(), String> {
-    custom_observation_tables(sql).map(drop)
-}
-
-/// Every table a custom observation source reads, keyed the way ClickHouse
-/// matches `additional_table_filters`: `db.table`, or a bare `table` in the
-/// current database. Refuses what such a filter cannot bind to a tenant.
-pub fn custom_observation_tables(sql: &str) -> Result<BTreeSet<String>, String> {
     validate_single_select(sql)?;
 
     if let Some(name) = admin_only_database(sql) {
@@ -156,12 +127,16 @@ pub fn custom_observation_tables(sql: &str) -> Result<BTreeSet<String>, String> 
         ));
     }
 
+    // INVARIANT: the compiler binds its own values to `?` placeholders around
+    // the source, so a placeholder inside it would shift every bound value.
+    if has_placeholder(sql) {
+        return Err("placeholders are not allowed in a custom observation source".to_owned());
+    }
+
     let statements = parse_read_statements(sql)?;
     let [Statement::Query(query)] = statements.as_slice() else {
         return Err("query must be a single SELECT or WITH statement".to_owned());
     };
-    // INVARIANT: no SETTINGS anywhere in the source — a nested one would
-    // override the `additional_table_filters` that binds it to the tenant.
     match query_output_control(query) {
         Some(QueryOutputControl::Settings) => {
             return Err("SETTINGS are not allowed in a custom observation source".to_owned());
@@ -172,150 +147,10 @@ pub fn custom_observation_tables(sql: &str) -> Result<BTreeSet<String>, String> 
         None => {}
     }
 
-    let mut visitor = TenantBoundReads::default();
-    match query.visit(&mut visitor) {
-        ControlFlow::Break(reason) => Err(reason),
-        ControlFlow::Continue(()) => Ok(visitor.tables),
-    }
-}
-
-#[derive(Default)]
-struct TenantBoundReads {
-    tables: BTreeSet<String>,
-}
-
-impl Visitor for TenantBoundReads {
-    type Break = String;
-
-    fn pre_visit_table_factor(&mut self, table_factor: &TableFactor) -> ControlFlow<Self::Break> {
-        match table_factor {
-            TableFactor::Table {
-                name, args: None, ..
-            } => match table_key(name) {
-                Some(key) => {
-                    self.tables.insert(key);
-                    ControlFlow::Continue(())
-                }
-                None => ControlFlow::Break(format!(
-                    "table `{name}` must be a plain `database.table` name"
-                )),
-            },
-            TableFactor::Table { name, .. } => {
-                let lowered = name.to_string().to_ascii_lowercase();
-                if GENERATING_TABLE_FUNCTIONS.contains(&lowered.as_str()) {
-                    return ControlFlow::Continue(());
-                }
-                ControlFlow::Break(format!(
-                    "table function `{name}` is not allowed in a custom observation source"
-                ))
-            }
-            TableFactor::Derived { .. } | TableFactor::NestedJoin { .. } => {
-                ControlFlow::Continue(())
-            }
-            other => ControlFlow::Break(format!(
-                "`{other}` is not allowed in a custom observation source"
-            )),
-        }
-    }
-
-    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
-        match expr {
-            Expr::Function(function) => {
-                let lowered = function.name.to_string().to_ascii_lowercase();
-                if IN_FUNCTIONS.contains(&lowered.as_str())
-                    || STORED_DATA_FUNCTION_PREFIXES
-                        .iter()
-                        .any(|prefix| lowered.starts_with(prefix))
-                {
-                    return ControlFlow::Break(format!(
-                        "function `{}` is not allowed in a custom observation source",
-                        function.name
-                    ));
-                }
-            }
-            // ClickHouse reads `x IN t` and `x IN (t)` as a set built from table `t`.
-            Expr::InList { list, .. }
-                if matches!(
-                    list.as_slice(),
-                    [Expr::Identifier(_) | Expr::CompoundIdentifier(_)]
-                ) =>
-            {
-                return ControlFlow::Break(
-                    "`IN` over a table name is not allowed in a custom observation source; \
-                     use `IN (SELECT ...)`"
-                        .to_owned(),
-                );
-            }
-            _ => {}
-        }
-        ControlFlow::Continue(())
-    }
-}
-
-fn table_key(name: &ObjectName) -> Option<String> {
-    let parts = name
-        .0
-        .iter()
-        .map(|part| part.as_ident().map(|ident| ident.value.as_str()))
-        .collect::<Option<Vec<_>>>()?;
-    let plain = |part: &&str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    };
-    (matches!(parts.len(), 1 | 2) && parts.iter().all(plain)).then(|| parts.join("."))
-}
-
-// WORKAROUND: sqlparser (through 0.62) rejects ClickHouse's `FINAL` table
-// modifier when it follows a table alias, so a parse failure is retried with
-// the standalone `FINAL` keyword tokens blanked out. Only the retry input is
-// altered — the SQL that reaches ClickHouse keeps its `FINAL`.
-fn parse_read_statements(sql: &str) -> Result<Vec<Statement>, String> {
-    let rejection = match Parser::parse_sql(&ClickHouseDialect {}, sql) {
-        Ok(statements) => return Ok(statements),
-        Err(e) => format!("query must be a single SELECT statement: {e}"),
-    };
-
-    let Some(stripped) = strip_final_modifiers(sql) else {
-        return Err(rejection);
-    };
-    Parser::parse_sql(&ClickHouseDialect {}, &stripped).map_err(|_| rejection)
-}
-
-fn strip_final_modifiers(sql: &str) -> Option<String> {
-    let tokens = Tokenizer::new(&ClickHouseDialect {}, sql).tokenize().ok()?;
-
-    let mut stripped = String::with_capacity(sql.len());
-    let mut found = false;
-    let mut previous: Option<&Token> = None;
-    for token in &tokens {
-        if matches!(token, Token::Whitespace(_)) {
-            stripped.push_str(&token.to_string());
-            continue;
-        }
-        if is_final_keyword(token) && previous.is_some_and(ends_table_factor) {
-            found = true;
-            previous = Some(token);
-            continue;
-        }
-        stripped.push_str(&token.to_string());
-        previous = Some(token);
-    }
-
-    found.then_some(stripped)
-}
-
-fn is_final_keyword(token: &Token) -> bool {
-    matches!(token, Token::Word(word)
-        if word.keyword == Keyword::FINAL && word.quote_style.is_none())
-}
-
-fn ends_table_factor(token: &Token) -> bool {
-    match token {
-        Token::Word(word) => word.quote_style.is_some() || word.keyword == Keyword::NoKeyword,
-        Token::RParen => true,
-        _ => false,
+    match insight_clickhouse::check_scoped_read(sql) {
+        Ok(()) => Ok(()),
+        Err(insight_clickhouse::Error::InvalidQuery(reason)) => Err(reason),
+        Err(other) => Err(other.to_string()),
     }
 }
 
@@ -365,6 +200,16 @@ fn continues_identifier(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+fn has_placeholder(sql: &str) -> bool {
+    Tokenizer::new(&ClickHouseDialect {}, sql)
+        .tokenize()
+        .map_or(true, |tokens| {
+            tokens
+                .iter()
+                .any(|token| matches!(token, Token::Placeholder(_)))
+        })
+}
+
 fn first_denied_table_function(sql: &str) -> Option<String> {
     let tokens = Tokenizer::new(&ClickHouseDialect {}, sql).tokenize().ok()?;
 
@@ -392,7 +237,6 @@ fn first_denied_table_function(sql: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::admin_only_database as admin_only;
-    use super::custom_observation_tables as tables;
     use super::validate_custom_observation_sql as custom;
     use super::validate_mcp_sql as mcp;
     use super::validate_single_select as check;
@@ -547,27 +391,17 @@ mod tests {
     }
 
     #[test]
-    fn custom_gate_names_every_table_the_source_reads() {
-        let tables = tables(
-            "WITH c AS (SELECT * FROM silver.a) \
-             SELECT c.x, (SELECT max(y) FROM gold.b) AS y FROM c \
-             JOIN identity.persons AS p ON p.id = c.id \
-             LEFT JOIN (SELECT id FROM t) AS u ON u.id = c.id \
-             WHERE c.id IN (SELECT id FROM `silver`.`d`) \
-             UNION ALL SELECT x, y FROM numbers(3)",
-        );
+    fn custom_gate_accepts_reads_through_ctes_joins_and_subqueries() {
         assert_eq!(
-            tables.map(|tables| tables.into_iter().collect::<Vec<_>>()),
-            Ok([
-                "c",
-                "gold.b",
-                "identity.persons",
-                "silver.a",
-                "silver.d",
-                "t"
-            ]
-            .map(str::to_owned)
-            .to_vec())
+            custom(
+                "WITH c AS (SELECT * FROM silver.a) \
+                 SELECT c.x, (SELECT max(y) FROM gold.b) AS y FROM c \
+                 JOIN identity.persons AS p ON p.id = c.id \
+                 LEFT JOIN (SELECT id FROM t) AS u ON u.id = c.id \
+                 WHERE c.id IN (SELECT id FROM `silver`.`d`) \
+                 UNION ALL SELECT x, y FROM numbers(3)",
+            ),
+            Ok(())
         );
     }
 
@@ -589,8 +423,11 @@ mod tests {
             "SELECT * FROM silver.a WHERE id NOT IN (persons)",
             "SELECT * FROM silver.a WHERE in(id, identity.persons)",
             "SELECT * FROM silver.a WHERE globalNotIn(id, identity.persons)",
+            "SELECT * FROM silver.a WHERE id = ?",
+            "SELECT * FROM silver.a WHERE id IN ((identity.persons))",
+            "SELECT `in`(id, identity.persons) FROM silver.a",
         ] {
-            assert!(tables(sql).is_err(), "should refuse: {sql:?}");
+            assert!(custom(sql).is_err(), "should refuse: {sql:?}");
         }
     }
 

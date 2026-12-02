@@ -80,13 +80,15 @@ pub async fn get_usage_summary(
     let binds = WindowBinds::new(&ctx, &window);
     let visitors = visitors();
 
+    let totals = binds
+        .query(&state.ch, &totals_sql(&visitors))
+        .map_err(read_error)?;
+    let by_day = binds
+        .query(&state.ch, &by_day_sql(&visitors))
+        .map_err(read_error)?;
     let (totals, by_day) = tokio::try_join!(
-        binds
-            .query(&state.ch, &totals_sql(&visitors))
-            .fetch_one::<UsageTotals>(),
-        binds
-            .query(&state.ch, &by_day_sql(&visitors))
-            .fetch_all::<UsageDay>(),
+        totals.fetch_one::<UsageTotals>(),
+        by_day.fetch_all::<UsageDay>(),
     )
     .map_err(read_error)?;
 

@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+use insight_clickhouse::{Error, ScopedQuery};
 
 pub(crate) fn named_persons() -> String {
     format!("({})", aggregate(""))
@@ -17,28 +20,33 @@ pub(crate) struct PersonName {
 
 pub(crate) async fn lookup(
     ch: &insight_clickhouse::Client,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     ids: &[Uuid],
 ) -> HashMap<Uuid, PersonName> {
-    lookup_bounded(ch, tenant, ids, |query| query).await
+    lookup_bounded(ch, ctx, ids, Ok).await
 }
 
 pub(crate) async fn lookup_bounded(
     ch: &insight_clickhouse::Client,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     ids: &[Uuid],
-    bound: impl FnOnce(clickhouse::query::Query) -> clickhouse::query::Query,
+    bound: impl FnOnce(ScopedQuery) -> Result<ScopedQuery, Error>,
 ) -> HashMap<Uuid, PersonName> {
     if ids.is_empty() {
         return HashMap::new();
     }
 
-    match bound(ch.query(&aggregate(" AND person_id IN ?")))
-        .bind(tenant.to_string())
-        .bind(ids)
-        .fetch_all::<PersonName>()
-        .await
-    {
+    let names = async {
+        ch.scoped(ctx)?
+            .query(&aggregate(" AND person_id IN ?"))
+            .and_then(bound)?
+            .bind(ctx.subject_tenant_id().to_string())
+            .bind(ids)
+            .fetch_all::<PersonName>()
+            .await
+            .map_err(Error::from)
+    };
+    match names.await {
         Ok(found) => by_person(found),
         Err(error) => {
             tracing::warn!(error = %error, "naming people from the identity rows failed");
@@ -107,7 +115,8 @@ mod tests {
 
     #[tokio::test]
     async fn nobody_to_name_asks_the_server_nothing() {
-        let names = lookup(&offline_client(), Uuid::now_v7(), &[]).await;
+        let ctx = crate::domain::metric_results::test_ctx(Uuid::now_v7());
+        let names = lookup(&offline_client(), &ctx, &[]).await;
 
         assert!(names.is_empty());
     }

@@ -95,7 +95,7 @@ pub(crate) async fn evidence_snapshot_id(
 ) -> Result<EvidenceSnapshot, CanonicalError> {
     let (database, table) = relation.table_ref();
     let found = ch
-        .query(
+        .system_query(
             "SELECT toString(uuid) AS snapshot_id \
              FROM system.tables WHERE database = ? AND name = ?",
         )
@@ -121,8 +121,8 @@ pub(crate) async fn evidence_snapshot_id(
     };
 
     let tenant = ctx.subject_tenant_id().to_string();
-    let identity = ch
-        .query(
+    let scoped = ch.scoped(ctx).and_then(|scoped| {
+        scoped.query(
             // SAFETY: CAST to String, and coalesce every scalar subquery. A scalar
             // subquery is Nullable-typed, which makes `concat` return
             // Nullable(String) and the row decode fail against this String field.
@@ -138,6 +138,12 @@ pub(crate) async fn evidence_snapshot_id(
                      WHERE insight_tenant_id = ?), 0)) \
              ) AS String) AS snapshot_id",
         )
+    });
+    let scoped = scoped.map_err(|error| {
+        tracing::error!(error = %error, "identity watermark lookup was refused");
+        evidence_unavailable()
+    })?;
+    let identity = scoped
         .bind(tenant.as_str())
         .bind(tenant.as_str())
         .bind(tenant.as_str())
