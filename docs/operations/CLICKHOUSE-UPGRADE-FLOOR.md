@@ -64,6 +64,17 @@ relation is a view, since a floor deploy whose gold build failed can leave it.
 `20260827000000_connector-sync-history.sql`, and `20261005000000` into
 `20261014000000_drop-retired-relations.sql`; none of the three was retired.
 
+## Retired after the tenant cutover
+
+| Repair | Shape it fixed | Fixed by | Main release | Floor fact |
+|---|---|---|---|---|
+| Tenant fallback in the `jira__issue_link_snapshot` model | `staging.jira__issue_link_snapshot` without `insight_tenant_id` | #116 | 0.7.219 | present |
+
+This repair was in the dbt model, not in the deploy hook. The first Jira sync
+after a release with #116 added the column. The deploy of a floor release does
+not run dbt. If the floor refuses this table, run one Jira sync on the floor
+release, then deploy again.
+
 ## Retiring a heal
 
 Retire a heal once every `CH_FLOOR_RELEASES` release runs it with the same
