@@ -32,7 +32,7 @@ WITH ranked AS (
 
 SELECT
     CAST(concat(ifNull(insight_tenant_id, ''), ':', insight_source_id, ':github:user:', account_id) AS Nullable(String)) AS unique_key,
-    CAST(insight_tenant_id AS Nullable(String))                     AS insight_tenant_id,
+    CAST(insight_tenant_id AS String)                               AS insight_tenant_id,
     CAST(insight_source_id AS Nullable(String))                     AS insight_source_id,
     CAST('github' AS String)                                AS data_source,
     CAST(account_id AS Nullable(String))                    AS user_id,

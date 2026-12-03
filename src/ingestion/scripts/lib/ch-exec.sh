@@ -131,6 +131,13 @@ ch_scalar() {
   printf '%s' "${value}"
 }
 
+# The rows of a SELECT, as the query's FORMAT spells them. Fails when the
+# query did not run: a caller that acts on each row must not read a failed
+# query as no rows.
+ch_rows() {
+  printf '%s' "$1" | _ch_http_query
+}
+
 # 0 when the table stands, 1 when the server answered that it does not.
 # SAFETY: exits, never returns, on an unanswered probe — every caller is
 # `ch_table_exists ... || return 0`, and `||` would read any failure as absent.

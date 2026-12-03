@@ -961,7 +961,8 @@ heal_collab_document_visited_page_count silver class_collab_document_activity
 # Nullable(String) and Int64. A ReplacingMergeTree version column cannot
 # change sign in place, so a placeholder-shaped class goes only while it is
 # empty, for the next sync to create as the model does; one holding rows
-# keeps them, with the identity columns widened.
+# keeps them, with the identity columns widened. The tenant is String in both
+# shapes (heal_tenant_not_nullable).
 # INVARIANT: repairs the placeholder shape #1597 retired (main before 0.3.2); delete once every CH_FLOOR_RELEASES release runs it.
 heal_ai_overage_placeholder_shape() {
   local column version
@@ -972,7 +973,7 @@ heal_ai_overage_placeholder_shape() {
     drop_retired_table_if_empty silver class_ai_overage
     ch_table_exists silver class_ai_overage || return 0
   fi
-  for column in insight_tenant_id insight_source_id source_id email account_id data_source; do
+  for column in insight_source_id source_id email account_id data_source; do
     retype_column silver class_ai_overage "${column}" 'Nullable(String)'
   done
 }
@@ -1044,5 +1045,42 @@ SQL
 }
 
 heal_slack_users_snapshot_columns
+
+echo "=== Making insight_tenant_id non-Nullable in staging and silver ==="
+# Staging reads the Bronze tenant through bronze_tenant(), a non-Nullable
+# String; a relation built before that (or a snapshot, which copied the Bronze
+# Nullable(String) through `SELECT *`) keeps Nullable(String) for good. Which
+# relations hold it differs per installation, so system.columns lists them.
+# A NULL tenant has no valid value to take, and a sort-key column cannot be
+# retyped in place: both stop the deploy, naming the relation. The one-shot
+# tenant cutover (#116) left neither behind.
+# INVARIANT: repairs releases without #267 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
+heal_tenant_not_nullable() {
+  local relations db table in_key pending
+  relations="$(ch_rows "SELECT c.database, c.table, c.is_in_sorting_key
+    FROM system.columns AS c
+    INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table
+    WHERE c.database IN ('staging', 'silver') AND c.name = 'insight_tenant_id'
+      AND c.type = 'Nullable(String)' AND t.engine LIKE '%MergeTree'
+      AND c.table NOT LIKE '%\\_\\_tenant\\_backup%'
+    ORDER BY c.database, c.table FORMAT TSV")"
+  while IFS=$'\t' read -r db table in_key; do
+    [[ -n "${db}" ]] || continue
+    # WORKAROUND: after a String -> Nullable(String) retype, ClickHouse 25.7 reads
+    # IS NULL from the `.null` subcolumn and counts every row; read the column.
+    pending="$(ch_scalar "SELECT count() FROM ${db}.${table} WHERE insight_tenant_id IS NULL
+      SETTINGS optimize_functions_to_subcolumns = 0")"
+    if [[ "${pending}" -gt 0 || "${in_key}" != 0 ]]; then
+      echo "ERROR: ${db}.${table}.insight_tenant_id cannot become String: ${pending} NULL row(s), sort key: ${in_key}. Every row must carry the installation's tenant UUID." >&2
+      exit 1
+    fi
+    echo "  ${db}.${table}.insight_tenant_id: Nullable(String) -> String"
+    run_ch <<SQL
+ALTER TABLE ${db}.${table} MODIFY COLUMN insight_tenant_id String SETTINGS mutations_sync = 2;
+SQL
+  done <<< "${relations}"
+}
+
+heal_tenant_not_nullable
 
 echo "=== ClickHouse migrations complete ==="

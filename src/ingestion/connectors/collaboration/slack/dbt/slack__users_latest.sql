@@ -33,7 +33,7 @@ activity_users AS (
 {% else %}
 activity_users AS (
     SELECT
-        CAST(NULL AS Nullable(String)) AS insight_tenant_id,
+        CAST('' AS String) AS insight_tenant_id,
         CAST(NULL AS Nullable(String)) AS insight_source_id,
         CAST(NULL AS Nullable(String)) AS user_id,
         CAST(NULL AS Nullable(String)) AS activity_email,
@@ -59,7 +59,7 @@ member_users AS (
 {% else %}
 member_users AS (
     SELECT
-        CAST(NULL AS Nullable(String)) AS insight_tenant_id,
+        CAST('' AS String) AS insight_tenant_id,
         CAST(NULL AS Nullable(String)) AS insight_source_id,
         CAST(NULL AS Nullable(String)) AS user_id,
         CAST(NULL AS Nullable(String)) AS member_email,
