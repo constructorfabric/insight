@@ -18,14 +18,14 @@ The toggle sent no new run: FrontX answered its cells from the runs that
 the current renderer had already made. So the API answers are the same in both
 states, and only the drawn page shows which renderer ran.
 
-The `Details` button is a client-side cell action for an administrator: the
-admin operator saw it on every cell, and the CEO saw it on 0 of 2 cells of
-the shared board. The drilldown it opens is a dialog the SPA holds in its own
-state. A click sent one `POST …/drilldown` that answered 200, and the dialog,
-named after the widget, drew a table of 20 rows. On the `failing_widget` board
-the run of the failing widget answered 500. The text "This widget couldn't be
-loaded." is the FrontX frame's own failure state, set by the host, and it
-appeared once, inside the failing cell, while the other cell drew.
+The `Details` button is a client-side cell action for each person who sees
+the board: the admin operator saw it on every cell. The drilldown it opens is
+a dialog the SPA holds in its own state. A click sent one `POST …/drilldown`
+that answered 200, and the dialog, named after the widget, drew a table of 20
+rows. On the `failing_widget` board the run of the failing widget answered
+500. The text "This widget couldn't be loaded." is the FrontX frame's own
+failure state, set by the host, and it appeared once, inside the failing cell,
+while the other cell drew.
 
 No journey asserts a metric value.
 """

@@ -17,6 +17,7 @@ use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
+mod drilldowns;
 mod folders;
 mod members;
 mod metrics;
@@ -40,10 +41,45 @@ fn administrators() -> Vec<Uuid> {
         .collect()
 }
 
+pub(super) async fn drawn_board(harness: &Harness, owner: &str) -> (String, String) {
+    let metric = harness
+        .made(
+            owner,
+            "metrics",
+            "Commit count",
+            json!({
+                "dataset": "commits",
+                "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
+            }),
+        )
+        .await;
+    let widget = harness
+        .made(
+            owner,
+            "widgets",
+            "Commits",
+            json!({ "type": "table", "metric": metric, "columns": ["total"] }),
+        )
+        .await;
+    let board = harness
+        .made(
+            owner,
+            "dashboards",
+            "Board",
+            json!({ "title": "Board", "items": [{ "heading": "Top" }, { "widget": widget }] }),
+        )
+        .await;
+
+    (board, widget)
+}
+
 fn commits() -> Value {
     json!({
         "title": "Commits",
-        "fields": [{ "name": "day", "path": "day", "type": "string" }]
+        "fields": [
+            { "name": "day", "path": "day", "type": "string" },
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
+        ]
     })
 }
 
@@ -62,20 +98,33 @@ pub(super) struct Answer {
 
 impl Harness {
     pub(super) fn new() -> Self {
-        Self::build(IdentityClient::fixed(true).with_administrators(&administrators()))
+        Self::build(
+            IdentityClient::fixed(true).with_administrators(&administrators()),
+            None,
+        )
+    }
+
+    pub(super) fn reading_from(warehouse: &str) -> Self {
+        Self::build(
+            IdentityClient::fixed(true).with_administrators(&administrators()),
+            Some(warehouse),
+        )
     }
 
     fn with_roster_cut_short() -> Self {
-        Self::build(IdentityClient::fixed(true).with_administrators_cut_short(&administrators()))
+        Self::build(
+            IdentityClient::fixed(true).with_administrators_cut_short(&administrators()),
+            None,
+        )
     }
 
-    fn build(identity: IdentityClient) -> Self {
+    fn build(identity: IdentityClient, warehouse: Option<&str>) -> Self {
         let identity = identity
             .with_members(&[person(MEMBER).uuid(), person(FORMER).uuid()])
             .with_strangers(&[person(UNKNOWN).uuid()]);
         let mut mock = Mock::new();
         mock.non_exhaustive();
-        let url = mock.url();
+        let url = warehouse.unwrap_or(mock.url());
         let openapi = OpenApiRegistryImpl::new();
         let definitions = Arc::new(MemoryDefinitions::new());
         let state = Arc::new(AppState::new(
@@ -666,7 +715,7 @@ async fn withdrawing_a_grant_the_owner_never_held_changes_nothing_and_keeps_thei
 
 #[tokio::test]
 async fn an_administrator_listing_that_leaves_out_the_caller_is_refused_not_read() {
-    let harness = Harness::build(IdentityClient::fixed(true).with_administrators(&[]));
+    let harness = Harness::build(IdentityClient::fixed(true).with_administrators(&[]), None);
     harness.held_by(FORMER, "left_behind").await;
 
     let refused = harness.orphaned(STRANGER).await;
@@ -681,7 +730,10 @@ async fn an_administrator_listing_that_leaves_out_the_caller_is_refused_not_read
 
 #[tokio::test]
 async fn an_unreachable_identity_refuses_a_share_a_seen_transfer_and_the_orphaned_listing() {
-    let harness = Harness::build(IdentityClient::fixed(true).with_administrators_unreachable());
+    let harness = Harness::build(
+        IdentityClient::fixed(true).with_administrators_unreachable(),
+        None,
+    );
     let board = harness.dashboard_of(OWNER, "Board").await;
     harness.held_by(FORMER, "left_behind").await;
     let parsed = DefinitionId::parse("left_behind").unwrap_or_else(|error| panic!("{error}"));
@@ -712,7 +764,10 @@ async fn an_unreachable_identity_refuses_a_share_a_seen_transfer_and_the_orphane
 
 #[tokio::test]
 async fn an_unreachable_identity_answers_a_transfer_of_an_unseen_dashboard_as_missing() {
-    let harness = Harness::build(IdentityClient::fixed(true).with_administrators_unreachable());
+    let harness = Harness::build(
+        IdentityClient::fixed(true).with_administrators_unreachable(),
+        None,
+    );
     harness.held_by(FORMER, "left_behind").await;
 
     let unseen = harness.transfer(STRANGER, "left_behind", VIEWER).await;

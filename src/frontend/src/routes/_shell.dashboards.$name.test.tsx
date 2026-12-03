@@ -251,24 +251,45 @@ describe("/dashboards/$name", () => {
     );
   });
 
-  it("draws a member's dashboard with no way into the rows behind it", async () => {
+  it("opens the rows behind a member's widget, with no way into its definitions", async () => {
     role.isAdmin = false;
     boardOfCommits({
       ownerPersonId: "01900000-0000-7000-8000-00000000000a",
       access: "viewer",
+    });
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue({
+      selection: {
+        metric: "commits_per_day",
+        sort: { key: "day", direction: "asc" },
+      },
+      columns: [],
+      rows: [],
+      next_cursor: null,
     });
 
     render(<Component />, { wrapper });
 
     expect(await screen.findByRole("cell", { name: "59" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "More for Widget" })
-    ).toBeNull();
-    expect(
       screen.queryByRole("button", { name: "Edit engineering" })
     ).toBeNull();
+    const [more] = await screen.findAllByRole("button", {
+      name: "More for Widget",
+    });
+    await userEvent.click(more as HTMLElement);
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Show data" })
+    );
+
+    await waitFor(() =>
+      expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalledWith(
+        "engineering",
+        "commits_table",
+        { limit: 100, cursor: undefined },
+        expect.anything()
+      )
+    );
     expect(customClient.fetchMetric).not.toHaveBeenCalled();
-    expect(customClient.fetchDashboardDrilldownPage).not.toHaveBeenCalled();
   });
 
   it("says a widget the dashboard no longer draws cannot be read", async () => {
@@ -1026,20 +1047,22 @@ describe("/dashboards/$name — a click on a chart", () => {
     await waitFor(() => expect(drilledRange()).toBe("P30D"));
   });
 
-  it("opens nothing for a member, who cannot read the rows", async () => {
+  it("opens a member the rows from a point and from Show data in the expanded view", async () => {
     role.isAdmin = false;
     boardOfLine();
     portalRouter.set({ widget: "commits_line" });
     render(<Component />, { wrapper });
 
     const expanded = await screen.findByRole("dialog", { name: "Widget" });
+    expect(
+      within(expanded).getByRole("button", { name: "Show data" })
+    ).toBeInTheDocument();
     await userEvent.click(
       await within(expanded).findByRole("button", { name: "point 0" })
     );
 
-    expect(
-      within(expanded).queryByRole("button", { name: "Show data" })
-    ).toBeNull();
-    expect(customClient.fetchDashboardDrilldownPage).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalled()
+    );
   });
 });

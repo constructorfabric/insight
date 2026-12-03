@@ -18,7 +18,6 @@ import {
   DialogTitle,
 } from "@gears-frontx/ui-kit";
 import { dashboardWidgetResultQuery } from "@/queries/custom";
-import { useIsAdmin } from "@/queries/identity-me";
 
 export function ExpandedWidget({
   dashboard,
@@ -37,7 +36,6 @@ export function ExpandedWidget({
   windowed: boolean;
   onClose: () => void;
 }) {
-  const { isAdmin } = useIsAdmin();
   const [drilldown, setDrilldown] = useState(false);
   const result = useQuery(
     dashboardWidgetResultQuery(dashboard, widget.id, options)
@@ -58,18 +56,16 @@ export function ExpandedWidget({
               All time
             </Badge>
           ) : null}
-          {isAdmin ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto shrink-0"
-              icon={<Table2 />}
-              disabled={isBusy(result.error)}
-              onClick={() => setDrilldown(true)}
-            >
-              Show data
-            </Button>
-          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto shrink-0"
+            icon={<Table2 />}
+            disabled={isBusy(result.error)}
+            onClick={() => setDrilldown(true)}
+          >
+            Show data
+          </Button>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-header]]:bg-popover">
           <CustomWidget
@@ -80,23 +76,21 @@ export function ExpandedWidget({
             pending={result.isPending || result.isFetching}
             onRetry={() => void result.refetch()}
             fillHeight
-            onPointClick={isAdmin ? () => setDrilldown(true) : undefined}
+            onPointClick={() => setDrilldown(true)}
           />
         </div>
         {/* INVARIANT: rendered inside this dialog so it nests over it; a sibling
             dialog would fight its focus trap. */}
-        {isAdmin ? (
-          <WidgetDrilldown
-            dashboard={dashboard}
-            widgetId={widget.id}
-            widget={widget.body}
-            name={widget.name}
-            label={heading}
-            open={drilldown}
-            onOpenChange={setDrilldown}
-            options={options}
-          />
-        ) : null}
+        <WidgetDrilldown
+          dashboard={dashboard}
+          widgetId={widget.id}
+          widget={widget.body}
+          name={widget.name}
+          label={heading}
+          open={drilldown}
+          onOpenChange={setDrilldown}
+          options={options}
+        />
       </DialogContent>
     </Dialog>
   );

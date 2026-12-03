@@ -295,6 +295,7 @@ async fn a_listing_and_a_read_carry_the_name_identity_gives_the_owner() {
         IdentityClient::fixed(true)
             .with_administrators(&administrators())
             .with_names(&[(person(OWNER).uuid(), "Ada Example")]),
+        None,
     );
     let board = harness.dashboard_of(OWNER, "Board").await;
 
@@ -313,6 +314,7 @@ async fn a_listing_answers_without_owner_names_when_identity_cannot() {
         IdentityClient::fixed(true)
             .with_administrators(&administrators())
             .with_names_unreachable(),
+        None,
     );
     let board = harness.dashboard_of(OWNER, "Board").await;
 

@@ -14,19 +14,22 @@ use utoipa::ToSchema;
 
 use super::AppState;
 use super::errors::ApiErrors;
+use crate::domain::access::Caller;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::drilldown::{
     Asked, Column, CursorError, DEFAULT_PAGE_ROWS, DrilldownError, MAX_PAGE_ROWS, Page, Point,
     PointError, Row, Sort,
 };
 use crate::domain::kinds::widget::Role;
-use crate::domain::query::metric_query::{ColumnKind, Unit};
+use crate::domain::query::metric_query::{ColumnKind, MetricQueryError, Unit};
 use crate::domain::query::time_window::WindowRequest;
+use crate::domain::surfaces::CustomError;
 
 pub(crate) const MAX_CONCURRENT_PAGES: usize = 8;
 const ACQUIRE_TIMEOUT_SECS: u64 = 2;
 pub(super) const REBUILT: &str =
     "The table behind this metric was made again while it was being read; start again.";
+const NOT_READ: &str = "the rows behind this widget could not be read";
 
 #[resource_error("gts.cf.insight.insight_v3_core.metric_drilldown.v1~")]
 struct DrilldownApiError;
@@ -171,7 +174,7 @@ async fn page_metric(
     headers: axum::http::HeaderMap,
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, || {
+    let caller = crate::api::require_admin(&state, &headers, || {
         DrilldownApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()
@@ -181,11 +184,12 @@ async fn page_metric(
     let name = DefinitionId::parse(&id)
         .map_err(|_| DrilldownApiError::malformed_id(DefinitionKind::Metric, &id))?;
 
-    read_page(&state, &name, body, &[]).await
+    read_page(&state, caller, &name, body, &[]).await
 }
 
 pub(super) async fn read_page(
     state: &AppState,
+    caller: Caller,
     name: &DefinitionId,
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
     roles: &[(Role, String)],
@@ -199,7 +203,7 @@ pub(super) async fn read_page(
         .drilldowns()
         .page(name, &asked)
         .await
-        .map_err(|error| drilldown_error(error, name))?;
+        .map_err(|error| drilldown_error(caller, error, name))?;
 
     Ok(Json(response(name.as_str(), &asked, page)).into_response())
 }
@@ -313,8 +317,33 @@ fn point_error(error: &PointError) -> CanonicalError {
     DrilldownApiError::invalid_field(&format!("point.{}", error.role()), error.to_string())
 }
 
-fn drilldown_error(error: DrilldownError, name: &DefinitionId) -> CanonicalError {
+fn not_read() -> CanonicalError {
+    CanonicalError::internal(NOT_READ).create()
+}
+
+// SAFETY: a member gets the cause only of a refusal of what the request asked. Any other failure can name a library id or a warehouse table.
+fn hidden_from_member(error: &DrilldownError) -> bool {
+    match error {
+        DrilldownError::Custom(CustomError::Compile(MetricQueryError::RangeExceedsMaximum(_)))
+        | DrilldownError::Sort(_)
+        | DrilldownError::PageSize
+        | DrilldownError::Cursor(_)
+        | DrilldownError::Rebuilt
+        | DrilldownError::Point(_) => false,
+        DrilldownError::Custom(_) | DrilldownError::Reserved(_) => true,
+    }
+}
+
+fn drilldown_error(caller: Caller, error: DrilldownError, name: &DefinitionId) -> CanonicalError {
     let said = error.to_string();
+    if !caller.is_administrator() && hidden_from_member(&error) {
+        tracing::error!(
+            said,
+            metric_id = name.as_str(),
+            "a drilldown read for a member failed"
+        );
+        return not_read();
+    }
 
     match error {
         DrilldownError::Custom(source) => DrilldownApiError::custom_error(source),

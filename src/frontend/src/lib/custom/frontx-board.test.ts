@@ -616,8 +616,12 @@ describe("frontxBoard", () => {
     expect(on.widget.render).toEqual({
       mode: "calendar",
       show_cell_values: true,
+      drill_down: "host",
     });
-    expect(off.widget.render).toEqual({ mode: "calendar" });
+    expect(off.widget.render).toEqual({
+      mode: "calendar",
+      drill_down: "host",
+    });
   });
 
   it("writes no point labels on a line with a series column, whose lines can meet at one x", () => {
@@ -699,7 +703,7 @@ describe("frontxBoard", () => {
     }
   });
 
-  it("sends the picked marks of a chart cell and its larger view to the host when the board takes picks, and of no other cell", () => {
+  it("sends the picked marks of a chart cell and its larger view to the host, and of no other cell", () => {
     const heatmap = widget("heatmap", {
       type: "heatmap",
       metric: "m",
@@ -721,22 +725,19 @@ describe("frontxBoard", () => {
       "stat",
       "funnel",
     ];
-    const drawnWith = (picks: boolean) =>
-      dashboardOf(
-        frontxBoard(
-          "board",
-          read(items.map((id) => ({ widget: id }))),
-          [...ALL, heatmap, funnel],
-          undefined,
-          picks
-        )
-      ).layout.cells.map((cell) =>
-        [cell.widget, cell.larger_view].map(
-          (instance) => instance && "drill_down" in instance.render
-        )
-      );
+    const drawn = dashboardOf(
+      frontxBoard("board", read(items.map((id) => ({ widget: id }))), [
+        ...ALL,
+        heatmap,
+        funnel,
+      ])
+    ).layout.cells.map((cell) =>
+      [cell.widget, cell.larger_view].map(
+        (instance) => instance && "drill_down" in instance.render
+      )
+    );
 
-    expect(drawnWith(true)).toEqual([
+    expect(drawn).toEqual([
       [true, true],
       [true, true],
       [true, true],
@@ -745,9 +746,8 @@ describe("frontxBoard", () => {
       [false, undefined],
       [false, false],
     ]);
-    expect(drawnWith(false).flat().some(Boolean)).toBe(false);
     const [line] = dashboardOf(
-      frontxBoard("board", read([{ widget: "line" }]), ALL, undefined, true)
+      frontxBoard("board", read([{ widget: "line" }]), ALL)
     ).layout.cells;
     expect(line.widget.render).toMatchObject({ drill_down: "host" });
   });
@@ -763,7 +763,6 @@ describe("frontxBoard", () => {
       x_axis: { type: "category" },
       y_axis: { type: "value" },
     });
-    expect(line.widget.render).not.toHaveProperty("drill_down");
     expect(bar.widget.render).toMatchObject({
       x_axis: { type: "category" },
       y_axis: { type: "value" },
@@ -795,6 +794,7 @@ describe("frontxBoard", () => {
       radius: ["80%"],
       legend_position: "right",
       slice_labels: "share",
+      drill_down: "host",
     });
   });
 
@@ -2004,6 +2004,7 @@ describe("frontxBoard options", () => {
       label_decimals: 1,
       x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
+      drill_down: "host",
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
@@ -2037,6 +2038,7 @@ describe("frontxBoard options", () => {
       reference_lines: [{ value: 2 }],
       x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
+      drill_down: "host",
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
@@ -2137,6 +2139,7 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(MATRIX, "PQC").widget.render).toEqual({
       show_cell_values: true,
+      drill_down: "host",
     });
     expect(drawnData(MATRIX, [], answer, "PQC")).toEqual({
       format: undefined,
@@ -2180,6 +2183,7 @@ describe("frontxBoard new types", () => {
     expect(cellOf(CALENDAR, "P30D").widget.render).toEqual({
       mode: "calendar",
       show_cell_values: true,
+      drill_down: "host",
     });
     expect(drawnData(CALENDAR, ["n"], answer, "P30D")).toEqual({
       format: { value_type: "percent" },
@@ -2374,6 +2378,7 @@ describe("frontxBoard new types", () => {
       y_axis: { type: "value", label: "hours" },
       legend_position: "none",
       size_label: "comments",
+      drill_down: "host",
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
@@ -2446,6 +2451,7 @@ describe("frontxBoard new types", () => {
       x_axis: { type: "value", label: "size" },
       y_axis: { type: "value", label: "hours" },
       legend_position: "bottom",
+      drill_down: "host",
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [

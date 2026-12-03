@@ -207,9 +207,9 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const widgetMenu = useWidgetMenu(id, read);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
-    const drawn = frontxBoard(id, read, widgets.data, range, isAdmin);
+    const drawn = frontxBoard(id, read, widgets.data, range);
     return { ...drawn, id, key: JSON.stringify(drawn.file.instances) };
-  }, [id, read, widgets.data, range, isAdmin]);
+  }, [id, read, widgets.data, range]);
   // WORKAROUND: the React Compiler keeps a FrontX cell's actions until cellActions changes, so a run that turns busy must change it.
   const busy = new Set(
     useSyncExternalStore(subscribeRuns, () =>
@@ -239,7 +239,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const details = ({ widgetId }: CellActionTarget): CellAction[] => {
     const widget = board.widgets.get(widgetId);
     // INVARIANT: the drilldown sends no query to a warehouse that refused this widget's run as busy.
-    if (!isAdmin || !widget || busy.has(widget.id)) return [];
+    if (!widget || busy.has(widget.id)) return [];
 
     return [
       {
@@ -295,15 +295,11 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         }}
         variables={range ? { range } : {}}
         overlayContainer={document.body}
-        cellActions={
-          isAdmin || editable
-            ? (target) => [...details(target), ...more(target)]
-            : undefined
-        }
-        onMarkPick={isAdmin ? openMark : undefined}
+        cellActions={(target) => [...details(target), ...more(target)]}
+        onMarkPick={openMark}
       />
       {widgetMenu.menu}
-      {isAdmin && drilldown ? (
+      {drilldown ? (
         <WidgetDrilldown
           dashboard={id}
           widgetId={drilldown.widget.id}

@@ -2,7 +2,7 @@
 
 The current renderer draws each widget as a card with a menu button named
 `More for <widget>`. The FrontX renderer draws each widget as a cell: a `group`
-named after the widget, with a `Details` button for an administrator.
+named after the widget, with a `Details` button for each person who sees it.
 "Show planned sections" in the rail's Settings picks the renderer.
 """
 

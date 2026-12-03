@@ -48,7 +48,6 @@ import {
   dashboardWidgetResultQuery,
   dashboardWidgetsQuery,
 } from "@/queries/custom";
-import { useIsAdmin } from "@/queries/identity-me";
 import { dashboardSubject } from "@/lib/portal/document-title";
 import { usePageTitle } from "@/lib/portal/document-title-frame";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
@@ -354,7 +353,6 @@ function DashboardWidgetSlot({
   range: string | undefined;
   onExpand: () => void;
 }) {
-  const { isAdmin } = useIsAdmin();
   const [drilldown, setDrilldown] = useState(false);
   const name = widget?.name ?? id;
 
@@ -401,7 +399,7 @@ function DashboardWidgetSlot({
       windowed={drawnOverWindow(widget, range)}
       pending={resultState.isPending || resultState.isFetching}
       onRetry={() => void resultState.refetch()}
-      onPointClick={isAdmin ? () => setDrilldown(true) : undefined}
+      onPointClick={() => setDrilldown(true)}
     />
   );
 
@@ -424,44 +422,40 @@ function DashboardWidgetSlot({
             onClick={onExpand}
           />
         ) : null}
-        {isAdmin ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`More for ${heading}`}
-                  className="-my-1"
-                  icon={<Ellipsis />}
-                />
-              }
-            />
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={isBusy(resultState.error)}
-                onClick={() => setDrilldown(true)}
-              >
-                <Table2 />
-                Show data
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`More for ${heading}`}
+                className="-my-1"
+                icon={<Ellipsis />}
+              />
+            }
+          />
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              disabled={isBusy(resultState.error)}
+              onClick={() => setDrilldown(true)}
+            >
+              <Table2 />
+              Show data
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </CardHeader>
       <CardContent className="max-h-72 overflow-auto">{drawn}</CardContent>
-      {isAdmin ? (
-        <WidgetDrilldown
-          dashboard={dashboard}
-          widgetId={id}
-          widget={widget.body}
-          name={name}
-          label={heading}
-          open={drilldown}
-          onOpenChange={setDrilldown}
-          options={options}
-        />
-      ) : null}
+      <WidgetDrilldown
+        dashboard={dashboard}
+        widgetId={id}
+        widget={widget.body}
+        name={name}
+        label={heading}
+        open={drilldown}
+        onOpenChange={setDrilldown}
+        options={options}
+      />
     </Card>
   );
 }

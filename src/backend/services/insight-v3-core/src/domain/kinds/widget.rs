@@ -605,6 +605,10 @@ pub(crate) fn drawn_metric(body: &Value) -> Option<&str> {
     body.get("metric")?.as_str()
 }
 
+pub(crate) fn detail_metric(body: &Value) -> Option<&str> {
+    body.get("detail")?.as_str()
+}
+
 pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
     let Ok(widget) = Widget::deserialize(body) else {
         return Vec::new();
@@ -618,9 +622,7 @@ pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
 }
 
 pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {
-    body.get("detail")
-        .and_then(Value::as_str)
-        .or_else(|| drawn_metric(body))
+    detail_metric(body).or_else(|| drawn_metric(body))
 }
 
 pub(crate) fn refers_to(body: &Value) -> Vec<Reference> {

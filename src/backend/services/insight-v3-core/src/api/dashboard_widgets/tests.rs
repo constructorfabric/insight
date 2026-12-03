@@ -232,3 +232,69 @@ async fn each_listed_widget_names_the_percent_and_duration_columns_its_run_would
 
     Ok(())
 }
+
+#[tokio::test]
+async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_takes_a_window() -> R
+{
+    let harness = Harness::new();
+    let run_ids = json!([{ "column": "run_id", "type": "int", "as_name": "run_id" }]);
+    harness
+        .stored(
+            DefinitionKind::Metric,
+            "clocked",
+            &json!({ "table": "runs", "time": { "column": "created_at" }, "fields": run_ids }),
+        )
+        .await?;
+    harness
+        .stored(
+            DefinitionKind::Metric,
+            "clockless",
+            &json!({ "table": "runs", "fields": run_ids }),
+        )
+        .await?;
+    let cases = [
+        ("clocked-detail", Some("clocked"), true),
+        ("clockless-detail", Some("clockless"), false),
+        ("no-detail", None, false),
+    ];
+    for (widget, detail, _) in &cases {
+        let mut body = json!({ "type": "table", "metric": "clocked", "columns": [] });
+        if let Some(detail) = detail {
+            body["detail"] = json!(detail);
+        }
+        harness
+            .stored(DefinitionKind::Widget, widget, &body)
+            .await?;
+    }
+    let items: Vec<Value> = cases
+        .iter()
+        .map(|(widget, ..)| json!({ "widget": widget }))
+        .collect();
+    harness
+        .stored(
+            DefinitionKind::Dashboard,
+            BOARD,
+            &json!({ "title": "Board", "items": items }),
+        )
+        .await?;
+
+    let (status, listed) = harness.listed().await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let widgets = listed["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        widgets.len(),
+        cases.len(),
+        "every widget is listed: {listed}"
+    );
+    for ((widget, _, windowed), drawn) in cases.iter().zip(&widgets) {
+        assert_eq!(drawn["id"], json!(widget), "{drawn}");
+        assert_eq!(
+            drawn["detail_windowed"],
+            json!(windowed),
+            "{widget}: {drawn}"
+        );
+    }
+
+    Ok(())
+}

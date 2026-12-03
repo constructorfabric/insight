@@ -132,12 +132,6 @@ fn unidentified() -> CanonicalError {
         .create()
 }
 
-fn denied() -> CanonicalError {
-    DashboardWidgetApiError::permission_denied()
-        .with_reason(crate::api::ADMIN_ONLY)
-        .create()
-}
-
 fn ids(dashboard: &str, widget: &str) -> Result<(DefinitionId, DefinitionId), CanonicalError> {
     let dashboard = DefinitionId::parse(dashboard)
         .map_err(|_| DashboardWidgetApiError::malformed_id(DefinitionKind::Dashboard, dashboard))?;
@@ -163,7 +157,7 @@ pub(crate) fn register_routes(
         .param(dashboard())
         .json_response(
             StatusCode::OK,
-            "Each widget's id, name and body, and the clock, percent columns and duration units of the metric it draws",
+            "Each widget's id, name and body, the clock, percent columns and duration units of the metric it draws, and the clock of its detail metric",
         )
         .error_403(openapi)
         .error_404(openapi)
@@ -278,16 +272,16 @@ async fn drill_widget(
     headers: axum::http::HeaderMap,
     body: Result<Option<Json<Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::caller(&state, &headers, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
     let drawn = state
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget, Reading::Drilled)
         .await
-        .map_err(custom_error)?;
+        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
 
-    metric_drilldown::read_page(&state, &drawn.metric, body, &drawn.roles).await
+    metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles).await
 }
 
 #[cfg(test)]

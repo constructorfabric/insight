@@ -3329,7 +3329,7 @@
                 }
               }
             },
-            "description": "Each widget's id, name and body, and the clock, percent columns and duration units of the metric it draws"
+            "description": "Each widget's id, name and body, the clock, percent columns and duration units of the metric it draws, and the clock of its detail metric"
           },
           "403": {
             "content": {

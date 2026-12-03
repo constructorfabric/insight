@@ -29,7 +29,12 @@ import {
   refusedForRebuiltSource,
 } from "@/lib/custom/drilldown";
 import { nextSort } from "@/lib/metrics/evidence-rows";
-import { drilldownPagesQuery, metricQuery } from "@/queries/custom";
+import {
+  dashboardWidgetsQuery,
+  drilldownPagesQuery,
+  metricQuery,
+} from "@/queries/custom";
+import { useIsAdmin } from "@/queries/identity-me";
 import type { RunOptions } from "@/api/custom-client";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -63,6 +68,7 @@ export function WidgetDrilldown({
   options?: RunOptions;
   mark?: ClickedMark;
 }) {
+  const { isAdmin } = useIsAdmin();
   const [view, setView] = useState<View>({ kind: "rows" });
   const [filling, setFilling] = useState(false);
   const [allRows, setAllRows] = useState(false);
@@ -140,7 +146,9 @@ export function WidgetDrilldown({
               unread={mark?.kind === "unread"}
               onShowAll={() => setAllRows(true)}
             />
-            <Definitions widget={widget} name={name} onOpen={setView} />
+            {isAdmin ? (
+              <Definitions widget={widget} name={name} onOpen={setView} />
+            ) : null}
           </>
         ) : null}
         {view.kind === "widget" ? (
@@ -245,17 +253,21 @@ function Rows({
   unread: boolean;
   onShowAll: () => void;
 }) {
-  const definition = useQuery(metricQuery(widget.detail ?? widget.metric));
+  const widgets = useQuery(dashboardWidgetsQuery(dashboard));
   const [sort, setSort] = useState<DrilldownSort | null>(null);
 
-  const windowed = options && Boolean(definition.data?.clock);
+  const listed = widgets.data?.find((drawn) => drawn.id === widgetId);
+  const clocked = widget.detail
+    ? listed?.detail_windowed === true
+    : Boolean(listed?.clock);
+  const windowed = options && clocked;
   const pages = useInfiniteQuery({
     ...drilldownPagesQuery(dashboard, widgetId, {
       ...(windowed ? options : {}),
       ...(sort ? { sort } : {}),
       ...(point ? { point } : {}),
     }),
-    enabled: definition.isSuccess,
+    enabled: widgets.isSuccess,
   });
 
   const columns = useMemo(
@@ -302,14 +314,14 @@ function Rows({
       </p>
     ) : null;
 
-  if (definition.isError) {
+  if (widgets.isError) {
     return (
       <p role="alert" className={cn(TEXT_BODY, "text-destructive")}>
-        {refusal(definition.error, "That metric is not there.")}
+        {refusal(widgets.error, "Couldn't load the widgets.")}
       </p>
     );
   }
-  if (definition.isPending || pages.isPending)
+  if (widgets.isPending || pages.isPending)
     return <CenteredSpinner className="min-h-40" />;
   if (pages.isError && !pages.data) {
     return (
