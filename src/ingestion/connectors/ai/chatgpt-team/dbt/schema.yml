@@ -117,6 +117,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: chatgpt_team__ai_assistant_usage
     description: >
@@ -186,6 +190,8 @@ models:
           - not_empty
       - name: insight_source_id
         description: "Connector instance identifier"
+        tests:
+          - not_null
       - name: user_id
         description: "The vendor account id both endpoints key on"
       - name: day
@@ -217,6 +223,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: user_id
@@ -241,6 +251,10 @@ models:
         description: "Canonical tenant UUID the row belongs to; never NULL."
         tests:
           - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null]
       - name: insight_source_type
@@ -261,6 +275,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: chatgpt_team__seats_snapshot
     columns:
@@ -269,3 +287,7 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

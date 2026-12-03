@@ -34,6 +34,10 @@ models:
       - name: insight_tenant_id
         tests:
           - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: source_person_id
         description: "Source-specific employee ID"
         tests:
@@ -121,6 +125,10 @@ models:
     description: "Unified HR events (leave, on-leave, etc.) from all HR sources"
     columns:
       - name: insight_tenant_id
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key

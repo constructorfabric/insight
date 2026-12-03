@@ -106,6 +106,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: commit_hash
         description: "Commit identifier; one row per tenant, data source and hash"
         tests:
@@ -122,6 +126,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: commit_hash
         description: "Commit the change is attached to"
         tests:
@@ -144,6 +152,8 @@ models:
           - not_empty
       - name: insight_source_id
         description: "Connector instance of the surviving carrier"
+        tests:
+          - not_null
       - name: project_key
         description: "Project the repository belongs to"
       - name: repo_slug
@@ -185,6 +195,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: commit_hash
         description: "Commit identifier within the repository"
         tests:
@@ -228,6 +242,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: event_key
         description: "The silver event's unique key — several events by one person on one request stay distinct"
         tests:
@@ -1008,6 +1026,10 @@ models:
         description: "Tenant isolation field"
         tests:
           - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: entity_id
         description: >
           Normalized assignee email; '' when the tracker states none for the
@@ -1067,6 +1089,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: issue_id
         description: "Source issue identifier"
         tests:
@@ -1445,6 +1471,8 @@ models:
           - not_null
       - name: insight_source_id
         description: "Connector instance the commits were collected by"
+        tests:
+          - not_null
       - name: commits
         description: "Non-merge commits the instance delivered"
       - name: commits_requiring_file_changes

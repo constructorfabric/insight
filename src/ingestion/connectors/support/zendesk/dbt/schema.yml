@@ -31,6 +31,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_customers
     description: "Per-source staging projection of Zendesk customers. Unioned into silver.class_support_customers."
     columns:
@@ -39,6 +43,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_field_definitions
     description: "Per-source staging projection of Zendesk ticket field definitions. Unioned into silver.class_support_field_definitions."
     columns:
@@ -47,6 +55,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_group_memberships
     description: "Per-source staging projection of Zendesk group memberships. Unioned into silver.class_support_group_memberships."
     columns:
@@ -55,6 +67,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_groups
     description: "Per-source staging projection of Zendesk groups. Unioned into silver.class_support_groups."
     columns:
@@ -63,6 +79,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_interactions
     description: "Per-source staging projection of Zendesk interactions. Unioned into silver.class_support_interactions."
     columns:
@@ -71,6 +91,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_kb_articles
     description: "Per-source staging projection of Zendesk knowledge-base article events. Unioned into silver.class_support_kb_articles."
     columns:
@@ -79,6 +103,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_satisfaction
     description: "Per-source staging projection of Zendesk satisfaction ratings. Unioned into silver.class_support_satisfaction."
     columns:
@@ -87,6 +115,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_schedules
     description: "Per-source staging projection of Zendesk schedules. Unioned into silver.class_support_schedules."
     columns:
@@ -95,6 +127,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_sla_events
     description: "Per-source staging projection of Zendesk SLA events. Unioned into silver.class_support_sla_events."
     columns:
@@ -103,6 +139,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_sla_policies
     description: "Per-source staging projection of Zendesk SLA policies. Unioned into silver.class_support_sla_policies."
     columns:
@@ -111,6 +151,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_ticket_field_history
     description: "Per-source staging projection of Zendesk ticket field history. Unioned into silver.class_support_ticket_field_history."
     columns:
@@ -119,6 +163,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_ticket_issue_links
     description: "Ticket links to Jira issues from both Zendesk Jira integration versions; one row per ticket, issue and integration version."
     columns:
@@ -127,6 +175,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__support_tickets
     description: "Per-source staging projection of Zendesk tickets. Unioned into silver.class_support_tickets."
     columns:
@@ -135,6 +187,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__ticket_event_items
     description: "One row per field a ticket update set, or per comment it added; parsed from the bulk ticket-event export."
     columns:
@@ -143,6 +199,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: zendesk__user_kinds
     description: "Each Zendesk user's author kind: agent, end_user or system."
     columns:
@@ -151,3 +211,7 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

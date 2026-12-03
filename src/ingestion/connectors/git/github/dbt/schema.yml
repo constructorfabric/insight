@@ -44,6 +44,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__repositories
     description: "GitHub repositories -> staging, feeds class_git_repositories"
@@ -52,6 +56,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__ci_runs
     description: "GitHub Actions workflow runs -> staging, feeds class_git_ci_runs (one row per run attempt; gate + duration semantics live here)"
@@ -60,6 +68,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__deployments
     description: "GitHub deployments -> staging, feeds class_git_deployments (no outcome — that is the events class)"
@@ -68,6 +80,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__deployment_events
     description: "GitHub deployment statuses -> staging, feeds class_git_deployment_events"
@@ -76,6 +92,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
 
   - name: github__repository_branches
@@ -85,6 +105,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__commits
     description: "GitHub commits -> staging, feeds class_git_commits"
@@ -93,6 +117,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__file_changes
     description: "GitHub file changes (PR + direct push) -> staging, feeds class_git_file_changes"
@@ -101,6 +129,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__pull_requests
     description: "GitHub pull requests -> staging, feeds class_git_pull_requests"
@@ -109,6 +141,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__pull_requests_reviewers
     description: "GitHub PR reviews -> staging, feeds class_git_pull_requests_reviewers"
@@ -117,6 +153,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__pull_requests_comments
     description: "GitHub PR comments -> staging, feeds class_git_pull_requests_comments"
@@ -125,6 +165,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__pull_requests_commits
     description: "GitHub PR commits -> staging, feeds class_git_pull_requests_commits"
@@ -133,6 +177,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__pr_review_events
     description: "GitHub review verdicts and PR comments as one event stream -> staging, feeds class_git_pr_review_events"
@@ -141,6 +189,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__account_emails
     description: "Every (GitHub account, e-mail) pair the connector observed, one row per pair"
@@ -149,6 +201,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
       - name: account_id
         description: "GitHub's immutable numeric account id the e-mail was observed under, stringified (ADR-0002 binding key)"
         data_tests:
@@ -178,12 +234,20 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: github__identity_inputs
     description: "E-mail claims against GitHub accounts -> staging, feeds silver.identity_inputs"
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant UUID the row belongs to; never NULL."
+        data_tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
         data_tests:
           - not_null
       - name: unique_key
@@ -208,6 +272,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__task_links
     description: "Per-source staging projection unioned into silver.class_task_links."
     columns:
@@ -216,6 +284,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__task_field_metadata
     description: "Per-source staging projection unioned into silver.class_task_field_metadata."
     columns:
@@ -224,6 +296,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__task_issuetypes
     description: "Per-source staging projection unioned into silver.class_task_issuetypes."
     columns:
@@ -232,6 +308,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__task_projects
     description: "Per-source staging projection unioned into silver.class_task_projects."
     columns:
@@ -240,6 +320,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__task_statuses
     description: "Per-source staging projection unioned into silver.class_task_statuses."
     columns:
@@ -247,6 +331,10 @@ models:
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__issue_link_events
     description: "Every link between work items that appeared or disappeared, as a delta."
     columns:
@@ -255,33 +343,57 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__issue_links_snapshot
     columns:
       - name: insight_tenant_id
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__project_fields_history
     columns:
       - name: insight_tenant_id
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__project_fields_snapshot
     columns:
       - name: insight_tenant_id
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__project_items_snapshot
     columns:
       - name: insight_tenant_id
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
   - name: github__task_users
     columns:
       - name: insight_tenant_id
         data_tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null

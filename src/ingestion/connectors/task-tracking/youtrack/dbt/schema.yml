@@ -31,6 +31,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null
@@ -46,6 +50,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__issues
     description: "Latest snapshot of each YouTrack issue across the search and activity streams."
     columns:
@@ -54,6 +62,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_field_metadata
     description: "Per-source staging projection unioned into silver.class_task_field_metadata."
     columns:
@@ -62,6 +74,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__activities
     description: "YouTrack activity items normalised to one row per issue, field and event."
     columns:
@@ -70,6 +86,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_issuetypes
     description: "Per-source staging projection unioned into silver.class_task_issuetypes."
     columns:
@@ -78,6 +98,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__activity_order
     description: "The order of each issue's YouTrack events."
     columns:
@@ -86,6 +110,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_links
     description: "Per-source staging projection unioned into silver.class_task_links."
     columns:
@@ -94,6 +122,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__field_states
     description: "Each YouTrack field's state after every event."
     columns:
@@ -102,6 +134,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_comments
     description: "Per-source staging projection unioned into silver.class_task_comments."
     columns:
@@ -110,6 +146,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__issue_field_snapshot
     description: "Every field of every observed YouTrack issue snapshot."
     columns:
@@ -118,6 +158,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_projects
     description: "Per-source staging projection unioned into silver.class_task_projects."
     columns:
@@ -126,6 +170,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__lifecycle_events
     description: "YouTrack comment and work-item lifecycle changes."
     columns:
@@ -134,6 +182,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_sprints
     description: "Per-source staging projection unioned into silver.class_task_sprints."
     columns:
@@ -142,6 +194,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__bundle_values
     description: "Latest observation of each YouTrack bundle value."
     columns:
@@ -150,6 +206,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_statuses
     description: "Per-source staging projection unioned into silver.class_task_statuses."
     columns:
@@ -158,6 +218,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__field_type_history
     description: "Each YouTrack field type observation against the one before it."
     columns:
@@ -166,6 +230,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_worklogs
     description: "Per-source staging projection unioned into silver.class_task_worklogs."
     columns:
@@ -174,6 +242,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__comment_issues
     description: "The issue each YouTrack comment belongs to, read from the issue snapshots."
     columns:
@@ -182,6 +254,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__long_text_fields
     description: "The YouTrack fields whose values the history carries as text references."
     columns:
@@ -190,6 +266,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_users
     columns:
       - name: insight_tenant_id
@@ -197,6 +277,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_field_text
     columns:
       - name: insight_tenant_id
@@ -204,6 +288,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: youtrack__task_field_current_text
     columns:
       - name: insight_tenant_id
@@ -211,6 +299,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__field_observations
     columns:
@@ -219,6 +311,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__users_fields_history
     columns:
@@ -227,6 +323,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__comment_observations
     columns:
@@ -235,6 +335,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__users_snapshot
     columns:
@@ -243,6 +347,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__retired_fields
     columns:
@@ -251,6 +359,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__work_item_observations
     columns:
@@ -259,11 +371,19 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: youtrack__identity_inputs
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
 
@@ -274,3 +394,7 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

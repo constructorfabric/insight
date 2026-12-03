@@ -46,6 +46,8 @@ models:
           - not_null
       - name: insight_source_id
         description: "Connector instance that produced the observation."
+        tests:
+          - not_null
       - name: insight_source_type
         description: "Account provider used for identity binding."
       - name: source_account_id
@@ -226,6 +228,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null
@@ -277,6 +283,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null

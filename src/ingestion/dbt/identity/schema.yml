@@ -14,6 +14,10 @@ models:
         description: "Canonical tenant UUID, as Bronze insight_tenant_id carries it"
         tests:
           - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: value_type
         description: "id, email, or display_name"
         tests:

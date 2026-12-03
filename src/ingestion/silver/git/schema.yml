@@ -9,6 +9,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key; the vendor event id is the natural key"
         tests:
@@ -35,6 +39,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -98,6 +106,8 @@ models:
           last attempt while this stays put — duration must never mix the two.
       - name: insight_source_id
         description: "Connector source instance id"
+        tests:
+          - not_null
       - name: repo_full_name
         description: "Repository the run belongs to, vendor-native full name"
       - name: pipeline_name
@@ -146,6 +156,8 @@ models:
           - unique
       - name: insight_source_id
         description: "Connector source instance id"
+        tests:
+          - not_null
       - name: repo_full_name
         description: "Repository the deployment belongs to"
       - name: deployment_id
@@ -188,6 +200,8 @@ models:
           - unique
       - name: insight_source_id
         description: "Connector source instance id"
+        tests:
+          - not_null
       - name: repo_full_name
         description: "Repository the deployment belongs to"
       - name: deployment_id
@@ -220,6 +234,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -234,6 +252,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -276,6 +298,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -300,6 +326,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -340,6 +370,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -354,6 +388,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -368,6 +406,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite deduplication key"
         tests:
@@ -389,6 +431,8 @@ models:
           - unique
       - name: insight_source_id
         description: "The connector instance the event was collected through"
+        tests:
+          - not_null
       - name: project_key
         description: "Repository owner or Bitbucket workspace"
       - name: repo_slug
@@ -431,6 +475,10 @@ models:
     columns:
       - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -442,6 +490,10 @@ models:
     columns:
       - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -453,6 +505,10 @@ models:
     columns:
       - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -466,6 +522,10 @@ models:
     columns:
       - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key

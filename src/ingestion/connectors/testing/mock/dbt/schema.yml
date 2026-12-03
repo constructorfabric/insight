@@ -16,6 +16,8 @@ models:
           - not_empty
       - name: insight_source_id
         description: "Instance identity injected by reconcile."
+        tests:
+          - not_null
       - name: unique_key
         description: "Tenant, source and stable source-native id."
         tests: [unique, not_null]
@@ -36,3 +38,8 @@ models:
   - name: mock__updates
     description: "Synthetic incremental records. No measure keys."
     columns: *columns
+    columns:
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

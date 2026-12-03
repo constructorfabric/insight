@@ -298,6 +298,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null]
       - name: owner_id
@@ -311,6 +315,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: hubspot__owners_fields_history
     description: "Field-level change log of hubspot__owners_snapshot"
@@ -320,12 +328,20 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: hubspot__identity_inputs
     description: "HubSpot owners, live and archived → identity_inputs (email, display_name)"
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: insight_source_type
@@ -340,6 +356,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: hubspot__support_ticket_field_history
     description: "Changes of the tracked ticket properties for class_support_ticket_field_history, with a status row when a stage change opens or closes the ticket."
     columns:
@@ -348,6 +368,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: hubspot__support_field_definitions
     description: "Ticket property definitions for class_support_field_definitions."
     columns:
@@ -356,6 +380,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: hubspot__support_agents
     description: "HubSpot owners as support agents for class_support_agents."
     columns:
@@ -364,6 +392,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: hubspot__support_customers
     description: "The contacts and companies that tickets name, for class_support_customers."
     columns:
@@ -372,6 +404,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: hubspot__support_groups
     description: "HubSpot teams as support groups for class_support_groups."
     columns:
@@ -380,6 +416,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
   - name: hubspot__support_group_memberships
     description: "Current team memberships of the owners for class_support_group_memberships."
     columns:
@@ -388,3 +428,7 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

@@ -9,6 +9,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: user_id
         description: "Source-specific record-owner ID (HubSpot: owners.id). Joins to record-owner fields on deals/engagements."
         tests:
@@ -36,6 +40,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: deal_id
         description: "Source-specific deal ID"
         tests:
@@ -65,6 +73,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: activity_id
         description: "Source-specific activity ID"
         tests:
@@ -98,6 +110,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: contact_id
         description: "Source-specific contact ID"
         tests:
@@ -119,6 +135,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: account_id
         description: "Source-specific account ID"
         tests:
@@ -140,6 +160,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: lead_id
         description: "Source-specific lead ID"
         tests:
@@ -192,6 +216,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: from_object_type
         description: "contacts, deals, calls, emails, meetings, tasks, notes, communications, leads, tickets"
         tests:
@@ -218,6 +246,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: pipeline_id
         tests:
           - not_null
@@ -238,6 +270,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: stage_id
         tests:
           - not_null
@@ -266,6 +302,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: object_type
         description: "deals | tickets"
         tests:
@@ -295,6 +335,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: team_id
         tests:
           - not_null
@@ -311,6 +355,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: object_type
         tests:
           - not_null

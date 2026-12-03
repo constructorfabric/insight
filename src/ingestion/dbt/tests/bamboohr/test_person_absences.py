@@ -154,7 +154,7 @@ def test_a_snapshot_without_a_valid_tenant_fails_the_build(warehouse: Client, te
 
 @pytest.mark.parametrize("tenant", [None, "not-a-uuid"])
 def test_attribute_claims_fail_on_an_employee_without_a_valid_tenant(warehouse: Client, tenant: str | None) -> None:
-    """attribute_claims joins its watermark on the tenant; the row must fail the build, not drop out."""
+    """attribute_claims joins its watermark on the tenant; the row must fail the build at its Bronze read, not drop out."""
     source = str(uuid4())
     warehouse.insert(
         "bronze_bamboohr.employees",
@@ -185,10 +185,7 @@ def test_attribute_claims_fail_on_an_employee_without_a_valid_tenant(warehouse: 
             text=True,
         )
         assert result.returncode != 0
-        assert (
-            "bamboohr__person_attribute_claims: a Bronze insight_tenant_id is NULL, empty or not a UUID"
-            in result.stdout
-        )
+        assert "bamboohr__employees_snapshot: a Bronze insight_tenant_id is NULL, empty or not a UUID" in result.stdout
     finally:
         warehouse.command(
             "ALTER TABLE bronze_bamboohr.employees DELETE WHERE insight_source_id = {source:String} SETTINGS mutations_sync = 2",

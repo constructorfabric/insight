@@ -36,6 +36,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null
@@ -49,6 +53,10 @@ models:
         tests:
           - not_null
           - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
 
   - name: outline__identity_inputs
     description: >
@@ -59,6 +67,10 @@ models:
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
 
