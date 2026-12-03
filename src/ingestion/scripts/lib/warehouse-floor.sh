@@ -71,6 +71,7 @@ _floor_facts() {
     m365__collab_chat_activity slack__collab_chat_activity zulip_proxy__collab_chat_activity
   _floor_fact silver class_collab_chat_activity direct_and_group_messages present
   _floor_fact silver class_task_users insight_tenant_id present
+  _floor_fact staging jira__issue_link_snapshot insight_tenant_id present
 
   _floor_fact_each bronze_github pre_image_oid present file_changes
   _floor_fact_each bronze_github post_image_oid present file_changes
