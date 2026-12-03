@@ -10,7 +10,7 @@ const MANAGER = "00000000-0000-4000-8000-000000000001";
 const REPORT = "00000000-0000-4000-8000-000000000002";
 const INDIRECT = "00000000-0000-4000-8000-000000000003";
 
-const LOWER_IS_BETTER = new Set(["friction", "abandonment", "unreviewed"]);
+const LOWER_IS_BETTER = new Set(["stale", "reopened"]);
 
 const LIST: ScoreList = {
   run_id: "run-1",
@@ -18,21 +18,20 @@ const LIST: ScoreList = {
   to: "2026-07-07",
   compare_from: "2026-05-06",
   compare_to: "2026-06-06",
-  scoring_version: "1.0",
+  scoring_version: "2.0",
   config_version: 4,
   show_ranks: true,
   scored: 3,
-  median: 58,
+  median: 61,
   pillars: [
-    { id: "flow", label: "Flow", weight: 33 },
-    { id: "delivery", label: "Delivery", weight: 24 },
-    { id: "craft", label: "Craft & rework", weight: 24 },
-    { id: "engagement", label: "Engagement", weight: 19 },
+    { id: "delivery", label: "Delivery", weight: 34 },
+    { id: "quality", label: "Quality", weight: 33 },
+    { id: "engagement", label: "Engagement", weight: 33 },
   ],
   people: [
-    row(MANAGER, "Ada Example", 70, 1, 4, [22, 18, 16, 14]),
-    row(REPORT, "Bea Example", 58, 2, 2, [11, 16, 16, 15]),
-    row(INDIRECT, "Cio Example", 41, 3, -5, [8, 10, 12, 11]),
+    row(MANAGER, "Ada Example", 70, 1, 3, [24, 22, 24]),
+    row(REPORT, "Bea Example", 61, 2, 4, [19, 19, 23]),
+    row(INDIRECT, "Cio Example", 41, 3, -5, [14, 13, 14]),
   ],
 };
 
@@ -44,7 +43,7 @@ function row(
   delta: number,
   points: number[],
 ): ScoreList["people"][number] {
-  const ids = ["flow", "delivery", "craft", "engagement"];
+  const ids = ["delivery", "quality", "engagement"];
   return {
     person_id: id,
     name,
@@ -70,14 +69,14 @@ const DETAIL: ScoreDetail = {
   to: "2026-07-07",
   compare_from: "2026-05-06",
   compare_to: "2026-06-06",
-  scoring_version: "1.0",
+  scoring_version: "2.0",
   config_version: 4,
   show_ranks: true,
   normalization: "org_relative",
   winsor_low: 5,
   winsor_high: 95,
   scored: 3,
-  median: 58,
+  median: 61,
   bands: [
     { id: "building", label: "Building", min: 0 },
     { id: "developing", label: "Developing", min: 30 },
@@ -88,55 +87,52 @@ const DETAIL: ScoreDetail = {
     person_id: REPORT,
     name: "Bea Example",
     scored: true,
-    score: 58,
+    score: 61,
     band_id: "solid",
     band_label: "Solid",
     rank: 2,
     pillars: [
-      pillar("flow", "Flow", 33, 11, 33, "developing", "Developing", [
-        ["friction", "Review wait", "%", 43, 20],
+      pillar("delivery", "Delivery", 34, 19, 56, "solid", "Solid", [
+        ["closed", "Tasks closed", "tasks", 12, 9, 75, 34],
+        ["bugs", "Bugs closed", "bugs", 5, 5, 50, 33],
+        ["merged", "PRs merged", "PRs", 6, 4, 42, 33],
       ]),
-      pillar("delivery", "Delivery", 24, 16, 67, "solid", "Solid", [
-        ["merged", "PRs merged", "PRs", 6, 4],
-        ["closed", "Tasks closed", "tasks", 9, 7],
+      pillar("quality", "Quality", 33, 19, 56, "solid", "Solid", [
+        ["merge_rate", "PR merge rate", "%", 82, 78, 58, 25],
+        ["stale", "Stale in progress", "tasks", 2, 3, 67, 25],
+        ["reopened", "Tasks reopened", "%", 4, 4, 50, 50],
       ]),
-      pillar("craft", "Craft & rework", 24, 16, 67, "solid", "Solid", [
-        ["abandonment", "PR abandonment", "%", 8, 12],
-        ["unreviewed", "Merges without approval", "%", 5, 9],
-      ]),
-      pillar("engagement", "Engagement", 19, 15, 79, "strong", "Strong", [
-        ["reviews", "Reviews performed", "reviews", 12, 8],
-        ["coverage", "Review coverage", "%", 91, 80],
-        ["comments", "Comments on others", "comments", 18, 11],
-        ["commits", "Commits", "commits", 24, 16],
-        ["opened", "PRs opened", "PRs", 5, 4],
+      pillar("engagement", "Engagement", 33, 23, 71, "strong", "Strong", [
+        ["reviews", "Reviews performed", "reviews", 18, 12, 67, 40],
+        ["comments", "Comments on others", "comments", 25, 20, 75, 50],
+        ["logged_time", "Logged time", "h", 120, 118, 50, 5],
+        ["ai_days", "AI active days", "days", 40, 31, 83, 5],
       ]),
     ],
     change: {
-      was: 56,
-      now: 58,
-      total: 2,
-      from_you: -6,
-      from_team: 8,
+      was: 57,
+      now: 61,
+      total: 4,
+      from_you: 6,
+      from_team: -2,
       pillars: [
-        { id: "flow", was: 27, now: 11, delta: -16 },
-        { id: "delivery", was: 18, now: 16, delta: -2 },
-        { id: "craft", was: 7, now: 16, delta: 9 },
-        { id: "engagement", was: 4, now: 15, delta: 11 },
+        { id: "delivery", was: 17, now: 19, delta: 2 },
+        { id: "quality", was: 20, now: 19, delta: -1 },
+        { id: "engagement", was: 20, now: 23, delta: 3 },
       ],
     },
     ahead: {
       person_id: MANAGER,
       name: "Ada Example",
       rank: 1,
-      gap: 12,
-      pillar_id: "flow",
-      pillar_label: "Flow",
-      factor_id: "friction",
-      factor_label: "Review wait",
-      unit: "%",
-      you: 43,
-      them: 17,
+      gap: 9,
+      pillar_id: "delivery",
+      pillar_label: "Delivery",
+      factor_id: "merged",
+      factor_label: "PRs merged",
+      unit: "PRs",
+      you: 6,
+      them: 11,
     },
     context: [],
   },
@@ -150,7 +146,7 @@ function pillar(
   level: number,
   band: string,
   bandLabel: string,
-  factors: Array<[string, string, string, number, number]>,
+  factors: Array<[string, string, string, number, number, number, number]>,
 ): ScoreDetail["person"]["pillars"][number] {
   return {
     id,
@@ -160,14 +156,14 @@ function pillar(
     level,
     band_id: band,
     band_label: bandLabel,
-    factors: factors.map(([factorId, factorLabel, unit, raw, median]) => ({
+    factors: factors.map(([factorId, factorLabel, unit, raw, median, percentile, share]) => ({
       id: factorId,
       label: factorLabel,
       unit,
       raw,
-      percentile: level,
+      percentile,
       median,
-      weight: Math.round(100 / factors.length),
+      weight: share,
       direction: LOWER_IS_BETTER.has(factorId) ? "lower_is_better" : "higher_is_better",
     })),
   };

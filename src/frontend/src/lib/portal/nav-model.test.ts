@@ -240,14 +240,14 @@ describe("peopleItemsFor", () => {
     const items = peopleItemsFor(false);
 
     expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics", "scoring"]);
-    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["My team", "Roster · by role", "Metrics view", "Scoring"]);
+    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["My team", "Roster · by role", "Metrics view", "Work profiles"]);
   });
 
   it("names the same views for an organisation with no reporting lines", () => {
     const items = peopleItemsFor(true);
 
     expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics", "scoring"]);
-    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view", "Scoring"]);
+    expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view", "Work profiles"]);
   });
 
   it.each([false, true])("lists a planned Scoring only while planned sections are on (flat: %s)", (flat) => {

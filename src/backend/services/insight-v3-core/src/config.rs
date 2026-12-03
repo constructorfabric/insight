@@ -189,6 +189,28 @@ impl DestinationProvider {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+pub(crate) struct ScoringNightlyConfig {
+    pub(crate) enabled: bool,
+    pub(crate) pattern: String,
+    pub(crate) lock_secs: u64,
+    pub(crate) attempts: u32,
+    pub(crate) backoff_secs: u64,
+}
+
+impl Default for ScoringNightlyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            pattern: "0 3 * * *".to_owned(),
+            lock_secs: 1800,
+            attempts: 3,
+            backoff_secs: 600,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub(crate) struct AlertsConfig {
     pub(crate) enabled: bool,
     pub(crate) redis_url: String,
@@ -276,6 +298,7 @@ pub(crate) struct GearConfig {
     pub(crate) tenant_id: String,
     pub(crate) mcp: McpConfig,
     pub(crate) alerts: AlertsConfig,
+    pub(crate) scoring_nightly: ScoringNightlyConfig,
     pub(crate) external_sources: Vec<ExternalSourceConfig>,
 }
 
@@ -306,6 +329,7 @@ impl Default for GearConfig {
             tenant_id: String::new(),
             mcp: McpConfig::default(),
             alerts: AlertsConfig::default(),
+            scoring_nightly: ScoringNightlyConfig::default(),
             external_sources: Vec::new(),
         }
     }
@@ -362,6 +386,7 @@ pub(crate) struct ValidatedConfig {
     tenant_id: String,
     mcp: McpConfig,
     alerts: AlertsConfig,
+    scoring_nightly: ScoringNightlyConfig,
     external_sources: ExternalSourceRegistry,
 }
 
@@ -393,6 +418,7 @@ impl fmt::Debug for GearConfig {
             .field("tenant_id", &self.tenant_id)
             .field("mcp", &self.mcp)
             .field("alerts", &RedactedAlerts(&self.alerts))
+            .field("scoring_nightly", &self.scoring_nightly)
             .field("external_sources", &self.external_sources)
             .finish()
     }
@@ -451,6 +477,7 @@ impl fmt::Debug for ValidatedConfig {
             .field("tenant_id", &self.tenant_id)
             .field("mcp", &self.mcp)
             .field("alerts", &RedactedAlerts(&self.alerts))
+            .field("scoring_nightly", &self.scoring_nightly)
             .field("external_sources", &self.external_sources)
             .finish()
     }
@@ -524,6 +551,10 @@ impl ValidatedConfig {
 
     pub(crate) fn alerts(&self) -> &AlertsConfig {
         &self.alerts
+    }
+
+    pub(crate) fn scoring_nightly(&self) -> &ScoringNightlyConfig {
+        &self.scoring_nightly
     }
 
     pub(crate) fn external_sources(&self) -> &ExternalSourceRegistry {
@@ -665,6 +696,7 @@ impl GearConfig {
             &self.tenant_id,
         )?;
         let alerts = validate_alerts(self.alerts)?;
+        let scoring_nightly = validate_scoring_nightly(self.scoring_nightly)?;
         let external_sources = ExternalSourceRegistry::new(&self.external_sources)
             .map_err(ConfigError::ExternalSources)?;
 
@@ -692,6 +724,7 @@ impl GearConfig {
             tenant_id: self.tenant_id,
             mcp: self.mcp,
             alerts,
+            scoring_nightly,
             external_sources,
         })
     }
@@ -768,6 +801,33 @@ fn validate_mcp(mcp: &McpConfig) -> Result<(), ConfigError> {
         .map_err(|_| ConfigError::McpBindAddr)?;
 
     Ok(())
+}
+
+fn validate_scoring_nightly(
+    nightly: ScoringNightlyConfig,
+) -> Result<ScoringNightlyConfig, ConfigError> {
+    if !nightly.enabled {
+        return Ok(nightly);
+    }
+
+    if nightly.attempts == 0 || nightly.lock_secs == 0 || nightly.backoff_secs == 0 {
+        return Err(ConfigError::ScoringNightly(
+            "scoring_nightly attempts, lock_secs and backoff_secs must be positive".to_owned(),
+        ));
+    }
+
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+    match bullmq::job_scheduler::next_cron_millis(&nightly.pattern, now, None, None) {
+        Ok(Some(_)) => Ok(nightly),
+        Ok(None) => Err(ConfigError::ScoringNightly(format!(
+            "scoring_nightly.pattern {:?} never fires",
+            nightly.pattern
+        ))),
+        Err(error) => Err(ConfigError::ScoringNightly(format!(
+            "scoring_nightly.pattern {:?} is not a cron pattern: {error}",
+            nightly.pattern
+        ))),
+    }
 }
 
 fn validate_alerts(mut alerts: AlertsConfig) -> Result<AlertsConfig, ConfigError> {
@@ -910,6 +970,8 @@ pub(crate) enum ConfigError {
         "gears.insight-v3-core.config.alerts.destinations.{name}.{field} is missing or not usable"
     )]
     AlertDestinationField { name: String, field: &'static str },
+    #[error("gears.insight-v3-core.config.{0}")]
+    ScoringNightly(String),
     #[error("gears.insight-v3-core.config.external_sources is not usable: {0}")]
     ExternalSources(#[source] ExternalSourceRegistryError),
 }

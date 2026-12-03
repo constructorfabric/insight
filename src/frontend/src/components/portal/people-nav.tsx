@@ -42,7 +42,7 @@ export function PeopleNav({ nav }: { nav: ZoneNav }) {
     <>
       <PeopleViews nav={nav} />
       {nav.activeZone === "person" ? <PersonSectionsNav /> : null}
-      {nav.activeZone === "people" && view !== "metrics" ? <WorkChart /> : null}
+      {nav.activeZone === "people" && view !== "metrics" && view !== "scoring" ? <WorkChart /> : null}
     </>
   );
 }

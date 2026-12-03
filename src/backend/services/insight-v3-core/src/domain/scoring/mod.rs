@@ -23,7 +23,8 @@ const MAX_UNIT: usize = 24;
 const MAX_SCORING_VERSION: usize = 24;
 const MIN_WINSOR_SPAN: u8 = 50;
 
-pub(crate) const DEFAULT_SCORING_VERSION: &str = "1.0";
+pub(crate) const DEFAULT_SCORING_VERSION: &str = "2.0";
+pub(crate) const UNLABELLED_SCORING_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum ConfigError {
@@ -162,7 +163,7 @@ impl ScoringConfig {
     pub(crate) fn label(&self) -> &str {
         self.scoring_version
             .as_deref()
-            .unwrap_or(DEFAULT_SCORING_VERSION)
+            .unwrap_or(UNLABELLED_SCORING_VERSION)
     }
 
     fn normalize(&mut self) -> Result<(), ConfigError> {
@@ -423,7 +424,6 @@ fn fallback_default() -> ScoringConfig {
     default_document()
 }
 
-#[expect(clippy::too_many_lines)]
 fn default_document() -> ScoringConfig {
     ScoringConfig {
         notes: "Coaching context for one person. Not a performance rating.".to_owned(),
@@ -441,116 +441,119 @@ fn default_document() -> ScoringConfig {
             band("solid", "Solid", 50),
             band("strong", "Strong", 70),
         ],
-        pillars: vec![
-            pillar(
-                "flow",
-                "Flow",
-                33,
-                vec![factor(
-                    "friction",
-                    "Review wait",
-                    builtin("git.review_wait_share"),
-                    Direction::LowerIsBetter,
-                    100,
-                    Some("%"),
-                )],
-            ),
-            pillar(
-                "delivery",
-                "Delivery",
-                24,
-                vec![
-                    factor(
-                        "merged",
-                        "PRs merged",
-                        builtin("git.default_branch_prs_merged"),
-                        Direction::HigherIsBetter,
-                        50,
-                        Some("PRs"),
-                    ),
-                    factor(
-                        "closed",
-                        "Tasks closed",
-                        builtin("tasks.closed"),
-                        Direction::HigherIsBetter,
-                        50,
-                        Some("tasks"),
-                    ),
-                ],
-            ),
-            pillar(
-                "craft",
-                "Craft & rework",
-                24,
-                vec![
-                    factor(
-                        "abandonment",
-                        "PR abandonment",
-                        builtin("git.pr_abandonment_rate"),
-                        Direction::LowerIsBetter,
-                        50,
-                        Some("%"),
-                    ),
-                    factor(
-                        "unreviewed",
-                        "Merges without approval",
-                        builtin("git.merges_without_approval_rate"),
-                        Direction::LowerIsBetter,
-                        50,
-                        Some("%"),
-                    ),
-                ],
-            ),
-            pillar(
-                "engagement",
-                "Engagement",
-                19,
-                vec![
-                    factor(
-                        "reviews",
-                        "Reviews performed",
-                        builtin("git.reviews_performed"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("reviews"),
-                    ),
-                    factor(
-                        "coverage",
-                        "Review coverage",
-                        builtin("git.review_coverage"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("%"),
-                    ),
-                    factor(
-                        "comments",
-                        "Comments on others",
-                        builtin("git.pr_comments_on_others"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("comments"),
-                    ),
-                    factor(
-                        "commits",
-                        "Commits",
-                        builtin("git.default_branch_commits"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("commits"),
-                    ),
-                    factor(
-                        "opened",
-                        "PRs opened",
-                        builtin("git.default_branch_prs_created"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("PRs"),
-                    ),
-                ],
-            ),
-        ],
+        pillars: vec![delivery_pillar(), quality_pillar(), engagement_pillar()],
         context: Vec::new(),
     }
+}
+
+fn delivery_pillar() -> Pillar {
+    pillar(
+        "delivery",
+        "Delivery",
+        34,
+        vec![
+            factor(
+                "closed",
+                "Tasks closed",
+                builtin("tasks.closed_task"),
+                Direction::HigherIsBetter,
+                34,
+                Some("tasks"),
+            ),
+            factor(
+                "bugs",
+                "Bugs closed",
+                builtin("tasks.bugs_fixed"),
+                Direction::HigherIsBetter,
+                33,
+                Some("bugs"),
+            ),
+            factor(
+                "merged",
+                "PRs merged",
+                builtin("git.default_branch_prs_merged"),
+                Direction::HigherIsBetter,
+                33,
+                Some("PRs"),
+            ),
+        ],
+    )
+}
+
+fn quality_pillar() -> Pillar {
+    pillar(
+        "quality",
+        "Quality",
+        33,
+        vec![
+            factor(
+                "merge_rate",
+                "PR merge rate",
+                builtin("git.default_branch_merge_rate"),
+                Direction::HigherIsBetter,
+                25,
+                Some("%"),
+            ),
+            factor(
+                "stale",
+                "Stale in progress",
+                builtin("tasks.stale_in_progress"),
+                Direction::LowerIsBetter,
+                25,
+                Some("tasks"),
+            ),
+            factor(
+                "reopened",
+                "Tasks reopened",
+                builtin("tasks.reopen_rate"),
+                Direction::LowerIsBetter,
+                50,
+                Some("%"),
+            ),
+        ],
+    )
+}
+
+fn engagement_pillar() -> Pillar {
+    pillar(
+        "engagement",
+        "Engagement",
+        33,
+        vec![
+            factor(
+                "reviews",
+                "Reviews performed",
+                builtin("git.reviews_performed"),
+                Direction::HigherIsBetter,
+                40,
+                Some("reviews"),
+            ),
+            factor(
+                "comments",
+                "Comments on others",
+                builtin("git.pr_comments_on_others"),
+                Direction::HigherIsBetter,
+                50,
+                Some("comments"),
+            ),
+            factor(
+                "logged_time",
+                "Logged time",
+                builtin("tasks.logged_hours"),
+                Direction::HigherIsBetter,
+                5,
+                Some("h"),
+            ),
+            factor(
+                "ai_days",
+                "AI active days",
+                builtin("ai.active_days"),
+                Direction::HigherIsBetter,
+                5,
+                Some("days"),
+            ),
+        ],
+    )
 }
 
 fn band(id: &str, label: &str, min: u8) -> Band {

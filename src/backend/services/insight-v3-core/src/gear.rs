@@ -97,6 +97,77 @@ async fn repair(app: &crate::api::AppState) {
     }
 }
 
+async fn start_workers(
+    config: &crate::config::ValidatedConfig,
+    app: &Arc<crate::api::AppState>,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    start_alerts(config.alerts(), app, cancellation.child_token()).await?;
+    start_scoring_nightly(config, app, cancellation.child_token()).await
+}
+
+struct ScoringNightly(Arc<crate::api::AppState>);
+
+#[async_trait]
+impl crate::store::scoring_schedule::NightlyRun for ScoringNightly {
+    async fn run(&self) -> Result<serde_json::Value, String> {
+        crate::api::scoring_nightly::run_nightly(&self.0, chrono::Utc::now().date_naive())
+            .await
+            .map_err(|error| format!("{error:?}"))
+    }
+}
+
+async fn start_scoring_nightly(
+    config: &crate::config::ValidatedConfig,
+    app: &Arc<crate::api::AppState>,
+    cancellation: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    let alerts = config.alerts();
+    if !alerts.enabled {
+        tracing::info!("the nightly scoring job is off: it needs the alerts Redis");
+        return Ok(());
+    }
+
+    let nightly = config.scoring_nightly();
+    let schedule =
+        crate::store::scoring_schedule::NightlySchedule::connect(&alerts.redis_url).await?;
+    if !nightly.enabled || app.scoring_service().is_none() {
+        schedule.remove().await?;
+        tracing::info!(
+            enabled = nightly.enabled,
+            credential = app.scoring_service().is_some(),
+            "the nightly scoring job is off"
+        );
+        return Ok(());
+    }
+
+    schedule
+        .ensure(
+            &nightly.pattern,
+            nightly.attempts,
+            std::time::Duration::from_secs(nightly.backoff_secs),
+        )
+        .await?;
+    let worker = crate::store::scoring_schedule::NightlyWorker::start(
+        &alerts.redis_url,
+        Arc::new(ScoringNightly(Arc::clone(app))),
+        std::time::Duration::from_secs(nightly.lock_secs),
+    )
+    .await?;
+    tracing::info!(
+        pattern = nightly.pattern.as_str(),
+        "the nightly scoring job is scheduled"
+    );
+
+    tokio::spawn(async move {
+        cancellation.cancelled().await;
+        worker.stop().await;
+        tracing::info!("nightly scoring worker stopped");
+    });
+
+    Ok(())
+}
+
 async fn start_alerts(
     config: &crate::config::AlertsConfig,
     app: &Arc<crate::api::AppState>,
@@ -257,12 +328,7 @@ impl Gear for InsightV3CoreGear {
         )
         .await?;
 
-        start_alerts(
-            config.alerts(),
-            &app,
-            ctx.cancellation_token().child_token(),
-        )
-        .await?;
+        start_workers(&config, &app, ctx.cancellation_token()).await?;
 
         Ok(())
     }

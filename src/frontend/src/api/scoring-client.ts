@@ -51,7 +51,12 @@ export interface ScoreFactor {
   median: number | null;
   weight: number | null;
   direction: "higher_is_better" | "lower_is_better" | null;
+  source?: ScoreFactorSource | null;
 }
+
+export type ScoreFactorSource =
+  | { kind: "builtin"; metric_key: string }
+  | { kind: "personal"; metric_id: string };
 
 export interface ScorePillar {
   id: string;

@@ -13,7 +13,10 @@ import {
 import { CustomApiError, isDenied } from "@/api/custom-client";
 import type { ScoreDetail, ScoreFactor, ScoreList, ScorePillar, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
+import { useMetricDefinition } from "@/queries/metric-definitions";
+import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
+import { personalKey } from "@/lib/portal/personal-metrics";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -91,11 +94,13 @@ export function ScoreListView({
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-6">
       <header className="flex items-baseline justify-between gap-4">
-        <h1 className="text-xl font-semibold">
-          {t("nav.items.scoring")}{" "}
-          <span className="font-normal text-muted-foreground">{list.scoring_version}</span>
-        </h1>
-        <p className="text-sm text-muted-foreground">{periodLabel(list.from, list.to)}</p>
+        <h1 className="text-xl font-semibold">{t("nav.items.scoring")}</h1>
+        <p className="text-sm text-muted-foreground">
+          {t("scoring.formula.version_period", {
+            version: list.scoring_version,
+            period: periodLabel(list.from, list.to),
+          })}
+        </p>
       </header>
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full text-sm">
@@ -177,6 +182,7 @@ export function ScoreDetailView({
       <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
         ← {t("scoring.all_scores")}
       </button>
+      <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -185,7 +191,6 @@ export function ScoreDetailView({
               {subject.score ?? "—"}{" "}
               <span className="text-lg font-normal text-muted-foreground">{t("scoring.of_100")}</span>
             </p>
-            <p className="mt-1 text-sm">{subject.name}</p>
           </div>
           <div className="text-right text-sm">
             <p className="text-muted-foreground">
@@ -203,12 +208,9 @@ export function ScoreDetailView({
         </div>
         <BandBar score={subject.score} bands={detail.bands} />
         {detail.show_ranks && subject.rank != null ? (
-          <div className="mt-2 flex justify-between text-sm text-muted-foreground">
-            <span>{t("scoring.rank", { rank: subject.rank, scored: detail.scored })}</span>
-            <span>
-              {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
-            </span>
-          </div>
+          <p className="mt-2 text-right text-sm text-muted-foreground">
+            {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
+          </p>
         ) : null}
       </section>
 
@@ -221,19 +223,20 @@ export function ScoreDetailView({
       {subject.scored ? (
         <section className="rounded-xl border p-5">
           <h2 className="font-medium">{t("scoring.ingredients")}</h2>
-          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help")}</p>
+          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help", { scored: detail.scored })}</p>
           <ul className="mt-3 divide-y">
             {subject.pillars.map((pillar) => (
               <li key={pillar.id}>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 py-3 text-left"
+                  aria-expanded={open === pillar.id}
+                  className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
                   onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
                 >
                   <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
-                      {pillar.weight}% · {t("scoring.factor_count", { count: pillar.factors.length })}
+                      {pillar.weight}% · {t("scoring.metric_count", { count: pillar.factors.length })}
                     </span>
                     <span className="font-medium">{pillar.label}</span>
                   </span>
@@ -241,11 +244,24 @@ export function ScoreDetailView({
                   <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
                 {open === pillar.id ? (
-                  <ul className="mb-3 ml-6 text-sm text-muted-foreground">
+                  <ul
+                    aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
+                    className="mb-3 ml-[22px] flex flex-col gap-1 text-sm"
+                  >
                     {pillar.factors.map((factor) => (
-                      <li key={factor.id} className="py-1">
-                        {factor.label}: {formatValue(factor.raw, factor.unit)} · {t("scoring.team_median")}{" "}
-                        {factor.median == null ? "—" : formatValue(factor.median, factor.unit)}
+                      <li key={factor.id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
+                        <span>{factor.label}</span>
+                        <MetricInfo factor={factor} />{" "}
+                        <span className="text-muted-foreground">—</span>{" "}
+                        <span className={cn("tabular-nums", versusMedian(factor))}>
+                          {formatValue(factor.raw, factor.unit)}
+                        </span>{" "}
+                        <span className="text-muted-foreground">·</span>{" "}
+                        <span className="tabular-nums text-muted-foreground">
+                          {t("scoring.median_value", {
+                            value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
+                          })}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -259,28 +275,6 @@ export function ScoreDetailView({
             <span className="w-16 text-right tabular-nums">{subject.score} pts</span>
           </div>
         </section>
-      ) : null}
-
-      {detail.show_ranks && subject.ahead ? (
-        <p className="text-sm">
-          {subject.ahead.rank == null || subject.ahead.gap == null
-            ? t("scoring.behind_hidden", {
-                name: subject.ahead.name,
-                pillar: subject.ahead.pillar_label,
-              })
-            : t("scoring.behind", {
-                rank: subject.ahead.rank,
-                name: subject.ahead.name,
-                gap: subject.ahead.gap,
-                pillar: subject.ahead.pillar_label,
-              })}
-          {subject.ahead.you != null && subject.ahead.them != null
-            ? ` — ${t("scoring.versus", {
-                you: formatValue(subject.ahead.you, subject.ahead.unit ?? subject.ahead.factor_label),
-                them: formatValue(subject.ahead.them, subject.ahead.unit ?? subject.ahead.factor_label),
-              })}`
-            : null}
-        </p>
       ) : null}
 
       {subject.context.map((item) => (
@@ -405,11 +399,16 @@ function BandBar({
           />
         ) : null}
       </div>
-      <div className={cn("mt-1 flex", TEXT_EYEBROW)}>
+      <div data-testid="scoring-bands" className={cn("mt-1 flex", TEXT_EYEBROW)}>
         {bands.map((band, index) => {
           const next = bands[index + 1]?.min ?? 100;
           return (
-            <span key={band.id} className="truncate" title={band.label} style={{ width: `${next - band.min}%` }}>
+            <span
+              key={band.id}
+              className="truncate text-center"
+              title={band.label}
+              style={{ width: `${next - band.min}%` }}
+            >
               {band.label}
             </span>
           );
@@ -460,6 +459,46 @@ function InfoTip({ title, body }: { title: string; body: string }) {
   );
 }
 
+function MetricInfo({ factor }: { factor: ScoreFactor }) {
+  const { t } = useTranslation();
+  const source = factor.source ?? null;
+  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
+  const personal = usePersonalMetricDefinitions();
+  const definition =
+    source?.kind === "personal"
+      ? (personal.data?.find((item) => item.metric_key === personalKey(source.metric_id)) ?? null)
+      : builtin;
+  const description = definition?.description?.trim();
+  const explanation = definition?.explanation?.trim();
+  if (!description && !explanation) return null;
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("metrics_view.about_metric", { label: factor.label })}
+            className="shrink-0 cursor-pointer rounded-full text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 gap-2 p-3">
+        <PopoverTitle className={TEXT_NAME}>{factor.label}</PopoverTitle>
+        {description ? <PopoverDescription className={TEXT_BODY}>{description}</PopoverDescription> : null}
+        {explanation ? (
+          <div className={TEXT_BODY}>
+            <p className="font-medium">{t("scoring.metric_how")}</p>
+            <p className="text-muted-foreground">{explanation}</p>
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 const SCHEME_BOX = "rounded-md border bg-muted/40 px-3 py-1.5";
 
 function Calculation({ detail }: { detail: ScoreDetail }) {
@@ -488,7 +527,7 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
           <div>
             <h3 className="font-medium">{t("scoring.formula.how_title")}</h3>
             <ol data-testid="scoring-steps" className="mt-2 flex list-decimal flex-col gap-1 pl-5">
-              <li>{t("scoring.formula.step_factor")}</li>
+              <li>{t("scoring.formula.step_metric")}</li>
               <li>{t("scoring.formula.step_pillar")}</li>
               <li>{t("scoring.formula.step_points")}</li>
             </ol>
@@ -536,21 +575,22 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
       <p className="font-medium">
         {t("scoring.formula.pillar_head", { label: pillar.label, weight: pillar.weight })}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <div className="flex flex-col gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center gap-2 lg:flex-nowrap">
+        <div className="flex min-w-0 flex-col gap-1.5">
           {pillar.factors.map((factor, index) => (
             <div key={factor.id} className={SCHEME_BOX}>
-              <p>
-                {t("scoring.formula.factor_value", {
+              <p className="flex items-center gap-1">
+                {t("scoring.formula.metric_value", {
                   label: factor.label,
                   value: formatValue(factor.raw, factor.unit),
                 })}
+                <MetricInfo factor={factor} />
               </p>
               <p className="text-muted-foreground">
                 {[
                   factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
                   t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
-                  several ? t("scoring.formula.share", { share: shares[index] }) : null,
+                  several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -558,14 +598,33 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
             </div>
           ))}
         </div>
-        <SchemeArrow />
-        <span className={cn(SCHEME_BOX, "font-medium")}>
-          {t("scoring.formula.level_box", { level: pillar.level })}
-        </span>
-        <SchemeArrow />
-        <span className={SCHEME_BOX}>
-          {t("scoring.formula.points_box", { level: pillar.level, weight: pillar.weight, points: pillar.points })}
-        </span>
+        <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
+          <SchemeArrow />
+          <span className={SCHEME_BOX}>
+            <span className="block whitespace-nowrap font-medium">
+              {t("scoring.formula.pillar_value_box", { label: pillar.label, value: pillar.level })}
+            </span>
+            {several ? (
+              <span className="block max-w-60 text-muted-foreground">
+                {t("scoring.formula.pillar_value_sum", {
+                  terms: pillar.factors
+                    .map((factor, index) =>
+                      t("scoring.formula.pillar_value_term", {
+                        percentile: Math.round(factor.percentile),
+                        share: shares[index],
+                      }),
+                    )
+                    .join(" + "),
+                  value: pillar.level,
+                })}
+              </span>
+            ) : null}
+          </span>
+          <SchemeArrow />
+          <span className={cn(SCHEME_BOX, "whitespace-nowrap")}>
+            {t("scoring.formula.points_box", { value: pillar.level, weight: pillar.weight, points: pillar.points })}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -639,14 +698,20 @@ function tone(value: number | null | undefined): string {
 
 function formatRaw(value: number): string {
   if (Number.isInteger(value)) return String(value);
-  return value.toFixed(2);
+  return String(Number(value.toFixed(2)));
+}
+
+function versusMedian(factor: ScoreFactor): string {
+  if (factor.median == null || factor.direction == null) return "";
+  if (formatValue(factor.raw, factor.unit) === formatValue(factor.median, factor.unit)) return "";
+  const higher = factor.raw > factor.median;
+  return higher === (factor.direction === "higher_is_better") ? "text-success" : "text-destructive";
 }
 
 function formatValue(value: number, unit: string | null): string {
   if (unit === "%") return `${Math.round(value)}%`;
   return `${formatRaw(value)} ${unit ?? ""}`.trim();
 }
-
 function periodLabel(from: string, to: string): string {
   return formatRange(from, dayBefore(to));
 }

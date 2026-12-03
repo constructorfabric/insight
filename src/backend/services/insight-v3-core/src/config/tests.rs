@@ -29,6 +29,7 @@ fn valid_config() -> GearConfig {
         service_private_key_path: String::new(),
         tenant_id: String::new(),
         alerts: AlertsConfig::default(),
+        scoring_nightly: ScoringNightlyConfig::default(),
         external_sources: Vec::new(),
     }
 }
@@ -851,4 +852,56 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
         panic!("an empty credential validates");
     };
     assert!(absent.service_credential().is_none());
+}
+
+#[test]
+fn the_nightly_job_defaults_to_03_00_utc() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("the default config is valid: {error}"));
+
+    assert!(validated.scoring_nightly().enabled);
+    assert_eq!(validated.scoring_nightly().pattern, "0 3 * * *");
+}
+
+#[test]
+fn a_nightly_pattern_that_is_not_cron_is_refused() {
+    let mut config = valid_config();
+    config.scoring_nightly.pattern = "every night".to_owned();
+
+    let Err(error) = config.validate() else {
+        panic!("a pattern that is not cron should be refused");
+    };
+
+    assert!(
+        error.to_string().contains("scoring_nightly.pattern"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_nightly_job_with_zero_attempts_lock_or_backoff_is_refused() {
+    for (attempts, lock_secs, backoff_secs) in [(0, 1800, 600), (3, 0, 600), (3, 1800, 0)] {
+        let mut config = valid_config();
+        config.scoring_nightly.attempts = attempts;
+        config.scoring_nightly.lock_secs = lock_secs;
+        config.scoring_nightly.backoff_secs = backoff_secs;
+
+        let Err(error) = config.validate() else {
+            panic!(
+                "{attempts} attempts, {lock_secs}s lock, {backoff_secs}s backoff should be refused"
+            );
+        };
+
+        assert!(error.to_string().contains("scoring_nightly"), "{error}");
+    }
+}
+
+#[test]
+fn a_disabled_nightly_job_skips_the_pattern_check() {
+    let mut config = valid_config();
+    config.scoring_nightly.enabled = false;
+    config.scoring_nightly.pattern = "every night".to_owned();
+
+    assert!(config.validate().is_ok());
 }

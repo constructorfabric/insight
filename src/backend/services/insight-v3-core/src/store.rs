@@ -7,6 +7,7 @@ pub(crate) mod definitions;
 pub(crate) mod identity;
 pub(crate) mod providers;
 pub(crate) mod scoring;
+pub(crate) mod scoring_schedule;
 
 fn like_escaped(needle: &str) -> String {
     needle

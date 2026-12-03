@@ -511,6 +511,15 @@ describe("People pane on Metrics view", () => {
     expect(screen.queryByLabelText("Find someone in the org")).toBeNull();
   });
 
+  it("lists the views without the work chart on the scoring page", () => {
+    act(() => portalRouter.go("/people/boss@x/team/score"));
+    pane();
+
+    expect(screen.getByText("Work profiles")).toBeInTheDocument();
+    expect(screen.queryByTestId("org-tree")).toBeNull();
+    expect(screen.queryByLabelText("Find someone in the org")).toBeNull();
+  });
+
   it.each([
     ["My team", "/people/boss@x/team"],
     ["Roster · by role", "/people/boss@x/team/roster"],

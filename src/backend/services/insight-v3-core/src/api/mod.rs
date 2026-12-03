@@ -18,6 +18,7 @@ pub(crate) mod personal_metrics;
 pub(crate) mod pins;
 pub(crate) mod raw_data;
 pub(crate) mod scoring;
+pub(crate) mod scoring_nightly;
 pub(crate) mod sharing;
 pub(crate) mod tables;
 pub(crate) mod tags;
