@@ -286,7 +286,7 @@ impl<'a> Surfaces<'a> {
             }
         }
 
-        let body = kinds::dashboard::laid_out(&previous.body, items).map_err(CustomError::Body)?;
+        let body = kinds::dashboard::laid_out(previous.body, items).map_err(CustomError::Body)?;
         let label =
             DefinitionLabel::parse(&previous.name).unwrap_or_else(|_| DefinitionLabel::of_id(id));
         self.store_replacing(DefinitionKind::Dashboard, id, &label, &body)

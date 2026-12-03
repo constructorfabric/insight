@@ -1004,6 +1004,77 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
 }
 
 #[tokio::test]
+async fn arranging_a_board_keeps_the_ranges_a_reader_picks_from() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Per actor", metric_body()))
+            .await,
+    );
+    let widget = created(
+        &surfaces
+            .put_widget(
+                administrator(),
+                put(
+                    "Actors",
+                    json!({"type": "table", "metric": metric, "columns": ["actor"]}),
+                ),
+            )
+            .await,
+    );
+    let board = created(
+        &surfaces
+            .put_dashboard(
+                administrator(),
+                put(
+                    "Board",
+                    json!({
+                        "title": "Example board",
+                        "items": [{ "widget": widget }],
+                        "time_ranges": ["P7D", "PMC", "PQC"],
+                        "default_range": "PMC"
+                    }),
+                ),
+            )
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .arrange_dashboard(
+                administrator(),
+                Parameters(ArrangeRequest {
+                    id: board.clone(),
+                    items: vec![
+                        Item::Heading(HeadingItem {
+                            heading: "Per person".to_owned(),
+                        }),
+                        Item::Widget(WidgetItem {
+                            widget: widget.clone(),
+                        }),
+                    ],
+                }),
+            )
+            .await,
+    );
+
+    let read = assert_accepted(
+        &surfaces
+            .get_definition(administrator(), named(DefinitionKind::Dashboard, &board))
+            .await,
+    );
+    assert_eq!(
+        read["body"],
+        json!({
+            "title": "Example board",
+            "items": [{ "heading": "Per person" }, { "widget": widget }],
+            "time_ranges": ["P7D", "PMC", "PQC"],
+            "default_range": "PMC"
+        })
+    );
+}
+
+#[tokio::test]
 async fn arranging_a_board_around_a_widget_that_is_not_there_is_refused() {
     let surfaces = surfaces();
     let board = created(

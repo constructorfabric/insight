@@ -56,7 +56,7 @@ fn a_rename_follows_a_widget_into_the_item_list() {
 #[test]
 fn laying_a_board_out_keeps_its_title_and_drops_the_shorthand() {
     let laid = laid_out(
-        &json!({ "title": "Engineering", "widgets": ["one", "two"] }),
+        json!({ "title": "Engineering", "widgets": ["one", "two"] }),
         &[heading("Per person"), widget("two")],
     )
     .unwrap_or_else(|error| panic!("serialises: {error}"));

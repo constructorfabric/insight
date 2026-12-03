@@ -399,7 +399,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "arrange_dashboard",
-        description = "Lays out a dashboard that already exists, named by its `id`: the order its widgets are drawn in, and the headings and lines of prose between them. Send the whole list top to bottom — it replaces the previous one, and the title and name are kept. Every widget it names, by id, must already exist."
+        description = "Lays out a dashboard that already exists, named by its `id`: the order its widgets are drawn in, and the headings and lines of prose between them. Send the whole list top to bottom — it replaces the previous one. The name and the rest of the body, such as the title, `time_ranges` and `default_range`, are kept. Every widget it names, by id, must already exist."
     )]
     async fn arrange_dashboard(
         &self,

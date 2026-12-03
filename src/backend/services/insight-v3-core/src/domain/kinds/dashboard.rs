@@ -98,11 +98,12 @@ fn renamed(mut body: Value, from: &str, to: &str) -> Value {
     body
 }
 
-pub(crate) fn laid_out(previous: &Value, items: &[Item]) -> Result<Value, serde_json::Error> {
-    let mut object = serde_json::Map::new();
-    if let Some(title) = previous.get("title") {
-        object.insert("title".to_owned(), title.clone());
-    }
+pub(crate) fn laid_out(previous: Value, items: &[Item]) -> Result<Value, serde_json::Error> {
+    let mut object = match previous {
+        Value::Object(fields) => fields,
+        _ => serde_json::Map::new(),
+    };
+    object.remove("widgets");
     object.insert("items".to_owned(), serde_json::to_value(items)?);
 
     Ok(Value::Object(object))
