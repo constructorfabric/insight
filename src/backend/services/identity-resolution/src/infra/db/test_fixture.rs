@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::seed::SourceAccountKey;
@@ -48,6 +49,15 @@ impl Fixture {
             tenant: Uuid::now_v7(),
             source_id: self.source_id,
         }
+    }
+
+    pub(crate) fn service_ctx(&self) -> anyhow::Result<SecurityContext> {
+        SecurityContext::builder()
+            .subject_id(Uuid::now_v7())
+            .subject_type("service")
+            .subject_tenant_id(self.tenant)
+            .build()
+            .map_err(|e| anyhow::anyhow!("build security context: {e:?}"))
     }
 
     pub(crate) fn in_another_source_instance(&self) -> Self {

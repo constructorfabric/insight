@@ -24,6 +24,8 @@ mod employee_id_map_live_tests;
 #[cfg(test)]
 mod login_binding_live_tests;
 #[cfg(test)]
+mod login_lookup_live_tests;
+#[cfg(test)]
 mod org_chart_rebuild_live_tests;
 #[cfg(test)]
 mod person_listing_live_tests;
@@ -37,6 +39,7 @@ mod roster_email_live_tests;
 mod roster_live_tests;
 #[cfg(test)]
 mod tenant_guard_live_tests;
+pub(crate) mod tenant_scope;
 #[cfg(test)]
 pub(crate) mod test_fixture;
 #[cfg(test)]

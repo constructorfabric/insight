@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::ProfileError;
-use super::gate::{require_caller, require_service};
+use super::gate::{require_caller, require_service, require_tenant_service};
 use crate::domain::login_bootstrap;
 use crate::domain::profile::{
     BatchProfilesRequest, ParentProjection, PersonResponse, ResolveProfileRequest, assemble_person,
@@ -161,7 +161,7 @@ pub async fn internal_person_by_external_id(
     Extension(ctx): Extension<SecurityContext>,
     Query(query): Query<InternalByExternalIdQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_service(&ctx)?;
+    require_tenant_service(&ctx)?;
 
     let source_type = query.source_type.trim();
     let external_id = query.external_id.trim();
@@ -176,7 +176,7 @@ pub async fn internal_person_by_external_id(
             .create());
     }
 
-    let person_id = lookup_by_external_id(&state, source_type, external_id)
+    let person_id = lookup_by_external_id(&state, &ctx, source_type, external_id)
         .await?
         .ok_or_else(|| {
             ProfileError::not_found(format!(
@@ -201,7 +201,7 @@ pub async fn internal_provision_person(
     Extension(ctx): Extension<SecurityContext>,
     CanonicalJson(req): CanonicalJson<InternalProvisionRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_service(&ctx)?;
+    require_tenant_service(&ctx)?;
 
     let principal =
         login_bootstrap::parse_principal(&req.source_type, &req.external_id, req.tenant_id)
@@ -210,10 +210,11 @@ pub async fn internal_provision_person(
     let tenant = login_bootstrap::provisioning_tenant(
         &state.config.tenant_default_id,
         principal.asserted_tenant,
+        &ctx,
     )
     .map_err(|refusal| refused(login_bootstrap::Refusal::Tenant(refusal), &req))?;
 
-    if let Some(person_id) = lookup_by_external_id(&state, source_type, external_id).await? {
+    if let Some(person_id) = lookup_by_external_id(&state, &ctx, source_type, external_id).await? {
         return Ok(Json(person_response(external_id, person_id)));
     }
 
@@ -242,7 +243,7 @@ pub async fn internal_provision_person(
             CanonicalError::internal("provisioning failed").create()
         })?;
 
-    let person_id = lookup_by_external_id(&state, source_type, external_id)
+    let person_id = lookup_by_external_id(&state, &ctx, source_type, external_id)
         .await?
         .ok_or_else(|| {
             tracing::warn!(
@@ -291,7 +292,7 @@ fn refused(refusal: login_bootstrap::Refusal, req: &InternalProvisionRequest) ->
         Refusal::Tenant(TenantRefusal::Mismatch) => ProfileError::invalid_argument()
             .with_field_violation(
                 "tenant_id",
-                "tenant_id is not the tenant this journal is keyed by",
+                "tenant_id must be the tenant of this journal and of the caller's token",
                 "TENANT_MISMATCH",
             )
             .create(),
@@ -309,10 +310,11 @@ fn refused(refusal: login_bootstrap::Refusal, req: &InternalProvisionRequest) ->
 
 async fn lookup_by_external_id(
     state: &AppState,
+    ctx: &SecurityContext,
     source_type: &str,
     external_id: &str,
 ) -> Result<Option<Uuid>, CanonicalError> {
-    persons_repo::resolve_person_id_by_source_any_tenant(&state.db, source_type, external_id)
+    persons_repo::resolve_login_person_id(&state.db, ctx, source_type, external_id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "internal by-external-id lookup failed");
@@ -345,30 +347,21 @@ pub async fn internal_person_active_roles(
     Extension(ctx): Extension<SecurityContext>,
     Query(query): Query<InternalActiveRolesQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_service(&ctx)?;
+    require_tenant_service(&ctx)?;
 
     if query.person_id.is_nil() {
         return Err(ProfileError::invalid_argument()
             .with_field_violation("person_id", "person_id must not be nil", "REQUIRED")
             .create());
     }
-    let tenant = ctx.subject_tenant_id();
-    if tenant.is_nil() {
-        return Err(ProfileError::failed_precondition()
-            .with_precondition_violation(
-                "tenant_id",
-                "reading role grants needs the caller's tenant",
-                "tenant_unresolved",
-            )
-            .create());
-    }
 
-    let roles = roles_repo::active_roles_of_person(&state.db, tenant, query.person_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "internal active-roles lookup failed");
-            CanonicalError::internal("lookup failed").create()
-        })?;
+    let roles =
+        roles_repo::active_roles_of_person(&state.db, ctx.subject_tenant_id(), query.person_id)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "internal active-roles lookup failed");
+                CanonicalError::internal("lookup failed").create()
+            })?;
 
     Ok(Json(InternalActiveRolesResponse {
         person_id: query.person_id,
@@ -386,7 +379,7 @@ pub async fn internal_person_by_email_override(
     Extension(ctx): Extension<SecurityContext>,
     Query(query): Query<InternalByEmailOverrideQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_service(&ctx)?;
+    require_tenant_service(&ctx)?;
 
     let email = query.email.trim();
     if email.is_empty() {
@@ -395,7 +388,7 @@ pub async fn internal_person_by_email_override(
             .create());
     }
 
-    let person_id = persons_repo::resolve_person_id_by_email_any_tenant(&state.db, email)
+    let person_id = persons_repo::resolve_override_person_id_by_email(&state.db, &ctx, email)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "internal by-email-override lookup failed");

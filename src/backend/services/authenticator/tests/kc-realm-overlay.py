@@ -41,6 +41,7 @@ TEST_USERS = [
     "viewer-relogin@example.com",
     "viewer-switch@example.com",
     "viewer-unknown@example.com",
+    "viewer-not-admin@example.com",
     "viewer-disabled@example.com",
     "roles-stall@example.com",
 ]

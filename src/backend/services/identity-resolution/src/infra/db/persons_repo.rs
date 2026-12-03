@@ -4,10 +4,12 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
     QueryResult, QuerySelect, Statement,
 };
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::entities::persons;
 use super::sql_named::bind_named;
+use super::tenant_scope::tenant_of;
 use crate::domain::person_card::{self, CARD_VALUE_TYPES, PersonCard};
 use crate::domain::profile::SAFE_PROFILE_ATTRIBUTE_TYPES;
 use crate::domain::provenance::UNCONFIRMED_MINT_REASONS;
@@ -71,8 +73,9 @@ pub async fn resolve_person_ids_by_email(
     person_ids_from_rows(rows)
 }
 
-pub async fn resolve_person_id_by_email_any_tenant(
+pub async fn resolve_override_person_id_by_email(
     db: &DatabaseConnection,
+    ctx: &SecurityContext,
     email: &str,
 ) -> anyhow::Result<Option<Uuid>> {
     const SQL: &str = r"
@@ -86,7 +89,8 @@ pub async fn resolve_person_id_by_email_any_tenant(
                 ) AS rn,
                 created_at
             FROM persons
-            WHERE value_type = 'email'
+            WHERE insight_tenant_id = ?
+              AND value_type = 'email'
               AND value_id = ?
         )
         SELECT person_id
@@ -97,10 +101,12 @@ pub async fn resolve_person_id_by_email_any_tenant(
         LIMIT 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
         [
+            tenant_id.as_bytes().to_vec().into(),
             email.trim().to_owned().into(),
             EXCLUDED_PERSON.as_bytes().to_vec().into(),
         ],
@@ -190,8 +196,9 @@ pub async fn resolve_person_ids_by_roster_email(
     person_ids_from_rows(db.query_all_raw(stmt).await?)
 }
 
-pub async fn resolve_person_id_by_source_any_tenant(
+pub async fn resolve_login_person_id(
     db: &DatabaseConnection,
+    ctx: &SecurityContext,
     source_type: &str,
     external_id: &str,
 ) -> anyhow::Result<Option<Uuid>> {
@@ -206,7 +213,8 @@ pub async fn resolve_person_id_by_source_any_tenant(
                 ) AS rn,
                 created_at
             FROM persons
-            WHERE value_type = 'id'
+            WHERE insight_tenant_id = ?
+              AND value_type = 'id'
               AND insight_source_type = ?
               AND value_id = ?
         )
@@ -218,10 +226,12 @@ pub async fn resolve_person_id_by_source_any_tenant(
         LIMIT 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
         [
+            tenant_id.as_bytes().to_vec().into(),
             source_type.to_owned().into(),
             external_id.to_owned().into(),
             EXCLUDED_PERSON.as_bytes().to_vec().into(),

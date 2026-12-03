@@ -234,6 +234,7 @@ AUTH_BASE="http://localhost:$AUTH_PORT" \
 
 echo "==> run the __override view-as loop (#1941)"
 AUTH_BASE="http://localhost:$AUTH_PORT" AUTH_BASE_DISABLED="http://localhost:$AUTH2_PORT" \
+  IDENTITY_BASE="http://localhost:$IDENTITY_PORT" AUTH_LOG=/tmp/authenticator-e2e-auth.log \
   cargo test --release -p authenticator --test e2e_override -- --ignored --nocapture
 
 echo "==> run the host-keyed issuer map loop (ADR-0003)"

@@ -9,11 +9,17 @@ identity-resolution's real handlers):
 - `GET /internal/persons/by-email-override?email=...` (admin `__override`)
 - `GET /internal/persons/active-roles?person_id=...` (live authorization)
 
-One test seam beyond the lookups: `POST /__test/roles-stall?person_id=P&seconds=N`
-arms a one-shot stall on the next active-roles call FOR THAT PERSON, so an e2e
-can hold Identity open the way a restarting one does. Addressed by person so a
-suite running its tests concurrently cannot consume another's stall, and so a
-stall left armed by a failed test dies with its own dedicated user.
+Two test seams beyond the lookups:
+
+- `POST /__test/roles-stall?person_id=P&seconds=N` arms a one-shot stall on
+  the next active-roles call FOR THAT PERSON, so an e2e can hold Identity open
+  the way a restarting one does.
+- `POST /__test/roles?person_id=P&roles=a,b` sets the active roles of that
+  person. A person with no set roles has `user` and `admin`.
+
+Both are addressed by person so a suite running its tests concurrently cannot
+consume another's seam, and so a seam left armed by a failed test dies with
+its own dedicated user.
 
 Each answers with a deterministic `insight_source_id`, so the login loop and
 the `__override` view-as loop can resolve a person without standing up the
@@ -38,6 +44,8 @@ def person_id_for(*parts: str) -> str:
 
 
 _roles_stalls: dict[str, float] = {}
+_roles: dict[str, list[str]] = {}
+DEFAULT_ROLES = ["user", "admin"]
 _stall_lock = threading.Lock()
 
 
@@ -52,9 +60,23 @@ class Handler(BaseHTTPRequestHandler):
     BY_EMAIL_OVERRIDE_PATH = "/internal/persons/by-email-override"
     ACTIVE_ROLES_PATH = "/internal/persons/active-roles"
     ROLES_STALL_PATH = "/__test/roles-stall"
+    ROLES_PATH = "/__test/roles"
 
     def do_POST(self):  # noqa: N802
         split = urlsplit(self.path)
+        if split.path == self.ROLES_PATH:
+            query = parse_qs(split.query)
+            person_id = (query.get("person_id") or [""])[0]
+            roles = [r for r in (query.get("roles") or [""])[0].split(",") if r]
+            if not person_id:
+                self.send_response(400)
+                self.end_headers()
+                return
+            with _stall_lock:
+                _roles[person_id] = roles
+            self.send_response(204)
+            self.end_headers()
+            return
         if split.path != self.ROLES_STALL_PATH:
             self.send_response(501)
             self.end_headers()
@@ -85,7 +107,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             time.sleep(take_roles_stall(person_id))
-            body = json.dumps({"roles": ["user", "admin"]}).encode()
+            with _stall_lock:
+                roles = _roles.get(person_id, DEFAULT_ROLES)
+            body = json.dumps({"roles": roles}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))

@@ -52,6 +52,20 @@ pub(crate) fn require_service(ctx: &SecurityContext) -> Result<(), CanonicalErro
     Ok(())
 }
 
+pub(crate) fn require_tenant_service(ctx: &SecurityContext) -> Result<(), CanonicalError> {
+    require_service(ctx)?;
+    if ctx.subject_tenant_id().is_nil() {
+        return Err(AccessError::failed_precondition()
+            .with_precondition_violation(
+                "tenant_id",
+                "this lookup needs the tenant of the caller's token",
+                "tenant_unresolved",
+            )
+            .create());
+    }
+    Ok(())
+}
+
 pub(crate) async fn holds_admin(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
@@ -75,10 +89,14 @@ mod tests {
     use super::*;
 
     fn ctx(subject_type: &str) -> anyhow::Result<SecurityContext> {
+        ctx_in(subject_type, Uuid::from_u128(2))
+    }
+
+    fn ctx_in(subject_type: &str, tenant: Uuid) -> anyhow::Result<SecurityContext> {
         SecurityContext::builder()
             .subject_id(Uuid::from_u128(1))
             .subject_type(subject_type)
-            .subject_tenant_id(Uuid::from_u128(2))
+            .subject_tenant_id(tenant)
             .build()
             .map_err(|e| anyhow::anyhow!("build security context: {e:?}"))
     }
@@ -87,6 +105,22 @@ mod tests {
     fn require_service_allows_only_service_principals() -> anyhow::Result<()> {
         assert!(require_service(&ctx("service")?).is_ok(), "service allowed");
         assert!(require_service(&ctx("user")?).is_err(), "user rejected");
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_lookup_needs_a_service_token_with_a_tenant() -> anyhow::Result<()> {
+        let tenant = Uuid::from_u128(9);
+
+        assert!(require_tenant_service(&ctx_in("service", tenant)?).is_ok());
+        assert!(
+            require_tenant_service(&ctx_in("service", Uuid::nil())?).is_err(),
+            "a service token without a tenant must not reach a lookup"
+        );
+        assert!(
+            require_tenant_service(&ctx_in("user", tenant)?).is_err(),
+            "a user token must not reach a service lookup"
+        );
         Ok(())
     }
 }

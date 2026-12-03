@@ -315,6 +315,57 @@ async fn override_with_unknown_target_is_denied() {
 
 #[tokio::test]
 #[ignore = "needs the e2e stack (run-e2e.sh)"]
+async fn override_by_a_caller_without_the_admin_role_is_denied_and_audited() {
+    let auth_base = env("AUTH_BASE", "http://localhost:8083");
+    let identity_base = env("IDENTITY_BASE", "http://localhost:8092");
+    let log_path = env("AUTH_LOG", "/tmp/authenticator-e2e-auth.log");
+    let user = "viewer-not-admin@example.com";
+    let http = client();
+
+    let cb = login_flow(&http, &auth_base, user, None).await;
+    assert_eq!(cb.status(), 302);
+    let token = cookie_from(&cb).expect("normal login must set the cookie");
+    let person_id = me(&http, &auth_base, &token).await["user"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let armed = http
+        .post(format!(
+            "{identity_base}/__test/roles?person_id={person_id}&roles=user"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(armed.status(), 204, "the identity stub must set the roles");
+
+    let cb = login_flow(
+        &http,
+        &auth_base,
+        user,
+        Some("target-not-admin@example.com"),
+    )
+    .await;
+    assert_eq!(cb.status(), 302);
+    assert_eq!(
+        cb.headers()[reqwest::header::LOCATION].to_str().unwrap(),
+        "/?auth_error=access_denied",
+        "view-as must be denied to a caller without the admin role"
+    );
+    assert!(cookie_from(&cb).is_none(), "no session may be minted");
+
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let log = std::fs::read_to_string(&log_path)
+        .unwrap_or_else(|e| panic!("read authenticator log {log_path}: {e}"));
+    assert!(
+        log.lines()
+            .any(|l| l.contains("login_override_not_admin") && l.contains(&person_id)),
+        "the denial must emit its audit event for the caller (log: {log_path})"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the e2e stack (run-e2e.sh)"]
 async fn override_is_inert_when_disabled() {
     let auth_base = env("AUTH_BASE_DISABLED", "http://localhost:8085");
     let user = "viewer-disabled@example.com";

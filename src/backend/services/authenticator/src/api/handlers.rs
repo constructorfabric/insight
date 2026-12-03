@@ -22,6 +22,7 @@ use crate::jwt::GatewayClaims;
 use crate::session::{LoginState, NewSession, SessionRecord};
 
 const ROLES_CONVERGE_BUDGET_SECS: u64 = 3;
+const VIEW_AS_ROLE: &str = "admin";
 const JWT_TRAVEL_MARGIN_SECONDS: u64 = 60;
 
 static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
@@ -432,8 +433,29 @@ async fn resolve_override(
         });
     }
 
-    // SAFETY: tenancy shortcut (#1687): the target resolves by email in any tenant and joins the caller's
-    // tenant. Safe only where overrides are enabled (dev/demo); fix once memberships resolve.
+    let caller_roles = state
+        .resolver
+        .active_roles(&resolution.person_id, &resolution.tenant_id)
+        .await
+        .map_err(|e| Box::new(internal_problem("view_as_roles", &e)))?;
+    if !may_view_as(&caller_roles) {
+        tracing::warn!(
+            target: "audit",
+            event = "login_override_not_admin",
+            impersonator_person_id = %resolution.person_id,
+            "view-as override denied: the caller has no admin role"
+        );
+        return Err(Box::new(deny_override(
+            state,
+            idp,
+            resolution,
+            client,
+            headers,
+            "override_not_admin",
+            target_email,
+        )));
+    }
+
     let target = crate::identity::IdpIdentity {
         sub: String::new(),
         email: target_email.to_owned(),
@@ -464,28 +486,49 @@ async fn resolve_override(
                 impersonator_person_id = %resolution.person_id,
                 "view-as override denied: no matching person in Identity"
             );
-            state.audit.emit(AuditEvent {
-                action: "login",
-                outcome: "failure",
-                tenant_id: idp.identity.tenant_id.clone(),
-                actor_person_id: resolution.person_id.clone(),
-                actor_ip: client.ip.clone(),
-                actor_user_agent: client.user_agent.clone(),
-                correlation_id: correlation_id(headers),
-                resource_type: "session",
-                resource_id: String::new(),
-                details: serde_json::json!({
-                    "reason": "override_unknown_person",
-                    "override_email": target_email,
-                }),
-            });
-            Err(Box::new(login_error_redirect(
-                &state.cfg.default_return_to,
-                "access_denied",
+            Err(Box::new(deny_override(
+                state,
+                idp,
+                resolution,
+                client,
+                headers,
+                "override_unknown_person",
+                target_email,
             )))
         }
         Err(e) => Err(Box::new(internal_problem("person_resolution", &e))),
     }
+}
+
+fn may_view_as(caller_roles: &[String]) -> bool {
+    caller_roles.iter().any(|role| role == VIEW_AS_ROLE)
+}
+
+fn deny_override(
+    state: &AppState,
+    idp: &crate::oidc::AuthenticatedIdp,
+    resolution: &PersonResolution,
+    client: &ClientInfo,
+    headers: &axum::http::HeaderMap,
+    reason: &'static str,
+    target_email: &str,
+) -> Response {
+    state.audit.emit(AuditEvent {
+        action: "login",
+        outcome: "failure",
+        tenant_id: idp.identity.tenant_id.clone(),
+        actor_person_id: resolution.person_id.clone(),
+        actor_ip: client.ip.clone(),
+        actor_user_agent: client.user_agent.clone(),
+        correlation_id: correlation_id(headers),
+        resource_type: "session",
+        resource_id: String::new(),
+        details: serde_json::json!({
+            "reason": reason,
+            "override_email": target_email,
+        }),
+    });
+    login_error_redirect(&state.cfg.default_return_to, "access_denied")
 }
 
 async fn mint_and_store_session(
@@ -1510,6 +1553,19 @@ mod tenant_isolation_tests;
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_admin_may_view_as_another_person() {
+        for (case, roles, expected) in [
+            ("admin", vec!["user", "admin"], true),
+            ("user only", vec!["user"], false),
+            ("no grants", vec![], false),
+            ("similar name", vec!["admins", "Admin"], false),
+        ] {
+            let roles: Vec<String> = roles.into_iter().map(str::to_owned).collect();
+            assert_eq!(may_view_as(&roles), expected, "wrong answer for: {case}");
+        }
+    }
 
     #[test]
     fn identity_grants_win_and_everything_else_is_the_default_roles() {
