@@ -164,7 +164,7 @@ impl Children {
             };
             let compiled = child
                 .query
-                .compile_subquery(people, window, engine, over)
+                .compile_subquery(people, window, engine, over, composite.limit())
                 .map_err(|source| CompositeError::Compile {
                     alias: child.alias.as_str().to_owned(),
                     source,
@@ -177,6 +177,6 @@ impl Children {
             });
         }
 
-        Ok(composite.compile(&self.admitted, &stacked, window.grain().is_some()))
+        composite.compile(&self.admitted, &stacked, window)
     }
 }

@@ -118,6 +118,9 @@ fn one_row_per_key(child: &Candidate<'_>, keys: &BTreeSet<&str>) -> Result<(), C
     if child.query.names_a_limit() {
         return Err(CompositeError::Limited(alias.to_owned()));
     }
+    if child.query.names_a_top() {
+        return Err(CompositeError::Topped(alias.to_owned()));
+    }
 
     if &keys_of(child.query) != keys {
         return Err(keys_differ(child, keys));

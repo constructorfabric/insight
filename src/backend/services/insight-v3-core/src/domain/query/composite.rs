@@ -307,6 +307,10 @@ impl Composite {
         imposed_limit(self.limit)
     }
 
+    pub(crate) fn limit(&self) -> Option<u32> {
+        self.limit
+    }
+
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {
         let mut names = Vec::with_capacity(self.group_by.len() + self.fields.len() + 1);
         if clocked {
@@ -394,6 +398,11 @@ pub(crate) enum CompositeError {
     )]
     Limited(String),
     #[error(
+        "`{0}` folds its rows with a `top` of its own, which would change its keys before they \
+         are combined"
+    )]
+    Topped(String),
+    #[error(
         "`{alias}` groups by {theirs}; every combined metric must group by exactly this \
          composite's `group_by`: {ours}"
     )]
@@ -424,6 +433,8 @@ pub(crate) enum CompositeError {
         alias: String,
         source: MetricQueryError,
     },
+    #[error(transparent)]
+    Window(#[from] MetricQueryError),
     #[error(
         "a composite metric has no records of its own to show; drill into one of the metrics \
          it combines instead"

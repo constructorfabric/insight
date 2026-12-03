@@ -94,7 +94,7 @@ fn check_reference(
                 reference.at.clone(),
                 Reason::NotAdmissible,
                 format!(
-                    "`{}` is declared {} and only a number can be summed or averaged",
+                    "`{}` is declared {} and only a number can be summed, averaged or read as a percentile",
                     reference.field,
                     declared.r#type.as_str()
                 ),

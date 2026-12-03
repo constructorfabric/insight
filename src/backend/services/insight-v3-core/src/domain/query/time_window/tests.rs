@@ -438,3 +438,44 @@ fn a_previous_period_needs_a_bounded_range_to_move_back() {
         );
     }
 }
+
+#[test]
+fn a_grid_starts_at_the_first_bucket_its_window_holds_whole() {
+    let now = utc(2026, 9, 10, 15);
+    let cases = [
+        ("PDC", utc(2026, 9, 9, 0), 24, 24),
+        ("P7D", utc(2026, 9, 4, 0), 7, 8),
+        ("P30D", utc(2026, 8, 12, 0), 30, 31),
+        ("PMC", utc(2026, 8, 1, 0), 31, 31),
+        ("PQC", utc(2026, 4, 6, 0), 13, 14),
+        ("P1Y", utc(2025, 10, 1, 0), 12, 13),
+    ];
+
+    for (token, from, buckets, rows_per_series) in cases {
+        let resolved = resolve(token, now);
+        let grid = resolved
+            .grid()
+            .unwrap_or_else(|error| panic!("`{token}` has a grid: {error}"))
+            .unwrap_or_else(|| panic!("`{token}` is bounded and bucketed"));
+
+        assert_eq!(grid.from, from, "{token} starts at its first whole bucket");
+        assert_eq!(grid.buckets, buckets, "{token}");
+        assert_eq!(
+            grid.rows_per_series, rows_per_series,
+            "{token} counts a first bucket that the range holds only in part"
+        );
+    }
+}
+
+#[test]
+fn only_a_bounded_bucketed_window_has_a_grid() {
+    let now = utc(2026, 9, 10, 15);
+
+    for window in [
+        resolve("inf", now),
+        resolve("P7D", now).unbucketed(),
+        Window::legacy(),
+    ] {
+        assert_eq!(window.grid(), Ok(None), "{window:?}");
+    }
+}

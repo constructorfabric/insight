@@ -700,21 +700,25 @@ async fn a_date_column_buckets_at_every_grain() {
             range: "2026-08-03/2026-08-04",
             grain: "hour",
             buckets: &[("2026-08-03 00:00:00", "2")],
+            filled: 24,
         },
         GrainCase {
             range: "2026-08-01/2026-09-01",
             grain: "day",
             buckets: &[("2026-08-03 00:00:00", "2"), ("2026-08-04 00:00:00", "1")],
+            filled: 31,
         },
         GrainCase {
             range: "2026-06-01/2026-09-01",
             grain: "week",
             buckets: &[("2026-08-03", "3")],
+            filled: 14,
         },
         GrainCase {
             range: "2026-01-01/2026-09-01",
             grain: "month",
             buckets: &[("2026-08-01", "3")],
+            filled: 8,
         },
     ];
 
@@ -744,7 +748,18 @@ async fn a_date_column_buckets_at_every_grain() {
                 .map(|(bucket, total)| ((*bucket).to_owned(), (*total).to_owned()))
                 .collect();
 
-            assert_eq!(pairs(&result), expected, "{column_type} at {}", case.grain);
+            let held: Vec<(String, String)> = pairs(&result)
+                .into_iter()
+                .filter(|(_, total)| total != "0")
+                .collect();
+
+            assert_eq!(held, expected, "{column_type} at {}", case.grain);
+            assert_eq!(
+                result.rows.len(),
+                case.filled,
+                "{column_type} at {} answers every bucket of the window",
+                case.grain
+            );
         }
 
         stand.drop_table().await;
@@ -756,4 +771,502 @@ struct GrainCase {
     range: &'static str,
     grain: &'static str,
     buckets: &'static [(&'static str, &'static str)],
+    filled: usize,
+}
+
+fn arrays(result: &RunResult) -> Vec<Value> {
+    result.rows.iter().cloned().map(Value::Array).collect()
+}
+
+#[tokio::test]
+async fn an_empty_day_reads_zero_for_a_count_or_a_sum_and_null_for_an_average() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, minutes Int64) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, minutes",
+            &[
+                "('2026-09-01 04:00:00', 10)",
+                "('2026-09-01 05:00:00', 20)",
+                "('2026-09-03 09:00:00', 30)",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "column": "minutes", "type": "int", "agg": "sum", "as_name": "total_minutes" },
+            { "column": "minutes", "type": "int", "agg": "avg", "as_name": "mean" }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-05", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&result),
+        vec![
+            json!(["2026-09-01 00:00:00", 2, 30, 15]),
+            json!(["2026-09-02 00:00:00", 0, 0, null]),
+            json!(["2026-09-03 00:00:00", 1, 30, 30]),
+            json!(["2026-09-04 00:00:00", 0, 0, null]),
+        ]
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, repo",
+            &[
+                "('2026-09-01 10:00:00', 'a')",
+                "('2026-09-03 10:00:00', 'b')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "agg": "count", "type": "int", "as_name": "runs" }
+        ],
+        "group_by": ["repo"]
+    }));
+    let (filled, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-04", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+    let (empty, _) = stand
+        .answer(
+            &metric,
+            &request("2026-10-01/2026-10-04", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&filled),
+        vec![
+            json!(["2026-09-01 00:00:00", "a", 1]),
+            json!(["2026-09-01 00:00:00", "b", 0]),
+            json!(["2026-09-02 00:00:00", "a", 0]),
+            json!(["2026-09-02 00:00:00", "b", 0]),
+            json!(["2026-09-03 00:00:00", "a", 0]),
+            json!(["2026-09-03 00:00:00", "b", 1]),
+        ]
+    );
+    assert!(empty.rows.is_empty(), "{:?}", empty.rows);
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_distinct_count_counts_a_person_once_however_many_days_they_were_active() {
+    let Some(stand) =
+        stand_or_skip("(day Date, person String) ENGINE = MergeTree ORDER BY day").await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "day, person",
+            &[
+                "('2026-08-03', 'ann')",
+                "('2026-08-04', 'ann')",
+                "('2026-08-05', 'bob')",
+                "('2026-08-10', 'ann')",
+                "('2026-08-17', 'ann')",
+                "('2026-08-18', 'bob')",
+                "('2026-08-19', 'cid')",
+                "('2026-08-24', 'bob')",
+                "('2026-08-25', 'bob')",
+                "('2026-08-31', 'ann')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "day" },
+        "fields": [
+            { "column": "person", "type": "string", "agg": "count_distinct", "as_name": "active" }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-08-03/2026-09-07", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        pairs(&result),
+        vec![
+            ("2026-08-03".to_owned(), "2".to_owned()),
+            ("2026-08-10".to_owned(), "1".to_owned()),
+            ("2026-08-17".to_owned(), "3".to_owned()),
+            ("2026-08-24".to_owned(), "1".to_owned()),
+            ("2026-08-31".to_owned(), "1".to_owned()),
+        ]
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_percentile_interpolates_between_the_nearest_values_and_reads_null_with_no_row() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, hours Int64, state String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    let rows: Vec<String> = (1..=10)
+        .map(|hours| format!("('2026-09-01 10:00:00', {hours}, 'merged')"))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    stand.insert("occurred_at, hours, state", &rows).await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.5,
+              "as_name": "median", "unit": "h" },
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.75,
+              "as_name": "p75", "unit": "h" },
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.85,
+              "as_name": "closed_p85",
+              "when": [{ "column": "state", "type": "string", "op": "eq", "value": "closed" }] }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("inf", Some(false)),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        result.rows,
+        vec![vec![json!(5.5), json!(7.75), Value::Null]],
+        "the median of 1 to 10 is 5.5, and p75 lies three quarters of the way from 7 to 8"
+    );
+    assert_eq!(
+        result.units.get("p75"),
+        Some(&crate::domain::query::metric_query::Unit::Hours)
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_distinct_count_reads_zero_and_a_percentile_null_in_a_bucket_with_no_row() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, person String, hours Int64) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, person, hours",
+            &[
+                "('2026-09-01 10:00:00', 'ann', 2)",
+                "('2026-09-01 11:00:00', 'bob', 4)",
+                "('2026-09-01 12:00:00', 'ann', 6)",
+                "('2026-09-03 09:00:00', 'cid', 8)",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "person", "type": "string", "agg": "count_distinct", "as_name": "people" },
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.5, "as_name": "median" }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-04", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&result),
+        vec![
+            json!(["2026-09-01 00:00:00", 2, 4]),
+            json!(["2026-09-02 00:00:00", 0, null]),
+            json!(["2026-09-03 00:00:00", 1, 8]),
+        ]
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_rolling_range_over_a_date_clock_starts_at_the_first_day_it_holds_whole() {
+    let Some(stand) = stand_or_skip("(day Date) ENGINE = MergeTree ORDER BY day").await else {
+        return;
+    };
+    let today = Utc::now().date_naive();
+    let day = |back: u64| {
+        today
+            .checked_sub_days(chrono::Days::new(back))
+            .unwrap_or_else(|| panic!("{back} days before today is a date"))
+    };
+    let rows: Vec<String> = [7, 7, 6, 0]
+        .into_iter()
+        .map(|back| format!("('{}')", day(back)))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    stand.insert("day", &rows).await;
+
+    let metric = stand.metric(&counted(&json!({ "time": { "column": "day" } })));
+    let (result, _) = stand
+        .answer(&metric, &request("P7D", None), TableEngine::MergeTree)
+        .await;
+    let answered = pairs(&result);
+
+    assert_eq!(answered.len(), 7, "{answered:?}");
+    assert_eq!(
+        answered.first(),
+        Some(&(format!("{} 00:00:00", day(6)), "1".to_owned())),
+        "the day the range starts part way through is left out, not read as 0: {answered:?}"
+    );
+    assert_eq!(
+        answered.last(),
+        Some(&(format!("{today} 00:00:00"), "1".to_owned())),
+        "{answered:?}"
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() {
+    let Some(stand) =
+        stand_or_skip("(occurred_at DateTime) ENGINE = MergeTree ORDER BY occurred_at").await
+    else {
+        return;
+    };
+    let now = Utc::now();
+    let start = now - chrono::TimeDelta::days(7);
+    let rows: Vec<String> = [
+        start - chrono::TimeDelta::hours(1),
+        start + chrono::TimeDelta::minutes(1),
+        now - chrono::TimeDelta::days(3),
+        now - chrono::TimeDelta::hours(1),
+    ]
+    .into_iter()
+    .map(stamp)
+    .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    stand.insert("occurred_at", &rows).await;
+
+    let metric = stand.metric(&counted(&json!({ "time": { "column": "occurred_at" } })));
+    let (bucketed, _) = stand
+        .answer(&metric, &request("P7D", None), TableEngine::MergeTree)
+        .await;
+    let (total, _) = stand
+        .answer(
+            &metric,
+            &request("P7D", Some(false)),
+            TableEngine::MergeTree,
+        )
+        .await;
+    let answered = pairs(&bucketed);
+    let summed: u64 = answered
+        .iter()
+        .map(|(_, count)| {
+            count
+                .parse::<u64>()
+                .unwrap_or_else(|error| panic!("`{count}` is a count: {error}"))
+        })
+        .sum();
+
+    assert_eq!(totals(&total), vec!["3".to_owned()]);
+    assert_eq!(summed, 3, "{answered:?}");
+    assert_eq!(
+        answered.first(),
+        Some(&(format!("{} 00:00:00", start.date_naive()), "1".to_owned())),
+        "the day the range starts part way through answers the rows the range holds: {answered:?}"
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn an_ordered_and_limited_run_answers_the_whole_series_that_rank_first_and_says_so() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, repo",
+            &[
+                "('2026-09-01 10:00:00', 'a')",
+                "('2026-09-02 10:00:00', 'b')",
+                "('2026-09-03 10:00:00', 'c')",
+                "('2026-09-03 11:00:00', 'c')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "agg": "count", "type": "int", "as_name": "runs" }
+        ],
+        "group_by": ["repo"],
+        "order_by": { "field": "runs", "direction": "desc" },
+        "limit": 6
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-04", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+    let mut answered = arrays(&result);
+    let leading: Vec<Value> = answered.iter().take(2).map(|row| row[2].clone()).collect();
+    answered.sort_by_key(ToString::to_string);
+
+    assert_eq!(leading, vec![json!(2), json!(1)], "{answered:?}");
+    assert_eq!(
+        answered,
+        vec![
+            json!(["2026-09-01 00:00:00", "a", 1]),
+            json!(["2026-09-01 00:00:00", "c", 0]),
+            json!(["2026-09-02 00:00:00", "a", 0]),
+            json!(["2026-09-02 00:00:00", "c", 0]),
+            json!(["2026-09-03 00:00:00", "a", 0]),
+            json!(["2026-09-03 00:00:00", "c", 2]),
+        ],
+        "3 buckets in a limit of 6 rows keep the 2 series with the most runs; a tie goes to the \
+         name that sorts first"
+    );
+    assert!(result.reached_limit, "the run dropped the series b");
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_person_key_fills_every_bucket_and_a_distinct_count_counts_people_not_names() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, reviewer_email String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    let people = format!("people_{}", Uuid::now_v7().simple());
+    execute(&stand.client, &format!("CREATE DATABASE {people}")).await;
+    execute(
+        &stand.client,
+        &format!(
+            "CREATE TABLE {people}.identity_persons \
+             (person_id UUID, value_type String, value_effective String, created_at DateTime) \
+             ENGINE = MergeTree ORDER BY person_id"
+        ),
+    )
+    .await;
+    execute(
+        &stand.client,
+        &format!(
+            "INSERT INTO {people}.identity_persons VALUES \
+             ('00000000-0000-0000-0000-000000000001', 'email', 'sam.one@example.com', '2026-01-01 00:00:00'), \
+             ('00000000-0000-0000-0000-000000000001', 'display_name', 'Sam Example', '2026-01-01 00:00:00'), \
+             ('00000000-0000-0000-0000-000000000002', 'email', 'sam.two@example.com', '2026-01-01 00:00:00'), \
+             ('00000000-0000-0000-0000-000000000002', 'display_name', 'Sam Example', '2026-01-01 00:00:00')"
+        ),
+    )
+    .await;
+    stand
+        .insert(
+            "occurred_at, reviewer_email",
+            &[
+                "('2026-09-01 10:00:00', 'sam.one@example.com')",
+                "('2026-09-01 11:00:00', 'sam.two@example.com')",
+                "('2026-09-03 09:00:00', 'sam.one@example.com')",
+                "('2026-09-03 10:00:00', 'nobody@example.com')",
+            ],
+        )
+        .await;
+
+    let runner = MetricRunner::new(
+        insight_clickhouse::Client::new(stand.client.config().clone()),
+        People::new(people.clone()),
+    );
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "reviewer_email", "type": "string", "person": "email", "as_name": "reviewer" },
+            { "column": "reviewer_email", "type": "string", "person": "email",
+              "agg": "count_distinct", "as_name": "people" }
+        ],
+        "group_by": ["reviewer"]
+    }));
+    let window = request("2026-09-01/2026-09-04", None)
+        .resolve(Utc::now())
+        .unwrap_or_else(|error| panic!("the window resolves: {error}"));
+    let compiled = metric
+        .compile_window(runner.people(), &window, TableEngine::MergeTree, None)
+        .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+    let result = runner
+        .run(&compiled)
+        .await
+        .unwrap_or_else(|error| panic!("the metric runs: {error}"));
+
+    assert_eq!(
+        arrays(&result),
+        vec![
+            json!(["2026-09-01 00:00:00", "Sam Example", 2]),
+            json!(["2026-09-01 00:00:00", "nobody@example.com", 0]),
+            json!(["2026-09-02 00:00:00", "Sam Example", 0]),
+            json!(["2026-09-02 00:00:00", "nobody@example.com", 0]),
+            json!(["2026-09-03 00:00:00", "Sam Example", 1]),
+            json!(["2026-09-03 00:00:00", "nobody@example.com", 1]),
+        ],
+        "two people who share one name count as two"
+    );
+
+    stand.drop_table().await;
+    execute(&stand.client, &format!("DROP DATABASE {people}")).await;
 }

@@ -154,18 +154,25 @@ fn a_bucket_is_injected_into_select_grouping_and_default_order() {
     let compiled = compiled(&metric, "PQC", true, TableEngine::MergeTree);
 
     assert!(
-        compiled.sql.starts_with(
-            "SELECT toStartOfWeek(toDateTime(`occurred_at`, 'UTC'), 1, 'UTC') AS `bucket`, count() AS `total`"
+        compiled.sql.contains(
+            "(SELECT toStartOfWeek(toDateTime(`occurred_at`, 'UTC'), 1, 'UTC') AS `bucket`, count() AS `total`"
         ),
         "{}",
         compiled.sql
     );
     assert!(
-        compiled.sql.contains("GROUP BY `bucket` ORDER BY `bucket`"),
+        compiled
+            .sql
+            .contains("GROUP BY `bucket` ORDER BY `bucket` WITH FILL"),
         "{}",
         compiled.sql
     );
-    assert_eq!(compiled.binds.len(), 2);
+    assert!(
+        compiled.sql.ends_with(" ORDER BY `bucket` LIMIT 1000"),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(compiled.binds.len(), 4);
 }
 
 #[test]
@@ -1319,6 +1326,7 @@ fn column_types_number_exactly_the_columns_column_kinds_calls_numbers() {
             { "agg": "avg", "column": "n", "type": "int", "as_name": "averaged" },
             { "agg": "min", "column": "n", "type": "string", "as_name": "smallest_text" },
             { "agg": "max", "column": "n", "type": "int", "as_name": "largest_int" },
+            { "agg": "count_distinct", "column": "n", "type": "string", "as_name": "distinct_text" },
             { "divide": ["summed_int", "counted_int"], "type": "int", "as_name": "rate" }
         ],
         "group_by": [],
@@ -1330,7 +1338,7 @@ fn column_types_number_exactly_the_columns_column_kinds_calls_numbers() {
         .unwrap_or_else(|error| panic!("the query compiles: {error}"));
     let kinds = metric.column_kinds(None, false);
 
-    assert_eq!(kinds.len(), 9);
+    assert_eq!(kinds.len(), 10);
     for (name, kind) in kinds {
         let field_type = compiled.column_types[name.as_str()];
         let numeric = matches!(field_type, FieldType::Int | FieldType::Float);
@@ -2484,4 +2492,711 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
         dated.compile_over(&people(), &Window::legacy(), over),
         Err(MetricQueryError::UnitOnText(ref name)) if name == "started"
     ));
+}
+
+fn runs_per_repo() -> MetricQuery {
+    query(runs_per_repo_body())
+}
+
+fn runs_per_repo_body() -> serde_json::Value {
+    json!({
+        "table": "silver.ci_runs",
+        "time": { "column": "started_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "column": "minutes", "type": "int", "agg": "sum", "as_name": "total_minutes" },
+            { "column": "minutes", "type": "int", "agg": "avg", "as_name": "mean" },
+            { "column": "minutes", "type": "int", "agg": "max", "as_name": "longest" },
+            { "divide": ["total_minutes", "runs"], "type": "float", "as_name": "per_run" }
+        ],
+        "group_by": ["repo"]
+    })
+}
+
+#[test]
+fn a_bucketed_run_of_one_series_asks_for_no_cut() {
+    let mut body = runs_per_repo_body();
+    body["fields"] = json!([{ "agg": "count", "type": "int", "as_name": "runs" }]);
+    body.as_object_mut().map(|object| object.remove("group_by"));
+
+    let compiled = compiled(
+        &query(body),
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+
+    assert!(
+        !compiled.sql.contains("__cut"),
+        "a run with no series has no cut column to read: {}",
+        compiled.sql
+    );
+}
+
+#[test]
+fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
+    let compiled = compiled(
+        &runs_per_repo(),
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+    let day = "toStartOfDay(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')";
+
+    assert!(
+        compiled.sql.starts_with(
+            "SELECT `bucket`, `repo`, if(`__rows` = 0, 0, `runs`) AS `runs`, \
+             if(`__rows` = 0, 0, `total_minutes`) AS `total_minutes`, \
+             if(`__rows` = 0, NULL, `mean`) AS `mean`, \
+             if(`__rows` = 0, NULL, `longest`) AS `longest`, \
+             if(`__rows` = 0, NULL, `per_run`) AS `per_run`, `__cut` \
+             FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT "
+        ),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled
+            .sql
+            .contains(", count() AS `__rows` FROM `silver`.`ci_runs` WHERE "),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled.sql.contains(
+            "FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT * EXCEPT (`__series`) \
+             FROM (SELECT *, max(`__series`) OVER () > 142 AS `__cut` \
+             FROM (SELECT *, dense_rank() OVER (ORDER BY `repo`) AS `__series` FROM (SELECT "
+        ),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled.sql.ends_with(&format!(
+            "GROUP BY `bucket`, `repo`))) WHERE `__series` <= 142 ORDER BY `repo`, `bucket` \
+             WITH FILL FROM {day} TO {day} + INTERVAL 1 DAY STEP INTERVAL 1 DAY)) \
+             WHERE `__seen` > 0 ORDER BY `bucket`, `repo` LIMIT 1000"
+        )),
+        "7 buckets in the default limit of 1000 rows keep 142 whole series: {}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds,
+        vec![
+            "1788220800000".to_owned(),
+            "1788825600000".to_owned(),
+            "1788220800000".to_owned(),
+            "1788825599999".to_owned()
+        ],
+        "the fill starts at the bucket of the first millisecond and ends past the bucket of the last"
+    );
+}
+
+#[test]
+fn every_grain_fills_by_its_own_step_from_the_bucket_of_the_window_start() {
+    for (token, bound, unit) in [
+        (
+            "PDC",
+            "toStartOfHour(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')",
+            "HOUR",
+        ),
+        (
+            "P30D",
+            "toStartOfDay(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')",
+            "DAY",
+        ),
+        (
+            "PQC",
+            "toStartOfWeek(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 1, 'UTC')",
+            "WEEK",
+        ),
+        (
+            "P1Y",
+            "toStartOfMonth(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')",
+            "MONTH",
+        ),
+    ] {
+        let sql = compiled(&runs_per_repo(), token, true, TableEngine::MergeTree).sql;
+
+        assert!(
+            sql.contains(&format!(
+                "WITH FILL FROM {bound} TO {bound} + INTERVAL 1 {unit} STEP INTERVAL 1 {unit})"
+            )),
+            "{token}: {sql}"
+        );
+    }
+}
+
+#[test]
+fn an_unbounded_window_answers_only_the_buckets_that_hold_a_row() {
+    let compiled = compiled(&runs_per_repo(), "inf", true, TableEngine::MergeTree);
+
+    assert!(
+        !compiled.sql.contains("WITH FILL") && !compiled.sql.contains("__rows"),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled
+            .sql
+            .ends_with("GROUP BY `bucket`, `repo` ORDER BY `bucket`, `repo` LIMIT 1000"),
+        "{}",
+        compiled.sql
+    );
+}
+
+#[test]
+fn a_run_with_no_bucket_or_no_aggregate_fills_nothing() {
+    let listed = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "actor", "type": "string", "as_name": "actor" }]
+    }));
+    let distinct = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "actor", "type": "string", "as_name": "actor" }],
+        "group_by": ["actor"]
+    }));
+    let unbucketed = compiled(&runs_per_repo(), "P30D", false, TableEngine::MergeTree).sql;
+    let unwindowed = runs_per_repo()
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+        .sql;
+
+    for sql in [
+        unbucketed,
+        unwindowed,
+        compiled(&listed, "P30D", true, TableEngine::MergeTree).sql,
+        compiled(&distinct, "P30D", true, TableEngine::MergeTree).sql,
+    ] {
+        assert!(
+            !sql.contains("WITH FILL") && !sql.contains("__rows"),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn a_distinct_count_counts_each_value_of_its_field_once() {
+    let metric = query(json!({
+        "table": "silver.activity_days",
+        "fields": [
+            { "column": "person_id", "type": "string", "agg": "count_distinct", "as_name": "active" },
+            { "column": "person_id", "type": "string", "agg": "count_distinct", "as_name": "authors",
+              "when": [{ "column": "kind", "type": "string", "op": "eq", "value": "commit" }] }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    for expected in [
+        "uniqExact(`person_id`) AS `active`",
+        "uniqExactIf(`person_id`, `kind` = ?) AS `authors`",
+    ] {
+        assert!(
+            compiled.sql.contains(expected),
+            "should select {expected}: {}",
+            compiled.sql
+        );
+    }
+    for column in ["active", "authors"] {
+        assert_eq!(compiled.column_types[column], FieldType::Int, "{column}");
+    }
+    assert_eq!(
+        metric.column_kinds(None, false),
+        vec![
+            ("active".to_owned(), ColumnKind::Number),
+            ("authors".to_owned(), ColumnKind::Number)
+        ]
+    );
+}
+
+#[test]
+fn a_distinct_count_needs_a_field_to_count_and_its_exact_name() {
+    let counted_nothing = query(json!({
+        "table": "events",
+        "fields": [{ "agg": "count_distinct", "type": "int", "as_name": "active" }]
+    }));
+    assert!(matches!(
+        counted_nothing.compile(&people()),
+        Err(MetricQueryError::FieldSource(_))
+    ));
+
+    for misspelt in ["distinct", "countdistinct", "count-distinct", "uniq"] {
+        let parsed: Result<MetricQuery, _> = serde_json::from_value(json!({
+            "table": "events",
+            "fields": [{ "column": "actor", "type": "string", "agg": misspelt, "as_name": "n" }]
+        }));
+        assert!(parsed.is_err(), "should refuse: {misspelt}");
+    }
+}
+
+#[test]
+fn over_a_dataset_a_distinct_count_reads_a_field_of_any_type() {
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let metric = query(json!({
+        "dataset": "reviews",
+        "fields": [
+            { "field": "reviewer", "type": "string", "agg": "count_distinct", "as_name": "reviewers" }
+        ]
+    }));
+
+    let compiled = metric
+        .compile_over(&people(), &Window::legacy(), over)
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled.sql.contains(
+            "uniqExact(coalesce(nullIf(`__p0`.`person_id`, ''), \
+             JSONExtract(`__f`.raw_data, 'reviewer', 'Nullable(String)'))) AS `reviewers`"
+        ),
+        "a person field counts each resolved person once, and a handle no person holds as \
+         itself: {}",
+        compiled.sql
+    );
+    assert_eq!(compiled.column_types["reviewers"], FieldType::Int);
+}
+
+#[test]
+fn a_percentile_takes_the_value_at_its_level_and_keeps_the_unit() {
+    let metric = query(json!({
+        "table": "silver.pull_requests",
+        "fields": [
+            { "column": "cycle_hours", "type": "float", "agg": "percentile", "p": 0.5,
+              "as_name": "median_cycle", "unit": "h" },
+            { "column": "cycle_hours", "type": "float", "agg": "percentile", "p": 0.85,
+              "as_name": "merged_p85", "unit": "h",
+              "when": [{ "column": "state", "type": "string", "op": "eq", "value": "merged" }] },
+            { "column": "comments", "type": "int", "agg": "percentile", "p": 0.95,
+              "as_name": "comments_p95" }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    for expected in [
+        "quantileExactInclusiveOrNull(0.5)(`cycle_hours`) AS `median_cycle`",
+        "quantileExactInclusiveIfOrNull(0.85)(`cycle_hours`, `state` = ?) AS `merged_p85`",
+        "quantileExactInclusiveOrNull(0.95)(`comments`) AS `comments_p95`",
+    ] {
+        assert!(
+            compiled.sql.contains(expected),
+            "should select {expected}: {}",
+            compiled.sql
+        );
+    }
+    assert_eq!(compiled.unit_of("median_cycle"), Some(Unit::Hours));
+    assert_eq!(compiled.unit_of("merged_p85"), Some(Unit::Hours));
+    assert_eq!(compiled.column_types["median_cycle"], FieldType::Float);
+    assert_eq!(
+        compiled.column_types["comments_p95"],
+        FieldType::Float,
+        "a percentile of whole numbers can fall between two of them"
+    );
+    assert!(
+        metric
+            .column_kinds(None, false)
+            .iter()
+            .all(|(_, kind)| *kind == ColumnKind::Number)
+    );
+}
+
+#[test]
+fn a_percentile_level_lies_strictly_between_zero_and_one() {
+    let percentile = |extra: serde_json::Value| {
+        let mut field = json!({ "column": "cycle_hours", "type": "float", "as_name": "p" });
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            field[key] = value.clone();
+        }
+        serde_json::from_value::<MetricQuery>(json!({ "table": "prs", "fields": [field] }))
+    };
+
+    for admitted in [0.01, 0.5, 0.85, 0.999] {
+        assert!(
+            percentile(json!({ "agg": "percentile", "p": admitted })).is_ok(),
+            "should admit: {admitted}"
+        );
+    }
+    for refused in [
+        json!({ "agg": "percentile", "p": 0 }),
+        json!({ "agg": "percentile", "p": 1 }),
+        json!({ "agg": "percentile", "p": 85 }),
+        json!({ "agg": "percentile", "p": -0.5 }),
+        json!({ "agg": "percentile", "p": "0.5" }),
+        json!({ "agg": "percentile" }),
+        json!({ "agg": "avg", "p": 0.5 }),
+        json!({ "p": 0.5 }),
+    ] {
+        assert!(
+            percentile(refused.clone()).is_err(),
+            "should refuse: {refused}"
+        );
+    }
+}
+
+#[test]
+fn a_percentile_of_text_is_refused() {
+    let metric = query(json!({
+        "table": "prs",
+        "fields": [
+            { "column": "state", "type": "string", "agg": "percentile", "p": 0.5, "as_name": "p" }
+        ]
+    }));
+
+    assert!(matches!(
+        metric.compile(&people()),
+        Err(MetricQueryError::PercentileOfText(ref name)) if name == "p"
+    ));
+
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let over_text = query(json!({
+        "dataset": "reviews",
+        "fields": [
+            { "field": "reviewer", "type": "float", "agg": "percentile", "p": 0.5, "as_name": "p" }
+        ]
+    }));
+    assert!(matches!(
+        over_text.compile_over(&people(), &Window::legacy(), over),
+        Err(MetricQueryError::PercentileOfText(ref name)) if name == "p"
+    ));
+}
+
+fn reviews_with_unassigned_reviewers() -> crate::domain::kinds::dataset::declaration::Declaration {
+    serde_json::from_value(json!({
+        "title": "Reviews",
+        "fields": [
+            { "name": "reviewer", "path": "reviewer", "type": "string", "person": "email",
+              "absent_value": "Unassigned" },
+            { "name": "comments", "path": "comments", "type": "int" },
+            { "name": "reviewed_at", "path": "reviewed_at", "type": "datetime",
+              "default_clock": true }
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("the declaration parses: {error}"))
+}
+
+#[test]
+fn a_distinct_count_of_a_person_counts_people_and_never_the_absent_substitute() {
+    let declaration = reviews_with_unassigned_reviewers();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let metric = query(json!({
+        "dataset": "reviews",
+        "fields": [
+            { "field": "reviewer", "type": "string", "as_name": "reviewer" },
+            { "field": "reviewer", "type": "string", "agg": "count_distinct", "as_name": "people" },
+            { "agg": "count", "type": "int", "as_name": "reviews" }
+        ],
+        "group_by": ["reviewer"]
+    }));
+
+    let sql = metric
+        .compile_over(&people(), &Window::legacy(), over)
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+        .sql;
+
+    assert!(
+        sql.contains(
+            "uniqExact(coalesce(nullIf(`__p1`.`person_id`, ''), \
+             JSONExtract(`__f`.raw_data, 'reviewer', 'Nullable(String)'))) AS `people`"
+        ),
+        "should count the resolved person, else the raw handle: {sql}"
+    );
+    assert!(
+        sql.contains(
+            "coalesce(nullIf(`__p0`.`display_name`, ''), \
+             ifNull(JSONExtract(`__f`.raw_data, 'reviewer', 'Nullable(String)'), 'Unassigned')) \
+             AS `reviewer`"
+        ),
+        "the shown group still reads the name and the substitute: {sql}"
+    );
+}
+
+fn reviewers_per_author() -> MetricQuery {
+    query(json!({
+        "table": "silver.class_reviews",
+        "time": { "column": "reviewed_at", "type": "datetime" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "reviewer_email", "type": "string", "as_name": "reviewers",
+              "person": "email", "agg": "count_distinct" }
+        ],
+        "group_by": ["author"]
+    }))
+}
+
+#[test]
+fn a_personal_value_and_a_board_count_the_same_distinct_people() {
+    let counted = "uniqExact(coalesce(nullIf(`__p1`.`person_id`, ''), `__f`.`reviewer_email`)) \
+                   AS `reviewers`";
+    let joined =
+        " LEFT JOIN __people_by_email AS `__p1` ON `__p1`.`handle` = `__f`.`reviewer_email`";
+    let settings = personal_metric("author", "reviewers");
+
+    let board = reviewers_per_author()
+        .compile_window(&people(), &september_week(), TableEngine::Other, None)
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+        .sql;
+    let personal = reviewers_per_author()
+        .personal_values(
+            &settings,
+            &[person(1)],
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+        .sql;
+    let team = reviewers_per_author()
+        .team_value(
+            &settings,
+            &[person(1)],
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+        .sql;
+
+    for (read, sql) in [("board", &board), ("personal", &personal), ("team", &team)] {
+        assert!(sql.contains(counted), "{read} should count people: {sql}");
+        assert!(
+            sql.contains(joined),
+            "{read} should resolve the reviewer: {sql}"
+        );
+        assert_eq!(
+            sql.matches("__people_by_email AS (").count(),
+            1,
+            "{read} should declare the email people once: {sql}"
+        );
+    }
+}
+
+#[test]
+fn a_plain_metric_refuses_an_as_name_the_service_writes_itself() {
+    let named = |as_name: &str| {
+        query(json!({
+            "table": "events",
+            "time": { "column": "occurred_at" },
+            "fields": [{ "agg": "count", "type": "int", "as_name": as_name }]
+        }))
+        .compile_window(
+            &people(),
+            &window("P7D", true),
+            TableEngine::MergeTree,
+            None,
+        )
+    };
+
+    for reserved in [
+        "__rows", "__seen", "__series", "__rank", "__total", "__mine",
+    ] {
+        assert!(
+            matches!(
+                named(reserved),
+                Err(MetricQueryError::ReservedName(ref refused)) if refused == reserved
+            ),
+            "should refuse: {reserved}"
+        );
+    }
+    for admitted in ["rows", "_rows", "rows__"] {
+        assert!(named(admitted).is_ok(), "should admit: {admitted}");
+    }
+}
+
+#[test]
+fn a_rolling_range_reads_every_row_of_its_range_and_fills_from_the_first_day_it_holds_whole() {
+    let bucketed = compiled(&runs_per_repo(), "P7D", true, TableEngine::MergeTree);
+    let total = compiled(&runs_per_repo(), "P7D", false, TableEngine::MergeTree);
+    let range = ["1788447600000".to_owned(), "1789052400000".to_owned()];
+    let first_whole_day = "1788480000000".to_owned();
+
+    for (run, binds) in [("bucketed", &bucketed.binds), ("total", &total.binds)] {
+        assert_eq!(
+            binds[..2],
+            range,
+            "the {run} run reads P7D at 2026-09-10T15:00Z from 2026-09-03T15:00Z: {binds:?}"
+        );
+    }
+    assert_eq!(
+        bucketed.binds[2], first_whole_day,
+        "the fill starts at 2026-09-04T00:00Z, the first day the range holds whole: {:?}",
+        bucketed.binds
+    );
+    assert!(
+        bucketed
+            .sql
+            .contains("WHERE `__series` <= 125 ORDER BY `repo`, `bucket` WITH FILL"),
+        "7 whole days and the part of 2026-09-03 make 8 rows a series in a limit of 1000: {}",
+        bucketed.sql
+    );
+}
+
+#[test]
+fn a_window_with_more_buckets_than_the_limit_answers_only_the_buckets_that_hold_rows() {
+    let metric = query(json!({
+        "table": "silver.ci_runs",
+        "time": { "column": "started_at" },
+        "fields": [{ "agg": "count", "type": "int", "as_name": "runs" }],
+        "limit": 5
+    }));
+
+    let sql = compiled(&metric, "P30D", true, TableEngine::MergeTree).sql;
+
+    assert!(
+        !sql.contains("WITH FILL") && !sql.contains("__rows"),
+        "30 day buckets do not fit a limit of 5 rows: {sql}"
+    );
+    assert!(
+        sql.ends_with("GROUP BY `bucket` ORDER BY `bucket` LIMIT 5"),
+        "{sql}"
+    );
+}
+
+#[test]
+fn an_ordered_and_limited_run_keeps_the_whole_series_that_rank_first_by_its_order() {
+    let cases = [
+        (
+            json!({ "field": "runs", "direction": "desc" }),
+            Some("sum(`runs`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` DESC, `repo`",
+            "a count ranks by its total, most first",
+        ),
+        (
+            json!({ "field": "total_minutes" }),
+            Some("sum(`total_minutes`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` ASC, `repo`",
+            "a sum ranks by its total, least first",
+        ),
+        (
+            json!({ "field": "mean", "direction": "desc" }),
+            Some("max(`mean`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` DESC, `repo`",
+            "an average ranks by its highest bucket",
+        ),
+        (
+            json!({ "field": "per_run" }),
+            Some("min(`per_run`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` ASC, `repo`",
+            "a divide ranks by its lowest bucket when ascending",
+        ),
+        (
+            json!({ "field": "repo", "direction": "desc" }),
+            None,
+            "ORDER BY `repo`) AS `__series`",
+            "an order by a key ranks by the keys",
+        ),
+        (
+            json!(null),
+            None,
+            "ORDER BY `repo`) AS `__series`",
+            "no order ranks by the keys",
+        ),
+    ];
+
+    for (order, score, ranking, case) in cases {
+        let mut body = runs_per_repo_body();
+        body["order_by"] = order;
+        body["limit"] = json!(100);
+
+        let sql = compiled(
+            &query(body),
+            "2026-09-01/2026-09-08",
+            true,
+            TableEngine::MergeTree,
+        )
+        .sql;
+
+        match score {
+            Some(score) => assert!(sql.contains(score), "{case}: {sql}"),
+            None => assert!(!sql.contains("__score"), "{case}: {sql}"),
+        }
+        assert!(
+            sql.contains(&format!("dense_rank() OVER ({ranking}")),
+            "{case}: {sql}"
+        );
+        assert!(
+            sql.contains(
+                "max(`__series`) OVER () > 14 AS `__cut` FROM (SELECT *, dense_rank() OVER ("
+            ) && sql.contains("WHERE `__series` <= 14 ORDER BY `repo`, `bucket` WITH FILL FROM "),
+            "{case}: 7 buckets in a limit of 100 rows keep 14 whole series and say whether more \
+             series ranked: {sql}"
+        );
+    }
+}
+
+#[test]
+fn a_fill_over_a_resolved_person_declares_the_people_once_ahead_of_it() {
+    let metric = query(json!({
+        "table": "silver.class_reviews",
+        "time": { "column": "reviewed_at", "type": "datetime" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "reviews" }
+        ],
+        "group_by": ["author"]
+    }));
+
+    let sql = compiled(&metric, "2026-09-01/2026-09-08", true, TableEngine::Other).sql;
+
+    assert!(sql.starts_with("WITH __person_name AS ("), "{sql}");
+    assert_eq!(sql.matches("WITH __person_name").count(), 1, "{sql}");
+    assert!(
+        sql.contains("dense_rank() OVER (ORDER BY `author`) AS `__series`")
+            && sql.contains("ORDER BY `author`, `bucket` WITH FILL FROM "),
+        "{sql}"
+    );
+}
+
+#[test]
+fn over_a_dataset_a_bucketed_run_fills_whole_series() {
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+
+    let compiled = comments_by_reviewer()
+        .compile_over(&people(), &window("2026-09-01/2026-09-08", true), over)
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled
+            .sql
+            .contains("WHERE `__series` <= 142 ORDER BY `reviewer`, `bucket` WITH FILL FROM "),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled.sql.starts_with("WITH ") && compiled.sql.ends_with("LIMIT 1000"),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds[compiled.binds.len() - 2..],
+        ["1788220800000".to_owned(), "1788825599999".to_owned()],
+        "the fill binds come last, after the window and any filter"
+    );
 }

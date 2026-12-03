@@ -8,6 +8,7 @@ import type {
 import type { MetricFormat } from "@/api/metric-results-client";
 import type { DateRange } from "@/api/period-to-date-range";
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
+import { formatLevel } from "@/lib/format";
 
 export const PERSONAL_PREFIX = "personal.";
 
@@ -19,18 +20,31 @@ export function isPersonalKey(key: string): boolean {
   return key.startsWith(PERSONAL_PREFIX);
 }
 
-export const CALCULATION_LABEL: Record<PersonalCalculation, string> = {
+const CALCULATION_LABEL: Record<PersonalCalculation, string> = {
   sum: "Total",
   count: "Total",
+  count_distinct: "Distinct count",
   avg: "Average",
   min: "Minimum",
   max: "Maximum",
+  percentile: "Percentile",
   ratio: "Ratio",
   percent: "Percent",
 };
 
+export function calculationLabel(
+  metric: Pick<PersonalMetric, "calculation" | "p">,
+): string {
+  if (metric.calculation === "percentile" && metric.p !== undefined) {
+    return `P${formatLevel(metric.p)}`;
+  }
+
+  return CALCULATION_LABEL[metric.calculation];
+}
+
 export type PersonalMetricDefinition = MetricDefinition & {
   calculation: PersonalCalculation;
+  p?: number;
   shared_by: PersonalSharedBy | null;
 };
 
@@ -68,6 +82,7 @@ export function personalDefinition(
     first_observed_date: null,
     last_observed_date: null,
     calculation: metric.calculation,
+    p: metric.p,
     shared_by: metric.shared_by,
   };
 }

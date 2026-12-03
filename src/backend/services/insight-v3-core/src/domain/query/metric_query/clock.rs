@@ -3,7 +3,7 @@ use serde::Deserialize;
 use super::MetricQueryError;
 use super::field::{FieldType, Source};
 use super::filter::FilterBind;
-use crate::domain::query::time_window::{Bounds, Grain, Window};
+use crate::domain::query::time_window::{Bounds, Grain, Grid, Window};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct TimeField {
@@ -67,6 +67,25 @@ pub(super) fn bucket_expression(grain: Grain, clock: &str) -> String {
         Grain::Week => format!("toStartOfWeek({instant}, 1, 'UTC')"),
         Grain::Month => format!("toStartOfMonth({instant}, 'UTC')"),
     }
+}
+
+pub(super) fn fill_clause(grid: Grid, binds: &mut Vec<FilterBind>) -> String {
+    let unit = match grid.grain {
+        Grain::Hour => "HOUR",
+        Grain::Day => "DAY",
+        Grain::Week => "WEEK",
+        Grain::Month => "MONTH",
+    };
+    let step = format!("INTERVAL 1 {unit}");
+
+    // INVARIANT: `TO` is exclusive, so it is one step after the bucket of the last millisecond.
+    let bucketed = bucket_expression(grid.grain, "fromUnixTimestamp64Milli(?, 'UTC')");
+    binds.push(FilterBind::Int(grid.from.timestamp_millis()));
+    binds.push(FilterBind::Int(
+        grid.to.timestamp_millis().saturating_sub(1),
+    ));
+
+    format!(" WITH FILL FROM {bucketed} TO {bucketed} + {step} STEP {step}")
 }
 
 pub(super) fn add_window_predicates(

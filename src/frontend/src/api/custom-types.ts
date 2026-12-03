@@ -115,6 +115,7 @@ export interface MetricDefinition {
   fields: (MetricRead & {
     type: string;
     agg?: string;
+    p?: number;
     as_name: string;
     divide?: [string, string];
   })[];

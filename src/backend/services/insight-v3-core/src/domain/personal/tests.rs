@@ -201,6 +201,7 @@ fn each_aggregate_is_its_own_calculation() {
 
     for (agg, calculation) in [
         ("count", Calculation::Count),
+        ("count_distinct", Calculation::CountDistinct),
         ("sum", Calculation::Sum),
         ("avg", Calculation::Avg),
         ("min", Calculation::Min),
@@ -216,6 +217,18 @@ fn each_aggregate_is_its_own_calculation() {
             "{agg}"
         );
     }
+}
+
+#[test]
+fn a_percentile_is_its_own_calculation() {
+    let metric = per_reviewer(&json!({
+        "field": "comments", "type": "int", "agg": "percentile", "p": 0.5, "as_name": "comments"
+    }));
+
+    assert_eq!(
+        settings("reviewer", "comments").check(&metric, Some(&reviews())),
+        Ok(Calculation::Percentile)
+    );
 }
 
 #[test]

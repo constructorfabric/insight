@@ -28,6 +28,7 @@ fn rows(cells: &[[Value; 4]]) -> RunResult {
         units: std::collections::BTreeMap::new(),
         undated: None,
         clock: None,
+        reached_limit: false,
     }
 }
 
@@ -558,6 +559,7 @@ fn a_column_the_result_lacks_is_unknown_even_over_no_rows() {
         units: std::collections::BTreeMap::new(),
         undated: None,
         clock: None,
+        reached_limit: false,
     };
     let written = json!({ "rows": "any", "where": { "column": "open", "op": ">", "value": 10 } });
 
@@ -636,6 +638,17 @@ fn a_run_cut_at_the_row_bound_decides_only_what_the_missing_rows_cannot_change()
         Ok(false),
         "a run short of the bound is whole"
     );
+}
+
+#[test]
+fn a_run_that_says_it_reached_its_limit_is_cut_however_few_rows_it_holds() {
+    let mut failing = rows(&[row("core", json!(1)), row("infra", json!(3))]);
+    failing.reached_limit = true;
+    let written = json!({ "rows": "any", "where": { "column": "open", "op": ">", "value": 10 } });
+
+    let outcome = evaluate(&failing, &condition(&written), &[], &[], None, checked_at());
+
+    assert_eq!(decided(&outcome), Err(UnknownReason::RowLimit));
 }
 
 #[test]

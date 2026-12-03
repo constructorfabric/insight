@@ -34,7 +34,7 @@ import {
   type SortDirection,
 } from "@/lib/portal/metrics-view";
 import {
-  CALCULATION_LABEL,
+  calculationLabel,
   type PersonalMetricDefinition,
 } from "@/lib/portal/personal-metrics";
 import { TEXT_BODY, TEXT_NAME } from "@/lib/type-scale";
@@ -314,7 +314,7 @@ export function MetricValue({
 }
 
 function personalFormula(definition: PersonalMetricDefinition): string {
-  const word = CALCULATION_LABEL[definition.calculation];
+  const word = calculationLabel(definition);
   const unit = formulaUnit(definition);
   return unit == null ? word : `${word} · ${unit}`;
 }

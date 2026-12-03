@@ -13,7 +13,7 @@ import {
 } from "@/lib/portal/metrics-team-time";
 import { computationWord, directionNote } from "@/lib/portal/metrics-view";
 import {
-  CALCULATION_LABEL,
+  calculationLabel,
   type PersonalMetricDefinition,
 } from "@/lib/portal/personal-metrics";
 import {
@@ -136,7 +136,7 @@ function MetricNote({
 }) {
   if (result.direction === "neutral") {
     const word = definition
-      ? CALCULATION_LABEL[definition.calculation]
+      ? calculationLabel(definition)
       : computationWord(result);
     return <span className="text-xs text-muted-foreground">{` · ${word}`}</span>;
   }

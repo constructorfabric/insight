@@ -7,7 +7,7 @@ use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionStoreErr
 use crate::domain::folders::DefinitionStore;
 use crate::domain::metric_run::MetricRuns;
 use crate::domain::personal::{Calculation, PersonalMetric};
-use crate::domain::query::metric_query::{MetricQuery, RunResult};
+use crate::domain::query::metric_query::{Agg, MetricQuery, Output, RunResult};
 use crate::domain::query::time_window::Window;
 use crate::domain::sharing::{Grant, Shared};
 use crate::domain::surfaces::CustomError;
@@ -22,6 +22,7 @@ pub(crate) struct Shown {
 pub(crate) struct Listed {
     pub(crate) shown: Shown,
     pub(crate) calculation: Calculation,
+    pub(crate) level: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -86,7 +87,11 @@ impl<'a> PersonalMetrics<'a> {
                 continue;
             };
             match self.calculation(&shown.personal_metric).await {
-                Ok(calculation) => listed.push(Listed { shown, calculation }),
+                Ok((calculation, level)) => listed.push(Listed {
+                    shown,
+                    calculation,
+                    level,
+                }),
                 Err(
                     error @ (CustomError::Body(_)
                     | CustomError::DatasetNotReady(_)
@@ -250,15 +255,21 @@ impl<'a> PersonalMetrics<'a> {
     async fn calculation(
         &self,
         personal_metric: &PersonalMetric,
-    ) -> Result<Calculation, CustomError> {
+    ) -> Result<(Calculation, Option<f64>), CustomError> {
         let query: MetricQuery =
             serde_json::from_value(personal_metric.body.clone()).map_err(CustomError::Body)?;
         let declaration = self.runs.declaration_of(&query).await?;
 
-        personal_metric
-            .settings
+        let settings = &personal_metric.settings;
+        let calculation = settings
             .check_timed(&query, declaration.as_ref())
-            .map_err(CustomError::Personal)
+            .map_err(CustomError::Personal)?;
+        let level = query
+            .output(&settings.value_field, declaration.as_ref())
+            .and_then(Output::agg)
+            .and_then(Agg::level);
+
+        Ok((calculation, level))
     }
 }
 

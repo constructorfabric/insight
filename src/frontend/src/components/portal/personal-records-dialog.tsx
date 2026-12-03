@@ -22,7 +22,7 @@ import {
 import { drawable } from "@/lib/custom/drilldown";
 import { formatRange } from "@/lib/date-range-label";
 import {
-  CALCULATION_LABEL,
+  calculationLabel,
   exclusiveEnd,
   medianRow,
   type PersonalMetricDefinition,
@@ -177,7 +177,7 @@ function Summary({
   count: number;
   more: boolean;
 }) {
-  const calculation = CALCULATION_LABEL[target.metric.calculation].toLowerCase();
+  const calculation = calculationLabel(target.metric).toLowerCase();
   const noun = count === 1 && !more ? "record" : "records";
   const counted = `${count.toLocaleString("en")}${more ? "+" : ""} ${noun}`;
 

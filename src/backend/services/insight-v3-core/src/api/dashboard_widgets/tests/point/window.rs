@@ -22,6 +22,13 @@ async fn a_bucket_point_reads_one_bucket_of_the_board_range_and_no_more() {
             millis(2026, 9, 7),
         ),
         (
+            "a week that ends after the range",
+            "2026-09-02/2026-11-01",
+            "2026-10-26",
+            millis(2026, 10, 26),
+            millis(2026, 11, 1),
+        ),
+        (
             "a month of all time",
             "inf",
             "2026-09-01",

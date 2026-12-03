@@ -321,6 +321,7 @@ impl<'a> MetricRuns<'a> {
             .await
             .map_err(CustomError::Run)?;
         result.clock = children.clock();
+        result.reached_limit |= reached(composite.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -346,6 +347,7 @@ impl<'a> MetricRuns<'a> {
             .counted(metric, &compiled, request.is_ranged(), engine, None)
             .await?;
         result.clock = EffectiveClock::of_table(metric);
+        result.reached_limit |= reached(metric.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -405,6 +407,7 @@ impl<'a> MetricRuns<'a> {
             )
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
+        result.reached_limit |= reached(metric.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -535,6 +538,12 @@ fn missing_metric(id: &DefinitionId) -> CustomError {
         kind: DefinitionKind::Metric,
         id: id.as_str().to_owned(),
     }
+}
+
+fn reached(imposed_limit: Option<u32>, result: &RunResult) -> bool {
+    imposed_limit
+        .and_then(|limit| usize::try_from(limit).ok())
+        .is_some_and(|limit| result.rows.len() >= limit)
 }
 
 fn columns_of(metric: &Metric, kinds: Vec<(String, ColumnKind)>) -> Columns {

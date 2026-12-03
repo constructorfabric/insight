@@ -21,7 +21,7 @@ export function metricShape(definition: MetricDefinition): MetricShape {
   return { kind: "one" };
 }
 
-const COUNTED = new Set(["count", "sum", "avg"]);
+const COUNTED = new Set(["count", "count_distinct", "sum", "avg"]);
 
 function kindOfType(type: string): ColumnKind {
   switch (type) {

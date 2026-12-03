@@ -55,9 +55,11 @@ pub(crate) enum Direction {
 pub(crate) enum Calculation {
     Sum,
     Count,
+    CountDistinct,
     Avg,
     Min,
     Max,
+    Percentile,
     Ratio,
     Percent,
 }
@@ -187,10 +189,12 @@ fn calculation(output: Output<'_>) -> Option<Calculation> {
 
     output.agg().map(|agg| match agg {
         Agg::Count => Calculation::Count,
+        Agg::CountDistinct => Calculation::CountDistinct,
         Agg::Sum => Calculation::Sum,
         Agg::Avg => Calculation::Avg,
         Agg::Min => Calculation::Min,
         Agg::Max => Calculation::Max,
+        Agg::Percentile(_) => Calculation::Percentile,
     })
 }
 

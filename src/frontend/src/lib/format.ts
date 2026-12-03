@@ -127,6 +127,10 @@ export function formatMultiple(ratio: number): string {
   return `${rounded}×`;
 }
 
+export function formatLevel(p: number): string {
+  return String(Number((p * 100).toFixed(2)));
+}
+
 export function formatPp(diff: number, decimals = 1): string {
   const sign = diff > 0 ? "+" : diff < 0 ? "-" : "";
   return `${sign}${Math.abs(diff).toFixed(decimals)} pp`;

@@ -60,7 +60,7 @@ pub(crate) fn evaluate(
         .map(|row| judge(&condition.test, row, &positions, evaluated_at))
         .collect();
 
-    let cut = imposed_limit.is_some_and(|limit| result.rows.len() >= limit);
+    let cut = result.reached_limit || imposed_limit.is_some_and(|limit| result.rows.len() >= limit);
     let breached = match fold(condition.rows, &verdicts, cut) {
         Ok(breached) => breached,
         Err(reason) => return Outcome::Unknown(reason),

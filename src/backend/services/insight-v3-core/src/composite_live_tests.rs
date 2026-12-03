@@ -213,7 +213,7 @@ async fn a_composite_answers_every_team_either_side_has_once() {
 }
 
 #[tokio::test]
-async fn a_windowed_composite_answers_each_team_once_per_bucket() {
+async fn a_windowed_composite_answers_each_team_once_in_every_bucket() {
     let Some(client) = live_client() else {
         return;
     };
@@ -243,7 +243,9 @@ async fn a_windowed_composite_answers_each_team_once_per_bucket() {
             &["2026-09-01 00:00:00", "core", "2", "1", "2"],
             &["2026-09-01 00:00:00", "data", "0", "2", "0"],
             &["2026-09-01 00:00:00", "infra", "1", "2", "0.5"],
+            &["2026-09-01 00:00:00", "web", "0", "0", "null"],
             &["2026-09-02 00:00:00", "core", "1", "1", "1"],
+            &["2026-09-02 00:00:00", "data", "0", "0", "null"],
             &["2026-09-02 00:00:00", "infra", "0", "2", "0"],
             &["2026-09-02 00:00:00", "web", "1", "0", "null"],
         ])

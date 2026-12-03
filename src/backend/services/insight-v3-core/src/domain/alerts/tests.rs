@@ -18,6 +18,7 @@ fn result(columns: &[&str], rows: &[&[serde_json::Value]]) -> RunResult {
         units: std::collections::BTreeMap::new(),
         undated: None,
         clock: None,
+        reached_limit: false,
     }
 }
 

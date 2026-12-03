@@ -7,6 +7,7 @@ use thiserror::Error;
 
 use clickhouse::sql::Identifier;
 
+use super::compiler::CUT_COLUMN;
 use super::engine::TableEngine;
 use super::field::{Unit, coerce_value};
 use super::filter::FilterBind;
@@ -34,6 +35,8 @@ pub(crate) struct RunResult {
     pub(crate) undated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<crate::domain::kinds::metric::answerable::EffectiveClock>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) reached_limit: bool,
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -159,11 +162,18 @@ impl MetricRunner {
         let bytes = self.fetch(&compiled.sql, &compiled.binds).await?;
 
         let parsed: ClickHouseJsonResult = serde_json::from_slice(&bytes)?;
-        let columns: Vec<String> = parsed.meta.into_iter().map(|column| column.name).collect();
+        let columns: Vec<String> = parsed
+            .meta
+            .into_iter()
+            .map(|column| column.name)
+            .filter(|name| name != CUT_COLUMN)
+            .collect();
+        let mut reached_limit = compiled.unfilled;
         let rows = parsed
             .data
             .into_iter()
             .map(|mut row| {
+                reached_limit |= row.remove(CUT_COLUMN).is_some_and(|cut| cut == 1);
                 columns
                     .iter()
                     .map(|name| {
@@ -184,11 +194,16 @@ impl MetricRunner {
             units: compiled.units.clone(),
             undated: None,
             clock: None,
+            reached_limit,
         })
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        let mut query = self.client.system_query(sql);
+        // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
+        let mut query = self
+            .client
+            .system_query(sql)
+            .with_setting("use_with_fill_by_sorting_prefix", "1");
         for bind in binds {
             query = bind.bind_onto(query);
         }

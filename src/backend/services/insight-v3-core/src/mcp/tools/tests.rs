@@ -396,6 +396,24 @@ fn put_metric_tells_a_client_how_to_combine_metrics() {
 }
 
 #[test]
+fn put_metric_tells_a_client_how_to_fold_the_groups_after_the_top() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("{\"top\": {\"by\": \"sessions\", \"n\": 10, \"other\": true}}"),
+        "{description}"
+    );
+    assert!(
+        description.contains("an avg, a count_distinct or a percentile is refused"),
+        "{description}"
+    );
+}
+
+#[test]
 fn the_instructions_point_a_client_at_the_discovery_tool_first() {
     let info = rmcp::ServerHandler::get_info(&surfaces());
 

@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::MetricQueryError;
+use super::agg::{Agg, aggregation};
 use super::filter::{Filter, FilterBind};
 use super::over::Over;
 use super::people::PersonHandle;
@@ -76,7 +77,7 @@ pub(super) struct Field {
     #[serde(default)]
     pub(super) column: Option<String>,
     pub(super) r#type: FieldType,
-    #[serde(default)]
+    #[serde(flatten, deserialize_with = "aggregation")]
     pub(super) agg: Option<Agg>,
     pub(super) as_name: String,
     #[serde(default)]
@@ -140,11 +141,12 @@ impl Field {
         }
 
         match (self.agg, read) {
-            (Some(Agg::Count), _) | (Some(Agg::Sum), FieldType::Int | FieldType::String) => {
-                FieldType::Int
-            }
+            (Some(Agg::Count | Agg::CountDistinct), _)
+            | (Some(Agg::Sum), FieldType::Int | FieldType::String) => FieldType::Int,
 
-            (Some(Agg::Avg), _) | (Some(Agg::Sum), FieldType::Float) => FieldType::Float,
+            (Some(Agg::Avg | Agg::Percentile(_)), _) | (Some(Agg::Sum), FieldType::Float) => {
+                FieldType::Float
+            }
 
             (Some(Agg::Min | Agg::Max) | None, declared) => declared,
         }
@@ -190,11 +192,7 @@ impl Field {
         let read = self.read(over, qualifier, binds)?;
         let condition = self.condition(over, qualifier, binds)?;
 
-        Ok(match (self.agg, condition) {
-            (Some(agg), Some(condition)) => format!("{}If({read}, {condition})", agg.sql()),
-            (Some(agg), None) => format!("{}({read})", agg.sql()),
-            (None, _) => read,
-        })
+        Ok(self.aggregated_if(read, condition.as_deref()))
     }
 
     pub(super) fn read(
@@ -302,11 +300,10 @@ impl Field {
         ))
     }
 
-    pub(super) fn aggregated_if(&self, read: String, condition: Option<String>) -> String {
-        match (self.agg, condition) {
-            (Some(agg), Some(condition)) => format!("{}If({read}, {condition})", agg.sql()),
-            (Some(agg), None) => format!("{}({read})", agg.sql()),
-            (None, _) => read,
+    pub(super) fn aggregated_if(&self, read: String, condition: Option<&str>) -> String {
+        match self.agg {
+            Some(agg) => agg.call(&read, condition),
+            None => read,
         }
     }
 }
@@ -410,35 +407,6 @@ impl FieldType {
         }
 
         Ok(format!("{function}({payload}{keys})"))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Agg {
-    Count,
-    Sum,
-    Avg,
-    Min,
-    Max,
-}
-
-impl Agg {
-    pub(super) fn arithmetic(self) -> bool {
-        match self {
-            Self::Sum | Self::Avg => true,
-            Self::Count | Self::Min | Self::Max => false,
-        }
-    }
-
-    pub(super) fn sql(self) -> &'static str {
-        match self {
-            Self::Count => "count",
-            Self::Sum => "sum",
-            Self::Avg => "avg",
-            Self::Min => "min",
-            Self::Max => "max",
-        }
     }
 }
 

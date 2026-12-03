@@ -14,6 +14,9 @@ mod window_live_tests;
 mod composite_live_tests;
 
 #[cfg(test)]
+mod top_live_tests;
+
+#[cfg(test)]
 mod live_mariadb;
 
 #[cfg(test)]

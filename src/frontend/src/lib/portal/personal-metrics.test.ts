@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PersonalMetric } from "@/api/personal-metrics-client";
 import {
+  calculationLabel,
   exclusiveEnd,
   isPersonalKey,
   medianRow,
@@ -91,6 +92,12 @@ describe("personalDefinition", () => {
     });
   });
 
+  it("personalDefinition keeps the level of a percentile", () => {
+    expect(
+      personalDefinition(metric({ calculation: "percentile", p: 0.85 })).p
+    ).toBe(0.85);
+  });
+
   it("personalDefinition maps formats", () => {
     expect(personalDefinition(metric({ format: "number" })).format).toBe("decimal");
     expect(personalDefinition(metric({ format: "percent" })).format).toBe("percent");
@@ -116,5 +123,18 @@ describe("medianRow", () => {
     ["no numbers", ["3", null, Number.NaN]],
   ])("finds no median row when there are %s", (_case, values) => {
     expect(medianRow(values), `case: ${_case}`).toBeNull();
+  });
+});
+
+describe("calculationLabel", () => {
+  it.each([
+    [{ calculation: "percentile", p: 0.85 }, "P85"],
+    [{ calculation: "percentile", p: 0.5 }, "P50"],
+    [{ calculation: "percentile", p: 0.999 }, "P99.9"],
+    [{ calculation: "percentile" }, "Percentile"],
+    [{ calculation: "avg", p: 0.5 }, "Average"],
+    [{ calculation: "count_distinct" }, "Distinct count"],
+  ] as const)("labels %o as %s", (named, label) => {
+    expect(calculationLabel(named)).toBe(label);
   });
 });
