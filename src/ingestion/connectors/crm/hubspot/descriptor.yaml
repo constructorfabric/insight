@@ -15,7 +15,7 @@ name: hubspot
 # 3.15.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "3.17.0"
+version: "3.18.0"
 type: cdk
 schedule: "0 6 * * *"
 workflow: sync
@@ -27,7 +27,7 @@ images:
     name: source-hubspot-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/hello1101n/source-hubspot-insight:2026.12.02.11.45-8a51207"
+    image: "ghcr.io/hello1101n/source-hubspot-insight:2026.12.03.08.47-844f55d"
 dbt_select: "tag:hubspot+"
 connection:
   namespace: "bronze_hubspot"
