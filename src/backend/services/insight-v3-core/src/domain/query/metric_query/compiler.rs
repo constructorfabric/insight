@@ -7,6 +7,7 @@ use super::clock::{
 };
 use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
+use super::money::{Currency, Money};
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
@@ -159,6 +160,38 @@ impl MetricQuery {
             .collect()
     }
 
+    fn currencies(&self) -> BTreeMap<String, Currency> {
+        self.fields
+            .iter()
+            .filter_map(|field| {
+                let money = field.money.as_ref()?;
+                Some((field.as_name.clone(), money.currency().clone()))
+            })
+            .collect()
+    }
+
+    fn money_over_parts(&self, field: &Field) -> Result<(), MetricQueryError> {
+        let (Some(money), Some((numerator, denominator))) = (&field.money, field.divided()?) else {
+            return Ok(());
+        };
+        let read = [numerator, denominator]
+            .into_iter()
+            .filter_map(|name| self.currency_of(name));
+
+        money
+            .fits_over(read)
+            .map_err(|conflict| MetricQueryError::MoneyConflict {
+                as_name: field.as_name.clone(),
+                conflict,
+            })
+    }
+
+    fn currency_of(&self, as_name: &str) -> Option<&Currency> {
+        let field = self.fields.iter().find(|field| field.as_name == as_name)?;
+
+        field.money.as_ref().map(Money::currency)
+    }
+
     fn check_grouping(&self, as_names: &HashSet<&str>) -> Result<(), MetricQueryError> {
         for group in &self.group_by {
             if !is_identifier(group) {
@@ -210,15 +243,23 @@ impl MetricQuery {
             if field.unit.is_some() && result_type == FieldType::String {
                 return Err(MetricQueryError::UnitOnText(field.as_name.clone()));
             }
+            let plain_number =
+                result_type != FieldType::String && field.unit.is_none() && !field.percent;
+            if field.money.is_some() && !plain_number {
+                return Err(MetricQueryError::Money(field.as_name.clone()));
+            }
             selection
                 .column_types
                 .insert(field.as_name.clone(), result_type);
 
             if let Some(ratio) = field.ratio(&selection.as_names)? {
+                self.money_over_parts(field)?;
                 selection.as_names.insert(field.as_name.as_str());
-                selection
-                    .parts
-                    .push(format!("{ratio} AS `{}`", field.as_name));
+                selection.parts.push(format!(
+                    "{} AS `{}`",
+                    field.in_whole_units(ratio),
+                    field.as_name
+                ));
                 continue;
             }
             selection.as_names.insert(field.as_name.as_str());
@@ -242,9 +283,11 @@ impl MetricQuery {
                 }
                 None => field.expression(over, qualifier, &mut selection.binds)?,
             };
-            selection
-                .parts
-                .push(format!("{expression} AS `{}`", field.as_name));
+            selection.parts.push(format!(
+                "{} AS `{}`",
+                field.in_whole_units(expression),
+                field.as_name
+            ));
         }
 
         Ok(selection)
@@ -413,6 +456,7 @@ impl MetricQuery {
             percents: self.names_marked(|field| field.percent),
             exacts: self.names_marked(|field| field.exact),
             units: self.units(),
+            currencies: self.currencies(),
             hidden,
             numbered,
             unfilled: grid.is_some() && fill.is_none(),
@@ -775,8 +819,8 @@ impl MetricQuery {
                     )
                 }
                 None => (
-                    field.read(over, qualifier, &mut binds)?,
-                    field.read_type(over),
+                    field.in_whole_units(field.read(over, qualifier, &mut binds)?),
+                    field.shown_type(field.read_type(over)),
                 ),
             };
             parts.push(format!("{expression} AS `{}`", field.as_name));
@@ -817,6 +861,7 @@ impl MetricQuery {
                 .map(|(_, field)| field.as_name.clone())
                 .collect(),
             units: self.record_units(),
+            currencies: BTreeMap::new(),
             hidden,
             numbered,
             unfilled: false,
@@ -940,6 +985,7 @@ impl MetricQuery {
                 .map(|unit| ("value".to_owned(), unit))
                 .into_iter()
                 .collect(),
+            currencies: BTreeMap::new(),
             hidden: Vec::new(),
             numbered: false,
             unfilled: false,
@@ -994,6 +1040,7 @@ impl MetricQuery {
                 }
                 (None, None) => field.expression(over, qualifier, &mut selection.binds)?,
             };
+            let expression = field.in_whole_units(expression);
             selection.as_names.insert(field.as_name.as_str());
             selection
                 .parts

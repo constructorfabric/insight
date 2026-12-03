@@ -4,6 +4,8 @@ mod compiler;
 mod engine;
 mod field;
 mod filter;
+mod label;
+mod money;
 pub(crate) mod over;
 mod people;
 mod runner;
@@ -29,6 +31,8 @@ use compiler::ROWS_COLUMN;
 pub(crate) use engine::TableEngine;
 pub(crate) use field::{FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
+pub(crate) use label::FieldLabel;
+pub(crate) use money::{Currency, Money, MoneyConflict, whole_units};
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
 
@@ -185,6 +189,13 @@ impl MetricQuery {
         named
     }
 
+    pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.as_name.clone(), field.label.clone()?)))
+            .collect()
+    }
+
     pub(crate) fn output_names(&self) -> Vec<&str> {
         self.fields
             .iter()
@@ -266,6 +277,10 @@ impl MetricQuery {
 
     pub(crate) fn names_a_limit(&self) -> bool {
         self.limit.is_some()
+    }
+
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        self.group_by.is_empty() && !self.names_a_limit() && self.groups_its_rows()
     }
 
     pub(crate) fn names_a_top(&self) -> bool {
@@ -390,7 +405,7 @@ pub(crate) struct Output<'a> {
     declaration: Option<&'a Declaration>,
 }
 
-impl Output<'_> {
+impl<'a> Output<'a> {
     pub(crate) fn carries_a_person(self) -> bool {
         match self.declaration {
             Some(declaration) => self
@@ -417,6 +432,14 @@ impl Output<'_> {
     pub(crate) fn percent(self) -> bool {
         self.field.percent
     }
+
+    pub(crate) fn unit(self) -> Option<Unit> {
+        self.field.unit
+    }
+
+    pub(crate) fn money(self) -> Option<&'a Money> {
+        self.field.money.as_ref()
+    }
 }
 
 #[derive(Debug)]
@@ -433,12 +456,17 @@ pub(crate) struct CompiledQuery {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    currencies: BTreeMap<String, Currency>,
     hidden: Vec<String>,
     numbered: bool,
     unfilled: bool,
 }
 
 impl CompiledQuery {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a composite hands over each part of the compiled answer it folds"
+    )]
     pub(crate) fn composed(
         sql: String,
         binds: Vec<FilterBind>,
@@ -446,6 +474,7 @@ impl CompiledQuery {
         percents: Vec<String>,
         exacts: Vec<String>,
         units: BTreeMap<String, Unit>,
+        currencies: BTreeMap<String, Currency>,
         unfilled: bool,
     ) -> Self {
         Self {
@@ -455,6 +484,7 @@ impl CompiledQuery {
             percents,
             exacts,
             units,
+            currencies,
             hidden: Vec::new(),
             numbered: false,
             unfilled,
@@ -483,6 +513,10 @@ impl CompiledQuery {
 
     pub(crate) fn units(&self) -> &BTreeMap<String, Unit> {
         &self.units
+    }
+
+    pub(crate) fn currencies(&self) -> &BTreeMap<String, Currency> {
+        &self.currencies
     }
 
     pub(crate) fn hidden(&self) -> &[String] {
@@ -546,6 +580,13 @@ pub(crate) enum MetricQueryError {
     ClocklessWindow,
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     UnitOnText(String),
+    #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
+    Money(String),
+    #[error("`{as_name}` {conflict}")]
+    MoneyConflict {
+        as_name: String,
+        conflict: MoneyConflict,
+    },
     #[error("`{0}` is not a number, so it has no percentile")]
     PercentileOfText(String),
     #[error("the requested range exceeds maximum `{0}`")]

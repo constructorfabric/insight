@@ -21,11 +21,13 @@ import {
   isBusy,
   type DashboardRead,
   type DashboardWidget,
+  type RunOptions,
 } from "@/api/custom-client";
 import { DashboardByline } from "@/components/custom/dashboard-byline";
 import { DashboardPageActions } from "@/components/custom/dashboard-page-actions";
 import { RangePicker } from "@/components/custom/range-picker";
 import {
+  cellRuns,
   previousOptions,
   runOptions,
   selectedRange,
@@ -121,9 +123,18 @@ function useFrontxPrefetch(
     if (!showPlanned || !read || !widgets.data) return;
 
     for (const widget of widgets.data) {
-      void queryClient.prefetchQuery(
-        dashboardWidgetResultQuery(id, widget.id, runOptions(widget, range))
+      const prefetch = (options: RunOptions | undefined) =>
+        void queryClient.prefetchQuery(
+          dashboardWidgetResultQuery(id, widget.id, options)
+        );
+      const { drawn, previous, periods } = cellRuns(
+        widget,
+        runOptions(widget, range)
       );
+
+      prefetch(drawn);
+      if (previous) prefetch(previous);
+      if (periods) prefetch(periods);
     }
   }, [showPlanned, read, widgets.data, queryClient, id, range]);
 }

@@ -1,0 +1,413 @@
+import type { Dashboard as FrontxDashboard } from "@gears-frontx/frontx-dashboard-root/contract";
+import { describe, expect, it } from "vitest";
+
+import type {
+  DashboardRead,
+  DashboardWidget,
+  MetricResult,
+  StatWidget,
+} from "@/api/custom-client";
+import { frontxBoard } from "@/lib/custom/frontx-board";
+import {
+  cellAnswer,
+  lastPeriodRows,
+  type CellResults,
+  type PeriodRows,
+} from "@/lib/custom/frontx-runs";
+
+// WORKAROUND: the FrontX root runs transforms with this module, and the package does not export it.
+import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
+
+const CLOCK = { field: "day", from: "metric" } as const;
+
+const DAY_MS = 86_400_000;
+
+function stat(
+  body: Partial<StatWidget> = {},
+  {
+    clock = CLOCK,
+    percents = [],
+  }: { clock?: DashboardWidget["clock"]; percents?: string[] } = {}
+): DashboardWidget {
+  return {
+    id: "w",
+    name: "w name",
+    body: { type: "stat", metric: "m", value: "n", ...body },
+    clock,
+    percents,
+  };
+}
+
+function read(range: string): DashboardRead {
+  return {
+    name: "Board",
+    body: { title: "", items: [{ widget: "w" }], time_ranges: [range] },
+    tags: [],
+    ownerPersonId: null,
+    ownerName: null,
+    access: "owner",
+    visibility: null,
+    folders: [],
+    carries: false,
+  };
+}
+
+interface StatCell {
+  render: Record<string, unknown>;
+  data: { transform: string };
+}
+
+function cellOf(widget: DashboardWidget, range: string): StatCell {
+  const board = frontxBoard("board", read(range), [widget], range);
+  const [cell] = (board.file.instances[0] as unknown as FrontxDashboard).layout
+    .cells;
+  return cell.widget as unknown as StatCell;
+}
+
+function card(widget: DashboardWidget, range: string, results: CellResults) {
+  return compileTransform(cellOf(widget, range).data.transform).evaluate({
+    response: cellAnswer(widget, results),
+  });
+}
+
+const one = (value: unknown): MetricResult => ({
+  columns: ["n"],
+  rows: [[value]],
+});
+
+type Day = [day: string, complete: boolean, ...values: unknown[]];
+
+const instant = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function days(...listed: Day[]): MetricResult {
+  const rows: unknown[][] = [];
+  const periods = listed.map(([day, complete, ...values]) => {
+    const start = Date.parse(day);
+    const row = values.length > 0 ? rows.length : null;
+    rows.push(...values.map((value) => [`${day} 00:00:00`, value]));
+    return {
+      start: instant(start),
+      end: instant(start + DAY_MS),
+      complete,
+      row,
+    };
+  });
+
+  return { columns: ["bucket", "n"], rows, periods };
+}
+
+const WEEK_DAYS: Day[] = [
+  ["2026-11-11", false, 4],
+  ["2026-11-12", true, 10],
+  ["2026-11-13", true, 12],
+  ["2026-11-14", true],
+  ["2026-11-15", true, null],
+  ["2026-11-16", true, 8],
+  ["2026-11-17", true, 16],
+  ["2026-11-18", false, 3],
+];
+
+const WEEK = days(...WEEK_DAYS);
+
+const QUIET_WEEK = days(
+  ...WEEK_DAYS.map(([day, complete]): Day => [day, complete])
+);
+
+const WEEK_LINE = [10, 12, null, null, 8, 16];
+
+describe("a stat card over its range", () => {
+  const COMPARED = stat({ label: "runs", compare: {} });
+
+  it("draws the complete periods of the range oldest first, with a gap for a period without a value", () => {
+    expect(
+      card(COMPARED, "P7D", {
+        drawn: one(53),
+        previous: one(40),
+        periods: WEEK,
+      })
+    ).toEqual({ value: 53, reference_value: 40, sparkline: WEEK_LINE });
+  });
+
+  it("keeps its caption and compares with the previous period", () => {
+    expect(cellOf(COMPARED, "P7D").render).toMatchObject({
+      value_label: "runs",
+      reference_label: "since the previous period",
+    });
+  });
+
+  it.each<[string, DashboardWidget, CellResults]>([
+    [
+      "its metric has no clock",
+      stat({ compare: {} }, { clock: null }),
+      { drawn: one(53), previous: one(40) },
+    ],
+    [
+      "the periods run fails",
+      COMPARED,
+      { drawn: one(53), previous: one(40), periods: null },
+    ],
+    [
+      "no period has rows",
+      COMPARED,
+      { drawn: one(53), previous: one(40), periods: QUIET_WEEK },
+    ],
+    [
+      "no complete period has a value",
+      COMPARED,
+      {
+        drawn: one(53),
+        previous: one(40),
+        periods: days(["2026-11-17", true], ["2026-11-18", false, 3]),
+      },
+    ],
+    [
+      "the periods run answers rows without their periods",
+      COMPARED,
+      {
+        drawn: one(53),
+        previous: one(40),
+        periods: { ...WEEK, periods: undefined },
+      },
+    ],
+  ])("draws no sparkline when %s", (_, widget, results) => {
+    expect(card(widget, "P7D", results)).toEqual({
+      value: 53,
+      reference_value: 40,
+    });
+  });
+});
+
+describe("a stat card over its last period", () => {
+  const LAST = stat({ label: "runs", value_of: "last_period", compare: {} });
+
+  it("shows the last complete period, its change from the period before, and the periods of the range", () => {
+    expect(card(LAST, "P7D", { drawn: WEEK })).toEqual({
+      value: 16,
+      reference_value: 8,
+      sparkline: WEEK_LINE,
+    });
+  });
+
+  it.each<[string, DashboardWidget, string, Record<string, unknown>]>([
+    [
+      "names the period after its caption",
+      LAST,
+      "P7D",
+      { value_label: "runs, last full day" },
+    ],
+    [
+      "names the period alone without a caption",
+      stat({ value_of: "last_period" }),
+      "P1Y",
+      { value_label: "Last full month" },
+    ],
+    [
+      "compares with the period before by its grain",
+      LAST,
+      "PQC",
+      {
+        value_label: "runs, last full week",
+        reference_label: "since the week before",
+      },
+    ],
+    [
+      "reads all time by month on a board with no range",
+      LAST,
+      "inf",
+      { reference_label: "since the month before" },
+    ],
+  ])("%s", (_, widget, range, render) => {
+    expect(cellOf(widget, range).render).toMatchObject(render);
+  });
+
+  it.each<[string, MetricResult, number, number | null]>([
+    [
+      "skips the open periods at both ends of the range",
+      days(
+        ["2026-09-13", false, 1],
+        ["2026-09-14", true, 6],
+        ["2026-09-15", true, 9],
+        ["2026-09-16", false, 2]
+      ),
+      9,
+      6,
+    ],
+    [
+      "reads the last period when every period is complete",
+      days(["2026-10-01", true, 2], ["2026-10-02", true, 6]),
+      6,
+      2,
+    ],
+    [
+      "shows no change when the period before has no rows",
+      days(
+        ["2026-10-01", true, 2],
+        ["2026-10-02", true],
+        ["2026-10-03", true, 4],
+        ["2026-10-04", false, 1]
+      ),
+      4,
+      null,
+    ],
+  ])("%s", (_, periods, value, reference) => {
+    expect(card(LAST, "P7D", { drawn: periods })).toMatchObject({
+      value,
+      reference_value: reference,
+    });
+  });
+
+  it("shows a dash beside the sparkline when the last complete period has no rows", () => {
+    const quiet = days(
+      ...WEEK_DAYS.map(([day, complete, ...values]): Day =>
+        day === "2026-11-17" ? [day, complete] : [day, complete, ...values]
+      )
+    );
+
+    expect(card(LAST, "P7D", { drawn: quiet })).toMatchObject({
+      value: null,
+      sparkline: [10, 12, null, null, 8, null],
+    });
+  });
+
+  it("shows no change when the period before is 0, since no change from it can be computed", () => {
+    const flat = days(
+      ["2026-11-16", true, 0],
+      ["2026-11-17", true, 16],
+      ["2026-11-18", false]
+    );
+
+    expect(card(LAST, "P7D", { drawn: flat })).toMatchObject({
+      value: 16,
+      reference_value: null,
+    });
+  });
+
+  it("shows the empty state when no period has rows", () => {
+    expect(card(LAST, "P7D", { drawn: QUIET_WEEK })).toEqual({});
+  });
+
+  it("fails, rather than shows the empty state, when the run answers rows without their periods", () => {
+    expect(() =>
+      cellAnswer(LAST, { drawn: { ...WEEK, periods: undefined } })
+    ).toThrow();
+  });
+
+  it("shows the empty state when the run answers neither rows nor periods", () => {
+    expect(
+      card(LAST, "P7D", { drawn: { columns: ["bucket", "n"], rows: [] } })
+    ).toEqual({});
+  });
+});
+
+describe("lastPeriodRows", () => {
+  const WEEKS: MetricResult = {
+    columns: ["bucket", "n"],
+    rows: [],
+    periods: [
+      {
+        start: "2026-09-14T00:00:00Z",
+        end: "2026-09-21T00:00:00Z",
+        complete: true,
+        row: null,
+      },
+      {
+        start: "2026-09-21T00:00:00Z",
+        end: "2026-09-28T00:00:00Z",
+        complete: true,
+        row: null,
+      },
+      {
+        start: "2026-09-28T00:00:00Z",
+        end: "2026-10-05T00:00:00Z",
+        complete: false,
+        row: null,
+      },
+    ],
+  };
+  const HOURS: MetricResult = {
+    columns: ["bucket", "n"],
+    rows: [],
+    periods: [
+      {
+        start: "2026-11-17T22:00:00Z",
+        end: "2026-11-17T23:00:00Z",
+        complete: true,
+        row: null,
+      },
+    ],
+  };
+
+  const BOARD = { range: "PDC", bucket: false };
+
+  it.each<[string, MetricResult, PeriodRows]>([
+    [
+      "opens the last complete day",
+      WEEK,
+      { options: { range: "2026-11-17/2026-11-18", bucket: false } },
+    ],
+    [
+      "opens the last complete week",
+      WEEKS,
+      { options: { range: "2026-09-21/2026-09-28", bucket: false } },
+    ],
+    [
+      "opens the whole range for an hour, which no range token can name, and says so",
+      HOURS,
+      {
+        options: BOARD,
+        note: "These rows cover all of Yesterday. The card shows only the last complete hour.",
+      },
+    ],
+    [
+      "opens the whole range without a note when no period is complete",
+      { ...WEEK, periods: WEEK.periods?.filter((period) => !period.complete) },
+      { options: BOARD },
+    ],
+    [
+      "opens the whole range without a note for an answer without periods",
+      one(5),
+      { options: BOARD },
+    ],
+  ])("%s", (_, result, rows) => {
+    expect(lastPeriodRows(BOARD, result)).toEqual(rows);
+  });
+});
+
+describe("a ratio stat card", () => {
+  const RATES = {
+    ...days(
+      ["2026-11-11", false],
+      ["2026-11-12", true],
+      ["2026-11-13", true],
+      ["2026-11-14", true],
+      ["2026-11-15", true],
+      ["2026-11-16", true, 50],
+      ["2026-11-17", true, 10],
+      ["2026-11-18", false]
+    ),
+    columns: ["bucket", "rate"],
+  };
+  const ratio = (body: Partial<StatWidget>) =>
+    stat({ value: "rate", compare: {}, ...body }, { percents: ["rate"] });
+
+  it("shows the ratio the warehouse computes over the range, not a sum or a mean of its periods", () => {
+    expect(
+      card(ratio({}), "P7D", {
+        drawn: { columns: ["rate"], rows: [[20]] },
+        previous: { columns: ["rate"], rows: [[25]] },
+        periods: RATES,
+      })
+    ).toEqual({
+      value: 0.2,
+      reference_value: 0.25,
+      sparkline: [null, null, null, null, 50, 10],
+    });
+  });
+
+  it("shows the ratio of the last period and of the period before it", () => {
+    expect(
+      card(ratio({ value_of: "last_period" }), "P7D", { drawn: RATES })
+    ).toMatchObject({ value: 0.1, reference_value: 0.5 });
+  });
+});

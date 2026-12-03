@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 use crate::domain::query::composite::Composite;
-use crate::domain::query::metric_query::MetricQuery;
+use crate::domain::query::metric_query::{FieldLabel, MetricQuery};
 
 pub(crate) const COMBINE_KEY: &str = "combine";
 
@@ -40,4 +42,21 @@ impl Metric {
             Self::Composite(composite) => composite.imposed_limit(),
         }
     }
+
+    pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
+        match self {
+            Self::Query(query) => query.labels(),
+            Self::Composite(composite) => composite.labels(),
+        }
+    }
+
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        match self {
+            Self::Query(query) => query.answers_one_row_per_bucket(),
+            Self::Composite(composite) => composite.answers_one_row_per_bucket(),
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;

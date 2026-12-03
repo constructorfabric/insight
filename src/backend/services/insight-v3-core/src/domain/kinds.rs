@@ -84,6 +84,13 @@ pub(crate) async fn check(
     }
 }
 
+pub(crate) fn stored(kind: DefinitionKind, body: &Value) -> Value {
+    match kind {
+        DefinitionKind::Widget => widget::stored(body),
+        DefinitionKind::Metric | DefinitionKind::Dashboard => body.clone(),
+    }
+}
+
 pub(crate) fn refers_to(kind: DefinitionKind, body: &Value) -> Vec<Reference> {
     match kind {
         DefinitionKind::Metric => metric::refers_to(body),

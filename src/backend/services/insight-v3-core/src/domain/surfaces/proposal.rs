@@ -154,7 +154,7 @@ fn landed(kind: DefinitionKind, proposed: Proposed) -> Result<Landing, ProposalE
         id,
         name,
         arrival,
-        body: proposed.body,
+        body: kinds::stored(kind, &proposed.body),
     })
 }
 

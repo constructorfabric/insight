@@ -2,12 +2,20 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState, type KeyboardEvent } from "react";
 
-import { DEFINITION_NAME_MAX, type EditableKind } from "@/api/custom-client";
+import {
+  DEFINITION_NAME_MAX,
+  WIDGET_DESCRIPTION_MAX,
+  type EditableKind,
+} from "@/api/custom-client";
+import { Row } from "@/components/custom/editor/controls";
 import { TextView } from "@/components/custom/editor/text-view";
 import { WidgetSizes } from "@/components/custom/editor/widget-sizes";
 import { Button, Input } from "@gears-frontx/ui-kit";
+import { describing } from "@/lib/custom/editor/aria";
 import {
+  change,
   hold,
+  read,
   retype,
   sendable,
   type Held,
@@ -18,6 +26,8 @@ import { refusals } from "@/lib/custom/editor/violations";
 import { catalogueQuery, useStoreDefinition } from "@/queries/custom";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
+
+const DESCRIPTION_HINT = "Shown with the widget on a board.";
 
 function keepEnterFromSubmitting(event: KeyboardEvent<HTMLFormElement>) {
   if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
@@ -52,6 +62,7 @@ export function DefinitionEditor({
   const creating = id === undefined;
   const wouldReplaceDataset =
     isDataset && creating && datasets().includes(given);
+  const described = read(held.document, ["description"]);
 
   const submit = () => {
     if (given === "" || wouldReplaceDataset || !sendable(held)) return;
@@ -120,6 +131,31 @@ export function DefinitionEditor({
           ) : null}
         </div>
       )}
+
+      {kind === "widgets" ? (
+        <Row
+          id="definition-description"
+          label="Description"
+          hint={DESCRIPTION_HINT}
+        >
+          <Input
+            id="definition-description"
+            {...describing("definition-description", {
+              hint: DESCRIPTION_HINT,
+            })}
+            value={typeof described === "string" ? described : ""}
+            maxLength={WIDGET_DESCRIPTION_MAX}
+            disabled={!sendable(held)}
+            className="w-full"
+            onChange={(event) => {
+              const text = event.target.value;
+              setHeld((was) =>
+                change(was, ["description"], text === "" ? undefined : text)
+              );
+            }}
+          />
+        </Row>
+      ) : null}
 
       <div className="flex flex-col gap-1">
         <TextView

@@ -149,9 +149,12 @@ export function CustomWidget({
         />
       );
     case "stat":
+      // INVARIANT: this renderer runs a stat over its whole range and never its periods, so a last-period stat has no value here.
       return (
         <CustomStat
-          result={result}
+          result={
+            widget.value_of === "last_period" ? { ...result, rows: [] } : result
+          }
           value={widget.value}
           label={widget.label}
           compare={widget.compare}

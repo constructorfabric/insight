@@ -157,7 +157,7 @@ pub(crate) fn register_routes(
         .param(dashboard())
         .json_response(
             StatusCode::OK,
-            "Each widget's id, name and body, the clock, percent columns and duration units of the metric it draws, and the clock of its detail metric",
+            "Each widget's id, name and body, the clock, percent columns, duration units, column labels and the currency of each money column of the metric it draws, and the clock of its detail metric",
         )
         .error_403(openapi)
         .error_404(openapi)

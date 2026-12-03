@@ -351,6 +351,7 @@ function Cell({
       frame={frame}
       title={cell.widget.title}
       description={cell.widget.description}
+      subtitle={cell.widget.subtitle}
       state={state === 'placing' ? 'shown' : state}
       failure={failureKind}
       texts={texts}
@@ -361,6 +362,7 @@ function Cell({
           ? {
               title: largerTitle,
               description: larger.description,
+              subtitle: larger.subtitle,
               // The larger view draws its own states inside the overlay.
               state: 'shown',
               content: open ? (

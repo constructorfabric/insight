@@ -98,6 +98,34 @@ fn every_field_that_folds_is_accepted_beside_the_rest_group() {
 }
 
 #[test]
+fn the_rest_group_answers_a_divide_in_cents_in_whole_units_as_each_kept_group_does() {
+    let fee_per_commit = json!({
+        "type": "float", "as_name": "fee_per_commit", "divide": ["fee_cents", "commits"],
+        "money": { "currency": "USD", "cents": true }
+    });
+    let fields = [
+        json!({ "column": "fee", "type": "int", "agg": "sum", "as_name": "fee_cents" }),
+        json!({ "agg": "count", "type": "int", "as_name": "commits" }),
+        fee_per_commit,
+    ];
+
+    let sql = compile(&per_repo(
+        &fields,
+        &json!({ "by": "lines", "n": 3, "other": true }),
+    ))
+    .unwrap_or_else(|error| panic!("the metric compiles: {error}"))
+    .sql()
+    .to_owned();
+
+    assert_eq!(
+        sql.matches("((`fee_cents` / nullIf(`commits`, 0)) / 100) AS `fee_per_commit`")
+            .count(),
+        2,
+        "the kept groups and the rest each divide the cents once: {sql}"
+    );
+}
+
+#[test]
 fn only_a_count_or_a_sum_ranks_the_groups() {
     let unranking = [
         json!({ "column": "hours", "type": "float", "agg": "avg", "as_name": "hours" }),

@@ -1,8 +1,8 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 use super::datasets::{self, Datasets};
 use super::definition::{DefinitionId, DefinitionKind, Definitions, StoredDefinition};
-use super::kinds::dataset::declaration::Declaration;
+use super::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use super::kinds::metric::answerable::{self, EffectiveClock};
 use super::kinds::metric::composite::{self, Children};
 use super::query::composite::{Composite, CompositeError};
@@ -11,7 +11,7 @@ use super::query::metric_query::over::Over;
 use super::query::metric_query::{
     ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunResult,
 };
-use super::query::time_window::{Window, WindowRequest};
+use super::query::time_window::{Period, Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
@@ -99,9 +99,12 @@ impl<'a> MetricRuns<'a> {
         }
     }
 
-    pub(crate) fn resolve(request: &WindowRequest) -> Result<Window, CustomError> {
+    pub(crate) fn resolve(
+        request: &WindowRequest,
+        now: DateTime<Utc>,
+    ) -> Result<Window, CustomError> {
         request
-            .resolve(Utc::now())
+            .resolve(now)
             .map_err(|error| CustomError::Compile(error.into()))
     }
 
@@ -301,7 +304,8 @@ impl<'a> MetricRuns<'a> {
         mut children: Children,
         request: &WindowRequest,
     ) -> Result<RunResult, CustomError> {
-        let window = Self::resolve(request)?;
+        let now = Utc::now();
+        let window = Self::resolve(request, now)?;
         children
             .read_engines(self.metrics)
             .await
@@ -322,6 +326,9 @@ impl<'a> MetricRuns<'a> {
             .map_err(CustomError::Run)?;
         result.clock = children.clock();
         result.reached_limit |= reached(composite.imposed_limit(), &result);
+        if composite.answers_one_row_per_bucket() {
+            result.periods = periods_of(&window, now, &result);
+        }
 
         Ok(result)
     }
@@ -338,7 +345,8 @@ impl<'a> MetricRuns<'a> {
             .engine_of(metric.database(), metric.table_name())
             .await
             .map_err(CustomError::Run)?;
-        let window = Self::resolve(request)?;
+        let now = Utc::now();
+        let window = Self::resolve(request, now)?;
         let compiled = metric
             .compile_window(self.metrics.people(), &window, engine, None)
             .map_err(CustomError::Compile)?;
@@ -348,6 +356,9 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of_table(metric);
         result.reached_limit |= reached(metric.imposed_limit(), &result);
+        if metric.answers_one_row_per_bucket() {
+            result.periods = periods_of(&window, now, &result);
+        }
 
         Ok(result)
     }
@@ -392,7 +403,8 @@ impl<'a> MetricRuns<'a> {
     ) -> Result<RunResult, CustomError> {
         let over = self.over_of(declaration, table);
 
-        let window = Self::resolve(request)?;
+        let now = Utc::now();
+        let window = Self::resolve(request, now)?;
         let compiled = metric
             .compile_over(self.metrics.people(), &window, over)
             .map_err(CustomError::Compile)?;
@@ -408,6 +420,9 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
         result.reached_limit |= reached(metric.imposed_limit(), &result);
+        if metric.answers_one_row_per_bucket() {
+            result.periods = periods_of(&window, now, &result);
+        }
 
         Ok(result)
     }
@@ -538,6 +553,20 @@ fn missing_metric(id: &DefinitionId) -> CustomError {
         kind: DefinitionKind::Metric,
         id: id.as_str().to_owned(),
     }
+}
+
+fn periods_of(window: &Window, now: DateTime<Utc>, result: &RunResult) -> Option<Vec<Period>> {
+    let at = result
+        .columns
+        .iter()
+        .position(|column| column == BUCKET_COLUMN)?;
+    let buckets: Vec<Option<DateTime<Utc>>> = result
+        .rows
+        .iter()
+        .map(|row| row.get(at)?.as_str().and_then(moment))
+        .collect();
+
+    window.periods(now, &buckets)
 }
 
 fn reached(imposed_limit: Option<u32>, result: &RunResult) -> bool {

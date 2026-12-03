@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::witness::{MAX_WITNESS_ROWS, Witness, kept};
 use super::{Comparison, Condition, DateTest, Leaf, Node, NumberTest, Quantifier, Test, TextTest};
 use crate::domain::alerts::scalar::{Number, Outcome, UnknownReason};
 use crate::domain::query::metric_query::RunResult;
+use crate::domain::query::time_window::moment;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
@@ -264,20 +265,6 @@ fn date(test: DateTest, cell: &Value, at: DateTime<Utc>) -> Verdict {
     };
 
     holds.map_or(Verdict::Unknown(UnknownReason::Incomparable), Verdict::of)
-}
-
-fn moment(text: &str) -> Option<DateTime<Utc>> {
-    if let Ok(moment) = DateTime::parse_from_rfc3339(text) {
-        return Some(moment.to_utc());
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f") {
-        return Some(naive.and_utc());
-    }
-
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
-        .ok()
-        .and_then(|day| day.and_hms_opt(0, 0, 0))
-        .map(|midnight| midnight.and_utc())
 }
 
 fn witness(

@@ -21,7 +21,7 @@ export function selectedRange(
   return offered[0];
 }
 
-const ALL_TIME = "inf";
+export const ALL_TIME = "inf";
 
 // INVARIANT: a run with a clock and no range returns one total row and no bucket column. So a bucket series on a board with no window asks for all time.
 export function runOptions(
@@ -43,4 +43,31 @@ export function previousOptions(
   const compares = widget.type === "stat" && widget.compare !== undefined;
 
   return bounded && compares ? { ...options, previous: true } : undefined;
+}
+
+export function readsLastPeriod({ body, clock }: DashboardWidget): boolean {
+  return body.type === "stat" && body.value_of === "last_period" && !!clock;
+}
+
+export interface CellRuns {
+  drawn: RunOptions | undefined;
+  previous?: RunOptions;
+  periods?: RunOptions;
+}
+
+export function cellRuns(
+  widget: DashboardWidget,
+  options: RunOptions | undefined
+): CellRuns {
+  const periods =
+    widget.body.type === "stat" && widget.clock
+      ? { range: options?.range ?? ALL_TIME, bucket: true }
+      : undefined;
+  if (readsLastPeriod(widget)) return { drawn: periods };
+
+  return {
+    drawn: options,
+    previous: previousOptions(widget.body, options),
+    periods,
+  };
 }

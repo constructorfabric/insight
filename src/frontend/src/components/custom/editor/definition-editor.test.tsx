@@ -284,6 +284,81 @@ describe("<DefinitionEditor> holding one document", () => {
   });
 });
 
+describe("<DefinitionEditor> describing a widget", () => {
+  const STAT = { type: "stat", metric: "m", value: "rate" };
+
+  it("sends the description written for a widget, and leaves it out once emptied", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <DefinitionEditor
+        kind="widgets"
+        id="w1"
+        name="Rate"
+        document={{ ...STAT, description: "Old caveat" }}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    const description = screen.getByRole("textbox", { name: "Description" });
+    expect(description).toHaveValue("Old caveat");
+    expect(description).toHaveAttribute("maxLength", "160");
+    await user.clear(description);
+    await user.type(description, "Merge commits excluded");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(customClient.putDefinition).toHaveBeenLastCalledWith(
+        "widgets",
+        "w1",
+        "Rate",
+        { ...STAT, description: "Merge commits excluded" }
+      )
+    );
+
+    await user.clear(description);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(customClient.putDefinition).toHaveBeenLastCalledWith(
+        "widgets",
+        "w1",
+        "Rate",
+        STAT
+      )
+    );
+  });
+
+  it("keeps the description still while the text does not parse, so the text is not lost", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <DefinitionEditor
+        kind="widgets"
+        id="w1"
+        name="Rate"
+        document={STAT}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    await writeText(user, "{not json");
+
+    expect(screen.getByRole("textbox", { name: "Description" })).toBeDisabled();
+    expect(screen.getByLabelText(/as text/i)).toHaveValue("{not json");
+  });
+
+  it("offers a description only for a widget", () => {
+    render(<DefinitionEditor kind="metrics" onStored={vi.fn()} />, { wrapper });
+
+    expect(
+      screen.queryByRole("textbox", { name: "Description" })
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("<DefinitionEditor> sizing a dashboard's widgets", () => {
   const BOARD = {
     title: "Board",

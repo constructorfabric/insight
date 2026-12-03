@@ -451,6 +451,7 @@ function framelessProblem(cell: unknown): string | undefined {
   const named = [
     widget.title !== undefined && 'a widget title',
     widget.description !== undefined && 'a widget description',
+    widget.subtitle !== undefined && 'a widget subtitle',
     cell.larger_view !== undefined && 'a larger_view',
     cell.size !== 'large' && `the size ${String(cell.size)}`,
     cell.height !== undefined && `the height ${String(cell.height)}`,

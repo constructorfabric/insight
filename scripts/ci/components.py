@@ -118,7 +118,13 @@ COMPONENTS = [
         # plain `cargo test` would never run them.
         "include_ignored": True,
         "live_test": "services/insight-v3-core/tests/ci.sh",
-        "paths": ["src/backend/services/insight-v3-core", "docs/components/backend/insight-v3-core/openapi.json"],
+        # INVARIANT: a test in this crate compares range-grains.json with the bucket grains of
+        # the service. This entry runs that test when a change edits only the JSON file.
+        "paths": [
+            "src/backend/services/insight-v3-core",
+            "docs/components/backend/insight-v3-core/openapi.json",
+            "src/frontend/src/lib/custom/range-grains.json",
+        ],
         "drift_test": True,
         "triggered_by": ["insight-clickhouse"],
     },

@@ -1,5 +1,9 @@
 import { parseISOCalendarDate } from "@/api/period-to-date-range";
 
+import rangeGrains from "./range-grains.json";
+
+export type Grain = "hour" | "day" | "week" | "month";
+
 export interface RangePreset {
   token: string;
   label: string;
@@ -50,18 +54,33 @@ export function toRangeToken({ from, to }: DateInterval): string {
   return `${from}/${to}`;
 }
 
-const DAILY_PRESETS = new Set(["P7D", "P30D", "PMC"]);
+interface RangeGrains {
+  presets: Record<string, Grain>;
+  interval_days: { days: number; grain: Grain }[];
+}
+
+// INVARIANT: a test in insight-v3-core applies the rule of bucketGrain to this table and compares each grain with the service.
+const RANGE_GRAINS = rangeGrains as RangeGrains;
+
+const PRESET_GRAINS = new Map(Object.entries(RANGE_GRAINS.presets));
+
+const INTERVAL_GRAINS = RANGE_GRAINS.interval_days;
 
 const DAY_MS = 86_400_000;
 
-// INVARIANT: this mirrors the bucket grain that insight-v3-core picks for a range, in domain/query/time_window.rs.
-export function dailyBuckets(range: string | undefined): boolean {
-  if (range === undefined) return false;
-  if (DAILY_PRESETS.has(range)) return true;
+export function bucketGrain(range: string): Grain | undefined {
+  const preset = PRESET_GRAINS.get(range);
+  if (preset) return preset;
 
   const interval = toInterval(range);
-  if (!interval) return false;
+  if (!interval) return undefined;
 
-  const days = (Date.parse(interval.to) - Date.parse(interval.from)) / DAY_MS;
-  return days >= 2 && days <= 31;
+  const span = (Date.parse(interval.to) - Date.parse(interval.from)) / DAY_MS;
+  const edge =
+    INTERVAL_GRAINS.find(({ days }) => span <= days) ?? INTERVAL_GRAINS.at(-1);
+  return edge?.grain;
+}
+
+export function dailyBuckets(range: string | undefined): boolean {
+  return range !== undefined && bucketGrain(range) === "day";
 }

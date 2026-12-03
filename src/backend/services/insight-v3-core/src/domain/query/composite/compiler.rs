@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, FieldType, FilterBind, MetricQuery, MetricQueryError, OrderBy, Unit,
-    bound_by, ratio_sql, series_by_name, series_kept, whole_series,
+    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, MetricQueryError, OrderBy,
+    Unit, bound_by, ratio_sql, series_by_name, series_kept, whole_series, whole_units,
 };
 use crate::domain::query::time_window::Window;
 
@@ -22,6 +22,7 @@ struct Folded {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    currencies: BTreeMap<String, Currency>,
 }
 
 impl Folded {
@@ -38,9 +39,18 @@ impl Folded {
         if let Some(unit) = child.compiled.unit_of(column) {
             self.units.insert(as_name.to_owned(), unit);
         }
+        if let Some(currency) = child.compiled.currencies().get(column) {
+            self.currencies.insert(as_name.to_owned(), currency.clone());
+        }
     }
 
-    fn total(&mut self, as_name: &str, addends: &[String], unit: Option<Unit>) {
+    fn total(
+        &mut self,
+        as_name: &str,
+        addends: &[String],
+        unit: Option<Unit>,
+        currency: Option<&Currency>,
+    ) {
         let whole = addends
             .iter()
             .all(|name| self.column_types.get(name) == Some(&FieldType::Int));
@@ -53,6 +63,9 @@ impl Folded {
 
         if let Some(unit) = unit {
             self.units.insert(as_name.to_owned(), unit);
+        }
+        if let Some(currency) = currency {
+            self.currencies.insert(as_name.to_owned(), currency.clone());
         }
     }
 }
@@ -117,6 +130,7 @@ impl Composite {
             folded.percents,
             folded.exacts,
             folded.units,
+            folded.currencies,
             grid.is_some() && kept.is_none(),
         ))
     }
@@ -167,7 +181,7 @@ impl Composite {
         }
 
         for (index, field) in self.fields.iter().enumerate() {
-            let expression = match field {
+            let mut expression = match field {
                 Field::Pick {
                     as_name,
                     alias,
@@ -200,13 +214,30 @@ impl Composite {
                 Field::Total {
                     as_name, addends, ..
                 } => {
-                    folded.total(as_name, addends, admitted.held_unit(as_name));
+                    folded.total(
+                        as_name,
+                        addends,
+                        admitted.held_unit(as_name),
+                        admitted.held_currency(as_name),
+                    );
 
                     total_sql(addends)
                 }
             };
             if let Some(unit) = field.unit() {
                 folded.units.insert(field.as_name().to_owned(), unit);
+            }
+            if let Some(money) = field.money() {
+                folded
+                    .currencies
+                    .insert(field.as_name().to_owned(), money.currency().clone());
+                // INVARIANT: admission refuses `cents` on a field that reads money, so this divides raw cents only.
+                if money.cents() {
+                    folded
+                        .column_types
+                        .insert(field.as_name().to_owned(), FieldType::Float);
+                    expression = whole_units(&expression);
+                }
             }
             folded
                 .parts

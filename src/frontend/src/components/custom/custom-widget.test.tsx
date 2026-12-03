@@ -620,6 +620,29 @@ describe("<CustomWidget>", () => {
     expect(screen.getByTestId("custom-stat")).not.toHaveTextContent("lines");
   });
 
+  it("shows the dash, not the range total, for a stat of the last period", () => {
+    render(
+      <CustomWidget
+        widget={{
+          type: "stat",
+          metric: "m",
+          value: "lines",
+          label: "Lines",
+          value_of: "last_period",
+          compare: {},
+        }}
+        result={{ columns: ["lines"], rows: [[24887]] }}
+        previous={{ columns: ["lines"], rows: [[20000]] }}
+      />
+    );
+
+    expect(screen.getByTestId("custom-stat")).toHaveTextContent("—");
+    expect(screen.getByTestId("custom-stat")).not.toHaveTextContent("24,887");
+    expect(
+      screen.queryByText(/since the previous period/)
+    ).not.toBeInTheDocument();
+  });
+
   it("renders a pie widget as slices of its value", () => {
     render(
       <CustomWidget

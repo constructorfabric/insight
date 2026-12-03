@@ -145,10 +145,8 @@ impl MetricQuery {
         for field in &self.fields {
             let name = field.as_name.as_str();
             if let Some((numerator, denominator)) = field.divided()? {
-                shown.push(format!(
-                    "{} AS `{name}`",
-                    ratio_sql(numerator, denominator, field.percent)
-                ));
+                let ratio = ratio_sql(numerator, denominator, field.percent);
+                shown.push(format!("{} AS `{name}`", field.in_whole_units(ratio)));
                 continue;
             }
 

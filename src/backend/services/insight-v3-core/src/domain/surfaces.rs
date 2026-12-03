@@ -301,6 +301,7 @@ impl<'a> Surfaces<'a> {
         name: &DefinitionLabel,
         body: &Value,
     ) -> Result<DefinitionId, CustomError> {
+        let body = &kinds::stored(kind, body);
         kinds::check(kind, body, self.definitions, self.datasets, self.over).await?;
 
         let id = DefinitionId::generate();
@@ -321,6 +322,7 @@ impl<'a> Surfaces<'a> {
         body: &Value,
     ) -> Result<(), CustomError> {
         self.writable(kind, id).await?;
+        let body = &kinds::stored(kind, body);
         kinds::check(kind, body, self.definitions, self.datasets, self.over).await?;
         self.keeps_its_personal_settings(kind, id, body).await?;
 

@@ -314,7 +314,7 @@ async fn an_id_that_cannot_be_one_is_not_found() -> R {
 }
 
 #[tokio::test]
-async fn a_ranged_run_buckets_its_rows_and_says_how_many_had_no_clock() -> R {
+async fn a_ranged_run_buckets_its_rows_lists_its_periods_and_says_how_many_had_no_clock() -> R {
     let (address, server) = clocked_upstream().await;
     let harness = TestHarness::new(&address).await;
 
@@ -322,7 +322,7 @@ async fn a_ranged_run_buckets_its_rows_and_says_how_many_had_no_clock() -> R {
         .ask(
             "opened",
             Some(clocked_metric()),
-            Some(json!({"range": "P7D"})),
+            Some(json!({"range": "2026-09-09/2026-09-12"})),
         )
         .await;
 
@@ -334,9 +334,38 @@ async fn a_ranged_run_buckets_its_rows_and_says_how_many_had_no_clock() -> R {
             "rows": [["2026-09-10 00:00:00", 2]],
             "percents": [],
             "undated": 4,
-            "clock": { "field": "occurred_at", "from": "metric" }
+            "clock": { "field": "occurred_at", "from": "metric" },
+            "periods": [
+                { "start": "2026-09-09T00:00:00Z", "end": "2026-09-10T00:00:00Z", "complete": true, "row": null },
+                { "start": "2026-09-10T00:00:00Z", "end": "2026-09-11T00:00:00Z", "complete": true, "row": 0 },
+                { "start": "2026-09-11T00:00:00Z", "end": "2026-09-12T00:00:00Z", "complete": true, "row": null }
+            ]
         })
     );
+
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_metric_can_answer_many_rows_a_period_lists_no_periods() -> R {
+    let (address, server) = clocked_upstream().await;
+    let harness = TestHarness::new(&address).await;
+    let mut limited = clocked_metric();
+    limited["limit"] = json!(10);
+
+    let response = harness
+        .ask(
+            "opened",
+            Some(limited),
+            Some(json!({"range": "2026-09-09/2026-09-12"})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = response.json().await;
+    assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
+    assert_eq!(answer.get("periods"), None);
 
     server.abort();
     Ok(())

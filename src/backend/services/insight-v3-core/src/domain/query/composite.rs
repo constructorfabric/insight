@@ -1,9 +1,10 @@
 mod admission;
 mod compiler;
+mod field;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -11,15 +12,15 @@ use thiserror::Error;
 use crate::domain::definition::DefinitionId;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    MetricQueryError, OrderBy, Unit, imposed_limit, is_identifier,
+    FieldLabel, MetricQueryError, MoneyConflict, OrderBy, imposed_limit, is_identifier,
 };
 
 pub(crate) use admission::{Admitted, Candidate};
 pub(crate) use compiler::Stacked;
+use field::Field;
 
 const FEWEST_COMBINED: usize = 2;
 const MOST_COMBINED: usize = 4;
-const FEWEST_ADDENDS: usize = 2;
 
 const RESERVED_PREFIX: &str = "__";
 
@@ -57,45 +58,6 @@ pub(crate) struct Composite {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(try_from = "RawField")]
-enum Field {
-    Pick {
-        as_name: String,
-        alias: String,
-        column: String,
-        unit: Option<Unit>,
-    },
-    Ratio {
-        as_name: String,
-        numerator: String,
-        denominator: String,
-        percent: bool,
-        unit: Option<Unit>,
-    },
-    Total {
-        as_name: String,
-        addends: Vec<String>,
-        unit: Option<Unit>,
-    },
-}
-
-impl Field {
-    fn as_name(&self) -> &str {
-        match self {
-            Self::Pick { as_name, .. }
-            | Self::Ratio { as_name, .. }
-            | Self::Total { as_name, .. } => as_name,
-        }
-    }
-
-    fn unit(&self) -> Option<Unit> {
-        match self {
-            Self::Pick { unit, .. } | Self::Ratio { unit, .. } | Self::Total { unit, .. } => *unit,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawComposite {
     combine: BTreeMap<String, String>,
@@ -106,75 +68,6 @@ struct RawComposite {
     order_by: Option<OrderBy>,
     #[serde(default)]
     limit: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawField {
-    as_name: String,
-    #[serde(default)]
-    field: Option<String>,
-    #[serde(default)]
-    divide: Option<[String; 2]>,
-    #[serde(default)]
-    add: Option<Vec<String>>,
-    #[serde(default)]
-    percent: bool,
-    #[serde(default)]
-    unit: Option<Unit>,
-}
-
-impl TryFrom<RawField> for Field {
-    type Error = CompositeError;
-
-    fn try_from(raw: RawField) -> Result<Self, Self::Error> {
-        match (raw.field, raw.divide, raw.add) {
-            (Some(read), None, None) if !raw.percent => {
-                let Some((alias, column)) = read.split_once('.') else {
-                    return Err(CompositeError::Pick(read));
-                };
-                if !is_identifier(column) {
-                    return Err(CompositeError::Pick(read));
-                }
-
-                Ok(Self::Pick {
-                    as_name: raw.as_name,
-                    alias: alias.to_owned(),
-                    column: column.to_owned(),
-                    unit: raw.unit,
-                })
-            }
-            (None, Some([numerator, denominator]), None) => Ok(Self::Ratio {
-                as_name: raw.as_name,
-                numerator,
-                denominator,
-                percent: raw.percent,
-                unit: raw.unit,
-            }),
-            (None, None, Some(addends)) if !raw.percent => {
-                if addends.len() < FEWEST_ADDENDS {
-                    return Err(CompositeError::Addends(raw.as_name));
-                }
-                let mut named = BTreeSet::new();
-                if let Some(name) = addends.iter().find(|name| !named.insert(name.as_str())) {
-                    return Err(CompositeError::AddedTwice {
-                        as_name: raw.as_name,
-                        name: name.clone(),
-                    });
-                }
-
-                Ok(Self::Total {
-                    as_name: raw.as_name,
-                    addends,
-                    unit: raw.unit,
-                })
-            }
-            (Some(_), None, None) | (None, None, Some(_)) => {
-                Err(CompositeError::Percent(raw.as_name))
-            }
-            _ => Err(CompositeError::FieldShape(raw.as_name)),
-        }
-    }
 }
 
 impl TryFrom<RawComposite> for Composite {
@@ -307,6 +200,17 @@ impl Composite {
         imposed_limit(self.limit)
     }
 
+    pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.as_name().to_owned(), field.label()?.clone())))
+            .collect()
+    }
+
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        self.group_by.is_empty() && self.limit.is_none()
+    }
+
     pub(crate) fn limit(&self) -> Option<u32> {
         self.limit
     }
@@ -353,6 +257,13 @@ pub(crate) enum CompositeError {
     Pick(String),
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     Unit(String),
+    #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
+    Money(String),
+    #[error("`{as_name}` {conflict}")]
+    MoneyConflict {
+        as_name: String,
+        conflict: MoneyConflict,
+    },
     #[error(
         "`{0}` cannot name a field: it must be 1-128 letters, digits or underscores, not begin \
          with `__`, not be `bucket`, and not repeat a key or another field"
@@ -373,9 +284,21 @@ pub(crate) enum CompositeError {
     Units {
         as_name: String,
         first: String,
-        first_unit: String,
+        first_unit: &'static str,
         other: String,
-        other_unit: String,
+        other_unit: &'static str,
+    },
+    #[error(
+        "`{as_name}` adds `{first}` ({first_currency}) and `{other}` ({other_currency}); every \
+         field it adds must hold the same currency, and `money` on a field changes its label, not \
+         its value"
+    )]
+    Currencies {
+        as_name: String,
+        first: String,
+        first_currency: String,
+        other: String,
+        other_currency: String,
     },
     #[error("`{0}` is combined but no field reads it")]
     Unread(String),

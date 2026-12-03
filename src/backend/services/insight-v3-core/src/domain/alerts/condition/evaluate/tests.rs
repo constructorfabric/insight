@@ -28,6 +28,7 @@ fn rows(cells: &[[Value; 4]]) -> RunResult {
         units: std::collections::BTreeMap::new(),
         undated: None,
         clock: None,
+        periods: None,
         reached_limit: false,
     }
 }
@@ -559,6 +560,7 @@ fn a_column_the_result_lacks_is_unknown_even_over_no_rows() {
         units: std::collections::BTreeMap::new(),
         undated: None,
         clock: None,
+        periods: None,
         reached_limit: false,
     };
     let written = json!({ "rows": "any", "where": { "column": "open", "op": ">", "value": 10 } });

@@ -22,6 +22,12 @@
       "maxLength": 160,
       "description": "A short text the cell frame shows in a badge beside its actions. Without it the header shows the title alone."
     },
+    "subtitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "A short text the cell frame shows in a muted line under the title, wrapped to at most two lines, as the cell's accessible description. The larger view shows it under the overlay title, with the description in a badge beside the overlay actions. Without it the header has no such line."
+    },
     "render": {
       "$ref": "gts://gts.frontx.dashboard.widget.render.v1~",
       "description": "Presentation fields, closed by each concrete widget type through its own render type or inline."

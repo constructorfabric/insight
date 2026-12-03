@@ -43,6 +43,7 @@ export interface WidgetInstance {
   title?: string;
   /** A short text in a badge beside the cell's actions; without it the header shows the title alone. */
   description?: string;
+  subtitle?: string;
   render: Record<string, unknown>;
   /** Data widgets only. */
   value_format?: ValueFormat;

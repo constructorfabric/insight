@@ -6,6 +6,7 @@ mod records;
 
 use std::collections::BTreeMap;
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -113,7 +114,9 @@ impl<'a> Drilldowns<'a> {
         let resume = asked.cursor.as_deref().map(cursor::decode).transpose()?;
         let window = match &resume {
             Some(envelope) => envelope.window.clone(),
-            None => MetricRuns::resolve(&asked.window).map_err(DrilldownError::Custom)?,
+            None => {
+                MetricRuns::resolve(&asked.window, Utc::now()).map_err(DrilldownError::Custom)?
+            }
         };
         let window = asked.point.window(window)?;
         let prepared = self

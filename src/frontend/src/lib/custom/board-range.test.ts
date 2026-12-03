@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { RunOptions, Widget } from "@/api/custom-client";
+import type {
+  DashboardWidget,
+  RunOptions,
+  StatWidget,
+  Widget,
+} from "@/api/custom-client";
 
-import { previousOptions, selectedRange } from "./board-range";
+import { cellRuns, previousOptions, selectedRange } from "./board-range";
 
 const OFFERED = ["PDC", "P30D", "P1Y"];
 
@@ -71,5 +76,63 @@ describe("previousOptions", () => {
     ["a widget that is not a stat", LINE, { range: "P30D" }, undefined],
   ])("for %s", (_, widget, options, expected) => {
     expect(previousOptions(widget, options)).toEqual(expected);
+  });
+});
+
+describe("cellRuns", () => {
+  const CLOCK = { field: "day", from: "metric" } as const;
+  const OVER_30_DAYS: RunOptions = { range: "P30D", bucket: false };
+  const stat = (
+    body: Partial<StatWidget> = {},
+    clock: DashboardWidget["clock"] = CLOCK
+  ): DashboardWidget => ({
+    id: "w",
+    name: "w",
+    body: { type: "stat", metric: "m", value: "n", ...body },
+    clock,
+  });
+
+  it.each<[string, DashboardWidget, RunOptions | undefined, unknown]>([
+    [
+      "a chart runs what it draws and nothing else",
+      {
+        id: "w",
+        name: "w",
+        body: { type: "line", metric: "m", x: "bucket", y: "n" },
+        clock: CLOCK,
+      },
+      { range: "P30D", bucket: true },
+      { drawn: { range: "P30D", bucket: true } },
+    ],
+    [
+      "a compared stat over its range runs the range, the previous period and the periods",
+      stat({ compare: {} }),
+      OVER_30_DAYS,
+      {
+        drawn: OVER_30_DAYS,
+        previous: { ...OVER_30_DAYS, previous: true },
+        periods: { range: "P30D", bucket: true },
+      },
+    ],
+    [
+      "a stat on a board with no range reads its periods over all time",
+      stat(),
+      undefined,
+      { drawn: undefined, periods: { range: "inf", bucket: true } },
+    ],
+    [
+      "a stat that shows its last period runs the periods alone",
+      stat({ value_of: "last_period", compare: {} }),
+      OVER_30_DAYS,
+      { drawn: { range: "P30D", bucket: true } },
+    ],
+    [
+      "a stat whose metric has no clock runs what it ran before",
+      stat({ value_of: "last_period", compare: {} }, null),
+      OVER_30_DAYS,
+      { drawn: OVER_30_DAYS, previous: { ...OVER_30_DAYS, previous: true } },
+    ],
+  ])("%s", (_, widget, options, expected) => {
+    expect(cellRuns(widget, options)).toEqual(expected);
   });
 });

@@ -29,21 +29,19 @@ fn surfaces() -> CustomSurfaces {
 fn surfaces_over(url: &str) -> CustomSurfaces {
     built_over(
         Catalog::fixed(Vec::new()),
-        crate::api::Datasets::holding(
-            url,
-            &[(
-                "commits",
-                json!({
-                    "title": "Commits",
-                    "fields": [
-                        { "name": "actor", "path": "actor", "type": "string" },
-                        { "name": "lines_added", "path": "lines_added", "type": "int" },
-                        { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
-                    ]
-                }),
-            )],
-        ),
+        crate::api::Datasets::holding(url, &[("commits", commits())]),
     )
+}
+
+fn commits() -> Value {
+    json!({
+        "title": "Commits",
+        "fields": [
+            { "name": "actor", "path": "actor", "type": "string" },
+            { "name": "lines_added", "path": "lines_added", "type": "int" },
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
+        ]
+    })
 }
 
 fn surfaces_without_a_dataset() -> CustomSurfaces {
@@ -364,6 +362,21 @@ fn put_widget_tells_a_client_every_kind_of_widget() {
 }
 
 #[test]
+fn put_widget_tells_a_client_how_to_describe_a_widget() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"description\": \"Merge commits excluded\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 160 characters"), "{description}");
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_read_a_duration() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
@@ -373,6 +386,54 @@ fn put_metric_tells_a_client_how_to_read_a_duration() {
 
     assert!(description.contains("\"unit\": \"s\""), "{description}");
     assert!(description.contains("ms, s, min, h or d"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_label_a_column() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"label\": \"Code sessions\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 64 characters"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_declare_money_and_cents() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"money\": {\"currency\": \"USD\"}"),
+        "{description}"
+    );
+    assert!(description.contains("`\"cents\": true`"), "{description}");
+    assert!(
+        description.contains("1250 cents read as 12.5 in a run, on a board and in an alert"),
+        "{description}"
+    );
+}
+
+#[test]
+fn put_widget_tells_a_client_that_a_target_on_money_is_in_whole_units() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("on money, 15 is 15 whole units of its currency"),
+        "{description}"
+    );
 }
 
 #[test]
@@ -683,6 +744,75 @@ async fn a_range_the_server_does_not_know_is_refused_by_the_tool() {
         .await;
 
     assert_refused(&result, "P14D");
+}
+
+async fn bucketing_upstream() -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the upstream must bind: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the upstream must have an address: {error}"));
+    let upstream = axum::Router::new().route(
+        "/",
+        axum::routing::post(|sql: String| async move {
+            if sql.contains("countIf(isNull(") {
+                return axum::Json(json!({
+                    "meta": [],
+                    "data": [{"newest": "1757516400000", "undated": "0"}]
+                }));
+            }
+
+            axum::Json(json!({
+                "meta": [{"name": "bucket", "type": "DateTime"}, {"name": "total", "type": "UInt64"}],
+                "data": [{"bucket": "2026-09-10 00:00:00", "total": "2"}]
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream).await;
+    });
+
+    (format!("http://{address}"), server)
+}
+
+#[tokio::test]
+async fn a_bucketed_run_answers_its_rows_without_the_periods_the_portal_reads() {
+    let (url, server) = bucketing_upstream().await;
+    let surfaces = built_reading(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding(&url, &[("commits", commits())]),
+        &url,
+    );
+    let metric = created(
+        &surfaces
+            .put_metric(
+                administrator(),
+                put(
+                    "Commits per day",
+                    json!({
+                        "dataset": "commits",
+                        "time": {"field": "occurred_at"},
+                        "fields": [{"agg": "count", "type": "int", "as_name": "total"}]
+                    }),
+                ),
+            )
+            .await,
+    );
+
+    let answer = assert_accepted(
+        &surfaces
+            .run_metric(Parameters(RunRequest {
+                id: metric,
+                range: Some("2026-09-09/2026-09-12".to_owned()),
+                bucket: None,
+            }))
+            .await,
+    );
+
+    assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
+    assert_eq!(answer.get("periods"), None);
+    server.abort();
 }
 
 #[tokio::test]

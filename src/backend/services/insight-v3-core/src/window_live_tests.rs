@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::domain::query::metric_query::TableEngine;
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, People, RunResult};
-use crate::domain::query::time_window::WindowRequest;
+use crate::domain::query::time_window::{WindowRequest, moment};
 use crate::domain::query::undated::UndatedCount;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
@@ -758,6 +758,27 @@ async fn a_date_column_buckets_at_every_grain() {
                 result.rows.len(),
                 case.filled,
                 "{column_type} at {} answers every bucket of the window",
+                case.grain
+            );
+
+            let now = Utc::now();
+            let buckets: Vec<_> = result
+                .rows
+                .iter()
+                .map(|row| row.first().and_then(Value::as_str).and_then(moment))
+                .collect();
+            let joined: Vec<usize> = request(case.range, None)
+                .resolve(now)
+                .ok()
+                .and_then(|window| window.periods(now, &buckets))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|period| period.row)
+                .collect();
+            assert_eq!(
+                joined,
+                (0..buckets.len()).collect::<Vec<_>>(),
+                "{column_type} at {}: each bucket starts a period",
                 case.grain
             );
         }

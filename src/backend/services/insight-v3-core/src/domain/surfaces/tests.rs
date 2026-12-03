@@ -1521,3 +1521,57 @@ mod personal_settings {
         untouched(&fixture, &id).await
     }
 }
+
+#[tokio::test]
+async fn a_widget_is_stored_with_its_description_trimmed() -> R {
+    use crate::domain::definition::Definitions as _;
+
+    let fixture = Fixture::new().await;
+    let surfaces = fixture.surfaces();
+    let label = DefinitionLabel::parse("Commits")?;
+    let metric = surfaces
+        .create(DefinitionKind::Metric, &label, &metric_body())
+        .await?;
+    let widget = |description: &str| {
+        json!({
+            "type": "stat", "metric": metric.as_str(), "value": "total",
+            "description": description
+        })
+    };
+    let description_of = |stored: Option<crate::domain::definition::StoredDefinition>| {
+        stored.and_then(|stored| stored.body.get("description").cloned())
+    };
+
+    let id = surfaces
+        .create(
+            DefinitionKind::Widget,
+            &label,
+            &widget("  Merge commits excluded "),
+        )
+        .await?;
+    let created = description_of(
+        fixture
+            .definitions
+            .read(DefinitionKind::Widget, &id)
+            .await?,
+    );
+    surfaces
+        .replace(
+            DefinitionKind::Widget,
+            &id,
+            &label,
+            &widget(" Bots excluded  "),
+        )
+        .await?;
+    let replaced = description_of(
+        fixture
+            .definitions
+            .read(DefinitionKind::Widget, &id)
+            .await?,
+    );
+
+    assert_eq!(created, Some(json!("Merge commits excluded")));
+    assert_eq!(replaced, Some(json!("Bots excluded")));
+
+    Ok(())
+}

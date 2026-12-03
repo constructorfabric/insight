@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use super::MetricQueryError;
 use super::agg::{Agg, aggregation};
 use super::filter::{Filter, FilterBind};
+use super::label::FieldLabel;
+use super::money::{Money, whole_units};
 use super::over::Over;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
@@ -94,6 +96,10 @@ pub(super) struct Field {
     pub(super) exact: bool,
     #[serde(default)]
     pub(super) unit: Option<Unit>,
+    #[serde(default)]
+    pub(super) label: Option<FieldLabel>,
+    #[serde(default)]
+    pub(super) money: Option<Money>,
 }
 
 impl Field {
@@ -140,7 +146,7 @@ impl Field {
             return FieldType::Float;
         }
 
-        match (self.agg, read) {
+        let result = match (self.agg, read) {
             (Some(Agg::Count | Agg::CountDistinct), _)
             | (Some(Agg::Sum), FieldType::Int | FieldType::String) => FieldType::Int,
 
@@ -149,7 +155,28 @@ impl Field {
             }
 
             (Some(Agg::Min | Agg::Max) | None, declared) => declared,
+        };
+        self.shown_type(result)
+    }
+
+    pub(super) fn shown_type(&self, read: FieldType) -> FieldType {
+        if self.in_cents() && read != FieldType::String {
+            FieldType::Float
+        } else {
+            read
         }
+    }
+
+    pub(super) fn in_whole_units(&self, expression: String) -> String {
+        if self.in_cents() {
+            whole_units(&expression)
+        } else {
+            expression
+        }
+    }
+
+    fn in_cents(&self) -> bool {
+        self.money.as_ref().is_some_and(Money::cents)
     }
 
     pub(super) fn conditions(&self) -> &[Filter] {

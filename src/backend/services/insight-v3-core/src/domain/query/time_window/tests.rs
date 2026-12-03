@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::{DateTime, TimeZone as _, Utc};
 
 use super::*;
@@ -439,6 +441,58 @@ fn a_previous_period_needs_a_bounded_range_to_move_back() {
     }
 }
 
+const RANGE_GRAINS: &str =
+    include_str!("../../../../../../../frontend/src/lib/custom/range-grains.json");
+
+#[derive(Debug, Deserialize)]
+struct RangeGrains {
+    presets: BTreeMap<String, String>,
+    interval_days: Vec<IntervalGrain>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IntervalGrain {
+    days: i64,
+    grain: String,
+}
+
+fn grain_name(grain: Grain) -> &'static str {
+    match grain {
+        Grain::Hour => "hour",
+        Grain::Day => "day",
+        Grain::Week => "week",
+        Grain::Month => "month",
+    }
+}
+
+#[test]
+fn the_browser_reads_the_grain_the_service_buckets_each_range_by() {
+    let grains: RangeGrains = serde_json::from_str(RANGE_GRAINS)
+        .unwrap_or_else(|error| panic!("range-grains.json parses: {error}"));
+
+    let parsed: BTreeSet<&str> = PRESETS.iter().map(|(token, _)| *token).collect();
+    let read: BTreeSet<&str> = grains.presets.keys().map(String::as_str).collect();
+    assert_eq!(
+        read, parsed,
+        "range-grains.json lists each preset the service parses"
+    );
+    for (token, preset) in PRESETS {
+        assert_eq!(grain_name(preset.grain()), grains.presets[token], "{token}");
+    }
+
+    let Some(widest) = grains.interval_days.last() else {
+        panic!("range-grains.json lists interval grains");
+    };
+    for days in 1..=400 {
+        let read = grains
+            .interval_days
+            .iter()
+            .find(|edge| days <= edge.days)
+            .unwrap_or(widest);
+        assert_eq!(grain_name(grain_for_days(days)), read.grain, "{days} days");
+    }
+}
+
 #[test]
 fn a_grid_starts_at_the_first_bucket_its_window_holds_whole() {
     let now = utc(2026, 9, 10, 15);
@@ -477,5 +531,47 @@ fn only_a_bounded_bucketed_window_has_a_grid() {
         Window::legacy(),
     ] {
         assert_eq!(window.grid(), Ok(None), "{window:?}");
+    }
+}
+
+#[test]
+fn a_filled_answer_gives_each_period_of_its_window_its_own_row() {
+    let now = utc(2026, 9, 10, 15);
+
+    for token in ["PDC", "P7D", "P30D", "PMC", "PQC", "P1Y"] {
+        let window = resolve(token, now);
+        let Some(grid) = window
+            .grid()
+            .unwrap_or_else(|error| panic!("`{token}` has a grid: {error}"))
+        else {
+            panic!("`{token}` is bounded and bucketed");
+        };
+        let partial = grid.rows_per_series > grid.buckets;
+        let mut start = if partial {
+            grid.grain.back(grid.from, 1)
+        } else {
+            Some(grid.from)
+        };
+        let mut buckets = Vec::new();
+        while let Some(at) = start.filter(|at| *at < grid.to) {
+            buckets.push(Some(at));
+            start = grid.grain.end(at);
+        }
+
+        let periods = window
+            .periods(now, &buckets)
+            .unwrap_or_else(|| panic!("`{token}` lists its periods"));
+
+        assert_eq!(
+            u32::try_from(buckets.len()).ok(),
+            Some(grid.rows_per_series),
+            "{token}"
+        );
+        let rows: Vec<Option<usize>> = periods.iter().map(|period| period.row).collect();
+        assert_eq!(
+            rows,
+            (0..buckets.len()).map(Some).collect::<Vec<_>>(),
+            "{token}: each row of a filled answer starts its own period"
+        );
     }
 }

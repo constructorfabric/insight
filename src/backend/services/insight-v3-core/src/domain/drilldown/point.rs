@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use thiserror::Error;
@@ -10,9 +9,7 @@ use super::order::INNER;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric_query::{ColumnKind, CompiledQuery, FieldType, FilterBind};
-use crate::domain::query::time_window::{Grain, Window};
-
-const INSTANT_FORMATS: [&str; 2] = ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"];
+use crate::domain::query::time_window::{Grain, Window, moment};
 
 #[derive(Debug, Serialize)]
 struct Pointed {
@@ -131,7 +128,10 @@ impl Point {
             .iter()
             .filter(|pointed| pointed.column == BUCKET_COLUMN)
             .try_fold(window, |window, pointed| {
-                let start = instant(&pointed.value)
+                let start = pointed
+                    .value
+                    .as_str()
+                    .and_then(moment)
                     .filter(|start| grain.starts(*start))
                     .ok_or_else(|| pointed.refused(&format!("the start of a {}", grain.name())))?;
                 let outside = || PointError::Outside {
@@ -199,7 +199,10 @@ impl Pointed {
             ),
             ColumnKind::Number => (number(value).map(Held::Number), "a number"),
             ColumnKind::Date => (
-                instant(value).map(|at| Held::Instant(at.timestamp_millis())),
+                value
+                    .as_str()
+                    .and_then(moment)
+                    .map(|at| Held::Instant(at.timestamp_millis())),
                 "a date",
             ),
         };
@@ -239,21 +242,4 @@ fn number(value: &Value) -> Option<f64> {
         .as_f64()
         .or_else(|| value.as_str()?.parse().ok())
         .filter(|number| number.is_finite())
-}
-
-fn instant(value: &Value) -> Option<DateTime<Utc>> {
-    let text = value.as_str()?;
-    if let Ok(dated) = DateTime::parse_from_rfc3339(text) {
-        return Some(dated.with_timezone(&Utc));
-    }
-    if let Some(naive) = INSTANT_FORMATS
-        .iter()
-        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
-    {
-        return Some(naive.and_utc());
-    }
-
-    let day = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?;
-
-    Some(day.and_hms_opt(0, 0, 0)?.and_utc())
 }
