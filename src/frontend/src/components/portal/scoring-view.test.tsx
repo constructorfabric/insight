@@ -72,6 +72,31 @@ function row(id: string, name: string, score: number, rank: number, delta: numbe
   };
 }
 
+function twoPillars(): ScoreDetail {
+  const base = detail();
+  const flow = base.person.pillars[0]!;
+
+  return {
+    ...base,
+    person: {
+      ...base.person,
+      pillars: [
+        { ...flow, weight: 60 },
+        {
+          ...flow,
+          id: "care",
+          label: "Care",
+          weight: 40,
+          factors: [
+            { ...flow.factors[0]!, id: "reviews", label: "Reviews performed", unit: "reviews", weight: 3 },
+            { ...flow.factors[0]!, id: "comments", label: "Comments on others", unit: "comments", weight: 1 },
+          ],
+        },
+      ],
+    },
+  };
+}
+
 function detail(): ScoreDetail {
   return {
     run_id: "run-1",
@@ -174,7 +199,7 @@ describe("ScoringScreen", () => {
     await i18n.changeLanguage("en");
   });
 
-  it("explains what a metric is and how it is calculated in the ingredients and the calculation", async () => {
+  it("explains what a metric is and how it is calculated in the score pillars and the calculation", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -451,7 +476,51 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText("Δ")).not.toBeInTheDocument();
   });
 
-  it("counts the metrics of each pillar in the score ingredients", () => {
+  it("names the section Score pillars and keeps a gap under the title", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("heading", { name: "Score pillars" })).toBeInTheDocument();
+    expect(screen.queryByText("Score ingredients")).not.toBeInTheDocument();
+    expect(screen.getByText(/^What the score is made of\./)).toHaveClass("mt-1.5");
+  });
+
+  it("keeps an open pillar open when another pillar opens", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: twoPillars(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: /Care/ }));
+
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Care/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("list", { name: "Flow metrics" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Care metrics" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+
+    expect(screen.queryByRole("list", { name: "Flow metrics" })).not.toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Care metrics" })).toBeInTheDocument();
+  });
+
+  it("shows the weight of each metric in an open pillar", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: twoPillars(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Care/ }));
+
+    const rows = within(screen.getByRole("list", { name: "Care metrics" })).getAllByTestId("scoring-metric-row");
+    expect(within(rows[0]!).getByTestId("scoring-metric-weight")).toHaveTextContent(/^75% of pillar$/);
+    expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent(/^25% of pillar$/);
+    expect(screen.queryByTestId("scoring-metric-weight-header")).not.toBeInTheDocument();
+  });
+
+  it("counts the metrics of each pillar in the score pillars", () => {
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
@@ -485,7 +554,9 @@ describe("ScoringScreen", () => {
     const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
     expect(pillar.getByText("Flow · 100% of the score")).toBeInTheDocument();
     expect(pillar.getByText("Review wait: 25%")).toBeInTheDocument();
-    expect(pillar.getByText("Less is better · ahead of 40%")).toBeInTheDocument();
+    expect(pillar.getByText("Less is better")).toBeInTheDocument();
+    expect(pillar.getByText("ahead of 40%")).toBeInTheDocument();
+    expect(pillar.queryByText(/ · ahead of/)).not.toBeInTheDocument();
     expect(pillar.getByText("Flow: 40 of 100")).toBeInTheDocument();
     expect(pillar.queryByText(/40 × 100% ≈ 40$/)).not.toBeInTheDocument();
     expect(pillar.getByText("40 × 100% ≈ 40 pts")).toBeInTheDocument();
@@ -542,8 +613,15 @@ describe("ScoringScreen", () => {
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
     const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
-    expect(pillar.getByText("Less is better · ahead of 40% · 60% of Flow")).toBeInTheDocument();
-    expect(pillar.getByText("Less is better · ahead of 60% · 40% of Flow")).toBeInTheDocument();
+    const lines = pillar.getAllByTestId("scoring-scheme-metric-line").map((line) => line.textContent);
+    expect(lines).toEqual([
+      "Less is better",
+      "ahead of 40%",
+      "60% of Flow",
+      "Less is better",
+      "ahead of 60%",
+      "40% of Flow",
+    ]);
     expect(pillar.getByText("40 × 60% + 60 × 40% ≈ 48")).toBeInTheDocument();
     expect(pillar.queryByText(/mixes the factor percentiles/)).not.toBeInTheDocument();
   });
@@ -567,7 +645,7 @@ describe("ScoringScreen", () => {
     expect(screen.queryByTestId("scoring-scheme-result")).not.toBeInTheDocument();
   });
 
-  it("shows a percent metric as a whole percent in the score ingredients", async () => {
+  it("shows a percent metric as a whole percent in the score pillars", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const percent = detail();
@@ -582,7 +660,7 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 25% · Median 20%$/);
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 25% · Median 20%100% of pillar$/);
   });
 
   it("opens a pillar's metrics as plain lines, not a table", async () => {
@@ -641,7 +719,7 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 0.43 share · Median 0.2 share$/);
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 0.43 share · Median 0.2 share100% of pillar$/);
     expect(
       screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
     ).toBeInTheDocument();

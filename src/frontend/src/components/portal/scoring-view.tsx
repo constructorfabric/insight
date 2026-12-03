@@ -162,7 +162,17 @@ export function ScoreDetailView({
   onBack: () => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+
+  function toggle(id: string) {
+    setOpen((current) => {
+      const next = new Set(current);
+
+      if (!next.delete(id)) next.add(id);
+
+      return next;
+    });
+  }
 
   function back() {
     onBack();
@@ -222,16 +232,18 @@ export function ScoreDetailView({
 
       {subject.scored ? (
         <section className="rounded-xl border p-5">
-          <h2 className="font-medium">{t("scoring.ingredients")}</h2>
-          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help", { scored: detail.scored })}</p>
+          <h2 className="font-medium">{t("scoring.score_pillars")}</h2>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            {t("scoring.score_pillars_help", { scored: detail.scored })}
+          </p>
           <ul className="mt-3 divide-y">
             {subject.pillars.map((pillar) => (
               <li key={pillar.id}>
                 <button
                   type="button"
-                  aria-expanded={open === pillar.id}
+                  aria-expanded={open.has(pillar.id)}
                   className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
-                  onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
+                  onClick={() => toggle(pillar.id)}
                 >
                   <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
@@ -243,12 +255,12 @@ export function ScoreDetailView({
                   <span className="text-sm text-muted-foreground">{pillar.band_label}</span>
                   <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
-                {open === pillar.id ? (
+                {open.has(pillar.id) ? (
                   <ul
                     aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
                     className="mb-3 ml-[22px] flex flex-col gap-1 text-sm"
                   >
-                    {pillar.factors.map((factor) => (
+                    {pillar.factors.map((factor, index) => (
                       <li key={factor.id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
                         <span>{factor.label}</span>
                         <MetricInfo factor={factor} />{" "}
@@ -261,6 +273,13 @@ export function ScoreDetailView({
                           {t("scoring.median_value", {
                             value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
                           })}
+                        </span>
+                        <span
+                          data-testid="scoring-metric-weight"
+                          className="ml-auto whitespace-nowrap text-muted-foreground"
+                        >
+                          <span className="tabular-nums">{factorShares(pillar.factors)[index] ?? 0}%</span>{" "}
+                          <span className="text-xs">{t("scoring.of_pillar")}</span>
                         </span>
                       </li>
                     ))}
@@ -586,15 +605,21 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
                 })}
                 <MetricInfo factor={factor} />
               </p>
-              <p className="text-muted-foreground">
-                {[
-                  factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
-                  t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
-                  several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
+              {[
+                factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
+                t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
+                several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
+              ]
+                .filter((line) => line != null)
+                .map((line) => (
+                  <p
+                    key={line}
+                    data-testid="scoring-scheme-metric-line"
+                    className="whitespace-nowrap text-muted-foreground first-letter:uppercase"
+                  >
+                    {line}
+                  </p>
+                ))}
             </div>
           ))}
         </div>
