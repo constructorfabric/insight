@@ -99,11 +99,11 @@ def oauth_token() -> str:
         )
 
 
-def request(url: str, token: str, data: bytes | None = None) -> bytes:
+def request(url: str, token: str, data: bytes | None = None, *, timeout: float = REQUEST_TIMEOUT_SECONDS) -> bytes:
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
     )
     errors = response_errors(enabled=capacity_check_enabled())
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with errors, urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+    with errors, urllib.request.urlopen(req, timeout=timeout) as response:
         return response.read()

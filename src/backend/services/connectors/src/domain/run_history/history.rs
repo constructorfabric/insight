@@ -5,13 +5,79 @@ use sea_orm::{DatabaseConnection, FromQueryResult, Value};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{StageWait, store::sql};
+use super::{StageWait, WaitKind, store::sql};
 use crate::domain::connector_health::{ConnectorHealth, ConnectorHealthResponse};
 use crate::domain::connector_schedules::resources::Resources;
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+#[schema(discriminator(property_name = "kind", mapping(
+    ("lock" = "#/components/schemas/LockWait"),
+    ("placement" = "#/components/schemas/PlacementWait")
+)))]
+pub(crate) enum RunStageWait {
+    Lock(LockWait),
+    Placement(PlacementWait),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum LockWaitKind {
+    Lock,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LockWait {
+    kind: LockWaitKind,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub holder: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum PlacementWaitKind {
+    Placement,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlacementWait {
+    kind: PlacementWaitKind,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub blocked_by_sync: bool,
+    pub reason: Option<String>,
+    pub withdrawn_job: Option<String>,
+    pub episode_started_at: Option<DateTime<Utc>>,
+}
+
+impl From<StageWait> for RunStageWait {
+    fn from(wait: StageWait) -> Self {
+        match wait.kind {
+            WaitKind::Lock => Self::Lock(LockWait {
+                kind: LockWaitKind::Lock,
+                started_at: wait.started_at,
+                ended_at: wait.ended_at,
+                holder: wait.holder,
+            }),
+            WaitKind::Placement => Self::Placement(PlacementWait {
+                kind: PlacementWaitKind::Placement,
+                started_at: wait.started_at,
+                ended_at: wait.ended_at,
+                blocked_by_sync: wait.blocked_by_sync,
+                reason: wait.reason,
+                withdrawn_job: wait.withdrawn_job,
+                episode_started_at: wait.episode_started_at,
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub(crate) struct RunStage {
-    pub waits: Vec<StageWait>,
+    pub waits: Vec<RunStageWait>,
     pub airbyte_job_id: Option<String>,
     pub stage: String,
     pub attempt: u32,
@@ -69,15 +135,20 @@ const RUN_COLUMNS: &str = "r.sync_id,r.tenant,r.connector,r.source_id,IF(r.ready
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
 }
-fn stage_status(r: &Record, now: DateTime<Utc>) -> String {
-    if r.status == "queued"
-        && waits(r).iter().any(|wait| {
-            wait.ended_at.is_none() && now - wait.started_at > chrono::Duration::hours(3)
+fn stage_status(status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String {
+    let episode = waits
+        .iter()
+        .filter_map(|wait| wait.episode_started_at)
+        .min();
+    if status == "queued"
+        && waits.iter().any(|wait| {
+            wait.ended_at.is_none()
+                && now - episode.unwrap_or(wait.started_at) > chrono::Duration::hours(3)
         })
     {
         return "wait_warning".into();
     }
-    r.status.clone()
+    status.into()
 }
 
 fn total(intervals: &mut [(DateTime<Utc>, DateTime<Utc>)]) -> u64 {
@@ -147,11 +218,11 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
             reported = r.records_reported;
         }
         stages.push(RunStage {
-            waits: stage_waits,
+            status: stage_status(&r.status, &stage_waits, now),
+            waits: stage_waits.into_iter().map(RunStageWait::from).collect(),
             airbyte_job_id: r.airbyte_job_id.clone(),
             stage: r.stage.clone(),
             attempt: r.attempt,
-            status: stage_status(r, now),
             queued_at: r.queued_at,
             started_at: r.started_at,
             finished_at: r.finished_at,
@@ -343,11 +414,43 @@ mod tests {
         for (minutes, expected) in [(179, "queued"), (180, "queued"), (181, "wait_warning")] {
             let now = start + chrono::Duration::minutes(minutes);
             assert_eq!(
-                stage_status(&record, now),
+                stage_status(&record.status, &waits(&record), now),
                 expected,
                 "waited {minutes} minutes"
             );
         }
+    }
+
+    #[test]
+    fn capacity_warning_uses_the_episode_across_withdrawals_and_unplaced_resends()
+    -> anyhow::Result<()> {
+        let at = |minutes| DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::minutes(minutes);
+        let mut waits = super::super::stored_waits(
+            &serde_json::json!([
+                {"kind": "placement", "started_at": at(1), "ended_at": at(20),
+                 "episode_started_at": at(1), "withdrawn_job": "19"},
+                {"kind": "placement", "started_at": at(161),
+                 "episode_started_at": at(2), "withdrawn_job": "20"}
+            ])
+            .to_string(),
+        )?;
+        for resent in [false, true] {
+            if resent {
+                waits[1].ended_at = Some(at(170));
+                waits.extend(super::super::stored_waits(
+                    &serde_json::json!([
+                        {"kind": "placement", "started_at": at(171)}
+                    ])
+                    .to_string(),
+                )?);
+            }
+            assert_eq!(stage_status("queued", &waits, at(181)), "queued");
+            assert_eq!(stage_status("queued", &waits, at(182)), "wait_warning");
+            assert_eq!(stage_status("loading", &waits, at(182)), "loading");
+        }
+        waits[2].ended_at = Some(at(182));
+        assert_eq!(stage_status("queued", &waits, at(183)), "queued");
+        Ok(())
     }
 
     #[test]
@@ -401,6 +504,10 @@ mod tests {
         let run = build(std::slice::from_ref(&cancelled), now);
         assert_eq!(run.wait_ms, Some(18 * 60 * 1000));
         assert_eq!(run.transform_ms, Some(0));
+        assert_eq!(
+            serde_json::json!(&run.stages[0].waits[0])["holder"],
+            "example"
+        );
 
         cancelled.waits = None;
         cancelled.started_at = Some(now);
@@ -411,16 +518,20 @@ mod tests {
         let to = now - chrono::Duration::seconds(8);
         cancelled.waits = Some(
             serde_json::json!([{
-                "kind": "placement", "started_at": from, "ended_at": to, "holder": null
+                "kind": "placement", "started_at": from, "ended_at": to,
+                "holder": "example-tenant-connection", "blocked_by_sync": true
             }])
             .to_string(),
         );
         let run = build(&[cancelled], now);
         assert_eq!(run.wait_ms, Some(12_000));
-        assert_eq!(
-            run.stages[0].waits[0].kind,
-            super::super::WaitKind::Placement
-        );
+        let payload = serde_json::json!(&run.stages[0].waits[0]);
+        assert_eq!(payload["kind"], "placement");
+        assert!(payload.get("holder").is_none());
+        assert_eq!(payload["blocked_by_sync"], true);
+        let mut invalid = payload;
+        invalid["holder"] = serde_json::json!("example-tenant-connection");
+        assert!(serde_json::from_value::<RunStageWait>(invalid).is_err());
     }
 
     #[test]

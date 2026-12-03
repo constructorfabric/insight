@@ -102,9 +102,14 @@ Connectors records check attempts separately.
 
 Bronze checks available CPU and memory on schedulable nodes that match the Airbyte node selector.
 The replication pod must tolerate a node's blocking taints before Bronze counts its available capacity.
-The trigger checks the initial submission. The poll step checks a resubmission after an Argo retry.
+The trigger checks the initial submission. The poll step checks each resubmission.
 A Pending Airbyte job pod delays submission up to `ingestion.airbyteSync.capacityCheck.pendingMaxAgeSeconds`.
 The default is 1800 seconds.
+The poll step withdraws a job when its first replication pod remains unschedulable for
+`ingestion.airbyteSync.capacityCheck.unschedulableSeconds`. The default is 300 seconds.
+Keep this threshold, the poll interval (30 seconds by default), and the time for cancellation well below Airbyte's not-started deadline.
+Bronze can submit again when a scheduled replication pod of another connection leaves or the next probe is due.
+The probe delay starts at the threshold and doubles after each withdrawal, up to 30 minutes.
 The capacity check logs the blocking pod's namespace, name, age, and `PodScheduled` reason.
 The size check includes matching cordoned and unready nodes and ignores `node.kubernetes.io/*` taints.
 It excludes nodes with other `NoSchedule` or `NoExecute` taints that the replication pod does not tolerate.
@@ -113,8 +118,12 @@ If matching nodes exist and the estimated replication pod cannot fit on any of t
 The Connectors page shows that the Airbyte pod is too large.
 Bronze checks again every 15 seconds when no node matches the selector or when capacity is temporarily unavailable.
 Set `ingestion.airbyteSync.capacityCheck.waitLimitSeconds` to limit the wait. The default is 21,600 seconds.
-The trigger or poll step stops the load at the limit. The Connectors page shows a capacity wait timeout.
-The step stops if `ingestion.airbyteSync.launchUnreadableSeconds` elapses without a sync submission or a no-fit check with a recorded wait.
+The wait limit applies across all withdrawals of the same sync.
+The trigger or poll step stops a queued load at the limit. The Connectors page shows a capacity wait timeout.
+The poll step continues to watch an active job after the limit.
+The trigger uses `ingestion.airbyteSync.launchUnreadableSeconds` as its outage limit.
+The poll step uses `ingestion.airbyteSync.statusUnreadableThresholdSeconds` for this limit.
+A sync submission or a capacity check with a recorded wait counts as progress.
 The exit log names the operation and the last error.
 The Connectors page shows `Waiting for cluster capacity` and includes this interval in queued time.
 

@@ -242,6 +242,7 @@ ingestion:
       tolerations: []
       podNamespaces: []
       pendingMaxAgeSeconds: 1800
+      unschedulableSeconds: 300
       waitLimitSeconds: 21600
       requests:
         orchestrator: {cpu: "1", memory: "2Gi"}

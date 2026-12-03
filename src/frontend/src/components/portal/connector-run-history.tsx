@@ -17,7 +17,11 @@ import {
   TooltipTrigger,
 } from "@gears-frontx/ui-kit";
 
-import type { ConnectorRun, SyncFact } from "@/api/connector-health-client";
+import type {
+  ConnectorRun,
+  ConnectorRunStage,
+  SyncFact,
+} from "@/api/connector-health-client";
 import {
   describeDuration,
   describeSync,
@@ -33,6 +37,7 @@ import {
   isActiveRun,
   queueDetails,
   queueSeverity,
+  representedJobs,
   runDuration,
   stageFailureDetails,
   stepDetail,
@@ -61,6 +66,7 @@ function StepEvent({
   duration,
   current,
   pending = false,
+  notes,
   children,
 }: {
   at: number | null;
@@ -69,6 +75,7 @@ function StepEvent({
   duration: number | null;
   current: boolean;
   pending?: boolean;
+  notes?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -128,6 +135,7 @@ function StepEvent({
       <span className="col-start-3 row-start-1 text-right whitespace-nowrap text-muted-foreground tabular-nums">
         {formatDuration(duration)}
       </span>
+      {notes}
     </li>
   );
 }
@@ -150,6 +158,40 @@ function QueuedEvent({
       </RunTooltip>
     </StepEvent>
   );
+}
+
+function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
+  const { t } = useTranslation();
+  return stages.flatMap((stage) => {
+    const waits = stage.waits ?? [];
+    return waits.map((wait, index) => {
+      if (wait.kind !== "placement" || !wait.withdrawn_job) return null;
+      const resent =
+        (stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job) ||
+        waits
+          .slice(index + 1)
+          .some(
+            (later) =>
+              later.kind === "placement" &&
+              later.withdrawn_job &&
+              later.withdrawn_job !== wait.withdrawn_job
+          );
+      const message = !wait.ended_at
+        ? "connectors.runs.withdrawn.waiting"
+        : resent
+          ? "connectors.runs.withdrawn.resent"
+          : "connectors.runs.withdrawn.closed";
+      return (
+        <p
+          key={`${stage.attempt}:${wait.withdrawn_job}:${wait.started_at}`}
+          className="col-span-3 wrap-anywhere text-muted-foreground"
+        >
+          {t(message)}
+          {wait.reason && ` • ${wait.reason}`}
+        </p>
+      );
+    });
+  });
 }
 
 function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
@@ -197,6 +239,15 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
                     {...event}
                     tone={state.tone}
                     pending={state.kind === "queued"}
+                    notes={
+                      step === "bronze" && (
+                        <WithdrawnLoads
+                          stages={run.stages.filter(
+                            (stage) => stage.stage === "bronze"
+                          )}
+                        />
+                      )
+                    }
                   >
                     <RunTooltip
                       lines={[
@@ -232,12 +283,10 @@ interface Props {
 }
 
 function recentHistory(runs: ConnectorRun[], syncs: SyncFact[], limit: number) {
-  const representedJobs = new Set(
-    runs.flatMap((run) => run.stages.map((stage) => stage.airbyte_job_id))
-  );
+  const jobs = new Set(runs.flatMap(representedJobs));
   const history: (ConnectorRun | SyncFact)[] = [
     ...runs,
-    ...syncs.filter((sync) => !representedJobs.has(sync.job_id)),
+    ...syncs.filter((sync) => !jobs.has(sync.job_id)),
   ];
   const start = (record: ConnectorRun | SyncFact) =>
     Date.parse(record.started_at ?? "") || 0;

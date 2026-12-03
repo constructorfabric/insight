@@ -123,8 +123,10 @@ request gets 401.
    for example "Latest 10 of 50 recorded".
 6. The timeline shows Bronze, Silver, Identity, and Gold. It distinguishes two wait reasons.
    These are a writer lock and cluster capacity.
-   The timeline counts the wait for cluster capacity before Airbyte submission as queued time.
-   A wait shows a warning after three hours.
+   The timeline counts capacity waits before and between Airbyte submissions as queued time.
+   The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
+   The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
+   For a writer lock, the warning starts after three hours of waiting.
 7. Before Gold succeeds, the service stops a workflow after more than six hours of waiting for a writer lock.
    Post-sync checks run without Argo synchronization.
    A wait for cluster capacity stops the load at the configured limit. The default is six hours.
@@ -134,9 +136,14 @@ request gets 401.
    It also keeps the latest successful run and older active runs until they finish.
    It removes expired runs with their attempts and waits.
    Run history persists after Argo deletes the workflow.
+   If the page has no readable run history, it uses the job history. That view counts all cancelled jobs as failed.
 9. The timeline distinguishes a pod killed for memory from ClickHouse error 241.
    It names the shared sync memory limit when ClickHouse reports that limit.
 10. If matching nodes exist, Bronze fails before submission when the estimated Airbyte pod cannot fit on any eligible node.
+    If the scheduler cannot place the first replication attempt for the configured interval, Bronze cancels the job and waits for capacity to send again.
+    The Bronze step shows one line for each withdrawn job. The line shows whether the sync waits to send again or has a new job.
+    If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+    In run history, a withdrawn job is part of its run and does not count as a failure.
     The size check accounts for scheduled workloads that stay on each node and excludes pods marked for deletion.
     The page shows this failure as a separate reason.
     Bronze waits when no node matches the selector or when capacity is temporarily unavailable.

@@ -920,7 +920,15 @@
       "queue_reason": {
         "lock": "Waiting for a lock",
         "lock_holder": "Waiting for a lock held by {{holder}}",
-        "placement": "Waiting for cluster capacity"
+        "placement": "Waiting for cluster capacity",
+        "placement_blocked_reason": "Waiting for cluster capacity — another sync is active ({{reason}})",
+        "placement_blocked": "Waiting for cluster capacity — another sync is active",
+        "placement_reason": "Waiting for cluster capacity ({{reason}})"
+      },
+      "withdrawn": {
+        "waiting": "Load cancelled: no room on a node. Waiting to send again.",
+        "resent": "Load cancelled: no room on a node. Sent again.",
+        "closed": "Load cancelled: no room on a node."
       },
       "reason": {
         "airbyte_launch_rejected": "Airbyte refused the sync request",

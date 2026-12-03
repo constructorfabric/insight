@@ -500,10 +500,20 @@ The size check excludes nodes with other blocking taints unless the configured t
 The check subtracts requests from visible, scheduled DaemonSet and mirror pods that are active and have no deletion timestamp.
 If matching nodes exist and none can hold the estimate, the step records `airbyte_pod_too_large` and fails before submission.
 If no node matches the selector, the step waits for capacity.
-The trigger or poll step times the wait from the Workflow annotation. The default limit is six hours.
+If the scheduler cannot place the first replication attempt for the configured interval, the poll step cancels the Airbyte job.
+The poll step uses its configured outage limit to wait for cancellation confirmation.
+After confirmation, the poll step waits for capacity and uses the existing admission check to send a new job.
+The Workflow annotation records the withdrawn job and the start of the capacity episode.
+It records the scheduler reason when available and a flag when another sync is active.
+The default wait limit is six hours from the start of the episode.
 At the limit, the step closes the wait and records `airbyte_capacity_wait_exceeded`.
 The step can stop the load when the observer is down.
 The launch claim closes the wait before job submission.
+The observer stores each observed withdrawal in the waits of the Bronze attempt for that Workflow execution.
+When the observer sees a withdrawal for the recorded job, it clears the job, start time, record count, and job reason from the attempt.
+The withdrawal record can precede cancel confirmation. If the poll step abandons the withdrawal, the observer removes the job ID from the wait.
+The service warns when an open wait belongs to a capacity episode that exceeds three hours.
+The episode includes later waits for the same execution, including a wait for placement of a new job.
 The observer closes an open wait when the Workflow ends and keeps the stage outcome.
 The observer keeps each connector instance's latest successful run when it prunes older runs.
 The observer uses the Workflow start time to distinguish Bronze attempts across Argo retries.
@@ -517,6 +527,13 @@ It reads the query log by the stage's `log_comment`.
 The observer records the largest query memory and preserves the pod memory failure reason.
 The observer deletes old completed runs in batches. The foreign key removes their attempts and waits.
 History reads use the instance index to select the latest run and the latest successful run.
+
+The history API returns the flag for a capacity wait and the holder for a writer lock.
+The Connectors page shows the scheduler reason and renders a generic label from the flag.
+The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
+If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
+If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
 
 ## 4. Compose Stand and CI
 

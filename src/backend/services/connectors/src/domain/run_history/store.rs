@@ -175,7 +175,9 @@ fn merge_capacity_wait(waits: &mut Vec<StageWait>, capacity: &StageWait) {
         .iter_mut()
         .find(|wait| wait.kind == capacity.kind && wait.started_at == capacity.started_at)
     {
-        existing.ended_at = capacity.ended_at.or(existing.ended_at);
+        let ended_at = capacity.ended_at.or(existing.ended_at);
+        existing.clone_from(capacity);
+        existing.ended_at = ended_at;
         return;
     }
     let index = waits.partition_point(|wait| wait.started_at <= capacity.started_at);
@@ -204,7 +206,15 @@ async fn save_stage(
     ))
     .one(tx)
     .await?;
+    let withdrawn_job = stage
+        .capacity_wait
+        .as_ref()
+        .and_then(|wait| wait.withdrawn_job.as_deref());
+    let withdraws_saved_job = stage.job.is_none()
+        && withdrawn_job.is_some()
+        && saved.as_ref().and_then(|row| row.airbyte_job_id.as_deref()) == withdrawn_job;
     if stage.finished_at.is_none()
+        && !withdraws_saved_job
         && saved.as_ref().is_some_and(|saved| {
             saved.finished_at.is_some()
                 && (stage.job.is_none()
@@ -245,6 +255,16 @@ async fn save_stage(
         .transpose()
         .map_err(|error| DbErr::Json(error.to_string()))?;
     let replace_resources = stage.stage != "bronze" || stage.actual_resources.is_some();
+    if withdraws_saved_job {
+        tx.execute_raw(sql(
+            "UPDATE ingestion_stage_attempts
+             SET airbyte_job_id=NULL, started_at=NULL, records_reported=NULL, reason=NULL
+             WHERE sync_id=? AND stage=? AND execution_key=?",
+            vec![uid.into(), stage.stage.into(), key.into()],
+        ))
+        .await?;
+    }
+
     tx.execute_raw(sql(
         format!("INSERT INTO ingestion_stage_attempts(sync_id,stage,attempt,status,queued_at,started_at,finished_at,waits,reason,connection_id,airbyte_job_id,records_reported,execution_key,query_pod,resources)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE

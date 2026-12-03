@@ -23,6 +23,7 @@ py-modules = [
     "airbyte_auth",
     "airbyte_estimate",
     "airbyte_launch",
+    "airbyte_requeue",
     "airbyte_resources",
     "airbyte_sync_poll",
     "airbyte_sync_trigger",

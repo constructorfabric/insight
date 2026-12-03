@@ -19,7 +19,7 @@ pub(super) struct PollEvidence {
 
 impl PollEvidence {
     pub(super) fn apply(&self, stage: &mut StageSnapshot, fallback_end: Option<DateTime<Utc>>) {
-        stage.started_at = timestamp(self.started_at);
+        stage.started_at = timestamp(self.started_at.filter(|at| *at > 0));
         stage.records = self.records_reported;
         let (status, default_reason) = match self.status.as_str() {
             "succeeded" => ("succeeded", None),
@@ -83,6 +83,7 @@ pub(super) fn parse_job(response: &Value, id: u64, connection: uuid::Uuid) -> Re
     let started_at = attempts
         .clone()
         .filter_map(|v| v["startedAt"].as_i64())
+        .filter(|at| *at > 0)
         .min();
     let last = attempts.max_by_key(|v| v["id"].as_u64());
     let records_reported = last.and_then(|v| {

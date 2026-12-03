@@ -348,11 +348,100 @@
         ],
         "type": "object"
       },
+      "LockWait": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "holder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LockWaitKind"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "LockWaitKind": {
+        "enum": [
+          "lock"
+        ],
+        "type": "string"
+      },
       "PendingReason": {
         "enum": [
           "no_cronworkflow",
           "awaiting_reconcile",
           "different_schedule"
+        ],
+        "type": "string"
+      },
+      "PlacementWait": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked_by_sync": {
+            "type": "boolean"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "episode_started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlacementWaitKind"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "withdrawn_job": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "started_at",
+          "blocked_by_sync"
+        ],
+        "type": "object"
+      },
+      "PlacementWaitKind": {
+        "enum": [
+          "placement"
         ],
         "type": "string"
       },
@@ -681,7 +770,7 @@
           },
           "waits": {
             "items": {
-              "$ref": "#/components/schemas/StageWait"
+              "$ref": "#/components/schemas/RunStageWait"
             },
             "type": "array"
           }
@@ -694,6 +783,23 @@
           "queued_at"
         ],
         "type": "object"
+      },
+      "RunStageWait": {
+        "discriminator": {
+          "mapping": {
+            "lock": "#/components/schemas/LockWait",
+            "placement": "#/components/schemas/PlacementWait"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LockWait"
+          },
+          {
+            "$ref": "#/components/schemas/PlacementWait"
+          }
+        ]
       },
       "ScheduleObservation": {
         "properties": {
@@ -860,35 +966,6 @@
         ],
         "type": "string"
       },
-      "StageWait": {
-        "properties": {
-          "ended_at": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "holder": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "kind": {
-            "$ref": "#/components/schemas/WaitKind"
-          },
-          "started_at": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "started_at"
-        ],
-        "type": "object"
-      },
       "SuspensionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1022,13 +1099,6 @@
           "window"
         ],
         "type": "object"
-      },
-      "WaitKind": {
-        "enum": [
-          "lock",
-          "placement"
-        ],
-        "type": "string"
       }
     },
     "securitySchemes": {

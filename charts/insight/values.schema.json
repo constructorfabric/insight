@@ -63,6 +63,7 @@
                   "items": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
                 },
                 "pendingMaxAgeSeconds": { "type": "integer", "minimum": 1 },
+                "unschedulableSeconds": { "type": "integer", "minimum": 1 },
                 "waitLimitSeconds": { "type": "integer", "minimum": 1 },
                 "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
                 "tolerations": {

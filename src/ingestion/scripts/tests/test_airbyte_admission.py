@@ -296,7 +296,7 @@ def test_capacity_reads_all_pages_of_the_configured_namespaces(
     monkeypatch.setenv("AIRBYTE_CAPACITY_NAMESPACES", "example-airbyte,example-app,example-airbyte")
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     admission = Admission(trigger.WorkflowLaunch())
-    assert admission.placement(PodRequest(cpu_millis=5000, memory_bytes=0)) is Capacity.WAIT
+    assert admission.placement(PodRequest(cpu_millis=5000, memory_bytes=0)).capacity is Capacity.WAIT
     assert responses == {}
 
 

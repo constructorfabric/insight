@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 use crate::domain::connector_schedules::resources::PARAMETER;
+use crate::domain::run_history::history::{PlacementWait, RunStageWait};
 
 fn at(hours: i64) -> DateTime<Utc> {
     DateTime::UNIX_EPOCH + chrono::Duration::hours(hours)
@@ -576,6 +577,550 @@ fn bronze_launch_mark(execution: i64, attempt: u32, job_id: u64) -> Value {
 }
 
 #[test]
+fn an_unconfirmed_withdrawal_keeps_the_airbyte_job_visible() -> Result<()> {
+    for terminated in [false, true] {
+        let mut replay = CapacityReplay::new(at(1))?;
+        replay.launch(1, Some(19), "accepted");
+        let mut wait = replay.wait(2, 1, Some(19));
+        wait["withdrawal_confirmed"] = json!(false);
+        replay.annotate("capacity-wait", wait);
+        if terminated {
+            replay.wf.data["status"]["phase"] = json!("Failed");
+            replay.wf.data["status"]["finishedAt"] = json!(at(3));
+        }
+        let (stage, lookup) = bronze::observation(
+            &replay.wf,
+            at(1),
+            &HashMap::new(),
+            terminated.then(|| at(3)),
+        );
+        assert!(lookup);
+        assert_eq!(stage.job, Some(19));
+        assert_eq!(
+            stage.capacity_wait.and_then(|wait| wait.withdrawn_job),
+            None
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Result<()> {
+    let text = "é".repeat(501);
+    for (field, invalid) in [
+        ("blocked_by_sync", json!("true")),
+        ("reason", json!(false)),
+        ("withdrawn_job", json!(-1)),
+        ("withdrawn_job", json!(0)),
+        ("withdrawn_job", json!("19")),
+        ("withdrawal_confirmed", json!("invalid")),
+        ("episode_started_at", json!("invalid")),
+        ("episode_started_at", json!(at(4))),
+    ] {
+        let mut wf = workflow(&json!({"phase":"Running", "startedAt":at(1)}))?;
+        let mut mark: Value = serde_json::from_str(&bronze_capacity_marker(1, 2, 3, None))?;
+        mark["holder"] = json!("example-tenant-connection");
+        mark["blocked_by_sync"] = json!(true);
+        mark["reason"] = json!(text);
+        mark["withdrawn_job"] = json!(19);
+        mark["withdrawal_confirmed"] = json!(true);
+        mark["episode_started_at"] = json!(at(2));
+        mark[field] = invalid;
+        wf.metadata.annotations.get_or_insert_default().insert(
+            "insight.cyberfabric.com/airbyte-capacity-wait".into(),
+            mark.to_string(),
+        );
+        let stage = bronze::snapshot(&wf, at(1), &HashMap::new(), None);
+        let wait = stage
+            .wait
+            .context("malformed metadata discarded the wait")?;
+        assert_eq!(stage.status, "queued", "{field}");
+        assert_eq!(wait.holder, None);
+        assert_eq!(wait.blocked_by_sync, field != "blocked_by_sync");
+        assert_eq!(
+            wait.reason.map(|text| text.chars().count()),
+            (field != "reason").then_some(500)
+        );
+        assert_eq!(
+            wait.withdrawn_job.as_deref(),
+            (!matches!(field, "withdrawn_job" | "withdrawal_confirmed")).then_some("19")
+        );
+        assert_eq!(
+            wait.episode_started_at,
+            (field != "episode_started_at").then_some(at(2))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_never_started_airbyte_job_has_no_start() -> Result<()> {
+    let connection = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb".parse()?;
+    for started_at in [None, Some(0), Some(at(2).timestamp())] {
+        let mut attempt = json!({"id": 0});
+        if let Some(started_at) = started_at {
+            attempt["startedAt"] = json!(started_at);
+        }
+        let response = json!({
+            "job": {"id": 19, "configId": connection, "configType": "sync", "status": "running"},
+            "attempts": [{"attempt": attempt}, {"attempt": {"id": 1, "startedAt": 0}}]
+        });
+        let mut stage = StageSnapshot::new("bronze", 1, at(1));
+        airbyte::parse_job(&response, 19, connection)?.apply(&mut stage, None);
+        let expected = started_at.filter(|at| *at > 0).map(|_| at(2));
+        assert_eq!(stage.started_at, expected, "{started_at:?}");
+
+        let evidence = json!({"job_id": 19, "status": "running", "started_at": started_at});
+        let evidence = serde_json::from_value::<airbyte::PollEvidence>(evidence)?;
+        evidence.apply(&mut stage, None);
+        assert_eq!(stage.started_at, expected, "{started_at:?}");
+    }
+    Ok(())
+}
+
+struct CapacityReplay {
+    wf: DynamicObject,
+    start: DateTime<Utc>,
+    native_job: Option<Value>,
+}
+
+impl CapacityReplay {
+    fn new(start: DateTime<Utc>) -> Result<Self> {
+        let mut wf = workflow(&json!({"phase": "Running", "startedAt": start}))?;
+        wf.metadata.uid = Some(uuid::Uuid::new_v4().to_string());
+        Ok(Self {
+            wf,
+            start,
+            native_job: None,
+        })
+    }
+
+    fn annotate(&mut self, key: &str, mut mark: Value) {
+        mark["workflow_uid"] = json!(self.wf.metadata.uid);
+        mark["workflow_started_at"] = json!(self.start);
+        self.wf.metadata.annotations.get_or_insert_default().insert(
+            format!("insight.cyberfabric.com/airbyte-{key}"),
+            mark.to_string(),
+        );
+    }
+
+    fn launch(&mut self, attempt: u32, job: Option<u64>, outcome: &str) {
+        self.annotate(
+            "launch",
+            json!({
+                "attempt": attempt, "job_id": job, "outcome": outcome,
+                "connection": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                "previous_job": 0, "deadline": 30.0, "read_deadline": 35.0,
+                "outcome_at": self.start
+            }),
+        );
+    }
+
+    fn wait(&mut self, attempt: u32, offset: i64, withdrawn: Option<u64>) -> Value {
+        let mut mark = json!({
+            "attempt": attempt,
+            "started_at": self.start + chrono::Duration::minutes(offset),
+            "episode_started_at": self.start,
+            "blocked_by_sync": true,
+            "reason": "Insufficient memory"
+        });
+        if let Some(job) = withdrawn {
+            mark["withdrawn_job"] = json!(job);
+            mark["withdrawal_confirmed"] = json!(true);
+            mark["withdrawn_pod"] = json!("example-pod");
+            mark["watched_pods"] = json!(["cccccccc-cccc-cccc-cccc-cccccccccccc"]);
+            mark["probe_delay_seconds"] = json!(300);
+            mark["next_probe_at"] = json!(self.start + chrono::Duration::minutes(offset + 5));
+        }
+        self.annotate("capacity-wait", mark.clone());
+        mark
+    }
+
+    fn evidence(&mut self, job: u64, status: &str, started: Option<DateTime<Utc>>) {
+        let started_at = started.map(|at| at.timestamp());
+        let ended_at = (status != "running").then(|| self.start.timestamp() + 1_500);
+        let records = if job == 19 { 7 } else { 42 };
+        if matches!(status, "running" | "cancelled") {
+            self.wf.data["status"]["nodes"]["poll"] = json!({
+                "type": "Pod", "templateName": "poll-job", "startedAt": self.start
+            });
+            self.native_job = Some(json!({
+                "job": {
+                    "id": job, "status": status, "configType": "sync",
+                    "configId": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+                },
+                "attempts": [{"attempt": {
+                    "id": 0, "startedAt": started_at, "endedAt": ended_at, "recordsSynced": records
+                }}]
+            }));
+            return;
+        }
+
+        self.native_job = None;
+        let evidence = json!({
+            "job_id": job, "status": status, "started_at": started_at,
+            "ended_at": ended_at, "records_reported": records
+        });
+        self.wf.data["status"]["nodes"]["poll"] = json!({
+            "type": "Pod", "templateName": "poll-job", "startedAt": self.start,
+            "outputs": {"parameters": [{"name": "airbyte-evidence", "value": evidence.to_string()}]}
+        });
+    }
+
+    async fn save(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        stand: &str,
+        now: DateTime<Utc>,
+        deleted: bool,
+    ) -> Result<()> {
+        let (mut run, _) = identity(&self.wf, now, deleted).context("missing Workflow identity")?;
+        let (mut stage, lookup) =
+            bronze::current_observation(&self.wf, run.created_at, &HashMap::new(), run.finished_at)
+                .context("missing Bronze observation")?;
+        if lookup {
+            let job = stage.job.context("job lookup needs a job ID")?;
+            let connection = stage
+                .connection
+                .as_deref()
+                .context("missing connection")?
+                .parse()?;
+            let response = self
+                .native_job
+                .as_ref()
+                .context("missing native Airbyte evidence")?;
+            airbyte::parse_job(response, job, connection)?.apply(&mut stage, run.finished_at);
+        }
+        run.stages.push(stage);
+        store::save(db, stand, &run, now).await?;
+        Ok(())
+    }
+}
+
+async fn replayed_bronze(
+    db: &sea_orm::DatabaseConnection,
+    stand: &str,
+) -> Result<super::super::history::RunStage> {
+    use std::sync::Arc;
+
+    use axum::{
+        Json, Router,
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+        routing::{get, post},
+    };
+    use toolkit::api::OpenApiRegistryImpl;
+    use tower::ServiceExt;
+
+    use crate::{
+        domain::connector_health::SyncHistoryResponse,
+        infra::{cluster::Cluster, identity::IdentityClient},
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let upstream = Router::new()
+        .route(
+            "/v1/me",
+            get(|| async {
+                Json(json!({"roles": [{"role_id": "a4d11000-0000-4000-8000-000000000001"}]}))
+            }),
+        )
+        .route(
+            "/",
+            post(|| async {
+                (
+                    StatusCode::NOT_FOUND,
+                    "Code: 60. DB::Exception: (UNKNOWN_TABLE)",
+                )
+            }),
+        );
+    let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await });
+
+    let mut cluster = Cluster::disabled();
+    cluster.namespace = stand.into();
+    cluster.client = Some(kube::Client::try_from(kube::Config::new(url.parse()?))?);
+    let app_state = Arc::new(AppState {
+        db: db.clone(),
+        ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            url.clone(),
+            "default",
+        )),
+        cluster,
+        identity: IdentityClient::new(&url)?,
+        schedule_slots: tokio::sync::Semaphore::new(1),
+    });
+    let app = crate::api::register_routes(Router::new(), &OpenApiRegistryImpl::new(), app_state);
+    let response = app
+        .oneshot(
+            Request::get("/v1/connector-health/jira/syncs?tenant_id=tenant&source_id=example")
+                .body(Body::empty())?,
+        )
+        .await?;
+    upstream.abort();
+    assert_eq!(response.status(), StatusCode::OK);
+    let history: SyncHistoryResponse =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await?)?;
+    assert_eq!(history.runs.len(), 1);
+    let [stage] = history
+        .runs
+        .into_iter()
+        .next()
+        .context("missing run")?
+        .stages
+        .try_into()
+        .map_err(|stages: Vec<_>| {
+            anyhow::anyhow!("expected one Bronze row, got {}", stages.len())
+        })?;
+    assert_eq!(stage.attempt, 1, "the Bronze ordinal stays the same");
+    Ok(stage)
+}
+
+async fn replay_wait_detail(
+    replay: &mut CapacityReplay,
+    wait: &mut Value,
+    db: &sea_orm::DatabaseConnection,
+    stand: &str,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let detail = wait.as_object_mut().context("invalid wait fixture")?;
+    detail.insert("holder".into(), json!("example-tenant-connection"));
+    for (blocked, reason) in [(true, Some("Insufficient CPU")), (false, None)] {
+        detail.insert("blocked_by_sync".into(), json!(blocked));
+        detail.insert("reason".into(), json!(reason));
+        replay.annotate("capacity-wait", json!(detail));
+        replay.save(db, stand, now, false).await?;
+        let stage = replayed_bronze(db, stand).await?;
+        assert_eq!(stage.waits.len(), 1);
+        assert!(matches!(
+            &stage.waits[0],
+            RunStageWait::Placement(PlacementWait { blocked_by_sync, reason: detail, .. })
+                if *blocked_by_sync == blocked && detail.as_deref() == reason
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn withdrawal_replaces_a_stale_job_and_keeps_each_resend_in_one_bronze_row() -> Result<()> {
+    use sea_orm_migration::MigratorTrait;
+
+    let db = sea_orm::Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let now =
+        DateTime::from_timestamp(Utc::now().timestamp(), 0).context("missing current time")?;
+    let start = now - chrono::Duration::minutes(30);
+    for (prior_status, second_withdrawal) in [
+        ("running", false),
+        ("cancelled", false),
+        ("cancelled", true),
+    ] {
+        let stand = uuid::Uuid::new_v4().to_string();
+        let mut replay = CapacityReplay::new(start)?;
+        replay.launch(1, Some(19), "accepted");
+        replay.evidence(19, prior_status, Some(start));
+        replay.save(&db, &stand, now, false).await?;
+        let before_wait = replayed_bronze(&db, &stand).await?;
+        assert_eq!(before_wait.airbyte_job_id.as_deref(), Some("19"));
+        assert_eq!(
+            before_wait.finished_at.is_some(),
+            prior_status == "cancelled"
+        );
+
+        let mut wait = replay.wait(2, 5, Some(19));
+        replay.save(&db, &stand, now, false).await?;
+        let queued = serde_json::to_value(replayed_bronze(&db, &stand).await?)?;
+        assert_eq!(queued["status"], "queued", "prior status: {prior_status}");
+        for field in [
+            "airbyte_job_id",
+            "started_at",
+            "finished_at",
+            "duration_ms",
+            "reason",
+        ] {
+            assert!(
+                queued[field].is_null(),
+                "old job retained {field}: {queued}"
+            );
+        }
+        assert_eq!(
+            queued["waits"],
+            json!([{
+                "kind": "placement", "started_at": start + chrono::Duration::minutes(5), "ended_at": null,
+                "blocked_by_sync": true, "reason": "Insufficient memory",
+                "withdrawn_job": "19", "episode_started_at": start
+            }])
+        );
+
+        replay_wait_detail(&mut replay, &mut wait, &db, &stand, now).await?;
+
+        wait["ended_at"] = json!(start + chrono::Duration::minutes(10));
+        replay.annotate("capacity-wait", wait);
+        replay.launch(2, Some(20), "accepted");
+        replay.evidence(
+            20,
+            if second_withdrawal {
+                "cancelled"
+            } else {
+                "succeeded"
+            },
+            Some(start + chrono::Duration::minutes(11)),
+        );
+        replay.save(&db, &stand, now, false).await?;
+        let final_job = if second_withdrawal {
+            let mut wait = replay.wait(3, 15, Some(20));
+            replay.save(&db, &stand, now, false).await?;
+            let queued = replayed_bronze(&db, &stand).await?;
+            assert_eq!(queued.status, "queued");
+            assert!(matches!(
+                &queued.waits[1],
+                RunStageWait::Placement(PlacementWait { withdrawn_job: Some(job), .. }) if job == "20"
+            ));
+            wait["ended_at"] = json!(start + chrono::Duration::minutes(20));
+            replay.annotate("capacity-wait", wait);
+            replay.launch(3, Some(21), "accepted");
+            replay.evidence(21, "succeeded", Some(start + chrono::Duration::minutes(21)));
+            replay.save(&db, &stand, now, false).await?;
+            "21"
+        } else {
+            "20"
+        };
+        let stage = replayed_bronze(&db, &stand).await?;
+        assert_eq!(stage.status, "succeeded");
+        assert_eq!(stage.airbyte_job_id.as_deref(), Some(final_job));
+        assert_eq!(
+            stage.started_at,
+            Some(start + chrono::Duration::minutes(if second_withdrawal { 21 } else { 11 }))
+        );
+        assert!(stage.reason.is_none());
+        assert_eq!(stage.waits.len(), if second_withdrawal { 2 } else { 1 });
+        assert!(stage.waits.iter().all(|wait| matches!(
+            wait,
+            RunStageWait::Placement(PlacementWait {
+                ended_at: Some(_),
+                ..
+            })
+        )));
+        let runs =
+            super::super::history::runs(&db, &stand, "jira", Some("tenant"), Some("example"))
+                .await?;
+        assert_eq!(runs[0].records_reported, Some(42));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn abandoned_withdrawal_restores_the_original_job_and_removes_its_attribution() -> Result<()>
+{
+    use sea_orm_migration::MigratorTrait;
+
+    let db = sea_orm::Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    for outcome in ["succeeded", "failed"] {
+        let stand = uuid::Uuid::new_v4().to_string();
+        let mut replay = CapacityReplay::new(at(1))?;
+        replay.launch(1, Some(19), "accepted");
+        replay.evidence(19, "running", None);
+        replay.save(&db, &stand, at(2), false).await?;
+        let withdrawal = replay.wait(2, 10, Some(19));
+        replay.save(&db, &stand, at(2), false).await?;
+
+        replay.annotate(
+            "capacity-wait",
+            json!({
+                "attempt": 1, "started_at": withdrawal["started_at"], "ended_at": at(2),
+                "episode_started_at": at(1), "probe_delay_seconds": 300,
+                "reason": "Insufficient memory", "holder": "example-main"
+            }),
+        );
+        for status in ["running", outcome] {
+            replay.evidence(19, status, Some(at(1)));
+            replay.save(&db, &stand, at(2), false).await?;
+            let stage = replayed_bronze(&db, &stand).await?;
+            assert_eq!(
+                stage.status,
+                if status == "running" {
+                    "loading"
+                } else {
+                    status
+                }
+            );
+            assert_eq!(stage.airbyte_job_id.as_deref(), Some("19"));
+            assert_eq!(stage.started_at, Some(at(1)));
+            assert_eq!(stage.waits.len(), 1);
+            assert!(matches!(
+                stage.waits[0],
+                RunStageWait::Placement(PlacementWait { ended_at: Some(end), withdrawn_job: None, .. }) if end == at(2)
+            ));
+            assert_eq!(
+                stage.reason.as_deref(),
+                (status == "failed").then_some("airbyte_job_failed")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn withdrawal_wait_closes_at_the_limit_or_when_the_workflow_disappears() -> Result<()> {
+    use sea_orm_migration::MigratorTrait;
+
+    let db = sea_orm::Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    for event in ["capacity limit", "watch deletion", "missed deletion"] {
+        let stand = uuid::Uuid::new_v4().to_string();
+        let mut replay = CapacityReplay::new(at(1))?;
+        replay.launch(1, Some(19), "accepted");
+        replay.evidence(19, "running", None);
+        replay.save(&db, &stand, at(2), false).await?;
+        let mut wait = replay.wait(2, 5, Some(19));
+        replay.save(&db, &stand, at(2), false).await?;
+
+        if event == "capacity limit" {
+            wait["ended_at"] = json!(at(7));
+            replay.annotate("capacity-wait", wait);
+            replay.launch(2, None, "capacity_wait_exceeded");
+            replay.wf.data["status"] =
+                json!({"startedAt": at(1), "phase": "Failed", "finishedAt": at(7)});
+            replay.save(&db, &stand, at(7), false).await?;
+        } else if event == "watch deletion" {
+            replay.save(&db, &stand, at(7), true).await?;
+        } else {
+            let entries = store::unsettled(&db, &stand).await?;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(
+                entries[0].job(),
+                None,
+                "no Airbyte lookup for a withdrawn job"
+            );
+            store::close_missing(&db, &entries[0].sync_id, at(7), None).await?;
+        }
+        let stage = replayed_bronze(&db, &stand).await?;
+        assert_eq!(stage.airbyte_job_id, None, "{event}");
+        assert_eq!(stage.waits.len(), 1, "{event}");
+        assert!(
+            matches!(
+                &stage.waits[0],
+                RunStageWait::Placement(PlacementWait { ended_at: Some(end), withdrawn_job: Some(job), .. })
+                    if *end == at(7) && job == "19"
+            ),
+            "{event}"
+        );
+        if event == "capacity limit" {
+            assert_eq!(stage.status, "failed");
+            assert_eq!(
+                stage.reason.as_deref(),
+                Some("airbyte_capacity_wait_exceeded")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn bronze_capacity_wait_is_a_placement_wait_for_the_current_execution_and_survives_six_hours()
 -> Result<()> {
     let mut workflow = workflow(&json!({"phase":"Running", "startedAt":at(2)}))?;
@@ -746,7 +1291,10 @@ async fn history_records_the_next_execution_after_bronze_stops_without_a_launch_
         (1, "failed", Some("stage_failed"))
     );
     assert_eq!(first.waits.len(), 1);
-    assert_eq!(first.waits[0].ended_at, Some(at(3)));
+    assert!(matches!(
+        first.waits[0],
+        RunStageWait::Placement(PlacementWait { ended_at: Some(end), .. }) if end == at(3)
+    ));
     assert_eq!(
         (
             retry.attempt,
@@ -756,14 +1304,10 @@ async fn history_records_the_next_execution_after_bronze_stops_without_a_launch_
         (2, "wait_warning", None)
     );
     assert_eq!(retry.waits.len(), 1);
-    assert_eq!(
-        (
-            retry.waits[0].kind,
-            retry.waits[0].started_at,
-            retry.waits[0].ended_at
-        ),
-        (WaitKind::Placement, at(5), None)
-    );
+    assert!(matches!(
+        retry.waits[0],
+        RunStageWait::Placement(PlacementWait { started_at, ended_at: None, .. }) if started_at == at(5)
+    ));
     Ok(())
 }
 
@@ -830,7 +1374,10 @@ async fn history_records_bronze_capacity_time_and_the_actual_pod_request_after_r
     let result = history::runs(&db, &stand, "jira", Some("tenant"), Some("example")).await?;
     let stage = &result[0].stages[0];
     assert_eq!(stage.waits.len(), 1);
-    assert_eq!(stage.waits[0].ended_at, Some(at(8)));
+    assert!(matches!(
+        stage.waits[0],
+        RunStageWait::Placement(PlacementWait { ended_at: Some(end), .. }) if end == at(8)
+    ));
     assert_eq!(result[0].wait_ms, Some(6 * 60 * 60 * 1000));
     assert_eq!(result[0].load_ms, Some(60 * 60 * 1000));
     let recorded = stage.resources.as_ref().context("missing resources")?;

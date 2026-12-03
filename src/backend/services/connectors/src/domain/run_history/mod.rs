@@ -5,23 +5,27 @@ mod store;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use super::connector_schedules::resources::Resources;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WaitKind {
     Lock,
     Placement,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StageWait {
     pub kind: WaitKind,
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
     pub holder: Option<String>,
+    #[serde(default)]
+    pub blocked_by_sync: bool,
+    pub reason: Option<String>,
+    pub withdrawn_job: Option<String>,
+    pub episode_started_at: Option<DateTime<Utc>>,
 }
 
 fn stored_waits(json: &str) -> serde_json::Result<Vec<StageWait>> {
@@ -45,6 +49,9 @@ fn stored_waits_preserve_current_kinds_alongside_retired_kinds() -> anyhow::Resu
     let waits = stored_waits(&entries.to_string())?;
     assert_eq!(waits.len(), 1);
     assert_eq!(waits[0].kind, WaitKind::Placement);
+    assert_eq!(waits[0].reason, None);
+    assert_eq!(waits[0].withdrawn_job, None);
+    assert_eq!(waits[0].episode_started_at, None);
     Ok(())
 }
 

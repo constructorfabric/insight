@@ -154,6 +154,7 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         "nodeSelector": {},
         "tolerations": [],
         "pendingMaxAgeSeconds": 1800,
+        "unschedulableSeconds": 300,
         "waitLimitSeconds": 21600,
         "requests": {
             "orchestrator": {"cpu": "1", "memory": "2Gi"},
@@ -181,6 +182,8 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         f"ingestion.airbyteSync.capacityCheck.tolerations={json.dumps(tolerations)}",
         "--set",
         "ingestion.airbyteSync.capacityCheck.pendingMaxAgeSeconds=300,ingestion.airbyteSync.capacityCheck.waitLimitSeconds=900",
+        "--set",
+        "ingestion.airbyteSync.capacityCheck.unschedulableSeconds=180",
     )
     separate_release = render("--set-string", "fullnameOverride=another")
     assert ("Lease", "another-airbyte-capacity") in separate_release and ("Lease", lease) not in separate_release
@@ -191,6 +194,7 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         assert settings["nodeSelector"] == {"pool": "jobs"}
         assert settings["tolerations"] == tolerations
         assert settings["pendingMaxAgeSeconds"] == 300
+        assert settings["unschedulableSeconds"] == 180
         assert settings["waitLimitSeconds"] == 900
         assert settings["requests"]["source"] == {"cpu": "1500m", "memory": "2Gi"}
     connector_config = yaml.safe_load(

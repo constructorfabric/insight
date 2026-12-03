@@ -94,6 +94,7 @@ class Metadata(Response):
 
 
 class PodMetadata(Metadata):
+    uid: str | None = None
     annotations: dict[str, str] = Field(default_factory=dict)
     owners: tuple[OwnerReference, ...] = Field(default=(), alias="ownerReferences")
     deleted_at: AwareDatetime | None = Field(default=None, alias="deletionTimestamp")
@@ -103,6 +104,8 @@ class Condition(Response):
     kind: str = Field(alias="type")
     status: str
     reason: str | None = None
+    message: str | None = None
+    transitioned_at: AwareDatetime | None = Field(default=None, alias="lastTransitionTime")
 
 
 class ContainerResources(Response):
@@ -147,16 +150,39 @@ class Pod(Response):
             Requests.read(self.spec.overhead),
         )
 
-    def blocks_airbyte_queue(self, namespace: str, now: datetime, max_age_seconds: int) -> bool:
+    def scheduling_condition(self) -> Condition | None:
+        return next((condition for condition in self.status.conditions if condition.kind == "PodScheduled"), None)
+
+    def unschedulable(self) -> Condition | None:
+        if self.metadata.deleted_at is not None or self.status.phase != "Pending" or self.spec.node:
+            return None
+        condition = self.scheduling_condition()
+        if condition is not None and condition.status == "False" and condition.reason == "Unschedulable":
+            return condition
+        return None
+
+    def active_airbyte_job(self, namespace: str) -> bool:
+        return (
+            self.metadata.namespace == namespace
+            and self.metadata.labels.get("airbyte") == "job-pod"
+            and bool(self.spec.node)
+            and self.status.phase not in {"Succeeded", "Failed"}
+        )
+
+    def blocks_airbyte_queue(
+        self, namespace: str, now: datetime, max_age_seconds: int, withdrawn_job: int | None = None
+    ) -> bool:
         if (
             self.metadata.namespace != namespace
             or self.metadata.labels.get("airbyte") != "job-pod"
             or self.status.phase != "Pending"
-            or self.spec.node is not None
+            or self.spec.node
+            or self.metadata.deleted_at is not None
+            or (withdrawn_job is not None and self.metadata.labels.get("job_id") == str(withdrawn_job))
         ):
             return False
 
-        scheduled = next((c for c in self.status.conditions if c.kind == "PodScheduled"), None)
+        scheduled = self.scheduling_condition()
         if scheduled is not None and scheduled.status == "True":
             return False
 
@@ -232,6 +258,13 @@ class Capacity(Enum):
     TOO_LARGE = "too_large"
 
 
+@dataclass(frozen=True)
+class Placement:
+    capacity: Capacity
+    active_jobs: tuple[Pod, ...] = ()
+    reason: str | None = None
+
+
 def placement(
     request: PodRequest,
     nodes: Iterable[Node],
@@ -241,24 +274,30 @@ def placement(
     pending_max_age_seconds: int = 1800,
     *,
     tolerations: tuple[Toleration, ...] = (),
-) -> Capacity:
+    withdrawn_job: int | None = None,
+) -> Placement:
     matching = [
         node for node in nodes if all(node.metadata.labels.get(key) == value for key, value in selector.items())
     ]
-    if not matching:
-        return Capacity.WAIT
-
     eligible = [node for node in matching if not node.has_blocking_taint(tolerations, ignore_conditions=True)]
     allocatable = {node.metadata.name: Requests.read(node.status.allocatable).to_pod_request() for node in eligible}
-    if not any(request.fits(available, NO_REQUEST) for available in allocatable.values()):
-        return Capacity.TOO_LARGE
+    if matching and not any(request.fits(available, NO_REQUEST) for available in allocatable.values()):
+        return Placement(Capacity.TOO_LARGE)
 
     now = datetime.now(UTC)
     used: dict[str, PodRequest] = {}
     permanent: dict[str, PodRequest] = {}
     queued = False
+    reason = None
+    active_jobs = []
     for pod in pods:
-        queued = pod.blocks_airbyte_queue(namespace, now, pending_max_age_seconds) or queued
+        if pod.active_airbyte_job(namespace):
+            active_jobs.append(pod)
+        if pod.blocks_airbyte_queue(namespace, now, pending_max_age_seconds, withdrawn_job):
+            queued = True
+            condition = pod.scheduling_condition()
+            if reason is None and condition is not None and condition.message:
+                reason = condition.message
         node = pod.spec.node
         if node is None or node not in allocatable or pod.status.phase in {"Succeeded", "Failed"}:
             continue
@@ -267,13 +306,15 @@ def placement(
         if pod.stays_on_node():
             permanent[node] = permanent.get(node, NO_REQUEST) + occupied
 
-    if not any(request.fits(available, permanent.get(node, NO_REQUEST)) for node, available in allocatable.items()):
-        return Capacity.TOO_LARGE
+    if matching and not any(
+        request.fits(available, permanent.get(node, NO_REQUEST)) for node, available in allocatable.items()
+    ):
+        return Placement(Capacity.TOO_LARGE)
     if not queued and any(
         node.schedulable()
         and not node.has_blocking_taint(tolerations)
         and request.fits(allocatable[node.metadata.name], used.get(node.metadata.name, NO_REQUEST))
         for node in eligible
     ):
-        return Capacity.FITS
-    return Capacity.WAIT
+        return Placement(Capacity.FITS, tuple(active_jobs))
+    return Placement(Capacity.WAIT, tuple(active_jobs), reason)

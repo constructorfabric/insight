@@ -82,13 +82,13 @@ def test_exact_fit_uses_bound_pods_in_any_namespace_and_ignores_terminal_pods() 
     pods.extend(pod(phase.lower(), on="fits", phase=phase) for phase in ("Succeeded", "Failed"))
     pods.append(pod("unbound", on=None))
     exact = PodRequest(cpu_millis=2700, memory_bytes=6 * 1024**3 - 32 * 1024**2)
-    assert placement(exact, nodes, pods, "example-airbyte", {}) is Capacity.FITS
-    assert placement(exact, nodes[:1], pods, "example-airbyte", {}) is Capacity.WAIT
+    assert placement(exact, nodes, pods, "example-airbyte", {}).capacity is Capacity.FITS
+    assert placement(exact, nodes[:1], pods, "example-airbyte", {}).capacity is Capacity.WAIT
     for request in (
         PodRequest(cpu_millis=2701, memory_bytes=exact.memory_bytes),
         PodRequest(cpu_millis=2700, memory_bytes=exact.memory_bytes + 1),
     ):
-        assert placement(request, nodes, pods, "example-airbyte", {}) is Capacity.WAIT, request
+        assert placement(request, nodes, pods, "example-airbyte", {}).capacity is Capacity.WAIT, request
 
 
 @pytest.mark.parametrize(
@@ -109,7 +109,8 @@ def test_exact_fit_uses_bound_pods_in_any_namespace_and_ignores_terminal_pods() 
 def test_only_eligible_nodes_offer_capacity(settings: dict[str, object], eligible: bool) -> None:
     request = PodRequest(cpu_millis=1, memory_bytes=1)
     assert (
-        placement(request, [node("example", **settings)], [], "example-airbyte", {"pool": "jobs"}) is Capacity.FITS
+        placement(request, [node("example", **settings)], [], "example-airbyte", {"pool": "jobs"}).capacity
+        is Capacity.FITS
     ) is eligible, settings
 
 
@@ -127,16 +128,16 @@ def test_unavailable_matching_node_sets_the_size_limit(settings: dict[str, objec
     request = PodRequest(cpu_millis=4000, memory_bytes=1)
     small = node("small", cpu="3")
     large = node("large", **settings)
-    assert placement(request, [small, large], [], "example-airbyte", {"pool": "jobs"}) is Capacity.WAIT
+    assert placement(request, [small, large], [], "example-airbyte", {"pool": "jobs"}).capacity is Capacity.WAIT
     other = node("other", pool="other")
-    assert placement(request, [small, other], [], "example-airbyte", {"pool": "jobs"}) is Capacity.TOO_LARGE
+    assert placement(request, [small, other], [], "example-airbyte", {"pool": "jobs"}).capacity is Capacity.TOO_LARGE
 
 
 @pytest.mark.parametrize("nodes", [[], [node("other", pool="other")]], ids=["no-nodes", "other-pool"])
 def test_capacity_waits_when_the_selector_matches_no_nodes(nodes: list[Node]) -> None:
     request = PodRequest(cpu_millis=4000, memory_bytes=1)
 
-    assert placement(request, nodes, [], "example-airbyte", {"pool": "jobs"}) is Capacity.WAIT
+    assert placement(request, nodes, [], "example-airbyte", {"pool": "jobs"}).capacity is Capacity.WAIT
 
 
 @pytest.mark.parametrize("effect", ["NoSchedule", "NoExecute"])
@@ -145,7 +146,7 @@ def test_foreign_taints_exclude_nodes_from_the_size_limit(effect: str) -> None:
     small = node("small", cpu="3")
     large = node("large", taints=[{"key": "example", "effect": effect}])
 
-    assert placement(request, [small, large], [], "example-airbyte", {"pool": "jobs"}) is Capacity.TOO_LARGE
+    assert placement(request, [small, large], [], "example-airbyte", {"pool": "jobs"}).capacity is Capacity.TOO_LARGE
 
 
 @pytest.mark.parametrize(
@@ -171,7 +172,7 @@ def test_matching_tolerations_include_dedicated_nodes_in_capacity(
     request = PodRequest(cpu_millis=4000, memory_bytes=1)
     tolerations = (Toleration.model_validate(settings),)
 
-    assert placement(request, nodes, [], "example-airbyte", {}, tolerations=tolerations) is expected
+    assert placement(request, nodes, [], "example-airbyte", {}, tolerations=tolerations).capacity is expected
 
 
 @pytest.mark.parametrize(
@@ -185,7 +186,7 @@ def test_permanent_pod_requests_reduce_the_size_limit(metadata: dict[str, object
     )
     request = PodRequest(cpu_millis=2701, memory_bytes=1)
     nodes = [node("example")]
-    assert placement(request, nodes, [permanent], "example-airbyte", {}) is Capacity.TOO_LARGE
+    assert placement(request, nodes, [permanent], "example-airbyte", {}).capacity is Capacity.TOO_LARGE
 
 
 @pytest.mark.parametrize(
@@ -216,7 +217,7 @@ def test_nonpermanent_pods_do_not_reduce_the_size_limit(
     )
     request = PodRequest(cpu_millis=2701, memory_bytes=1)
 
-    assert placement(request, [node("example")], [resident], "example-airbyte", {}) is expected
+    assert placement(request, [node("example")], [resident], "example-airbyte", {}).capacity is expected
 
 
 @pytest.mark.parametrize(
@@ -238,7 +239,7 @@ def test_only_unscheduled_airbyte_jobs_block_capacity(labels: dict[str, str], sc
     )
     request = PodRequest(cpu_millis=1, memory_bytes=1)
 
-    assert (placement(request, [node("example")], [pending], namespace, {}) is Capacity.FITS) is available
+    assert (placement(request, [node("example")], [pending], namespace, {}).capacity is Capacity.FITS) is available
 
 
 @pytest.mark.parametrize("age_seconds", [1799, 1800, 1801])
@@ -275,7 +276,7 @@ def test_old_pending_airbyte_pods_stop_holding_the_queue(
     request = PodRequest(cpu_millis=1, memory_bytes=1)
 
     expected = Capacity.WAIT if age_seconds <= 1800 else Capacity.FITS
-    assert placement(request, [node("example")], [pending], "airbyte", {}) is expected
+    assert placement(request, [node("example")], [pending], "airbyte", {}).capacity is expected
     lines = capsys.readouterr().err.splitlines()
     if expected is Capacity.WAIT:
         fields = json.loads(lines[-1])["fields"]

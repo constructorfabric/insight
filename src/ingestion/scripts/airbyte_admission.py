@@ -15,7 +15,7 @@ from airbyte_launch import CAPACITY_WAIT, CapacityWait, Launch, WorkflowLaunch, 
 from airbyte_resources import Response, parse
 from api_response import transient_error
 from capacity_lease import API_TIMEOUT_SECONDS, CapacityConfigurationError, HeldLease, Kubernetes, LeaseClient
-from pod_capacity import Capacity, Node, Pod, PodRequest, placement
+from pod_capacity import Node, Placement, Pod, PodRequest, placement
 from pydantic import Field
 
 CHECK_INTERVAL_SECONDS = 15
@@ -64,7 +64,7 @@ class Admission:
                 return
             query["continue"] = page.metadata.token
 
-    def placement(self, request: PodRequest) -> Capacity:
+    def placement(self, request: PodRequest, withdrawn_job: int | None = None) -> Placement:
         nodes = self._list("/api/v1/nodes", Page[Node])
         pods = itertools.chain.from_iterable(
             self._list(f"/api/v1/namespaces/{namespace}/pods", Page[Pod]) for namespace in self.namespaces
@@ -77,16 +77,28 @@ class Admission:
             self.settings.node_selector,
             self.settings.pending_max_age_seconds,
             tolerations=self.settings.tolerations,
+            withdrawn_job=withdrawn_job,
         )
 
-    def job_request(self, connection: UUID, job: int, deadline: float) -> PodRequest | None:
+    def active_jobs(self) -> tuple[Pod, ...]:
+        path = f"/api/v1/namespaces/{self.namespace}/pods"
+        pods = self._list(path, Page[Pod], "airbyte=job-pod")
+        return tuple(pod for pod in pods if pod.active_airbyte_job(self.namespace))
+
+    def replication_pods(
+        self, connection: UUID, job: int, *, deadline: float | None = None
+    ) -> Iterator[tuple[int, Pod]]:
         labels = f"job_id={job},connection_id={connection}"
         path = f"/api/v1/namespaces/{self.namespace}/pods"
-        candidates = (
-            (attempt, pod)
-            for pod in self._list(path, Page[Pod], labels, deadline=deadline)
-            if (attempt := replication_attempt(pod, job)) is not None
-        )
+        for pod in self._list(path, Page[Pod], labels, deadline=deadline):
+            if (attempt := replication_attempt(pod, job)) is not None:
+                yield attempt, pod
+
+    def current_replication(self, connection: UUID, job: int) -> tuple[int, Pod] | None:
+        return max(self.replication_pods(connection, job), key=lambda candidate: candidate[0], default=None)
+
+    def job_request(self, connection: UUID, job: int, deadline: float) -> PodRequest | None:
+        candidates = self.replication_pods(connection, job, deadline=deadline)
         match = min(candidates, key=lambda candidate: candidate[0], default=None)
         return match[1].request() if match is not None else None
 
@@ -154,7 +166,7 @@ class CheckOutage:
         self.since = None
 
 
-def replication_attempt(pod: Pod, job: int) -> int | None:
+def replication_attempt(pod: Pod, job: int | str) -> int | None:
     attempt = pod.metadata.labels.get("attempt_id", "")
     if not attempt.isascii() or not attempt.isdecimal():
         return None
@@ -192,17 +204,29 @@ def next_attempt(metadata: WorkflowMetadata, prior: Launch | None, *, capacity: 
     return attempt
 
 
-def start_wait(store: WorkflowLaunch, metadata: WorkflowMetadata, attempt: int) -> CapacityWait | None:
+def start_wait(
+    store: WorkflowLaunch,
+    metadata: WorkflowMetadata,
+    attempt: int,
+    *,
+    reason: str | None = None,
+    blocked_by_sync: bool = False,
+) -> tuple[CapacityWait | None, bool]:
     if metadata.started_at is None:
-        return None
+        return None, False
     existing = capacity_wait(metadata, attempt)
     if existing is not None:
-        return existing
-    wait = CapacityWait(
-        workflow_uid=metadata.uid,
-        workflow_started_at=metadata.started_at,
-        attempt=attempt,
-        started_at=max(metadata.started_at, datetime.now(UTC)),
-    )
-    store.write_annotations(metadata, {CAPACITY_WAIT: wait.model_dump_json()})
-    return wait
+        wait = existing.model_copy(update={"reason": reason, "blocked_by_sync": blocked_by_sync})
+        if wait == existing:
+            return existing, False
+    else:
+        wait = CapacityWait(
+            workflow_uid=metadata.uid,
+            workflow_started_at=metadata.started_at,
+            attempt=attempt,
+            started_at=max(metadata.started_at, datetime.now(UTC)),
+            reason=reason,
+            blocked_by_sync=blocked_by_sync,
+        )
+    store.write_annotations(metadata, {CAPACITY_WAIT: wait.mark_json()})
+    return wait, True

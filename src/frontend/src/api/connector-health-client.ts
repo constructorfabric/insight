@@ -20,13 +20,22 @@ export interface SyncFact {
   records_reported?: number | null;
 }
 
+type ConnectorRunWait = {
+  started_at: string;
+  ended_at?: string | null;
+} & (
+  | { kind: "lock"; holder?: string | null }
+  | {
+      kind: "placement";
+      blocked_by_sync?: boolean;
+      reason?: string | null;
+      withdrawn_job?: string | null;
+      episode_started_at?: string | null;
+    }
+);
+
 export interface ConnectorRunStage {
-  waits?: {
-    kind: "lock" | "placement";
-    holder?: string | null;
-    started_at: string;
-    ended_at?: string | null;
-  }[];
+  waits?: ConnectorRunWait[];
   stage: string;
   attempt: number;
   airbyte_job_id?: string | null;

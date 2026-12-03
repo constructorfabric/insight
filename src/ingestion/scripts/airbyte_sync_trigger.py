@@ -39,13 +39,21 @@ from airbyte_launch import (
     Launch,
     WorkflowLaunch,
     WorkflowMetadata,
-    WorkflowReadTimeout,
     read_claim,
+)
+from airbyte_requeue import (
+    abandon_withdrawal,
+    commit_wait,
+    finish_withdrawal,
+    has_other_sync,
+    resend_ready,
+    scheduling_reason,
+    superseded_wait,
 )
 from airbyte_resources import AirbyteResources, Sizes, parse
 from api_response import capacity_check_enabled, parse_response, transient_error
 from capacity_lease import CapacityConfigurationError, HeldLease, LeaseLost
-from pod_capacity import Capacity
+from pod_capacity import Capacity, Placement
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, ValidationError
 
 REJECTED = 42
@@ -308,10 +316,12 @@ def launch(
     read_deadline = (
         time.monotonic() + workflow_read_seconds if workflow_read_seconds and workflow_read_seconds > 0 else None
     )
-    outage = CheckOutage(unreadable_window)
+    outage_seconds = workflow_read_seconds or unreadable_window
+    outage = CheckOutage(outage_seconds)
     capacity = None
     conflicts = 0
     initial_read = True
+    confirmed_withdrawal = None
     while conflicts < WRITE_ATTEMPTS:
         started = time.monotonic()
         claim_written = False
@@ -326,8 +336,24 @@ def launch(
                 raise RuntimeError("Workflow start is unavailable")
             prior = read_claim(metadata, connection)
             previous_job = None
+            withdrawal = superseded_wait(metadata, prior) if capacity_enabled else None
             operation = "Check the previous Airbyte job"
-            if prior is not None and (
+            if withdrawal is not None and prior is not None:
+                if capacity is None:
+                    capacity = Admission(store)
+                if not withdrawal.withdrawal_confirmed:
+                    operation = "Confirm the Airbyte job withdrawal"
+                    if not finish_withdrawal(capacity, url, oauth_token, prior, withdrawal, jobs, outage_seconds):
+                        if abandon_withdrawal(store, metadata, withdrawal, prior.attempt):
+                            return prior
+                        conflicts += 1
+                    else:
+                        confirmed = withdrawal.model_copy(update={"withdrawal_confirmed": True})
+                        if not commit_wait(store, metadata, confirmed):
+                            conflicts += 1
+                    continue
+                confirmed_withdrawal = withdrawal.withdrawn_job
+            elif prior is not None and (
                 prior.workflow_started_at == metadata.started_at
                 or (
                     prior.outcome not in {"rejected", "unconfirmed", "pod_too_large", "capacity_wait_exceeded"}
@@ -356,7 +382,7 @@ def launch(
                     workflow_started_at=metadata.started_at,
                     attempt=attempt,
                     connection=connection,
-                    previous_job=0,
+                    previous_job=confirmed_withdrawal or 0,
                     deadline=now + window,
                     read_deadline=now + unreadable_window,
                     outcome="capacity_wait_exceeded",
@@ -383,15 +409,26 @@ def launch(
                 token = oauth_token()
                 operation = "Prepare the Airbyte sync"
                 previous_job = prepare(url, token, connection, previous_job, sizes)
+                if withdrawal is not None and withdrawal.withdrawn_job is not None:
+                    previous_job = max(previous_job, withdrawal.withdrawn_job)
                 estimated = None
-                placement = Capacity.FITS
+                placement = Placement(Capacity.FITS)
+                ready = True
                 if capacity is not None:
                     operation = "Estimate the Airbyte pod request"
                     estimated = estimate(AirbyteResources(request, url), token, connection, capacity.settings.requests)
                     operation = "Check the capacity of the cluster"
-                    placement = capacity.placement(estimated)
-                if placement is not Capacity.WAIT:
-                    if lease is not None and placement is Capacity.FITS:
+                    withdrawn_job = withdrawal.withdrawn_job if withdrawal is not None else None
+                    placement = capacity.placement(estimated, withdrawn_job)
+                    if withdrawal is not None and placement.capacity is Capacity.FITS:
+                        ready = resend_ready(
+                            withdrawal,
+                            placement.active_jobs,
+                            datetime.now(UTC),
+                            capacity.settings.unschedulable_seconds,
+                        )
+                if placement.capacity is not Capacity.WAIT and ready:
+                    if lease is not None and placement.capacity is Capacity.FITS:
                         operation = "Check the Lease submission budget"
                         lease.ensure_held(CLAIM_WRITE_TIMEOUT_SECONDS + REQUEST_TIMEOUT_SECONDS)
                     if wait_deadline is not None and datetime.now(UTC) >= wait_deadline:
@@ -407,7 +444,7 @@ def launch(
                         read_deadline=now + unreadable_window,
                         estimated_pod_request=estimated,
                     )
-                    if placement is Capacity.TOO_LARGE:
+                    if placement.capacity is Capacity.TOO_LARGE:
                         claim = claim.model_copy(update={"outcome": "pod_too_large", "outcome_at": datetime.now(UTC)})
                     operation = "Write the Workflow launch claim"
                     try:
@@ -417,7 +454,7 @@ def launch(
                             raise
                         conflicts += 1
                         continue
-                    if placement is Capacity.TOO_LARGE:
+                    if placement.capacity is Capacity.TOO_LARGE:
                         return claim
                     claim_written = True
                     observation_deadline = time.monotonic() + POD_OBSERVATION_SECONDS
@@ -429,13 +466,19 @@ def launch(
                     return save_receipt(store, claim, result)
 
             operation = "Record the Workflow capacity wait"
+            blocked_by_sync = has_other_sync(placement.active_jobs, connection)
+            reason = withdrawal.reason if withdrawal is not None else scheduling_reason(placement.reason)
             try:
-                wait = start_wait(store, metadata, attempt)
+                wait, wait_written = start_wait(
+                    store, metadata, attempt, reason=reason, blocked_by_sync=blocked_by_sync
+                )
             except urllib.error.HTTPError as error:
                 if error.code != 409:
                     raise
                 conflicts += 1
                 continue
+            if wait_written:
+                conflicts = 0
             if capacity is not None and wait is not None:
                 wait_deadline = wait.deadline(capacity.settings.wait_limit_seconds)
             outage.progressed()
@@ -445,7 +488,7 @@ def launch(
                 insight_logging.configure("airbyte-sync").warning(
                     "The Airbyte capacity Lease operation did not complete.", extra={"error_type": type(error).__name__}
                 )
-        except (CapacityUnreadable, WorkflowReadTimeout):
+        except CapacityUnreadable:
             raise
         except OSError as error:
             if claim_written or (initial_read and workflow_read_seconds is not None):

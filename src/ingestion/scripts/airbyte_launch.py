@@ -8,12 +8,23 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from api_response import capacity_check_enabled, parse_response, response_errors, transient_error
 from pod_capacity import PodRequest
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    StrictBool,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+    model_validator,
+)
 
 ANNOTATION = "insight.cyberfabric.com/airbyte-launch"
 CAPACITY_WAIT = "insight.cyberfabric.com/airbyte-capacity-wait"
@@ -55,6 +66,16 @@ class Launch(BaseModel):
         return self
 
 
+def optional_wait_field(value: object, validate: ValidatorFunctionWrapHandler) -> object:
+    try:
+        return validate(value)
+    except ValidationError:
+        return None
+
+
+type OptionalWaitField[T] = Annotated[T | None, WrapValidator(optional_wait_field)]
+
+
 class CapacityWait(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -63,9 +84,27 @@ class CapacityWait(BaseModel):
     attempt: PositiveInt
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
+    reason: OptionalWaitField[str] = None
+    blocked_by_sync: OptionalWaitField[StrictBool] = False
+    withdrawn_job: OptionalWaitField[PositiveInt] = None
+    withdrawal_confirmed: OptionalWaitField[StrictBool] = None
+    episode_started_at: OptionalWaitField[AwareDatetime] = None
+    withdrawn_pod: OptionalWaitField[str] = None
+    watched_pods: OptionalWaitField[tuple[str, ...]] = None
+    probe_delay_seconds: OptionalWaitField[PositiveInt] = None
+    next_probe_at: OptionalWaitField[AwareDatetime] = None
+
+    def episode_origin(self) -> datetime:
+        origin = self.episode_started_at
+        if origin is not None and self.workflow_started_at <= origin <= self.started_at:
+            return origin
+        return self.started_at
 
     def deadline(self, limit_seconds: int) -> datetime | None:
-        return self.started_at + timedelta(seconds=limit_seconds) if self.ended_at is None else None
+        return self.episode_origin() + timedelta(seconds=limit_seconds) if self.ended_at is None else None
+
+    def mark_json(self) -> str:
+        return self.model_dump_json(exclude_none=True, exclude_defaults=True)
 
     @model_validator(mode="after")
     def validate_interval(self) -> Self:
@@ -154,7 +193,7 @@ class WorkflowLaunch:
     def write_with_wait(self, metadata: WorkflowMetadata, launch: Launch, wait: CapacityWait) -> None:
         self.write_annotations(
             metadata,
-            {ANNOTATION: launch.mark_json(), CAPACITY_WAIT: wait.model_dump_json()},
+            {ANNOTATION: launch.mark_json(), CAPACITY_WAIT: wait.mark_json()},
             timeout=CLAIM_WRITE_TIMEOUT_SECONDS,
         )
 
