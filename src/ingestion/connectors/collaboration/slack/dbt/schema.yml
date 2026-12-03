@@ -85,6 +85,10 @@ models:
       user_id): the email, the display_name and the ADR-0002 id binding row.
       A deactivated member keeps its binding. Unioned into silver.identity_inputs.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null

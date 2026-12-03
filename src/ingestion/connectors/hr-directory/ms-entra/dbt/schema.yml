@@ -17,6 +17,11 @@ models:
     description: >
       SCD2 append-only snapshot of MS Entra users. Captures changes in tracked fields (UPN, mail, displayName, employeeId, accountEnabled, onPremisesSamAccountName, etc.) so the Identity Manager can observe identity changes over time.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
       - name: unique_key
         description: Composite (tenant, source, oid, _row_hash) snapshot key.
         tests:

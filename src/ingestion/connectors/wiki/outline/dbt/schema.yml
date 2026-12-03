@@ -56,6 +56,11 @@ models:
       Contributes `email` and `display_name` (from `name`) value types plus
       the canonical `id` binding row. Deactivation triggered when
       `is_suspended=true`.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
 
   - name: outline__wiki_pages
     description: >

@@ -95,7 +95,7 @@ def test_a_connector_with_absent_bronze_is_left_out_with_its_reason(fresh_instal
 
 
 def test_a_connector_with_empty_bronze_is_left_out_with_its_reason(fresh_install: Warehouse) -> None:
-    _bronze(fresh_install, *ISSUETYPES_BRONZE, "unique_key String")
+    _bronze(fresh_install, *ISSUETYPES_BRONZE, "unique_key String, insight_tenant_id Nullable(String)")
 
     report = unbuildable(fresh_install)
 
@@ -195,10 +195,15 @@ def test_a_contributor_outside_the_run_and_not_materialised_does_not_feed_its_cl
 def test_bronze_with_rows_the_model_cannot_read_still_fails(fresh_install: Warehouse) -> None:
     # Rows present, columns missing: the model is buildable by every rule here,
     # so its failure must reach the run, loudly.
-    _bronze(fresh_install, *ISSUETYPES_BRONZE, "unique_key String", engine="ReplacingMergeTree")
+    _bronze(
+        fresh_install,
+        *ISSUETYPES_BRONZE,
+        "unique_key String, insight_tenant_id Nullable(String)",
+        engine="ReplacingMergeTree",
+    )
     fresh_install.execute(
-        "INSERT INTO {database:Identifier}.{table:Identifier} VALUES ('it-1', 'raw-1', now64(3), '{}', 1)",
-        {"database": ISSUETYPES_BRONZE[0], "table": ISSUETYPES_BRONZE[1]},
+        "INSERT INTO {database:Identifier}.{table:Identifier} VALUES ('it-1', {tenant:String}, 'raw-1', now64(3), '{}', 1)",
+        {"database": ISSUETYPES_BRONZE[0], "table": ISSUETYPES_BRONZE[1], "tenant": TENANT},
     )
 
     assert ISSUETYPES_MODEL not in unbuildable(fresh_install)

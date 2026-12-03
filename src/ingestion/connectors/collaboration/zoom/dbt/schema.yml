@@ -197,6 +197,10 @@ models:
       Unioned into silver.identity_inputs; an operator's binding is what makes
       the guest's meetings attribute.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null
@@ -212,3 +216,10 @@ models:
         tests:
           - accepted_values:
               values: ['display_name']
+
+  - name: zoom__identity_inputs
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null

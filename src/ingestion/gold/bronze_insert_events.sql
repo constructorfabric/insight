@@ -75,6 +75,7 @@
 -- system.part_log, which is disabled on the clusters.
 {% if bronze_tables > 0 %}
 SELECT
+    insight_tenant_id                                  AS insight_tenant_id,
     toString(_database)                                AS source_database,
     replaceOne(toString(_database), 'bronze_', '')     AS connector,
     toString(_table)                                   AS stream,
@@ -87,6 +88,7 @@ WHERE position(toString(_table), '__tenant_') = 0
 -- Nothing has been ingested yet. Same columns and types, no rows, so every
 -- consumer reads "no extraction activity" instead of erroring.
 SELECT
+    CAST('' AS Nullable(String))   AS insight_tenant_id,
     CAST('' AS String)             AS source_database,
     CAST('' AS String)             AS connector,
     CAST('' AS String)             AS stream,

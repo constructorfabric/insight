@@ -17,6 +17,11 @@ models:
     description: >
       SCD2 append-only snapshot of Active Directory users. Captures changes in tracked fields (UPN, mail, displayName, employeeId, accountEnabled, sAMAccountName, etc.) so the Identity Manager can observe identity changes over time.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
       - name: unique_key
         description: Composite (tenant, source, objectGUID, _row_hash) snapshot key.
         tests:
@@ -139,5 +144,12 @@ models:
         tests:
           - not_null
       - name: claim_action
+        tests:
+          - not_null
+
+  - name: active_directory__manager_identity_inputs
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
         tests:
           - not_null

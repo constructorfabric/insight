@@ -182,6 +182,10 @@ models:
   - name: github__identity_inputs
     description: "E-mail claims against GitHub accounts -> staging, feeds silver.identity_inputs"
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        data_tests:
+          - not_null
       - name: unique_key
         description: "One claim per (tenant, source, account, value_type, operation, value)"
         data_tests:

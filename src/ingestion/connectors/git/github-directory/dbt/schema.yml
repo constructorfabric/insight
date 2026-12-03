@@ -40,6 +40,8 @@ models:
           - unique
       - name: insight_tenant_id
         description: "Insight tenant receiving the observation."
+        tests:
+          - not_null
       - name: insight_source_id
         description: "Connector instance that produced the observation."
       - name: insight_source_type

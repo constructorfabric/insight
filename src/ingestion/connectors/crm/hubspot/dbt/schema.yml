@@ -305,13 +305,29 @@ models:
 
   - name: hubspot__owners_snapshot
     description: "SCD2 snapshot of owner email, display name and archive state"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
 
   - name: hubspot__owners_fields_history
     description: "Field-level change log of hubspot__owners_snapshot"
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
 
   - name: hubspot__identity_inputs
     description: "HubSpot owners, live and archived → identity_inputs (email, display_name)"
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
       - name: insight_source_type
         tests:
           - accepted_values: { values: ['hubspot'] }

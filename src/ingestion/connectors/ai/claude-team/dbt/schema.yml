@@ -355,6 +355,11 @@ models:
       SCD2 snapshot of the member roster. Appends a new row when
       `email_address` or `full_name` changes for a given account.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
       - name: unique_key
         tests:
           - not_null
@@ -363,6 +368,12 @@ models:
     description: >
       Field-level change log derived from the members snapshot. One row per
       changed field per version transition.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
 
   - name: claude_team__identity_inputs
     description: >
@@ -370,3 +381,8 @@ models:
       Contributes `email` and `display_name` value types plus the canonical
       `id` binding row. Not a roster emitter: the connector observes accounts,
       it does not assert who exists.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null

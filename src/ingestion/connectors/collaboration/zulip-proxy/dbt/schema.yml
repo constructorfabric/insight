@@ -44,6 +44,11 @@ models:
       Identity Manager input rows emitted from the user fields-history.
       Contributes `email` and `full_name` value types plus the canonical
       `id` binding row. Deactivation triggered when `is_active=false`.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
 
   - name: zulip_proxy__collab_chat_activity
     description: >

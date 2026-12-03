@@ -162,6 +162,11 @@ models:
           - not_empty
   - name: jira__identity_inputs
     description: "Identity-resolution inputs from the Jira user profile history (email, display_name, id binding). Unioned into silver.identity_inputs via the silver:identity_inputs tag."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
   - name: jira__project_visibility_state
     description: "Current visibility per ever-seen project: is_visible + project_status derived from the jira_project_visibility census (absent from the latest generation = not visible). Input to the SCD2 snapshot."
     columns:
@@ -172,8 +177,20 @@ models:
           - not_empty
   - name: jira__project_visibility_snapshot
     description: "Append-only SCD2 over project visibility — a version per is_visible/project_status flip. Permanent record of when the account gained or lost sight of a project."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__project_visibility_history
     description: "Per-field change events (is_visible, project_status: old → new @ ts) derived from the visibility snapshot."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__issue_availability_state
     description: "Current availability per ever-seen issue (present / deleted / archived / trashed / access_lost / unobserved), classified from the jira_issue_census absence against the project visibility roster. See specs/DELETION-AND-VISIBILITY.md."
     columns:
@@ -184,8 +201,20 @@ models:
           - not_empty
   - name: jira__issue_availability_snapshot
     description: "Append-only SCD2 over issue availability — a version per state flip. Deletion is recorded here as an event in the issue's history, never as a physical delete."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__issue_availability_history
     description: "Per-issue availability transition events (availability: old → new @ detection time) derived from the availability snapshot."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__availability_events
     description: "Availability transitions as synthetic field-history events (field_id='availability', event_kind='availability'). Unioned into silver.class_task_field_history so an issue's whole lifecycle — including deletion and lost access — lives in one source-agnostic table."
     columns:
@@ -204,8 +233,20 @@ models:
           - not_empty
   - name: jira__comment_snapshot
     description: "Append-only SCD2 over comment state — a version per edit (updated_at) or deletion flip."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__comment_lifecycle_history
     description: "Per-field transitions derived from the comment snapshot; raw input for the lifecycle events."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__comment_lifecycle_events
     description: "Comment add/set/remove as field-history events (field_id='comment', event_kind='lifecycle'); value carries the comment id — the lookup key into class_task_comments. Unioned into silver.class_task_field_history."
     columns:
@@ -224,8 +265,20 @@ models:
           - not_empty
   - name: jira__worklog_snapshot
     description: "Append-only SCD2 over worklog state — a version per edit (updated_at / seconds / started) or deletion flip."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__worklog_lifecycle_history
     description: "Per-field transitions derived from the worklog snapshot; raw input for the lifecycle events."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
   - name: jira__worklog_lifecycle_events
     description: "Worklog add/set/remove as field-history events (field_id='worklog', event_kind='lifecycle'); value carries the worklog id — the lookup key into class_task_worklogs; remove is dated by the /worklog/deleted tombstone when available. Unioned into silver.class_task_field_history."
     columns:
@@ -460,6 +513,22 @@ models:
           - not_null
           - not_empty
   - name: jira__task_field_current_text
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+
+  - name: jira__users_snapshot
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+
+  - name: jira__users_fields_history
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."

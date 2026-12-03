@@ -202,6 +202,10 @@ models:
   - name: gitlab__identity_inputs
     description: "E-mail and display-name claims against GitLab accounts -> staging, feeds silver.identity_inputs"
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        data_tests:
+          - not_null
       - name: unique_key
         description: "One claim per (tenant, source, account, value_type, operation, value)"
         data_tests:

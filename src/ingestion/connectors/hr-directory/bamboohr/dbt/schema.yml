@@ -42,6 +42,8 @@ models:
           - unique
       - name: insight_tenant_id
         description: "Insight tenant receiving the observation."
+        tests:
+          - not_null
       - name: insight_source_id
         description: "Connector instance that produced the observation."
       - name: insight_source_type
@@ -219,6 +221,11 @@ models:
     description: >
       SCD2 append-only snapshot of BambooHR employees. A new version is appended when any field of the raw_data payload changes, except lastChanged, which BambooHR moves on its own.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
       - name: unique_key
         tests:
           - not_null
