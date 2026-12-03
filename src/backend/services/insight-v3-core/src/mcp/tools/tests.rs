@@ -13,7 +13,7 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::access::PersonId;
-use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem};
+use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem, WidgetSize};
 use crate::domain::personal::{Direction, MetricFormat, PersonalSettings};
 use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::catalog::{Catalog, Column, Layer, TableSchema};
@@ -970,12 +970,14 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
                         }),
                         Item::Widget(WidgetItem {
                             widget: widgets[1].clone(),
+                            size: None,
                         }),
                         Item::Text(TextItem {
                             text: "Bots excluded.".to_owned(),
                         }),
                         Item::Widget(WidgetItem {
                             widget: widgets[0].clone(),
+                            size: Some(WidgetSize::Large),
                         }),
                     ],
                 }),
@@ -991,7 +993,7 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
                 { "heading": "Per person" },
                 { "widget": widgets[1] },
                 { "text": "Bots excluded." },
-                { "widget": widgets[0] }
+                { "widget": widgets[0], "size": "large" }
             ]
         })
     );
@@ -1051,6 +1053,7 @@ async fn arranging_a_board_keeps_the_ranges_a_reader_picks_from() {
                         }),
                         Item::Widget(WidgetItem {
                             widget: widget.clone(),
+                            size: None,
                         }),
                     ],
                 }),
@@ -1094,6 +1097,7 @@ async fn arranging_a_board_around_a_widget_that_is_not_there_is_refused() {
                     id: board,
                     items: vec![Item::Widget(WidgetItem {
                         widget: "absent".to_owned(),
+                        size: None,
                     })],
                 }),
             )
@@ -1117,6 +1121,24 @@ async fn arranging_a_board_that_is_not_there_is_refused() {
             )
             .await,
         "dashboard `absent` was not found",
+    );
+}
+
+#[tokio::test]
+async fn a_board_whose_widget_asks_for_a_size_that_is_not_a_class_is_refused() {
+    let surfaces = surfaces();
+
+    assert_refused(
+        &surfaces
+            .put_dashboard(
+                administrator(),
+                put(
+                    "Board",
+                    json!({"title": "Example board", "items": [{"widget": "w", "size": "huge"}]}),
+                ),
+            )
+            .await,
+        "items[0]",
     );
 }
 

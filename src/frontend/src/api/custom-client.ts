@@ -139,6 +139,25 @@ export async function renameDashboard(id: string, to: string): Promise<void> {
   await putDefinition("dashboards", id, to, { ...stored.body, title: to });
 }
 
+export class DefinitionChanged extends Error {
+  constructor(kind: DefinitionKind) {
+    super(`The stored ${kind} definition no longer takes this change.`);
+    this.name = "DefinitionChanged";
+  }
+}
+
+export async function changeDefinition<T>(
+  kind: DefinitionKind,
+  id: string,
+  change: (body: T) => T | undefined
+): Promise<void> {
+  const stored = await fetchDefinition<T>(kind, id);
+  const changed = change(stored.body);
+  if (changed === undefined) throw new DefinitionChanged(kind);
+
+  await putDefinition(kind, id, stored.name, changed);
+}
+
 export const DEFINITION_NAME_MAX = 128;
 
 export type OwnedFilter = "me" | "shared";

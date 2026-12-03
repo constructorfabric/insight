@@ -397,14 +397,14 @@ describe("/dashboards/$name", () => {
     );
   });
 
-  it("draws items in order, with headings and prose between the widgets", async () => {
+  it("draws items in order, with headings and prose between the widgets, whatever size a widget asks for", async () => {
     vi.mocked(customClient.fetchDashboardRead).mockResolvedValue({
       ...READ,
       body: {
         title: "Engineering",
         items: [
           { heading: "Per person" },
-          { widget: "commits_table" },
+          { widget: "commits_table", size: "small" },
           { text: "Merge commits excluded." },
         ],
       },

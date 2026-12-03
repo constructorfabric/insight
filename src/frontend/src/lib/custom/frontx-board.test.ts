@@ -406,6 +406,63 @@ describe("frontxBoard", () => {
     });
   });
 
+  it.each([
+    ["stat", "small", "low"],
+    ["stat", "large", "low"],
+    ["line", "small", "high"],
+    ["line", "medium", "high"],
+    ["pie", "large", "high"],
+  ] as const)(
+    "draws a %s widget the board sizes %s as a %s cell of that size",
+    (id, size, height) => {
+      const [cell] = cells([{ widget: id, size }]);
+
+      expect(cell).toMatchObject({ size, height });
+    }
+  );
+
+  it("draws a widget whose stored size is not one of the three as a medium cell, as the editor shows it", () => {
+    const [cell] = cells([
+      { widget: "line", size: "xl" } as unknown as DashboardItem,
+    ]);
+
+    expect(cell).toMatchObject({ size: "medium" });
+  });
+
+  it("keeps a cell's ids when its widget changes size, so a resize redraws the same cell", () => {
+    const [unsized] = cells([{ widget: "line" }, { widget: "line" }]);
+    const [sized] = cells([
+      { widget: "line", size: "large" },
+      { widget: "line" },
+    ]);
+
+    expect(sized.widget.id).toBe(unsized.widget.id);
+    expect(sized.larger_view?.id).toBe(unsized.larger_view?.id);
+  });
+
+  it("maps each widget cell to its place in the board's items, and no larger view, heading or text", () => {
+    const board = frontxBoard(
+      "board",
+      read([
+        { heading: "Throughput" },
+        { widget: "line" },
+        { text: "Some words" },
+        { widget: "stat" },
+        { widget: "line" },
+      ]),
+      ALL
+    );
+    const [heading, first, text, stat, second] =
+      dashboardOf(board).layout.cells;
+
+    expect(board.places.get(first.widget.id)).toBe(1);
+    expect(board.places.get(stat.widget.id)).toBe(3);
+    expect(board.places.get(second.widget.id)).toBe(4);
+    expect(board.places.has(first.larger_view!.id)).toBe(false);
+    expect(board.places.has(heading.widget.id)).toBe(false);
+    expect(board.places.has(text.widget.id)).toBe(false);
+  });
+
   it("sizes each cell by its own widget alone, whatever stands beside it", () => {
     const items: DashboardItem[] = [
       { widget: "stat" },

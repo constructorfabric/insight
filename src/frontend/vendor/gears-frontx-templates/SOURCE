@@ -1,3 +1,5 @@
 repo: https://github.com/aleksdotbar/gears-frontx-templates.git
+ref: feat/cell-action-menu
+commit: 61ac72306337ac3a14c3db6819d6a4c52d0d5d4e
 ref: fix/262-review
 commit: 24daa0ea096885729c0954ec8332c108567b9d96

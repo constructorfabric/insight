@@ -130,7 +130,7 @@ pub(crate) struct ArrangeRequest {
     /// Everything the dashboard draws, top to bottom. Each entry names
     /// exactly one of `widget` (a stored widget's id), `heading` (a section title
     /// over the widgets that follow) or `text` (a line of prose between
-    /// them).
+    /// them). A widget entry may add `size`: `small`, `medium` or `large`.
     pub(crate) items: Vec<Item>,
 }
 
@@ -399,7 +399,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "arrange_dashboard",
-        description = "Lays out a dashboard that already exists, named by its `id`: the order its widgets are drawn in, and the headings and lines of prose between them. Send the whole list top to bottom — it replaces the previous one. The name and the rest of the body, such as the title, `time_ranges` and `default_range`, are kept. Every widget it names, by id, must already exist."
+        description = "Lays out a dashboard that already exists, named by its `id`: the order its widgets are drawn in, and the headings and lines of prose between them. Send the whole list top to bottom — it replaces the previous one. The name and the rest of the body, such as the title, `time_ranges` and `default_range`, are kept. Every widget it names, by id, must already exist. A widget item may add `size`: `small` (a quarter of the row), `medium` (half of the row) or `large` (the full row). An item without a size is drawn `medium`, so send each size again with the list."
     )]
     async fn arrange_dashboard(
         &self,
@@ -478,7 +478,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_dashboard",
-        description = "Creates a dashboard, or replaces one: pass `name` and `body`, and the `id` of a stored dashboard to replace it; without `id` a new dashboard is created and its `id` answered. The body is a title, and what it draws top to bottom: {\"title\": \"Example board\", \"items\": [{\"heading\": \"Commits\"}, {\"widget\": \"<widget id>\"}, {\"text\": \"Merge commits excluded.\"}]}. Each item names exactly one of `widget` (a stored widget's id), `heading` or `text`. Add `time_ranges` to let a reader pick the window the whole board is read over - any of `PDC`, `P7D`, `P30D`, `PMC`, `PQC`, `P1Y`, `inf` - and `default_range` for the one it opens on; a board declaring neither is read unbounded. `widgets: [\"<widget id>\"]` is the older shorthand for a list of nothing but widgets, and is still read. To reorder or caption a board that exists, call arrange_dashboard instead."
+        description = "Creates a dashboard, or replaces one: pass `name` and `body`, and the `id` of a stored dashboard to replace it; without `id` a new dashboard is created and its `id` answered. The body is a title, and what it draws top to bottom: {\"title\": \"Example board\", \"items\": [{\"heading\": \"Commits\"}, {\"widget\": \"<widget id>\"}, {\"text\": \"Merge commits excluded.\"}]}. Each item names exactly one of `widget` (a stored widget's id), `heading` or `text`. A widget item may add `size`: `small` (a quarter of the row), `medium` (half of the row) or `large` (the full row), as in {\"widget\": \"<widget id>\", \"size\": \"large\"}; an item without a size is drawn `medium`. Add `time_ranges` to let a reader pick the window the whole board is read over - any of `PDC`, `P7D`, `P30D`, `PMC`, `PQC`, `P1Y`, `inf` - and `default_range` for the one it opens on; a board declaring neither is read unbounded. `widgets: [\"<widget id>\"]` is the older shorthand for a list of nothing but widgets, and is still read. To reorder or caption a board that exists, call arrange_dashboard instead."
     )]
     async fn put_dashboard(
         &self,

@@ -8,6 +8,7 @@ import {
 
 import type {
   ChatTurn,
+  Dashboard,
   DashboardAccess,
   DashboardListed,
   DatasetListed,
@@ -30,9 +31,11 @@ import type {
   OrphanKind,
   OwnedFilter,
   PageRequest,
+  Widget,
 } from "@/api/custom-client";
 import {
   addToFolder,
+  changeDefinition,
   createDefinition,
   deleteDataset,
   deleteDefinition,
@@ -450,6 +453,89 @@ export function useStoreDefinition() {
   return useMutation({
     mutationFn: storeDefinition,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["custom"] }),
+  });
+}
+
+type Change<T> = (body: T) => T | undefined;
+
+const boardSaves = (dashboard: string) =>
+  ["custom", "board-save", dashboard] as const;
+
+// INVARIANT: one board's saves run one after another, so each one reads the body the save before it stored.
+function boardSaveOptions(dashboard: string) {
+  const mutationKey = boardSaves(dashboard);
+  return { mutationKey, scope: { id: mutationKey.join("/") } };
+}
+
+// INVARIANT: a size or a chart type leaves every metric run as it was, so the runs keep their cached rows.
+function settleBoardSave(queryClient: QueryClient, dashboard: string) {
+  if (queryClient.isMutating({ mutationKey: boardSaves(dashboard) }) > 1) {
+    return;
+  }
+  return queryClient.invalidateQueries({
+    queryKey: ["custom"],
+    predicate: ({ queryKey }) => queryKey[1] !== WIDGET_RESULT_PREFIX[1],
+  });
+}
+
+export function useChangeDashboardBody(
+  id: string,
+  onFailed: (error: unknown) => void
+) {
+  const queryClient = useQueryClient();
+  const { queryKey } = dashboardReadQuery(id);
+
+  return useMutation({
+    ...boardSaveOptions(id),
+    mutationFn: (change: Change<Dashboard>) =>
+      changeDefinition("dashboards", id, change),
+    onMutate: async (change) => {
+      await queryClient.cancelQueries({ queryKey });
+      const before = queryClient.getQueryData(queryKey);
+      const body = before && change(before.body);
+      if (before && body)
+        queryClient.setQueryData(queryKey, { ...before, body });
+      return { before };
+    },
+    onError: (error, _sent, context) => {
+      if (context?.before) queryClient.setQueryData(queryKey, context.before);
+      onFailed(error);
+    },
+    onSettled: () => settleBoardSave(queryClient, id),
+  });
+}
+
+export function useChangeDashboardWidget(
+  dashboard: string,
+  onFailed: (error: unknown) => void
+) {
+  const queryClient = useQueryClient();
+  const { queryKey } = dashboardWidgetsQuery(dashboard);
+
+  return useMutation({
+    ...boardSaveOptions(dashboard),
+    mutationFn: ({ id, change }: { id: string; change: Change<Widget> }) =>
+      changeDefinition("widgets", id, change),
+    onMutate: async ({ id, change }) => {
+      await queryClient.cancelQueries({ queryKey });
+      const before = queryClient.getQueryData(queryKey);
+      if (before) {
+        queryClient.setQueryData(
+          queryKey,
+          before.map((widget) =>
+            widget.id === id
+              ? { ...widget, body: change(widget.body) ?? widget.body }
+              : widget
+          )
+        );
+      }
+      return { before };
+    },
+    onError: (error, _sent, context) => {
+      if (context?.before) queryClient.setQueryData(queryKey, context.before);
+      onFailed(error);
+    },
+    onSettled: () => settleBoardSave(queryClient, dashboard),
   });
 }
 

@@ -24,7 +24,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
-import { datasetNames } from "@/test/catalogue";
+import { datasetNames, widgetListed } from "@/test/catalogue";
 
 import { mockCatalogues, wrapper, writeText } from "./editor-test-helpers";
 import { DefinitionEditor } from "./definition-editor";
@@ -281,5 +281,98 @@ describe("<DefinitionEditor> holding one document", () => {
         { dataset: "commits" }
       )
     );
+  });
+});
+
+describe("<DefinitionEditor> sizing a dashboard's widgets", () => {
+  const BOARD = {
+    title: "Board",
+    items: [
+      { heading: "Delivery" },
+      { widget: "w1" },
+      { widget: "w2", size: "large" },
+    ],
+    time_ranges: ["P7D"],
+  };
+
+  function editing(document: Record<string, unknown>) {
+    vi.mocked(customClient.fetchWidgets).mockResolvedValue({
+      items: [widgetListed("w1", "Deploys"), widgetListed("w2", "Lead time")],
+      total: 2,
+    });
+    render(
+      <DefinitionEditor
+        kind="dashboards"
+        id="d1"
+        name="Board"
+        document={document}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+  }
+
+  it("offers each widget item a size named after its widget, and saves the chosen size with the rest of the body", async () => {
+    const user = userEvent.setup();
+    editing(BOARD);
+
+    const deploys = await screen.findByRole("combobox", {
+      name: "Size of Deploys",
+    });
+    expect(deploys).toHaveTextContent("Medium");
+    expect(
+      screen.getByRole("combobox", { name: "Size of Lead time" })
+    ).toHaveTextContent("Full width");
+
+    await user.click(deploys);
+    await user.click(await screen.findByRole("option", { name: "Small" }));
+    expect(
+      (screen.getByLabelText(/as text/i) as HTMLTextAreaElement).value
+    ).toContain('"size": "small"');
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(customClient.putDefinition).toHaveBeenCalledWith(
+        "dashboards",
+        "d1",
+        "Board",
+        {
+          title: "Board",
+          items: [
+            { heading: "Delivery" },
+            { widget: "w1", size: "small" },
+            { widget: "w2", size: "large" },
+          ],
+          time_ranges: ["P7D"],
+        }
+      )
+    );
+  });
+
+  it("follows the text, so a widget written into it gets a size too", async () => {
+    const user = userEvent.setup();
+    editing({ title: "Board", items: [] });
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+
+    await writeText(user, '{"title": "Board", "widgets": ["w9"]}');
+
+    expect(
+      await screen.findByRole("combobox", { name: "Size of w9" })
+    ).toHaveTextContent("Medium");
+  });
+
+  it("offers no size on a widget", () => {
+    render(
+      <DefinitionEditor
+        kind="widgets"
+        id="w1"
+        name="Deploys"
+        document={{ widget: "w1", type: "stat" }}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 });

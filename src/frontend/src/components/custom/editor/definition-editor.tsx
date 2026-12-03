@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent } from "react";
 
 import { DEFINITION_NAME_MAX, type EditableKind } from "@/api/custom-client";
 import { TextView } from "@/components/custom/editor/text-view";
+import { WidgetSizes } from "@/components/custom/editor/widget-sizes";
 import { Button, Input } from "@gears-frontx/ui-kit";
 import {
   hold,
@@ -12,6 +13,7 @@ import {
   type Held,
 } from "@/lib/custom/editor/document";
 import { NOUNS } from "@/lib/custom/editor/kinds";
+import { resized } from "@/lib/custom/widget-size";
 import { refusals } from "@/lib/custom/editor/violations";
 import { catalogueQuery, useStoreDefinition } from "@/queries/custom";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
@@ -139,6 +141,15 @@ export function DefinitionEditor({
           </ul>
         )}
       </div>
+
+      {kind === "dashboards" && !held.unparsed ? (
+        <WidgetSizes
+          document={held.document}
+          onResize={(place, size) =>
+            setHeld((was) => hold(resized(was.document, place, size)))
+          }
+        />
+      ) : null}
 
       <div className="flex items-center gap-2">
         <Button

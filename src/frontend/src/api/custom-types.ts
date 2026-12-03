@@ -383,8 +383,12 @@ export interface DrilldownPage {
   next_cursor: string | null;
 }
 
+export type WidgetSize = "small" | "medium" | "large";
+
 export type DashboardItem =
-  { widget: string } | { heading: string } | { text: string };
+  | { widget: string; size?: WidgetSize }
+  | { heading: string }
+  | { text: string };
 
 export interface Dashboard {
   title: string;
