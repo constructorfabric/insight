@@ -13,7 +13,9 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": [],
+      "domainActions": [
+        "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
+      ],
       "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.heatmap.v1",
       "exposedModule": "./heatmap"
     }
@@ -110,7 +112,7 @@
             },
             "show_cell_values": {
               "type": "boolean",
-              "description": "Whether to show each cell's value inside the cell."
+              "description": "Whether to show each cell's value inside the cell. A value its cell would cut is left out, whole, in a matrix as in a calendar, and stays in the cell's name."
             },
             "mode": {
               "enum": [
@@ -129,9 +131,13 @@
               "description": "Calendar mode only: the weekday each week column starts on. Set with the matrix mode, it fails the widget's cross-check. Without it, monday."
             },
             "drill_down": {
-              "type": "boolean",
+              "enum": [
+                false,
+                true,
+                "host"
+              ],
               "default": false,
-              "description": "Whether the heatmap offers its data view and opens it from a click on a tile; the tiles are then buttons. Without it, false."
+              "description": "Whether the heatmap offers its data view and opens it from a click on a tile; the tiles are then buttons. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
             }
           }
         }

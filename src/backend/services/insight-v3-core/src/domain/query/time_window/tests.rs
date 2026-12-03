@@ -196,6 +196,69 @@ fn a_window_decoded_from_a_cursor_is_capped_by_the_bounds_it_reads() {
 }
 
 #[test]
+fn a_window_narrowed_to_a_bucket_reads_and_is_capped_by_the_part_inside_the_range() {
+    let now = utc(2026, 9, 10, 15);
+    let half_year = resolve("2026-01-01/2026-07-01", now);
+    let cases = [
+        (
+            "a bucket inside the range",
+            utc(2026, 3, 1, 0),
+            utc(2026, 4, 1, 0),
+            utc(2026, 3, 1, 0),
+            utc(2026, 4, 1, 0),
+        ),
+        (
+            "a bucket that starts before the range",
+            utc(2025, 12, 29, 0),
+            utc(2026, 1, 5, 0),
+            utc(2026, 1, 1, 0),
+            utc(2026, 1, 5, 0),
+        ),
+    ];
+
+    for (case, start, end, from, to) in cases {
+        let Some(narrowed) = half_year.clone().within(start, end) else {
+            panic!("{case}: the bucket meets the range");
+        };
+
+        assert_eq!(bounds(&narrowed), Bounds::Finite { from, to }, "{case}");
+        assert!(
+            cap("P31D").allows(asked(&narrowed)),
+            "{case}: the cap applies to the narrowed bounds"
+        );
+    }
+    assert!(
+        half_year
+            .within(utc(2026, 7, 1, 0), utc(2026, 8, 1, 0))
+            .is_none(),
+        "should refuse a bucket past the range"
+    );
+}
+
+#[test]
+fn a_grain_starts_a_bucket_only_at_its_own_boundary_and_ends_it_one_step_later() {
+    let cases = [
+        (Grain::Hour, utc(2026, 9, 3, 7), true, utc(2026, 9, 3, 8)),
+        (Grain::Day, utc(2026, 9, 3, 0), true, utc(2026, 9, 4, 0)),
+        (Grain::Day, utc(2026, 9, 3, 7), false, utc(2026, 9, 4, 7)),
+        (Grain::Week, utc(2026, 8, 31, 0), true, utc(2026, 9, 7, 0)),
+        (Grain::Week, utc(2026, 9, 1, 0), false, utc(2026, 9, 8, 0)),
+        (Grain::Month, utc(2026, 1, 1, 0), true, utc(2026, 2, 1, 0)),
+        (
+            Grain::Month,
+            utc(2026, 1, 31, 0),
+            false,
+            utc(2026, 2, 28, 0),
+        ),
+    ];
+
+    for (grain, instant, starts, end) in cases {
+        assert_eq!(grain.starts(instant), starts, "{grain:?} at {instant}");
+        assert_eq!(grain.end(instant), Some(end), "{grain:?} after {instant}");
+    }
+}
+
+#[test]
 fn a_request_naming_no_range_asks_for_the_legacy_window() {
     let requested = WindowRequest::parse(None, None)
         .unwrap_or_else(|error| panic!("an empty request parses: {error}"));

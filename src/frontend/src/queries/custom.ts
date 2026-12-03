@@ -387,6 +387,7 @@ export function drilldownPagesQuery(
       view.range ?? null,
       view.bucket ?? null,
       view.sort ?? null,
+      view.point ?? null,
     ],
     queryFn: ({ pageParam, signal }) =>
       fetchDashboardDrilldownPage(

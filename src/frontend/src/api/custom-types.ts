@@ -25,6 +25,7 @@ export interface SeriesWidget extends WidgetBase {
   x: string;
   y: string;
   series?: string;
+  labels?: boolean;
   target?: Target;
 }
 
@@ -55,6 +56,7 @@ export interface PieWidget extends WidgetBase {
   type: "pie";
   label: string;
   value: string;
+  labels?: boolean;
 }
 
 export interface HeatmapWidget extends WidgetBase {
@@ -62,11 +64,13 @@ export interface HeatmapWidget extends WidgetBase {
   x: string;
   y?: string;
   value: string;
+  labels?: boolean;
 }
 
 export interface FunnelWidget extends WidgetBase {
   type: "funnel";
   stages: string[];
+  labels?: boolean;
 }
 
 export interface TreemapWidget extends WidgetBase {
@@ -342,12 +346,17 @@ export interface MetricResult {
 
 export type DrilldownSort = MetricEvidenceSort;
 
+export type DrilldownPoint = Partial<
+  Record<"x" | "y" | "label" | "group" | "series", unknown>
+>;
+
 export interface DrilldownRequest {
   range?: string;
   bucket?: boolean;
   sort?: DrilldownSort;
   limit?: number;
   cursor?: string;
+  point?: DrilldownPoint;
 }
 
 export interface DrilldownColumn extends MetricEvidenceColumn {
@@ -367,6 +376,7 @@ export interface DrilldownPage {
     range?: string;
     bucket?: boolean;
     sort: DrilldownSort;
+    point?: DrilldownPoint;
   };
   columns: DrilldownColumn[];
   rows: DrilldownRow[];

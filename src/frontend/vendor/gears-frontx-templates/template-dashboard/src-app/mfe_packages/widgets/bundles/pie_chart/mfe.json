@@ -13,7 +13,9 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": [],
+      "domainActions": [
+        "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
+      ],
       "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.pie_chart.v1",
       "exposedModule": "./pie_chart"
     }
@@ -101,9 +103,13 @@
               "description": "none hides the legend. Without it, bottom."
             },
             "drill_down": {
-              "type": "boolean",
+              "enum": [
+                false,
+                true,
+                "host"
+              ],
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a segment. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a segment. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
             },
             "center": {
               "enum": [
@@ -116,6 +122,15 @@
             "center_label": {
               "type": "string",
               "description": "Optional short caption under the total. Allowed with center total only (a cross-check the widget runs)."
+            },
+            "slice_labels": {
+              "enum": [
+                "none",
+                "value",
+                "share"
+              ],
+              "default": "none",
+              "description": "What a slice writes on itself, at the middle of its ring: value, its delivered value formatted by value_format; share, its share of the sum as a percent; none. A slice whose text does not fit it there writes nothing, and the tooltip, the legend and the text alternative still name it. Without it, none."
             }
           }
         }

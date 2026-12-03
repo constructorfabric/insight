@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DrilldownColumn } from "@/api/custom-client";
 import { formatMetricValue } from "@/lib/format";
 
-import { drawable } from "./drilldown";
+import { drawable, pointText } from "./drilldown";
 
 const column = (
   key: string,
@@ -108,5 +108,27 @@ describe("drawable", () => {
     ).toEqual({
       pr: url,
     });
+  });
+});
+
+describe("pointText", () => {
+  it("names the column of each role in role order, a bucket start as its day and a null as empty", () => {
+    expect(
+      pointText(
+        {
+          series: null,
+          x: "2026-10-01 00:00:00",
+          label: "example-web",
+        },
+        {
+          type: "scatter",
+          metric: "m",
+          x: "bucket",
+          y: "runs",
+          series: "team",
+          label: "repo",
+        }
+      )
+    ).toBe("bucket is 2026-10-01 and repo is example-web and team is empty");
   });
 });

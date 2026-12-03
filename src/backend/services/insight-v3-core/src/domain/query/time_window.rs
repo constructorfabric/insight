@@ -1,14 +1,10 @@
+mod grain;
+
 use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) enum Grain {
-    Hour,
-    Day,
-    Week,
-    Month,
-}
+pub(crate) use grain::Grain;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Bounds {
@@ -90,6 +86,25 @@ impl Window {
             Self::Unwindowed => None,
             Self::Requested { grain, .. } => *grain,
         }
+    }
+
+    pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {
+        let Self::Requested { bounds, grain, .. } = self else {
+            return Some(self);
+        };
+        let (from, to) = match bounds {
+            Bounds::Unbounded => (start, end),
+            Bounds::Finite { from, to } => (from.max(start), to.min(end)),
+        };
+
+        let narrowed = Bounds::Finite { from, to };
+
+        // INVARIANT: the maximum applies to the bounds a narrowed window reads, as for a window that a cursor carries.
+        (from < to).then_some(Self::Requested {
+            bounds: narrowed,
+            grain,
+            asked: AskedRange(narrowed),
+        })
     }
 }
 

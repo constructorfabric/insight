@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use super::Column;
 use super::cursor::CursorKey;
 use super::order::{INNER, OrderKey};
+use super::point::Equality;
 use crate::domain::query::metric_query::{CompiledQuery, FilterBind, TWIN_COLUMN};
 
 const INNERMOST: &str = "__i";
@@ -10,6 +11,7 @@ const INNERMOST: &str = "__i";
 pub(super) fn wrap(
     inner: &CompiledQuery,
     order: &OrderKey,
+    narrowing: &[Equality],
     resume: Option<&CursorKey>,
     limit: usize,
     columns: &[Column],
@@ -21,9 +23,15 @@ pub(super) fn wrap(
         source(inner, columns)
     );
 
+    let mut predicates: Vec<String> = narrowing
+        .iter()
+        .map(|equality| equality.predicate(&mut binds))
+        .collect();
     if let Some(key) = resume {
-        let predicate = order.cursor_predicate(key, &mut binds);
-        let _ = write!(sql, " WHERE {predicate}");
+        predicates.push(order.cursor_predicate(key, &mut binds));
+    }
+    if !predicates.is_empty() {
+        let _ = write!(sql, " WHERE {}", predicates.join(" AND "));
     }
 
     let _ = write!(

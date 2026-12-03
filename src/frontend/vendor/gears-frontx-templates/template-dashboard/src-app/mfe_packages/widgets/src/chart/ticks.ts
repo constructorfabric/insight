@@ -10,7 +10,15 @@ import { formatValue } from '../format';
  */
 export function compactTick(value_format: ValueFormat | undefined, locale: string) {
   const bare = value_format ? { ...value_format, unit_label: undefined } : undefined;
-  return (value: number) => formatValue(value, bare, locale, 'compact');
+  return (value: number) => durationZeroTick(value, value_format, locale) ?? formatValue(value, bare, locale, 'compact');
+}
+
+/**
+ * The tick text of 0 on a duration axis: a bare 0, as a zero has no unit to show, and the unit of a smaller part (0m on
+ * an hours axis) would read as the axis unit. Null for any other tick, which keeps its unit.
+ */
+export function durationZeroTick(value: number, value_format: ValueFormat | undefined, locale: string): string | null {
+  return value === 0 && value_format?.value_type === 'duration' ? formatValue(0, undefined, locale) : null;
 }
 
 // A cut tick keeps this many characters, its ellipsis included, so a name this short (a YYYY-MM-DD date, a month) stays whole.

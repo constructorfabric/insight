@@ -13,7 +13,9 @@
       "actions": [
         "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
       ],
-      "domainActions": [],
+      "domainActions": [
+        "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
+      ],
       "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.cartesian_chart.v1",
       "exposedModule": "./cartesian_chart"
     }
@@ -292,7 +294,7 @@
                 "never"
               ],
               "default": "never",
-              "description": "Values written at the end of the bars (above a bar that grows up, below one that grows down; a zero bar has none): always, never, or auto when every bar is wide enough for its value. Without it, never."
+              "description": "Values written at the end of the bars (above a bar that grows up, below one that grows down; a zero bar has none): always, never, or auto when every bar is wide enough for its value. Labels that would touch the next one thin out to every 2nd, 3rd... category, as category ticks do, and bars side by side whose values do not fit their bars write none. Without it, never."
             },
             "stack_labels": {
               "enum": [
@@ -302,15 +304,33 @@
               "default": "segments",
               "description": "What a value label of a stacked bar shows: segments, each segment's value at its end; total, one label per stack, the sum of the delivered values of its bars at that x, at the end of the stack. A bar outside any stack writes its own value either way, and value_labels decides whether labels show. Without it, segments."
             },
+            "point_labels": {
+              "enum": [
+                "always",
+                "never"
+              ],
+              "default": "never",
+              "description": "Values written over the points of the line and area series, formatted by value_format: always or never. A stacked area writes the total of its stack over the top of the stack, and the areas under it write none. Labels that would touch the next one thin out to every 2nd, 3rd... point from the first, and a label at an edge of the plot ends at that edge. Without it, never."
+            },
+            "label_decimals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20,
+              "description": "The most fraction digits that a value label, a stack total, a point label or an extreme mark writes for a plain number: one with no value_format, or a number value_format without decimals. The label rounds half away from zero. The bars, the points, the tooltip, the axes, the data view and the text alternative keep the delivered value. Without it, a label writes the number as value_format does."
+            },
             "max_bar_width": {
               "type": "integer",
               "minimum": 1,
               "description": "Optional largest thickness of a bar in pixels: its width on a vertical chart, its height on a horizontal one. A bar stays centred in its band, and the band keeps its width. value_labels auto judges the drawn width. Without it, a bar takes its share of 80% of its band."
             },
             "drill_down": {
-              "type": "boolean",
+              "enum": [
+                false,
+                true,
+                "host"
+              ],
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a mark. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a mark. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
             },
             "orientation": {
               "enum": [

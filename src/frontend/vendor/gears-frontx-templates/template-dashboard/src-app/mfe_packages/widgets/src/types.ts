@@ -58,10 +58,14 @@ export interface CartesianRender {
   value_labels?: 'auto' | 'always' | 'never';
   /** What a value label of a stacked bar shows: `segments` (the default) each segment's value, `total` one sum per stack at its end. */
   stack_labels?: 'segments' | 'total';
+  /** Values written over the points of the line and area series, thinned at a regular step; a stacked area writes its stack's total. */
+  point_labels?: 'always' | 'never';
+  /** The most fraction digits a label on the plot writes for a plain number; the marks, the tooltip and the data view keep the delivered value. */
+  label_decimals?: number;
   /** The largest thickness of a bar in pixels: its width on a vertical chart, its height on a horizontal one. */
   max_bar_width?: number;
-  /** Marks open the data view with the picked row expanded, and a button opens the whole data view. */
-  drill_down?: boolean;
+  /** Marks open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
   /** `horizontal` puts the categories on the vertical axis and the values on the horizontal one; a category x axis only. */
   orientation?: 'vertical' | 'horizontal';
   /** `percent` draws each stack group as shares of 100% at each x. */
@@ -88,11 +92,14 @@ export interface PieRender {
   /** Outer radius, or inner and outer radius, each `<n>%` or `<n>px`. Two items make a donut. */
   radius?: string[];
   legend_position?: LegendPosition;
-  drill_down?: boolean;
+  /** Slices open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
   /** `total` writes the sum of the slice values in the middle of a donut; a donut only. */
   center?: 'none' | 'total';
   /** A short caption under the total; with `center: total` only. */
   center_label?: string;
+  /** What a slice writes on itself: `value`, `share` of the sum, or `none` (the default); a slice too small for it writes nothing. */
+  slice_labels?: 'none' | 'value' | 'share';
 }
 
 export interface PieData {
@@ -241,8 +248,8 @@ export interface HeatmapRender {
   mode?: 'matrix' | 'calendar';
   /** Calendar mode only: the weekday each week column starts on; Monday when absent. */
   week_start?: 'monday' | 'sunday';
-  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view. */
-  drill_down?: boolean;
+  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
 }
 
 export interface HeatmapData {
@@ -303,8 +310,8 @@ export interface FunnelRender {
   show_conversion?: boolean;
   /** `auto` shows a stage's value when it fits the stage's width with its label and conversion, never in a low cell. */
   value_labels?: 'auto' | 'always' | 'never';
-  /** Stages open the data view with the picked row expanded, and a button opens the whole data view. */
-  drill_down?: boolean;
+  /** Stages open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
 }
 
 export interface FunnelData {
@@ -319,8 +326,8 @@ export interface RadarRender {
   /** The series draw their area at a low opacity in their tone. Without it, true. */
   fill?: boolean;
   legend_position?: LegendPosition;
-  /** Spokes open the data view with the picked row expanded, and a button opens the whole data view. */
-  drill_down?: boolean;
+  /** Spokes open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
 }
 
 export interface RadarData {
@@ -342,8 +349,8 @@ export interface TreemapRender {
   value_labels?: 'auto' | 'always' | 'never';
   /** The value as a share of the total beside its value in the tile, in its tooltip, the text alternative and the data view. Without it, false. */
   show_share?: boolean;
-  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view. */
-  drill_down?: boolean;
+  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
 }
 
 export interface TreemapData {
@@ -365,8 +372,8 @@ export interface WaterfallRender {
    * `never` nowhere. Without it, auto.
    */
   value_labels?: 'auto' | 'always' | 'never';
-  /** Bars open the data view with the picked row expanded, and a button opens the whole data view. */
-  drill_down?: boolean;
+  /** Bars open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  drill_down?: boolean | 'host';
 }
 
 export interface WaterfallData {

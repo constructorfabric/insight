@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import * as Sentry from "@sentry/react";
 import type {
   CellAction,
@@ -6,6 +6,7 @@ import type {
   CellFailureReport,
   DashboardHost,
   FrameTexts,
+  MarkPick,
 } from "@gears-frontx/frontx-dashboard-root";
 import type {
   Dashboard as FrontxDashboard,
@@ -28,6 +29,7 @@ const fx = vi.hoisted(() => ({
   cellActions: undefined as
     ((target: CellActionTarget) => readonly CellAction[]) | undefined,
   texts: undefined as { frame?: Partial<FrameTexts> } | undefined,
+  onMarkPick: undefined as ((pick: MarkPick) => void) | undefined,
   parts: [{ types: [{ $id: "part" }], instances: [] }],
 }));
 
@@ -68,9 +70,11 @@ vi.mock("@gears-frontx/frontx-dashboard-root", async (importOriginal) => ({
     overlayContainer: HTMLElement;
     cellActions?: (target: CellActionTarget) => readonly CellAction[];
     texts?: { frame?: Partial<FrameTexts> };
+    onMarkPick?: (pick: MarkPick) => void;
   }) => {
     fx.cellActions = props.cellActions;
     fx.texts = props.texts;
+    fx.onMarkPick = props.onMarkPick;
     return (
       <div
         data-testid="frontx-dashboard"
@@ -452,6 +456,152 @@ describe("FrontxBoard", () => {
     expect(actionsOf(dashboard, cell.larger_view!.id, "larger_view")).toEqual(
       []
     );
+  });
+
+  it("opens the drilldown of a mark an admin picks, narrowed by the service to the rows behind it", async () => {
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/drilldown")) {
+          const { point } = JSON.parse(String(init?.body)) as {
+            point?: { x?: string };
+          };
+          const rows = [
+            { values: { bucket: "2026-10-01", deploys: 3 } },
+            { values: { bucket: "2026-10-02", deploys: 5 } },
+          ];
+          return json({
+            selection: {
+              metric: "m",
+              sort: { key: "bucket", direction: "asc" },
+              point,
+            },
+            columns: ["bucket", "deploys"].map((key) => ({
+              key,
+              label: key,
+              type: key === "bucket" ? "date" : "number",
+              sortable: true,
+              percent: false,
+              exact: false,
+            })),
+            rows: rows.filter(
+              ({ values }) =>
+                point?.x === undefined || values.bucket === point.x
+            ),
+            next_cursor: null,
+          });
+        }
+        if (init?.method === "POST") {
+          return json({
+            columns: ["bucket", "deploys"],
+            rows: [
+              ["2026-10-01", 3],
+              ["2026-10-02", 5],
+            ],
+          });
+        }
+        if (url.includes("/metrics/")) {
+          return json({
+            name: "m",
+            body: { table: "t", fields: [] },
+            clock: { field: "day", from: "metric" },
+          });
+        }
+        return json({ items: WIDGETS });
+      }
+    );
+    const host = await hostOf("board-p", READ, "P7D");
+    const dashboard = await shownDashboard(host);
+    const [cell] = dashboard.layout.cells;
+    const { request } = cell.widget.data as { request: DashboardRequest };
+    const answer = await host.request(
+      { ...request, body: { ...(request.body as object), range: "P7D" } },
+      new AbortController().signal
+    );
+    queryClient.clear();
+
+    expect(cell.widget.render).toMatchObject({ drill_down: "host" });
+    act(() =>
+      fx.onMarkPick?.({
+        dashboardId: dashboard.id,
+        widgetId: cell.widget.id,
+        role: "cell",
+        mark: { row: 1, series: 0, values: ["Oct 2", 5] },
+        answer,
+      })
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Deploys" });
+    expect(
+      await within(dialog).findByText("Rows where bucket is 2026-10-02")
+    ).toBeInTheDocument();
+    const drilled = fetchWithAuth.mock.calls.find(([url]) =>
+      String(url).endsWith("/drilldown")
+    );
+    expect(JSON.parse(String(drilled?.[1]?.body))).toMatchObject({
+      range: "P7D",
+      point: { x: "2026-10-02" },
+    });
+    // INVARIANT: ARIA counts the header as row 1, so one row behind the mark is a count of 2.
+    expect(within(dialog).getByRole("table")).toHaveAttribute(
+      "aria-rowcount",
+      "2"
+    );
+  });
+
+  it("opens all rows of a mark whose drawn answer it does not hold, and says so", async () => {
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/drilldown")) {
+          return json({
+            selection: {
+              metric: "m",
+              sort: { key: "bucket", direction: "asc" },
+            },
+            columns: [],
+            rows: [],
+            next_cursor: null,
+          });
+        }
+        if (url.includes("/metrics/")) {
+          return json({ name: "m", body: { table: "t", fields: [] } });
+        }
+        return init?.method === "POST"
+          ? json({ columns: ["bucket", "deploys"], rows: [["2026-10-01", 3]] })
+          : json({ items: WIDGETS });
+      }
+    );
+    const dashboard = await shownDashboard(await hostOf("board-u"));
+    const [cell] = dashboard.layout.cells;
+
+    act(() =>
+      fx.onMarkPick?.({
+        dashboardId: dashboard.id,
+        widgetId: cell.widget.id,
+        role: "cell",
+        mark: { row: 0, values: ["Oct 1", 3] },
+        answer: { columns: ["bucket", "deploys"], rows: [["2026-10-01", 3]] },
+      })
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Deploys" });
+    expect(
+      await within(dialog).findByText(
+        "Couldn't narrow the rows to the clicked mark, so all rows show."
+      )
+    ).toBeInTheDocument();
+    const drilled = fetchWithAuth.mock.calls.find(([url]) =>
+      String(url).endsWith("/drilldown")
+    );
+    expect(JSON.parse(String(drilled?.[1]?.body))).not.toHaveProperty("point");
+  });
+
+  it("gives a viewer who is not an admin no clickable mark", async () => {
+    role.isAdmin = false;
+    const dashboard = await shownDashboard(await hostOf("board-n"));
+    const [cell] = dashboard.layout.cells;
+
+    expect(fx.onMarkPick).toBeUndefined();
+    expect(cell.widget.render).not.toHaveProperty("drill_down");
   });
 
   it("reports a failed cell once with its kind, role, widget type and Insight ids, and without its message", async () => {

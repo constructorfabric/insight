@@ -1,0 +1,70 @@
+{
+  "$id": "gts://gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pick_mark",
+  "description": "Tells the widgets domain that a viewer picked a mark of a chart whose render sets drill_down to host. The root hands the pick to the host with the cell it came from.",
+  "allOf": [
+    {
+      "$ref": "gts://gts.frontx.mfes.comm.action.v1~"
+    },
+    {
+      "type": "object",
+      "required": [
+        "payload"
+      ],
+      "properties": {
+        "target": {
+          "const": "gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1",
+          "description": "The widgets domain."
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "subject",
+            "mark"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "subject": {
+              "type": "string",
+              "x-gts-instance-ref": "gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~",
+              "description": "The generated extension of the widget the viewer picked the mark in."
+            },
+            "mark": {
+              "type": "object",
+              "required": [
+                "row",
+                "values"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The row of the chart's values table the mark stands for: the row its data view would open."
+                },
+                "series": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The index of the delivered series when the mark is one series' own, as a bar or a scatter point is."
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "description": "The row's delivered values, in the order of the data view's columns."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}

@@ -71,9 +71,8 @@ const column = (name: string) => `int(response.at[${cel(name)}])`;
 const rounded = (value: string) =>
   `cel.bind(n, ${value}, cel.bind(k, n >= 10.0 || n <= -10.0 ? 10.0 : 100.0, double(int(n * k + (n < 0.0 ? -0.5 : 0.5))) / k))`;
 
-// WORKAROUND: FrontX writes a value label with up to three decimals, and the current chart writes at most one. CEL has no round.
-const tenths = (value: string) =>
-  `cel.bind(n, ${value}, double(int(n * 10.0 + (n < 0.0 ? -0.5 : 0.5))) / 10.0)`;
+// INVARIANT: a plain-number label writes one decimal at most, as the current chart writes it; the bar, the point and the tooltip keep the value.
+const ONE_DECIMAL_LABELS = { label_decimals: 1 } as const;
 
 type Rounding = (value: string) => string;
 
@@ -203,7 +202,7 @@ interface Note {
   note: string;
 }
 
-// INVARIANT: no chart sets drill_down. With it, FrontX draws a "Show data" row inside the cell under the frame's own actions.
+// INVARIANT: no chart sets drill_down to true. With it, FrontX draws a "Show data" row inside the cell under the frame's own actions.
 type PointOf = (row: string, xAt: string, yAt: string) => string;
 
 function chart(
@@ -211,11 +210,10 @@ function chart(
   y: string,
   format: ValueFormat | undefined,
   render: Record<string, unknown>,
-  series: (point: PointOf, value: string) => string,
-  round?: Rounding
+  series: (point: PointOf, value: string) => string
 ): Drawn {
   const point: PointOf = (row, xAt, yAt) =>
-    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format), round)}}`;
+    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format))}}`;
 
   return {
     ...formatted(format),
@@ -233,8 +231,7 @@ function oneSeries(
   widget: { x: string; y: string },
   kind: string,
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {},
-  round?: Rounding
+  render: Record<string, unknown> = {}
 ): Drawn {
   return chart(
     widget.x,
@@ -246,8 +243,7 @@ function oneSeries(
       legend_position: "none",
     },
     (point, name) =>
-      `[{'name': ${name}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`,
-    round
+      `[{'name': ${name}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`
   );
 }
 
@@ -266,8 +262,7 @@ function seriesTones(colors: Record<string, string>): Record<string, string> {
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {},
-  round?: Rounding
+  render: Record<string, unknown> = {}
 ): Drawn {
   const values = `response.distinct[${cel(widget.series)}]`;
 
@@ -277,8 +272,7 @@ function seriesPerValue(
     format,
     { ...render, legend_position: "bottom" },
     (point) =>
-      `${values}.map(v, {'name': ${seriesName}, 'points': response.seriesGrid.filter(g, g[1] == v).map(g, ${point("g", "0", "2")})})`,
-    round
+      `${values}.map(v, {'name': ${seriesName}, 'points': response.seriesGrid.filter(g, g[1] == v).map(g, ${point("g", "0", "2")})})`
   );
 }
 
@@ -331,6 +325,8 @@ function heatmap(
   format: ValueFormat | undefined,
   daily: boolean
 ): Drawn {
+  const labels = widget.labels !== false;
+  const values = labels ? { show_cell_values: true } : {};
   const value = number(
     "r",
     "v",
@@ -342,28 +338,29 @@ function heatmap(
     return {
       ...formatted(format),
       type: "heatmap",
-      render: {},
+      render: values,
       transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))`)})`,
     };
   }
   if (!daily) {
     return oneSeries({ x: widget.x, y: widget.value }, "bar", format, {
       ...BARS,
-      value_labels: "never",
+      value_labels: labels ? "always" : "never",
     });
   }
 
   return {
     ...formatted(format),
     type: "heatmap",
-    render: { mode: "calendar" },
+    render: { mode: "calendar", ...values },
     transform: `cel.bind(x, ${column(widget.x)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.filter(r, ${isDate("r[x]")}).map(r, {'x': r[x].substring(0, 10), 'value': ${value}})}))`,
   };
 }
 
 function funnel(
   stages: readonly string[],
-  format: ValueFormat | undefined
+  format: ValueFormat | undefined,
+  labels: boolean
 ): Drawn {
   const stage = (name: string) =>
     `{'label': ${cel(name.length > FUNNEL_LABEL ? `${name.slice(0, FUNNEL_LABEL - 1)}…` : name)}, 'value': size(response.rows) == 0 ? dyn(null) : cel.bind(v, ${column(name)}, ${number("response.rows[0]", "v", isPercent(format))})}`;
@@ -371,7 +368,7 @@ function funnel(
   return {
     ...formatted(format),
     type: "funnel_chart",
-    render: {},
+    render: labels ? {} : { value_labels: "never" },
     transform: `{'stages': [${stages.map(stage).join(", ")}]}`,
   };
 }
@@ -395,7 +392,7 @@ function treemap(
   };
 }
 
-// INVARIANT: no chart sets drill_down.
+// INVARIANT: no chart sets drill_down to true.
 function scatter(
   widget: Widget & { type: "scatter" },
   format: ValueFormat | undefined,
@@ -477,51 +474,47 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
     case "area": {
       const shown = format(widget.y);
       const lines = targetLines(widget.target, isPercent(shown));
+      const labels = widget.labels !== false;
+      const values = labels
+        ? { point_labels: "always", ...(shown ? {} : ONE_DECIMAL_LABELS) }
+        : {};
       if (!widget.series) {
-        return oneSeries(widget, widget.type, shown, lines);
+        return oneSeries(widget, widget.type, shown, { ...lines, ...values });
       }
+      // INVARIANT: lines can meet at one x, where no step parts their labels, so only a stacked area writes its totals.
       return seriesPerValue({ ...widget, series: widget.series }, shown, {
         ...lines,
         unlisted_type: widget.type,
         ...(widget.type === "area"
-          ? { unlisted_stack_group: widget.series }
+          ? { unlisted_stack_group: widget.series, ...values }
           : {}),
       });
     }
     case "bar": {
       const shown = format(widget.y);
       const share = widget.series !== undefined && widget.stack === "percent";
+      const labels = widget.labels !== false;
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
-      const width = widget.labels && isDuration(shown) ? {} : BARS;
-      const round = widget.labels && !shown ? tenths : undefined;
+      const width = labels && isDuration(shown) ? {} : BARS;
       const render = {
         ...width,
+        ...(labels && !shown ? ONE_DECIMAL_LABELS : {}),
         ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
         ...(widget.horizontal ? { orientation: "horizontal" } : {}),
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
       };
       if (widget.series) {
-        return seriesPerValue(
-          { ...widget, series: widget.series },
-          shown,
-          {
-            ...render,
-            unlisted_stack_group: widget.series,
-            ...(widget.labels
-              ? { value_labels: "always", stack_labels: "total" }
-              : {}),
-          },
-          round
-        );
+        return seriesPerValue({ ...widget, series: widget.series }, shown, {
+          ...render,
+          unlisted_stack_group: widget.series,
+          ...(labels ? { value_labels: "always", stack_labels: "total" } : {}),
+        });
       }
-      return oneSeries(
-        widget,
-        "bar",
-        shown,
-        { ...render, value_labels: widget.labels ? "always" : "never" },
-        round
-      );
+      return oneSeries(widget, "bar", shown, {
+        ...render,
+        value_labels: labels ? "always" : "never",
+      });
     }
     case "stat": {
       const shown = format(widget.value);
@@ -556,6 +549,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
         render: {
           radius: ["80%"],
           legend_position: "right",
+          ...(widget.labels !== false ? { slice_labels: "share" } : {}),
         },
         transform: `cel.bind(l, ${column(widget.label)}, cel.bind(v, ${column(widget.value)}, {'slices': response.rows.map(r, {'label': (r[l] == null ? dyn(${cel(NO_NAME)}) : dyn(r[l])), 'value': ${number("r", "v", isPercent(shown))}})}))`,
       };
@@ -563,7 +557,11 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
     case "heatmap":
       return heatmap(widget, format(widget.value), daily);
     case "funnel":
-      return funnel(widget.stages, format(...widget.stages));
+      return funnel(
+        widget.stages,
+        format(...widget.stages),
+        widget.labels !== false
+      );
     case "treemap":
       return treemap(widget, format(widget.value));
     case "scatter":
@@ -572,6 +570,19 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       return { note: UNKNOWN };
   }
 }
+
+// INVARIANT: markPoint in mark-point.ts maps a picked row of these charts back to the widget's rows. A funnel stage is a column, so it has no rows of its own.
+const PICKABLE = new Set([
+  "cartesian_chart",
+  "pie_chart",
+  "heatmap",
+  "treemap_chart",
+]);
+
+const pickable = (shape: Drawn): Drawn =>
+  PICKABLE.has(shape.type)
+    ? { ...shape, render: { ...shape.render, drill_down: "host" } }
+    : shape;
 
 const EMPTY_WINDOW = "Nothing in this window. Try a wider range.";
 
@@ -674,7 +685,8 @@ export function frontxBoard(
   id: string,
   read: DashboardRead,
   widgets: DashboardWidget[],
-  range?: string
+  range?: string,
+  picks = false
 ): FrontxBoard {
   const byId = new Map(widgets.map((widget) => [widget.id, widget]));
   const windowed = (read.body.time_ranges ?? []).length > 0;
@@ -713,7 +725,13 @@ export function frontxBoard(
       ];
     }
 
-    const cell = widgetCell(id, widget, shape, key, windowed);
+    const cell = widgetCell(
+      id,
+      widget,
+      picks ? pickable(shape) : shape,
+      key,
+      windowed
+    );
     drawnWidgets.set(cell.widget.id, widget);
     if (cell.larger_view) drawnWidgets.set(cell.larger_view.id, widget);
     return [cell];

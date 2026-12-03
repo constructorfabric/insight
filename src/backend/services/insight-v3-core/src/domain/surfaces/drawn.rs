@@ -7,6 +7,7 @@ use super::{CustomError, Surfaces, not_found};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::kinds;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
+use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric_query::{CompiledQuery, Unit};
 
 #[derive(Debug, Serialize)]
@@ -25,6 +26,12 @@ pub(crate) struct DrawnWidget {
 pub(crate) enum Reading {
     Drawn,
     Drilled,
+}
+
+#[derive(Debug)]
+pub(crate) struct Drawn {
+    pub(crate) metric: DefinitionId,
+    pub(crate) roles: Vec<(Role, String)>,
 }
 
 impl Surfaces<'_> {
@@ -70,7 +77,7 @@ impl Surfaces<'_> {
         dashboard: &DefinitionId,
         widget: &DefinitionId,
         reading: Reading,
-    ) -> Result<DefinitionId, CustomError> {
+    ) -> Result<Drawn, CustomError> {
         let body = self.dashboard_body(dashboard).await?;
         let missing = || not_found(DefinitionKind::Widget, widget);
         if !kinds::dashboard::drawn(&body)
@@ -91,12 +98,17 @@ impl Surfaces<'_> {
             Reading::Drilled => kinds::widget::drilled_metric(&stored),
         };
 
-        named
+        let metric = named
             .and_then(|named| DefinitionId::parse(named).ok())
             .ok_or_else(|| CustomError::NotFound {
                 kind: DefinitionKind::Metric,
                 id: named.unwrap_or_default().to_owned(),
-            })
+            })?;
+
+        Ok(Drawn {
+            metric,
+            roles: kinds::widget::roles(&stored),
+        })
     }
 
     async fn dashboard_body(&self, dashboard: &DefinitionId) -> Result<Value, CustomError> {

@@ -198,9 +198,13 @@ pub(crate) fn register_routes(
         .exposed()
         .param(dashboard())
         .param(widget())
+        .json_request::<metric_drilldown::DrilldownBody>(
+            openapi,
+            "How the page is ordered, cut and continued, and the clicked mark it narrows to",
+        )
         .json_response(
             StatusCode::OK,
-            "One page of rows, and the cursor to the next",
+            "One page of rows, the cursor to the next, and the roles of the mark that narrowed it",
         )
         .error_400(openapi)
         .error_403(openapi)
@@ -247,7 +251,8 @@ async fn run_widget(
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget, Reading::Drawn)
         .await
-        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
+        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?
+        .metric;
 
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent widget runs at MAX_CONCURRENT_WIDGET_RUNS.
@@ -276,13 +281,13 @@ async fn drill_widget(
     let caller = crate::api::require_admin(&state, &headers, denied).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
-    let metric = state
+    let drawn = state
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget, Reading::Drilled)
         .await
         .map_err(custom_error)?;
 
-    metric_drilldown::read_page(&state, &metric, body).await
+    metric_drilldown::read_page(&state, &drawn.metric, body, &drawn.roles).await
 }
 
 #[cfg(test)]

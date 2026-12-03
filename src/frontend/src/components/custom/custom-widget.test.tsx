@@ -551,8 +551,16 @@ describe("<CustomWidget>", () => {
       expect(style).toContain(`--color-stack-1: ${chartColor(1)};`);
     });
 
-    it("draws no labels unless asked", () => {
-      render(<CustomWidget widget={stacked} result={runs} />);
+    it("labels the stacks by default, and draws no labels with labels false", () => {
+      const { unmount } = render(
+        <CustomWidget widget={stacked} result={runs} />
+      );
+
+      expect(screen.queryAllByTestId("label-list").length).toBeGreaterThan(0);
+      unmount();
+      render(
+        <CustomWidget widget={{ ...stacked, labels: false }} result={runs} />
+      );
 
       expect(screen.queryByTestId("label-list")).not.toBeInTheDocument();
     });
@@ -568,7 +576,7 @@ describe("<CustomWidget>", () => {
     });
   });
 
-  it("labels a plain bar's value on top when asked", () => {
+  it("labels a plain bar's value on top by default", () => {
     render(
       <CustomWidget
         widget={{
@@ -576,7 +584,6 @@ describe("<CustomWidget>", () => {
           metric: "m",
           x: "day",
           y: "lines",
-          labels: true,
         }}
         result={result}
       />

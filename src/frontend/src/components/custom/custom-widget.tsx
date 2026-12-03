@@ -127,7 +127,7 @@ export function CustomWidget({
           x={widget.x}
           y={widget.y}
           series={widget.series}
-          labels={widget.labels}
+          labels={widget.labels !== false}
           horizontal={widget.horizontal}
           stack={widget.stack}
           target={widget.target}
@@ -177,7 +177,7 @@ export function CustomWidget({
           x={FUNNEL_STAGE}
           y={FUNNEL_VALUE}
           horizontal
-          labels
+          labels={widget.labels !== false}
           fillHeight={fillHeight}
           onPointClick={onPointClick}
         />

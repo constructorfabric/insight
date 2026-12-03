@@ -324,7 +324,10 @@ fn records_error(caller: Caller, metric: &str, error: DrilldownError) -> Canonic
         DrilldownError::Rebuilt => PersonalMetricApiError::failed_precondition()
             .with_precondition_violation("metric source", REBUILT, "SOURCE_REBUILT")
             .create(),
-        DrilldownError::Sort(_) | DrilldownError::PageSize | DrilldownError::Reserved(_) => {
+        DrilldownError::Sort(_)
+        | DrilldownError::PageSize
+        | DrilldownError::Reserved(_)
+        | DrilldownError::Point(_) => {
             tracing::error!(
                 said,
                 metric_id = metric,

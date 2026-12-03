@@ -7,7 +7,7 @@ use toolkit_security::crypto::hash::Sha256;
 
 use crate::domain::query::time_window::Window;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Envelope {

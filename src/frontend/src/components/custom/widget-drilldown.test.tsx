@@ -26,9 +26,14 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
-import { CustomApiError, type DrilldownPage, type Widget } from "@/api/custom-client";
+import {
+  CustomApiError,
+  type DrilldownPage,
+  type DrilldownPoint,
+  type Widget,
+} from "@/api/custom-client";
 
-import { WidgetDrilldown } from "./widget-drilldown";
+import { WidgetDrilldown, type ClickedMark } from "./widget-drilldown";
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({
@@ -417,5 +422,212 @@ describe("<WidgetDrilldown>", () => {
     );
 
     expect(width()).toContain("80rem");
+  });
+});
+
+describe("<WidgetDrilldown> for a picked mark", () => {
+  const POINT = { x: "example-api" };
+  const A_BAR: Widget = {
+    type: "bar",
+    metric: "m",
+    x: "service",
+    y: "commits",
+    series: "team",
+  };
+
+  function renderMark(mark: ClickedMark) {
+    return render(
+      <WidgetDrilldown
+        dashboard="board"
+        widgetId="w1"
+        widget={A_BAR}
+        name="services"
+        label="Service health"
+        open
+        onOpenChange={vi.fn()}
+        mark={mark}
+      />,
+      { wrapper }
+    );
+  }
+
+  function renderPoint(point: DrilldownPoint = POINT) {
+    return renderMark({ kind: "point", point });
+  }
+
+  function narrowedPage(
+    rows: Record<string, unknown>[],
+    point: DrilldownPoint = POINT,
+    overrides: Partial<DrilldownPage> = {}
+  ): DrilldownPage {
+    return page(rows, {
+      selection: {
+        metric: "m",
+        sort: { key: "service", direction: "asc" },
+        point,
+      },
+      ...overrides,
+    });
+  }
+
+  it("asks the service for the rows behind the mark and names the mark it narrowed to", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      narrowedPage([{ service: "example-api", commits: 96 }])
+    );
+
+    renderPoint();
+
+    expect(
+      await screen.findByText("Rows where service is example-api")
+    ).toBeInTheDocument();
+    expect(screen.getByText("96")).toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalledWith(
+      "board",
+      "w1",
+      { point: POINT, limit: 100, cursor: undefined },
+      expect.anything()
+    );
+  });
+
+  it("asks again without the mark from Show all rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage)
+      .mockResolvedValueOnce(
+        narrowedPage([{ service: "example-api", commits: 96 }])
+      )
+      .mockResolvedValue(
+        page([
+          { service: "example-api", commits: 96 },
+          { service: "example-web", commits: 128 },
+        ])
+      );
+
+    renderPoint();
+    await screen.findByText("Rows where service is example-api");
+
+    await user.click(screen.getByRole("button", { name: "Show all rows" }));
+
+    expect(await screen.findByText("example-web")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Rows where service is example-api")
+    ).not.toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
+      "board",
+      "w1",
+      { limit: 100, cursor: undefined },
+      expect.anything()
+    );
+  });
+
+  it("names only the roles the service narrowed by", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      narrowedPage([{ service: "example-api", commits: 96 }])
+    );
+
+    renderPoint({ x: "example-api", series: "web" });
+
+    expect(
+      await screen.findByText("Rows where service is example-api")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/web/)).not.toBeInTheDocument();
+  });
+
+  it("carries the mark to the next page", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage)
+      .mockResolvedValueOnce(
+        narrowedPage([{ service: "example-api", commits: 96 }], POINT, {
+          next_cursor: "c1",
+        })
+      )
+      .mockResolvedValue(narrowedPage([{ service: "example-api", commits: 7 }]));
+
+    renderPoint();
+
+    expect(await screen.findByText("7")).toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
+      "board",
+      "w1",
+      { point: POINT, limit: 100, cursor: "c1" },
+      expect.anything()
+    );
+  });
+
+  it("says no row is behind the mark rather than drawing an empty table", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      narrowedPage([])
+    );
+
+    renderPoint();
+
+    expect(
+      await screen.findByText("No rows where service is example-api.")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Show all rows" })
+    ).toBeInTheDocument();
+  });
+
+  it("offers all rows beside Retry when the service refuses the mark", async () => {
+    const user = userEvent.setup();
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage)
+      .mockRejectedValueOnce(
+        new CustomApiError(400, { detail: "the point is outside the range" })
+      )
+      .mockResolvedValue(page([{ service: "example-web", commits: 128 }]));
+
+    renderPoint();
+    await screen.findByRole("button", { name: "Retry" });
+
+    await user.click(screen.getByRole("button", { name: "Show all rows" }));
+
+    expect(await screen.findByText("example-web")).toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
+      "board",
+      "w1",
+      { limit: 100, cursor: undefined },
+      expect.anything()
+    );
+  });
+
+  it("says the rows are not narrowed when no point could be read from the mark", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([{ service: "example-web", commits: 128 }])
+    );
+
+    renderMark({ kind: "unread" });
+
+    expect(
+      await screen.findByText(
+        "Couldn't narrow the rows to the clicked mark, so all rows show."
+      )
+    ).toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalledWith(
+      "board",
+      "w1",
+      { limit: 100, cursor: undefined },
+      expect.anything()
+    );
+  });
+
+  it("says the rows are not narrowed when the service applied no role of the mark", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      narrowedPage([{ service: "example-web", commits: 128 }], {})
+    );
+
+    renderPoint();
+
+    expect(
+      await screen.findByText(
+        "Couldn't narrow the rows to the clicked mark, so all rows show."
+      )
+    ).toBeInTheDocument();
   });
 });

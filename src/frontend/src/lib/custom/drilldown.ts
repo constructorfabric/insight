@@ -1,12 +1,24 @@
 import {
   CustomApiError,
   type DrilldownColumn,
+  type DrilldownPoint,
   type DrilldownRow,
+  type Widget,
 } from "@/api/custom-client";
 import type { MetricEvidenceRow } from "@/api/metric-drilldown-client";
 import { durationText } from "@/lib/custom/duration";
 
 const URL_CELL = /^https?:\/\/\S+$/;
+
+const DAY_START = /^(\d{4}-\d{2}-\d{2})[ T]00:00(:00(\.0+)?)?(Z|[+-]00:?00)?$/;
+
+export const POINT_ROLES: readonly (keyof DrilldownPoint)[] = [
+  "x",
+  "y",
+  "label",
+  "group",
+  "series",
+];
 
 const ROUNDED = new Intl.NumberFormat("en", {
   maximumFractionDigits: 2,
@@ -58,4 +70,28 @@ export function refusedForRebuiltSource(error: unknown): boolean {
     error instanceof CustomApiError &&
     JSON.stringify(error.body ?? null).includes("SOURCE_REBUILT")
   );
+}
+
+export function pointText(point: DrilldownPoint, widget: Widget): string {
+  return POINT_ROLES.filter((role) => role in point)
+    .map(
+      (role) => `${columnOf(widget, role) ?? role} is ${valueText(point[role])}`
+    )
+    .join(" and ");
+}
+
+function columnOf(
+  widget: Widget,
+  role: keyof DrilldownPoint
+): string | undefined {
+  const named: unknown = (
+    widget as Partial<Record<keyof DrilldownPoint, unknown>>
+  )[role];
+  return typeof named === "string" ? named : undefined;
+}
+
+function valueText(value: unknown): string {
+  if (value == null) return "empty";
+  const text = String(value);
+  return DAY_START.exec(text)?.[1] ?? text;
 }

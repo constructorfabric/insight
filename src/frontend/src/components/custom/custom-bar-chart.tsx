@@ -1,9 +1,19 @@
-import { BarChart, LabelList } from "recharts";
+import {
+  BarChart,
+  Label,
+  LabelList,
+  usePlotArea,
+  type LabelProps,
+} from "recharts";
 
 import { ChartBar } from "@/components/chart-series";
 import type { MetricResult, SeriesTone, Target } from "@/api/custom-client";
 import { drawnSeries, pointClick } from "@/components/custom/chart-data";
-import { compactNumber, unitFor } from "@/components/custom/chart-format";
+import {
+  compactNumber,
+  labelStep,
+  unitFor,
+} from "@/components/custom/chart-format";
 import {
   ChartFrame,
   ChartLegend,
@@ -24,6 +34,22 @@ export interface CustomBarChartProps {
   colors?: Record<string, SeriesTone>;
   fillHeight?: boolean;
   onPointClick?: () => void;
+}
+
+function ThinnedLabel({
+  longest,
+  rows,
+  horizontal,
+  ...props
+}: LabelProps & { longest: number; rows: number; horizontal: boolean }) {
+  const plot = usePlotArea();
+  const band =
+    plot && rows > 0 ? (horizontal ? plot.height : plot.width) / rows : 0;
+  if (Number(props.index) % labelStep(longest, band, horizontal) !== 0) {
+    return null;
+  }
+
+  return <Label {...props} content={undefined} />;
 }
 
 export function CustomBarChart({
@@ -47,6 +73,14 @@ export function CustomBarChart({
     stacked,
   } = drawnSeries(result, x, y, series, { colors });
   const share = stacked !== null && stack === "percent";
+  // WORKAROUND: a Recharts label wraps at a space to the bar's width, so a duration keeps no-break spaces.
+  const labelText = (value: unknown) =>
+    compactNumber(value, unit).replaceAll(" ", " ");
+  const longest = data.reduce(
+    (most, point) =>
+      Math.max(most, labelText(point[stacked ? stacked.total : y]).length),
+    0
+  );
 
   return (
     <ChartFrame
@@ -104,9 +138,13 @@ export function CustomBarChart({
                 position={horizontal ? "right" : "top"}
                 className="fill-foreground"
                 fontSize={11}
-                // WORKAROUND: a Recharts label wraps at a space to the bar's width, so a duration keeps no-break spaces.
-                formatter={(value) =>
-                  compactNumber(value, unit).replaceAll(" ", " ")
+                formatter={labelText}
+                content={
+                  <ThinnedLabel
+                    longest={longest}
+                    rows={data.length}
+                    horizontal={horizontal}
+                  />
                 }
               />
             )}

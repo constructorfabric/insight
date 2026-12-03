@@ -90,12 +90,27 @@ export interface RenderWidgetPayload<TRender = Record<string, unknown>, TData = 
   data?: TData;
 }
 
+/**
+ * A mark a viewer picked in a chart whose render sets `drill_down` to `host`: the row of the chart's values table the
+ * mark stands for, the row its data view would open.
+ */
+export interface PickedMark {
+  /** The row of the values table: a category or x place, a slice, a tile, a heatmap cell, a stage, a spoke or a step. */
+  row: number;
+  /** The index of the delivered series when the mark is one series' own, as a bar or a scatter point is; absent for a whole row. */
+  series?: number;
+  /** The row's delivered values, in the order of the data view's columns. */
+  values: (string | number | null)[];
+}
+
 export const DASHBOARD_TYPE_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~';
 export const WIDGET_BASE_TYPE_ID = 'gts.frontx.dashboard.widget.widget.v1~';
 export const REQUEST_TYPE_ID = 'gts.frontx.dashboard.widget.request.v1~';
 export const DATA_WIDGET_TYPE_ID = 'gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~';
 export const WIDGET_DATA_BASE_ID = 'gts.frontx.dashboard.widget_data.widget_data.v1~';
 export const RENDER_WIDGET_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~';
+/** The action a widget sends to the `widgets` domain when a viewer picks a mark of a chart whose `drill_down` is `host`. */
+export const PICK_MARK_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~';
 export const WIDGET_EXT_TYPE_ID = 'gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~';
 export const WIDGETS_DOMAIN_ID = 'gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1';
 export const ENTRY_MF_TYPE_ID = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~';

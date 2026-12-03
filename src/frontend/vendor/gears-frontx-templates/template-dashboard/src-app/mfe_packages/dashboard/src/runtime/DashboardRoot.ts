@@ -9,6 +9,7 @@ import {
   type CellFailureKind,
   type CellFailureReason,
   type Dashboard,
+  type PickedMark,
   type WidgetInstance,
 } from '../contract';
 import { CellFailure, RequestFailed, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
@@ -61,6 +62,16 @@ export interface CellFailureReport {
   widgetType: string;
   role: Role;
   reason: CellFailureReason;
+}
+
+/** A mark a viewer picked in a cell or a larger view, as the root's pick listeners get it. */
+export interface MarkPick {
+  dashboardId: string;
+  widgetId: string;
+  role: Role;
+  mark: PickedMark;
+  /** The host answer that the drawn data came from: the response the chart's transform read. Absent for a chart with no request. */
+  answer?: unknown;
 }
 
 /** How long the root waits for a cell to take its widget's container before it sends `render_widget` anyway. */
@@ -139,6 +150,11 @@ export class DashboardRoot {
   /** The number of `reload` calls: a read or a load that started under an older count is superseded. */
   private reloads = 0;
   private readonly reloadListeners = new Set<() => void>();
+  private readonly pickListeners = new Set<(pick: MarkPick) => void>();
+  /** The slot each generated extension last ran for, so a pick it sends names its cell. */
+  private readonly slots = new Map<string, Omit<MarkPick, 'mark' | 'answer'>>();
+  /** The host answer each generated extension of a chart whose drill_down is host last drew, so a pick hands it over. */
+  private readonly answers = new Map<string, unknown>();
   private readonly onFailure?: (failure: CellFailureReport) => void;
 
   constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure }: DashboardRootOptions) {
@@ -158,6 +174,12 @@ export class DashboardRoot {
           if (this.leaving.delete(id)) return;
           // The root did not ask for this unmount: it is the fallback of a `render_widget` chain.
           this.renderFallbacks.get(id)?.();
+        },
+        picked: (id, mark) => {
+          const slot = this.slots.get(id);
+          if (!slot) return;
+          const answer = this.answers.has(id) ? { answer: this.answers.get(id) } : {};
+          for (const listener of [...this.pickListeners]) listener({ ...slot, mark, ...answer });
         },
       });
     } catch (error) {
@@ -207,6 +229,12 @@ export class DashboardRoot {
   onReload(listener: () => void): () => void {
     this.reloadListeners.add(listener);
     return () => this.reloadListeners.delete(listener);
+  }
+
+  /** Calls `listener` with each mark a viewer picks in a chart whose `drill_down` is `host`; returns the call that stops it. */
+  onPick(listener: (pick: MarkPick) => void): () => void {
+    this.pickListeners.add(listener);
+    return () => this.pickListeners.delete(listener);
   }
 
   /** Loads a dashboard id: the served file once until the next `reload`, then the dashboard's registrations. A failed load is retried on the next call. */
@@ -282,6 +310,7 @@ export class DashboardRoot {
     const before = this.releasing.get(dashboardId) ?? Promise.resolve();
     const done = before.then(async () => {
       for (const id of ids ?? []) {
+        this.answers.delete(id);
         this.leaving.add(id);
         await this.registry?.unregisterExtension(id).catch(() => undefined);
         this.leaving.delete(id);
@@ -398,6 +427,7 @@ export class DashboardRoot {
       await Promise.all(this.releasing.values());
       if (!live) return;
       extensionId = id;
+      this.slots.set(id, { dashboardId, widgetId: widget.id, role });
       try {
         if (!registry.getExtension(id)) await registry.registerExtension({ id, domain: WIDGETS_DOMAIN_ID, entry });
         let ids = this.extensions.get(dashboardId);
@@ -509,9 +539,11 @@ export class DashboardRoot {
     update: (change: CellUpdate) => void;
   }): Promise<void> {
     let payload: Record<string, unknown> = { render, ...(typeof widget.title === 'string' && widget.title.trim() ? { title: widget.title } : {}) };
+    let answer: unknown;
     try {
       const result = await data;
       if (result.dropped || !isCurrent()) return;
+      answer = result.response;
       if (binding && dataType) {
         if (result.data === null || typeof result.data !== 'object' || Array.isArray(result.data)) throw new CellFailure('data', `the transform result is not an object`);
         // The stamp is the data's only identity: a result that names its own GTS id or schema would register under it unchecked.
@@ -541,6 +573,8 @@ export class DashboardRoot {
     }
     if (!isCurrent()) return;
     this.renderFallbacks.set(id, () => fellBack('the render_widget chain ended in fallback or timed out'));
+    // The answer goes with the payload that draws from it, so a pick names the data its mark stands on.
+    if (render.drill_down === 'host' && answer !== undefined) this.answers.set(id, answer);
     registry.executeActionsChain({
       action: { type: RENDER_WIDGET_ACTION_ID, target: id, payload },
       fallback: { action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } },

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,8 +16,10 @@ use super::AppState;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::drilldown::{
-    Asked, Column, CursorError, DEFAULT_PAGE_ROWS, DrilldownError, MAX_PAGE_ROWS, Page, Row, Sort,
+    Asked, Column, CursorError, DEFAULT_PAGE_ROWS, DrilldownError, MAX_PAGE_ROWS, Page, Point,
+    PointError, Row, Sort,
 };
+use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric_query::{ColumnKind, Unit};
 use crate::domain::query::time_window::WindowRequest;
 
@@ -102,7 +105,7 @@ struct SortBody {
 /// of the whole result, in the metric's own order.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct DrilldownBody {
+pub(super) struct DrilldownBody {
     #[serde(default)]
     range: Option<String>,
     #[serde(default)]
@@ -113,6 +116,10 @@ struct DrilldownBody {
     limit: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
+    /// The values of a clicked chart mark, by role. Only the widget drilldown
+    /// route takes a point; the metric route refuses each role.
+    #[serde(default)]
+    point: Option<BTreeMap<Role, serde_json::Value>>,
 }
 
 impl toolkit::api::api_dto::RequestApiDto for DrilldownBody {}
@@ -127,6 +134,8 @@ struct Selection {
     #[serde(skip_serializing_if = "Option::is_none")]
     bucket: Option<bool>,
     sort: SortBody,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    point: BTreeMap<Role, serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -172,15 +181,16 @@ async fn page_metric(
     let name = DefinitionId::parse(&id)
         .map_err(|_| DrilldownApiError::malformed_id(DefinitionKind::Metric, &id))?;
 
-    read_page(&state, &name, body).await
+    read_page(&state, &name, body, &[]).await
 }
 
 pub(super) async fn read_page(
     state: &AppState,
     name: &DefinitionId,
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
+    roles: &[(Role, String)],
 ) -> Result<Response, CanonicalError> {
-    let asked = asked(body)?;
+    let asked = asked(body, roles)?;
 
     // INVARIANT: held across the read. The permit is this request's share of
     // MAX_CONCURRENT_PAGES, and the read is what it bounds.
@@ -196,6 +206,7 @@ pub(super) async fn read_page(
 
 fn asked(
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
+    roles: &[(Role, String)],
 ) -> Result<Asked, CanonicalError> {
     let body = body.map_err(|error| DrilldownApiError::unreadable_body(&error))?;
     let written = match body {
@@ -205,6 +216,8 @@ fn asked(
     };
     let window = WindowRequest::parse(written.range.as_deref(), written.bucket)
         .map_err(|error| DrilldownApiError::window_error(&error))?;
+    let point = Point::resolve(written.point.unwrap_or_default(), roles)
+        .map_err(|error| point_error(&error))?;
 
     Ok(Asked {
         window,
@@ -216,6 +229,7 @@ fn asked(
         }),
         limit: written.limit.unwrap_or(DEFAULT_PAGE_ROWS),
         cursor: written.cursor,
+        point,
     })
 }
 
@@ -258,6 +272,7 @@ fn response(metric: &str, asked: &Asked, page: Page) -> DrilldownResponse {
                     Direction::Asc
                 },
             },
+            point: page.point,
         },
         columns: page
             .columns
@@ -294,6 +309,10 @@ pub(super) fn column_out(column: &Column, sortable: bool) -> ColumnOut {
     }
 }
 
+fn point_error(error: &PointError) -> CanonicalError {
+    DrilldownApiError::invalid_field(&format!("point.{}", error.role()), error.to_string())
+}
+
 fn drilldown_error(error: DrilldownError, name: &DefinitionId) -> CanonicalError {
     let said = error.to_string();
 
@@ -314,6 +333,7 @@ fn drilldown_error(error: DrilldownError, name: &DefinitionId) -> CanonicalError
             .with_precondition_violation("metric source", REBUILT, "SOURCE_REBUILT")
             .create(),
         DrilldownError::Reserved(_) => DrilldownApiError::invalid_field("body", said),
+        DrilldownError::Point(error) => point_error(&error),
     }
 }
 

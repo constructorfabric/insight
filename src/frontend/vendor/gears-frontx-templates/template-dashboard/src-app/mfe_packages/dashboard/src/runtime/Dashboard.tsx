@@ -4,7 +4,7 @@ import { intlLocaleOf, kitScopeOf, type CellFailureKind, type DashboardCell, typ
 import { DashboardArea, DEFAULT_DASHBOARD_TEXTS, type DashboardTexts } from '../DashboardArea';
 import { CellFrame, DEFAULT_FRAME_TEXTS, StateBody, useRetryFocus, type CellAction, type CellState, type FrameTexts } from '../frame/CellFrame';
 import { readValue, SharedRequests, UNREADABLE, variablesOfBinding, type VariableValues } from './binding';
-import type { CellRun, DashboardRoot, LoadOutcome } from './DashboardRoot';
+import type { CellRun, DashboardRoot, LoadOutcome, MarkPick } from './DashboardRoot';
 import type { Role } from './ids';
 import { escapeControls, slotOf } from './register';
 
@@ -54,11 +54,20 @@ export interface DashboardProps {
    * each render of a framed cell, and of a larger view while it is open; an empty list draws none.
    */
   cellActions?: (target: CellActionTarget) => readonly CellAction[];
+  /**
+   * Gets each mark a viewer picks in a chart whose render sets `drill_down` to `host`, with the cell or larger view it
+   * came from. What follows (a view of the rows behind the mark, a navigation) is the host's.
+   */
+  onMarkPick?: (pick: MarkPick) => void;
 }
 
-export function Dashboard({ root, dashboardId, theme, language, texts, variables, overlayContainer, cellActions }: DashboardProps) {
+export function Dashboard({ root, dashboardId, theme, language, texts, variables, overlayContainer, cellActions, onMarkPick }: DashboardProps) {
   // Both values are on the domain before any cell mounts: a layout effect runs before the cells' own effects.
   useLayoutEffect(() => root.publish(theme, language), [root, theme, language]);
+  // The host may pass a new function on every render: the listener stays and calls the latest one.
+  const picks = useRef(onMarkPick);
+  picks.current = onMarkPick;
+  useEffect(() => root.onPick((pick) => picks.current?.(pick)), [root]);
   const [outcome, setOutcome] = useState<{ id: string; reloads: number; outcome: LoadOutcome }>();
   const [reloads, setReloads] = useState(0);
   const [container, setContainer] = useState<HTMLElement | null>(null);

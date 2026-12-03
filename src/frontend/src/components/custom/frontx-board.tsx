@@ -17,6 +17,7 @@ import {
   type CellFailureReport,
   type DashboardHost,
   type FrameTexts,
+  type MarkPick,
 } from "@gears-frontx/frontx-dashboard-root";
 
 import {
@@ -29,8 +30,10 @@ import { previousOptions, runOptions } from "@/lib/custom/board-range";
 import {
   frontxAnswer,
   frontxBoard,
+  type FrontxAnswer,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
+import { markPoint } from "@/lib/custom/mark-point";
 import {
   dashboardWidgetResultQuery,
   dashboardWidgetsQuery,
@@ -40,7 +43,10 @@ import { queryClient } from "@/query-client";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { refusal } from "@/components/custom/refusal";
-import { WidgetDrilldown } from "@/components/custom/widget-drilldown";
+import {
+  WidgetDrilldown,
+  type ClickedMark,
+} from "@/components/custom/widget-drilldown";
 
 const WIDGET_LIST = "/widgets/widgets.json";
 
@@ -52,6 +58,12 @@ let shown: Drawn & { id: string; key: string } = {
   runs: new Map(),
   widgets: new Map(),
 };
+
+// INVARIANT: FrontX hands a pick the answer object this host returned, so a lookup by identity proves its shape.
+const answers = new WeakMap<object, FrontxAnswer>();
+
+const answerOf = (value: unknown): FrontxAnswer | undefined =>
+  typeof value === "object" && value !== null ? answers.get(value) : undefined;
 
 const host: DashboardHost = {
   loadFile: async (signal) => {
@@ -84,6 +96,7 @@ const host: DashboardHost = {
     ]);
 
     const answer = frontxAnswer(result, run.widget.body);
+    answers.set(answer, answer);
     if (earlier === undefined) return answer;
     return {
       ...answer,
@@ -185,12 +198,13 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const [drilldown, setDrilldown] = useState<{
     widget: DashboardWidget;
     open: boolean;
+    mark?: ClickedMark;
   }>();
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
-    const drawn = frontxBoard(id, read, widgets.data, range);
+    const drawn = frontxBoard(id, read, widgets.data, range, isAdmin);
     return { ...drawn, id, key: JSON.stringify(drawn.file.instances) };
-  }, [id, read, widgets.data, range]);
+  }, [id, read, widgets.data, range, isAdmin]);
   // WORKAROUND: the React Compiler keeps a FrontX cell's actions until cellActions changes, so a run that turns busy must change it.
   const busy = new Set(
     useSyncExternalStore(subscribeRuns, () =>
@@ -231,6 +245,20 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     ];
   };
 
+  const openMark = ({ widgetId, mark, answer }: MarkPick) => {
+    const widget = board.widgets.get(widgetId);
+    // INVARIANT: as with Details, a mark of a widget whose run the warehouse refused as busy opens no drilldown.
+    if (!widget || busy.has(widget.id)) return;
+
+    const drawn = answerOf(answer);
+    const point = drawn && markPoint(widget.body, drawn, mark, range);
+    setDrilldown({
+      widget,
+      open: true,
+      mark: point ? { kind: "point", point } : { kind: "unread" },
+    });
+  };
+
   return (
     <>
       <Dashboard
@@ -255,6 +283,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         variables={range ? { range } : {}}
         overlayContainer={document.body}
         cellActions={isAdmin ? details : undefined}
+        onMarkPick={isAdmin ? openMark : undefined}
       />
       {isAdmin && drilldown ? (
         <WidgetDrilldown
@@ -266,6 +295,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
           open={drilldown.open}
           onOpenChange={(open) => setDrilldown({ ...drilldown, open })}
           options={runOptions(drilldown.widget, range)}
+          mark={drilldown.mark}
         />
       ) : null}
     </>

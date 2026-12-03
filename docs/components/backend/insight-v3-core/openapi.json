@@ -263,6 +263,24 @@
               "null"
             ]
           },
+          "point": {
+            "additionalProperties": {},
+            "description": "The values of a clicked chart mark, by role. Only the widget drilldown\nroute takes a point; the metric route refuses each role.",
+            "propertyNames": {
+              "enum": [
+                "x",
+                "y",
+                "label",
+                "group",
+                "series"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "range": {
             "type": [
               "string",
@@ -3381,6 +3399,17 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DrilldownBody"
+              }
+            }
+          },
+          "description": "How the page is ordered, cut and continued, and the clicked mark it narrows to",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -3390,7 +3419,7 @@
                 }
               }
             },
-            "description": "One page of rows, and the cursor to the next"
+            "description": "One page of rows, the cursor to the next, and the roles of the mark that narrowed it"
           },
           "400": {
             "content": {

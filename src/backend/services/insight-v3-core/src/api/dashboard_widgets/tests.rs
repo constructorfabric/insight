@@ -15,6 +15,8 @@ use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
+mod point;
+
 type R = Result<(), Box<dyn std::error::Error>>;
 
 const BOARD: &str = "board";

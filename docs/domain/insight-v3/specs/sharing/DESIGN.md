@@ -302,7 +302,7 @@ The contract is the service's drift-checked OpenAPI document. `{kind}` is `metri
 | `GET /v1/{kind}/{id}/dependents` | — | `{holders: [{kind, id, name}], hidden}`, `hidden` counting dashboards the caller cannot see | Administrators who can see it |
 | `GET /v1/dashboards/{id}/widgets` | — | `{items: [{id, name, body, clock}]}`: the widgets the dashboard holds, in its order; one it names that is missing is left out | Any who can see it |
 | `POST /v1/dashboards/{id}/widgets/{widget_id}/run` | as `POST /v1/metrics/{id}/run` | The widget's metric result, as that route answers it; `resource_exhausted` when every run slot stays busy | Any who can see it; the widget is one the dashboard holds; runs share a bounded number of slots |
-| `POST /v1/dashboards/{id}/widgets/{widget_id}/drilldown` | as `POST /v1/metrics/{id}/drilldown` | The rows of the widget's `detail` metric, or its `metric` when it has none, as that route answers them | Administrators who can see it; the widget is one the dashboard holds |
+| `POST /v1/dashboards/{id}/widgets/{widget_id}/drilldown` | as `POST /v1/metrics/{id}/drilldown`, plus an optional `point` of role values | The rows of the widget's `detail` metric, or its `metric` when it has none, as that route answers them; `selection.point` names the roles of the `point` that narrowed them | Administrators who can see it; the widget is one the dashboard holds |
 | `POST /v1/dashboards/{id}/duplicate` | `{name}` | `{id}` of the copy | Administrators; `Owner`, `Editor` or `Ownerless` |
 | `PUT /v1/dashboards/{id}/tags` | `{tags}`: names | No content | Administrators; `Owner`, `Editor` or `Ownerless`; names resolve in the owner's scope |
 | `GET /v1/dashboards/{id}/grants`, `GET /v1/folders/{id}/grants` | — | `{items: [{grantee, level, granted_by, created_at}]}` | Administrators; `Owner`, or on a dashboard an `Editor` by a grant to them or to everyone, on a folder any `Editor` |
@@ -452,6 +452,18 @@ The service reads the folder with `folder_access` and requires `Owner`, `Editor`
 **ID**: `cpt-insightspec-v3-sharing-seq-render`
 
 The portal asks `GET /v1/dashboards/{id}/widgets`; the service resolves the caller and role, reads the dashboard with the caller's access, loads the widgets its body names and answers them in the dashboard's order. For each, `POST /v1/dashboards/{id}/widgets/{widget_id}/run` reads the dashboard with access again, refuses a widget the body does not name as missing, and runs the widget's metric as `/v1/metrics/{id}/run` would. Runs share a bounded set of slots, configured beside the drilldown's, so members opening dashboards cannot flood the warehouse; a run that finds none free answers busy and the portal offers to try again. A failure reaches a member as a generic message that names no library id and is logged with its cause; an administrator gets the metric route's own detail.
+
+A click on a chart mark sends the widget drilldown with a `point`. A point holds the value of the mark for each role of the widget: `x`, `y`, `label`, `group` or `series`. The service finds the column of each role in the stored widget body. It never reads a column name from the request. Only the widget drilldown route takes a `point`, and the metric route refuses each role.
+
+When the read has a grain, a role on the `bucket` column narrows the time window to that one bucket, inside the board's range. `max_range` applies to the narrowed window, on the first page and on each page that a cursor continues. Each other role becomes an equality filter on its column of the rows that the read returns. The filter compares values as the warehouse returns them, so a number or a boolean matches a text column by its text. A field declared as a whole number also matches a number with a fraction.
+
+A role whose column the read does not return has no effect. `selection.point` names only the roles that narrowed the rows. The cursor fingerprint includes the point, so a cursor from a narrowed read refuses a wider request.
+
+The service refuses these points with `invalid_argument`:
+
+- A point with a role that the widget does not have.
+- A point with a value that does not match the type of its column.
+- A point with a bucket value that is not the start of a bucket in the board's range.
 
 #### Transfer an Orphaned Dashboard or Folder
 

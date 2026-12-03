@@ -18,7 +18,7 @@ import {
   type TypeSystemPlugin,
 } from '@gears-frontx/mfes';
 
-import { ENTRY_MF_TYPE_ID } from '../contract';
+import { ENTRY_MF_TYPE_ID, PICK_MARK_ACTION_ID, type PickedMark } from '../contract';
 import { WIDGETS_DOMAIN } from '../gts';
 
 /*
@@ -105,10 +105,11 @@ export class WidgetEntryHandler extends MfeHandler<MfeEntryMF> {
   }
 }
 
-/** What the root observes of the domain: a mount settling, and an unmount of an extension it did not ask to leave. */
+/** What the root observes of the domain: a mount settling, an unmount of an extension it did not ask to leave, and a mark a widget picked. */
 export interface DomainEvents {
   mounted(extensionId: string, error?: unknown): void;
   unmounted(extensionId: string): void;
+  picked(extensionId: string, mark: PickedMark): void;
 }
 
 class WidgetsDomain extends ExtensionDomainImplementation {
@@ -148,6 +149,14 @@ class WidgetsDomain extends ExtensionDomainImplementation {
       ActionHandler.fromFunction(async (_type, payload) => {
         await this.strategy.unmount(payload as ActionPayload);
         events.unmounted((payload as ActionPayload).subject);
+      }),
+    );
+    // The action type validated the payload before the mediator calls this handler.
+    ctx.registerHandler(
+      PICK_MARK_ACTION_ID,
+      ActionHandler.fromFunction(async (_type, payload) => {
+        const { subject, mark } = payload as { subject: string; mark: PickedMark };
+        events.picked(subject, mark);
       }),
     );
   }

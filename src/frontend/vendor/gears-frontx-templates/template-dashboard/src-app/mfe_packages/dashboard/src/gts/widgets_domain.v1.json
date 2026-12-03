@@ -6,7 +6,8 @@
   ],
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.mount_ext.v1~",
-    "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~"
+    "gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.unmount_ext.v1~",
+    "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~"
   ],
   "extensionsActions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"

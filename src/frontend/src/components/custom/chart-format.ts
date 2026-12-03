@@ -24,10 +24,17 @@ const DAY_IN_YEAR = new Intl.DateTimeFormat("en", {
 
 const TICK_CHARS = 14;
 
+// INVARIANT: these match a value label at its 11 px size; a change of that size changes how far labels thin.
+const LABEL_CHAR_PX = 6.8;
+const LABEL_LINE_PX = 14;
+const LABEL_GAP_PX = 4;
+
 export function compactNumber(value: unknown, unit: ValueUnit = ""): string {
   const number = toNumber(value);
   if (number === null) return blank(value);
-  if (unit !== "" && unit !== "%") return durationText(number, unit);
+  if (unit !== "" && unit !== "%") {
+    return number === 0 ? "0" : durationText(number, unit);
+  }
 
   return `${COMPACT.format(number)}${unit}`;
 }
@@ -91,4 +98,15 @@ export function toNumber(value: unknown): number | null {
 
 function blank(value: unknown): string {
   return value === null || value === undefined ? "—" : String(value);
+}
+
+export function labelStep(
+  longest: number,
+  band: number,
+  horizontal: boolean
+): number {
+  const needed =
+    (horizontal ? LABEL_LINE_PX : longest * LABEL_CHAR_PX) + LABEL_GAP_PX;
+
+  return band > 0 ? Math.max(1, Math.ceil(needed / band)) : 1;
 }

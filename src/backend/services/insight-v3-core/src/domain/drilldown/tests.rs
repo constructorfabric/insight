@@ -468,7 +468,7 @@ fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
     let inner = grouped_over_a_table();
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, binds) = wrap(&inner, &order, None, 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], None, 2, &columns()[..2]);
 
     assert!(sql.starts_with("SELECT __m.*, "), "{sql}");
     assert!(sql.contains(" FROM (SELECT "), "{sql}");
@@ -493,7 +493,7 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
         ties: vec!["2026-09-01".to_owned(), "2".to_owned()],
     };
 
-    let (sql, binds) = wrap(&inner, &order, Some(&key), 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], Some(&key), 2, &columns()[..2]);
 
     assert!(sql.contains(") AS __m WHERE tuple("), "{sql}");
     assert!(matches!(
@@ -516,7 +516,7 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     assert_eq!(inner.hidden(), [TWIN_COLUMN]);
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(
@@ -563,7 +563,7 @@ fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidd
     );
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(&format!(

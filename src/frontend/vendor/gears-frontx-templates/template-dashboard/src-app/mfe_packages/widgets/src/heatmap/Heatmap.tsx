@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Text } from '@gears-frontx/ui-kit';
-import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
+import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
@@ -16,6 +16,22 @@ const STRONG_FROM = 60;
 const FLOOR_MIX = 20;
 /** The least room between two x labels of a matrix that names only every second (or third, ...) column. */
 const LABEL_SPACE = 4;
+
+/**
+ * Shows each cell value whole or not at all: one that its tile would cut is hidden, and the tile still names it. All
+ * are shown first and measured together, then the cut ones are hidden, so the page is laid out once.
+ */
+function hideCutValues(root: HTMLElement) {
+  const values = [...root.querySelectorAll<HTMLElement>('[data-heat-value]')];
+  for (const value of values) value.hidden = false;
+  const cut = values.map((value) => {
+    const tile = value.parentElement as HTMLElement;
+    return tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight;
+  });
+  values.forEach((value, index) => {
+    value.hidden = cut[index];
+  });
+}
 
 /** Which x categories a matrix names under its columns: every `step`-th from the first, each at most `room` px wide. */
 interface ColumnLabels {
@@ -132,14 +148,18 @@ export function Heatmap({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pick: sendPick,
 }: {
   payload: RenderWidgetPayload<HeatmapRender, HeatmapData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** Sends a picked mark to the host; used only when `drill_down` is `host`. */
+  pick?: (mark: PickedMark) => void;
 }) {
   const { render, data, value_format } = payload;
+  const pick = render.drill_down === 'host' ? sendPick : undefined;
   const label = labelProp ?? payload.title ?? texts.chart;
   // Calendar mode measures its box as it is laid out: whether it scrolls sideways, and which values fit their tiles.
   const [calendarBox, setCalendarBox] = useState<HTMLDivElement | null>(null);
@@ -150,6 +170,7 @@ export function Heatmap({
   useLayoutEffect(() => {
     if (!matrixGrid) return;
     const fit = () => {
+      hideCutValues(matrixGrid);
       const tile = matrixGrid.querySelector<HTMLElement>(`.${styles.heatCell}`);
       const labels = [...matrixGrid.querySelectorAll<HTMLElement>(`.${styles.heatColumnAxis}`)];
       if (!tile || labels.length === 0) return;
@@ -167,17 +188,7 @@ export function Heatmap({
     if (!calendarBox) return;
     const fit = () => {
       setCalendarScrolls(calendarBox.scrollWidth > calendarBox.clientWidth);
-      // A value is shown whole or not at all: one that its tile would cut is hidden, and the tile still names it.
-      // All are shown first and measured together, then the cut ones are hidden, so the page is laid out once.
-      const values = [...calendarBox.querySelectorAll<HTMLElement>('[data-heat-value]')];
-      for (const value of values) value.hidden = false;
-      const cut = values.map((value) => {
-        const tile = value.parentElement as HTMLElement;
-        return tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight;
-      });
-      values.forEach((value, index) => {
-        value.hidden = cut[index];
-      });
+      hideCutValues(calendarBox);
     };
     // The box keeps its size when the tiles change theirs, so the grid inside it is watched too.
     const observer = new ResizeObserver(fit);
@@ -416,9 +427,10 @@ export function Heatmap({
 
   return (
     <div className={styles.heat} role="figure" aria-label={label}>
-      {render.drill_down === true ? (
+      {render.drill_down === true || pick ? (
         <ChartShell
-          drillDown
+          drillDown={render.drill_down === true}
+          pick={pick}
           table={table}
           label={texts.dataOf(label)}
           texts={texts}

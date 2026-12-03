@@ -6,8 +6,10 @@ import {
   intlLocaleOf,
   kitScopeOf,
   LANGUAGE_PROPERTY_ID,
+  PICK_MARK_ACTION_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
+  type PickedMark,
   type RenderWidgetPayload,
 } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -33,6 +35,8 @@ export interface WidgetContext {
    * open here, so they keep the widget's styles and theme.
    */
   container: HTMLElement | null;
+  /** Sends a picked mark to the `widgets` domain, for a chart whose `drill_down` is `host`. */
+  pick?: (mark: PickedMark) => void;
 }
 
 export type WidgetRenderer = (payload: RenderWidgetPayload, context: WidgetContext) => ReactNode;
@@ -95,7 +99,19 @@ function Drawn({ render, payload, context }: { render: WidgetRenderer; payload: 
   return <>{render(payload, context)}</>;
 }
 
-function WidgetHost({ payload, theme, language, render }: { payload: Store<RenderWidgetPayload | undefined>; theme: Store<string | undefined>; language: Store<string | undefined>; render: WidgetRenderer }) {
+function WidgetHost({
+  payload,
+  theme,
+  language,
+  render,
+  pick,
+}: {
+  payload: Store<RenderWidgetPayload | undefined>;
+  theme: Store<string | undefined>;
+  language: Store<string | undefined>;
+  render: WidgetRenderer;
+  pick: (mark: PickedMark) => void;
+}) {
   const current = useSyncExternalStore(payload.subscribe, payload.get);
   const scope = kitScopeOf(useSyncExternalStore(theme.subscribe, theme.get));
   const locale = intlLocaleOf(useSyncExternalStore(language.subscribe, language.get));
@@ -104,7 +120,7 @@ function WidgetHost({ payload, theme, language, render }: { payload: Store<Rende
     <div data-theme={scope} lang={locale} className={styles.widgetRoot}>
       {current ? (
         <DrawingBoundary payload={current}>
-          <Drawn render={render} payload={current} context={{ locale, container: overlays }} />
+          <Drawn render={render} payload={current} context={{ locale, container: overlays, pick }} />
         </DrawingBoundary>
       ) : null}
       {/* Kit overlays open here, inside the shadow root and the theme scope. gears-frontx#763 adds PortalContainerProvider /
@@ -124,6 +140,9 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
   // life, and an extension registered again (a dashboard left and opened again) comes with a new bridge.
   let registeredOn: ChildMfeBridge | undefined;
   let unsubscribe: (() => void)[] = [];
+  // A bridge that is not active hands nothing over, so a pick after an unmount goes nowhere.
+  const pick = (mark: PickedMark) =>
+    registeredOn?.executeActionsChain({ action: { type: PICK_MARK_ACTION_ID, target: registeredOn.extDomainId, payload: { subject: registeredOn.extensionId, mark } } });
 
   return {
     mount(container: Element | ShadowRoot, bridge: ChildMfeBridge) {
@@ -154,7 +173,7 @@ export function createWidgetLifecycle(render: WidgetRenderer): MfeEntryLifecycle
         container.prepend(tokens);
       }
       root = createRoot(container);
-      root.render(<WidgetHost payload={payload} theme={theme} language={language} render={render} />);
+      root.render(<WidgetHost payload={payload} theme={theme} language={language} render={render} pick={pick} />);
     },
     unmount() {
       // A remount shows nothing until the root sends its next render_widget, never the last mount's payload.

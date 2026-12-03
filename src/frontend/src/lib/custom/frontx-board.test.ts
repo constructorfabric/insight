@@ -446,19 +446,30 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("writes value labels only on a bar that asks for them, and a legend and a stack only on a bar with a series column", () => {
-    const [bar, plain, stacked] = cells([
-      { widget: "bar" },
-      { widget: "plainBar" },
-      { widget: "stacked" },
-    ]);
+  it("writes value labels on a bar unless it turns them off, and a legend and a stack only on a bar with a series column", () => {
+    const board = frontxBoard(
+      "board",
+      read([
+        { widget: "bar" },
+        { widget: "plainBar" },
+        { widget: "stacked" },
+        { widget: "off" },
+      ]),
+      [
+        ...ALL,
+        widget("off", { ...WIDGETS.plainBar.body, labels: false } as Widget),
+      ]
+    );
+    const [bar, plain, stacked, off] = dashboardOf(board).layout.cells;
 
-    expect(bar.widget.render).toMatchObject({
-      value_labels: "always",
-      legend_position: "none",
-      max_bar_width: 24,
-    });
-    expect(plain.widget.render).toMatchObject({
+    for (const labelled of [bar, plain]) {
+      expect(labelled.widget.render).toMatchObject({
+        value_labels: "always",
+        legend_position: "none",
+        max_bar_width: 24,
+      });
+    }
+    expect(off.widget.render).toMatchObject({
       value_labels: "never",
       legend_position: "none",
       max_bar_width: 24,
@@ -467,17 +478,130 @@ describe("frontxBoard", () => {
       legend_position: "bottom",
       unlisted_stack_group: "outcome",
       max_bar_width: 24,
+      value_labels: "always",
+      stack_labels: "total",
     });
     expect(stacked.widget.render).not.toHaveProperty("series");
-    expect(stacked.widget.render).not.toHaveProperty("value_labels");
-    expect(stacked.widget.render).not.toHaveProperty("stack_labels");
     expect(bar.widget.render).not.toHaveProperty("unlisted_stack_group");
     expect(plain.widget.render).not.toHaveProperty("unlisted_stack_group");
   });
 
+  it.each<[string, Widget, Record<string, unknown>, string]>([
+    [
+      "a line",
+      { type: "line", metric: "m", x: "bucket", y: "deploys" },
+      { point_labels: "always" },
+      "point_labels",
+    ],
+    [
+      "an area",
+      { type: "area", metric: "m", x: "bucket", y: "open" },
+      { point_labels: "always" },
+      "point_labels",
+    ],
+    [
+      "a stacked area, as its totals",
+      { type: "area", metric: "m", x: "bucket", y: "open", series: "team" },
+      { point_labels: "always", unlisted_stack_group: "team" },
+      "point_labels",
+    ],
+    [
+      "a pie, as each slice's share",
+      { type: "pie", metric: "m", label: "state", value: "count" },
+      { slice_labels: "share" },
+      "slice_labels",
+    ],
+    [
+      "a matrix heatmap",
+      {
+        type: "heatmap",
+        metric: "m",
+        x: "weekday",
+        y: "team",
+        value: "reviews",
+      },
+      { show_cell_values: true },
+      "show_cell_values",
+    ],
+  ])(
+    "writes the values of %s by default, and none with labels false",
+    (_name, body, labelled, field) => {
+      const board = frontxBoard(
+        "board",
+        read([{ widget: "on" }, { widget: "off" }]),
+        [
+          widget("on", body),
+          widget("off", { ...body, labels: false } as Widget),
+        ]
+      );
+      const [on, off] = dashboardOf(board).layout.cells;
+
+      expect(on.widget.render).toMatchObject(labelled);
+      expect(off.widget.render).not.toHaveProperty(field);
+    }
+  );
+
+  it("writes the values of a calendar heatmap by default, and none with labels false", () => {
+    const body: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "bucket",
+      value: "commits",
+    };
+    const board = frontxBoard(
+      "board",
+      read([{ widget: "on" }, { widget: "off" }]),
+      [widget("on", body), widget("off", { ...body, labels: false } as Widget)],
+      "P30D"
+    );
+    const [on, off] = dashboardOf(board).layout.cells;
+
+    expect(on.widget.render).toEqual({
+      mode: "calendar",
+      show_cell_values: true,
+    });
+    expect(off.widget.render).toEqual({ mode: "calendar" });
+  });
+
+  it("writes no point labels on a line with a series column, whose lines can meet at one x", () => {
+    const board = frontxBoard("board", read([{ widget: "lines" }]), [
+      widget("lines", {
+        type: "line",
+        metric: "m",
+        x: "bucket",
+        y: "deploys",
+        series: "team",
+      }),
+    ]);
+    const [cell] = dashboardOf(board).layout.cells;
+
+    expect(cell.widget.render).not.toHaveProperty("point_labels");
+  });
+
+  it("keeps the funnel values FrontX shows by default, and writes none with labels false", () => {
+    const body: Widget = {
+      type: "funnel",
+      metric: "m",
+      stages: ["opened", "merged"],
+    };
+    const board = frontxBoard(
+      "board",
+      read([{ widget: "on" }, { widget: "off" }]),
+      [widget("on", body), widget("off", { ...body, labels: false } as Widget)]
+    );
+    const [on, off] = dashboardOf(board).layout.cells;
+
+    expect(on.widget.render).not.toHaveProperty("value_labels");
+    expect(off.widget.render).toMatchObject({ value_labels: "never" });
+  });
+
   it("keeps a labelled duration bar at its full width, so each two-part label stays on one line", () => {
     const labelled = { ...WIDGETS.bar, units: { deploys: "h" as const } };
-    const plain = { ...WIDGETS.plainBar, units: { deploys: "h" as const } };
+    const plain = {
+      ...WIDGETS.plainBar,
+      body: { ...WIDGETS.plainBar.body, labels: false } as Widget,
+      units: { deploys: "h" as const },
+    };
     const board = frontxBoard(
       "board",
       read([{ widget: "bar" }, { widget: "plainBar" }]),
@@ -516,6 +640,59 @@ describe("frontxBoard", () => {
         x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       });
     }
+  });
+
+  it("sends the picked marks of a chart cell and its larger view to the host when the board takes picks, and of no other cell", () => {
+    const heatmap = widget("heatmap", {
+      type: "heatmap",
+      metric: "m",
+      x: "bucket",
+      y: "team",
+      value: "deploys",
+    });
+    const funnel = widget("funnel", {
+      type: "funnel",
+      metric: "m",
+      stages: ["opened", "merged"],
+    });
+    const items = [
+      "line",
+      "stacked",
+      "pie",
+      "heatmap",
+      "table",
+      "stat",
+      "funnel",
+    ];
+    const drawnWith = (picks: boolean) =>
+      dashboardOf(
+        frontxBoard(
+          "board",
+          read(items.map((id) => ({ widget: id }))),
+          [...ALL, heatmap, funnel],
+          undefined,
+          picks
+        )
+      ).layout.cells.map((cell) =>
+        [cell.widget, cell.larger_view].map(
+          (instance) => instance && "drill_down" in instance.render
+        )
+      );
+
+    expect(drawnWith(true)).toEqual([
+      [true, true],
+      [true, true],
+      [true, true],
+      [true, true],
+      [false, false],
+      [false, undefined],
+      [false, false],
+    ]);
+    expect(drawnWith(false).flat().some(Boolean)).toBe(false);
+    const [line] = dashboardOf(
+      frontxBoard("board", read([{ widget: "line" }]), ALL, undefined, true)
+    ).layout.cells;
+    expect(line.widget.render).toMatchObject({ drill_down: "host" });
   });
 
   it("draws every x column on a category axis, as the current chart does, and titles no axis", () => {
@@ -560,6 +737,7 @@ describe("frontxBoard", () => {
     expect(pie.widget.render).toEqual({
       radius: ["80%"],
       legend_position: "right",
+      slice_labels: "share",
     });
   });
 
@@ -876,7 +1054,7 @@ describe("frontxBoard data", () => {
     ]);
   });
 
-  it("writes a labelled bar's value with at most one decimal, as the current chart does", () => {
+  it("delivers a labelled bar's exact value and rounds only its label to one decimal, as the current chart writes it", () => {
     const answer = {
       columns: ["team", "spend"],
       rows: [
@@ -901,14 +1079,19 @@ describe("frontxBoard data", () => {
       labels: true,
     };
 
-    expect(ys(bar)).toEqual([17.4, 1.5, -0.3, 2, null]);
-    expect(ys({ ...bar, labels: false })).toEqual([
-      17.377,
-      1.492,
-      -0.25,
-      2,
-      null,
-    ]);
+    const exact = [17.377, 1.492, -0.25, 2, null];
+    const labelDecimals = (body: Widget, percents: string[] = []) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        { ...widget("w", body), percents },
+      ]);
+      return dashboardOf(board).layout.cells[0].widget.render.label_decimals;
+    };
+
+    expect(ys(bar)).toEqual(exact);
+    expect(labelDecimals(bar)).toBe(1);
+    expect(ys({ ...bar, labels: false })).toEqual(exact);
+    expect(labelDecimals({ ...bar, labels: false })).toBeUndefined();
+    expect(labelDecimals(bar, ["spend"])).toBeUndefined();
     expect(ys(bar, ["spend"])).toEqual([
       expect.closeTo(0.17377),
       expect.closeTo(0.01492),
@@ -1760,6 +1943,8 @@ describe("frontxBoard options", () => {
       legend_position: "bottom",
       unlisted_type: "area",
       unlisted_stack_group: "outcome",
+      point_labels: "always",
+      label_decimals: 1,
       x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
     });
@@ -1893,7 +2078,9 @@ describe("frontxBoard new types", () => {
       ],
     };
 
-    expect(cellOf(MATRIX, "PQC").widget.render).toEqual({});
+    expect(cellOf(MATRIX, "PQC").widget.render).toEqual({
+      show_cell_values: true,
+    });
     expect(drawnData(MATRIX, [], answer, "PQC")).toEqual({
       format: undefined,
       data: {
@@ -1935,6 +2122,7 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(CALENDAR, "P30D").widget.render).toEqual({
       mode: "calendar",
+      show_cell_values: true,
     });
     expect(drawnData(CALENDAR, ["n"], answer, "P30D")).toEqual({
       format: { value_type: "percent" },
