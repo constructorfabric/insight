@@ -7,8 +7,8 @@
   NULL and '' both normalize to '' (value absent), so transitions into and out
   of NULL are recorded like any other change.
 
-  The tenant is read through bronze_tenant(): the snapshot carries Bronze's
-  Nullable tenant as-is, so a NULL, empty or non-UUID one fails the build here.
+  The tenant is read through bronze_tenant() again: a snapshot row an older
+  build wrote never passed it, so an empty or non-UUID one fails the build here.
 
   A field emits claims only if the snapshot versions on it: keep `fields`
   within the snapshot's check_cols, or a change lands with the observed_at of

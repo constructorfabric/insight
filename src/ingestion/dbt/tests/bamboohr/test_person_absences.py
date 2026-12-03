@@ -152,9 +152,27 @@ def test_a_snapshot_without_a_valid_tenant_fails_the_build(warehouse: Client, te
         )
 
 
-@pytest.mark.parametrize("tenant", [None, "not-a-uuid"])
-def test_attribute_claims_fail_on_an_employee_without_a_valid_tenant(warehouse: Client, tenant: str | None) -> None:
-    """attribute_claims joins its watermark on the tenant; the row must fail the build at its Bronze read, not drop out."""
+def run_attribute_claims(select: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [os.environ["DBT_EXECUTABLE"], "run", "--profiles-dir", os.environ["DBT_PROFILES_DIR"], "--select", select],
+        cwd=DBT_DIR,
+        capture_output=True,
+        text=True,
+    )
+
+
+def forget_employees(warehouse: Client, source: str) -> None:
+    for table in ("bronze_bamboohr.employees", "staging.bamboohr__employees_snapshot"):
+        warehouse.command(
+            f"ALTER TABLE {table} DELETE WHERE insight_source_id = {{source:String}} SETTINGS mutations_sync = 2",
+            parameters={"source": source},
+        )
+
+
+@pytest.mark.parametrize("tenant", [None, "", "not-a-uuid"])
+def test_an_employee_without_a_valid_tenant_fails_the_snapshot_before_its_claims(
+    warehouse: Client, tenant: str | None
+) -> None:
     source = str(uuid4())
     warehouse.insert(
         "bronze_bamboohr.employees",
@@ -171,28 +189,41 @@ def test_attribute_claims_fail_on_an_employee_without_a_valid_tenant(warehouse: 
         ],
     )
     try:
-        result = subprocess.run(
-            [
-                os.environ["DBT_EXECUTABLE"],
-                "run",
-                "--profiles-dir",
-                os.environ["DBT_PROFILES_DIR"],
-                "--select",
-                "+bamboohr__person_attribute_claims",
-            ],
-            cwd=DBT_DIR,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode != 0
+        result = run_attribute_claims("+bamboohr__person_attribute_claims")
+
+        assert result.returncode != 0, f"should fail on tenant {tenant!r}"
         assert "bamboohr__employees_snapshot: a Bronze insight_tenant_id is NULL, empty or not a UUID" in result.stdout
+        assert "SKIP relation staging.bamboohr__person_attribute_claims" in result.stdout
     finally:
-        warehouse.command(
-            "ALTER TABLE bronze_bamboohr.employees DELETE WHERE insight_source_id = {source:String} SETTINGS mutations_sync = 2",
-            parameters={"source": source},
+        forget_employees(warehouse, source)
+
+
+@pytest.mark.parametrize("tenant", ["", "not-a-uuid"])
+def test_attribute_claims_fail_on_a_snapshot_row_without_a_valid_tenant(warehouse: Client, tenant: str) -> None:
+    """A snapshot row an older build wrote never passed bronze_tenant(); attribute_claims must not let it drop out."""
+    prepared = run_attribute_claims("+bamboohr__person_attribute_claims")
+    assert prepared.returncode == 0, prepared.stdout
+    source = str(uuid4())
+    warehouse.insert(
+        "staging.bamboohr__employees_snapshot",
+        [[datetime(2025, 6, 1, tzinfo=UTC), tenant, source, f"{source}-7", "7", "Engineer", datetime.now(UTC)]],
+        column_names=[
+            "_airbyte_extracted_at",
+            "insight_tenant_id",
+            "insight_source_id",
+            "unique_key",
+            "id",
+            "jobTitle",
+            "_tracked_at",
+        ],
+    )
+    try:
+        result = run_attribute_claims("bamboohr__person_attribute_claims")
+
+        assert result.returncode != 0, f"should fail on tenant {tenant!r}"
+        assert (
+            "bamboohr__person_attribute_claims: a Bronze insight_tenant_id is NULL, empty or not a UUID"
+            in result.stdout
         )
-        warehouse.command(
-            "ALTER TABLE staging.bamboohr__employees_snapshot DELETE WHERE insight_source_id = {source:String}"
-            " SETTINGS mutations_sync = 2",
-            parameters={"source": source},
-        )
+    finally:
+        forget_employees(warehouse, source)
