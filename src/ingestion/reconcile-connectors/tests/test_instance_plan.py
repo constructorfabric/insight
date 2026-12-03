@@ -56,8 +56,12 @@ def instances(result: subprocess.CompletedProcess[str]) -> list[tuple[str, str, 
 
 
 def run_extract(secrets: list[dict]) -> subprocess.CompletedProcess[str]:
+    return run_extract_with([], secrets)
+
+
+def run_extract_with(borrowers: list[str], secrets: list[dict]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(EXTRACT)],
+        [sys.executable, str(EXTRACT), *borrowers],
         input=json.dumps({"items": secrets}),
         capture_output=True,
         text=True,
@@ -170,3 +174,55 @@ class TestTheJoin:
             ("alpha", "b-second"),
             ("zulip", "zulip-main"),
         ]
+
+
+class TestABorrowedSecret:
+    """A descriptor with `secret.from_connector` runs on its owner's Secrets."""
+
+    def test_every_owner_secret_is_also_an_instance_of_the_borrower(self) -> None:
+        result = run_extract_with(
+            ["example-joined=example"],
+            [
+                a_secret("insight-example", {"insight.cyberfabric.com/connector": "example"}),
+                a_secret(
+                    "insight-example-second",
+                    {"insight.cyberfabric.com/connector": "example", "insight.cyberfabric.com/source-id": "second"},
+                ),
+                a_secret("insight-other", {"insight.cyberfabric.com/connector": "other"}),
+            ],
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert [line.split("\t")[:3] for line in result.stdout.splitlines()] == [
+            ["example", "main", "insight-example"],
+            ["example-joined", "main", "insight-example"],
+            ["example", "second", "insight-example-second"],
+            ["example-joined", "second", "insight-example-second"],
+            ["other", "main", "insight-other"],
+        ]
+
+    def test_the_borrower_has_no_instance_when_the_owner_has_none(self) -> None:
+        """No owner Secret means "not installed", which removes the borrower's sources too."""
+        result = run_extract_with(
+            ["example-joined=example"], [a_secret("insight-other", {"insight.cyberfabric.com/connector": "other"})]
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert [line.split("\t")[0] for line in result.stdout.splitlines()] == ["other"]
+
+
+class TestDiscoveryReadsBorrowersFromDescriptors:
+    def test_owner_and_borrowers_come_from_secret_from_connector(self, tmp_path: Path) -> None:
+        for name, extra in [("example", ""), ("example-joined", "secret:\n  from_connector: example\n")]:
+            directory = tmp_path / "area" / name
+            directory.mkdir(parents=True)
+            (directory / "descriptor.yaml").write_text(f"name: {name}\nversion: '1'\n{extra}")
+        script = (
+            f'export INSIGHT_NAMESPACE=ns CONNECTORS_DIR="{tmp_path}"; source "{ROOT}/lib/discover.sh"; '
+            "disc_secret_borrowers; echo; disc_secret_owner example-joined; echo; disc_secret_owner example"
+        )
+
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["example-joined=example", "example", "example"]

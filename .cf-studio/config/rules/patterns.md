@@ -114,6 +114,7 @@ workflow: "<sync|...>"                 # required
 connection:
   namespace: "<bronze_xxx>"            # required
 secret:
+  from_connector: "<name>"             # optional: run on that connector's Secrets, one instance each
   required_fields:                     # required (may be empty list)
     - <key1>
     - <key2>

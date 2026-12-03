@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,30 @@ def test_callers_record_the_deployment_fallback_when_saved_schedules_win(
     }
     assert annotations["insight.cyberfabric.com/schedule-origin"] == origin
     assert document["spec"]["schedules"] == (GOOD["schedules"][0]["crons"] if origin == "api" else fallback_crons)
+
+
+@pytest.mark.parametrize(
+    ("connector", "expected"), [("example", "annotation\n0 5 * * *"), ("example-joined", "descriptor\n0 * * * *")]
+)
+def test_a_borrowed_secret_does_not_give_its_schedule_to_the_borrower(
+    connector: str, expected: str, tmp_path: Path
+) -> None:
+    descriptors = {
+        "example": "schedule: '0 3 * * *'\n",
+        "example-joined": "schedule: '0 * * * *'\nsecret:\n  from_connector: example\n",
+    }
+    for name, body in descriptors.items():
+        directory = tmp_path / "area" / name
+        directory.mkdir(parents=True)
+        (directory / "descriptor.yaml").write_text(f"name: {name}\nversion: '1'\n{body}")
+    script = f"""
+    export INSIGHT_NAMESPACE=example-namespace CONNECTORS_DIR='{tmp_path}'
+    source '{ROOT}/lib/connector-naming.sh'
+    kubectl() {{ printf '0 5 * * *'; }}
+    reconcile_resolve_deployment_schedule {connector} insight-example
+    """
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected

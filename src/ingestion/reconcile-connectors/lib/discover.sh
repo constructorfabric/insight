@@ -86,6 +86,8 @@ PY
 #   connector_label<TAB>source_id<TAB>secret_name<TAB>cfg_hash
 # Secrets without the `insight.cyberfabric.com/connector` annotation are
 # skipped with a WARN to stderr (Decision #8: bad/unlabelled → WARN+skip).
+# A connector whose descriptor sets `secret.from_connector` gets one row per
+# Secret of that connector (see disc_secret_borrowers).
 # ---------------------------------------------------------------------------
 disc_load_secrets() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-list-secrets
@@ -100,8 +102,48 @@ disc_load_secrets() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
   # Canonical hash routine lives in python/extract_secret_loop.py and reuses
   # the same SHA-256 policy as compute_cfg_hash.py — keep them in lockstep.
-  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py"
+  local borrowers
+  borrowers="$(disc_secret_borrowers)" || return 1
+  # shellcheck disable=SC2086 # one CONNECTOR=OWNER word per borrower
+  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" ${borrowers}
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
+}
+
+# ---------------------------------------------------------------------------
+# disc_secret_borrowers
+# One `CONNECTOR=OWNER` line per descriptor that sets `secret.from_connector`:
+# CONNECTOR has no Secret of its own and runs on OWNER's credentials, one
+# instance per OWNER instance. It lets one API account feed connections with
+# different schedules (zoom-joined runs on the zoom Secret).
+# ---------------------------------------------------------------------------
+disc_secret_borrowers() {
+  python3 - "${CONNECTORS_DIR}" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+for path in sorted(Path(sys.argv[1]).glob("*/*/descriptor.yaml")):
+    try:
+        d = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"WARN: cannot parse {path}: {exc}\n")
+        continue
+    owner = (d.get("secret") or {}).get("from_connector")
+    if d.get("name") and owner:
+        print(f"{d['name']}={owner}")
+PY
+}
+
+# disc_secret_owner <connector>
+# The connector whose Secrets carry <connector>'s credentials: its
+# `secret.from_connector`, or itself.
+disc_secret_owner() {
+  local connector="$1" pair
+  while IFS= read -r pair; do
+    [[ "${pair%%=*}" == "${connector}" ]] && { printf '%s' "${pair#*=}"; return 0; }
+  done < <(disc_secret_borrowers)
+  printf '%s' "${connector}"
 }
 
 # ---------------------------------------------------------------------------
@@ -190,7 +232,8 @@ disc_compute_cfg_hash() {
 # ---------------------------------------------------------------------------
 # disc_match_descriptor_to_secret <connector_name> [namespace]
 # Echoes the K8s Secret name whose annotation
-# `insight.cyberfabric.com/connector` == <connector_name>.
+# `insight.cyberfabric.com/connector` == <connector_name>, or == its
+# `secret.from_connector` owner.
 # Exit:
 #   0  match found; name on stdout.
 #   1  no Secret matches (genuine "missing"; safe for cascade-delete).
@@ -212,7 +255,8 @@ disc_match_descriptor_to_secret() {
       "${namespace}" "${kubectl_rc}" >&2
     return 2
   fi
-  local match
+  local match target
+  target="$(disc_secret_owner "${connector_name}")"
   match="$(printf '%s' "${list_json}" | python3 -c '
 import sys, json
 target = sys.argv[1]
@@ -223,7 +267,7 @@ for it in data.get("items", []):
     if annos.get("insight.cyberfabric.com/connector") == target:
         print(md.get("name", "")); sys.exit(0)
 sys.exit(1)
-' "${connector_name}")" || { printf '' ; return 1; }
+' "${target}")" || { printf '' ; return 1; }
   printf '%s' "${match}"
 }
 

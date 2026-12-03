@@ -48,7 +48,10 @@ name: zoom
 # catalog.
 # 7.3.0: new `joined_meetings` stream with external meetings (#4426).
 # MINOR per ADR-0015: republish + catalog refresh, no full refresh.
-version: "7.3.0"
+# 7.4.0: `joined_meetings` moves to the hourly `zoom-joined` connector. The
+#   access token is renewed after 50 minutes, before Zoom expires it.
+# MINOR per ADR-0015: republish + catalog refresh, no full refresh.
+version: "7.4.0"
 schedule: 0 3 * * *
 dbt_select: tag:zoom+
 workflow: sync

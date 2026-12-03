@@ -10,7 +10,7 @@ from config import API_URL, FROZEN_NOW, ZoomConfigBuilder, mock_token
 from connector_tests import HttpMocker, HttpRequest, HttpResponse, assert_records_conform, load_fixture, read_stream
 
 _STREAM = "joined_meetings"
-_CONNECTOR = "collaboration/zoom"
+_CONNECTOR = "collaboration/zoom-joined"
 _USERS_URL = f"{API_URL}/users"
 _USERS_PARAMS = {"status": "active", "page_size": "100"}
 
@@ -24,7 +24,7 @@ def _slices(start: date, end: date, step_days: int = 28) -> list[tuple[str, str]
     return slices
 
 
-_SLICES = _slices(date(2026, 2, 1), date(2026, 7, 1))
+_SLICES = _slices(date(2026, 6, 1), date(2026, 7, 1))
 
 
 def _report_url(user_id: str) -> str:
@@ -66,7 +66,7 @@ def _mock_reports(http_mocker: HttpMocker, user_id: str, served: dict[str, HttpR
         )
 
 
-_JUNE_SLICE = _SLICES[-2][0]
+_JUNE_SLICE = _SLICES[0][0]
 
 
 @freezegun.freeze_time(FROZEN_NOW)
@@ -116,7 +116,7 @@ def test_every_active_user_is_read_and_pages_are_followed(http_mocker: HttpMocke
     mock_token(http_mocker)
     _mock_users(http_mocker, ["usr-1", "usr-2"])
     http_mocker.get(
-        HttpRequest(_report_url("usr-1"), query_params={**_report_params(*_SLICES[-2]), "next_page_token": "p2"}),
+        HttpRequest(_report_url("usr-1"), query_params={**_report_params(*_SLICES[0]), "next_page_token": "p2"}),
         _page("meetings", [_external(uuid="ext-uuid-2==", join_time="06/16/2026 09:00")]),
     )
     _mock_reports(http_mocker, "usr-1", {_JUNE_SLICE: _page("meetings", [_external()], next_token="p2")})
@@ -175,3 +175,25 @@ def test_next_sync_reads_from_the_saved_cursor_minus_the_lookback(http_mocker: H
 
         assert not second.errors
         assert [r.record.data["uuid"] for r in second.records] == ["ext-uuid-2=="]
+
+
+@freezegun.freeze_time(FROZEN_NOW)
+def test_a_rate_limit_ends_the_users_read_without_a_retry(http_mocker: HttpMocker) -> None:
+    """A retry waits minutes and keeps the sync open; the next hourly sync reads the user again."""
+    config = ZoomConfigBuilder().build()
+    mock_token(http_mocker)
+    _mock_users(http_mocker, ["usr-limited", "usr-1"])
+    _mock_reports(
+        http_mocker,
+        "usr-limited",
+        {
+            from_date: HttpResponse(body=json.dumps({"code": 429, "message": "Too many requests."}), status_code=429)
+            for from_date, _ in _SLICES
+        },
+    )
+    _mock_reports(http_mocker, "usr-1", {_JUNE_SLICE: _page("meetings", [_external()])})
+
+    output = read_stream(_CONNECTOR, _STREAM, config)
+
+    assert output.errors, "should report the rate limit as a failed sync"
+    assert [r.record.data["user_id"] for r in output.records] == ["usr-1"]

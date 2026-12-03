@@ -93,6 +93,19 @@ connectors:
         value: fake
       zoom_client_secret:
         value: fake
+  zoom-joined:
+    path: collaboration/zoom-joined
+    config:
+      insight_source_id:
+        value: fake
+      insight_tenant_id:
+        value: fake
+      zoom_account_id:
+        value: fake
+      zoom_client_id:
+        value: fake
+      zoom_client_secret:
+        value: fake
   zulip-proxy:
     path: collaboration/zulip-proxy
     config:

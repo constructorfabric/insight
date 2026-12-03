@@ -39,7 +39,7 @@ definitions:
                   response.get('error_description') or response.get('error') }}
                   (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                   and its account id, client id and client secret.
-        expiration_duration: PT1H
+        expiration_duration: PT50M
         session_token_path:
           - access_token
         request_authentication:
@@ -137,7 +137,7 @@ streams:
                     response.get('error_description') or response.get('error') }}
                     (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                     and its account id, client id and client secret.
-          expiration_duration: PT1H
+          expiration_duration: PT50M
           session_token_path:
             - access_token
           request_authentication:
@@ -372,7 +372,7 @@ streams:
                     response.get('error_description') or response.get('error') }}
                     (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                     and its account id, client id and client secret.
-          expiration_duration: PT1H
+          expiration_duration: PT50M
           session_token_path:
             - access_token
           request_authentication:
@@ -676,7 +676,7 @@ streams:
                               response.get('error_description') or response.get('error') }}
                               (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                               and its account id, client id and client secret.
-                    expiration_duration: PT1H
+                    expiration_duration: PT50M
                     session_token_path:
                       - access_token
                     request_authentication:
@@ -811,7 +811,7 @@ streams:
                     response.get('error_description') or response.get('error') }}
                     (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                     and its account id, client id and client secret.
-          expiration_duration: PT1H
+          expiration_duration: PT50M
           session_token_path:
             - access_token
           request_authentication:
@@ -1147,335 +1147,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_partition.meeting_uuid }}-{{ record['participant_uuid'] }}-{{ record['join_time'] }}
 
-  - type: DeclarativeStream
-    name: joined_meetings
-    retriever:
-      type: SimpleRetriever
-      partition_router:
-        type: SubstreamPartitionRouter
-        parent_stream_configs:
-          - type: ParentStreamConfig
-            parent_key: id
-            partition_field: user_id
-            stream:
-              type: DeclarativeStream
-              name: _active_users
-              primary_key:
-                - id
-              retriever:
-                type: SimpleRetriever
-                decoder:
-                  type: JsonDecoder
-                requester:
-                  type: HttpRequester
-                  authenticator:
-                    type: SessionTokenAuthenticator
-                    login_requester:
-                      type: HttpRequester
-                      authenticator:
-                        type: BasicHttpAuthenticator
-                        username: "{{ config['zoom_client_id'] }}"
-                        password: "{{ config['zoom_client_secret'] }}"
-                      http_method: POST
-                      url: https://zoom.us/oauth/token
-                      request_body:
-                        type: RequestBodyUrlEncodedForm
-                        value:
-                          grant_type: account_credentials
-                          account_id: "{{ config['zoom_account_id'] }}"
-                      error_handler:
-                        type: DefaultErrorHandler
-                        response_filters:
-                          - type: HttpResponseFilter
-                            action: FAIL
-                            failure_type: config_error
-                            http_codes:
-                              - 400
-                              - 401
-                            error_message: >-
-                              Zoom rejected the connector credentials: {{ response.get('reason') or
-                              response.get('error_description') or response.get('error') }}
-                              (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
-                              and its account id, client id and client secret.
-                    expiration_duration: PT1H
-                    session_token_path:
-                      - access_token
-                    request_authentication:
-                      type: Bearer
-                  http_method: GET
-                  error_handler:
-                    type: CompositeErrorHandler
-                    error_handlers:
-                      - type: DefaultErrorHandler
-                        response_filters:
-                          - type: HttpResponseFilter
-                            action: RATE_LIMITED
-                            http_codes:
-                              - 429
-                        backoff_strategies:
-                          - type: WaitTimeFromHeader
-                            header: Retry-After
-                          - type: ExponentialBackoffStrategy
-                            factor: 10
-                      - type: DefaultErrorHandler
-                        max_retries: 5
-                        response_filters:
-                          - type: HttpResponseFilter
-                            action: RETRY
-                            http_codes:
-                              - 500
-                              - 502
-                              - 503
-                              - 504
-                        backoff_strategies:
-                          - type: ExponentialBackoffStrategy
-                            factor: 5
-                  request_parameters:
-                    status: active
-                    page_size: "{{ config['page_size'] }}"
-                  url: https://api.zoom.us/v2/users
-                paginator:
-                  type: DefaultPaginator
-                  page_token_option:
-                    type: RequestOption
-                    inject_into: request_parameter
-                    field_name: next_page_token
-                  pagination_strategy:
-                    type: CursorPagination
-                    cursor_value: "{{ response.get('next_page_token') }}"
-                  stop_condition:
-                    type: StopCondition
-                    condition: "{{ not response.get('next_page_token') }}"
-                record_selector:
-                  type: RecordSelector
-                  extractor:
-                    type: DpathExtractor
-                    field_path:
-                      - users
-              schema_loader:
-                type: InlineSchemaLoader
-                schema:
-                  type: object
-                  $schema: http://json-schema.org/schema#
-                  properties:
-                    id:
-                      type: string
-                  additionalProperties: true
-      decoder:
-        type: JsonDecoder
-      requester:
-        type: HttpRequester
-        authenticator:
-          type: SessionTokenAuthenticator
-          login_requester:
-            type: HttpRequester
-            authenticator:
-              type: BasicHttpAuthenticator
-              username: "{{ config['zoom_client_id'] }}"
-              password: "{{ config['zoom_client_secret'] }}"
-            http_method: POST
-            url: https://zoom.us/oauth/token
-            request_body:
-              type: RequestBodyUrlEncodedForm
-              value:
-                grant_type: account_credentials
-                account_id: "{{ config['zoom_account_id'] }}"
-            error_handler:
-              type: DefaultErrorHandler
-              response_filters:
-                - type: HttpResponseFilter
-                  action: FAIL
-                  failure_type: config_error
-                  http_codes:
-                    - 400
-                    - 401
-                  error_message: >-
-                    Zoom rejected the connector credentials: {{ response.get('reason') or
-                    response.get('error_description') or response.get('error') }}
-                    (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
-                    and its account id, client id and client secret.
-          expiration_duration: PT1H
-          session_token_path:
-            - access_token
-          request_authentication:
-            type: Bearer
-        http_method: GET
-        error_handler:
-          type: CompositeErrorHandler
-          error_handlers:
-            - type: DefaultErrorHandler
-              response_filters:
-                - type: HttpResponseFilter
-                  action: IGNORE
-                  http_codes:
-                    - 404
-            - type: DefaultErrorHandler
-              response_filters:
-                - type: HttpResponseFilter
-                  action: RATE_LIMITED
-                  http_codes:
-                    - 429
-              backoff_strategies:
-                - type: WaitTimeFromHeader
-                  header: Retry-After
-                - type: ExponentialBackoffStrategy
-                  factor: 10
-            - type: DefaultErrorHandler
-              response_filters:
-                - type: HttpResponseFilter
-                  action: RATE_LIMITED
-                  http_codes:
-                    - 503
-              backoff_strategies:
-                - type: WaitTimeFromHeader
-                  header: Retry-After
-            - type: DefaultErrorHandler
-              max_retries: 5
-              response_filters:
-                - type: HttpResponseFilter
-                  action: RETRY
-                  http_codes:
-                    - 500
-                    - 502
-                    - 504
-              backoff_strategies:
-                - type: ExponentialBackoffStrategy
-                  factor: 5
-        request_parameters:
-          type: pastJoined
-          page_size: "{{ config['page_size'] }}"
-        url: https://api.zoom.us/v2/report/users/{{ stream_partition.user_id }}/meetings
-      paginator:
-        type: DefaultPaginator
-        page_token_option:
-          type: RequestOption
-          inject_into: request_parameter
-          field_name: next_page_token
-        pagination_strategy:
-          type: CursorPagination
-          cursor_value: "{{ response.get('next_page_token') }}"
-        stop_condition:
-          type: StopCondition
-          condition: "{{ not response.get('next_page_token') }}"
-      record_selector:
-        type: RecordSelector
-        extractor:
-          type: DpathExtractor
-          field_path:
-            - meetings
-        # INVARIANT: external meetings have no host_id and no start_time.
-        record_filter:
-          type: RecordFilter
-          condition: "{{ not record.get('host_id') and not record.get('start_time') }}"
-    # WORKAROUND: Zoom allows at most one month per request.
-    incremental_sync:
-      type: DatetimeBasedCursor
-      cursor_field: join_time
-      cursor_datetime_formats:
-        - "%m/%d/%Y %H:%M"
-      start_datetime:
-        type: MinMaxDatetime
-        datetime: "{{ (now_utc() - duration('P150D')).strftime('%Y-%m-%d') }}"
-        datetime_format: "%Y-%m-%d"
-      end_datetime:
-        type: MinMaxDatetime
-        datetime: "{{ now_utc().strftime('%Y-%m-%d') }}"
-        datetime_format: "%Y-%m-%d"
-      datetime_format: "%Y-%m-%d"
-      start_time_option:
-        type: RequestOption
-        field_name: from
-        inject_into: request_parameter
-      end_time_option:
-        type: RequestOption
-        field_name: to
-        inject_into: request_parameter
-      lookback_window: P7D
-      step: P28D
-      cursor_granularity: P1D
-    primary_key:
-      - unique_key
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        $schema: http://json-schema.org/schema#
-        properties:
-          uuid:
-            type:
-              - string
-              - "null"
-          id:
-            type:
-              - number
-              - "null"
-          user_id:
-            type:
-              - string
-              - "null"
-          user_email:
-            type:
-              - string
-              - "null"
-          join_time:
-            type: string
-          leave_time:
-            type:
-              - string
-              - "null"
-          insight_tenant_id:
-            type:
-              - string
-              - "null"
-          insight_source_id:
-            type:
-              - string
-              - "null"
-          unique_key:
-            type: string
-        required:
-          - unique_key
-          - join_time
-        additionalProperties: false
-    transformations:
-      # SAFETY: do not store names or topics of external meetings.
-      - type: RemoveFields
-        field_pointers:
-          - [host_name]
-          - [host_email]
-          - [host_organization]
-          - [topic]
-          - [user_name]
-          - [custom_keys]
-          - [tracking_fields]
-          - [schedule_time]
-          - [participants_count_my_account]
-          - [has_chat]
-          - [has_recording]
-          - [has_screen_share]
-          - [meeting_encryption_status]
-          - [join_waiting_room_time]
-          - [type]
-      - type: AddFields
-        fields:
-          - type: AddedFieldDefinition
-            path:
-              - insight_tenant_id
-            value: "{{ config['insight_tenant_id'] }}"
-          - type: AddedFieldDefinition
-            path:
-              - insight_source_id
-            value: "{{ config['insight_source_id'] }}"
-          - type: AddedFieldDefinition
-            path:
-              - user_id
-            value: "{{ stream_partition.user_id }}"
-          - type: AddedFieldDefinition
-            path:
-              - unique_key
-            value: >-
-              {{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['uuid'] }}-{{ stream_partition.user_id }}-{{ record['join_time'] }}
-
 spec:
   type: Spec
   connection_specification:
@@ -1529,7 +1200,6 @@ metadata:
     users: true
     meetings: true
     participants: true
-    joined_meetings: true
   applied_migrations:
     - from_version: 6.60.9
       to_version: "*"

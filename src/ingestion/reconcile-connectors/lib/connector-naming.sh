@@ -106,7 +106,8 @@ reconcile_resolve_deployment_schedule() {
   local namespace="${INSIGHT_NAMESPACE}" schedule
   [[ -n "${secret_name}" ]] || \
     secret_name="$(disc_match_descriptor_to_secret "${connector}" "${namespace}" 2>/dev/null)" || return 1
-  if [[ -n "${secret_name}" ]]; then
+  # INVARIANT: a Secret borrowed through `secret.from_connector` carries the owner's schedule.
+  if [[ -n "${secret_name}" && "$(disc_secret_owner "${connector}")" == "${connector}" ]]; then
     schedule="$(kubectl -n "${namespace}" get secret "${secret_name}" \
       -o jsonpath='{.metadata.annotations.insight\.cyberfabric\.com/schedule}' \
       2>/dev/null)" || return 1

@@ -319,6 +319,8 @@ stringData:
   zoom_client_secret: "CHANGE_ME"
 ```
 
+The `zoom` Secret also runs the `zoom-joined` connector (external meetings, hourly). It needs no Secret of its own.
+
 ```yaml
 apiVersion: v1
 kind: Secret

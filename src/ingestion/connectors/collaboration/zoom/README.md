@@ -51,19 +51,8 @@ account and exhausted the quota when run repeatedly (dev-vhc, 2026-07-14).
 
 ### External meetings
 
-External meetings are meetings our users join in other companies' Zoom accounts.
-The `joined_meetings` stream reads them from
-`/v2/report/users/{userId}/meetings?type=pastJoined`, one request per active user
-and month. It keeps rows without `host_id` and `start_time`, and stores only the
-meeting id, the user, and the join and leave time.
-
-Limits:
-
-- Guest joins (not signed in) are not reported.
-- Only meetings with 2+ participants, last 6 months.
-- Heavy rate limit: the first sync reads 150 days for every user.
-
-Gold shows external meetings as meeting kind `zoom_external`.
+The `zoom-joined` connector reads external meetings on its own hourly schedule.
+It uses the same Secret. See [zoom-joined](../zoom-joined/README.md).
 
 ### Automatically injected
 
