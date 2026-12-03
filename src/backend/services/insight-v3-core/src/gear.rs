@@ -122,15 +122,18 @@ async fn start_scoring_nightly(
     app: &Arc<crate::api::AppState>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<()> {
-    let alerts = config.alerts();
-    if !alerts.enabled {
-        tracing::info!("the nightly scoring job is off: it needs the alerts Redis");
+    let nightly = config.scoring_nightly();
+    if nightly.redis_url.is_empty() {
+        if nightly.enabled {
+            tracing::warn!(
+                "the nightly scoring job is off: set scoring_nightly.redis_url, or enable alerts"
+            );
+        }
         return Ok(());
     }
 
-    let nightly = config.scoring_nightly();
     let schedule =
-        crate::store::scoring_schedule::NightlySchedule::connect(&alerts.redis_url).await?;
+        crate::store::scoring_schedule::NightlySchedule::connect(&nightly.redis_url).await?;
     if !nightly.enabled || app.scoring_service().is_none() {
         schedule.remove().await?;
         tracing::info!(
@@ -149,7 +152,7 @@ async fn start_scoring_nightly(
         )
         .await?;
     let worker = crate::store::scoring_schedule::NightlyWorker::start(
-        &alerts.redis_url,
+        &nightly.redis_url,
         Arc::new(ScoringNightly(Arc::clone(app))),
         std::time::Duration::from_secs(nightly.lock_secs),
     )

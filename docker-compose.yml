@@ -575,6 +575,7 @@ services:
       # Add them to a compose override; none ships here.
       APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
       APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
+      APP__gears__insight_v3_core__config__scoring_nightly__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
       APP__gears__insight_v3_core__config__external_sources: *external-sources
     volumes:
       - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro

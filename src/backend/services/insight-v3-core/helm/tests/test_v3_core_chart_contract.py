@@ -279,3 +279,36 @@ def test_the_migrate_hook_runs_the_image_the_configmap_pins():
 
     images = {container(docs)["image"], one(docs, "Job")["spec"]["template"]["spec"]["containers"][0]["image"]}
     assert images == {f"ghcr.io/hello1101n/insight-v3-core:{tag}"}
+
+
+SERVICE_KEY_PATH = "/keys/insight-v3.key.pem"
+
+
+def key_volumes(docs: list[dict]) -> list[dict]:
+    volumes = one(docs, "Deployment")["spec"]["template"]["spec"]["volumes"]
+    return [volume for volume in volumes if "secret" in volume]
+
+
+def test_a_named_service_key_secret_mounts_read_only_at_the_key_path():
+    docs = render(serviceKey__secret="v3-service-key", serviceKey__key="private.pem")
+
+    volume = key_volumes(docs)[0]
+    assert volume["secret"]["secretName"] == "v3-service-key"
+    assert volume["secret"]["items"] == [{"key": "private.pem", "path": "insight-v3.key.pem"}]
+
+    mount = next(m for m in container(docs)["volumeMounts"] if m["name"] == volume["name"])
+    assert f"{mount['mountPath']}/insight-v3.key.pem" == SERVICE_KEY_PATH
+    assert mount["readOnly"] is True
+
+
+def test_without_a_service_key_secret_no_key_volume_renders():
+    docs = render()
+
+    assert key_volumes(docs) == []
+    assert all(not m["mountPath"].startswith("/keys") for m in container(docs)["volumeMounts"])
+
+
+def test_the_migrate_hook_takes_no_service_key():
+    job = one(render(serviceKey__secret="v3-service-key"), "Job")
+
+    assert all("secret" not in volume for volume in job["spec"]["template"]["spec"].get("volumes", []))

@@ -49,8 +49,9 @@ serviceTokens:
   publicKeyDir: ""
   # name -> { public_keys: [<inline PEM>...] | public_key_paths: [<file>...], roles: [...],
   #          tenants: [<tenant UUID>...] }
-  # Service tokens are always tenant-scoped. `tenants` (required) lists the only
-  # tenants the service may mint a token for; any other tenant is refused.
+  # Service tokens are always tenant-scoped. `tenants` lists the only tenants
+  # the service may mint a token for; any other tenant is refused. An entry
+  # without `tenants` gets `oidc.defaultTenantId`, the install's one tenant.
   services: {}
 
 # CSRF Origin-allowlist fallback (PRD 5.11) for state-changing /auth/*

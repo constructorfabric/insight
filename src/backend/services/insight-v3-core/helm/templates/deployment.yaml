@@ -101,6 +101,11 @@ spec:
               mountPath: /app/data
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.serviceKey.secret }}
+            - name: service-key
+              mountPath: /keys
+              readOnly: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -124,3 +129,12 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.serviceKey.secret }}
+        - name: service-key
+          secret:
+            secretName: {{ .Values.serviceKey.secret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "serviceKey.key is required with serviceKey.secret" .Values.serviceKey.key | quote }}
+                path: insight-v3.key.pem
+        {{- end }}

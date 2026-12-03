@@ -85,6 +85,7 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
 CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
 TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
@@ -363,9 +364,8 @@ EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
-# Scoring reads the tenant with a service token. This secret does not set
-# service_token_endpoint, service_private_key_path, or tenant_id. The private
-# key is not in git. An empty credential refuses the run.
+# The scoring credential is set only with insightV3Core.serviceKey.secret: a
+# token endpoint without the mounted key stops the pod at start.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \
@@ -377,8 +377,13 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
     --from-literal=APP__gears__insight_v3_core__config__identity_url="${IDENTITY_URL}" \
     --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
+    --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
+    ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
     --dry-run=client -o yaml \
     | kubectl annotate --local -f - helm.sh/resource-policy=keep -o yaml \
     | put_secret "$CORE_CONFIG_SECRET"

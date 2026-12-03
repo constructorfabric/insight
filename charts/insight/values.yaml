@@ -725,6 +725,12 @@ insightV3Core:
     tokenSecret: "insight-v3-core-token"
     tokenKey: "token"
   existingSecret: "insight-v3-core-config"
+  # Secret with the private key of the `insight-v3` service principal, which
+  # scoring uses to get a service token. Operator-supplied, with the public key
+  # and the tenant under `authenticator.serviceTokens.services.insight-v3`.
+  serviceKey:
+    secret: ""
+    key: "key.pem"
   # Hook-rendered twin for fresh imperative installs. GitOps pre-creates the
   # main config Secret, so this reference is optional there.
   migrateEnvSecret: "insight-v3-core-migrate-env"

@@ -160,5 +160,12 @@ data:
             {{- end }}
             {{- with .Values.serviceTokens.services }}
             services:
-              {{- toYaml . | nindent 14 }}
+              {{- range $name, $entry := . }}
+              {{- $tenant := ((($.Values.oidc).defaultTenantId) | default "") }}
+              {{- if and (not $entry.tenants) $tenant }}
+              {{- $entry = merge (dict "tenants" (list $tenant)) $entry }}
+              {{- end }}
+              {{ $name }}:
+                {{- toYaml $entry | nindent 16 }}
+              {{- end }}
             {{- end }}
