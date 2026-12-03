@@ -175,7 +175,7 @@ BOARDS: Final[tuple[Board, ...]] = (
         {
             "title": "Null values",
             "items": _w(
-                "deals-bar", "deals-table", "ci-ratio-table", "ci-ratio-bar", "latest-close-stat"
+                "deals-bar", "deals-table", "ci-ratio-table", "ci-ratio-bar", "null-ratio-stat"
             ),
         },
     ),

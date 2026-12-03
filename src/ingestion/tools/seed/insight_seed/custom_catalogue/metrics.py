@@ -224,12 +224,15 @@ METRICS: Final[tuple[Definition, ...]] = (
         },
     ),
     Definition(
-        "stand-m-latest-close-of-open-prs",
-        "Stand: latest close of an open pull request",
+        "stand-m-prs-per-unused-state",
+        "Stand: pull requests per pull request in a state nobody uses",
         {
             **_PULL_REQUESTS,
-            "fields": [_column("closed_on", "string", "latest_close", agg="max")],
-            "filters": [_eq("state", "OPEN")],
+            "fields": [
+                _count("pr_id", "prs"),
+                _count("pr_id", "unused", when=[_eq("state", NO_SUCH_STATE)]),
+                _ratio("prs", "unused", "prs_per_unused", percent=False),
+            ],
         },
     ),
     Definition(

@@ -223,3 +223,235 @@ async fn a_widget_naming_a_detail_that_is_not_there_is_refused() {
         "got {refusal:?}"
     );
 }
+
+async fn seeded(
+    metrics: &[(&str, serde_json::Value)],
+) -> crate::store::definitions::memory::MemoryDefinitions {
+    let store = crate::store::definitions::memory::MemoryDefinitions::new();
+    for (id, body) in metrics {
+        let id = crate::domain::definition::DefinitionId::parse(id)
+            .unwrap_or_else(|error| panic!("the name parses: {error}"));
+        store
+            .seed(DefinitionKind::Metric, &id, body)
+            .await
+            .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    }
+
+    store
+}
+
+fn deploys_by_team(table: &str, counted: &str) -> serde_json::Value {
+    json!({
+        "table": table,
+        "fields": [
+            { "column": "team", "type": "string", "as_name": "team" },
+            { "column": "repo", "type": "string", "agg": "max", "as_name": "last_repo" },
+            { "column": "repo", "type": "string", "agg": "count", "as_name": counted }
+        ],
+        "group_by": ["team"]
+    })
+}
+
+fn deploys_by_day(table: &str, counted: &str) -> serde_json::Value {
+    json!({
+        "table": table,
+        "time": { "column": "finished_at" },
+        "fields": [{ "column": "repo", "type": "string", "agg": "count", "as_name": counted }]
+    })
+}
+
+async fn checked_widget(
+    body: &serde_json::Value,
+    store: &crate::store::definitions::memory::MemoryDefinitions,
+    datasets: &crate::store::datasets::memory::MemoryDatasets,
+) -> Result<(), KindError> {
+    let people = nowhere();
+    let over = metric::CompileAgainst {
+        database: "insight_datasets",
+        people: &people,
+    };
+
+    check(DefinitionKind::Widget, body, store, datasets, over).await
+}
+
+fn assert_stat_judged(
+    metric: &str,
+    value: &str,
+    refused_as: Option<&str>,
+    outcome: &Result<(), KindError>,
+) {
+    match refused_as {
+        None => assert!(
+            outcome.is_ok(),
+            "should save `{value}` of `{metric}`: {outcome:?}"
+        ),
+        Some(kind) => {
+            let said = format!("`{value}` of metric `{metric}` is {kind}");
+            assert!(
+                matches!(
+                    outcome,
+                    Err(KindError::Widget(refusal @ widget::WidgetError::StatNotANumber { .. }))
+                        if refusal.to_string().contains(&said)
+                ),
+                "should refuse `{value}` of `{metric}` saying \"{said}\": {outcome:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stat_is_saved_only_over_a_column_that_is_a_number() {
+    let store = seeded(&[
+        ("deploys_by_team", deploys_by_team("deploys", "deploys")),
+        (
+            "incidents_by_team",
+            deploys_by_team("incidents", "incidents"),
+        ),
+        (
+            "deploy_mix",
+            json!({
+                "combine": { "d": "deploys_by_team", "i": "incidents_by_team" },
+                "group_by": ["team"],
+                "fields": [
+                    { "as_name": "last_repo", "field": "d.last_repo" },
+                    { "as_name": "deploys", "field": "d.deploys" },
+                    { "as_name": "incidents", "field": "i.incidents" },
+                    { "as_name": "incidents_per_deploy", "divide": ["incidents", "deploys"] }
+                ]
+            }),
+        ),
+        ("deploys_by_day", deploys_by_day("deploys", "deploys")),
+        ("incidents_by_day", deploys_by_day("incidents", "incidents")),
+        (
+            "daily_mix",
+            json!({
+                "combine": { "d": "deploys_by_day", "i": "incidents_by_day" },
+                "fields": [
+                    { "as_name": "deploys", "field": "d.deploys" },
+                    { "as_name": "incidents", "field": "i.incidents" }
+                ]
+            }),
+        ),
+    ])
+    .await;
+    let cases = [
+        ("deploys_by_team", "last_repo", Some("text")),
+        ("deploys_by_team", "team", Some("text")),
+        ("deploys_by_team", "deploys", None),
+        ("deploy_mix", "last_repo", Some("text")),
+        ("deploy_mix", "team", Some("text")),
+        ("deploy_mix", "deploys", None),
+        ("deploy_mix", "incidents_per_deploy", None),
+        ("deploys_by_day", "bucket", Some("a date")),
+        ("deploys_by_day", "deploys", None),
+        ("daily_mix", "bucket", Some("a date")),
+        ("daily_mix", "incidents", None),
+    ];
+
+    for (metric, value, refused_as) in cases {
+        let body = json!({ "type": "stat", "metric": metric, "value": value });
+        let outcome = checked_widget(&body, &store, &datasets()).await;
+
+        assert_stat_judged(metric, value, refused_as, &outcome);
+    }
+}
+
+async fn ready_dataset(
+    datasets: &crate::store::datasets::memory::MemoryDatasets,
+    named: &str,
+    declaration: &serde_json::Value,
+) {
+    let name = crate::domain::definition::DefinitionId::parse(named)
+        .unwrap_or_else(|error| panic!("the name parses: {error}"));
+    let attempt = datasets
+        .take_create(&name, declaration)
+        .await
+        .unwrap_or_else(|error| panic!("the dataset is declarable: {error}"))
+        .attempt();
+
+    for written in [
+        crate::domain::datasets::Finish::Provisioned(format!("ds_{named}_1")),
+        crate::domain::datasets::Finish::Ready,
+    ] {
+        datasets
+            .finish(&name, &attempt.token, written)
+            .await
+            .unwrap_or_else(|error| panic!("the dataset becomes ready: {error}"));
+    }
+}
+
+#[tokio::test]
+async fn a_stat_over_a_ready_dataset_is_judged_by_the_declared_type() {
+    let datasets = datasets();
+    let declaration = json!({
+        "title": "Pull requests",
+        "fields": [
+            { "name": "author", "path": "author", "type": "string" },
+            { "name": "lines", "path": "lines", "type": "int" }
+        ]
+    });
+    ready_dataset(&datasets, "pull_requests", &declaration).await;
+
+    let store = seeded(&[(
+        "pull_request_sizes",
+        json!({
+            "dataset": "pull_requests",
+            "fields": [
+                { "field": "author", "type": "int", "as_name": "author" },
+                { "field": "lines", "type": "string", "as_name": "lines" }
+            ]
+        }),
+    )])
+    .await;
+
+    for (value, refused_as) in [("author", Some("text")), ("lines", None)] {
+        let body = json!({ "type": "stat", "metric": "pull_request_sizes", "value": value });
+        let outcome = checked_widget(&body, &store, &datasets).await;
+
+        assert_stat_judged("pull_request_sizes", value, refused_as, &outcome);
+    }
+}
+
+#[tokio::test]
+async fn a_widget_is_refused_while_its_dataset_cannot_be_read() {
+    let datasets = datasets();
+    ready_dataset(
+        &datasets,
+        "pull_requests",
+        &json!({ "fields": "not a list" }),
+    )
+    .await;
+    let store = seeded(&[(
+        "authors",
+        json!({
+            "dataset": "pull_requests",
+            "fields": [{ "field": "author", "type": "string", "as_name": "author" }]
+        }),
+    )])
+    .await;
+    let body = json!({ "type": "stat", "metric": "authors", "value": "author" });
+
+    let outcome = checked_widget(&body, &store, &datasets).await;
+
+    assert!(
+        matches!(outcome, Err(KindError::Datasets(_))),
+        "got {outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stat_is_not_judged_by_type_while_its_dataset_is_not_ready() {
+    let store = seeded(&[(
+        "authors",
+        json!({
+            "dataset": "pull_requests",
+            "fields": [{ "field": "author", "type": "string", "as_name": "author" }]
+        }),
+    )])
+    .await;
+    let body = json!({ "type": "stat", "metric": "authors", "value": "author" });
+
+    let outcome = checked_widget(&body, &store, &datasets()).await;
+
+    assert!(outcome.is_ok(), "got {outcome:?}");
+}

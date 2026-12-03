@@ -621,3 +621,114 @@ fn a_funnel_and_a_scatter_of_sums_stand_for_no_group_so_any_detail_narrows_them(
         );
     }
 }
+
+fn table_metric_kinds() -> Vec<(String, ColumnKind)> {
+    let query: MetricQuery = serde_json::from_value(json!({
+        "table": "deploys",
+        "time": { "column": "finished_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "repo", "type": "string", "agg": "max", "as_name": "last_repo" },
+            { "column": "repo", "type": "string", "agg": "count", "as_name": "deploys" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" },
+            { "column": "minutes", "type": "float", "agg": "avg", "as_name": "minutes" },
+            { "divide": ["lines", "deploys"], "type": "float", "as_name": "lines_per_deploy" }
+        ],
+        "group_by": ["repo"]
+    }))
+    .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+
+    query.column_kinds(None, CLOCKED)
+}
+
+fn dataset_metric_kinds() -> Vec<(String, ColumnKind)> {
+    let declaration: Declaration = serde_json::from_value(json!({
+        "title": "Pull requests",
+        "fields": [
+            { "name": "author", "path": "author", "type": "string" },
+            { "name": "merged", "path": "merged", "type": "bool" },
+            { "name": "opened_at", "path": "opened_at", "type": "datetime" },
+            { "name": "lines", "path": "lines", "type": "int" },
+            { "name": "review_hours", "path": "review_hours", "type": "float" }
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("the declaration parses: {error}"));
+    let query: MetricQuery = serde_json::from_value(json!({
+        "dataset": "pull_requests",
+        "fields": [
+            { "field": "author", "type": "int", "as_name": "author" },
+            { "field": "merged", "type": "int", "as_name": "merged" },
+            { "field": "opened_at", "type": "string", "agg": "max", "as_name": "last_opened" },
+            { "field": "lines", "type": "string", "as_name": "lines" },
+            { "field": "review_hours", "type": "float", "agg": "avg", "as_name": "review_hours" },
+            { "field": "author", "type": "string", "agg": "count", "as_name": "authors" }
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+
+    query.column_kinds(Some(&declaration), CLOCKLESS)
+}
+
+#[test]
+fn a_stat_draws_a_column_only_when_that_column_is_a_number() {
+    let table = table_metric_kinds();
+    let dataset = dataset_metric_kinds();
+    let cases = [
+        ("table", "repo", Some("text")),
+        ("table", "last_repo", Some("text")),
+        ("table", "bucket", Some("a date")),
+        ("table", "deploys", None),
+        ("table", "lines", None),
+        ("table", "minutes", None),
+        ("table", "lines_per_deploy", None),
+        ("dataset", "author", Some("text")),
+        ("dataset", "merged", Some("text")),
+        ("dataset", "last_opened", Some("a date")),
+        ("dataset", "lines", None),
+        ("dataset", "review_hours", None),
+        ("dataset", "authors", None),
+    ];
+
+    for (source, value, refused_as) in cases {
+        let kinds = if source == "table" { &table } else { &dataset };
+        let drawn = widget(json!({ "type": "stat", "metric": source, "value": value }));
+        let outcome = drawn.check_kinds(kinds);
+
+        match refused_as {
+            None => assert!(
+                outcome.is_ok(),
+                "should draw `{value}` of the {source} metric: {outcome:?}"
+            ),
+            Some(expected) => assert!(
+                matches!(
+                    &outcome,
+                    Err(WidgetError::StatNotANumber { column, metric, kind })
+                        if column == value && metric == source && *kind == expected
+                ),
+                "should refuse `{value}` of the {source} metric as {expected}: {outcome:?}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn the_number_rule_reaches_only_a_stat() {
+    let kinds = table_metric_kinds();
+    let drawn = [
+        json!({ "type": "table", "metric": "m", "columns": ["repo", "last_repo"] }),
+        json!({ "type": "line", "metric": "m", "x": "bucket", "y": "last_repo" }),
+        json!({ "type": "bar", "metric": "m", "x": "repo", "y": "last_repo" }),
+        json!({ "type": "area", "metric": "m", "x": "bucket", "y": "last_repo" }),
+        json!({ "type": "pie", "metric": "m", "label": "repo", "value": "last_repo" }),
+        json!({ "type": "heatmap", "metric": "m", "x": "bucket", "value": "last_repo" }),
+        json!({ "type": "funnel", "metric": "m", "stages": ["repo", "last_repo"] }),
+        json!({ "type": "treemap", "metric": "m", "label": "repo", "value": "last_repo" }),
+        json!({ "type": "scatter", "metric": "m", "x": "repo", "y": "last_repo" }),
+    ];
+
+    for body in drawn {
+        let outcome = widget(body.clone()).check_kinds(&kinds);
+
+        assert!(outcome.is_ok(), "should not judge by type: {body}");
+    }
+}

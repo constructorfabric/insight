@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as _dt
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import pytest
 
@@ -24,6 +24,14 @@ _WIDGETS = {widget.id: widget for widget in cc.WIDGETS}
 _RANGE_TOKENS = {"PDC", "P7D", "P30D", "PMC", "PQC", "P1Y", "inf"}
 _BOUNDED_TOKENS = _RANGE_TOKENS - {"inf"}
 _NUMBER_AGGREGATES = {"count", "sum", "avg"}
+_DECLARED_KINDS = {
+    "int": "number",
+    "float": "number",
+    "datetime": "date",
+    "string": "text",
+    "bool": "text",
+}
+_FIELD_KINDS = {"int": "number", "float": "number", "string": "text"}
 _UNITS = {"ms", "s", "min", "h", "d"}
 
 
@@ -48,12 +56,26 @@ def _columns(widget: cc.Definition) -> list[str]:
     return named + list(body.get("columns", [])) + list(body.get("stages", []))
 
 
-def _is_number(field: cc.Body) -> bool:
-    return field["type"] in {"int", "float"} or field.get("agg") in _NUMBER_AGGREGATES
+def _column_kind(field: cc.Body, declared: Mapping[str, str]) -> str:
+    """The kind insight-v3-core gives a metric column, in the same order of rules."""
+    if field.get("agg") in _NUMBER_AGGREGATES or "divide" in field:
+        return "number"
+    declared_type = declared.get(field.get("field", ""))
+    if declared_type is not None:
+        return _DECLARED_KINDS[declared_type]
+    return _FIELD_KINDS[field["type"]]
 
 
 def _clocked(metric: cc.Definition) -> bool:
     return "time" in metric.body or "dataset" in metric.body
+
+
+def _column_kinds(metric: cc.Definition) -> dict[str, str]:
+    declared = {}
+    if metric.body.get("dataset") == cc.DATASET_NAME:
+        declared = {field["name"]: field["type"] for field in cc.DATASET_DECLARATION["fields"]}
+    kinds = {field["as_name"]: _column_kind(field, declared) for field in metric.body["fields"]}
+    return kinds | ({"bucket": "date"} if _clocked(metric) else {})
 
 
 def _answers(metric: cc.Definition) -> set[str]:
@@ -137,13 +159,53 @@ def test_every_seeded_widget_has_the_shape_the_service_accepts_on_write() -> Non
     assert {w: p for w, p in problems.items() if p} == {}
 
 
+def test_every_seeded_stat_draws_a_column_that_is_a_number() -> None:
+    """insight-v3-core refuses on write a stat whose value is not a number."""
+    not_numbers = []
+    for widget in cc.WIDGETS:
+        if widget.body["type"] != "stat":
+            continue
+        kinds = _column_kinds(_METRICS[widget.body["metric"]])
+        if kinds.get(widget.body["value"]) != "number":
+            not_numbers.append(widget.id)
+
+    assert not_numbers == []
+
+
+_DECLARED = {"day": "string", "at": "datetime", "lines": "int"}
+
+
+@pytest.mark.parametrize(
+    ("field", "kind"),
+    [
+        ({"field": "day", "type": "string"}, "text"),
+        ({"field": "day", "type": "int"}, "text"),
+        ({"field": "at", "type": "string"}, "date"),
+        ({"field": "lines", "type": "string"}, "number"),
+        ({"field": "day", "type": "string", "agg": "sum"}, "number"),
+        ({"field": "lines", "type": "int", "agg": "max"}, "number"),
+        ({"agg": "count", "type": "int"}, "number"),
+        ({"divide": ["lines", "total"], "type": "string"}, "number"),
+        ({"column": "repo", "type": "string"}, "text"),
+        ({"column": "lines", "type": "float"}, "number"),
+    ],
+)
+def test_the_column_kind_follows_the_rules_of_the_service(field: cc.Body, kind: str) -> None:
+    assert _column_kind(field, _DECLARED) == kind, f"should be {kind}: {field!r}"
+
+
 def test_every_field_read_as_a_duration_is_a_number_in_a_known_unit() -> None:
-    timed: list[tuple[str, cc.Body]] = []
+    timed: list[tuple[str, cc.Body, str]] = []
     for metric in cc.METRICS:
-        timed += [(metric.id, field) for field in metric.body["fields"] if "unit" in field]
+        kinds = _column_kinds(metric)
+        timed += [
+            (metric.id, field, kinds[field["as_name"]])
+            for field in metric.body["fields"]
+            if "unit" in field
+        ]
 
     assert timed, "no seeded field is read as a duration"
-    assert [m for m, field in timed if field["unit"] not in _UNITS or not _is_number(field)] == []
+    assert [m for m, field, kind in timed if field["unit"] not in _UNITS or kind != "number"] == []
 
 
 def test_a_compared_stat_sits_on_a_bounded_board_and_reads_a_clocked_metric() -> None:
