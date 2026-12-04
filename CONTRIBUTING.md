@@ -182,8 +182,8 @@ cp environments/local/inventory.yaml.template environments/local/inventory.yaml
 cp environments/local/values.yaml.template environments/local/values.yaml
 # Edit:
 #   authenticator.oidc.defaultTenantId: <UUID>  # the install's tenant; external DBs: the seeded one
-#   keycloak.deploy: true                    # in-stack local IdP; set false + point
-#   authenticator.oidc.issuerUrl: <idp>      #   authenticator.oidc.* at a real IdP
+#   keycloak.deploy: true                    # the identity broker; required
+#   authenticator.oidc.issuerUrl: <broker realm URL>
 #   <l2>.host / <l2>.port                    # only when <l2>.deploy=false
 # The `__INGRESS_LB_IP__` placeholders (authenticator.oidc.issuerUrl,
 # keycloak.hostname) are filled after bootstrap by
@@ -457,19 +457,24 @@ SWEEP_TEST_CH_URL=http://localhost:18123 SWEEP_TEST_CH_USER=insight SWEEP_TEST_C
 The sweep reads an empty password as a missing credential, so its server needs
 a user with a password, as above.
 
-### Point the authenticator at a real IdP
+### Sign in with a real identity provider
 
-Auth is **always on** — there is no bypass. Local dev logs in against the
-bundled Keycloak (realm generated from the seed roster) by default. The
-authenticator is IdP-agnostic, so switching to a real IdP (Entra, an
-external Keycloak, …) is a config change, not a mode flip:
+Auth is **always on** — there is no bypass. The authenticator signs in only
+through the bundled Keycloak broker. Local dev uses a realm generated from the
+seed roster. Do not point the authenticator at an upstream identity provider
+(Entra, Okta, GitHub, …): its tokens carry no `tenant_id` claim, and the
+authenticator refuses them. Register the provider in the broker realm instead:
 
-- **Compose** — set `AUTHENTICATOR_OIDC_ISSUER` (plus `OIDC_CLIENT_ID` /
+- **K8s** — add the provider and its two mappers (the tenant pin and the
+  `idp_sub` stamp) to `environments/<env>/keycloak/realms/insight-broker.yaml`
+  ([deploy/gitops/README.md](deploy/gitops/README.md#keycloak-broker-realms-as-code)).
+  The chart refuses to render unless `keycloak.deploy` and
+  `keycloakConfig.enabled` are both `true`.
+- **Compose** — `AUTHENTICATOR_OIDC_ISSUER` (plus `OIDC_CLIENT_ID` /
   `OIDC_CLIENT_SECRET` and `AUTHENTICATOR_REDIRECT_URI`) in `.env.compose`
-  and bounce the `authenticator`. Leaving them unset keeps the default:
-  the bundled Keycloak realm at `http://<host-ip>:8085/kc/realms/insight`.
-- **K8s** — set `authenticator.oidc.issuerUrl` (+ `clientId` /
-  `redirectUri`) in the values overlay and set `keycloak.deploy: false`.
+  can name another broker realm that stamps `tenant_id`. Leaving them unset
+  keeps the default: the bundled Keycloak realm at
+  `http://<host-ip>:8085/kc/realms/insight`.
 
 > **redirect/issuer: local uses `localhost`, remote needs a real host.** On local
 > k8s `issuerUrl` is the ingress LB IP (e.g. `http://192.168.139.2/kc/realms/insight`)

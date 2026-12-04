@@ -274,12 +274,16 @@ make system     ENV=<new>
 make deploy     ENV=<new>           # protected envs need CONFIRM=yes-deploy-<new>
 ```
 
-Every env runs a real OIDC login — the chart has no auth-off toggle,
-and `local` wires the in-stack Keycloak subchart as its issuer. For
-production or staging envs, configure an OIDC IdP (Okta, Entra, Auth0,
-Keycloak, …) and seal a corresponding `insight-oidc` Secret — see
-[`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template)
-for the seven required keys.
+Every env runs a real OIDC login — the chart has no auth-off toggle.
+The authenticator signs in only through the in-stack Keycloak broker,
+and the chart refuses to render unless `keycloak.deploy` and
+`keycloakConfig.enabled` are both `true`. To use an upstream identity
+provider (Okta, Entra, GitHub, …), register it in the env's broker realm
+(next section). Do not point `authenticator.oidc.issuerUrl` at the
+upstream provider: its tokens carry no `tenant_id`, and the
+authenticator refuses them. Seal the authenticator's client secret of the broker realm in an
+`insight-oidc` Secret — see
+[`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template).
 
 ## Keycloak broker realms as code
 

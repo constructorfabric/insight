@@ -500,7 +500,7 @@ authenticator:
   # OIDC upstream + browser callback, folded into insight-authenticator-config.
   # Values may be Helm templates (rendered with `tpl`); local points at Keycloak.
   oidc:
-    issuerUrl: "" # the IdP issuer (local: the in-stack Keycloak realm URL)
+    issuerUrl: "" # the broker realm of the bundled Keycloak, e.g. https://<host>/kc/realms/insight-broker
     clientId: "insight-authenticator"
     clientSecret: ""
     redirectUri: "" # browser-facing callback, through the gateway edge
@@ -570,7 +570,8 @@ authenticator:
   overrideEnabled: false
 # ─── keycloak ────────────────────────────────────────────────────────────────
 # The stack's Keycloak (identity broker, ADR-0003): start, MariaDB-backed,
-# admin from a Secret; realm content via keycloakConfig only.
+# admin from a Secret; realm content via keycloakConfig only. REQUIRED: the
+# broker is the only sign-in path, and insight.validate refuses deploy=false.
 keycloak:
   deploy: false
   image:
@@ -604,7 +605,8 @@ keycloak:
 # ─── keycloakConfig (broker realms as code — ADR-0003, EPIC #2193) ──────────
 # Hook Job applying the env's versioned realm YAML (pre-created ConfigMap from
 # the gitops `keycloak-broker-realms` target) with keycloak-config-cli on every
-# deploy. Independent of `keycloak.deploy`.
+# deploy. REQUIRED: the realm's IdP mappers stamp the tenant_id claim, and
+# insight.validate refuses enabled=false.
 keycloakConfig:
   enabled: false
   image:

@@ -379,7 +379,12 @@ Invoked from NOTES.txt so they fire on every install.
   {{- $auth := default dict .Values.authenticator -}}
   {{- $aoidc := default dict $auth.oidc -}}
   {{- if or (not $aoidc.issuerUrl) (not $aoidc.redirectUri) -}}
-    {{- fail "authenticator.oidc: issuerUrl (the IdP) and redirectUri (the browser callback) are REQUIRED — auth is always on (no auth_disabled). For local, point issuerUrl at the in-stack Keycloak realm URL and set keycloak.deploy=true." -}}
+    {{- fail "authenticator.oidc: issuerUrl (the IdP) and redirectUri (the browser callback) are REQUIRED — auth is always on (no auth_disabled). Point issuerUrl at the broker realm of the bundled Keycloak, for example https://<host>/kc/realms/insight-broker." -}}
+  {{- end -}}
+
+  {{- /* INVARIANT: the authenticator refuses a token without a tenant_id claim, and only the broker realm's IdP mappers stamp it. */ -}}
+  {{- if not (and (default dict .Values.keycloak).deploy (default dict .Values.keycloakConfig).enabled) -}}
+    {{- fail "keycloak.deploy and keycloakConfig.enabled must both be true: the bundled Keycloak broker is the only sign-in path. Each identity provider registration in the broker realm stamps the tenant_id claim from authenticator.oidc.defaultTenantId. A token straight from an upstream identity provider has no tenant_id, and the authenticator refuses it. See deploy/HELM_DEPLOY.md." -}}
   {{- end -}}
 
   {{- /* The authenticator's login-bootstrap resolve

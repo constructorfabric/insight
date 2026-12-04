@@ -6,6 +6,7 @@ use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
+use uuid::Uuid;
 
 use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
 use crate::identity::IdpIdentity;
@@ -68,7 +69,6 @@ pub struct OidcClient {
     client_secret: String,
     redirect_uri: String,
     tenant_claim: String,
-    default_tenant_id: String,
     external_id_claim: String,
     resolve_by: ResolveBy,
     http: reqwest::Client,
@@ -86,7 +86,6 @@ impl OidcClient {
             client_secret: idp.client_secret.clone(),
             redirect_uri: redirect_uri.to_owned(),
             tenant_claim: idp.tenant_claim.clone(),
-            default_tenant_id: idp.default_tenant_id.clone(),
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
@@ -107,7 +106,6 @@ impl OidcClient {
             client_secret: entry.client_secret.clone(),
             redirect_uri: pick(&entry.redirect_uri, default_redirect_uri),
             tenant_claim: idp.tenant_claim.clone(),
-            default_tenant_id: pick(&entry.default_tenant_id, &idp.default_tenant_id),
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
@@ -204,11 +202,7 @@ impl OidcClient {
         let email = claims.email().map(|e| e.to_string()).unwrap_or_default();
 
         let raw = id_token.to_string();
-        let mut tenant_id = payload_tenant(&raw, &self.tenant_claim);
-        if tenant_id.is_empty() && !self.default_tenant_id.is_empty() {
-            tracing::debug!(tenant_id = %self.default_tenant_id, "id_token carries no tenant claim; using idp.default_tenant_id");
-            tenant_id.clone_from(&self.default_tenant_id);
-        }
+        let tenant_id = payload_tenant(&raw, &self.tenant_claim);
         let idp_sid = payload_string(&raw, "sid");
 
         let resolve_by =
@@ -335,6 +329,10 @@ impl OidcClient {
     }
 }
 
+pub(crate) fn login_tenant(tenant_claim_value: &str) -> Option<Uuid> {
+    Uuid::parse_str(tenant_claim_value.trim()).ok()
+}
+
 /// A string array is tolerated by taking its first entry (a Keycloak multivalued mapper).
 fn payload_tenant(jwt: &str, field: &str) -> String {
     match payload(jwt).as_ref().and_then(|v| v.get(field).cloned()) {
@@ -451,6 +449,75 @@ mod tests {
         assert!(payload_tenant(&jwt, "tenant_id").is_empty());
         let jwt = jwt_with(&serde_json::json!({"tenant_id": ["t1", 2]}));
         assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+    }
+
+    #[test]
+    fn an_id_token_without_a_uuid_tenant_claim_is_denied_login() {
+        for (case, claims) in [
+            ("no tenant claim", serde_json::json!({"sub": "u1"})),
+            (
+                "empty claim",
+                serde_json::json!({"sub": "u1", "tenant_id": ""}),
+            ),
+            (
+                "blank claim",
+                serde_json::json!({"sub": "u1", "tenant_id": "  "}),
+            ),
+            (
+                "not a UUID",
+                serde_json::json!({"sub": "u1", "tenant_id": "tenant-a"}),
+            ),
+            (
+                "not a string",
+                serde_json::json!({"sub": "u1", "tenant_id": 42}),
+            ),
+            (
+                "claim under another name",
+                serde_json::json!({"sub": "u1", "tid": "00000000-0000-4000-8000-000000000001"}),
+            ),
+        ] {
+            let jwt = jwt_with(&claims);
+            assert_eq!(
+                login_tenant(&payload_tenant(&jwt, "tenant_id")),
+                None,
+                "should deny login: {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_login_gets_the_tenant_of_its_own_id_token() {
+        let tenant_a = Uuid::from_u128(0xa);
+        let tenant_b = Uuid::from_u128(0xb);
+        for (case, claim, expected) in [
+            (
+                "tenant A",
+                serde_json::json!(tenant_a.to_string()),
+                tenant_a,
+            ),
+            (
+                "tenant B",
+                serde_json::json!(tenant_b.to_string()),
+                tenant_b,
+            ),
+            (
+                "upper case",
+                serde_json::json!(tenant_b.to_string().to_uppercase()),
+                tenant_b,
+            ),
+            (
+                "multivalued mapper",
+                serde_json::json!([tenant_a.to_string(), tenant_b.to_string()]),
+                tenant_a,
+            ),
+        ] {
+            let jwt = jwt_with(&serde_json::json!({"sub": "u1", "tenant_id": claim}));
+            assert_eq!(
+                login_tenant(&payload_tenant(&jwt, "tenant_id")),
+                Some(expected),
+                "wrong tenant for: {case}"
+            );
+        }
     }
 
     #[test]

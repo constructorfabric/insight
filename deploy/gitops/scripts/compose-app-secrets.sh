@@ -161,8 +161,8 @@ AUTH_REDIRECT_URI=$(render_tpl "$(yq -r '.authenticator.oidc.redirectUri // ""' 
 # splits it back into a list). Default matches the config default; an IdP that
 # only issues a refresh token WITH offline_access (e.g. Entra) adds it here.
 AUTH_SCOPES=$(yq -r '(.authenticator.oidc.scopes // ["openid","email","profile"]) | join(" ")' "$VALUES")
-# Tenant sourcing: the id_token claim naming the single tenant (`tenant_id` on
-# Keycloak, `tid` on Entra); a claim-less IdP (e.g. Okta) falls back to TENANT_ID.
+# Tenant sourcing: the id_token claim naming the single tenant. The Keycloak
+# broker emits `tenant_id`. A token without this claim gets no session.
 AUTH_TENANT_CLAIM=$(yq -r '.authenticator.oidc.tenantClaim // "tenant_id"' "$VALUES")
 # Which question the login bootstrap asks to find the person: `external_id`
 # (default) resolves by the IdP's own stable user id under source_type;
@@ -413,7 +413,6 @@ stringData:
   APP__gears__authenticator__config__idp__client_id: "${AUTH_CLIENT_ID}"
   APP__gears__authenticator__config__idp__client_secret: "${AUTH_CLIENT_SECRET}"
   APP__gears__authenticator__config__idp__tenant_claim: "${AUTH_TENANT_CLAIM}"
-  APP__gears__authenticator__config__idp__default_tenant_id: "${TENANT_ID}"
   APP__gears__authenticator__config__idp__source_type: "${AUTH_SOURCE_TYPE}"
   APP__gears__authenticator__config__idp__external_id_claim: "${AUTH_EXTERNAL_ID_CLAIM}"
   APP__gears__authenticator__config__idp__provision_on_login: "${AUTH_PROVISION_ON_LOGIN}"

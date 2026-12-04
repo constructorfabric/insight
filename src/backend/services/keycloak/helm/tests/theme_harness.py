@@ -90,6 +90,10 @@ UMBRELLA_BASE = [
     "keycloak.database.passwordSecret.key=password",
     "--set",
     "keycloak.hostname=https://example.test/kc",
+    "--set",
+    "keycloakConfig.enabled=true",
+    "--set",
+    "keycloakConfig.url=https://example.test/kc",
 ]
 
 

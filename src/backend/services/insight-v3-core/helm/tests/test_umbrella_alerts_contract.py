@@ -47,6 +47,15 @@ BASE = {
     "authenticator.oidc.clientSecret": "s",
     "authenticator.oidc.redirectUri": "https://x/cb",
     "authenticator.oidc.sourceType": "ms-entra",
+    "keycloak.deploy": "true",
+    "keycloak.admin.existingSecret": "kc-admin",
+    "keycloak.database.host": "m",
+    "keycloak.database.username": "keycloak",
+    "keycloak.database.passwordSecret.name": "kc-db",
+    "keycloak.database.passwordSecret.key": "password",
+    "keycloak.hostname": "https://x/kc",
+    "keycloakConfig.enabled": "true",
+    "keycloakConfig.url": "https://x/kc",
 }
 ALERTS_ON = {"insightV3Core.alerts.enabled": "true", "insightV3Core.alerts.redis.host": "redis"}
 GITOPS = {"credentials.autoGenerate": "false", "credentials.deploymentMode": "gitops"}

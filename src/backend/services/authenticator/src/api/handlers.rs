@@ -208,12 +208,12 @@ pub async fn callback(
         }
     };
 
-    let Ok(tenant_id) = Uuid::parse_str(idp.identity.tenant_id.trim()) else {
+    let Some(tenant_id) = crate::oidc::login_tenant(&idp.identity.tenant_id) else {
         tracing::warn!(
             target: "audit",
             event = "login_denied_invalid_tenant",
             idp_sub = %idp.identity.sub,
-            "login denied: id_token tenant is missing or not a UUID, and no default_tenant_id is set"
+            "Login denied: the id_token tenant claim is missing or is not a UUID."
         );
         return login_error_redirect(&state.cfg.default_return_to, "access_denied");
     };

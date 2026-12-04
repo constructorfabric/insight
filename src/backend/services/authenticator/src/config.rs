@@ -25,7 +25,9 @@ pub struct HostIdpConfig {
     pub client_id: String,
     pub client_secret: String,
     pub redirect_uri: String,
-    pub default_tenant_id: String,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "default_tenant_id")]
+    pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
 }
 
 impl std::fmt::Debug for HostIdpConfig {
@@ -35,7 +37,10 @@ impl std::fmt::Debug for HostIdpConfig {
             .field("client_id", &self.client_id)
             .field("client_secret", &REDACTED_SECRET)
             .field("redirect_uri", &self.redirect_uri)
-            .field("default_tenant_id", &self.default_tenant_id)
+            .field(
+                "retired_default_tenant_id",
+                &self.retired_default_tenant_id.is_some(),
+            )
             .finish()
     }
 }
@@ -53,8 +58,9 @@ pub struct IdpConfig {
     pub external_id_claim: String,
     pub resolve_by: ResolveBy,
     pub provision_on_login: bool,
-    // SAFETY: tenancy shortcut (#1687, #1782): a token with no tenant claim is given this tenant.
-    pub default_tenant_id: String,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "default_tenant_id")]
+    pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
     pub extra_ca_cert_path: String,
     #[serde(deserialize_with = "de_hosts")]
     pub hosts: HashMap<String, HostIdpConfig>,
@@ -77,7 +83,10 @@ impl std::fmt::Debug for IdpConfig {
             .field("external_id_claim", &self.external_id_claim)
             .field("resolve_by", &self.resolve_by)
             .field("provision_on_login", &self.provision_on_login)
-            .field("default_tenant_id", &self.default_tenant_id)
+            .field(
+                "retired_default_tenant_id",
+                &self.retired_default_tenant_id.is_some(),
+            )
             .field("extra_ca_cert_path", &self.extra_ca_cert_path)
             .field("hosts", &self.hosts)
             .field("refresh_enabled", &self.refresh_enabled)
@@ -107,7 +116,7 @@ impl Default for IdpConfig {
             external_id_claim: "sub".to_owned(),
             resolve_by: ResolveBy::ExternalId,
             provision_on_login: false,
-            default_tenant_id: String::new(),
+            retired_default_tenant_id: None,
             extra_ca_cert_path: String::new(),
             hosts: HashMap::new(),
             refresh_enabled: true,
@@ -562,6 +571,38 @@ mod tests {
                 ..valid_config()
             };
             assert!(cfg.validate().is_err(), "should reject prefix {bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_config_secret_from_an_older_release_with_default_tenant_id_still_parses() {
+        for value in ["\"\"", "\"00000000-0000-4000-8000-000000000001\""] {
+            let idp: IdpConfig = serde_yaml::from_str(&format!("default_tenant_id: {value}"))
+                .expect("the retired key parses");
+            assert!(
+                idp.retired_default_tenant_id.is_some(),
+                "should mark the key: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_hosts_entry_with_default_tenant_id_still_parses() {
+        let native = r#"
+hosts:
+  a.example:
+    issuer_url: https://kc.example/realms/a
+    default_tenant_id: "00000000-0000-4000-8000-000000000001"
+"#;
+        let json_string = r#"
+hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_tenant_id": ""}}'
+"#;
+        for yaml in [native, json_string] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("the retired key parses");
+            assert!(
+                idp.hosts["a.example"].retired_default_tenant_id.is_some(),
+                "should mark the key: {yaml}"
+            );
         }
     }
 

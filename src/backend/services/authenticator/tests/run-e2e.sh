@@ -212,6 +212,7 @@ export E2E_USER_PASSWORD=insight-dev
 
 echo "==> run the login loop"
 AUTH_BASE="http://localhost:$AUTH_PORT" E2E_USER="$E2E_USER" \
+E2E_REDIS_URL=redis://localhost:6399 AUTH_LOG=/tmp/authenticator-e2e-auth.log \
   cargo test --release -p authenticator --test e2e_login_loop -- --ignored --nocapture
 
 echo "==> run the MCP OAuth lifecycle"

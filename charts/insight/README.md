@@ -27,7 +27,7 @@ local `file://` subchart:
 | Analytics            | `src/backend/services/analytics/helm`               | mandatory (no flag)          | on      |
 | Insight v3 Core      | `src/backend/services/insight-v3-core/helm`         | `global.insightV3Core.deploy` | off     |
 | Identity Resolution  | `src/backend/services/identity-resolution/helm`     | `identityResolution.deploy`  | on — the validator refuses `false` |
-| Keycloak (broker)    | `src/backend/services/keycloak/helm`                | `keycloak.deploy`            | off     |
+| Keycloak (broker)    | `src/backend/services/keycloak/helm`                | `keycloak.deploy`            | off — the validator refuses `false`; set it with `keycloakConfig.enabled` |
 | Git CLI proxy        | `src/backend/services/git-cli-proxy/helm`           | `gitCliProxy.deploy`         | on      |
 | Frontend (SPA)       | `src/frontend/helm`                                 | `frontend.deploy`            | on      |
 
@@ -368,8 +368,9 @@ Before going to prod:
     - **Dry run**. `helm install --dry-run=client` skips `lookup` and shows the chart creating `insight-db-creds`.
       Use `helm install --dry-run=server` to check whether Helm finds your Secret.
   - Rendering under a GitOps controller (`helm template`): set `deploymentMode: gitops` and `autoGenerate: false`, and supply the config Secrets out-of-band — the validator refuses `gitops` + `autoGenerate: true`.
-- [ ] Configure OIDC under `authenticator.oidc.*`: `issuerUrl`, `clientId`, `redirectUri`, and the client secret via a Secret (never inline in a committed values file).
-- [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID equal to the tenant your IdP asserts; the only tenant key the chart reads.
+- [ ] Turn on the Keycloak broker: `keycloak.deploy: true` and `keycloakConfig.enabled: true`. It is the only sign-in path; the validator refuses a render without it. Register each upstream identity provider in the broker realm ([deploy/HELM_DEPLOY.md](../../deploy/HELM_DEPLOY.md)).
+- [ ] Configure OIDC under `authenticator.oidc.*`: `issuerUrl` (the broker realm), `clientId`, `redirectUri`, and the client secret via a Secret (never inline in a committed values file).
+- [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID. The broker realm stamps it as the `tenant_id` claim; the only tenant key the chart reads.
 - [ ] Provide `insight-authenticator-signing-keys` (ES256 `current.pem`) — not auto-generated.
 - [ ] With `global.insightV3Core.deploy` on, on every install path — GitOps or imperative — provide `insight-v3-core-token` with a `token` key of at least 32 bytes (`openssl rand -hex 32`). The v3 Deployment reads it by `secretKeyRef` (`insightV3Core.ingest.tokenSecret` / `.tokenKey`); without the Secret the pod does not start. Rotation: [raw-data ingest guide](../../deploy/RAW_DATA_INGEST.md).
 - [ ] Attach routes to the shared Gateway: `gateway.route`, `frontend.route` (TLS terminates at the Gateway listener)

@@ -20,6 +20,27 @@ UMBRELLA = REPO_ROOT / "charts" / "insight"
 
 TENANT = "3e1d5a65-434c-95b4-8c1b-eb8f53a39bab"
 
+KEYCLOAK_BROKER = [
+    "--set",
+    "keycloak.deploy=true",
+    "--set",
+    "keycloak.admin.existingSecret=kc-admin",
+    "--set",
+    "keycloak.database.host=m",
+    "--set",
+    "keycloak.database.username=keycloak",
+    "--set",
+    "keycloak.database.passwordSecret.name=kc-db",
+    "--set",
+    "keycloak.database.passwordSecret.key=password",
+    "--set",
+    "keycloak.hostname=https://x/kc",
+    "--set",
+    "keycloakConfig.enabled=true",
+    "--set",
+    "keycloakConfig.url=https://x/kc",
+]
+
 UMBRELLA_BASE = [
     "--set",
     "identityResolution.deploy=true",
@@ -57,6 +78,7 @@ UMBRELLA_BASE = [
     "authenticator.oidc.redirectUri=https://x/cb",
     "--set",
     "authenticator.oidc.sourceType=ms-entra",
+    *KEYCLOAK_BROKER,
 ]
 
 

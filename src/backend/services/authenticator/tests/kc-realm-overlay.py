@@ -11,6 +11,8 @@ The rig needs the same realm plus what only the e2e suites care about:
 - dedicated test users, so no two suites (and no two tests inside the
   parallel `e2e_override` suite) share a principal — one test's revoke-all
   or admin disable must never reach a sibling's live session;
+- one test user without a `tenant_id` attribute, so its id_token carries no
+  tenant claim (`e2e_login_loop`);
 - a second, user-less realm (`--second-realm`) as the second issuer of the
   host-keyed map (`e2e_hostmap`). User-less because Keycloak's user ids are
   globally unique across realms, so importing the roster twice collides.
@@ -46,9 +48,14 @@ TEST_USERS = [
     "roles-stall@example.com",
 ]
 
+NO_TENANT_USER = "no-tenant@example.com"
 
-def _test_user(email: str, password: str, tenant_id: str) -> dict:
+
+def _test_user(email: str, password: str, tenant_id: str | None) -> dict:
     local = email.split("@", 1)[0]
+    attributes = {"org_unit": ["development"]}
+    if tenant_id is not None:
+        attributes["tenant_id"] = [tenant_id]
     return {
         "username": email,
         "email": email,
@@ -57,7 +64,7 @@ def _test_user(email: str, password: str, tenant_id: str) -> dict:
         "enabled": True,
         "emailVerified": True,
         "credentials": [{"type": "password", "value": password, "temporary": False}],
-        "attributes": {"org_unit": ["development"], "tenant_id": [tenant_id]},
+        "attributes": attributes,
     }
 
 
@@ -83,6 +90,7 @@ def main() -> None:
     password = seed_user["credentials"][0]["value"]
     tenant_id = seed_user["attributes"]["tenant_id"][0]
     realm["users"].extend(_test_user(email, password, tenant_id) for email in TEST_USERS)
+    realm["users"].append(_test_user(NO_TENANT_USER, password, None))
 
     second = copy.deepcopy(realm)
     second["realm"] = args.second_realm

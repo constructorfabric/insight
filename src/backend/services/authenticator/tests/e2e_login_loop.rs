@@ -227,3 +227,54 @@ async fn failed_callback_redirects_into_the_spa_with_auth_error() {
         assert_eq!(location, expected_location, "for {query}");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a running authenticator + Keycloak + Redis stack"]
+async fn a_login_whose_id_token_has_no_tenant_claim_gets_no_session() {
+    let auth_base = env("AUTH_BASE", "http://localhost:8083");
+    let log_path = env("AUTH_LOG", "/tmp/authenticator-e2e-auth.log");
+    let user = "no-tenant@example.com";
+    let idp_sub = common::kc::user_id(user).await;
+    let http = client();
+
+    let login = http
+        .get(format!("{auth_base}/auth/login"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        login.status(),
+        302,
+        "GET /auth/login must redirect to the IdP"
+    );
+    let authorize_url = login.headers()[reqwest::header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let callback = common::kc::authorize(&authorize_url, user).await;
+    let cb = http.get(&callback).send().await.unwrap();
+
+    assert_eq!(cb.status(), 302, "the callback must redirect into the SPA");
+    assert_eq!(
+        cb.headers()[reqwest::header::LOCATION].to_str().unwrap(),
+        "/?auth_error=access_denied"
+    );
+    assert!(cookie_from(&cb).is_none(), "no session cookie may be set");
+
+    let mut redis = common::store::connect().await;
+    let sessions: Vec<String> = redis::cmd("KEYS")
+        .arg(format!("{{asm}}:sub_index:*:{idp_sub}"))
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    assert_eq!(sessions, Vec::<String>::new(), "no session may be stored");
+
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let log = std::fs::read_to_string(&log_path)
+        .unwrap_or_else(|e| panic!("read authenticator log {log_path}: {e}"));
+    assert!(
+        log.lines()
+            .any(|l| l.contains("login_denied_invalid_tenant") && l.contains(&idp_sub)),
+        "the denial must come from the tenant check (log: {log_path})"
+    );
+}

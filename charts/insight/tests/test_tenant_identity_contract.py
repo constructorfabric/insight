@@ -30,10 +30,7 @@ KEYCLOAK = [
 CONSUMERS = {
     "templates/ingestion/reconcile-cron.yaml": ("INSIGHT_TENANT_ID",),
     "templates/keycloak-config-job.yaml": ("INSIGHT_TENANT_ID",),
-    "templates/secrets.yaml": (
-        "APP__gears__authenticator__config__idp__default_tenant_id",
-        "APP__gears__identity_resolution__config__tenant_default_id",
-    ),
+    "templates/secrets.yaml": ("APP__gears__identity_resolution__config__tenant_default_id",),
 }
 
 REMOVED_KEYS = ["global.tenantDefaultId", "ingestion.reconcile.tenantId", "identityResolution.seed.tenantDefaultId"]
@@ -92,6 +89,21 @@ def test_every_consumer_hears_the_one_tenant(chart_dependencies: None, template:
     found = _carried(template, ["--set", f"{TENANT_KEY}={TENANT}"], names)
 
     assert found == {name: {TENANT} for name in names}, template
+
+
+def test_sign_in_takes_the_tenant_only_from_the_id_token(chart_dependencies: None) -> None:
+    retired = "APP__gears__authenticator__config__idp__default_tenant_id"
+    found = _carried("templates/secrets.yaml", ["--set", f"{TENANT_KEY}={TENANT}"], (retired,))
+
+    assert found == {}, "the authenticator must not get a fallback tenant for an id_token without the claim"
+
+
+@pytest.mark.parametrize("off", ["keycloak.deploy=false", "keycloakConfig.enabled=false"])
+def test_an_install_without_the_keycloak_broker_fails_the_render(chart_dependencies: None, off: str) -> None:
+    result = _helm("templates/secrets.yaml", ["--set", f"{TENANT_KEY}={TENANT}", "--set", off])
+
+    assert result.returncode != 0, f"rendered with {off}"
+    assert "the bundled Keycloak broker is the only sign-in path" in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize("removed", REMOVED_KEYS)

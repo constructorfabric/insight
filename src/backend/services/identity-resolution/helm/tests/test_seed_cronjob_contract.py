@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import KEYCLOAK_BROKER
 
 HERE = Path(__file__).resolve()
 SUBCHART = HERE.parents[1]
@@ -87,6 +88,7 @@ UMBRELLA_BASE = [
     "authenticator.oidc.redirectUri=https://x/cb",
     "--set",
     "authenticator.oidc.sourceType=ms-entra",
+    *KEYCLOAK_BROKER,
 ]
 
 

@@ -177,6 +177,13 @@ async fn user_representation(
     users.remove(0)
 }
 
+pub async fn user_id(email: &str) -> String {
+    let http = http();
+    let token = admin_token(&http).await;
+    let user = user_representation(&http, &token, email).await;
+    user["id"].as_str().unwrap().to_owned()
+}
+
 pub async fn logout_user(email: &str) {
     let http = http();
     let token = admin_token(&http).await;

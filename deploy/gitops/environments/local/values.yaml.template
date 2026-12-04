@@ -142,7 +142,7 @@ authenticator:
     externalIdClaim: "idp_sub"
     # The install's one tenant, the seeded demo tenant: the realm stamps it as
     # the `tenant_id` claim, and data, identity and authorization read it from
-    # here. `tenantClaim` names that claim (default `tenant_id`; Entra: `tid`).
+    # here.
     defaultTenantId: "00000000-df51-5b42-9538-d2b56b7ee953"
 
 # ─── Local IdP topology ──────────────────────────────────────────────────────

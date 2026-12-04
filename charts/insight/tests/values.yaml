@@ -18,9 +18,21 @@ ingestion:
     enabled: true
 authenticator:
   oidc:
-    issuerUrl: https://idp.example.test
+    issuerUrl: https://app.example.test/kc/realms/insight-broker
     clientId: test-client
     clientSecret: test-secret
     redirectUri: https://app.example.test/callback
     defaultTenantId: "00000000-0000-4000-8000-000000000001"
     sourceType: ms-entra
+keycloak:
+  deploy: true
+  hostname: https://app.example.test/kc
+  admin:
+    existingSecret: insight-keycloak-admin
+  database:
+    host: mariadb.example.test
+    username: keycloak
+    passwordSecret: {name: insight-db-creds, key: keycloak-db-password}
+keycloakConfig:
+  enabled: true
+  url: https://app.example.test/kc

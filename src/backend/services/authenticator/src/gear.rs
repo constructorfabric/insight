@@ -39,6 +39,16 @@ impl Gear for AuthenticatorGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
         let cfg: AuthenticatorConfig = ctx.config_or_default()?;
         cfg.validate()?;
+        let host_sets_retired_key = cfg
+            .idp
+            .hosts
+            .values()
+            .any(|host| host.retired_default_tenant_id.is_some());
+        if cfg.idp.retired_default_tenant_id.is_some() || host_sets_retired_key {
+            tracing::warn!(
+                "Config key default_tenant_id in idp or idp.hosts is retired and the authenticator ignores it. Remove it from the config Secret."
+            );
+        }
         tracing::info!(
             gateway_issuer = %cfg.gateway_issuer,
             idp_issuer = %cfg.idp.issuer_url,

@@ -17,12 +17,16 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
   - [Look up the external service addresses](#look-up-the-external-service-addresses)
   - [Find the Airbyte namespace](#find-the-airbyte-namespace)
   - [Compose the Redpanda brokers string](#compose-the-redpanda-brokers-string)
-  - [Get the OIDC client details](#get-the-oidc-client-details)
+  - [Prepare the Keycloak database](#prepare-the-keycloak-database)
+  - [Register the broker with your identity provider](#register-the-broker-with-your-identity-provider)
   - [Read the Argo workflow-controller instance ID](#read-the-argo-workflow-controller-instance-id)
 - [Step 1 — Configure values/umbrella.yaml](#step-1--configure-valuesumbrellayaml)
 - [Step 2 — Fill the secret files](#step-2--fill-the-secret-files)
   - [secrets/insight-db-creds.yaml](#secretsinsight-db-credsyaml)
   - [secrets/insight-authenticator-signing-keys.yaml](#secretsinsight-authenticator-signing-keysyaml)
+  - [secrets/insight-keycloak-admin.yaml](#secretsinsight-keycloak-adminyaml)
+  - [secrets/insight-keycloak-config.yaml](#secretsinsight-keycloak-configyaml)
+  - [The broker realm](#the-broker-realm)
 - [Step 3 — Create the namespace and apply the secrets](#step-3--create-the-namespace-and-apply-the-secrets)
 - [Step 4 — Install with Helm](#step-4--install-with-helm)
 - [Step 5 — Verify the install](#step-5--verify-the-install)
@@ -33,6 +37,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
   - [values/umbrella.yaml placeholders](#valuesumbrellayaml-placeholders)
   - [secrets/insight-db-creds.yaml keys](#secretsinsight-db-credsyaml-keys)
   - [secrets/insight-authenticator-signing-keys.yaml keys](#secretsinsight-authenticator-signing-keysyaml-keys)
+  - [secrets/insight-keycloak-config.yaml keys](#secretsinsight-keycloak-configyaml-keys)
 
 <!-- /toc -->
 
@@ -41,12 +46,12 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
 Insight reads engineering and collaboration data from your tools (Jira, Slack, GitHub, and so on), pipelines it through ClickHouse, and serves metrics to a dashboard behind an OIDC (OpenID Connect, the login protocol) login. It installs as five first-party services in one Helm "umbrella" chart — bundled sub-charts, so a single `helm install` deploys everything — published at `oci://ghcr.io/hello1101n/charts/insight`. The five are:
 
 - **Gateway** (`insight-gateway`, alias `gateway`) — the OpenResty edge. It owns the chart's only public route (a Gateway API `HTTPRoute`) and is the single entrance to the cluster: it routes `/*` to the Frontend and `/api/*` to Analytics/Identity, performing a cached cookie-to-JWT exchange against the Authenticator's `/internal/authz` endpoint (a per-pod Lua cosocket lookup, not nginx's `auth_request`) and injecting the resulting gateway JWT into upstream requests.
-- **Authenticator** (`insight-authenticator`, alias `authenticator`) — a separate pod that performs the OIDC login with your IdP, keeps Redis-backed sessions, and mints the ES256 gateway JWT the Gateway injects downstream.
+- **Authenticator** (`insight-authenticator`, alias `authenticator`) — a separate pod that performs the OIDC login with the Keycloak broker, keeps Redis-backed sessions, and mints the ES256 gateway JWT the Gateway injects downstream.
 - **Analytics** (`insight-analytics`, alias `analytics`) — serves metrics from the ClickHouse Gold layer.
 - **Identity Resolution** (`insight-identity-resolution`, alias `identityResolution`) — resolves people and org data from MariaDB. `identityResolution.deploy: true` is the chart default and effectively required: the Authenticator's login-bootstrap person lookup only exists on this service (constructorfabric/insight#1960), so the chart's `insight.validate` render-time check refuses to install with it off.
 - **Frontend** (`insight-frontend`, alias `frontend`) — the web UI (dashboard); optional (`frontend.deploy`, default `true`).
 
-One more subchart is bundled, off by default: `keycloak` (the stack's own Keycloak, MariaDB-backed, with realm content managed as code by this repo's environments). It is not a stand's IdP in this runbook — this runbook expects the real one from [Prerequisites](#cluster-level-dependencies).
+The chart also bundles **Keycloak** (`keycloak`), the identity broker. It is the only sign-in path. The authenticator signs in only through Keycloak, and Keycloak federates your identity provider (Entra ID, Okta, GitHub, and so on). The `keycloakConfig` hook Job applies the broker realm from a file you supply. In that realm, each identity provider registration pins the install's tenant (`INSIGHT_TENANT_ID`) as the `tenant_id` claim. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`.
 
 You supply one values file, secret files, and optionally one Secret per connector (see [deploy/CONNECTORS.md](./CONNECTORS.md)) — no GitOps repo, CI or auto-reconciliation. The data infrastructure is your side of the contract; see [Prerequisites](#running-external-infrastructure).
 
@@ -65,10 +70,10 @@ Install all three of these before the chart — it bundles none of them:
 - **A Gateway API implementation, with a `Gateway` for the chart to attach to.** Envoy Gateway is what this repo installs and tests against; any conformant implementation works. Create (or pick) a `Gateway` and point `gateway.route.parentRef.name` / `gateway.route.parentRef.namespace` at it — the chart publishes a single `HTTPRoute` that attaches there: UI at `/`, APIs under `/api/`.
 
   > **Breaking change for chart consumers:** earlier chart releases published a Kubernetes `Ingress` and read `gateway.ingress.*` (className, host, tls). Those values are gone — the chart now renders an `HTTPRoute` and reads `gateway.route.*`, and an ingress controller alone is no longer enough. Before upgrading, install a Gateway API implementation, create a `Gateway`, and move your host and TLS configuration as described below.
-- **A real OIDC identity provider** — Entra ID, Okta, Auth0, or your own. OIDC is mandatory and there is no auth-off switch. **No IdP on the stand? Install Keycloak as its own release**, on a hostname the browser and the authenticator pod resolve identically, then read its issuer, client ID and client secret in Step 0. The bundled `keycloak` subchart is wired for this repo's own environments (roster realm, config-cli-managed content), not this.
+- **An upstream identity provider that Keycloak can federate** — Entra ID, Okta, GitHub, or another OIDC or OAuth provider. Do not point the authenticator at this provider. The bundled Keycloak broker is the only supported sign-in path, and there is no auth-off switch. Keycloak also needs a MariaDB database; Step 0 creates it.
 - **cert-manager, plus a `ClusterIssuer` of your own.** The authenticator's TLS-discovery sidecar (`authenticator.tlsDiscovery.enabled`, default `true`) creates a `cert-manager.io/v1` `Certificate`, and Analytics verifies the authenticator's JWKS against that CA — load-bearing, not optional. Point `authenticator.tlsDiscovery.issuerRef.name` at an issuer your cluster actually has: the chart's `local-ca` default exists only in this repo's local k3s sandbox (`deploy/gitops/bootstrap/local/selfsigned-issuer.yaml`). Any issuer works, self-signed included — the certificate is internal-only and unrelated to the TLS certificate on your Gateway's HTTPS listener. (Identity Resolution verifies the same way as Analytics.)
 
-Confirm the cluster-side pieces (the IdP gets verified in Step 0, once you have its issuer URL):
+Confirm the cluster-side pieces:
 
 ```sh
 kubectl get crd httproutes.gateway.networking.k8s.io          # Gateway API CRDs installed
@@ -114,7 +119,7 @@ Generate the tenant ID, then read the rest off the cluster. Each dependency may 
 
 ### Generate the tenant ID
 
-A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Sign-in reads the tenant from the id_token claim named by `authenticator.oidc.tenantClaim`, default `tenant_id`, and falls back to this value only when the claim is absent — so if your IdP asserts that claim, give it this same UUID.
+A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) The `keycloakConfig` Job gives this UUID to the broker realm as `INSIGHT_TENANT_ID`. Each identity provider registration in the realm stamps it as the `tenant_id` claim. The tenant never comes from the upstream provider. The authenticator refuses a token that has no `tenant_id` claim, or a claim that is not a UUID.
 
 ```sh
 uuidgen | tr '[:upper:]' '[:lower:]'    # no uuidgen? python3 -c 'import uuid; print(uuid.uuid4())'
@@ -148,15 +153,29 @@ kubectl -n <redpanda-ns> get svc <redpanda-svc> -o jsonpath='{range .spec.ports[
   # e.g. redpanda.insight-infra.svc.cluster.local:9093
 ```
 
-### Get the OIDC client details
+### Prepare the Keycloak database
 
-In the IdP from Prerequisites, register a **confidential** client with redirect URI `https://<HOST>/auth/callback` and collect its issuer URL, client ID and client secret. On Keycloak the issuer is `<base-url>/realms/<realm>` and the secret is on the client's *Credentials* tab.
+Keycloak stores its realm and users in MariaDB. Create its database and login on the MariaDB server from Prerequisites:
 
-```sh
-# the issuer must be the SAME URL the browser and the authenticator pod resolve, or `iss` won't validate
-kubectl run oidc-probe --rm -i --restart=Never --image=curlimages/curl -- \
-  curl -sS <OIDC_ISSUER>/.well-known/openid-configuration | head -c 200
+```sql
+CREATE DATABASE IF NOT EXISTS `keycloak`
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS `keycloak`@`%` IDENTIFIED BY '<keycloak-db-password>';
+GRANT ALL ON `keycloak`.* TO `keycloak`@`%`;
 ```
+
+Put the password in the Secret that `keycloak.database.passwordSecret` names. Step 2 adds it to `insight-db-creds` as `keycloak-db-password`.
+
+### Register the broker with your identity provider
+
+Keycloak serves under `https://<HOST>/kc` on the same Gateway as the UI. The broker realm is `insight-broker`, so the authenticator's issuer is `https://<HOST>/kc/realms/insight-broker`.
+
+1. Choose an alias for the provider, for example `entra` or `github`. The alias is part of the redirect URI and the realm file.
+2. In the upstream provider, register a **confidential** client with the redirect URI `https://<HOST>/kc/realms/insight-broker/broker/<IDP_ALIAS>/endpoint`.
+3. Record its client ID and client secret. Record its issuer URL too, if it is an OIDC provider.
+4. Generate the secret of the authenticator's client in the broker realm: `openssl rand -hex 32`. Step 1 and Step 2 both use this value.
+
+The authenticator pod must reach `https://<HOST>/kc` from inside the cluster. The browser must reach the same URL. Otherwise the `iss` claim does not match, and every login fails.
 
 ### Read the Argo workflow-controller instance ID
 
@@ -240,19 +259,17 @@ authenticator:
                                       # default only exists in the local k3s sandbox
       kind: ClusterIssuer             # or Issuer, if yours is namespaced into `insight`
   oidc:
-    issuerUrl: "<OIDC_ISSUER>"        # MUST be set — your IdP's issuer URL
-    clientId: "<OIDC_CLIENT_ID>"
-    clientSecret: "<OIDC_CLIENT_SECRET>"
+    issuerUrl: "https://<HOST>/kc/realms/insight-broker"   # the broker realm, never the upstream provider
+    clientId: "insight-authenticator"                       # the client the broker realm defines
+    clientSecret: "<AUTHENTICATOR_CLIENT_SECRET>"           # the value from Step 0; Step 2 gives Keycloak the same value
     redirectUri: "https://<HOST>/auth/callback"   # MUST be set — browser-facing callback through the gateway
-    defaultTenantId: "<TENANT_ID>"    # MUST be set — the UUID from Step 0; the install's one tenant
-    scopes: ["openid", "profile", "email", "offline_access"]
+    defaultTenantId: "<TENANT_ID>"    # MUST be set — the UUID from Step 0; the broker stamps it on every token
+    scopes: ["openid"]                # the broker realm adds email, tenant_id and idp_sub itself
     sourceType: "<IDP_SOURCE_TYPE>"   # MUST be set — the identity-resolution source_type
-                                      # your IdP's connector seeds `persons` under (e.g. "ms-entra").
+                                      # your upstream provider's connector seeds `persons` under (e.g. "ms-entra").
                                       # Scopes the login-bootstrap resolve (constructorfabric/insight#1960).
-    externalIdClaim: "sub"           # id_token claim carrying your IdP's stable external user id
-                                      # for sourceType. Default "sub" is correct when `sub` itself is
-                                      # that stable id; Entra needs "oid" instead (its `sub` is
-                                      # pairwise-unique per client, NOT the directory-stable id).
+    externalIdClaim: "idp_sub"        # the broker copies the upstream stable user id into idp_sub
+                                      # (the realm's idp-sub mapper, Step 2). Entra: map `oid`, not `sub`.
     # provisionOnLogin: true         # let a roster member enter on first login instead of waiting
                                       # for the nightly persons-seed — which links by e-mail, so a
                                       # member whose directory publishes none never gets a person.
@@ -261,6 +278,31 @@ authenticator:
                                       # provisioning" below before turning it on.
   # csrfOrigins: ["https://<HOST>"]  # fail-closed by default: if the UI's POST /auth/logout,
                                      # /auth/refresh or DELETE /auth/sessions return 403, set this
+
+keycloak:                            # the identity broker; required
+  deploy: true
+  hostname: "https://<HOST>/kc"      # MUST end in /kc — the URL the browser AND the authenticator reach
+  admin:
+    existingSecret: insight-keycloak-admin   # Step 2
+  database:
+    host: <MARIADB_HOST>
+    port: 3306
+    name: keycloak
+    username: keycloak
+    passwordSecret: { name: insight-db-creds, key: keycloak-db-password }
+  route:                             # exposes only /kc/realms and /kc/resources on the Gateway
+    enabled: true
+    host: <HOST>
+    parentRef:
+      name: <GATEWAY_NAME>
+      namespace: <GATEWAY_NAMESPACE>
+
+keycloakConfig:                      # applies the broker realm on every install and upgrade; required
+  enabled: true
+  url: "http://insight-keycloak:8085/kc"   # in-cluster Service of the bundled Keycloak
+  allowInsecureUrl: true             # plain HTTP is accepted only on the cluster network
+  existingSecret: insight-keycloak-config  # Step 2
+  realmsConfigMap: insight-keycloak-config-realms  # Step 2
 
 identityResolution:
   deploy: true                       # chart default — the authenticator's login-bootstrap resolve
@@ -296,9 +338,8 @@ Fill each placeholder:
 | `<HOST>` | Public FQDN for the gateway route — the single entrance for both the UI and the APIs, for example `insight.example.com` |
 | `<GATEWAY_NAME>` / `<GATEWAY_NAMESPACE>` | Name and namespace of the Gateway API `Gateway` from Prerequisites. TLS is not chart config anymore: terminate it at that Gateway's HTTPS listener — reference a TLS Secret in the listener's `certificateRefs`, or (with cert-manager's Gateway API support enabled, `config.enableGatewayAPI=true`) annotate the Gateway with `cert-manager.io/cluster-issuer: <issuer>` and let it mint the listener certificate |
 | `<CLUSTER_ISSUER>` | A cert-manager `ClusterIssuer` in your cluster, for the authenticator's internal JWKS certificate. Self-signed is fine; the chart's `local-ca` default exists only in this repo's local sandbox |
-| `<OIDC_ISSUER>` | Your IdP's issuer URL. Its `/.well-known/openid-configuration` document must resolve from inside the cluster |
-| `<OIDC_CLIENT_ID>` / `<OIDC_CLIENT_SECRET>` | Your OIDC client / application registration credentials |
-| `<IDP_SOURCE_TYPE>` | The identity-resolution `insight_source_type` your IdP's connector seeds `persons` under (e.g. `ms-entra`) — required, scopes the login-bootstrap resolve |
+| `<AUTHENTICATOR_CLIENT_SECRET>` | The secret you generated in Step 0 for the authenticator's client in the broker realm |
+| `<IDP_SOURCE_TYPE>` | The identity-resolution `insight_source_type` your upstream provider's connector seeds `persons` under (e.g. `ms-entra`) — required, scopes the login-bootstrap resolve |
 
 For infrastructure in the same cluster, use `<service>.<namespace>.svc.cluster.local`. Any resolvable host or IP also works.
 
@@ -306,8 +347,9 @@ Check these before installing:
 
 - `identityResolution.deploy: true` is the chart default — leave it alone unless you have a specific reason to disable it. This is what the authenticator's login-bootstrap resolve actually depends on; `insight.validate` refuses to render without it.
 - Set real values for `authenticator.oidc.issuerUrl`, `redirectUri`, and `sourceType`. The chart wraps all three in Helm's `required`, and there is no auth-off switch.
+- Keep `keycloak.deploy: true` and `keycloakConfig.enabled: true`. The chart refuses to render without the broker.
 - Create the Secret named in `authenticator.signingKeysSecret` before installing (Step 2). The chart does not generate it.
-- Point the OIDC fields at the real IdP from Prerequisites. The bundled `keycloak` subchart is wired for this repo's own environments, not a stand's IdP in this runbook.
+- Point `authenticator.oidc.issuerUrl` at the broker realm. Do not point it at the upstream provider: its tokens carry no `tenant_id`, and the authenticator refuses them.
 
 ## Step 2 — Fill the secret files
 
@@ -329,6 +371,7 @@ stringData:
   mariadb-password:      "CHANGE_ME"   # MariaDB app-user password    -> Analytics + Identity
   mariadb-root-password: "CHANGE_ME"   # password of the account literally named `root` -> identity-DB init hook
   redis-password:        "CHANGE_ME"   # Redis password               -> Analytics + Authenticator
+  keycloak-db-password:  "CHANGE_ME"   # password of the `keycloak` MariaDB login -> Keycloak
 ```
 
 If those passwords already live in Secrets in your infrastructure namespace, copy them across instead of retyping them:
@@ -356,6 +399,57 @@ kubectl create secret generic insight-authenticator-signing-keys \
   --dry-run=client -o yaml > secrets/insight-authenticator-signing-keys.yaml
 ```
 
+### secrets/insight-keycloak-admin.yaml
+
+The bootstrap admin of Keycloak. Keycloak creates this admin at its first start.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata: { name: insight-keycloak-admin, namespace: insight }
+type: Opaque
+stringData:
+  username: "admin"
+  password: "CHANGE_ME"   # openssl rand -hex 24
+```
+
+### secrets/insight-keycloak-config.yaml
+
+The `keycloakConfig` Job reads this Secret. It signs in to Keycloak as the admin above and fills the `$(env:...)` placeholders of the realm file.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata: { name: insight-keycloak-config, namespace: insight }
+type: Opaque
+stringData:
+  KEYCLOAK_USER: "admin"                                    # the same admin as insight-keycloak-admin
+  KEYCLOAK_PASSWORD: "CHANGE_ME"
+  INSIGHT_AUTHENTICATOR_CLIENT_SECRET: "<AUTHENTICATOR_CLIENT_SECRET>"   # the same value as authenticator.oidc.clientSecret
+  INSIGHT_AUTHENTICATOR_REDIRECT_URI: "https://<HOST>/auth/callback"
+  UPSTREAM_IDP_CLIENT_ID: "<client ID from your identity provider>"
+  UPSTREAM_IDP_CLIENT_SECRET: "<client secret from your identity provider>"
+```
+
+Do not put `INSIGHT_TENANT_ID` in this Secret. The Job sets it from `authenticator.oidc.defaultTenantId`.
+
+### The broker realm
+
+The Job applies the realm files from the ConfigMap that `keycloakConfig.realmsConfigMap` names.
+
+1. Copy the canonical realm [`deploy/gitops/environments/local/keycloak/realms/insight-broker.yaml`](./gitops/environments/local/keycloak/realms/insight-broker.yaml) to `realms/insight-broker.yaml`. It defines the `insight` claim scope and the `insight-authenticator` client. It has no identity provider.
+2. Add your provider under `identityProviders`, with the alias from Step 0. Write `$(env:UPSTREAM_IDP_CLIENT_ID)` and `$(env:UPSTREAM_IDP_CLIENT_SECRET)` for its credentials.
+3. Add the two mappers of that alias under `identityProviderMappers`: the tenant pin and the `idp_sub` stamp. [deploy/gitops/README.md](./gitops/README.md#keycloak-broker-realms-as-code) shows both.
+4. Create the ConfigMap:
+
+```sh
+kubectl create configmap insight-keycloak-config-realms \
+  --namespace insight --from-file=realms/ \
+  --dry-run=client -o yaml > secrets/insight-keycloak-config-realms.yaml
+```
+
+Write the tenant mapper value as `$(env:INSIGHT_TENANT_ID)`, never as a literal UUID. A literal value does not follow the chart value. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
+
 ## Step 3 — Create the namespace and apply the secrets
 
 ```sh
@@ -363,10 +457,11 @@ kubectl create namespace insight
 kubectl -n insight apply -f secrets/
 
 # verify
-kubectl -n insight get secret insight-db-creds insight-authenticator-signing-keys
+kubectl -n insight get secret insight-db-creds insight-authenticator-signing-keys insight-keycloak-admin insight-keycloak-config
+kubectl -n insight get configmap insight-keycloak-config-realms
 ```
 
-Check for five keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
+Check for six keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
 
 Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconcile loop and the airbyte-sync workflows read it from Airbyte's namespace at run time — that is what `airbyte.namespace` in Step 1 is for, and the chart renders a Role/RoleBinding there granting `get` on that one Secret. A copy would freeze credentials Airbyte regenerates on reinstall.
 
@@ -390,8 +485,8 @@ Run all four checks:
 
 ```sh
 kubectl -n insight get pods
-  # expect insight-gateway, -authenticator, -analytics, -identity-resolution, -frontend all Running
-  # (keycloak only appears with its own deploy flag)
+  # expect insight-gateway, -authenticator, -analytics, -identity-resolution, -frontend
+  # and -keycloak all Running
 
 kubectl -n insight get secret insight-analytics-config insight-authenticator-config insight-identity-resolution-config
   # the chart composes these from insight-db-creds
@@ -407,7 +502,7 @@ kubectl -n insight get cronworkflow
   # and insight-data-quality (ingestion.dataQuality.enabled, default true)
 ```
 
-Then open `https://<HOST>` — the host from Step 1 — and confirm the login redirect to your OIDC provider.
+Then open `https://<HOST>` — the host from Step 1. Confirm that the login goes to Keycloak at `https://<HOST>/kc`, then to your identity provider. If the `keycloakConfig` hook failed, read its log: `kubectl -n insight logs job/insight-keycloak-config`.
 
 ### Where the logs go
 
@@ -439,7 +534,7 @@ A freshly installed stand holds no people, so every login is refused and every d
 
 The script reads this stand's own coordinates — infrastructure hosts from the `<release>-platform` ConfigMap, the tenant and identity database from `insight-identity-resolution-config`, the image from `ingestion.seedImage` — and runs the seeder as a one-shot Job on that image. Nothing is hand-edited, no credential passes through the shell, and it runs as the application MariaDB user rather than root. `--dry-run` prints the Job it would apply; `--step identity` seeds only the roster.
 
-Two things it cannot do for you: a user with the `--email` address must already exist in your IdP (the authenticator resolves people by the email claim), and the ClickHouse schema must exist already — that is Step 4's migration hook.
+Two things it cannot do for you: a user with the `--email` address must already exist in your upstream identity provider (the authenticator resolves people by the email claim), and the ClickHouse schema must exist already — that is Step 4's migration hook.
 
 This is demo data. The seeder refuses a tenant that already holds `persons` rows it did not write, so pointing it at a stand carrying real identity data fails instead of mixing the two. See [the seeder's README](../src/ingestion/tools/seed/README.md) for the full flag list.
 
@@ -459,9 +554,9 @@ This is demo data. The seeder refuses a tenant that already holds `persons` rows
 | `<HOST>` | `gateway.route.host` | Public FQDN on the gateway's HTTPRoute, the only one the chart publishes (`/` → UI, `/api/*` → Analytics/Identity) |
 | `<GATEWAY_NAME>` / `<GATEWAY_NAMESPACE>` | `gateway.route.parentRef.name`/`namespace` | The Gateway API `Gateway` the route attaches to; TLS terminates at its HTTPS listener, not in this chart |
 | `<CLUSTER_ISSUER>` | `authenticator.tlsDiscovery.issuerRef.name` | A cert-manager `ClusterIssuer` that exists in your cluster; internal cert, so self-signed is fine |
-| `<OIDC_ISSUER>` | `authenticator.oidc.issuerUrl` | Your IdP's issuer URL |
-| `<OIDC_CLIENT_ID>` / `<OIDC_CLIENT_SECRET>` | `authenticator.oidc.clientId`/`clientSecret` | Your OIDC client / application registration credentials. The authenticator is the only OIDC client — the frontend does not register one |
-| `<IDP_SOURCE_TYPE>` | `authenticator.oidc.sourceType` | The identity-resolution source_type your IdP's connector seeds `persons` under; required, no default |
+| `<AUTHENTICATOR_CLIENT_SECRET>` | `authenticator.oidc.clientSecret`, `INSIGHT_AUTHENTICATOR_CLIENT_SECRET` in `insight-keycloak-config` | The secret of the `insight-authenticator` client in the broker realm. Both places hold the same value. The authenticator is the only OIDC client of the broker — the frontend does not register one |
+| `<IDP_SOURCE_TYPE>` | `authenticator.oidc.sourceType` | The identity-resolution source_type your upstream provider's connector seeds `persons` under; required, no default |
+| `<IDP_ALIAS>` | the realm file, the upstream redirect URI | The alias of your provider in the broker realm, for example `entra` |
 
 Other notable (non-placeholder) settings in this file:
 
@@ -484,7 +579,8 @@ Other notable (non-placeholder) settings in this file:
   the source-native id alone until the next seed run attaches the roster's name
   and org placement to it.
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.
-- There is no auth-off toggle anywhere in this chart. `authenticator.oidc.issuerUrl` and `authenticator.oidc.redirectUri` are hard `required` fields, so a real IdP is a prerequisite; install Keycloak as a separate release if the stand has none. The bundled `keycloak` subchart is wired for this repo's own environments (roster realm, config-cli-managed content) and not a substitute here.
+- There is no auth-off toggle anywhere in this chart. `authenticator.oidc.issuerUrl` and `authenticator.oidc.redirectUri` are hard `required` fields.
+- The Keycloak broker is required. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`. A direct connection from the authenticator to an upstream provider is not supported: its tokens carry no `tenant_id` claim, and the authenticator refuses them.
 
 ### secrets/insight-db-creds.yaml keys
 
@@ -495,9 +591,19 @@ Other notable (non-placeholder) settings in this file:
 | `mariadb-password` | MariaDB app-user password | Analytics + Identity |
 | `mariadb-root-password` | Password of the account literally named `root` — the hook runs `mariadb -uroot` and no values key renames it. A wrong one surfaces as `MariaDB did not become reachable within 2 minutes`, not as an auth error | identity-DB init hook |
 | `redis-password` | Redis password | Analytics + Authenticator |
+| `keycloak-db-password` | Password of the `keycloak` MariaDB login | Keycloak |
 
 Recall: this Secret must never carry an `app.kubernetes.io/managed-by: Helm` label.
 
 ### secrets/insight-authenticator-signing-keys.yaml keys
 
 One required key, `current.pem`: the active ES256 (EC P-256) signing key, unencrypted PKCS#8 PEM.
+
+### secrets/insight-keycloak-config.yaml keys
+
+| Key | Meaning |
+|-----|---------|
+| `KEYCLOAK_USER` / `KEYCLOAK_PASSWORD` | The Keycloak admin the `keycloakConfig` Job signs in as |
+| `INSIGHT_AUTHENTICATOR_CLIENT_SECRET` | The secret of the `insight-authenticator` client; equal to `authenticator.oidc.clientSecret` |
+| `INSIGHT_AUTHENTICATOR_REDIRECT_URI` | `https://<HOST>/auth/callback` |
+| One key for each other `$(env:...)` placeholder in your realm file | For example `UPSTREAM_IDP_CLIENT_ID` and `UPSTREAM_IDP_CLIENT_SECRET` |
