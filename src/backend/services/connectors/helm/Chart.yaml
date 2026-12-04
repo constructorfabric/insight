@@ -2,5 +2,5 @@ apiVersion: v2
 name: insight-connectors
 description: Connector management service
 version: 0.1.0
-appVersion: "2026.12.03.12.44-0bace09"
+appVersion: "2026.12.04.13.01-d29505c"
 type: application
