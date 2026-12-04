@@ -149,6 +149,7 @@ impl Harness {
         let request = Request::builder()
             .method("POST")
             .uri(format!("/v1/dashboards/{BOARD}/widgets/{widget}/run"))
+            .header("authorization", "Bearer synthetic-token")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({ "range": "P30D", "bucket": true }).to_string(),

@@ -5,11 +5,11 @@ import json
 import time
 import uuid
 
+import pytest
 from conftest import ANALYTICS_DIRECT, GW, IDENTITY_DIRECT, mint_gateway_jwt, mint_service_token
 
 ANALYTICS_VIA_GW = f"{GW}/api/analytics/v1/metric-definitions"
 ANALYTICS_LIST_DIRECT = f"{ANALYTICS_DIRECT}/v1/metric-definitions"
-IDENTITY_LIST_DIRECT = f"{IDENTITY_DIRECT}/v1/roles"
 
 TENANT_DEV = "00000000-df51-5b42-9538-d2b56b7ee953"
 GATEWAY_ISSUER = "https://authn-tls:8443"
@@ -32,9 +32,13 @@ def test_analytics_direct_without_jwt_is_401(client):
     assert status == 401, f"analytics direct/no-JWT got {status}"
 
 
-def test_identity_direct_without_jwt_is_401(client):
-    status, _, _ = client.request(IDENTITY_LIST_DIRECT)
-    assert status == 401, f"identity direct/no-JWT got {status}"
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "/v1/roles"), ("GET", "/v1/me"), ("POST", "/v1/visible-persons"), ("POST", "/v1/profiles/batch")],
+)
+def test_identity_direct_without_jwt_is_401(client, method, path):
+    status, _, _ = client.request(f"{IDENTITY_DIRECT}{path}", method=method)
+    assert status == 401, f"identity {method} {path} direct/no-JWT got {status}"
 
 
 def test_analytics_valid_signature_missing_tenant_is_401(client):

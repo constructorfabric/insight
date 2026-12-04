@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use reqwest::header::{AUTHORIZATION, HeaderValue};
+use authenticator_sdk::Bearer;
+use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -132,9 +133,14 @@ enum Roster {
 
 #[cfg(test)]
 impl Fixed {
-    fn caller(&self, authorization: Option<&str>) -> Option<Caller> {
+    fn caller(&self, bearer: &Bearer) -> Option<Caller> {
         let fallback = self.caller?;
-        let asking = authorization.and_then(named_in).unwrap_or(fallback);
+        let asking = bearer
+            .header_value()
+            .to_str()
+            .ok()
+            .and_then(named_in)
+            .unwrap_or(fallback);
         let role = if self.members.contains(&asking) {
             Role::Member
         } else {
@@ -296,17 +302,14 @@ impl IdentityClient {
         }
     }
 
-    pub(crate) async fn caller(
-        &self,
-        authorization: Option<&str>,
-    ) -> Result<Option<Caller>, IdentityError> {
+    pub(crate) async fn caller(&self, bearer: &Bearer) -> Result<Option<Caller>, IdentityError> {
         let (http, base_url) = match &self.mode {
             Mode::Live { http, base_url } => (http, base_url),
             #[cfg(test)]
-            Mode::Fixed(fixed) => return Ok(fixed.caller(authorization)),
+            Mode::Fixed(fixed) => return Ok(fixed.caller(bearer)),
         };
 
-        let me: MeResponse = read(http, &format!("{base_url}/v1/me"), authorization).await?;
+        let me: MeResponse = read(http, &format!("{base_url}/v1/me"), bearer).await?;
         let role = if me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID) {
             Role::Administrator
         } else {
@@ -321,7 +324,7 @@ impl IdentityClient {
 
     pub(crate) async fn knows(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         person: PersonId,
     ) -> Result<bool, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -338,7 +341,7 @@ impl IdentityClient {
         };
 
         let url = format!("{base_url}/v1/persons?q={person}&limit=1");
-        let listed: PersonList = read(http, &url, authorization).await?;
+        let listed: PersonList = read(http, &url, bearer).await?;
 
         Ok(listed
             .items
@@ -348,7 +351,7 @@ impl IdentityClient {
 
     pub(crate) async fn names(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         people: &[PersonId],
     ) -> Result<HashMap<PersonId, String>, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -373,14 +376,14 @@ impl IdentityClient {
             people.len(),
             ids.join(",")
         );
-        let named: NamedPeople = read(http, &url, authorization).await?;
+        let named: NamedPeople = read(http, &url, bearer).await?;
 
         Ok(named.items.into_iter().map(NamedPerson::shown).collect())
     }
 
     pub(crate) async fn visible(
         &self,
-        authorization: &HeaderValue,
+        bearer: &Bearer,
         ids: &[PersonId],
     ) -> Result<HashSet<PersonId>, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -408,7 +411,7 @@ impl IdentityClient {
         for batch in asked.chunks(VISIBLE_PERSONS_BATCH) {
             let response = http
                 .post(&url)
-                .header(AUTHORIZATION, authorization)
+                .header(AUTHORIZATION, bearer.header_value())
                 .json(&VisibleRequest { person_ids: batch })
                 .send()
                 .await?;
@@ -425,7 +428,7 @@ impl IdentityClient {
 
     pub(crate) async fn tenant_people(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> Result<Vec<(PersonId, String)>, IdentityError> {
         let (http, base_url) = match &self.mode {
             Mode::Live { http, base_url } => (http, base_url.as_str()),
@@ -458,7 +461,7 @@ impl IdentityClient {
                 url.push_str("&cursor=");
                 url.push_str(&encode_query(cursor));
             }
-            let page: PeoplePage = read(http, &url, authorization).await?;
+            let page: PeoplePage = read(http, &url, bearer).await?;
             for person in page.items {
                 let (id, name) = person.shown();
                 if people.len() == MAX_ROSTER {
@@ -478,7 +481,7 @@ impl IdentityClient {
 
     pub(crate) async fn holds_admin(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         person: PersonId,
     ) -> Result<bool, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -489,7 +492,7 @@ impl IdentityClient {
 
         let url =
             format!("{base_url}/v1/person-roles?role={ADMIN_ROLE_ID}&person={person}&active=true");
-        let listed: AssignmentList = read(http, &url, authorization).await?;
+        let listed: AssignmentList = read(http, &url, bearer).await?;
 
         Ok(listed
             .items
@@ -497,10 +500,7 @@ impl IdentityClient {
             .any(|assignment| assignment.person_id == person.uuid()))
     }
 
-    pub(crate) async fn admins(
-        &self,
-        authorization: Option<&str>,
-    ) -> Result<Vec<PersonId>, IdentityError> {
+    pub(crate) async fn admins(&self, bearer: &Bearer) -> Result<Vec<PersonId>, IdentityError> {
         let (http, base_url) = match &self.mode {
             Mode::Live { http, base_url } => (http, base_url),
             #[cfg(test)]
@@ -518,7 +518,7 @@ impl IdentityClient {
         let url = format!(
             "{base_url}/v1/person-roles?role={ADMIN_ROLE_ID}&active=true&limit={ASSIGNMENTS_PAGE}"
         );
-        let listed: AssignmentList = read(http, &url, authorization).await?;
+        let listed: AssignmentList = read(http, &url, bearer).await?;
 
         administrators_in(&listed)
     }
@@ -559,14 +559,13 @@ fn administrators_in(listed: &AssignmentList) -> Result<Vec<PersonId>, IdentityE
 async fn read<T: serde::de::DeserializeOwned>(
     http: &reqwest::Client,
     url: &str,
-    authorization: Option<&str>,
+    bearer: &Bearer,
 ) -> Result<T, IdentityError> {
-    let request = match authorization {
-        Some(value) => http.get(url).header(reqwest::header::AUTHORIZATION, value),
-        None => http.get(url),
-    };
-
-    let response = request.send().await?;
+    let response = http
+        .get(url)
+        .header(AUTHORIZATION, bearer.header_value())
+        .send()
+        .await?;
     if !response.status().is_success() {
         return Err(IdentityError::Refused(response.status().as_u16()));
     }

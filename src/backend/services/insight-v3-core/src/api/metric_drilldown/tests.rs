@@ -98,6 +98,7 @@ impl TestHarness {
 
     async fn page(&self, name: &str, asked: serde_json::Value) -> (StatusCode, serde_json::Value) {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri(format!("/v1/metrics/{name}/drilldown"))
             .header("content-type", "application/json")

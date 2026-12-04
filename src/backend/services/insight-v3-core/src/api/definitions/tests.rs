@@ -108,6 +108,7 @@ impl TestHarness {
 
     async fn put_json(&self, path: &str, body: serde_json::Value) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("PUT")
             .uri(path)
             .header("content-type", "application/json")
@@ -128,6 +129,7 @@ impl TestHarness {
 
     async fn post_json(&self, path: &str, body: serde_json::Value) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri(path)
             .header("content-type", "application/json")
@@ -211,6 +213,7 @@ impl TestHarness {
 
     async fn get_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())
@@ -228,6 +231,7 @@ impl TestHarness {
 
     async fn delete_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("DELETE")
             .uri(path)
             .body(Body::empty())
@@ -245,6 +249,7 @@ impl TestHarness {
 
     async fn list_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())

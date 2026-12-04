@@ -79,6 +79,7 @@ pub(crate) fn register_routes(
             "One page of rows, and the cursor to the next",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)

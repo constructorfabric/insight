@@ -17,6 +17,7 @@ mod http_live_tests;
 #[cfg(test)]
 mod openapi_tests;
 
+use authenticator_sdk::Bearer;
 use axum::http::StatusCode;
 use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
@@ -58,12 +59,6 @@ pub struct AppState {
     pub external_links: ExternalSourceRegistry,
 }
 
-pub(crate) fn forwarded_authorization(headers: &axum::http::HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-}
-
 pub(crate) async fn is_admin_caller(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -73,14 +68,12 @@ pub(crate) async fn is_admin_caller(
         return Err(CanonicalError::internal("failed to verify caller permissions").create());
     }
 
-    state
-        .identity
-        .is_admin(forwarded_authorization(headers))
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %error, "admin role check failed");
-            CanonicalError::internal("failed to verify caller permissions").create()
-        })
+    let bearer = Bearer::forwarded(headers)?;
+
+    state.identity.is_admin(&bearer).await.map_err(|error| {
+        tracing::error!(error = %error, "admin role check failed");
+        CanonicalError::internal("failed to verify caller permissions").create()
+    })
 }
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";

@@ -76,6 +76,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "authenticator-sdk",
  "axum",
  "base64 0.23.1",
  "cf-gears-api-gateway",
@@ -2020,6 +2021,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "authenticator-sdk",
  "axum",
  "bigdecimal",
  "cf-gears-api-gateway",

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use authenticator_sdk::Bearer;
 use uuid::Uuid;
 
 use crate::infra::identity::{IdentityClient, RosterPerson};
@@ -35,12 +36,8 @@ impl Naming {
     }
 }
 
-pub(crate) async fn roster(
-    identity: &IdentityClient,
-    ids: &[Uuid],
-    authorization: Option<&str>,
-) -> Roster {
-    match identity.tenant_people(ids, authorization).await {
+pub(crate) async fn roster(identity: &IdentityClient, ids: &[Uuid], bearer: &Bearer) -> Roster {
+    match identity.tenant_people(ids, bearer).await {
         Ok(people) => people
             .into_iter()
             .map(|person| (person.person_id, person))
@@ -55,9 +52,9 @@ pub(crate) async fn roster(
 pub(crate) async fn matching(
     identity: &IdentityClient,
     needle: &str,
-    authorization: Option<&str>,
+    bearer: &Bearer,
 ) -> Vec<Uuid> {
-    match identity.tenant_people_matching(needle, authorization).await {
+    match identity.tenant_people_matching(needle, bearer).await {
         Ok(ids) => ids,
         Err(error) => {
             tracing::warn!(error = %error, "searching the tenant roster failed");
@@ -128,11 +125,13 @@ mod tests {
             unreachable!("the static identity url builds a client")
         };
 
+        let bearer = Bearer::synthetic("Bearer t");
+
         assert!(
-            roster(&identity, &[Uuid::from_u128(1)], None)
+            roster(&identity, &[Uuid::from_u128(1)], &bearer)
                 .await
                 .is_empty()
         );
-        assert!(matching(&identity, "ada", None).await.is_empty());
+        assert!(matching(&identity, "ada", &bearer).await.is_empty());
     }
 }

@@ -5,8 +5,10 @@ name: Gateway — routegen, config, e2e
 # container compiles it into nginx.conf at startup with routegen. This workflow
 # is the guard: routegen's own tests, `nginx -t` on the real OpenResty image
 # (via the container's own generate-and-validate path), and the full end-to-end
-# suite (the five NGINX_BFF step-05 scenarios in run-e2e.sh). Runs only when the
-# gateway or the generator changes.
+# suite (the five NGINX_BFF step-05 scenarios in run-e2e.sh), plus the
+# downstream-verification suite, which proves analytics and identity-resolution
+# refuse a request without the gateway JWT. Runs only when the gateway, the
+# generator or one of those services changes.
 on:
   workflow_call:
     inputs:
@@ -18,12 +20,22 @@ on:
         required: false
         type: boolean
         default: false
+      gateway_checks:
+        required: false
+        type: boolean
+        default: true
+      downstream_checks:
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
       - "src/backend/tools/routegen/**"
       - "src/backend/services/gateway/**"
       - "src/backend/services/authenticator/**"
+      - "src/backend/services/analytics/**"
+      - "src/backend/services/identity-resolution/**"
       - "src/backend/libs/authenticator-sdk/**"
       - "src/backend/Dockerfile"
       - "src/backend/.dockerignore"
@@ -49,6 +61,7 @@ jobs:
   # routegen unit/golden tests + committed-config up-to-date assertion + nginx -t.
   config:
     name: routegen + nginx -t
+    if: github.event_name != 'merge_group' || inputs.gateway_checks
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: 60
     steps:
@@ -149,6 +162,7 @@ jobs:
   # needs python + pytest (+ uv for the realm generator).
   e2e:
     name: e2e (5 scenarios)
+    if: github.event_name != 'merge_group' || inputs.gateway_checks
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: 60
     steps:
@@ -192,3 +206,30 @@ jobs:
         env:
           GATEWAY_E2E_PREBUILT: ${{ github.event_name == 'merge_group' && 'true' || 'false' }}
         run: src/backend/services/gateway/tests/run-e2e.sh
+
+  # The R1 proof: analytics and identity-resolution verify the gateway JWT
+  # themselves, so a request reaching them directly without one is a 401.
+  # Builds every service image it runs from the checkout.
+  downstream:
+    name: downstream verify
+    if: github.event_name != 'merge_group' || inputs.downstream_checks
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          save-cache: ${{ github.event_name == 'push' }}
+
+      - name: Install the suite's dependencies
+        run: python -m pip install pytest pyjwt cryptography
+
+      - name: Run the downstream-verification e2e
+        run: src/backend/services/gateway/tests/downstream-verify/run-e2e.sh

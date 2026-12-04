@@ -12,6 +12,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+authenticator-sdk = { workspace = true }
 insight-clickhouse = { workspace = true }
 insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
@@ -72,6 +73,7 @@ opentelemetry = { workspace = true }
 clap = { workspace = true }
 
 [dev-dependencies]
+authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }

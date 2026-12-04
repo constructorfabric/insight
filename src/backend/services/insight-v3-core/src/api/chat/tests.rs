@@ -152,6 +152,7 @@ impl TestHarness {
 
     async fn post_chat(&self, message: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri("/v1/chat")
             .header("content-type", "application/json")

@@ -139,7 +139,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'content-type: application/json' \
   --data-binary "$declaration" \
   "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
-expect_equal "403" "$status" "declaring a dataset with no caller"
+expect_equal "401" "$status" "declaring a dataset with no caller"
 
 status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --output /dev/null --write-out '%{http_code}' \
@@ -148,7 +148,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header "x-insight-token: $token" \
   --data-binary "$declaration" \
   "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
-expect_equal "403" "$status" "declaring a dataset with the ingest token alone"
+expect_equal "401" "$status" "declaring a dataset with the ingest token alone"
 
 for _ in 1 2; do
   status="$(curl --silent --connect-timeout 2 --max-time 10 \

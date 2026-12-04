@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::Extension;
 use axum::http::HeaderMap;
@@ -120,13 +121,8 @@ pub(super) async fn hydrate_profiles(
         return Ok(Vec::new());
     };
 
-    authorize_and_hydrate_person_profiles(
-        &state.identity,
-        ctx,
-        super::forwarded_authorization(headers),
-        ids,
-    )
-    .await
+    authorize_and_hydrate_person_profiles(&state.identity, ctx, &Bearer::forwarded(headers)?, ids)
+        .await
 }
 
 fn planner_limits(state: &AppState) -> ReportPlannerLimits {

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
+use authenticator_sdk::Bearer;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -77,7 +78,7 @@ impl IdentityClient {
     pub(crate) async fn visible_person_ids(
         &self,
         person_ids: &[Uuid],
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<HashSet<Uuid>> {
         let url = format!("{}/v1/visible-persons", self.base_url);
 
@@ -85,7 +86,7 @@ impl IdentityClient {
             .http
             .post(&url)
             .json(&VisiblePersonsRequest { person_ids });
-        let resp = Self::send(req, authorization, "visibility check").await?;
+        let resp = Self::send(req, bearer, "visibility check").await?;
 
         let checked: VisiblePersonsResponse = resp.json().await?;
         Ok(checked.visible.into_iter().collect())
@@ -94,7 +95,7 @@ impl IdentityClient {
     pub(crate) async fn profiles_batch(
         &self,
         person_ids: &[Uuid],
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<Vec<IdentityProfile>> {
         let url = format!("{}/v1/profiles/batch", self.base_url);
 
@@ -102,16 +103,16 @@ impl IdentityClient {
             .http
             .post(&url)
             .json(&ProfilesBatchRequest { person_ids });
-        let resp = Self::send(req, authorization, "profile batch").await?;
+        let resp = Self::send(req, bearer, "profile batch").await?;
 
         let batch: ProfilesBatchResponse = resp.json().await?;
         Ok(batch.profiles)
     }
 
-    pub(crate) async fn is_admin(&self, authorization: Option<&str>) -> anyhow::Result<bool> {
+    pub(crate) async fn is_admin(&self, bearer: &Bearer) -> anyhow::Result<bool> {
         let url = format!("{}/v1/me", self.base_url);
 
-        let resp = Self::send(self.http.get(&url), authorization, "role lookup").await?;
+        let resp = Self::send(self.http.get(&url), bearer, "role lookup").await?;
 
         let me: MeResponse = resp.json().await?;
         Ok(me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID))
@@ -119,14 +120,13 @@ impl IdentityClient {
 
     async fn send(
         req: reqwest::RequestBuilder,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         what: &str,
     ) -> anyhow::Result<reqwest::Response> {
-        let req = match authorization {
-            Some(auth) => req.header(reqwest::header::AUTHORIZATION, auth),
-            None => req,
-        };
-        let resp = req.send().await?;
+        let resp = req
+            .header(reqwest::header::AUTHORIZATION, bearer.header_value())
+            .send()
+            .await?;
         if !resp.status().is_success() {
             let status = resp.status();
             tracing::warn!(status = %status, what, "identity request failed");
@@ -153,6 +153,10 @@ mod tests {
     use axum::routing::post;
 
     type Seen = Arc<Mutex<Option<(Option<String>, serde_json::Value)>>>;
+
+    fn user(token: &'static str) -> Bearer {
+        Bearer::synthetic(token)
+    }
 
     async fn spawn_visible_persons(status: StatusCode, body: serde_json::Value) -> (String, Seen) {
         let seen: Seen = Arc::default();
@@ -218,7 +222,7 @@ mod tests {
             .unwrap()
             .visible_person_ids(
                 &[Uuid::from_u128(0xa), Uuid::from_u128(0xb)],
-                Some("Bearer caller-tok"),
+                &user("Bearer caller-tok"),
             )
             .await
             .unwrap();
@@ -244,7 +248,7 @@ mod tests {
 
         let err = IdentityClient::new(&url)
             .unwrap()
-            .visible_person_ids(&[Uuid::from_u128(0xa)], Some("Bearer tok"))
+            .visible_person_ids(&[Uuid::from_u128(0xa)], &user("Bearer tok"))
             .await
             .unwrap_err();
 
@@ -278,7 +282,7 @@ mod tests {
 
         let profiles = IdentityClient::new(&url)
             .unwrap()
-            .profiles_batch(&[person_id], Some("Bearer caller-tok"))
+            .profiles_batch(&[person_id], &user("Bearer caller-tok"))
             .await
             .unwrap();
 
@@ -309,7 +313,7 @@ mod tests {
 
         let error = IdentityClient::new(&url)
             .unwrap()
-            .profiles_batch(&[person_id], Some("Bearer tok"))
+            .profiles_batch(&[person_id], &user("Bearer tok"))
             .await
             .unwrap_err();
 

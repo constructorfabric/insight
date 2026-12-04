@@ -106,11 +106,11 @@ fn a_cut_short_listing_is_ours_to_fix_not_the_callers() {
 
 use std::sync::{Arc, Mutex};
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
-use reqwest::header::HeaderValue;
 
 #[derive(Debug, Default)]
 struct Seen {
@@ -175,10 +175,10 @@ fn person(number: u128) -> PersonId {
 #[tokio::test]
 async fn visible_returns_only_the_ids_identity_returns() {
     let (client, seen) = stub_identity(StatusCode::OK, vec![Uuid::from_u128(2)]).await;
-    let authorization = HeaderValue::from_static("Bearer synthetic-token");
+    let bearer = Bearer::synthetic("Bearer synthetic-token");
 
     let visible = client
-        .visible(&authorization, &[person(1), person(2), person(3)])
+        .visible(&bearer, &[person(1), person(2), person(3)])
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -197,10 +197,10 @@ async fn visible_returns_only_the_ids_identity_returns() {
 #[tokio::test]
 async fn visible_asks_nothing_when_given_no_ids() {
     let (client, seen) = stub_identity(StatusCode::OK, vec![Uuid::from_u128(1)]).await;
-    let authorization = HeaderValue::from_static("Bearer synthetic-token");
+    let bearer = Bearer::synthetic("Bearer synthetic-token");
 
     let visible = client
-        .visible(&authorization, &[])
+        .visible(&bearer, &[])
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -214,9 +214,9 @@ async fn visible_asks_nothing_when_given_no_ids() {
 #[tokio::test]
 async fn visible_fails_rather_than_hide_everyone_when_identity_refuses() {
     let (client, _seen) = stub_identity(StatusCode::SERVICE_UNAVAILABLE, Vec::new()).await;
-    let authorization = HeaderValue::from_static("Bearer synthetic-token");
+    let bearer = Bearer::synthetic("Bearer synthetic-token");
 
-    let result = client.visible(&authorization, &[person(1)]).await;
+    let result = client.visible(&bearer, &[person(1)]).await;
 
     assert!(
         matches!(result, Err(IdentityError::Refused(503))),

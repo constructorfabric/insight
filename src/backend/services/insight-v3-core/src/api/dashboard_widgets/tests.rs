@@ -71,6 +71,7 @@ impl Harness {
 
     async fn listed(&self) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .uri(format!("/v1/dashboards/{BOARD}/widgets"))
             .body(Body::empty())?;
         let response = self.router.clone().oneshot(request).await?;

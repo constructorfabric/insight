@@ -11,6 +11,9 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-util = []
+
 [dependencies]
 async-trait = { workspace = true }
 toolkit-canonical-errors = { workspace = true }

@@ -57,6 +57,7 @@ pub(crate) fn register_routes(
         .param(id_param)
         .json_response(StatusCode::OK, "Query result")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)

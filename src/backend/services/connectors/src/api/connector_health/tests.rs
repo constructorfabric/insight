@@ -245,7 +245,11 @@ async fn get_json<T: serde::de::DeserializeOwned>(
 
     let response = app
         .clone()
-        .oneshot(Request::get(path).body(Body::empty())?)
+        .oneshot(
+            Request::get(path)
+                .header("authorization", "Bearer example-token")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(response.status(), StatusCode::OK, "GET {path}");
     Ok(serde_json::from_slice(

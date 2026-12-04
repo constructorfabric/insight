@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::Extension;
 use axum::http::HeaderMap;
@@ -183,7 +184,7 @@ async fn authorize_person_request(
     authorize_person_ids(
         &state.identity,
         ctx,
-        super::forwarded_authorization(headers),
+        &Bearer::forwarded(headers)?,
         person_ids,
     )
     .await

@@ -101,6 +101,7 @@ impl TestHarness {
         }
 
         let builder = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri(format!("/v1/metrics/{name}/run"));
         let request = match asked {
@@ -304,6 +305,7 @@ async fn an_id_that_cannot_be_one_is_not_found() -> R {
     let harness = TestHarness::new("http://127.0.0.1:1").await;
 
     let request = Request::builder()
+        .header("authorization", "Bearer synthetic-token")
         .method("POST")
         .uri("/v1/metrics/drop%20table/run")
         .body(Body::empty())?;

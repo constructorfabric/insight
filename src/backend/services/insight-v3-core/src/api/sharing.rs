@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use authenticator_sdk::Bearer;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, Path, Query};
 use axum::http::StatusCode;
@@ -51,7 +52,7 @@ struct Paging {
 
 pub(crate) struct ForwardedDirectory<'a> {
     pub(crate) identity: &'a IdentityClient,
-    pub(crate) authorization: Option<&'a str>,
+    pub(crate) bearer: Bearer,
 }
 
 fn unavailable(error: &IdentityError) -> AdministratorsError {
@@ -62,14 +63,14 @@ fn unavailable(error: &IdentityError) -> AdministratorsError {
 impl Directory for ForwardedDirectory<'_> {
     async fn holds_admin(&self, person: PersonId) -> Result<bool, AdministratorsError> {
         self.identity
-            .holds_admin(self.authorization, person)
+            .holds_admin(&self.bearer, person)
             .await
             .map_err(|error| unavailable(&error))
     }
 
     async fn current(&self) -> Result<Vec<PersonId>, AdministratorsError> {
         self.identity
-            .admins(self.authorization)
+            .admins(&self.bearer)
             .await
             .map_err(|error| match error {
                 IdentityError::Truncated => AdministratorsError::Truncated,
@@ -79,7 +80,7 @@ impl Directory for ForwardedDirectory<'_> {
 
     async fn knows(&self, person: PersonId) -> Result<bool, AdministratorsError> {
         self.identity
-            .knows(self.authorization, person)
+            .knows(&self.bearer, person)
             .await
             .map_err(|error| unavailable(&error))
     }
@@ -301,6 +302,7 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
             StatusCode::OK,
             "Each grant: who it reaches, its level, who granted it, and when",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -323,6 +325,7 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
         .json_request::<GrantRequest>(openapi, "The level to grant")
         .no_content_response(StatusCode::NO_CONTENT, "Granted")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -344,6 +347,7 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
         .param(grantee())
         .no_content_response(StatusCode::NO_CONTENT, "Not granted")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -378,6 +382,7 @@ fn orphan_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router
             )
             .json_response(StatusCode::OK, "One page of them, and how many there are")
             .error_400(openapi)
+            .error_401(openapi)
             .error_403(openapi)
             .error_500(openapi)
             .error_504(openapi)
@@ -414,6 +419,7 @@ fn transfer_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Rout
             .json_request::<TransferRequest>(openapi, "Who owns it from now on")
             .no_content_response(StatusCode::NO_CONTENT, "Transferred")
             .error_400(openapi)
+            .error_401(openapi)
             .error_403(openapi)
             .error_404(openapi)
             .error_409(openapi)
@@ -437,7 +443,7 @@ async fn list_grants(
     headers: axum::http::HeaderMap,
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::require_admin(&state, &headers, denied).await?;
-    let directory = forwarded(&state, &headers);
+    let directory = forwarded(&state, &headers)?;
 
     let named = Named::parse(object, &id)?;
     let grants = Sharing::new(state.store(), &directory, caller)
@@ -458,7 +464,7 @@ async fn put_grant(
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::require_admin(&state, &headers, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
-    let directory = forwarded(&state, &headers);
+    let directory = forwarded(&state, &headers)?;
 
     let named = Named::parse(object, &id)?;
     let grantee = grantee(&raw_grantee)?;
@@ -478,7 +484,7 @@ async fn withdraw_grant(
     headers: axum::http::HeaderMap,
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::require_admin(&state, &headers, denied).await?;
-    let directory = forwarded(&state, &headers);
+    let directory = forwarded(&state, &headers)?;
 
     let named = Named::parse(object, &id)?;
     let grantee = grantee(&raw_grantee)?;
@@ -497,7 +503,7 @@ async fn list_orphaned(
     Query(paging): Query<Paging>,
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::require_admin(&state, &headers, denied).await?;
-    let directory = forwarded(&state, &headers);
+    let directory = forwarded(&state, &headers)?;
 
     let page = Page::parse(paging.limit, paging.offset)
         .map_err(|error| DefinitionApiError::invalid_field("limit", error.to_string()))?;
@@ -521,7 +527,7 @@ async fn transfer(
 ) -> Result<Response, CanonicalError> {
     let caller = crate::api::require_admin(&state, &headers, denied).await?;
     let Json(request) = body.map_err(|error| DefinitionApiError::unreadable_body(&error))?;
-    let directory = forwarded(&state, &headers);
+    let directory = forwarded(&state, &headers)?;
 
     let named = Named::parse(object, &id)?;
     let to = person_id(&request.to, "to")?;
@@ -538,12 +544,12 @@ async fn transfer(
 
 fn forwarded<'a>(
     state: &'a AppState,
-    headers: &'a axum::http::HeaderMap,
-) -> ForwardedDirectory<'a> {
-    ForwardedDirectory {
+    headers: &axum::http::HeaderMap,
+) -> Result<ForwardedDirectory<'a>, CanonicalError> {
+    Ok(ForwardedDirectory {
         identity: state.identity(),
-        authorization: crate::api::forwarded_authorization(headers),
-    }
+        bearer: Bearer::forwarded(headers)?,
+    })
 }
 
 #[cfg(test)]

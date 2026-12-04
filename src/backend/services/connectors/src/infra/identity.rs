@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use authenticator_sdk::Bearer;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -46,16 +47,14 @@ impl IdentityClient {
         !self.base_url.is_empty()
     }
 
-    pub(crate) async fn is_admin(
-        &self,
-        authorization: Option<&str>,
-    ) -> Result<bool, IdentityError> {
-        let request = self.http.get(format!("{}/v1/me", self.base_url));
-        let request = match authorization {
-            Some(value) => request.header(reqwest::header::AUTHORIZATION, value),
-            None => request,
-        };
-        let mut response = request.send().await.map_err(|_| IdentityError::Request)?;
+    pub(crate) async fn is_admin(&self, bearer: &Bearer) -> Result<bool, IdentityError> {
+        let mut response = self
+            .http
+            .get(format!("{}/v1/me", self.base_url))
+            .header(reqwest::header::AUTHORIZATION, bearer.header_value())
+            .send()
+            .await
+            .map_err(|_| IdentityError::Request)?;
         if !response.status().is_success() {
             tracing::warn!(status = %response.status(), "identity role lookup failed");
             return Err(IdentityError::Response);

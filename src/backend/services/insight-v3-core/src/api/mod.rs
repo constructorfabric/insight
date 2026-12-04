@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Router;
 use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl};
 
@@ -44,12 +45,6 @@ pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 
 pub(crate) const UNIDENTIFIED: &str = "the caller could not be identified";
 
-pub(crate) fn forwarded_authorization(headers: &axum::http::HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-}
-
 pub(crate) async fn caller(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -63,21 +58,16 @@ pub(crate) async fn caller(
         .create());
     }
 
-    let caller = state
-        .identity
-        .caller(forwarded_authorization(headers))
-        .await
-        .map_err(|error| {
-            if error.is_about_the_caller() {
-                tracing::warn!(error = %error, "the caller could not be identified");
-                return denied();
-            }
-            tracing::error!(error = %error, "the caller's role could not be read");
-            toolkit_canonical_errors::CanonicalError::internal(
-                "failed to verify caller permissions",
-            )
+    let bearer = Bearer::forwarded(headers)?;
+    let caller = state.identity.caller(&bearer).await.map_err(|error| {
+        if error.is_about_the_caller() {
+            tracing::warn!(error = %error, "the caller could not be identified");
+            return denied();
+        }
+        tracing::error!(error = %error, "the caller's role could not be read");
+        toolkit_canonical_errors::CanonicalError::internal("failed to verify caller permissions")
             .create()
-        })?;
+    })?;
 
     caller.ok_or_else(denied)
 }

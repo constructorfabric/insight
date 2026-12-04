@@ -854,6 +854,7 @@ async fn replayed_bronze(
     let response = app
         .oneshot(
             Request::get("/v1/connector-health/jira/syncs?tenant_id=tenant&source_id=example")
+                .header("authorization", "Bearer example-token")
                 .body(Body::empty())?,
         )
         .await?;

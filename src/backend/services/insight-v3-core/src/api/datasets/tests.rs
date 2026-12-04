@@ -95,6 +95,7 @@ impl TestHarness {
 
     async fn put(&self, name: &str, body: serde_json::Value) -> (StatusCode, Bytes) {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("PUT")
             .uri(format!("/v1/datasets/{name}"))
             .header("content-type", "application/json")
@@ -108,6 +109,7 @@ impl TestHarness {
 
     async fn get(&self, path: &str) -> (StatusCode, Bytes) {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())
@@ -118,6 +120,7 @@ impl TestHarness {
 
     async fn delete(&self, name: &str) -> (StatusCode, Bytes) {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("DELETE")
             .uri(format!("/v1/datasets/{name}"))
             .body(Body::empty())
@@ -690,6 +693,7 @@ async fn a_declaration_wrong_in_several_ways_names_every_place() {
 async fn a_body_that_cannot_be_read_is_answered_only_after_the_role_is() {
     let refused = TestHarness::with_caller(false);
     let request = Request::builder()
+        .header("authorization", "Bearer synthetic-token")
         .method("PUT")
         .uri("/v1/datasets/commits")
         .header("content-type", "application/json")

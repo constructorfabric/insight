@@ -104,6 +104,7 @@ jobs:
       connectors: ${{ steps.filter.outputs.connectors }}
       gateway: ${{ steps.filter.outputs.gateway }}
       gateway_checks: ${{ steps.filter.outputs.gateway_checks }}
+      downstream_checks: ${{ steps.filter.outputs.downstream_checks }}
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,9 +118,9 @@ jobs:
         run: |
           set -euo pipefail
           emit() {
-            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nbackend_artifacts=%s\nanalytics=%s\nauthenticator=%s\nidentity_resolution=%s\nconnectors=%s\ngateway=%s\ngateway_checks=%s\n' \
+            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nbackend_artifacts=%s\nanalytics=%s\nauthenticator=%s\nidentity_resolution=%s\nconnectors=%s\ngateway=%s\ngateway_checks=%s\ndownstream_checks=%s\n' \
               "$relevant" "$backend" "$frontend" "$backend_artifacts" \
-              "$analytics" "$authenticator" "$identity_resolution" "$connectors" "$gateway" "$gateway_checks" >> "$GITHUB_OUTPUT"
+              "$analytics" "$authenticator" "$identity_resolution" "$connectors" "$gateway" "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
             echo "relevant=$relevant backend=$backend frontend=$frontend backend_artifacts=$backend_artifacts"
             echo "analytics=$analytics authenticator=$authenticator identity_resolution=$identity_resolution connectors=$connectors gateway=$gateway"
           }
@@ -152,6 +153,7 @@ jobs:
             connectors=false
             gateway=false
             gateway_checks=false
+            downstream_checks=false
             emit
             exit 0
           fi
@@ -182,6 +184,7 @@ jobs:
           connectors=false
           gateway=false
           gateway_checks=false
+          downstream_checks=false
           if echo "$changes_to_test" | grep -qE '^(tests/|deploy/compose/|src/ingestion/tools/seed/|docker-compose\.yml|dev-compose\.sh|src/backend/|src/frontend/|docs/components/backend/.*/openapi\.json|\.github/workflows/(build-images|e2e-stand)\.yml|\.github/workflows/scripts/redact-playwright-trace\.py|scripts/ci/prebuilt_images\.py)'; then
             relevant=true
           elif [ "$forced" = true ]; then
@@ -200,6 +203,7 @@ jobs:
           if echo "$changes_to_test" | grep -qE '^(src/backend/services/connectors/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-migration|insight-http-metrics|insight-log-context|insight-openapi)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then connectors=true; fi
           if echo "$changed" | grep -qE '^(src/backend/services/gateway/|src/backend/tools/routegen/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then gateway=true; fi
           if echo "$changed" | grep -qE '^(src/backend/tools/routegen/|src/backend/services/gateway/|src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/authenticator-sdk/|src/backend/Cargo\.(toml|lock)$|src/ingestion/tools/seed/insight_seed/|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/(prebuilt_images|test_prebuilt_images)\.py$)'; then gateway_checks=true; fi
+          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution|authenticator|gateway)/|src/backend/libs/authenticator-sdk/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then downstream_checks=true; fi
           if [[ "$GITHUB_EVENT_NAME" == merge_group ]] && \
              [[ "$analytics" == true || "$authenticator" == true || "$identity_resolution" == true || "$connectors" == true || "$gateway" == true ]]; then
             backend_artifacts=true
@@ -224,7 +228,7 @@ jobs:
     if: |
       !cancelled()
       && github.event_name == 'merge_group'
-      && needs.changes.outputs.gateway_checks == 'true'
+      && (needs.changes.outputs.gateway_checks == 'true' || needs.changes.outputs.downstream_checks == 'true')
       && (needs.build-pr-images.result == 'success' || needs.build-pr-images.result == 'skipped')
     permissions:
       contents: read
@@ -233,6 +237,8 @@ jobs:
     with:
       gateway_changed: ${{ needs.changes.outputs.gateway == 'true' }}
       authenticator_changed: ${{ needs.changes.outputs.authenticator == 'true' }}
+      gateway_checks: ${{ needs.changes.outputs.gateway_checks == 'true' }}
+      downstream_checks: ${{ needs.changes.outputs.downstream_checks == 'true' }}
 
   resolve-target:
     name: Resolve target

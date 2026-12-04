@@ -169,7 +169,10 @@ DefinitionKind::Metric,
     }
 
     async fn send(&self, method: &str, uri: &str, body: Option<Value>) -> TestResponse {
-        let builder = Request::builder().method(method).uri(uri);
+        let builder = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
+            .method(method)
+            .uri(uri);
         let request = match body {
             Some(body) => builder
                 .header("content-type", "application/json")

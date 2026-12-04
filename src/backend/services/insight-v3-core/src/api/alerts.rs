@@ -361,6 +361,7 @@ fn list_route(openapi: &dyn OpenApiRegistry) -> Router {
             "One page of alerts, and how many match",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -381,6 +382,7 @@ fn create_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The rule as stored, with its id",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_409(openapi)
         .error_500(openapi)
@@ -399,6 +401,7 @@ fn put_route(openapi: &dyn OpenApiRegistry) -> Router {
         .json_request::<RuleDraft>(openapi, "The rule")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -421,6 +424,7 @@ fn get_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The rule and its state",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -438,6 +442,7 @@ fn delete_route(openapi: &dyn OpenApiRegistry) -> Router {
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Alert removed")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -456,6 +461,7 @@ fn enable_route(openapi: &dyn OpenApiRegistry) -> Router {
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -475,6 +481,7 @@ fn disable_route(openapi: &dyn OpenApiRegistry) -> Router {
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -501,6 +508,7 @@ fn notifications_route(openapi: &dyn OpenApiRegistry) -> Router {
             "One page of notifications",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -520,6 +528,7 @@ fn destinations_route(openapi: &dyn OpenApiRegistry) -> Router {
             StatusCode::OK,
             "Every configured destination, by name",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .handler(list_destinations)
@@ -539,6 +548,7 @@ fn preview_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The outcome and the rows judged; nothing is recorded",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_429(openapi)
         .error_500(openapi)

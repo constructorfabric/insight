@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::Extension;
@@ -237,7 +238,7 @@ async fn authorize_metric_entity(
             authorize_person_ids(
                 &state.identity,
                 ctx,
-                super::forwarded_authorization(headers),
+                &Bearer::forwarded(headers)?,
                 &[person_id],
             )
             .await
@@ -248,7 +249,7 @@ async fn authorize_metric_entity(
             authorize_person_ids(
                 &state.identity,
                 ctx,
-                super::forwarded_authorization(headers),
+                &Bearer::forwarded(headers)?,
                 &person_ids,
             )
             .await

@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::{Extension, Query};
 use axum::http::{HeaderMap, StatusCode};
@@ -16,7 +17,7 @@ use super::error::FeedbackError;
 use super::person_names::{self, PersonName};
 use super::roster_names::{self, Naming, Roster};
 use super::sort_direction::SortDirection;
-use super::{ADMIN_ONLY, AppState, clip, forwarded_authorization, require_admin};
+use super::{ADMIN_ONLY, AppState, clip, require_admin};
 use crate::domain::date_window::{self, Window, WindowError};
 use crate::infra::db::entities::feedback;
 use crate::migration::feedback_schema;
@@ -111,8 +112,8 @@ pub async fn list_feedback(
 
     let senders = senders(&rows);
     let names = person_names::lookup(&state.ch, &ctx, &senders).await;
-    let roster =
-        roster_names::roster(&state.identity, &senders, forwarded_authorization(&headers)).await;
+    let bearer = Bearer::forwarded(&headers)?;
+    let roster = roster_names::roster(&state.identity, &senders, &bearer).await;
 
     Ok(Json(FeedbackListResponse {
         since: window.since.to_string(),

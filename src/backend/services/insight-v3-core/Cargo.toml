@@ -64,6 +64,7 @@ utoipa = { workspace = true, features = ["uuid"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
+authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
 p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }

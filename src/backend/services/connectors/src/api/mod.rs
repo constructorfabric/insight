@@ -5,7 +5,8 @@ mod ingestion;
 
 use std::sync::Arc;
 
-use axum::http::{HeaderMap, StatusCode, header};
+use authenticator_sdk::Bearer;
+use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
 use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
@@ -39,17 +40,11 @@ pub(crate) async fn require_admin(
         tracing::error!("identity service is not configured; admin access cannot be verified");
         return Err(error::identity_unavailable());
     }
-    let authorization = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok());
-    let admin = state
-        .identity
-        .is_admin(authorization)
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %error, "admin role check failed");
-            error::identity_unavailable()
-        })?;
+    let bearer = Bearer::forwarded(headers)?;
+    let admin = state.identity.is_admin(&bearer).await.map_err(|error| {
+        tracing::error!(error = %error, "admin role check failed");
+        error::identity_unavailable()
+    })?;
     if admin {
         return Ok(());
     }

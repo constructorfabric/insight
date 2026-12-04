@@ -12,6 +12,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+authenticator-sdk = { workspace = true }
 bigdecimal = "0.4"
 insight-clickhouse = { workspace = true }
 insight-http-client = { workspace = true }

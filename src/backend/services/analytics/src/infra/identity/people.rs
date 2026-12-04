@@ -1,3 +1,4 @@
+use authenticator_sdk::Bearer;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -27,7 +28,7 @@ impl IdentityClient {
     pub(crate) async fn tenant_people(
         &self,
         person_ids: &[Uuid],
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<Vec<RosterPerson>> {
         if person_ids.is_empty() {
             return Ok(Vec::new());
@@ -41,7 +42,7 @@ impl IdentityClient {
         let limit = person_ids.len().to_string();
 
         let page = self
-            .tenant_roster(&[("ids", &ids), ("limit", &limit)], authorization)
+            .tenant_roster(&[("ids", &ids), ("limit", &limit)], bearer)
             .await?;
         Ok(page.items)
     }
@@ -49,7 +50,7 @@ impl IdentityClient {
     pub(crate) async fn tenant_people_matching(
         &self,
         needle: &str,
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<Vec<Uuid>> {
         let limit = PAGE_SIZE.to_string();
         let mut found = Vec::new();
@@ -60,7 +61,7 @@ impl IdentityClient {
             if let Some(cursor) = &cursor {
                 filter.push(("cursor", cursor));
             }
-            let page = self.tenant_roster(&filter, authorization).await?;
+            let page = self.tenant_roster(&filter, bearer).await?;
 
             found.extend(page.items.into_iter().map(|person| person.person_id));
             cursor = page.next_cursor;
@@ -76,7 +77,7 @@ impl IdentityClient {
     async fn tenant_roster(
         &self,
         filter: &[(&str, &str)],
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<PeopleList> {
         let url = format!("{}/v1/people", self.base_url);
         let req = self
@@ -85,7 +86,7 @@ impl IdentityClient {
             .query(&[("visibility", "tenant")])
             .query(filter);
 
-        let resp = Self::send(req, authorization, "tenant roster").await?;
+        let resp = Self::send(req, bearer, "tenant roster").await?;
         Ok(resp.json().await?)
     }
 }
@@ -107,6 +108,10 @@ mod tests {
     use super::*;
 
     type Seen = Arc<Mutex<Vec<(Option<String>, HashMap<String, String>)>>>;
+
+    fn user(token: &'static str) -> Bearer {
+        Bearer::synthetic(token)
+    }
 
     async fn spawn_people(status: StatusCode, body: serde_json::Value) -> (String, Seen) {
         spawn_pages(status, vec![body]).await
@@ -167,7 +172,7 @@ mod tests {
         let client = IdentityClient::new(&url).unwrap();
 
         let people = client
-            .tenant_people(&[ada, bob], Some("Bearer t"))
+            .tenant_people(&[ada, bob], &user("Bearer t"))
             .await
             .unwrap();
 
@@ -188,7 +193,7 @@ mod tests {
         let (url, seen) = spawn_people(StatusCode::OK, serde_json::json!({"items": []})).await;
         let client = IdentityClient::new(&url).unwrap();
 
-        let people = client.tenant_people(&[], None).await.unwrap();
+        let people = client.tenant_people(&[], &user("Bearer t")).await.unwrap();
 
         assert!(people.is_empty());
         assert!(seen.lock().unwrap().is_empty());
@@ -201,7 +206,7 @@ mod tests {
 
         assert!(
             client
-                .tenant_people(&[Uuid::from_u128(1)], None)
+                .tenant_people(&[Uuid::from_u128(1)], &user("Bearer t"))
                 .await
                 .is_err()
         );
@@ -214,7 +219,7 @@ mod tests {
         let client = IdentityClient::new(&url).unwrap();
 
         let found = client
-            .tenant_people_matching("Example", Some("Bearer t"))
+            .tenant_people_matching("Example", &user("Bearer t"))
             .await
             .unwrap();
 
@@ -247,7 +252,7 @@ mod tests {
         let client = IdentityClient::new(&url).unwrap();
 
         let found = client
-            .tenant_people_matching("Example", Some("Bearer t"))
+            .tenant_people_matching("Example", &user("Bearer t"))
             .await
             .unwrap();
 
@@ -266,7 +271,10 @@ mod tests {
         let (url, seen) = spawn_pages(StatusCode::OK, vec![page(&full, Some("1"))]).await;
         let client = IdentityClient::new(&url).unwrap();
 
-        let found = client.tenant_people_matching("a", None).await.unwrap();
+        let found = client
+            .tenant_people_matching("a", &user("Bearer t"))
+            .await
+            .unwrap();
 
         assert_eq!(found.len(), MAX_MATCHES);
         assert_eq!(seen.lock().unwrap().len(), MAX_MATCHES / 500);

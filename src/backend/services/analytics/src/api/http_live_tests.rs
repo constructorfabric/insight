@@ -226,7 +226,10 @@ async fn inject_host_context(
 }
 
 fn get(uri: &str) -> Result<Request<Body>, axum::http::Error> {
-    Request::builder().uri(uri).body(Body::empty())
+    Request::builder()
+        .uri(uri)
+        .header("authorization", "Bearer test-gateway-jwt")
+        .body(Body::empty())
 }
 
 fn json_req(method: &str, uri: &str, body: &Value) -> Result<Request<Body>, axum::http::Error> {

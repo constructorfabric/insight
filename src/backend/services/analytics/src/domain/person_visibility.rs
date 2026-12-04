@@ -1,3 +1,4 @@
+use authenticator_sdk::Bearer;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
@@ -10,20 +11,20 @@ const SERVICE_SUBJECT_TYPE: &str = "service";
 pub(crate) async fn authorize_person_ids(
     identity: &IdentityClient,
     ctx: &SecurityContext,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     person_ids: &[Uuid],
 ) -> Result<(), CanonicalError> {
     if ctx.subject_type() == Some(SERVICE_SUBJECT_TYPE) {
         return Ok(());
     }
 
-    authorize_visible_person_ids(identity, ctx.subject_id(), authorization, person_ids).await
+    authorize_visible_person_ids(identity, ctx.subject_id(), bearer, person_ids).await
 }
 
 pub(crate) async fn authorize_and_hydrate_person_profiles(
     identity: &IdentityClient,
     ctx: &SecurityContext,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     person_ids: &[Uuid],
 ) -> Result<Vec<IdentityProfile>, CanonicalError> {
     if !identity.is_configured() {
@@ -37,13 +38,8 @@ pub(crate) async fn authorize_and_hydrate_person_profiles(
         return Err(unavailable());
     }
 
-    let Some(authorization) = authorization else {
-        tracing::error!("no Authorization header to forward for report profile hydration");
-        return Err(unavailable());
-    };
-
     let profiles = identity
-        .profiles_batch(person_ids, Some(authorization))
+        .profiles_batch(person_ids, bearer)
         .await
         .map_err(|error| {
             tracing::error!(error = %error, "report profile batch failed");
@@ -89,7 +85,7 @@ fn profile_batch_contract_holds(requested: &[Uuid], profiles: &[IdentityProfile]
 async fn authorize_visible_person_ids(
     identity: &IdentityClient,
     caller: Uuid,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     person_ids: &[Uuid],
 ) -> Result<(), CanonicalError> {
     if !identity.is_configured() {
@@ -102,13 +98,8 @@ async fn authorize_visible_person_ids(
         return Err(unavailable());
     }
 
-    let Some(authorization) = authorization else {
-        tracing::error!(caller = %caller, "no Authorization header to forward to identity");
-        return Err(unavailable());
-    };
-
     let visible = identity
-        .visible_person_ids(person_ids, Some(authorization))
+        .visible_person_ids(person_ids, bearer)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, caller = %caller, "visibility check failed");
@@ -228,6 +219,14 @@ mod tests {
             .expect("subject and tenant are set")
     }
 
+    fn user(token: &'static str) -> Bearer {
+        Bearer::synthetic(token)
+    }
+
+    fn service() -> Bearer {
+        Bearer::synthetic("Bearer service-tok")
+    }
+
     fn status_of(result: Result<(), CanonicalError>) -> StatusCode {
         match result {
             Ok(()) => StatusCode::OK,
@@ -240,7 +239,7 @@ mod tests {
         ctx: &SecurityContext,
         person_ids: &[Uuid],
     ) -> StatusCode {
-        status_of(authorize_person_ids(identity, ctx, Some("Bearer tok"), person_ids).await)
+        status_of(authorize_person_ids(identity, ctx, &user("Bearer tok"), person_ids).await)
     }
 
     #[tokio::test]
@@ -249,7 +248,7 @@ mod tests {
         let ctx = ctx_for(SERVICE_SUBJECT_TYPE, CALLER);
 
         assert_eq!(
-            status_of(authorize_person_ids(&identity, &ctx, None, &[STRANGER_PERSON]).await),
+            status_of(authorize_person_ids(&identity, &ctx, &service(), &[STRANGER_PERSON]).await),
             StatusCode::OK,
         );
     }
@@ -349,19 +348,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_request_without_a_bearer_to_forward_is_a_server_error_not_forbidden() {
-        let identity = spawn_identity(&[SELF_PERSON]).await;
-        let ctx = ctx_for("user", CALLER);
-
-        let status = status_of(authorize_person_ids(&identity, &ctx, None, &[SELF_PERSON]).await);
-        assert_eq!(
-            status,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "a broken authn path is not a visibility denial"
-        );
-    }
-
-    #[tokio::test]
     async fn profile_hydration_requires_every_requested_person_in_order() {
         let identity = spawn_profiles_identity(serde_json::json!({
             "profiles": [
@@ -375,7 +361,7 @@ mod tests {
         let profiles = authorize_and_hydrate_person_profiles(
             &identity,
             &ctx,
-            Some("Bearer tok"),
+            &user("Bearer tok"),
             &[SELF_PERSON, REPORT_PERSON],
         )
         .await
@@ -401,7 +387,7 @@ mod tests {
         let error = authorize_and_hydrate_person_profiles(
             &identity,
             &ctx,
-            Some("Bearer tok"),
+            &user("Bearer tok"),
             &[SELF_PERSON, STRANGER_PERSON],
         )
         .await
@@ -424,7 +410,7 @@ mod tests {
         let error = authorize_and_hydrate_person_profiles(
             &identity,
             &ctx,
-            Some("Bearer tok"),
+            &user("Bearer tok"),
             &[SELF_PERSON, REPORT_PERSON],
         )
         .await
@@ -447,7 +433,7 @@ mod tests {
         let error = authorize_and_hydrate_person_profiles(
             &identity,
             &ctx,
-            Some("Bearer tok"),
+            &user("Bearer tok"),
             &[SELF_PERSON],
         )
         .await
@@ -474,7 +460,7 @@ mod tests {
         let error = authorize_and_hydrate_person_profiles(
             &identity,
             &ctx,
-            Some("Bearer tok"),
+            &user("Bearer tok"),
             &[SELF_PERSON],
         )
         .await

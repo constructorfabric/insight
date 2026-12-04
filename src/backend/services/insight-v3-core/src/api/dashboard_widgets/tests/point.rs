@@ -242,6 +242,7 @@ impl Harness {
         let request = Request::builder()
             .method("POST")
             .uri(format!("/v1/dashboards/{BOARD}/widgets/{widget}/drilldown"))
+            .header("authorization", "Bearer synthetic-token")
             .header("content-type", "application/json")
             .body(Body::from(asked.to_string()))
             .unwrap_or_else(|error| panic!("test request must be valid: {error}"));

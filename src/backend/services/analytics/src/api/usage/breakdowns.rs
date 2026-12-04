@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::{Extension, Query};
 use axum::http::HeaderMap;
@@ -13,7 +14,7 @@ use insight_clickhouse::{Error, ScopedQuery};
 
 use super::super::person_names::named_persons;
 use super::super::roster_names::{self, Naming, Roster};
-use super::super::{AppState, forwarded_authorization, require_admin};
+use super::super::{AppState, require_admin};
 use super::search::PersonSearch;
 use super::sort::{ActionsSort, Order, PagesSort, PeopleSort, SortKey};
 use super::{
@@ -226,12 +227,10 @@ pub async fn get_usage_people(
 
     let (window, order, needle) = query.plan()?;
     let binds = WindowBinds::new(&ctx, &window);
-    let authorization = forwarded_authorization(&headers);
+    let bearer = Bearer::forwarded(&headers)?;
 
     let rostered = match &needle {
-        Some(needle) => {
-            roster_names::matching(&state.identity, needle.as_str(), authorization).await
-        }
+        Some(needle) => roster_names::matching(&state.identity, needle.as_str(), &bearer).await,
         None => Vec::new(),
     };
     let search = needle.as_ref().map(|needle| PeopleSearch {
@@ -244,7 +243,7 @@ pub async fn get_usage_people(
         .await
         .map_err(read_error)?;
 
-    let roster = roster_names::roster(&state.identity, &visitor_ids(&rows), authorization).await;
+    let roster = roster_names::roster(&state.identity, &visitor_ids(&rows), &bearer).await;
     let items = rows.into_iter().map(|row| named(row, &roster)).collect();
 
     Ok(Json(UsagePeopleResponse {

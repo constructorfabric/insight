@@ -1,7 +1,9 @@
 #![allow(clippy::doc_markdown)]
 
+pub mod bearer;
 pub mod service_client;
 
+pub use bearer::Bearer;
 pub use service_client::{FetchedToken, ServiceTokenClient};
 
 use async_trait::async_trait;

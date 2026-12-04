@@ -76,7 +76,10 @@ impl Harness {
     }
 
     async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Answer {
-        let request = Request::builder().method(method).uri(path);
+        let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
+            .method(method)
+            .uri(path);
         let request = match body {
             Some(body) => request
                 .header("content-type", "application/json")

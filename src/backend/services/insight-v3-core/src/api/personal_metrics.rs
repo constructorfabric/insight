@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, Path};
-use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chrono::{SecondsFormat, Utc};
@@ -92,6 +93,7 @@ pub(crate) fn register_routes(
             StatusCode::OK,
             "Each metric's id, label, unit, format, direction, description, calculation and sharer",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -114,6 +116,7 @@ pub(crate) fn register_routes(
              with a `detail` for an administrator",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -139,6 +142,7 @@ pub(crate) fn register_routes(
              when a column holds it",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -166,12 +170,8 @@ async fn list_metrics(
         .iter()
         .filter_map(|listed| listed.shown.shared_by.as_ref())
         .map(|grant| Owner::Person(grant.granted_by));
-    let names = owner_names(
-        &state,
-        crate::api::forwarded_authorization(&headers),
-        sharers,
-    )
-    .await;
+    let bearer = Bearer::forwarded(&headers)?;
+    let names = owner_names(&state, &bearer, sharers).await;
 
     let metrics: Vec<Value> = listed
         .iter()
@@ -257,13 +257,11 @@ async fn require_visible(
     persons: &[PersonId],
     field: &str,
 ) -> Result<(), CanonicalError> {
-    let Some(authorization) = headers.get(AUTHORIZATION) else {
-        return Err(unidentified());
-    };
+    let bearer = Bearer::forwarded(headers)?;
 
     let visible = state
         .identity()
-        .visible(authorization, persons)
+        .visible(&bearer, persons)
         .await
         .map_err(|error| {
             if matches!(error, IdentityError::Refused(400)) {

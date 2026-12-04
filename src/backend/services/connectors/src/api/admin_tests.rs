@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::{Json, Router, routing::get};
@@ -33,10 +36,52 @@ fn denied() -> CanonicalError {
         .create()
 }
 
+fn bearer_headers() -> Result<HeaderMap, Box<dyn std::error::Error>> {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, "Bearer example-token".parse()?);
+    Ok(headers)
+}
+
+#[tokio::test]
+async fn a_request_without_a_token_is_unauthenticated_and_never_reaches_identity() -> R {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let reached = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&reached);
+    let app = Router::new().route(
+        "/v1/me",
+        get(move || async move {
+            seen.store(true, Ordering::SeqCst);
+            Json(json!({"roles": [{"role_id": "a4d11000-0000-4000-8000-000000000001"}]}))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let result = require_admin(
+        &state(&format!("http://{address}"))?,
+        &HeaderMap::new(),
+        denied,
+    )
+    .await;
+    server.abort();
+    assert_eq!(
+        result
+            .err()
+            .ok_or("a request without a token must be refused")?
+            .into_response()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(
+        !reached.load(Ordering::SeqCst),
+        "identity must never see a request without a token"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_unconfigured_identity_fails_closed() -> R {
     for url in ["", "file:///tmp/example-identity"] {
-        let result = require_admin(&state(url)?, &HeaderMap::new(), denied).await;
+        let result = require_admin(&state(url)?, &bearer_headers()?, denied).await;
         assert_eq!(
             result
                 .err()
@@ -78,9 +123,12 @@ async fn only_the_active_identity_admin_role_allows_access() -> R {
             }),
         );
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
-        let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, "Bearer example-token".parse()?);
-        let result = require_admin(&state(&format!("http://{address}"))?, &headers, denied).await;
+        let result = require_admin(
+            &state(&format!("http://{address}"))?,
+            &bearer_headers()?,
+            denied,
+        )
+        .await;
         server.abort();
         let status =
             result.map_or_else(|error| error.into_response().status(), |()| StatusCode::OK);
@@ -97,7 +145,7 @@ async fn identity_failures_are_server_errors() -> R {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let result = require_admin(
         &state(&format!("http://{address}"))?,
-        &HeaderMap::new(),
+        &bearer_headers()?,
         denied,
     )
     .await;
