@@ -348,24 +348,58 @@ async fn a_ranged_run_buckets_its_rows_lists_its_periods_and_says_how_many_had_n
 }
 
 #[tokio::test]
-async fn a_run_whose_metric_can_answer_many_rows_a_period_lists_no_periods() -> R {
-    let (address, server) = clocked_upstream().await;
-    let harness = TestHarness::new(&address).await;
-    let mut limited = clocked_metric();
-    limited["limit"] = json!(10);
+async fn a_run_that_can_answer_many_rows_a_period_lists_every_row_of_each_and_no_single_row() -> R {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let upstream = Router::new().route(
+        "/",
+        post(|sql: String| async move {
+            if sql.contains("countIf(isNull(") {
+                return Json(json!({"meta": [], "data": [{"newest": null, "undated": "0"}]}));
+            }
+
+            Json(json!({
+                "meta": [
+                    {"name": "bucket", "type": "DateTime"},
+                    {"name": "day", "type": "String"},
+                    {"name": "total", "type": "UInt64"}
+                ],
+                "data": [
+                    {"bucket": "2026-09-11 00:00:00", "day": "b", "total": "5"},
+                    {"bucket": "2026-09-09 00:00:00", "day": "a", "total": "1"},
+                    {"bucket": "2026-09-11 00:00:00", "day": "a", "total": "3"}
+                ]
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let harness = TestHarness::new(&format!("http://{address}")).await;
+    let mut grouped = clocked_metric();
+    grouped["fields"] = json!([
+        { "field": "day", "type": "string", "as_name": "day" },
+        { "agg": "count", "type": "int", "as_name": "total" }
+    ]);
+    grouped["group_by"] = json!(["day"]);
 
     let response = harness
         .ask(
             "opened",
-            Some(limited),
+            Some(grouped),
             Some(json!({"range": "2026-09-09/2026-09-12"})),
         )
         .await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let answer = response.json().await;
-    assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
-    assert_eq!(answer.get("periods"), None);
+    assert_eq!(
+        answer["period_rows"],
+        json!([
+            { "start": "2026-09-09T00:00:00Z", "end": "2026-09-10T00:00:00Z", "complete": true, "rows": [1] },
+            { "start": "2026-09-10T00:00:00Z", "end": "2026-09-11T00:00:00Z", "complete": true, "rows": [] },
+            { "start": "2026-09-11T00:00:00Z", "end": "2026-09-12T00:00:00Z", "complete": true, "rows": [0, 2] }
+        ])
+    );
+    assert_eq!(answer.get("periods"), None, "{answer}");
 
     server.abort();
     Ok(())
@@ -604,6 +638,58 @@ async fn a_run_answer_names_the_unit_of_each_duration_beside_its_percents() -> R
     assert_eq!(answer["units"], json!({ "total": "min" }));
 
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_says_when_its_rows_reached_the_limit_the_service_imposed() -> R {
+    const IMPOSED_ROWS: usize = 1000;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let upstream = Router::new().route(
+        "/",
+        post(|| async {
+            let data: Vec<serde_json::Value> = (0..IMPOSED_ROWS)
+                .map(|day| json!({"day": format!("day-{day}"), "lines": "1"}))
+                .collect();
+
+            Json(json!({
+                "meta": [{"name": "day", "type": "String"}, {"name": "lines", "type": "UInt64"}],
+                "data": data
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let harness = TestHarness::new(&format!("http://{address}")).await;
+    let metric = |limit: serde_json::Value| {
+        json!({
+            "dataset": "commits",
+            "fields": [
+                { "field": "day", "type": "string", "as_name": "day" },
+                { "field": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+            ],
+            "group_by": ["day"],
+            "filters": [],
+            "limit": limit
+        })
+    };
+
+    for (name, limit, reached) in [
+        ("imposed", json!(null), Some(json!(true))),
+        ("chosen", json!(IMPOSED_ROWS), None),
+    ] {
+        let response = harness.run(name, Some(metric(limit))).await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        assert_eq!(
+            response.json().await.get("reached_limit").cloned(),
+            reached,
+            "{name}"
+        );
+    }
+
+    server.abort();
+
     Ok(())
 }
 

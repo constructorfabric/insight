@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Widget } from "@/api/custom-client";
 
-import { drawsBucket } from "./draws-bucket";
+import { drawnColumns, drawsBucket } from "./draws-bucket";
 
 describe("drawsBucket", () => {
   it("is true for a series drawing the injected column on either axis", () => {
@@ -111,5 +111,22 @@ describe("drawsBucket for the newer widget types", () => {
     ],
   ])("answers for %s", (_, widget, expected) => {
     expect(drawsBucket(widget)).toBe(expected);
+  });
+});
+
+describe("drawnColumns", () => {
+  it("names each column a table reads, the ones it shows as a sparkline or a progress bar included", () => {
+    expect(
+      drawnColumns({
+        type: "table",
+        metric: "m",
+        columns: [
+          "team",
+          { column: "commits", show: "sparkline" },
+          { column: "used", show: "progress", of: "bought" },
+          { column: "share", show: "progress", of: 100 },
+        ],
+      })
+    ).toEqual(["team", "commits", "used", "bought", "share"]);
   });
 });

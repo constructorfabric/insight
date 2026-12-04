@@ -108,7 +108,7 @@ impl Composite {
             None
         };
         let grid = grid.filter(|grid| grid.buckets > 0);
-        let kept = grid.and_then(|grid| series_kept(grid, Bound::Whole, self.limit));
+        let kept = grid.and_then(|grid| series_kept(grid, Bound::Whole, self.row_limit()));
         if let Some(kept) = kept {
             let series: Vec<&str> = self.group_by.iter().map(String::as_str).collect();
             sql = whole_series(&sql, &series_by_name(&series), kept);
@@ -117,7 +117,7 @@ impl Composite {
         bound_by(
             &mut sql,
             Bound::Whole,
-            self.limit,
+            self.row_limit(),
             self.ordering(bucketed),
             &keys,
             &[],

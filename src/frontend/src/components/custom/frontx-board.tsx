@@ -95,7 +95,7 @@ const host: DashboardHost = {
       queryClient.query(
         dashboardWidgetResultQuery(run.dashboard, run.widget.id, asked)
       );
-    // INVARIANT: a failed previous or periods run leaves the stat without that part, as a failed previous run does in the current renderer.
+    // INVARIANT: a failed previous or periods run drops only its part: the change or sparkline of a stat, the period before of a chart, or the trends of a table.
     const optional = (asked: RunOptions | undefined) =>
       asked && ran(asked).catch(() => null);
 

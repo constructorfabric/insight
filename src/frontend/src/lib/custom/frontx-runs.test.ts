@@ -17,6 +17,8 @@ import {
 
 // WORKAROUND: the FrontX root runs transforms with this module, and the package does not export it.
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
+// WORKAROUND: the FrontX grid checks its data with this module, and the package does not export it.
+import { checkGrid } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
 
 const CLOCK = { field: "day", from: "metric" } as const;
 
@@ -97,6 +99,14 @@ function days(...listed: Day[]): MetricResult {
   return { columns: ["bucket", "n"], rows, periods };
 }
 
+const manyRows = ({ periods, ...result }: MetricResult): MetricResult => ({
+  ...result,
+  period_rows: periods?.map(({ row, ...period }) => ({
+    ...period,
+    rows: row === null ? [] : [row],
+  })),
+});
+
 const WEEK_DAYS: Day[] = [
   ["2026-11-11", false, 4],
   ["2026-11-12", true, 10],
@@ -168,6 +178,15 @@ describe("a stat card over its range", () => {
         drawn: one(53),
         previous: one(40),
         periods: { ...WEEK, periods: undefined },
+      },
+    ],
+    [
+      "the periods run can answer many rows a period",
+      COMPARED,
+      {
+        drawn: one(53),
+        previous: one(40),
+        periods: manyRows(WEEK),
       },
     ],
   ])("draws no sparkline when %s", (_, widget, results) => {
@@ -409,5 +428,157 @@ describe("a ratio stat card", () => {
     expect(
       card(ratio({ value_of: "last_period" }), "P7D", { drawn: RATES })
     ).toMatchObject({ value: 0.1, reference_value: 0.5 });
+  });
+});
+
+describe("a table with sparkline columns", () => {
+  const TRENDS: DashboardWidget = {
+    id: "w",
+    name: "w name",
+    body: {
+      type: "table",
+      metric: "m",
+      columns: [
+        "team",
+        "commits",
+        { column: "commits", show: "sparkline" },
+        { column: "share", show: "sparkline" },
+      ],
+    },
+    clock: CLOCK,
+    groups: ["team"],
+    percents: ["share"],
+  };
+  const DRAWN: MetricResult = {
+    columns: ["team", "commits", "share"],
+    rows: [
+      ["Atlas", 9, 50],
+      ["Borealis", 4, 25],
+      ["Cobalt", 1, 10],
+    ],
+  };
+  const period = (day: string, complete: boolean, rows: number[]) => {
+    const start = Date.parse(day);
+    return {
+      start: instant(start),
+      end: instant(start + DAY_MS),
+      complete,
+      rows,
+    };
+  };
+  const BUCKETS: MetricResult = {
+    columns: ["bucket", "team", "commits", "share"],
+    rows: [
+      ["2026-11-14 00:00:00", "Borealis", 3, 30],
+      ["2026-11-12 00:00:00", "Atlas", 4, 40],
+      ["2026-11-14 00:00:00", "Atlas", 5, 60],
+      ["2026-11-11 00:00:00", "Atlas", 7, 70],
+      ["2026-11-12 00:00:00", "Borealis", 1, 20],
+    ],
+    period_rows: [
+      period("2026-11-11", false, [3]),
+      period("2026-11-12", true, [1, 4]),
+      period("2026-11-13", true, []),
+      period("2026-11-14", true, [0, 2]),
+      period("2026-11-15", false, []),
+    ],
+  };
+
+  const grid = (results: CellResults) => {
+    const cell = cellOf(TRENDS, "P7D");
+    const data = card(TRENDS, "P7D", results) as Parameters<
+      typeof checkGrid
+    >[1];
+    expect(
+      checkGrid(cell.render as unknown as Parameters<typeof checkGrid>[0], data)
+    ).toBeNull();
+    return data;
+  };
+
+  it("draws each row's complete buckets in order, with a gap for a bucket without a row", () => {
+    expect(grid({ drawn: DRAWN, periods: BUCKETS }).rows).toEqual([
+      ["Atlas", 9, [4, null, 5], [0.4, null, 0.6]],
+      ["Borealis", 4, [1, null, 3], [0.2, null, 0.3]],
+      ["Cobalt", 1, null, null],
+    ]);
+  });
+
+  it("reads the buckets of a run that answers one row a period from its periods", () => {
+    const total: DashboardWidget = { ...TRENDS, groups: [] };
+    const onePeriod = (day: string, row: number | null) => {
+      const { start, end, complete } = period(day, true, []);
+      return { start, end, complete, row };
+    };
+
+    const answer = cellAnswer(total, {
+      drawn: { columns: DRAWN.columns, rows: [DRAWN.rows[0]] },
+      periods: {
+        columns: ["bucket", "commits", "share"],
+        rows: [
+          ["2026-11-12 00:00:00", 4, 40],
+          ["2026-11-14 00:00:00", 5, 60],
+        ],
+        periods: [
+          onePeriod("2026-11-12", 0),
+          onePeriod("2026-11-13", null),
+          onePeriod("2026-11-14", 1),
+        ],
+      },
+    });
+
+    expect(answer.shownRows).toEqual([
+      ["Atlas", 9, 50, [4, null, 5], [0.4, null, 0.6]],
+    ]);
+  });
+
+  it("keeps each row's value over the range when the bucket run fails", () => {
+    expect(grid({ drawn: DRAWN, periods: null }).rows).toEqual([
+      ["Atlas", 9, null, null],
+      ["Borealis", 4, null, null],
+      ["Cobalt", 1, null, null],
+    ]);
+  });
+
+  it("draws no trend in any row when the bucket run reached its row limit, since any row can lack buckets", () => {
+    expect(
+      grid({ drawn: DRAWN, periods: { ...BUCKETS, reached_limit: true } }).rows
+    ).toEqual([
+      ["Atlas", 9, null, null],
+      ["Borealis", 4, null, null],
+      ["Cobalt", 1, null, null],
+    ]);
+  });
+
+  it("keeps the last 60 complete buckets", () => {
+    const first = Date.parse("2026-01-01");
+    const days = Array.from({ length: 70 }, (_, index) =>
+      instant(first + index * DAY_MS).slice(0, 10)
+    );
+    const long: MetricResult = {
+      columns: BUCKETS.columns,
+      rows: days.map((day, index) => [`${day} 00:00:00`, "Atlas", index, 0]),
+      period_rows: days.map((day, index) => period(day, true, [index])),
+    };
+
+    const [atlas] = grid({ drawn: DRAWN, periods: long }).rows;
+
+    expect(atlas[2]).toEqual(
+      Array.from({ length: 60 }, (_, index) => index + 10)
+    );
+  });
+
+  it("titles each sparkline column, gives it room to draw, and formats a percent as a fraction", () => {
+    expect(cellOf(TRENDS, "P7D").render.columns).toEqual([
+      { key: "c0", title: "Team" },
+      { key: "c1", title: "Commits" },
+      { key: "c2", title: "Commits", kind: "sparkline", width: 120 },
+      {
+        key: "c3",
+        title: "Share",
+        kind: "sparkline",
+        width: 120,
+        value_format: { value_type: "percent" },
+      },
+    ]);
   });
 });

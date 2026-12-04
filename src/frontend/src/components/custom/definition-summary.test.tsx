@@ -146,6 +146,19 @@ describe("<WidgetSummary> of each kind", () => {
     ],
     [
       {
+        type: "table",
+        metric: "m-1",
+        columns: [
+          "team",
+          { column: "commits", show: "sparkline" },
+          { column: "used", show: "progress", of: "bought" },
+        ],
+      },
+      "Columns",
+      "team, commits as a sparkline, used as progress of bought",
+    ],
+    [
+      {
         type: "treemap",
         metric: "m-1",
         label: "repo",

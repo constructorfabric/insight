@@ -241,17 +241,20 @@ async fn run_widget(
 
     let (dashboard, widget) = ids(&id, &widget)?;
     let requested = metric_run::window(body)?;
-    let metric = state
+    let drawn = state
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget, Reading::Drawn)
         .await
-        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?
-        .metric;
+        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
 
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent widget runs at MAX_CONCURRENT_WIDGET_RUNS.
     let _permit = widget_run_slot(&state).await?;
-    match state.metric_runs().run(&metric, &requested).await {
+    let run = state
+        .metric_runs()
+        .run_within(&drawn.metric, &requested, drawn.rows)
+        .await;
+    match run {
         Ok(result) => Ok(Json(result).into_response()),
         Err(error) if caller.is_administrator() => Err(metric_run::run_error(error)),
         Err(error) => {

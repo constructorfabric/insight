@@ -160,6 +160,7 @@ fn unknown_because(rule: &str, error: &CustomError) -> UnknownReason {
         | CustomError::DatasetNotReady(_)
         | CustomError::Unanswerable(_)
         | CustomError::InUse { .. }
+        | CustomError::BreaksWidget { .. }
         | CustomError::NotEditor
         | CustomError::NotOwner
         | CustomError::Widget(_)

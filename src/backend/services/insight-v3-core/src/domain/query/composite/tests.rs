@@ -124,7 +124,7 @@ fn compile(
                     window,
                     TableEngine::MergeTree,
                     None,
-                    composite.limit(),
+                    composite.row_limit(),
                 )
                 .unwrap_or_else(|error| panic!("the child compiles: {error}"));
 

@@ -24,7 +24,7 @@ use crate::domain::query::time_window::MaximumRange;
 
 pub(crate) use agg::Agg;
 pub(crate) use compiler::{
-    Bound, bound_by, imposed_limit, series_by_name, series_kept, whole_series,
+    Bound, bound_by, imposed_limit, rows_each_period, series_by_name, series_kept, whole_series,
 };
 
 use compiler::ROWS_COLUMN;
@@ -34,7 +34,7 @@ pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
 pub(crate) use money::{Currency, Money, MoneyConflict, whole_units};
 pub(crate) use people::People;
-pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
+pub(crate) use runner::{MetricRunError, MetricRunner, RunPeriods, RunResult};
 
 use clock::TimeField;
 use field::Field;
@@ -112,6 +112,8 @@ pub(crate) struct MetricQuery {
     limit: Option<u32>,
     #[serde(default)]
     top: Option<Box<Top>>,
+    #[serde(skip)]
+    cap: Option<u32>,
 }
 
 impl MetricQuery {
@@ -279,8 +281,13 @@ impl MetricQuery {
         self.limit.is_some()
     }
 
+    pub(crate) fn read_up_to(&mut self, rows: u32) {
+        self.cap = Some(rows);
+    }
+
     pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
-        self.group_by.is_empty() && !self.names_a_limit() && self.groups_its_rows()
+        let splits = self.group_by.iter().any(|group| group != BUCKET_COLUMN);
+        !splits && !self.names_a_limit() && self.groups_its_rows()
     }
 
     pub(crate) fn names_a_top(&self) -> bool {

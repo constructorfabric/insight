@@ -1,10 +1,16 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 
-import type { MetricDefinition, MetricRead, Widget } from "@/api/custom-client";
+import type {
+  MetricDefinition,
+  MetricRead,
+  TableColumn,
+  Widget,
+} from "@/api/custom-client";
 import { MetricName } from "@/components/custom/metric-name";
 import { Badge } from "@gears-frontx/ui-kit";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
+import { valueColumns } from "@/lib/custom/draws-bucket";
 import { metricSource } from "@/lib/custom/metric-source";
 import { formatLevel } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -102,6 +108,12 @@ function drawnLabel(widget: Widget): string {
   }
 }
 
+function tableColumnText(column: TableColumn): string {
+  if (typeof column === "string") return column;
+  if (column.show === "sparkline") return `${column.column} as a sparkline`;
+  return `${column.column} as progress of ${column.of}`;
+}
+
 const parts = (named: [string, string | undefined][]) =>
   named
     .flatMap(([name, value]) => (value ? [`${name} ${value}`] : []))
@@ -110,7 +122,7 @@ const parts = (named: [string, string | undefined][]) =>
 function drawn(widget: Widget): string {
   switch (widget.type) {
     case "table":
-      return widget.columns.join(", ");
+      return widget.columns.map(tableColumnText).join(", ");
     case "stat":
       return widget.label ? `${widget.value} as ${widget.label}` : widget.value;
     case "pie":
@@ -142,7 +154,7 @@ function drawn(widget: Widget): string {
     case "bar":
       return parts([
         ["x", widget.x],
-        ["y", widget.y],
+        ["y", valueColumns(widget.y).join(", ")],
         ["series", widget.series],
       ]);
   }

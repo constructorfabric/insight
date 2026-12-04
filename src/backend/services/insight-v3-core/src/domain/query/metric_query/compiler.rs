@@ -34,16 +34,34 @@ const RESERVED_PREFIX: &str = "__";
 
 impl super::MetricQuery {
     pub(crate) fn imposed_limit(&self) -> Option<u32> {
-        imposed_limit(self.limit)
+        imposed_limit(self.limit, self.cap)
+    }
+
+    pub(super) fn row_limit(&self) -> Option<u32> {
+        self.limit.or(self.cap)
     }
 }
 
-pub(crate) fn imposed_limit(limit: Option<u32>) -> Option<u32> {
+pub(crate) fn imposed_limit(limit: Option<u32>, cap: Option<u32>) -> Option<u32> {
     match limit {
-        None => Some(DEFAULT_LIMIT),
+        None => Some(cap.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT)),
         Some(limit) if limit > MAX_LIMIT => Some(MAX_LIMIT),
         Some(_) => None,
     }
+}
+
+// INVARIANT: a table over a metric with no `limit` shows at most DEFAULT_LIMIT rows, and its trend run reads each of them once a period.
+pub(crate) fn rows_each_period(window: &Window) -> Option<u32> {
+    window.grain()?;
+    let periods = window
+        .grid()
+        .ok()
+        .flatten()
+        .map(|grid| grid.rows_per_series);
+
+    Some(periods.map_or(MAX_LIMIT, |periods| {
+        DEFAULT_LIMIT.saturating_mul(periods).min(MAX_LIMIT)
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,8 +410,9 @@ impl MetricQuery {
 
         let (hidden, numbered) =
             self.distinguished(bound, over.is_some(), qualifier, carried, &mut parts);
+        let limit = self.row_limit();
         let grid = self.grid(window, bucket.is_some())?;
-        let kept = grid.and_then(|grid| series_kept(grid, bound, self.limit));
+        let kept = grid.and_then(|grid| series_kept(grid, bound, limit));
         let fill = grid.zip(kept);
         if fill.is_some() {
             parts.push(format!("count() AS `{ROWS_COLUMN}`"));
@@ -445,7 +464,7 @@ impl MetricQuery {
         } else {
             let carried: &[String] = if numbered { &[] } else { &hidden };
             let ordered = self.shown_columns(bucketed, carried);
-            bound_by(&mut sql, bound, self.limit, ordering, &groups, &ordered);
+            bound_by(&mut sql, bound, limit, ordering, &groups, &ordered);
         }
         sql.insert_str(0, &prelude);
 

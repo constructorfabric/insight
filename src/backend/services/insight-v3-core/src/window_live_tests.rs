@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::domain::query::metric_query::TableEngine;
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, People, RunResult};
-use crate::domain::query::time_window::{WindowRequest, moment};
+use crate::domain::query::time_window::{Period, WindowRequest, moment};
 use crate::domain::query::undated::UndatedCount;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
@@ -773,7 +773,7 @@ async fn a_date_column_buckets_at_every_grain() {
                 .and_then(|window| window.periods(now, &buckets))
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|period| period.row)
+                .filter_map(Period::row)
                 .collect();
             assert_eq!(
                 joined,

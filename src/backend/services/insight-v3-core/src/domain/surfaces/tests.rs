@@ -1575,3 +1575,178 @@ async fn a_widget_is_stored_with_its_description_trimmed() -> R {
 
     Ok(())
 }
+
+mod replacing_a_drawn_metric {
+    use super::*;
+    use crate::domain::kinds::widget::WidgetError;
+
+    const METRIC: &str = "opened";
+    const CHART: &str = "opened-compared";
+
+    fn opened(fields: &serde_json::Value, group_by: &[&str]) -> serde_json::Value {
+        json!({
+            "dataset": "pull_requests",
+            "time": {"field": "opened_at"},
+            "fields": fields,
+            "group_by": group_by
+        })
+    }
+
+    fn per_period() -> serde_json::Value {
+        opened(
+            &json!([{"field": "pull_request", "type": "int", "agg": "count", "as_name": "opened"}]),
+            &[],
+        )
+    }
+
+    fn per_pull_request() -> serde_json::Value {
+        opened(
+            &json!([
+                {"field": "pull_request", "type": "int", "as_name": "pull_request"},
+                {"field": "pull_request", "type": "int", "agg": "count", "as_name": "opened"}
+            ]),
+            &["pull_request"],
+        )
+    }
+
+    fn compared() -> serde_json::Value {
+        json!({"type": "line", "metric": METRIC, "x": "bucket", "y": "opened", "compare": true})
+    }
+
+    async fn replaced(fixture: &Fixture, body: &serde_json::Value) -> Result<(), CustomError> {
+        fixture
+            .surfaces()
+            .replace(
+                DefinitionKind::Metric,
+                &name(METRIC),
+                &DefinitionLabel::of_id(&name(METRIC)),
+                body,
+            )
+            .await
+    }
+
+    async fn stored_body(fixture: &Fixture) -> Result<serde_json::Value, Box<dyn Error>> {
+        Ok(fixture
+            .surfaces()
+            .read(DefinitionKind::Metric, &name(METRIC))
+            .await?
+            .body)
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_a_widget_drawing_the_metric_is_refused_and_names_the_widget() -> R
+    {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_period())
+            .await?;
+        surfaces
+            .stored_as(DefinitionKind::Widget, &name(CHART), &compared())
+            .await?;
+
+        let refused = replaced(&fixture, &per_pull_request()).await;
+
+        let Err(error) = refused else {
+            panic!("a group_by under a compared chart must be refused");
+        };
+        assert!(
+            matches!(
+                &error,
+                CustomError::BreaksWidget { widget, rule: WidgetError::CompareOfManyRows(_) }
+                    if widget == CHART
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains(CHART), "{error}");
+        assert!(error.is_about_the_caller());
+        assert_eq!(stored_body(&fixture).await?, per_period());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_the_detail_of_a_widget_is_refused() -> R {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(
+                DefinitionKind::Metric,
+                &name("by-pull-request"),
+                &per_pull_request(),
+            )
+            .await?;
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_pull_request())
+            .await?;
+        surfaces
+            .stored_as(
+                DefinitionKind::Widget,
+                &name("drilled"),
+                &json!({
+                    "type": "bar", "metric": "by-pull-request", "x": "pull_request",
+                    "y": "opened", "detail": METRIC
+                }),
+            )
+            .await?;
+
+        let refused = replaced(&fixture, &per_period()).await;
+
+        assert!(
+            matches!(
+                &refused,
+                Err(CustomError::BreaksWidget { widget, rule: WidgetError::DetailLacksColumn { .. } })
+                    if widget == "drilled"
+            ),
+            "{refused:?}"
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_keeps_the_rules_of_every_widget_is_stored() -> R {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_period())
+            .await?;
+        surfaces
+            .stored_as(DefinitionKind::Widget, &name(CHART), &compared())
+            .await?;
+        let labelled = opened(
+            &json!([{
+                "field": "pull_request", "type": "int", "agg": "count", "as_name": "opened",
+                "label": "Opened"
+            }]),
+            &[],
+        );
+
+        replaced(&fixture, &labelled).await?;
+
+        assert_eq!(stored_body(&fixture).await?, labelled);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_widget_broken_before_the_edit_does_not_block_it() -> R {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_pull_request())
+            .await?;
+        fixture
+            .definitions
+            .seed(DefinitionKind::Widget, &name(CHART), &compared())
+            .await?;
+        let mut renamed = per_pull_request();
+        renamed["fields"][0]["label"] = json!("Pull request");
+
+        replaced(&fixture, &renamed).await?;
+
+        assert_eq!(stored_body(&fixture).await?, renamed);
+
+        Ok(())
+    }
+}

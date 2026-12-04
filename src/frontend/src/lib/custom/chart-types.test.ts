@@ -28,6 +28,20 @@ const stackedBar: Widget = {
   colors: { core: "info" },
 };
 
+const severalLines: Widget = {
+  type: "line",
+  metric: "m",
+  x: "bucket",
+  y: ["deploys", "reverts"],
+};
+const compared: Widget = {
+  type: "line",
+  metric: "m",
+  x: "bucket",
+  y: "deploys",
+  compare: true,
+};
+
 const labelsOf = (widget: Widget, detail?: readonly string[]) =>
   chartChoices(widget, detail).map((choice) => choice.label);
 
@@ -105,6 +119,11 @@ describe("chartChoices", () => {
       "a calendar heatmap",
       { type: "heatmap", metric: "m", x: "bucket", value: "deploys" },
       ["Line", "Area", "Bar", "Horizontal bar", "Calendar heatmap"],
+    ],
+    [
+      "a line of several y columns over the bucket",
+      severalLines,
+      ["Line", "Area", "Bar", "Horizontal bar"],
     ],
     ["a funnel", { type: "funnel", metric: "m", stages: ["a", "b"] }, []],
     ["a scatter", { type: "scatter", metric: "m", x: "a", y: "b" }, []],
@@ -304,6 +323,24 @@ describe("chartChoices", () => {
       "calendar",
       { type: "heatmap", metric: "m", x: "bucket", value: "deploys" },
     ],
+    [
+      "a line of several y columns to a bar, keeping each column",
+      severalLines,
+      "bar",
+      { type: "bar", metric: "m", x: "bucket", y: ["deploys", "reverts"] },
+    ],
+    [
+      "a compared line to an area, keeping the comparison",
+      compared,
+      "area",
+      { type: "area", metric: "m", x: "bucket", y: "deploys", compare: true },
+    ],
+    [
+      "a compared line to a pie, dropping the comparison",
+      compared,
+      "pie",
+      { type: "pie", metric: "m", label: "bucket", value: "deploys" },
+    ],
   ])("switches %s", (_case, widget, kind, expected) => {
     expect(switchedTo(widget, kind)).toEqual(expected);
   });
@@ -312,6 +349,8 @@ describe("chartChoices", () => {
     ["a line with no series to a 100% stacked bar", line, "percent-bar"],
     ["a calendar heatmap by a column other than the bucket", line, "calendar"],
     ["a stat to a line", { type: "stat", metric: "m", value: "n" }, "line"],
+    ["a line of several y columns to a pie", severalLines, "pie"],
+    ["a line of several y columns to a calendar", severalLines, "calendar"],
   ])("refuses to switch %s", (_case, widget, kind) => {
     expect(switchedTo(widget, kind)).toBeUndefined();
   });

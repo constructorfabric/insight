@@ -23,6 +23,12 @@ impl TryFrom<String> for FieldLabel {
     }
 }
 
+impl FieldLabel {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl From<FieldLabel> for String {
     fn from(label: FieldLabel) -> Self {
         label.0

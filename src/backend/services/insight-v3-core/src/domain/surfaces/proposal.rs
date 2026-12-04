@@ -74,6 +74,9 @@ impl Surfaces<'_> {
             .await
             .map_err(ProposalError::Refused)?;
         self.personal_settings_kept(&landing).await?;
+        self.keeps_its_widgets(&batch)
+            .await
+            .map_err(ProposalError::Refused)?;
 
         let mut stored = Vec::with_capacity(landing.len());
         let mut changes = Vec::new();

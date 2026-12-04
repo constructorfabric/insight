@@ -230,7 +230,7 @@ impl MetricQuery {
             sql.push_str(" ORDER BY ");
             sql.push_str(&order.join(", "));
         }
-        bound_by(sql, bound, self.limit, None, &[], &[]);
+        bound_by(sql, bound, self.row_limit(), None, &[], &[]);
 
         Ok(())
     }

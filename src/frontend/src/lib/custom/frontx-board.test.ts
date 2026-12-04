@@ -23,6 +23,7 @@ import { compileTransform } from "../../../vendor/gears-frontx-templates/templat
 import { formatValue } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/format";
 // WORKAROUND: the FrontX grid writes and sorts a cell with this module, and the package does not export it.
 import {
+  checkGrid,
   shownTextOf,
   sortRows,
 } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
@@ -1333,7 +1334,12 @@ describe("frontxBoard data", () => {
 
 describe("frontxBoard x values", () => {
   const LINE: Widget = { type: "line", metric: "m", x: "bucket", y: "runs" };
-  const BAR: Widget = { type: "bar", metric: "m", x: "day", y: "runs" };
+  const BAR = {
+    type: "bar",
+    metric: "m",
+    x: "day",
+    y: "runs",
+  } satisfies Widget;
   const STACKED: Widget = { ...BAR, series: "outcome" };
 
   function xs(body: Widget, values: unknown[]): unknown[] {
@@ -1947,7 +1953,7 @@ describe("frontxBoard options", () => {
     expect(data.reference_value).toEqual(reference);
   });
 
-  const BAR: Widget = { type: "bar", metric: "m", x: "team", y: "n" };
+  const BAR = { type: "bar", metric: "m", x: "team", y: "n" } satisfies Widget;
   const STACKED: Widget = { ...BAR, series: "outcome" };
 
   it.each<[string, Widget, string[], Record<string, unknown>]>([
@@ -2869,5 +2875,96 @@ describe("frontxBoard names and lines it reads from the listed widget", () => {
     expect(onlyCell(stat("😀".repeat(161))).widget.subtitle).toBe(
       `${"😀".repeat(159)}…`
     );
+  });
+});
+
+describe("a table with progress columns", () => {
+  const body: Widget = {
+    type: "table",
+    metric: "m",
+    columns: [
+      "team",
+      { column: "used", show: "progress", of: "bought" },
+      { column: "used", show: "progress", of: 100 },
+    ],
+  };
+  const answer: MetricResult = {
+    columns: ["team", "used", "bought"],
+    rows: [
+      ["Atlas", 42, 50],
+      ["Borealis", 60, 50],
+      ["Cobalt", -5, 50],
+      ["Dune", 5, 0],
+      ["Ember", null, 50],
+      ["Fjord", 5, null],
+    ],
+  };
+  const [cell] = dashboardOf(
+    frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", body), percents: ["used"] },
+    ])
+  ).layout.cells;
+  type Grid = Parameters<typeof checkGrid>;
+
+  it("draws each value as its share of its target, from 0 up and above the target too", () => {
+    const data = compileTransform(bound(cell).data.transform).evaluate({
+      response: frontxAnswer(answer, body),
+    }) as Grid[1];
+
+    expect(
+      checkGrid(cell.widget.render as unknown as Grid[0], data)
+    ).toBeNull();
+    expect(data.rows).toEqual([
+      ["Atlas", 0.84, 0.42],
+      ["Borealis", 1.2, 0.6],
+      ["Cobalt", 0, 0],
+      ["Dune", null, 0.05],
+      ["Ember", null, null],
+      ["Fjord", null, 0.05],
+    ]);
+  });
+
+  it("titles a progress column by its value, with no number format and room for its bar", () => {
+    const [alone] = dashboardOf(
+      frontxBoard("board", read([{ widget: "w" }]), [
+        widget("w", {
+          ...body,
+          columns: ["team", { column: "used", show: "progress", of: "bought" }],
+        }),
+      ])
+    ).layout.cells;
+
+    expect(
+      (alone.widget.render as { columns: unknown[] }).columns.slice(1)
+    ).toEqual([
+      {
+        key: "c1",
+        title: "Used",
+        kind: "progress",
+        above_one: "full",
+        width: 160,
+      },
+    ]);
+  });
+
+  it("names the target of each progress column that reads the same value as another", () => {
+    expect(
+      (cell.widget.render as { columns: unknown[] }).columns.slice(1)
+    ).toEqual([
+      {
+        key: "c1",
+        title: "Used of Bought",
+        kind: "progress",
+        above_one: "full",
+        width: 160,
+      },
+      {
+        key: "c2",
+        title: "Used of 100",
+        kind: "progress",
+        above_one: "full",
+        width: 160,
+      },
+    ]);
   });
 });

@@ -91,6 +91,16 @@ describe("cellRuns", () => {
     body: { type: "stat", metric: "m", value: "n", ...body },
     clock,
   });
+  const trends = (clock: DashboardWidget["clock"] = CLOCK): DashboardWidget => ({
+    id: "w",
+    name: "w",
+    body: {
+      type: "table",
+      metric: "m",
+      columns: ["team", { column: "n", show: "sparkline" }],
+    },
+    clock,
+  });
 
   it.each<[string, DashboardWidget, RunOptions | undefined, unknown]>([
     [
@@ -131,6 +141,39 @@ describe("cellRuns", () => {
       stat({ value_of: "last_period", compare: {} }, null),
       OVER_30_DAYS,
       { drawn: OVER_30_DAYS, previous: { ...OVER_30_DAYS, previous: true } },
+    ],
+    [
+      "a table with a sparkline runs its rows over the range and their buckets",
+      trends(),
+      OVER_30_DAYS,
+      { drawn: OVER_30_DAYS, periods: { range: "P30D", bucket: true } },
+    ],
+    [
+      "a table with a sparkline on a board with no range reads its buckets over all time",
+      trends(),
+      undefined,
+      { drawn: undefined, periods: { range: "inf", bucket: true } },
+    ],
+    [
+      "a table with a sparkline whose metric has no clock runs what it draws",
+      trends(null),
+      OVER_30_DAYS,
+      { drawn: OVER_30_DAYS },
+    ],
+    [
+      "a table with a progress column runs what it draws",
+      {
+        id: "w",
+        name: "w",
+        body: {
+          type: "table",
+          metric: "m",
+          columns: ["team", { column: "used", show: "progress", of: 10 }],
+        },
+        clock: CLOCK,
+      },
+      OVER_30_DAYS,
+      { drawn: OVER_30_DAYS },
     ],
   ])("%s", (_, widget, options, expected) => {
     expect(cellRuns(widget, options)).toEqual(expected);

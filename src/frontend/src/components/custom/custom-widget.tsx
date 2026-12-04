@@ -16,7 +16,7 @@ import { CustomPieChart } from "@/components/custom/custom-pie-chart";
 import { CustomScatterChart } from "@/components/custom/custom-scatter-chart";
 import { CustomStat } from "@/components/custom/custom-stat";
 import { CustomTable } from "@/components/custom/custom-table";
-import { drawnColumns } from "@/lib/custom/draws-bucket";
+import { drawnColumns, valueColumns } from "@/lib/custom/draws-bucket";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -113,7 +113,7 @@ export function CustomWidget({
         <CustomLineChart
           result={result}
           x={widget.x}
-          y={widget.y}
+          y={valueColumns(widget.y)[0]}
           series={widget.series}
           target={widget.target}
           fillHeight={fillHeight}
@@ -125,7 +125,7 @@ export function CustomWidget({
         <CustomBarChart
           result={result}
           x={widget.x}
-          y={widget.y}
+          y={valueColumns(widget.y)[0]}
           series={widget.series}
           labels={widget.labels !== false}
           horizontal={widget.horizontal}
@@ -141,7 +141,7 @@ export function CustomWidget({
         <CustomAreaChart
           result={result}
           x={widget.x}
-          y={widget.y}
+          y={valueColumns(widget.y)[0]}
           series={widget.series}
           target={widget.target}
           fillHeight={fillHeight}

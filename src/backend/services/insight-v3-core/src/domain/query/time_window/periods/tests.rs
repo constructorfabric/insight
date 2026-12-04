@@ -232,26 +232,27 @@ fn an_hour_of_today_is_complete_only_once_it_has_ended() {
 }
 
 #[test]
-fn a_period_names_the_first_row_of_its_bucket() {
+fn a_period_lists_every_row_of_its_bucket_in_the_order_of_the_run() {
     let now = at(PINNED_NOW);
     let buckets = [
         "2026-11-12 00:00:00",
-        "2026-11-12 00:00:00",
-        "not a moment",
         "2026-11-17 00:00:00",
+        "not a moment",
+        "2026-11-12 00:00:00",
     ];
 
     let periods = periods_at(&resolve("P7D", now), now, &buckets);
-    let rows: Vec<(DateTime<Utc>, usize)> = periods
+    let rows: Vec<(DateTime<Utc>, &[usize])> = periods
         .iter()
-        .filter_map(|period| Some((period.start, period.row?)))
+        .filter(|period| !period.rows.is_empty())
+        .map(|period| (period.start, period.rows.as_slice()))
         .collect();
 
     assert_eq!(
         rows,
         [
-            (at("2026-11-12T00:00:00Z"), 0),
-            (at("2026-11-17T00:00:00Z"), 3)
+            (at("2026-11-12T00:00:00Z"), [0, 3].as_slice()),
+            (at("2026-11-17T00:00:00Z"), [1].as_slice())
         ]
     );
 }
@@ -264,7 +265,7 @@ fn all_time_runs_from_the_bucket_of_the_earliest_row_up_to_now() {
     let periods = periods_at(&all_time, now, &["2026-10-01", "2026-08-01", "2026-11-01"]);
     let listed: Vec<(DateTime<Utc>, bool, Option<usize>)> = periods
         .iter()
-        .map(|period| (period.start, period.complete, period.row))
+        .map(|period| (period.start, period.complete, period.row()))
         .collect();
 
     assert_eq!(
@@ -352,7 +353,7 @@ fn a_capped_range_still_names_the_row_of_its_last_period() {
         .iter()
         .rev()
         .take(2)
-        .map(|period| (period.start, period.complete, period.row))
+        .map(|period| (period.start, period.complete, period.row()))
         .collect();
 
     assert_eq!(

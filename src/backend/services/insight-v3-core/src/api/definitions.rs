@@ -377,6 +377,10 @@ pub(super) fn custom_error(error: CustomError) -> CanonicalError {
             .with_precondition_violation("name", detail, "in_use")
             .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
             .create(),
+        CustomError::BreaksWidget { .. } => DefinitionApiError::failed_precondition()
+            .with_precondition_violation("body", detail, "breaks_widget")
+            .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
+            .create(),
         CustomError::Store(DefinitionStoreError::TagsFull) => {
             DefinitionApiError::failed_precondition()
                 .with_precondition_violation("tags", detail, "too_many")

@@ -201,6 +201,29 @@ describe("<CustomWidget>", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3);
   });
 
+  it("renders a table with sparkline and progress columns as its plain rows", () => {
+    render(
+      <CustomWidget
+        widget={{
+          type: "table",
+          metric: "m",
+          columns: [
+            "day",
+            { column: "lines", show: "sparkline" },
+            { column: "lines", show: "progress", of: 100 },
+          ],
+        }}
+        result={result}
+      />
+    );
+
+    expect(
+      screen.getByRole("columnheader", { name: "lines" })
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("says the widget type is unknown for a type it does not draw", () => {
     render(
       <CustomWidget
@@ -305,6 +328,41 @@ describe("<CustomWidget>", () => {
       { day: "2026-09-01", lines: 59 },
       { day: "2026-09-02", lines: 12 },
     ]);
+  });
+
+  it("draws the first of several y columns, and no period before, as this renderer draws one column", () => {
+    const activity = {
+      columns: ["day", "lines", "reviews"],
+      rows: [["2026-09-01", 59, 3]],
+    };
+    const { unmount } = render(
+      <CustomWidget
+        widget={{ type: "bar", metric: "m", x: "day", y: ["lines", "reviews"] }}
+        result={activity}
+      />
+    );
+
+    expect(screen.getAllByTestId("bar").map((bar) => bar.dataset.key)).toEqual([
+      "lines",
+    ]);
+    unmount();
+
+    render(
+      <CustomWidget
+        widget={{
+          type: "line",
+          metric: "m",
+          x: "day",
+          y: "lines",
+          compare: true,
+        }}
+        result={activity}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId("line").map((line) => line.dataset.key)
+    ).toEqual(["lines"]);
   });
 
   it("shows the service's refusal in place of the content", () => {

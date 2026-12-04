@@ -1,4 +1,9 @@
-import type { BarWidget, StoredMetric, Widget } from "@/api/custom-client";
+import type {
+  BarWidget,
+  Plotted,
+  StoredMetric,
+  Widget,
+} from "@/api/custom-client";
 
 export type ChartKind =
   | "line"
@@ -19,23 +24,32 @@ export interface ChartChoice {
 
 interface Plot {
   category: string;
-  measure: string;
+  measure: string | string[];
   series?: string;
+  compare?: boolean;
   calendar?: boolean;
 }
+
+type OneMeasure = Plot & { measure: string };
 
 interface Shape {
   kind: ChartKind;
   label: (plot: Plot) => string;
   fits: (plot: Plot) => boolean;
   narrows: (plot: Plot) => string[];
-  draw: (plot: Plot, from: Widget) => Widget;
+  draw: (plot: Plot, from: Widget) => Widget | undefined;
 }
 
 const BUCKET = "bucket";
 
 const always = () => true;
 const grouped = (plot: Plot) => plot.series !== undefined;
+const oneMeasure = (plot: Plot): plot is OneMeasure =>
+  typeof plot.measure === "string";
+const ofOneMeasure =
+  (draw: (plot: OneMeasure, from: Widget) => Widget) =>
+  (plot: Plot, from: Widget) =>
+    oneMeasure(plot) ? draw(plot, from) : undefined;
 const byCategory = (plot: Plot) => [plot.category];
 const byCategoryAndSeries = (plot: Plot) =>
   plot.series === undefined ? [plot.category] : [plot.category, plot.series];
@@ -88,52 +102,53 @@ const SHAPES: readonly Shape[] = [
   {
     kind: "pie",
     label: () => "Pie",
-    fits: (plot) => !grouped(plot) && !plot.calendar,
+    fits: (plot) => oneMeasure(plot) && !grouped(plot) && !plot.calendar,
     narrows: byCategory,
-    draw: (plot, from) => ({
+    draw: ofOneMeasure((plot, from) => ({
       type: "pie",
       ...base(from),
       label: plot.category,
       value: plot.measure,
-    }),
+    })),
   },
   {
     kind: "treemap",
     label: () => "Treemap",
     fits: grouped,
     narrows: byCategoryAndSeries,
-    draw: (plot, from) => ({
+    draw: ofOneMeasure((plot, from) => ({
       type: "treemap",
       ...base(from),
       label: plot.category,
       ...(plot.series === undefined ? {} : { group: plot.series }),
       value: plot.measure,
-    }),
+    })),
   },
   {
     kind: "heatmap",
     label: () => "Heatmap",
     fits: grouped,
     narrows: byCategoryAndSeries,
-    draw: (plot, from) => ({
+    draw: ofOneMeasure((plot, from) => ({
       type: "heatmap",
       ...base(from),
       x: plot.category,
       y: plot.series,
       value: plot.measure,
-    }),
+    })),
   },
   {
     kind: "calendar",
     label: () => "Calendar heatmap",
-    fits: (plot) => !grouped(plot) && plot.category === BUCKET,
+    fits: (plot) =>
+      oneMeasure(plot) && !grouped(plot) && plot.category === BUCKET,
     narrows: byCategory,
-    draw: (plot, from) => ({
+    draw: ofOneMeasure((plot, from) => ({
       type: "heatmap",
       ...base(from),
       x: plot.category,
       value: plot.measure,
-    }),
+    })),
   },
 ];
 
@@ -208,7 +223,10 @@ function plotOf(widget: Widget): Plot | undefined {
     case "line":
     case "area":
     case "bar":
-      return withSeries(widget.x, widget.y, widget.series);
+      return {
+        ...withSeries(widget.x, widget.y, widget.series),
+        ...(widget.compare ? { compare: true } : {}),
+      };
     case "pie":
       return { category: widget.label, measure: widget.value };
     case "treemap":
@@ -227,7 +245,7 @@ function plotOf(widget: Widget): Plot | undefined {
 
 function withSeries(
   category: string,
-  measure: string,
+  measure: string | string[],
   series: string | undefined
 ): Plot {
   return series === undefined
@@ -249,10 +267,15 @@ function cartesian(plot: Plot, from: Widget) {
   return {
     ...base(from),
     x: plot.category,
-    y: plot.measure,
-    ...(plot.series === undefined ? {} : { series: plot.series }),
+    ...plotted(plot),
     ...(target === undefined ? {} : { target }),
   };
+}
+
+function plotted({ measure, series, compare }: Plot): Plotted {
+  if (typeof measure !== "string") return { y: measure };
+  if (series !== undefined) return { y: measure, series };
+  return compare ? { y: measure, compare } : { y: measure };
 }
 
 function bar(

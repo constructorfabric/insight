@@ -19,6 +19,8 @@ import {
   type DashboardRead,
   type DashboardWidget,
   type MetricResult,
+  type SeriesNames,
+  type TableWidget,
   type Target,
   type Widget,
   type WidgetSize,
@@ -31,7 +33,7 @@ import {
   runOptions,
 } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
-import { drawsBucket } from "@/lib/custom/draws-bucket";
+import { drawsBucket, valueColumns } from "@/lib/custom/draws-bucket";
 import { bucketGrain, dailyBuckets, type Grain } from "@/lib/custom/time-range";
 import { widgetSize } from "@/lib/custom/widget-size";
 import { formatTableDate, HOURS_UNIT } from "@/lib/format";
@@ -50,11 +52,16 @@ export interface FrontxAnswer extends MetricResult {
   seriesGrid: unknown[][];
   shownRows: unknown[][];
   previous?: FrontxAnswer | null;
+  previousRows?: unknown[][];
   sparkline?: (number | null)[];
 }
 
 // INVARIANT: FrontX grid data holds at most 500 rows, and a longer list fails the cell.
 const TABLE_ROWS = 500;
+
+// INVARIANT: a sparkline or a progress bar has no width of its own, so its column sets the least width of the cell.
+const SPARKLINE_WIDTH = 120;
+const PROGRESS_WIDTH = 160;
 
 // INVARIANT: FrontX treemap data holds 1 to 60 items, labels of 1 to 80 characters and groups of 1 to 40.
 const TREEMAP_ITEMS = 60;
@@ -286,13 +293,41 @@ function chart(
   };
 }
 
+type Render = Record<string, unknown> & {
+  series_tones?: Record<string, string>;
+};
+
+// INVARIANT: FrontX dashes a line or an area only, so the period before is a dashed line also beside bars.
+const previousSeries = (previous: string) => ({
+  name: previous,
+  type: "line",
+  line_style: "dashed",
+  point_labels: "never",
+});
+
+// INVARIANT: the host adds `previousRows` only to the answer of a compared chart whose previous run answered.
+const previousPoints = (previous: string, point: PointOf) =>
+  `(has(response.previousRows) ? [{'name': ${cel(previous)}, 'points': response.previousRows.map(c, ${point("c", "0", "1")})}] : [])`;
+
+// INVARIANT: the service names each series of a line, bar or area, so the legend shows the names it checked for repeats.
+const shownName = (
+  names: SeriesNames | undefined,
+  at: number,
+  column: string,
+  name: NameOf
+) => names?.values[at] ?? name(column);
+
 function oneSeries(
-  widget: { x: string; y: string },
+  widget: { x: string; y: string; compare?: boolean },
+  names: SeriesNames | undefined,
   name: NameOf,
   kind: string,
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {}
+  render: Render = {}
 ): Drawn {
+  const drawn = { name: shownName(names, 0, widget.y, name), type: kind };
+  const previous = widget.compare === true ? names?.previous : undefined;
+
   return chart(
     widget.x,
     widget.y,
@@ -300,11 +335,49 @@ function oneSeries(
     format,
     {
       ...render,
-      series: [{ name: name(widget.y), type: kind }],
-      legend_position: "none",
+      ...(previous !== undefined
+        ? {
+            series: [drawn, previousSeries(previous)],
+            series_tones: { ...render.series_tones, [previous]: "neutral" },
+            legend_position: "bottom",
+          }
+        : { series: [drawn], legend_position: "none" }),
     },
-    (point, value) =>
-      `[{'name': ${value}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`
+    (point) => {
+      const current = `[{'name': ${cel(drawn.name)}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`;
+      return previous !== undefined
+        ? `${current} + ${previousPoints(previous, point)}`
+        : current;
+    }
+  );
+}
+
+// INVARIANT: the columns share one y axis, so the axis takes the title of no column, and the legend names each series.
+function severalSeries(
+  widget: { x: string; y: string[] },
+  names: SeriesNames | undefined,
+  name: NameOf,
+  kind: string,
+  format: ValueFormat | undefined,
+  render: Render
+): Drawn {
+  const named = widget.y.map((read, at) => shownName(names, at, read, name));
+  const line = (read: string, at: number, point: PointOf) =>
+    `{'name': ${cel(named[at])}, 'points': response.rows.map(r, ${point("r", "x", column(read))})}`;
+
+  return chart(
+    widget.x,
+    widget.y[0],
+    name,
+    format,
+    {
+      ...render,
+      y_axis: { type: "value" },
+      series: named.map((shown) => ({ name: shown, type: kind })),
+      legend_position: "bottom",
+    },
+    (point) =>
+      `[${widget.y.map((read, at) => line(read, at, point)).join(", ")}]`
   );
 }
 
@@ -417,10 +490,14 @@ function heatmap(
     };
   }
   if (!daily) {
-    return oneSeries({ x: widget.x, y: widget.value }, name, "bar", format, {
-      ...BARS,
-      value_labels: labels ? "always" : "never",
-    });
+    return oneSeries(
+      { x: widget.x, y: widget.value },
+      undefined,
+      name,
+      "bar",
+      format,
+      { ...BARS, value_labels: labels ? "always" : "never" }
+    );
   }
 
   return {
@@ -523,51 +600,115 @@ function scatter(
   };
 }
 
+// INVARIANT: FrontX fails a progress cell below 0, so the bar stops at 0.
+const share = (value: string, target: string) =>
+  `cel.bind(n, double(${value}) / ${target}, dyn(n < 0.0 ? 0.0 : n))`;
+
+function progress(value: string, of: string | number): string {
+  if (typeof of === "number")
+    return `(${value} == null ? dyn(null) : ${share(value, `double(${cel(of)})`)})`;
+
+  const target = `r[${column(of)}]`;
+  return `(${value} == null || ${target} == null || double(${target}) <= 0.0 ? dyn(null) : ${share(value, `double(${target})`)})`;
+}
+
+function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
+  const columns: Record<string, unknown>[] = [];
+  const cells: string[] = [];
+  let trend = 0;
+  const progressed = widget.columns.flatMap((entry) =>
+    typeof entry !== "string" && entry.show === "progress" ? [entry.column] : []
+  );
+  const shared = (read: string) =>
+    progressed.filter((column) => column === read).length > 1;
+
+  for (const [index, entry] of widget.columns.entries()) {
+    const key = `c${index}`;
+    if (typeof entry === "string") {
+      const shown = format(entry);
+      const at = `r[${column(entry)}]`;
+      columns.push({ key, title: name(entry), ...formatted(shown) });
+      if (isPercent(shown))
+        cells.push(number("r", column(entry), true, rounded));
+      else if (isCurrency(shown)) cells.push(number("r", column(entry)));
+      else cells.push(isDuration(shown) ? linked(at) : tableCell(at));
+    } else if (entry.show === "sparkline") {
+      columns.push({
+        key,
+        title: name(entry.column),
+        kind: "sparkline",
+        width: SPARKLINE_WIDTH,
+        ...formatted(format(entry.column)),
+      });
+      cells.push(`r[size(response.columns) + ${trend}]`);
+      trend += 1;
+    } else {
+      const target =
+        typeof entry.of === "number" ? String(entry.of) : name(entry.of);
+      columns.push({
+        key,
+        title: shared(entry.column)
+          ? `${name(entry.column)} of ${target}`
+          : name(entry.column),
+        kind: "progress",
+        above_one: "full",
+        width: PROGRESS_WIDTH,
+      });
+      cells.push(progress(`r[${column(entry.column)}]`, entry.of));
+    }
+  }
+
+  return {
+    type: "grid",
+    render: {
+      columns,
+      column_widths: "content",
+      page_sizes: [TABLE_ROWS],
+    },
+    transform: `{'rows': response.shownRows.map(r, [${cells.join(", ")}]), 'total_rows': size(response.rows)}`,
+  };
+}
+
 function drawn(
   widget: Widget,
+  names: SeriesNames | undefined,
   format: FormatOf,
   name: NameOf,
   daily: boolean,
   period?: Grain
 ): Drawn | Note {
   switch (widget.type) {
-    case "table": {
-      const formats = widget.columns.map((read) => format(read));
-      const cellOf = (read: string, shown: ValueFormat | undefined) => {
-        const at = `r[${column(read)}]`;
-        if (isPercent(shown)) return number("r", column(read), true, rounded);
-        if (isCurrency(shown)) return number("r", column(read));
-        return isDuration(shown) ? linked(at) : tableCell(at);
-      };
-      return {
-        type: "grid",
-        render: {
-          columns: widget.columns.map((read, index) => ({
-            key: `c${index}`,
-            title: name(read),
-            ...formatted(formats[index]),
-          })),
-          column_widths: "content",
-          page_sizes: [TABLE_ROWS],
-        },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((read, index) => cellOf(read, formats[index])).join(", ")}]), 'total_rows': size(response.rows)}`,
-      };
-    }
+    case "table":
+      return table(widget, format, name);
     case "line":
     case "area": {
-      const shown = format(widget.y);
+      const shown = format(...valueColumns(widget.y));
       const lines = targetLines(widget.target, isPercent(shown));
       const labels = widget.labels !== false;
       const values = labels
         ? { point_labels: "always", ...(shown ? {} : ONE_DECIMAL_LABELS) }
         : {};
-      if (!widget.series) {
-        return oneSeries(widget, name, widget.type, shown, {
-          ...lines,
-          ...values,
-        });
+      // INVARIANT: lines can meet at one x, where no step parts their labels, so of several lines only a stacked area writes values.
+      if (typeof widget.y !== "string") {
+        return severalSeries(
+          { x: widget.x, y: widget.y },
+          names,
+          name,
+          widget.type,
+          shown,
+          lines
+        );
       }
-      // INVARIANT: lines can meet at one x, where no step parts their labels, so only a stacked area writes its totals.
+      if (!widget.series) {
+        return oneSeries(
+          { x: widget.x, y: widget.y, compare: widget.compare },
+          names,
+          name,
+          widget.type,
+          shown,
+          { ...lines, ...values }
+        );
+      }
       return seriesPerValue({ ...widget, series: widget.series }, name, shown, {
         ...lines,
         unlisted_type: widget.type,
@@ -577,12 +718,12 @@ function drawn(
       });
     }
     case "bar": {
-      const shown = format(widget.y);
+      const shown = format(...valueColumns(widget.y));
       const share = widget.series !== undefined && widget.stack === "percent";
       const labels = widget.labels !== false;
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
       const width = labels && isDuration(shown) ? {} : BARS;
-      const render = {
+      const render: Render = {
         ...width,
         ...(labels && !shown ? ONE_DECIMAL_LABELS : {}),
         ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
@@ -590,6 +731,17 @@ function drawn(
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
       };
+      const bars = { ...render, value_labels: labels ? "always" : "never" };
+      if (typeof widget.y !== "string") {
+        return severalSeries(
+          { x: widget.x, y: widget.y },
+          names,
+          name,
+          "bar",
+          shown,
+          bars
+        );
+      }
       if (widget.series) {
         return seriesPerValue(
           { ...widget, series: widget.series },
@@ -604,10 +756,14 @@ function drawn(
           }
         );
       }
-      return oneSeries(widget, name, "bar", shown, {
-        ...render,
-        value_labels: labels ? "always" : "never",
-      });
+      return oneSeries(
+        { x: widget.x, y: widget.y, compare: widget.compare },
+        names,
+        name,
+        "bar",
+        shown,
+        bars
+      );
     }
     case "stat": {
       const shown = format(widget.value);
@@ -822,6 +978,7 @@ export function frontxBoard(
 
     const shape = drawn(
       widget.body,
+      widget.series_names,
       formatOf(widget),
       nameOf(widget),
       daily,

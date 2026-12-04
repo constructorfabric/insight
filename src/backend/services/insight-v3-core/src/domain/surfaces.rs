@@ -9,7 +9,7 @@ use crate::domain::datasets::{self, Datasets};
 use crate::domain::definition::arriving::Arriving;
 use crate::domain::definition::{
     Change, Definition, DefinitionId, DefinitionKind, DefinitionLabel, DefinitionStoreError,
-    LibraryEntry, LibraryKind, LibraryPage, ListedPage, Page, StoredDefinition,
+    LibraryEntry, LibraryKind, LibraryPage, ListedPage, Lookup as _, Page, StoredDefinition,
 };
 use crate::domain::folders::DefinitionStore;
 use crate::domain::kinds::dashboard::Item;
@@ -43,6 +43,8 @@ pub(crate) enum CustomError {
     NotOwner,
     #[error("{}", in_use(.used_by, *.hidden))]
     InUse { used_by: Vec<String>, hidden: u64 },
+    #[error("widget `{widget}` draws this metric, and this change breaks it: {rule}")]
+    BreaksWidget { widget: String, rule: WidgetError },
     #[error(transparent)]
     Widget(WidgetError),
     #[error("definition body is not valid: {0}")]
@@ -90,6 +92,7 @@ impl CustomError {
             | Self::NotEditor
             | Self::NotOwner
             | Self::InUse { .. }
+            | Self::BreaksWidget { .. }
             | Self::Widget(_)
             | Self::Body(_)
             | Self::Range(_)
@@ -325,8 +328,76 @@ impl<'a> Surfaces<'a> {
         let body = &kinds::stored(kind, body);
         kinds::check(kind, body, self.definitions, self.datasets, self.over).await?;
         self.keeps_its_personal_settings(kind, id, body).await?;
+        let replaced = [Definition::new(kind, id.clone(), body.clone())];
+        self.keeps_its_widgets(&replaced).await?;
 
         self.store_replacing(kind, id, name, body).await
+    }
+
+    pub(super) async fn keeps_its_widgets(&self, batch: &[Definition]) -> Result<(), CustomError> {
+        let arriving = Arriving::new(self.definitions, batch);
+        let metrics = batch
+            .iter()
+            .filter(|arriving| arriving.kind == DefinitionKind::Metric);
+
+        for metric in metrics {
+            let drawing = self
+                .holders_among(DefinitionKind::Widget, DefinitionKind::Metric, &metric.id)
+                .await?;
+            for widget in drawing {
+                self.still_drawn(&arriving, widget).await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn still_drawn(
+        &self,
+        arriving: &Arriving<'_>,
+        widget: Holder,
+    ) -> Result<(), CustomError> {
+        let Ok(id) = DefinitionId::parse(&widget.id) else {
+            return Ok(());
+        };
+        let Some(body) = arriving
+            .get(DefinitionKind::Widget, &id)
+            .await
+            .map_err(CustomError::Store)?
+        else {
+            return Ok(());
+        };
+
+        let after = kinds::check(
+            DefinitionKind::Widget,
+            &body,
+            arriving,
+            self.datasets,
+            self.over,
+        )
+        .await;
+        let rule = match after {
+            Ok(()) => return Ok(()),
+            Err(KindError::Widget(rule)) => rule,
+            Err(other) => return Err(other.into()),
+        };
+
+        let before = kinds::check(
+            DefinitionKind::Widget,
+            &body,
+            self.definitions,
+            self.datasets,
+            self.over,
+        )
+        .await;
+        match before {
+            Ok(()) => Err(CustomError::BreaksWidget {
+                widget: widget.name,
+                rule,
+            }),
+            Err(KindError::Widget(_)) => Ok(()),
+            Err(other) => Err(other.into()),
+        }
     }
 
     async fn keeps_its_personal_settings(

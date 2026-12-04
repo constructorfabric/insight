@@ -1,18 +1,23 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 
 use super::{Bounds, Window};
 
 const MAX_PERIODS: u32 = 2_000;
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Period {
     pub(crate) start: DateTime<Utc>,
     pub(crate) end: DateTime<Utc>,
     pub(crate) complete: bool,
-    pub(crate) row: Option<usize>,
+    pub(crate) rows: Vec<usize>,
+}
+
+impl Period {
+    pub(crate) fn row(&self) -> Option<usize> {
+        self.rows.first().copied()
+    }
 }
 
 impl Window {
@@ -30,10 +35,10 @@ impl Window {
             return None;
         };
 
-        let mut first_rows = HashMap::new();
+        let mut rows_of: HashMap<DateTime<Utc>, Vec<usize>> = HashMap::new();
         for (row, bucket) in buckets.iter().enumerate() {
             if let Some(start) = bucket {
-                first_rows.entry(*start).or_insert(row);
+                rows_of.entry(*start).or_default().push(row);
             }
         }
 
@@ -41,7 +46,7 @@ impl Window {
             Bounds::Finite { from, to } => (Some(from), to),
             Bounds::Unbounded => (None, now),
         };
-        let Some(opening) = from.or_else(|| first_rows.keys().min().copied()) else {
+        let Some(opening) = from.or_else(|| rows_of.keys().min().copied()) else {
             return Some(Vec::new());
         };
         let completed_by = to.min(now);
@@ -61,7 +66,7 @@ impl Window {
                 start,
                 end,
                 complete: from.is_none_or(|from| from <= start) && end <= completed_by,
-                row: first_rows.get(&start).copied(),
+                rows: rows_of.remove(&start).unwrap_or_default(),
             });
             start = end;
         }

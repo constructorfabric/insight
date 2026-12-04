@@ -567,7 +567,7 @@ fn a_filled_answer_gives_each_period_of_its_window_its_own_row() {
             Some(grid.rows_per_series),
             "{token}"
         );
-        let rows: Vec<Option<usize>> = periods.iter().map(|period| period.row).collect();
+        let rows: Vec<Option<usize>> = periods.iter().map(Period::row).collect();
         assert_eq!(
             rows,
             (0..buckets.len()).map(Some).collect::<Vec<_>>(),

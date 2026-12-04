@@ -1,4 +1,6 @@
+mod chart;
 mod description;
+mod table;
 
 use std::collections::BTreeMap;
 
@@ -14,8 +16,12 @@ use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
+use crate::domain::query::metric_query::{ColumnKind, FieldLabel, MetricQuery};
+
+pub(crate) use chart::SeriesNames;
+use chart::{Chart, Values};
 use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
+use table::TableColumn;
 
 const FEWEST_STAGES: usize = 2;
 const MOST_STAGES: usize = 12;
@@ -110,16 +116,18 @@ enum Widget {
     Table {
         metric: String,
         #[serde(default)]
-        columns: Vec<String>,
+        columns: Vec<TableColumn>,
         #[serde(default)]
         detail: Option<String>,
     },
     Line {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -135,9 +143,11 @@ enum Widget {
     Bar {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -167,9 +177,11 @@ enum Widget {
     Area {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -318,10 +330,15 @@ impl Widget {
 
     fn columns(&self) -> Vec<&str> {
         match self {
-            Self::Table { columns, .. } => columns.iter().map(String::as_str).collect(),
+            Self::Table { columns, .. } => columns.iter().flat_map(TableColumn::names).collect(),
             Self::Line { x, y, series, .. }
             | Self::Bar { x, y, series, .. }
-            | Self::Area { x, y, series, .. } => present([Some(x), Some(y), series.as_ref()]),
+            | Self::Area { x, y, series, .. } => {
+                let mut drawn = vec![x.as_str()];
+                drawn.extend(y.columns());
+                drawn.extend(series.as_deref());
+                drawn
+            }
             Self::Stat { value, .. } => vec![value.as_str()],
             Self::Pie { label, value, .. } => vec![label.as_str(), value.as_str()],
             Self::Heatmap { x, y, value, .. } => present([Some(x), y.as_ref(), Some(value)]),
@@ -349,7 +366,48 @@ impl Widget {
         }
     }
 
+    fn chart(&self) -> Option<Chart<'_>> {
+        match self {
+            Self::Line {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            }
+            | Self::Bar {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            }
+            | Self::Area {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            } => Some(Chart {
+                x,
+                y,
+                series: series.as_deref(),
+                compare: *compare,
+            }),
+            Self::Table { .. }
+            | Self::Stat { .. }
+            | Self::Pie { .. }
+            | Self::Heatmap { .. }
+            | Self::Funnel { .. }
+            | Self::Treemap { .. }
+            | Self::Scatter { .. } => None,
+        }
+    }
+
     fn check_shape(&self) -> Result<(), WidgetError> {
+        if let Some(chart) = self.chart() {
+            chart.check_shape()?;
+        }
         if let Self::Bar {
             stack: Some(Stack::Percent),
             series: None,
@@ -365,6 +423,9 @@ impl Widget {
         }
         if let Self::Funnel { stages, .. } = self {
             check_stages(stages)?;
+        }
+        if let Self::Table { columns, .. } = self {
+            table::check_shape(columns)?;
         }
 
         Ok(())
@@ -384,6 +445,9 @@ impl Widget {
                 return Err(WidgetError::PeriodsOfManyRows(self.metric().to_owned()));
             }
         }
+        if self.chart().is_some_and(|chart| chart.compare) && !metric.answers_one_row_per_bucket() {
+            return Err(WidgetError::CompareOfManyRows(self.metric().to_owned()));
+        }
 
         let available = metric.column_names(clocked);
 
@@ -400,11 +464,25 @@ impl Widget {
                 });
             }
         }
+        if let Self::Table { columns, .. } = self {
+            table::check_against(columns, self.metric(), metric, clocked)?;
+        }
+        if let Some(chart) = self.chart() {
+            chart.check_names(&metric.labels())?;
+        }
 
         Ok(())
     }
 
     fn check_kinds(&self, kinds: &[(String, ColumnKind)]) -> Result<(), WidgetError> {
+        if let Self::Table { columns, .. } = self {
+            return table::check_kinds(columns, self.metric(), kinds);
+        }
+
+        if let Some(chart) = self.chart() {
+            return chart.check_kinds(kinds, self.metric());
+        }
+
         let Self::Stat { metric, value, .. } = self else {
             return Ok(());
         };
@@ -476,6 +554,8 @@ pub(crate) enum WidgetError {
          `heatmap`, `funnel`, `treemap` or `scatter`, and the columns that type draws: columns \
          for a table, x and y for a line, bar, area or scatter, value for a stat, label and \
          value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
+         table column is a column name, {{\"column\": <name>, \"show\": \"sparkline\"}} or \
+         {{\"column\": <name>, \"show\": \"progress\", \"of\": <column or number>}}; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
          to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
@@ -483,7 +563,10 @@ pub(crate) enum WidgetError {
          `series` column to draw one line per value; a line, bar or area may add a `target` \
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \
-         `danger`, `warning`, `info` or `neutral`; a stat may add `compare` with `better` of `higher`, `lower` \
+         `danger`, `warning`, `info` or `neutral`; a line, bar or area may name a list of 2 to 8 \
+         number columns as `y`, one series each, in place of one column; a line, bar or area \
+         with `x` of `bucket`, one `y` column and no `series` may add `compare: true` to draw \
+         the period before as a dashed line; a stat may add `compare` with `better` of `higher`, `lower` \
          or `neutral`, and `value_of` of `range` or `last_period`"
     )]
     Shape(#[from] serde_json::Error),
@@ -498,17 +581,75 @@ pub(crate) enum WidgetError {
     PeriodsWithoutClock(String),
     #[error(
         "a stat with `value_of: \"last_period\"` reads one row for each period, so its metric \
-         must aggregate its fields with no `group_by` and no `limit`; `{0}` does not"
+         must aggregate its fields with no `group_by` other than `bucket` and no `limit`; `{0}` \
+         does not"
     )]
     PeriodsOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
     StackWithoutSeries,
+    #[error(
+        "a line, bar or area draws a list of `y` columns, one series each, or one `y` column \
+         split by `series`; this one names a list and a `series`"
+    )]
+    ValuesWithSeries,
+    #[error("a list of `y` columns names 2 to 8 columns; this one names {0}")]
+    ValueCount(usize),
+    #[error("`{0}` is in the list of `y` columns twice; each column is one series, named once")]
+    RepeatedValue(String),
+    #[error(
+        "a chart with `compare` draws the period before at the same bucket of its range, so its \
+         `x` is `bucket`; this one names `{0}`"
+    )]
+    CompareNotByBucket(String),
+    #[error(
+        "a chart with `compare` draws one `y` column and no `series`, and the period before as \
+         one more series"
+    )]
+    CompareSplit,
+    #[error(
+        "a chart with `compare` matches each period to the period before by one row each, so its \
+         metric must aggregate its fields with no `group_by` other than `bucket` and no `limit`; \
+         `{0}` does not"
+    )]
+    CompareOfManyRows(String),
+    #[error(
+        "the legend names each series of a chart once, and `{0}` names two; give one `y` column \
+         another `label` in its metric"
+    )]
+    RepeatedSeriesName(String),
     #[error("a heatmap without `y` is a calendar, so its `x` is `bucket`; this one names `{0}`")]
     CalendarNotByBucket(String),
     #[error("a funnel draws 2 to 12 stages; this one names {0}")]
     FunnelStages(usize),
     #[error("`{0}` is a stage of this funnel twice; each stage is one column, named once")]
     RepeatedStage(String),
+    #[error(
+        "a sparkline draws its column bucket by bucket, so the metric needs a time source; \
+         `{0}` has none"
+    )]
+    SparklineWithoutClock(String),
+    #[error(
+        "a sparkline reads every bucket of each row, and a `limit` cuts those rows, so its \
+         metric names no `limit`; `{0}` does"
+    )]
+    SparklineOfLimitedRows(String),
+    #[error(
+        "a sparkline draws one value of each row for each bucket, so its column is an aggregated \
+         field of a metric that groups its rows; `{column}` of metric `{metric}` is not"
+    )]
+    SparklineNotAggregated { column: String, metric: String },
+    #[error(
+        "a table with a sparkline draws one row for all the buckets of its range, so `bucket` \
+         is not one of its columns"
+    )]
+    SparklineBesideBucket,
+    #[error("a progress column draws its value against an `of` above 0")]
+    ProgressMaximum,
+    #[error(
+        "`{column}` of metric `{metric}` is not a number, so a list of `y` columns, a sparkline \
+         or a progress column cannot draw it"
+    )]
+    NotANumber { column: String, metric: String },
     #[error("`{column}` is not a column of metric `{metric}`; its columns are: {available}")]
     UnknownColumn {
         column: String,
@@ -664,6 +805,23 @@ pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
         .into_iter()
         .map(|(role, column)| (role, column.to_owned()))
         .collect()
+}
+
+pub(crate) fn series_names(
+    body: &Value,
+    labels: &BTreeMap<String, FieldLabel>,
+) -> Option<SeriesNames> {
+    let widget = Widget::deserialize(body).ok()?;
+
+    widget.chart()?.names(labels)
+}
+
+pub(crate) fn draws_trends(body: &Value) -> bool {
+    let Ok(Widget::Table { columns, .. }) = Widget::deserialize(body) else {
+        return false;
+    };
+
+    columns.iter().any(TableColumn::draws_a_sparkline)
 }
 
 pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {
