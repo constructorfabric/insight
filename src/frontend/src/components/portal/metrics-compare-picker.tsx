@@ -90,6 +90,7 @@ export function MetricsComparePicker({
       <PopoverContent align={align} className="w-80">
         <ToggleGroup
           spacing={0}
+          variant="outline"
           value={[mode]}
           onValueChange={(values) => {
             const next = Array.isArray(values) ? values[0] : values;
@@ -97,10 +98,10 @@ export function MetricsComparePicker({
           }}
           className="w-full"
         >
-          <ToggleGroupItem value="people" className="flex-1 aria-pressed:bg-selection-subtle">
+          <ToggleGroupItem value="people" className="flex-1">
             {t("metrics_view.mode_people")}
           </ToggleGroupItem>
-          <ToggleGroupItem value="team" className="flex-1 aria-pressed:bg-selection-subtle">
+          <ToggleGroupItem value="team" className="flex-1">
             {t("metrics_view.mode_team_time")}
           </ToggleGroupItem>
         </ToggleGroup>

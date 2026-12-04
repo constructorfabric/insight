@@ -60,6 +60,7 @@ export function RangePicker({ offered, selected, onSelect }: RangePickerProps) {
       }}
       variant="outline"
       size="default"
+      aria-label="Date range"
       // WORKAROUND: the kit's group ships `w-fit`, which overflows instead of wrapping.
       className="max-w-full min-w-0 flex-wrap"
     >
