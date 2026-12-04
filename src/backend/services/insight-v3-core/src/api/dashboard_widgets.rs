@@ -157,7 +157,7 @@ pub(crate) fn register_routes(
         .param(dashboard())
         .json_response(
             StatusCode::OK,
-            "Each widget's id, name and body, the clock, percent columns, duration units, column labels and the currency of each money column of the metric it draws, and the clock of its detail metric",
+            "Each widget's id, name and body, the clock, percent columns, duration units, column labels and the currency of each money column and the grain of the metric it draws, and the clock of its detail metric",
         )
         .error_403(openapi)
         .error_404(openapi)
@@ -278,13 +278,24 @@ async fn drill_widget(
     let caller = crate::api::caller(&state, &headers, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
-    let drawn = state
-        .surfaces(caller)
+    let surfaces = state.surfaces(caller);
+    let readying = |error| readying_error(caller, &dashboard, &widget, error);
+    let drawn = surfaces
         .drawn_metric(&dashboard, &widget, Reading::Drilled)
         .await
-        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
+        .map_err(&readying)?;
+    // INVARIANT: a point names a bucket of the metric the widget draws, so the grain of that metric reads it.
+    let shown = surfaces
+        .drawn_metric(&dashboard, &widget, Reading::Drawn)
+        .await
+        .map_err(&readying)?;
+    let grain = state
+        .metric_runs()
+        .grain_of(&shown.metric)
+        .await
+        .map_err(&readying)?;
 
-    metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles).await
+    metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles, grain).await
 }
 
 #[cfg(test)]

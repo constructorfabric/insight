@@ -426,6 +426,24 @@ fn a_widget_that_a_click_does_not_narrow_takes_any_detail() {
 }
 
 #[test]
+fn a_scatter_with_a_label_or_a_series_narrows_its_detail_by_those_alone() {
+    let by_label = widget(json!({
+        "type": "scatter", "metric": "per_day", "detail": "line_events",
+        "x": "total_lines", "y": "authors", "label": "day"
+    }));
+    let unnamed = widget(json!({
+        "type": "scatter", "metric": "per_day", "detail": "line_events",
+        "x": "total_lines", "y": "authors"
+    }));
+
+    assert!(by_label.check_detail_against(&detail(), CLOCKLESS).is_ok());
+    assert!(matches!(
+        unnamed.check_detail_against(&detail(), CLOCKLESS),
+        Err(WidgetError::DetailLacksColumn { ref column, .. }) if column == "total_lines"
+    ));
+}
+
+#[test]
 fn a_chart_over_time_needs_a_detail_a_window_can_bucket() {
     let drawn = widget(json!({
         "type": "line", "metric": "events_over_time", "detail": "line_events",

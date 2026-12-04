@@ -76,7 +76,7 @@ fn commits() -> Value {
     })
 }
 
-fn metrics() -> [(&'static str, Value); 6] {
+fn metrics() -> [(&'static str, Value); 7] {
     let count = json!({ "agg": "count", "type": "int", "as_name": "total" });
     let team = json!({ "field": "team", "type": "string", "as_name": "team" });
     let outcome = json!({ "field": "outcome", "type": "string", "as_name": "outcome" });
@@ -106,6 +106,13 @@ fn metrics() -> [(&'static str, Value); 6] {
             json!({ "dataset": "commits", "time": { "field": "occurred_at" }, "fields": [count] }),
         ),
         (
+            "per-month",
+            json!({
+                "dataset": "commits", "time": { "field": "occurred_at" }, "grain": "month",
+                "fields": [count]
+            }),
+        ),
+        (
             "per-day-capped",
             json!({
                 "dataset": "commits", "time": { "field": "occurred_at" }, "max_range": "P31D",
@@ -123,7 +130,7 @@ fn metrics() -> [(&'static str, Value); 6] {
     ]
 }
 
-fn widgets() -> [(&'static str, Value); 7] {
+fn widgets() -> [(&'static str, Value); 10] {
     [
         (
             "by-team",
@@ -149,6 +156,24 @@ fn widgets() -> [(&'static str, Value); 7] {
         (
             "daily",
             json!({ "type": "bar", "metric": "per-day", "x": "bucket", "y": "total" }),
+        ),
+        (
+            "monthly",
+            json!({ "type": "bar", "metric": "per-month", "x": "bucket", "y": "total" }),
+        ),
+        (
+            "monthly-detailed",
+            json!({
+                "type": "bar", "metric": "per-month", "x": "bucket", "y": "total",
+                "detail": "per-day"
+            }),
+        ),
+        (
+            "daily-detailed-monthly",
+            json!({
+                "type": "bar", "metric": "per-day", "x": "bucket", "y": "total",
+                "detail": "per-month"
+            }),
         ),
         (
             "capped-daily",

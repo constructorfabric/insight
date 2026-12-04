@@ -81,6 +81,7 @@ export function bucketGrain(range: string): Grain | undefined {
   return edge?.grain;
 }
 
-export function dailyBuckets(range: string | undefined): boolean {
-  return range !== undefined && bucketGrain(range) === "day";
+// INVARIANT: a metric that fixes its grain buckets by it whatever the range, as the service does.
+export function dailyBuckets(range: string | undefined, fixed?: Grain): boolean {
+  return range !== undefined && (fixed ?? bucketGrain(range)) === "day";
 }

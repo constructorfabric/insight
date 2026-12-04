@@ -14,7 +14,7 @@ use super::definition::DefinitionId;
 use super::kinds::widget::Role;
 use super::metric_run::{MetricRuns, Source};
 use super::query::metric_query::{ColumnKind, CompiledQuery, MetricRunner, Unit};
-use super::query::time_window::{Window, WindowRequest};
+use super::query::time_window::{Grain, Window, WindowRequest};
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 
@@ -28,6 +28,7 @@ pub(crate) const MAX_PAGE_ROWS: usize = 250;
 #[derive(Debug)]
 pub(crate) struct Asked {
     pub(crate) window: WindowRequest,
+    pub(crate) grain: Option<Grain>,
     pub(crate) range: Option<String>,
     pub(crate) bucket: Option<bool>,
     pub(crate) sort: Option<Sort>,
@@ -118,7 +119,7 @@ impl<'a> Drilldowns<'a> {
                 MetricRuns::resolve(&asked.window, Utc::now()).map_err(DrilldownError::Custom)?
             }
         };
-        let window = asked.point.window(window)?;
+        let window = asked.point.window(window.grained(asked.grain))?;
         let prepared = self
             .runs
             .prepare(name, &window, self.links)

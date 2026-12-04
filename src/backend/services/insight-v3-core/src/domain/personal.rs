@@ -92,6 +92,11 @@ pub(crate) enum SettingsError {
     #[error("the personal settings name value field `{0}`, which is not a number")]
     NotANumber(String),
     #[error(
+        "the personal settings name value field `{0}`, which reads `agg: last`; a personal \
+         value reads a count, a sum, an average, a minimum, a maximum, a percentile or a divide"
+    )]
+    LastValue(String),
+    #[error(
         "the personal settings name value field `{0}`, which divides a field \
          that carries no `agg`, so it gives no one value per person"
     )]
@@ -158,13 +163,16 @@ impl PersonalSettings {
         if !person.carries_a_person() {
             return Err(SettingsError::NoPersonHandle(self.person_field.clone()));
         }
-        if calculation(person).is_some() {
+        if person.agg().is_some() || person.divides() {
             return Err(SettingsError::AggregatedPerson(self.person_field.clone()));
         }
 
         let value = query
             .output(&self.value_field, declaration)
             .ok_or_else(|| SettingsError::NoValueField(self.value_field.clone()))?;
+        if value.agg() == Some(Agg::Last) {
+            return Err(SettingsError::LastValue(self.value_field.clone()));
+        }
         let calculation = calculation(value)
             .ok_or_else(|| SettingsError::NotAggregated(self.value_field.clone()))?;
         if value.divides() && !query.aggregates(&self.value_field) {
@@ -187,14 +195,15 @@ fn calculation(output: Output<'_>) -> Option<Calculation> {
         });
     }
 
-    output.agg().map(|agg| match agg {
-        Agg::Count => Calculation::Count,
-        Agg::CountDistinct => Calculation::CountDistinct,
-        Agg::Sum => Calculation::Sum,
-        Agg::Avg => Calculation::Avg,
-        Agg::Min => Calculation::Min,
-        Agg::Max => Calculation::Max,
-        Agg::Percentile(_) => Calculation::Percentile,
+    output.agg().and_then(|agg| match agg {
+        Agg::Count => Some(Calculation::Count),
+        Agg::CountDistinct => Some(Calculation::CountDistinct),
+        Agg::Sum => Some(Calculation::Sum),
+        Agg::Avg => Some(Calculation::Avg),
+        Agg::Min => Some(Calculation::Min),
+        Agg::Max => Some(Calculation::Max),
+        Agg::Percentile(_) => Some(Calculation::Percentile),
+        Agg::Last => None,
     })
 }
 

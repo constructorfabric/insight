@@ -503,10 +503,28 @@ impl Widget {
         })
     }
 
+    // INVARIANT: a scatter with a `label` or a `series` points at a mark by those, as markPoint in
+    // mark-point.ts does, so its detail needs no column for the measures on its axes.
+    fn pointed_roles(&self) -> Vec<(Role, &str)> {
+        let named = matches!(
+            self,
+            Self::Scatter { label, series, .. } if label.is_some() || series.is_some()
+        );
+        let roles = self.roles();
+        if !named {
+            return roles;
+        }
+
+        roles
+            .into_iter()
+            .filter(|(role, _)| matches!(role, Role::Label | Role::Series))
+            .collect()
+    }
+
     fn check_detail_against(&self, detail: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
         let available = detail.column_names(clocked);
 
-        for (_, column) in self.roles() {
+        for (_, column) in self.pointed_roles() {
             if !available.iter().any(|name| name == column) {
                 return Err(WidgetError::DetailLacksColumn {
                     column: column.to_owned(),

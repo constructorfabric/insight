@@ -236,6 +236,15 @@ describe("a stat card over its last period", () => {
       "inf",
       { reference_label: "since the month before" },
     ],
+    [
+      "names the grain its metric fixes over the grain of the range",
+      { ...LAST, grain: "month" },
+      "PQC",
+      {
+        value_label: "runs, last full month",
+        reference_label: "since the month before",
+      },
+    ],
   ])("%s", (_, widget, range, render) => {
     expect(cellOf(widget, range).render).toMatchObject(render);
   });

@@ -161,14 +161,19 @@ fn reaches_past_the_declaration(metric: &MetricQuery) -> Result<(), KindError> {
         reached
             .into_iter()
             .map(|(at, key)| {
-                Violation::new(
-                    at,
-                    Reason::NotAdmissible,
+                let reason = if key == "person" {
+                    "a metric over a dataset takes its people from the dataset: a field the \
+                     dataset declares with `person` resolves to its person already, so leave \
+                     out `person`, and declare `person` on the dataset field to resolve one it \
+                     does not"
+                        .to_owned()
+                } else {
                     format!(
                         "a metric over a dataset names a declared `field`; \
                          `{key}` reads the record itself"
-                    ),
-                )
+                    )
+                };
+                Violation::new(at, Reason::NotAdmissible, reason)
             })
             .collect(),
     ))

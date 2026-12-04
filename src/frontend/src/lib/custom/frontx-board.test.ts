@@ -1342,14 +1342,19 @@ describe("frontxBoard x values", () => {
   } satisfies Widget;
   const STACKED: Widget = { ...BAR, series: "outcome" };
 
-  function xs(body: Widget, values: unknown[]): unknown[] {
+  function xs(
+    body: Widget,
+    values: unknown[],
+    grain?: FrontxAnswer["grain"]
+  ): unknown[] {
     const columns = [
       body.type === "line" ? "bucket" : "day",
       "runs",
       "outcome",
     ];
     const rows = values.map((value) => [value, 1, "ok"]);
-    const { data } = drawnData(body, [], { columns, rows });
+    const answer = { columns, rows, grain };
+    const { data } = drawnData(body, [], answer);
 
     return (data as { series: { points: { x: unknown }[] }[] }).series.flatMap(
       (series) => series.points.map((point) => point.x)
@@ -1390,8 +1395,47 @@ describe("frontxBoard x values", () => {
         "May 8",
       ]);
       expect(xs(body, ["2023-05-01"]), kind).toEqual(["May 1"]);
+      expect(
+        xs(body, ["2023-04-20", "2023-05-01", "2023-06-01 00:00:00"]),
+        kind
+      ).toEqual(["Apr 2023", "May 2023", "Jun 2023"]);
+      expect(xs(body, ["2023-04-30", "2023-05-01"]), kind).toEqual([
+        "Apr 30",
+        "May 1",
+      ]);
     }
   );
+
+  it.each<[string, Widget]>([
+    ["line over buckets", LINE],
+    ["bar", BAR],
+    ["bar with a series column", STACKED],
+  ])("writes the hour for hourly buckets of a %s", (kind, body) => {
+    expect(
+      xs(
+        body,
+        ["2026-11-03 00:00:00", "2026-11-03 01:00:00", "2026-11-03 23:00:00"],
+        "hour"
+      ),
+      kind
+    ).toEqual(["00:00", "01:00", "23:00"]);
+    expect(
+      xs(body, ["2026-11-03 23:00:00", "2026-11-04 00:00:00"], "hour"),
+      kind
+    ).toEqual(["Nov 3 23:00", "Nov 4 00:00"]);
+    expect(
+      xs(body, ["2026-11-03 00:00:00", "2026-11-04 00:00:00"], "hour"),
+      `${kind}: hours that all fall at midnight`
+    ).toEqual(["Nov 3 00:00", "Nov 4 00:00"]);
+    expect(
+      xs(body, ["2025-11-03 14:00:00", "2026-11-03 14:00:00"], "hour"),
+      `${kind}: one hour and day in two years`
+    ).toEqual(["Nov 3, 2025 14:00", "Nov 3, 2026 14:00"]);
+    expect(
+      xs(body, ["2026-11-03 00:00:00", "2026-11-04 00:00:00"], "day"),
+      `${kind}: daily buckets`
+    ).toEqual(["Nov 3", "Nov 4"]);
+  });
 
   it("leaves a string that only starts like a date with no real month as it is", () => {
     expect(xs(BAR, ["2026-13-01", "2026-00-10"])).toEqual([

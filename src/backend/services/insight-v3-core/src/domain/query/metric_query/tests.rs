@@ -191,13 +191,35 @@ fn an_unbucketed_window_keeps_its_half_open_predicates() {
 }
 
 #[test]
-fn a_clock_cannot_also_be_a_filter_and_bucket_is_reserved() {
+fn a_filter_or_a_condition_on_the_clock_narrows_the_rows_inside_the_window() {
     let filtered = query(json!({
         "table": "events",
-        "time": { "json": "occurred_at" },
-        "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
-        "filters": [{ "json": "occurred_at", "type": "string", "op": "gte", "value": "synthetic" }]
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "agg": "count", "type": "int", "as_name": "total" },
+            { "agg": "count", "type": "int", "as_name": "late",
+              "when": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "2026-09-08" }] }
+        ],
+        "filters": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "2026-09-05" }]
     }));
+
+    let compiled = compiled(&filtered, "P7D", true, TableEngine::MergeTree);
+
+    let sql = &compiled.sql;
+    assert!(
+        sql.contains("countIf(`occurred_at` >= ?) AS `late`"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(
+            "`occurred_at` < fromUnixTimestamp64Milli(?, 'UTC') AND `occurred_at` >= ? GROUP BY"
+        ),
+        "{sql}"
+    );
+}
+
+#[test]
+fn bucket_is_reserved_for_the_bucket_of_a_windowed_run() {
     let colliding = query(json!({
         "table": "events",
         "time": { "column": "occurred_at" },
@@ -206,15 +228,6 @@ fn a_clock_cannot_also_be_a_filter_and_bucket_is_reserved() {
     }));
 
     assert!(matches!(
-        filtered.compile_window(
-            &people(),
-            &window("P7D", true),
-            TableEngine::MergeTree,
-            None
-        ),
-        Err(MetricQueryError::ClockFilter(_))
-    ));
-    assert!(matches!(
         colliding.compile_window(
             &people(),
             &window("P7D", true),
@@ -222,28 +235,6 @@ fn a_clock_cannot_also_be_a_filter_and_bucket_is_reserved() {
             None
         ),
         Err(MetricQueryError::BucketAlias)
-    ));
-}
-
-#[test]
-fn a_clock_cannot_be_reused_by_an_aggregate_condition() {
-    let metric = query(json!({
-        "table": "events",
-        "time": { "column": "occurred_at" },
-        "fields": [{
-            "agg": "count", "type": "int", "as_name": "total",
-            "when": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "synthetic" }]
-        }]
-    }));
-
-    assert!(matches!(
-        metric.compile_window(
-            &people(),
-            &window("P7D", true),
-            TableEngine::MergeTree,
-            None
-        ),
-        Err(MetricQueryError::ClockFilter(_))
     ));
 }
 
@@ -264,6 +255,47 @@ fn a_direct_window_on_a_clockless_metric_is_refused() {
         Err(MetricQueryError::ClocklessWindow)
     ));
     assert!(metric.compile(&people()).is_ok());
+}
+
+#[test]
+fn a_refused_field_names_its_place_and_a_divide_with_no_type_says_what_to_add() {
+    let cases = [
+        (
+            json!({ "divide": ["spend", "runs"], "as_name": "per_run" }),
+            "fields[2] `per_run` has no `type`; a `divide` answers a number",
+        ),
+        (
+            json!({ "column": "cost", "type": "number", "as_name": "cost" }),
+            "fields[2] `cost`: unknown variant `number`",
+        ),
+    ];
+
+    for (field, said) in cases {
+        let body = json!({
+            "table": "silver.runs",
+            "fields": [
+                { "column": "cost", "type": "float", "agg": "sum", "as_name": "spend" },
+                { "agg": "count", "type": "int", "as_name": "runs" },
+                field
+            ]
+        });
+
+        let refusal = serde_json::from_value::<MetricQuery>(body)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+
+        assert!(refusal.contains(said), "should say `{said}`: {refusal}");
+    }
+}
+
+#[test]
+fn a_window_on_a_metric_with_no_time_source_says_how_to_add_one() {
+    assert!(
+        MetricQueryError::ClocklessWindow
+            .to_string()
+            .contains("add `time` naming the column that dates each row")
+    );
 }
 
 #[test]
@@ -557,7 +589,7 @@ fn merged_by_author(person: &str) -> MetricQuery {
 }
 
 #[test]
-fn a_field_aggregates_only_what_its_own_condition_matches() {
+fn a_field_aggregates_only_what_its_own_condition_matches_and_a_sum_of_no_match_is_zero() {
     let metric = query(json!({
         "database": "insight",
         "table": "ci_metric_observations",
@@ -580,7 +612,7 @@ fn a_field_aggregates_only_what_its_own_condition_matches() {
     assert!(
         compiled
             .sql
-            .contains("sumIf(`value`, `measure_key` = ?) AS `passed`"),
+            .contains("ifNull(sumIf(`value`, `measure_key` = ?), 0) AS `passed`"),
         "{}",
         compiled.sql
     );
@@ -1242,6 +1274,58 @@ fn a_filter_value_that_does_not_match_its_declared_type_is_refused() {
         metric.compile(&people()),
         Err(MetricQueryError::FilterValue(_))
     ));
+}
+
+#[test]
+fn an_in_filter_keeps_the_rows_whose_value_is_one_of_a_list() {
+    let metric = query(json!({
+        "table": "events",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
+        "filters": [
+            { "column": "author", "type": "string", "op": "in", "value": ["bot-a", "bot-b"] },
+            { "column": "lines", "type": "int", "op": "in", "value": [-1, 2] },
+            { "column": "ratio", "type": "float", "op": "in", "value": [1.5] }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled
+            .sql
+            .contains("WHERE `author` IN ? AND `lines` IN ? AND `ratio` IN ?"),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds,
+        vec![
+            "[bot-a, bot-b]".to_owned(),
+            "[-1, 2]".to_owned(),
+            "[1.5]".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn an_in_filter_needs_a_list_of_values_of_its_type() {
+    for value in [json!([]), json!("bot-a"), json!(["bot-a", 7])] {
+        let metric = query(json!({
+            "table": "events",
+            "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
+            "filters": [{ "column": "author", "type": "string", "op": "in", "value": value }]
+        }));
+
+        assert!(
+            matches!(
+                metric.compile(&people()),
+                Err(MetricQueryError::FilterValue(_))
+            ),
+            "should refuse: {value}"
+        );
+    }
 }
 
 #[test]
@@ -2567,7 +2651,11 @@ fn a_cents_field_answers_whole_units_of_its_currency_on_every_read() {
         .collect();
     assert_eq!(
         currencies,
-        BTreeMap::from([("average", "EUR".to_owned()), ("spend", "USD".to_owned())])
+        BTreeMap::from([
+            ("average", "EUR".to_owned()),
+            ("spend", "USD".to_owned()),
+            ("spend_per_run", "USD".to_owned())
+        ])
     );
 }
 
@@ -2650,6 +2738,71 @@ fn a_divide_restates_the_currency_it_reads_or_turns_raw_cents_into_whole_units()
 }
 
 #[test]
+fn a_divide_of_money_by_a_value_that_is_not_money_keeps_the_currency() {
+    let cases = [
+        (
+            json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run" }),
+            Some("USD"),
+        ),
+        (
+            json!({ "divide": ["fee_cents", "runs"], "type": "float", "as_name": "per_run" }),
+            None,
+        ),
+        (
+            json!({ "divide": ["runs", "spend"], "type": "float", "as_name": "per_run" }),
+            None,
+        ),
+        (
+            json!({ "divide": ["spend", "spend"], "type": "float", "as_name": "per_run" }),
+            None,
+        ),
+        (
+            json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run", "percent": true }),
+            None,
+        ),
+    ];
+
+    for (divide, expected) in cases {
+        let compiled = priced_divide(&divide)
+            .compile(&people())
+            .unwrap_or_else(|error| panic!("{divide} compiles: {error}"));
+
+        assert_eq!(
+            compiled.currencies().get("per_run").map(Currency::as_str),
+            expected,
+            "{divide}"
+        );
+    }
+}
+
+#[test]
+fn a_divide_of_a_divide_over_money_keeps_the_currency() {
+    let metric = query(json!({
+        "table": "silver.runs",
+        "fields": [
+            { "column": "cost", "type": "float", "agg": "sum", "as_name": "spend",
+              "money": { "currency": "EUR" } },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "column": "day", "type": "string", "agg": "count_distinct", "as_name": "days" },
+            { "divide": ["spend", "runs"], "type": "float", "as_name": "per_run" },
+            { "divide": ["per_run", "days"], "type": "float", "as_name": "per_run_per_day" }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+
+    assert_eq!(
+        compiled
+            .currencies()
+            .get("per_run_per_day")
+            .map(Currency::as_str),
+        Some("EUR")
+    );
+}
+
+#[test]
 fn a_cents_field_divides_once_in_a_filled_run() {
     let metric = query(json!({
         "table": "silver.runs",
@@ -2704,6 +2857,187 @@ fn money_on_text_a_duration_or_a_percent_is_refused() {
             "should refuse: {field}"
         );
     }
+}
+
+fn seats_snapshot(fields: &serde_json::Value) -> MetricQuery {
+    query(json!({
+        "table": "silver.seat_snapshots",
+        "time": { "column": "snapshot_date" },
+        "fields": fields
+    }))
+}
+
+#[test]
+fn a_last_value_reads_the_latest_row_of_each_bucket_by_the_metric_time() {
+    let metric = seats_snapshot(&json!([
+        { "column": "used_to_date", "type": "int", "agg": "last", "as_name": "used" },
+        { "column": "used_to_date", "type": "int", "agg": "last", "as_name": "used_by_a",
+          "when": [{ "column": "org", "type": "string", "op": "eq", "value": "a" }] }
+    ]));
+
+    let compiled = compiled(
+        &metric,
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+
+    let sql = &compiled.sql;
+    assert!(
+        sql.contains(
+            "tupleElement(argMax(tuple(toNullable(`used_to_date`)), `snapshot_date`), 1) AS `used`"
+        ),
+        "the latest row keeps its null, and no row reads null: {sql}"
+    );
+    assert!(
+        sql.contains(
+            "tupleElement(argMaxIf(tuple(toNullable(`used_to_date`)), `snapshot_date`, `org` = ?), 1) AS `used_by_a`"
+        ),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("if(`__rows` = 0, NULL, `used`) AS `used`"),
+        "a bucket with no snapshot has no last value: {sql}"
+    );
+    assert_eq!(compiled.column_type("used"), Some(FieldType::Int));
+}
+
+#[test]
+fn a_last_value_needs_a_time_source() {
+    let metric = query(json!({
+        "table": "silver.seat_snapshots",
+        "fields": [{ "column": "used_to_date", "type": "int", "agg": "last", "as_name": "used" }]
+    }));
+
+    assert!(
+        matches!(
+            metric.compile(&people()),
+            Err(MetricQueryError::LastWithoutClock(ref name)) if name == "used"
+        ),
+        "{:?}",
+        metric.compile(&people())
+    );
+}
+
+#[test]
+fn a_count_or_a_sum_without_zero_fill_leaves_a_bucket_with_no_row_empty() {
+    let metric = seats_snapshot(&json!([
+        { "column": "used_to_date", "type": "int", "agg": "sum", "as_name": "used", "zero_fill": false },
+        { "agg": "count", "type": "int", "as_name": "members", "zero_fill": false },
+        { "agg": "count", "type": "int", "as_name": "rows" }
+    ]));
+
+    let compiled = compiled(
+        &metric,
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+
+    let sql = &compiled.sql;
+    for (column, empty) in [("used", "NULL"), ("members", "NULL"), ("rows", "0")] {
+        assert!(
+            sql.contains(&format!(
+                "if(`__rows` = 0, {empty}, `{column}`) AS `{column}`"
+            )),
+            "`{column}` reads {empty} in a bucket with no row: {sql}"
+        );
+    }
+    assert!(!metric.adds_up("used") && !metric.adds_up("members") && metric.adds_up("rows"));
+}
+
+#[test]
+fn a_metric_that_pins_its_grain_buckets_by_it_whatever_the_range() {
+    let mut body = runs_per_repo_body();
+    body["grain"] = json!("month");
+    let pinned = query(body);
+
+    for (token, rows) in [("PQC", 3), ("P1Y", 13), ("PMC", 1)] {
+        let compiled = compiled(&pinned, token, true, TableEngine::MergeTree);
+
+        let sql = &compiled.sql;
+        assert!(
+            sql.contains("toStartOfMonth(toDateTime(`started_at`, 'UTC'), 'UTC') AS `bucket`")
+                && sql.contains("STEP INTERVAL 1 MONTH"),
+            "{token}: {sql}"
+        );
+        assert_eq!(
+            compiled.grain(),
+            Some(crate::domain::query::time_window::Grain::Month)
+        );
+        assert!(
+            sql.contains(&format!(
+                "max(`__series`) OVER () > {} AS `__cut`",
+                1000 / rows
+            )),
+            "{token} makes {rows} rows a series, a part month included: {sql}"
+        );
+    }
+    let total = compiled(&pinned, "PQC", false, TableEngine::MergeTree);
+    assert!(!total.sql.contains("`bucket`"), "{}", total.sql);
+}
+
+#[test]
+fn a_pinned_coarse_grain_on_a_rolling_range_reads_the_range_and_fills_from_its_first_whole_bucket()
+{
+    let cases = [
+        ("week", "P7D", "1788447600000", "1788739200000", "WEEK"),
+        ("month", "P30D", "1786460400000", "1788220800000", "MONTH"),
+    ];
+
+    for (grain, token, from, first_whole, unit) in cases {
+        let mut body = runs_per_repo_body();
+        body["grain"] = json!(grain);
+        let compiled = compiled(&query(body), token, true, TableEngine::MergeTree);
+
+        assert_eq!(
+            compiled.binds[..3],
+            [from, "1789052400000", first_whole].map(str::to_owned),
+            "{token} by {grain} reads the whole range at 2026-09-10T15:00Z and fills from the \
+             first {grain} it holds whole: {:?}",
+            compiled.binds
+        );
+        assert!(
+            compiled.sql.contains(&format!("STEP INTERVAL 1 {unit}"))
+                && compiled
+                    .sql
+                    .contains("max(`__series`) OVER () > 500 AS `__cut`"),
+            "{token} by {grain} answers the part {grain} at the start and the {grain} of now: {}",
+            compiled.sql
+        );
+    }
+}
+
+#[test]
+fn a_metric_fills_to_the_end_of_its_range_unless_it_fills_to_its_data() {
+    let range = "2026-09-01/2026-09-08";
+    let mut body = runs_per_repo_body();
+    let to_window = compiled(&query(body.clone()), range, true, TableEngine::MergeTree).sql;
+    body["fill_to"] = json!("data");
+    let to_data = compiled(&query(body.clone()), range, true, TableEngine::MergeTree).sql;
+
+    assert!(
+        to_window.contains(" WITH FILL ") && !to_window.contains("__latest"),
+        "{to_window}"
+    );
+    assert!(
+        to_data.contains("maxIf(`bucket`, `__rows` > 0) OVER () AS `__latest`")
+            && to_data.contains("WHERE `__seen` > 0 AND `bucket` <= `__latest`"),
+        "{to_data}"
+    );
+    body["fill_to"] = json!("never");
+    assert!(
+        serde_json::from_value::<MetricQuery>(body).is_err(),
+        "should refuse: fill_to never"
+    );
+}
+
+#[test]
+fn a_grain_is_hour_day_week_or_month() {
+    let mut body = runs_per_repo_body();
+    body["grain"] = json!("year");
+
+    assert!(serde_json::from_value::<MetricQuery>(body).is_err());
 }
 
 fn runs_per_repo() -> MetricQuery {
@@ -2850,10 +3184,11 @@ fn an_unbounded_window_answers_only_the_buckets_that_hold_a_row() {
         compiled.sql
     );
     assert!(
-        compiled
-            .sql
-            .ends_with("GROUP BY `bucket`, `repo` ORDER BY `bucket`, `repo` LIMIT 1000"),
-        "{}",
+        compiled.sql.ends_with(
+            "GROUP BY `bucket`, `repo` ORDER BY `bucket` DESC, `repo` LIMIT 1000) \
+             ORDER BY `bucket`, `repo`"
+        ),
+        "the limit keeps the newest buckets: {}",
         compiled.sql
     );
 }
@@ -3281,9 +3616,30 @@ fn a_window_with_more_buckets_than_the_limit_answers_only_the_buckets_that_hold_
         "30 day buckets do not fit a limit of 5 rows: {sql}"
     );
     assert!(
-        sql.ends_with("GROUP BY `bucket` ORDER BY `bucket` LIMIT 5"),
-        "{sql}"
+        sql.ends_with("GROUP BY `bucket` ORDER BY `bucket` DESC LIMIT 5) ORDER BY `bucket`"),
+        "the limit keeps the newest buckets: {sql}"
     );
+}
+
+#[test]
+fn an_hourly_metric_over_a_year_keeps_its_newest_hours_under_the_default_limit() {
+    let metric = query(json!({
+        "table": "silver.ci_runs",
+        "time": { "column": "started_at" },
+        "grain": "hour",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "runs" }]
+    }));
+
+    let compiled = compiled(&metric, "P1Y", true, TableEngine::MergeTree);
+
+    assert!(
+        compiled
+            .sql
+            .ends_with("GROUP BY `bucket` ORDER BY `bucket` DESC LIMIT 1000) ORDER BY `bucket`"),
+        "8760 hours do not fit 1000 rows, and the last complete hour must stay: {}",
+        compiled.sql
+    );
+    assert!(compiled.unfilled, "{}", compiled.sql);
 }
 
 #[test]
@@ -3411,4 +3767,29 @@ fn over_a_dataset_a_bucketed_run_fills_whole_series() {
         ["1788220800000".to_owned(), "1788825599999".to_owned()],
         "the fill binds come last, after the window and any filter"
     );
+}
+
+#[test]
+fn a_chain_of_divides_that_each_reuse_one_result_compiles_in_one_pass() {
+    let mut fields = vec![json!({ "agg": "count", "type": "int", "as_name": "f0" })];
+    for step in 1..=40 {
+        let previous = format!("f{}", step - 1);
+        fields.push(json!({
+            "as_name": format!("f{step}"), "type": "float", "divide": [previous, previous]
+        }));
+    }
+    let metric = query(json!({ "table": "events", "fields": fields }));
+    let (sent, received) = std::sync::mpsc::channel();
+
+    std::thread::spawn(move || {
+        let compiled = metric.compile(&people());
+        let _ = sent.send(compiled.map(|_| ()).map_err(|error| error.to_string()));
+    });
+
+    let compiled = received
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap_or_else(|error| {
+            panic!("a lookup that visits each earlier field again per divide never ends: {error}")
+        });
+    assert!(compiled.is_ok(), "{compiled:?}");
 }

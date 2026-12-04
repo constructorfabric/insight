@@ -12,11 +12,13 @@ use super::query::metric_query::{
     ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunPeriods,
     RunResult, rows_each_period,
 };
-use super::query::time_window::{Window, WindowRequest, moment};
+use super::query::time_window::{Grain, Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 use crate::domain::query::metric_query::TableEngine;
+
+const DATE_CHARS: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowCap {
@@ -25,10 +27,17 @@ pub(crate) enum RowCap {
 }
 
 impl RowCap {
-    fn over(self, request: &WindowRequest, now: DateTime<Utc>) -> Result<Option<u32>, CustomError> {
+    fn over(
+        self,
+        request: &WindowRequest,
+        now: DateTime<Utc>,
+        pinned: Option<Grain>,
+    ) -> Result<Option<u32>, CustomError> {
         match self {
             Self::Default => Ok(None),
-            Self::EachPeriod => Ok(rows_each_period(&MetricRuns::resolve(request, now)?)),
+            Self::EachPeriod => Ok(rows_each_period(
+                &MetricRuns::resolve(request, now)?.grained(pinned),
+            )),
         }
     }
 }
@@ -140,6 +149,13 @@ impl<'a> MetricRuns<'a> {
             .ok_or_else(|| missing_metric(id))
     }
 
+    pub(crate) async fn grain_of(&self, id: &DefinitionId) -> Result<Option<Grain>, CustomError> {
+        Ok(match self.metric_of(id).await? {
+            Metric::Query(query) => query.pinned_grain(),
+            Metric::Composite(composite) => self.children_of(&composite).await?.grain(),
+        })
+    }
+
     async fn metric_of(&self, id: &DefinitionId) -> Result<Metric, CustomError> {
         Metric::parse(self.body_of(id).await?).map_err(CustomError::Body)
     }
@@ -243,18 +259,19 @@ impl<'a> MetricRuns<'a> {
     ) -> Result<RunResult, CustomError> {
         let now = Utc::now();
         let metric = self.metric_of(name).await?;
-        let cap = rows.over(request, now)?;
 
         let mut metric = match metric {
             Metric::Query(query) => query,
             Metric::Composite(mut composite) => {
+                let children = self.children_of(&composite).await?;
+                let cap = rows.over(request, now, children.grain())?;
                 if let Some(cap) = cap.filter(|_| !composite.names_a_limit()) {
                     composite.read_up_to(cap);
                 }
-                let children = self.children_of(&composite).await?;
                 return self.run_composite(&composite, children, request, now).await;
             }
         };
+        let cap = rows.over(request, now, metric.pinned_grain())?;
         if let Some(cap) = cap.filter(|_| !metric.names_a_limit()) {
             metric.read_up_to(cap);
         }
@@ -341,7 +358,7 @@ impl<'a> MetricRuns<'a> {
         request: &WindowRequest,
         now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
-        let window = Self::resolve(request, now)?;
+        let window = Self::resolve(request, now)?.grained(children.grain());
         children
             .read_engines(self.metrics)
             .await
@@ -361,13 +378,13 @@ impl<'a> MetricRuns<'a> {
             .await
             .map_err(CustomError::Run)?;
         result.clock = children.clock();
-        result.periods = periods_of(
+        result.reached_limit |= reached(composite.imposed_limit(), &result);
+        bucketed(
             &window,
             now,
-            &result,
+            &mut result,
             composite.answers_one_row_per_bucket(),
         );
-        result.reached_limit |= reached(composite.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -385,7 +402,7 @@ impl<'a> MetricRuns<'a> {
             .engine_of(metric.database(), metric.table_name())
             .await
             .map_err(CustomError::Run)?;
-        let window = Self::resolve(request, now)?;
+        let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_window(self.metrics.people(), &window, engine, None)
             .map_err(CustomError::Compile)?;
@@ -394,8 +411,13 @@ impl<'a> MetricRuns<'a> {
             .counted(metric, &compiled, request.is_ranged(), engine, None)
             .await?;
         result.clock = EffectiveClock::of_table(metric);
-        result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
         result.reached_limit |= reached(metric.imposed_limit(), &result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            metric.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
@@ -442,7 +464,7 @@ impl<'a> MetricRuns<'a> {
     ) -> Result<RunResult, CustomError> {
         let over = self.over_of(declaration, table);
 
-        let window = Self::resolve(request, now)?;
+        let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_over(self.metrics.people(), &window, over)
             .map_err(CustomError::Compile)?;
@@ -457,8 +479,13 @@ impl<'a> MetricRuns<'a> {
             )
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
-        result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
         result.reached_limit |= reached(metric.imposed_limit(), &result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            metric.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
@@ -591,6 +618,12 @@ fn missing_metric(id: &DefinitionId) -> CustomError {
     }
 }
 
+// INVARIANT: periods find their rows by the bucket each row holds, so they read the buckets before the opening one takes its label.
+fn bucketed(window: &Window, now: DateTime<Utc>, result: &mut RunResult, one_row_per_period: bool) {
+    result.periods = periods_of(window, now, result, one_row_per_period);
+    label_opening_bucket(window, result);
+}
+
 fn periods_of(
     window: &Window,
     now: DateTime<Utc>,
@@ -612,6 +645,29 @@ fn periods_of(
     Some(RunPeriods::of(periods, one_row_per_period))
 }
 
+fn label_opening_bucket(window: &Window, result: &mut RunResult) {
+    let Some(at) = result
+        .columns
+        .iter()
+        .position(|column| column == BUCKET_COLUMN)
+    else {
+        return;
+    };
+
+    for row in &mut result.rows {
+        let Some(serde_json::Value::String(text)) = row.get_mut(at) else {
+            continue;
+        };
+        let Some(bucket) = moment(text) else {
+            continue;
+        };
+        let label = window.label_of(bucket);
+        if label != bucket && text.is_char_boundary(DATE_CHARS) {
+            text.replace_range(..DATE_CHARS, &label.format("%Y-%m-%d").to_string());
+        }
+    }
+}
+
 fn reached(imposed_limit: Option<u32>, result: &RunResult) -> bool {
     imposed_limit
         .and_then(|limit| usize::try_from(limit).ok())
@@ -627,3 +683,6 @@ fn columns_of(metric: &Metric, kinds: Vec<(String, ColumnKind)>) -> Columns {
             .and_then(|limit| usize::try_from(limit).ok()),
     }
 }
+
+#[cfg(test)]
+mod tests;

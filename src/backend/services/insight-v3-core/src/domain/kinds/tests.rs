@@ -455,3 +455,73 @@ async fn a_stat_is_not_judged_by_type_while_its_dataset_is_not_ready() {
 
     assert!(outcome.is_ok(), "got {outcome:?}");
 }
+
+#[tokio::test]
+async fn a_person_on_a_dataset_field_says_that_the_dataset_resolves_its_people() {
+    let datasets = datasets();
+    let store = seeded(&[]).await;
+    let people = nowhere();
+    let over = metric::CompileAgainst {
+        database: "insight_datasets",
+        people: &people,
+    };
+    let body = json!({
+        "dataset": "members",
+        "fields": [{ "field": "email", "type": "string", "as_name": "member", "person": "email" }]
+    });
+
+    let outcome = check(DefinitionKind::Metric, &body, &store, &datasets, over).await;
+
+    let Err(KindError::Unanswerable(found)) = outcome else {
+        panic!("a person read past the declaration is refused: {outcome:?}");
+    };
+    assert!(
+        found
+            .iter()
+            .any(|violation| violation.field == "fields[0].person"
+                && violation.detail.contains("leave out `person`")),
+        "{found:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_in_filter_on_a_datetime_or_bool_dataset_field_is_refused_when_saved() {
+    let datasets = datasets();
+    let declaration = json!({
+        "title": "Pull requests",
+        "fields": [
+            { "name": "author", "path": "author", "type": "string" },
+            { "name": "merged", "path": "merged", "type": "bool" },
+            { "name": "opened", "path": "opened", "type": "datetime" }
+        ]
+    });
+    ready_dataset(&datasets, "pull_requests", &declaration).await;
+    let store = seeded(&[]).await;
+    let people = nowhere();
+
+    for (field, r#type, value, refused) in [
+        ("author", "string", json!(["ada", "bob"]), false),
+        ("merged", "string", json!([true]), true),
+        ("opened", "string", json!(["2026-09-01"]), true),
+    ] {
+        let body = json!({
+            "dataset": "pull_requests",
+            "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
+            "filters": [{ "field": field, "type": r#type, "op": "in", "value": value }]
+        });
+        let over = metric::CompileAgainst {
+            database: "insight_datasets",
+            people: &people,
+        };
+
+        let outcome = check(DefinitionKind::Metric, &body, &store, &datasets, over).await;
+
+        let refusal = match &outcome {
+            Err(KindError::Unanswerable(found)) => found.iter().any(|violation| {
+                violation.field == "filters[0].field" && violation.detail.contains("`in` compares")
+            }),
+            _ => false,
+        };
+        assert_eq!(refusal, refused, "`in` on {field}: {outcome:?}");
+    }
+}

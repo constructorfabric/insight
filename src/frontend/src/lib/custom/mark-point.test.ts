@@ -197,6 +197,36 @@ describe("markPoint", () => {
       _case
     ).toEqual(expected);
   });
+
+  it("names the start of a bucket that the answer labels with the day the range starts", () => {
+    const weeks: MetricResult = {
+      columns: ["bucket", "deploys"],
+      rows: [
+        ["2026-09-03 00:00:00", 2],
+        ["2026-09-07 00:00:00", 5],
+      ],
+      periods: [
+        {
+          start: "2026-08-31T00:00:00Z",
+          end: "2026-09-07T00:00:00Z",
+          complete: false,
+          row: 0,
+        },
+        {
+          start: "2026-09-07T00:00:00Z",
+          end: "2026-09-14T00:00:00Z",
+          complete: true,
+          row: 1,
+        },
+      ],
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "bucket", y: "deploys" };
+    const picked = (row: number) =>
+      markPoint(bar, frontxAnswer(weeks, bar), { row, values: [] });
+
+    expect(picked(0)).toEqual({ x: "2026-08-31T00:00:00Z" });
+    expect(picked(1)).toEqual({ x: "2026-09-07 00:00:00" });
+  });
 });
 
 function delivered(body: Widget, answer: MetricResult, range?: string) {

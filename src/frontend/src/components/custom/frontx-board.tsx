@@ -28,6 +28,7 @@ import {
 } from "@/api/custom-client";
 import { useWidgetMenu } from "@/hooks/use-widget-menu";
 import {
+  ALL_TIME,
   cellRuns,
   readsLastPeriod,
   runOptions,
@@ -44,6 +45,7 @@ import {
   type PeriodRows,
 } from "@/lib/custom/frontx-runs";
 import { markPoint } from "@/lib/custom/mark-point";
+import { bucketGrain } from "@/lib/custom/time-range";
 import {
   dashboardWidgetResultQuery,
   dashboardWidgetsQuery,
@@ -105,7 +107,11 @@ const host: DashboardHost = {
       optional(runs.previous),
       optional(runs.periods),
     ]);
-    const answer = cellAnswer(run.widget, { drawn, previous, periods });
+    // INVARIANT: a run buckets by the grain its metric fixes, or else by the grain of its range, as the service does.
+    const answer = {
+      ...cellAnswer(run.widget, { drawn, previous, periods }),
+      grain: run.widget.grain ?? bucketGrain(options?.range ?? ALL_TIME),
+    };
     answers.set(answer, answer);
     return answer;
   },
@@ -288,7 +294,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     if (!widget || busy.has(widget.id)) return;
 
     const drawn = answerOf(answer);
-    const point = drawn && markPoint(widget.body, drawn, mark, range);
+    const point =
+      drawn && markPoint(widget.body, drawn, mark, range, widget.grain);
     setDrilldown({
       widget,
       open: true,

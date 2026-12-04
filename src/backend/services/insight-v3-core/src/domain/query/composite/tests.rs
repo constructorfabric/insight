@@ -264,7 +264,7 @@ fn a_windowed_composite_with_more_buckets_than_its_limit_answers_only_the_bucket
     assert!(
         compiled
             .sql()
-            .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket`, `team` LIMIT 5"),
+            .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket` DESC, `team` LIMIT 5) ORDER BY `bucket`, `team`"),
         "{}",
         compiled.sql()
     );
@@ -558,7 +558,7 @@ fn a_composite_body_that_does_not_hold_together_is_refused() {
                 { "as_name": "incidents", "field": "incidents.count", "divide": ["a", "b"] },
                 { "as_name": "deploys", "field": "deploys.count" }
             ] }),
-            "exactly one of `field`, `divide` or `add`",
+            "exactly one of `field`, `divide`, `add` or `subtract`",
         ),
         (
             json!({ "order_by": { "field": "count" } }),
@@ -580,7 +580,7 @@ fn an_add_field_that_does_not_hold_together_is_refused() {
                 { "as_name": "deploys", "field": "deploys.count" },
                 { "as_name": "both", "divide": ["incidents", "deploys"], "add": ["incidents", "deploys"] }
             ] }),
-            "exactly one of `field`, `divide` or `add`",
+            "exactly one of `field`, `divide`, `add` or `subtract`",
         ),
         (
             json!({ "fields": [
@@ -596,7 +596,7 @@ fn an_add_field_that_does_not_hold_together_is_refused() {
                 { "as_name": "deploys", "field": "deploys.count" },
                 { "as_name": "total", "add": ["incidents", "outages"] }
             ] }),
-            "`total` adds `outages`",
+            "`total` combines `outages`",
         ),
         (
             json!({ "fields": [
@@ -604,7 +604,7 @@ fn an_add_field_that_does_not_hold_together_is_refused() {
                 { "as_name": "incidents", "field": "incidents.count" },
                 { "as_name": "deploys", "field": "deploys.count" }
             ] }),
-            "`total` adds `incidents`",
+            "`total` combines `incidents`",
         ),
         (
             json!({ "fields": [
@@ -612,7 +612,7 @@ fn an_add_field_that_does_not_hold_together_is_refused() {
                 { "as_name": "deploys", "field": "deploys.count" },
                 { "as_name": "total", "add": ["incidents", "incidents"] }
             ] }),
-            "`total` adds `incidents` more than once",
+            "`total` names `incidents` more than once",
         ),
         (
             json!({ "fields": [
@@ -620,7 +620,7 @@ fn an_add_field_that_does_not_hold_together_is_refused() {
                 { "as_name": "deploys", "field": "deploys.count" },
                 { "as_name": "total", "add": ["incidents", "deploys", "incidents"] }
             ] }),
-            "`total` adds `incidents` more than once",
+            "`total` names `incidents` more than once",
         ),
         (
             json!({ "fields": [
@@ -1121,7 +1121,7 @@ fn a_total_compares_the_unit_a_column_holds_not_the_unit_a_pick_names() {
     assert!(
         error
             .to_string()
-            .starts_with("`total` adds `a_seconds_read_as_minutes` (s) and `b_minutes` (min);"),
+            .starts_with("`total` combines `a_seconds_read_as_minutes` (s) and `b_minutes` (min);"),
         "{error}"
     );
 }
@@ -1295,6 +1295,161 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
     assert!(sql.contains("(sum(`cost`) / 100) AS `cost`"), "{sql}");
     assert!(sql.contains(" / 100) AS `fine`"), "{sql}");
     assert_eq!(compiled.column_type("fine"), Some(FieldType::Float));
+}
+
+#[test]
+fn a_composite_divide_of_money_by_a_value_that_is_not_money_keeps_the_currency() {
+    let incidents = per_team(
+        "incidents",
+        &[
+            counted(),
+            json!({ "column": "cost", "type": "float", "agg": "sum", "as_name": "cost",
+                    "money": { "currency": "USD" } }),
+            json!({ "divide": ["cost", "count"], "type": "float", "as_name": "cost_per_incident" }),
+        ],
+        &[],
+    );
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let composite = composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "cost", "field": "incidents.cost" },
+            { "as_name": "per_incident", "field": "incidents.cost_per_incident" },
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"] },
+            { "as_name": "cost_share", "divide": ["cost", "deploys"], "percent": true },
+            { "as_name": "cost_per_cost", "divide": ["cost", "per_incident"] }
+        ]
+    }));
+
+    let compiled = compiled(
+        &composite,
+        &[("incidents", incidents), ("deploys", deploys)],
+        &Window::legacy(),
+    );
+
+    let currencies: BTreeMap<&str, String> = compiled
+        .currencies()
+        .iter()
+        .map(|(name, currency)| (name.as_str(), String::from(currency.clone())))
+        .collect();
+    assert_eq!(
+        currencies,
+        BTreeMap::from([
+            ("cost", "USD".to_owned()),
+            ("per_incident", "USD".to_owned()),
+            ("cost_per_deploy", "USD".to_owned()),
+        ])
+    );
+}
+
+fn per_team_pinned(table: &str, grain: &str) -> MetricQuery {
+    query(json!({
+        "table": table,
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "team", "type": "string", "as_name": "team" }, counted()],
+        "group_by": ["team"],
+        "grain": grain
+    }))
+}
+
+#[test]
+fn a_composite_buckets_by_the_grain_its_metrics_pin() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-09-10T15:00:00Z")
+        .unwrap_or_else(|error| panic!("the synthetic clock parses: {error}"))
+        .to_utc();
+    let summer = RequestedRange::parse("2026-06-01/2026-09-01")
+        .and_then(|range| range.resolve(now))
+        .unwrap_or_else(|error| panic!("the range resolves: {error}"));
+
+    let compiled = compiled(
+        &incidents_per_deploy(),
+        &[
+            ("incidents", per_team_pinned("incidents", "month")),
+            ("deploys", per_team_pinned("deploys", "month")),
+        ],
+        &summer,
+    );
+    let refused = admitted(
+        &incidents_per_deploy(),
+        &[
+            ("incidents", per_team_pinned("incidents", "week")),
+            ("deploys", per_team_pinned("deploys", "month")),
+        ],
+    );
+
+    let sql = compiled.sql();
+    assert!(
+        sql.contains("STEP INTERVAL 1 MONTH") && !sql.contains("INTERVAL 1 WEEK"),
+        "a 92-day range charts by week, and both metrics pin a month: {sql}"
+    );
+    assert!(
+        sql.contains("max(`__series`) OVER () > 16 AS `__cut`"),
+        "3 months in a limit of 50 rows keep 16 whole teams: {sql}"
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(CompositeError::Grains { ref first, first_grain, ref other, other_grain })
+                if first == "deploys" && first_grain == "month"
+                    && other == "incidents" && other_grain == "week"
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_subtract_takes_the_second_field_from_the_first_in_their_unit_and_currency() {
+    let children = [
+        ("a", per_org("activity_a", &[], &[spend_in("USD", false)])),
+        ("b", per_org("activity_b", &[], &[spend_in("USD", false)])),
+    ];
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_spend", "field": "a.spend" },
+            { "as_name": "b_spend", "field": "b.spend" },
+            { "as_name": "left", "subtract": ["a_spend", "b_spend"] }
+        ]
+    }));
+
+    let compiled = compiled(&composite, &children, &Window::legacy());
+
+    assert!(
+        compiled.sql().contains("(`a_spend` - `b_spend`) AS `left`"),
+        "{}",
+        compiled.sql()
+    );
+    assert_eq!(
+        compiled.currencies().get("left").map(Currency::as_str),
+        Some("USD")
+    );
+}
+
+#[test]
+fn a_subtract_names_two_different_earlier_fields() {
+    let refused = [
+        json!({ "as_name": "left", "subtract": ["a_spend", "a_spend"] }),
+        json!({ "as_name": "left", "subtract": ["a_spend"] }),
+        json!({ "as_name": "left", "subtract": ["a_spend", "b_spend"], "add": ["a_spend", "b_spend"] }),
+    ];
+
+    for field in refused {
+        let body = json!({
+            "combine": { "a": "activity-a", "b": "activity-b" },
+            "group_by": ["member"],
+            "fields": [
+                { "as_name": "a_spend", "field": "a.spend" },
+                { "as_name": "b_spend", "field": "b.spend" },
+                field
+            ]
+        });
+
+        assert!(
+            serde_json::from_value::<Composite>(body.clone()).is_err(),
+            "should refuse: {body}"
+        );
+    }
 }
 
 fn priced_incidents() -> [(&'static str, MetricQuery); 2] {

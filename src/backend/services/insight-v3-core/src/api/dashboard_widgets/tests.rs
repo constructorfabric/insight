@@ -89,7 +89,7 @@ fn per_team(table: &str, measure: &Value) -> Value {
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Case {
     widget: &'static str,
     metric: Value,
@@ -97,6 +97,7 @@ struct Case {
     units: Option<Value>,
     labels: Option<Value>,
     currencies: Option<Value>,
+    grain: Option<Value>,
     groups: Option<Value>,
 }
 
@@ -116,6 +117,7 @@ fn cases() -> [Case; 6] {
             units: Some(json!({ "review": "h" })),
             labels: Some(json!({ "review": "Review time" })),
             currencies: None,
+            grain: None,
             groups: None,
         },
         Case {
@@ -136,12 +138,14 @@ fn cases() -> [Case; 6] {
                     { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend", "money": { "currency": "USD", "cents": true } }
                 ],
                 "group_by": ["pipeline_name"],
-                "order_by": { "field": "pipeline_name" }
+                "order_by": { "field": "pipeline_name" },
+                "grain": "month"
             }),
             percents: Some(json!(["failure_share"])),
             units: Some(json!({ "wait": "s" })),
             labels: None,
             currencies: Some(json!({ "spend": "USD" })),
+            grain: Some(json!("month")),
             groups: Some(json!(["pipeline_name"])),
         },
         Case {
@@ -159,6 +163,7 @@ fn cases() -> [Case; 6] {
             units: Some(json!({ "minutes": "min" })),
             labels: Some(json!({ "rate": "Minutes per deploy" })),
             currencies: None,
+            grain: None,
             groups: Some(json!(["team"])),
         },
         Case {
@@ -167,11 +172,7 @@ fn cases() -> [Case; 6] {
                 "dataset": "commits",
                 "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
             }),
-            percents: None,
-            units: None,
-            labels: None,
-            currencies: None,
-            groups: None,
+            ..Case::default()
         },
         Case {
             widget: "not-compilable",
@@ -179,11 +180,7 @@ fn cases() -> [Case; 6] {
                 "dataset": "never_declared",
                 "fields": [{ "field": "lines", "type": "int", "agg": "sum", "as_name": "review", "unit": "h" }]
             }),
-            percents: None,
-            units: None,
-            labels: None,
-            currencies: None,
-            groups: None,
+            ..Case::default()
         },
         Case {
             widget: "per-bucket-and-team",
@@ -196,6 +193,7 @@ fn cases() -> [Case; 6] {
             units: None,
             labels: None,
             currencies: None,
+            grain: None,
             groups: Some(json!(["team"])),
         },
     ]
@@ -268,6 +266,7 @@ async fn each_listed_widget_names_the_percent_duration_labelled_currency_and_gro
             case.currencies.as_ref(),
             "{id}: {widget}"
         );
+        assert_eq!(widget.get("grain"), case.grain.as_ref(), "{id}: {widget}");
         assert_eq!(widget.get("groups"), case.groups.as_ref(), "{id}: {widget}");
     }
 

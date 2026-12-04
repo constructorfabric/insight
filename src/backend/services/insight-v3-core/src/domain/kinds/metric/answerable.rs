@@ -111,6 +111,20 @@ fn check_reference(
                 ),
             ));
         }
+        Used::Compared(value)
+            if value.is_array()
+                && matches!(declared.r#type, FieldType::Datetime | FieldType::Bool) =>
+        {
+            into.push(Violation::new(
+                reference.at.clone(),
+                Reason::NotAdmissible,
+                format!(
+                    "`{}` is declared {} and `in` compares a string, an int or a float",
+                    reference.field,
+                    declared.r#type.as_str()
+                ),
+            ));
+        }
         Used::Compared(value) if !holds(declared.r#type, value) => {
             into.push(Violation::new(
                 reference.at.clone(),
@@ -127,6 +141,10 @@ fn check_reference(
 }
 
 fn holds(declared: FieldType, value: &serde_json::Value) -> bool {
+    if let Some(listed) = value.as_array() {
+        return !listed.is_empty() && listed.iter().all(|one| holds(declared, one));
+    }
+
     match declared {
         FieldType::String | FieldType::Datetime => value.is_string(),
         FieldType::Int => value.is_i64() || value.is_u64(),

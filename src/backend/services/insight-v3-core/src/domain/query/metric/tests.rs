@@ -109,7 +109,9 @@ fn a_refused_label_says_what_a_label_is() {
     let said = refusal.map(|_| ()).err().map(|error| error.to_string());
     assert_eq!(
         said.as_deref(),
-        Some("a field `label` is 1 to 64 characters of text on one line")
+        Some(
+            "fields[1] `code_sessions`: a field `label` is 1 to 64 characters of text on one line"
+        )
     );
 }
 

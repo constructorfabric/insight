@@ -317,6 +317,161 @@ async fn a_total_answers_a_member_that_one_source_has_with_that_sources_value() 
 }
 
 #[tokio::test]
+async fn a_subtract_takes_the_second_source_from_the_first_for_each_key() {
+    let Some(client) = live_client() else {
+        return;
+    };
+    let mut stand = Stand::new(client);
+    let seats = stand
+        .table(
+            "seats",
+            "(org String, seats Int64) ENGINE = MergeTree ORDER BY org",
+            &["('acme', 10)", "('beta', 4)"],
+        )
+        .await;
+    let active = stand
+        .table(
+            "active",
+            "(org String) ENGINE = MergeTree ORDER BY org",
+            &["('acme')", "('acme')", "('acme')", "('gamma')"],
+        )
+        .await;
+    stand
+        .metric(
+            "seat-counts",
+            &json!({
+                "table": seats,
+                "fields": [
+                    { "column": "org", "type": "string", "as_name": "org" },
+                    { "column": "seats", "type": "int", "agg": "sum", "as_name": "seats" }
+                ],
+                "group_by": ["org"]
+            }),
+        )
+        .await;
+    stand
+        .metric(
+            "active-counts",
+            &json!({
+                "table": active,
+                "fields": [
+                    { "column": "org", "type": "string", "as_name": "org" },
+                    { "agg": "count", "type": "int", "as_name": "count" }
+                ],
+                "group_by": ["org"]
+            }),
+        )
+        .await;
+    stand
+        .metric(
+            COMPOSITE,
+            &json!({
+                "combine": { "seats": "seat-counts", "active": "active-counts" },
+                "group_by": ["org"],
+                "fields": [
+                    { "as_name": "seats", "field": "seats.seats" },
+                    { "as_name": "active", "field": "active.count" },
+                    { "as_name": "idle", "subtract": ["seats", "active"] }
+                ]
+            }),
+        )
+        .await;
+
+    let result = stand.run(People::new("identity"), &request(None)).await;
+
+    assert_eq!(result.columns, ["org", "seats", "active", "idle"]);
+    assert_eq!(
+        cells(&result),
+        rows(&[
+            &["acme", "10", "3", "7"],
+            &["beta", "4", "0", "4"],
+            &["gamma", "0", "1", "-1"],
+        ])
+    );
+
+    stand.drop_all().await;
+}
+
+#[tokio::test]
+async fn a_composite_divide_of_money_in_cents_answers_whole_units_per_deploy() {
+    let Some(client) = live_client() else {
+        return;
+    };
+    let mut stand = Stand::new(client);
+    let incidents = stand
+        .table(
+            "incidents",
+            "(team String, cost_cents Int64) ENGINE = MergeTree ORDER BY team",
+            &["('core', 1250)", "('core', 250)", "('web', 300)"],
+        )
+        .await;
+    let deploys = stand
+        .table(
+            "deploys",
+            "(team String) ENGINE = MergeTree ORDER BY team",
+            &["('core')", "('core')", "('web')", "('web')", "('web')"],
+        )
+        .await;
+    stand
+        .metric(
+            "incident-costs",
+            &json!({
+                "table": incidents,
+                "fields": [
+                    { "column": "team", "type": "string", "as_name": "team" },
+                    {
+                        "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "cost",
+                        "money": { "currency": "USD", "cents": true }
+                    }
+                ],
+                "group_by": ["team"]
+            }),
+        )
+        .await;
+    stand
+        .metric(
+            "deploy-counts",
+            &json!({
+                "table": deploys,
+                "fields": [
+                    { "column": "team", "type": "string", "as_name": "team" },
+                    { "agg": "count", "type": "int", "as_name": "count" }
+                ],
+                "group_by": ["team"]
+            }),
+        )
+        .await;
+    stand
+        .metric(
+            COMPOSITE,
+            &json!({
+                "combine": { "incidents": "incident-costs", "deploys": "deploy-counts" },
+                "group_by": ["team"],
+                "fields": [
+                    { "as_name": "cost", "field": "incidents.cost" },
+                    { "as_name": "deploys", "field": "deploys.count" },
+                    { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"] }
+                ]
+            }),
+        )
+        .await;
+
+    let result = stand.run(People::new("identity"), &request(None)).await;
+
+    assert_eq!(
+        result.columns,
+        ["team", "cost", "deploys", "cost_per_deploy"]
+    );
+    assert_eq!(
+        cells(&result),
+        rows(&[&["core", "15", "2", "7.5"], &["web", "3", "3", "1"]]),
+        "the cents read as whole units before the divide"
+    );
+
+    stand.drop_all().await;
+}
+
+#[tokio::test]
 async fn a_child_resolving_people_by_name_combines_on_the_name() {
     let Some(client) = live_client() else {
         return;

@@ -54,6 +54,7 @@ export interface FrontxAnswer extends MetricResult {
   previous?: FrontxAnswer | null;
   previousRows?: unknown[][];
   sparkline?: (number | null)[];
+  grain?: Grain;
 }
 
 // INVARIANT: FrontX grid data holds at most 500 rows, and a longer list fails the cell.
@@ -210,18 +211,27 @@ const datedX = `response.rows.filter(r, ${isDate("r[x]")}).map(r, r[x])`;
 
 const spansYears = `cel.bind(ys, ${datedX}.map(d, d.substring(0, 4)), ys.exists(yr, yr != ys[0]))`;
 
-const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8, 10) == '01'))`;
+// INVARIANT: the service labels a bucket that starts before the range with the day the range starts, so only the first date of three or more can fall on another day.
+const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8, 10) == '01' || (size(ds) > 2 && d == ds[0])))`;
 
-// INVARIANT: `w` tells whether the x dates span more than one year, and `m` whether two or more fall each on a first of the month.
+const clocked = (date: string) => `size(${date}) >= 16`;
+
+const hourly = "(has(response.grain) && response.grain == 'hour')";
+
+const oneDay = `cel.bind(ds, ${datedX}, ds.all(d, d.substring(0, 10) == ds[0].substring(0, 10)))`;
+
+// INVARIANT: `w` tells whether the x dates span more than one year, `m` whether two or more fall each on a first of the month, the first of three or more excepted, `h` whether the run buckets by hour, and `o` whether all fall on one day.
 const dated = (body: string) =>
-  `cel.bind(w, ${spansYears}, cel.bind(m, ${monthly}, ${body}))`;
+  `cel.bind(w, ${spansYears}, cel.bind(m, ${monthly}, cel.bind(h, ${hourly}, cel.bind(o, ${oneDay}, ${body}))))`;
 
 // WORKAROUND: a FrontX category axis writes a date as it arrives, and the current chart writes `Nov 3`. A monthly bucket shows as `Nov 2026`.
 const shortDate = (value: string) => {
   const month = `${MONTHS}[int(${value}.substring(5, 7)) - 1] + ' '`;
   const year = `${value}.substring(0, 4)`;
   const day = `string(int(${value}.substring(8, 10))) + (w ? ', ' + ${year} : '')`;
-  return `(${isDate(value)} ? dyn(${month} + (m ? ${year} : ${day})) : ${value})`;
+  const time = `${value}.substring(11, 16)`;
+  const hour = `(o ? ${time} : ${month} + ${day} + ' ' + ${time})`;
+  return `(${isDate(value)} ? dyn(h && ${clocked(value)} ? ${hour} : ${month} + (m ? ${year} : ${day})) : ${value})`;
 };
 
 function dataWidgetId(type: string, key: string): string {
@@ -950,7 +960,6 @@ export function frontxBoard(
 ): FrontxBoard {
   const byId = new Map(widgets.map((widget) => [widget.id, widget]));
   const windowed = (read.body.time_ranges ?? []).length > 0;
-  const daily = dailyBuckets(range);
   // INVARIANT: a bucket series on a board with no window runs over all time, as runOptions asks.
   const period = bucketGrain(range ?? ALL_TIME);
 
@@ -981,8 +990,8 @@ export function frontxBoard(
       widget.series_names,
       formatOf(widget),
       nameOf(widget),
-      daily,
-      readsLastPeriod(widget) ? period : undefined
+      dailyBuckets(range, widget.grain),
+      readsLastPeriod(widget) ? (widget.grain ?? period) : undefined
     );
     if ("note" in shape) {
       return [

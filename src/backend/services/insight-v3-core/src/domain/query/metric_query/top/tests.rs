@@ -70,6 +70,31 @@ fn a_field_that_does_not_fold_is_refused_only_when_the_rest_folds_into_one_group
 }
 
 #[test]
+fn a_last_value_does_not_fold_into_the_rest_group() {
+    let mut body = json!({
+        "table": "commits",
+        "time": { "column": "committed_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" },
+            { "column": "hours", "type": "float", "agg": "last", "as_name": "latest_hours" }
+        ],
+        "group_by": ["repo"],
+        "top": { "by": "lines", "n": 3, "other": true }
+    });
+
+    let folded = compile(&query(body.clone()));
+    body["top"]["other"] = json!(false);
+    let dropped = compile(&query(body));
+
+    assert!(
+        matches!(&folded, Err(MetricQueryError::TopUnfolded(refused)) if refused == "latest_hours"),
+        "{folded:?}"
+    );
+    assert!(dropped.is_ok(), "{dropped:?}");
+}
+
+#[test]
 fn every_field_that_folds_is_accepted_beside_the_rest_group() {
     let folding = [
         json!({ "agg": "count", "type": "int", "as_name": "commits" }),

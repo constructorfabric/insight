@@ -257,6 +257,7 @@ describe("FrontxBoard", () => {
       distinct: { bucket: ["2026-10-01"], deploys: [3] },
       seriesGrid: [],
       shownRows: [[{ text: "1 Oct 2026", value: "2026-10-01" }, 3]],
+      grain: "day",
     });
   });
 

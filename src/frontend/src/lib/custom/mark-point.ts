@@ -3,10 +3,13 @@ import type { PickedMark } from "@gears-frontx/frontx-dashboard-root/contract";
 import type { DrilldownPoint, Widget } from "@/api/custom-client";
 import { POINT_ROLES } from "@/lib/custom/drilldown";
 import type { FrontxAnswer } from "@/lib/custom/frontx-board";
-import { dailyBuckets } from "@/lib/custom/time-range";
+import { rowsOfPeriods } from "@/lib/custom/frontx-runs";
+import { dailyBuckets, type Grain } from "@/lib/custom/time-range";
 
 type Row = Record<string, unknown>;
 type Role = keyof DrilldownPoint;
+
+const BUCKET = "bucket";
 
 // INVARIANT: this is the DATE rule of the calendar transform in frontx-board.ts, so the calendar days count the same rows.
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/;
@@ -16,11 +19,18 @@ export function markPoint(
   widget: Widget,
   answer: FrontxAnswer,
   mark: PickedMark,
-  range?: string
+  range?: string,
+  grain?: Grain
 ): DrilldownPoint | undefined {
-  const rows = answer.rows.map((row) =>
-    Object.fromEntries(answer.columns.map((name, at) => [name, row[at]]))
-  );
+  const started = bucketStarts(answer);
+  const named = (row: unknown[]): Row =>
+    Object.fromEntries(
+      answer.columns.map((name, at) => [
+        name,
+        name === BUCKET ? started(row[at]) : row[at],
+      ])
+    );
+  const rows = answer.rows.map(named);
   const picked = (
     list: Row[],
     roles: Partial<Record<Role, string | undefined>>
@@ -38,7 +48,7 @@ export function markPoint(
     case "heatmap":
       if (widget.y !== undefined)
         return picked(rows, { x: widget.x, y: widget.y });
-      if (!dailyBuckets(range)) return picked(rows, { x: widget.x });
+      if (!dailyBuckets(range, grain)) return picked(rows, { x: widget.x });
       return picked(
         rows.filter((row) => isDate(row[widget.x])),
         { x: widget.x }
@@ -46,7 +56,7 @@ export function markPoint(
     case "pie":
       return picked(rows, { label: widget.label });
     case "treemap":
-      return picked(rowsOf(answer, answer.shownRows), {
+      return picked(answer.shownRows.map(named), {
         label: widget.label,
         group: widget.group,
       });
@@ -80,10 +90,22 @@ function isDate(value: unknown): boolean {
   return typeof value === "string" && DATE.test(value);
 }
 
-function rowsOf(answer: FrontxAnswer, list: unknown[][]): Row[] {
-  return list.map((row) =>
-    Object.fromEntries(answer.columns.map((name, at) => [name, row[at]]))
-  );
+// INVARIANT: the service writes the day the range starts over the first ten characters of a bucket that starts before the range, and the period of its row keeps the start that a drilldown reads.
+function bucketStarts(answer: FrontxAnswer): (value: unknown) => unknown {
+  const at = answer.columns.indexOf(BUCKET);
+  const starts = new Map<unknown, string>();
+  for (const { start, rows } of rowsOfPeriods(answer) ?? []) {
+    for (const row of rows) {
+      const label = answer.rows[row]?.[at];
+      if (
+        typeof label === "string" &&
+        label.slice(0, 10) !== start.slice(0, 10)
+      )
+        starts.set(label, start);
+    }
+  }
+
+  return (value) => starts.get(value) ?? value;
 }
 
 // INVARIANT: every series carries every x in row order, so a picked row is an x place, and a picked series is one distinct series value.

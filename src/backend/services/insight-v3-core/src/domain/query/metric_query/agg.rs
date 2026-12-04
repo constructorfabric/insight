@@ -10,6 +10,7 @@ pub(crate) enum Agg {
     Avg,
     Min,
     Max,
+    Last,
     Percentile(Level),
 }
 
@@ -17,34 +18,49 @@ impl Agg {
     pub(super) fn arithmetic(self) -> bool {
         match self {
             Self::Sum | Self::Avg | Self::Percentile(_) => true,
-            Self::Count | Self::CountDistinct | Self::Min | Self::Max => false,
+            Self::Count | Self::CountDistinct | Self::Min | Self::Max | Self::Last => false,
         }
     }
 
     pub(super) fn zero_without_rows(self) -> bool {
         match self {
             Self::Count | Self::CountDistinct | Self::Sum => true,
-            Self::Avg | Self::Min | Self::Max | Self::Percentile(_) => false,
+            Self::Avg | Self::Min | Self::Max | Self::Last | Self::Percentile(_) => false,
         }
     }
 
     pub(super) fn additive(self) -> bool {
         match self {
             Self::Count | Self::Sum => true,
-            Self::CountDistinct | Self::Avg | Self::Min | Self::Max | Self::Percentile(_) => false,
+            Self::CountDistinct
+            | Self::Avg
+            | Self::Min
+            | Self::Max
+            | Self::Last
+            | Self::Percentile(_) => false,
         }
     }
 
     pub(crate) fn level(self) -> Option<f64> {
         match self {
             Self::Percentile(level) => Some(level.0),
-            Self::Count | Self::CountDistinct | Self::Sum | Self::Avg | Self::Min | Self::Max => {
-                None
-            }
+            Self::Count
+            | Self::CountDistinct
+            | Self::Sum
+            | Self::Avg
+            | Self::Min
+            | Self::Max
+            | Self::Last => None,
         }
     }
 
-    pub(super) fn call(self, read: &str, condition: Option<&str>) -> String {
+    // INVARIANT: only `Last` reads `clock`, and without a clock it answers `None`.
+    pub(super) fn call(
+        self,
+        read: &str,
+        condition: Option<&str>,
+        clock: Option<&str>,
+    ) -> Option<String> {
         // WORKAROUND: an exact quantile of no row is a number, not a null.
         // `OrNull` gives a null in its place, as `avg` does.
         let (function, combinator, level) = match self {
@@ -54,13 +70,37 @@ impl Agg {
             Self::Avg => ("avg", "", String::new()),
             Self::Min => ("min", "", String::new()),
             Self::Max => ("max", "", String::new()),
+            Self::Last => ("argMax", "", String::new()),
             Self::Percentile(level) => ("quantileExactInclusive", "OrNull", format!("({level})")),
         };
+        // WORKAROUND: `argMax` skips a null value and gives the default of its type for no row.
+        // A tuple is never null, and the default of a nullable element is null.
+        let read = match self {
+            Self::Last => format!("tuple(toNullable({read})), {}", clock?),
+            Self::Count
+            | Self::CountDistinct
+            | Self::Sum
+            | Self::Avg
+            | Self::Min
+            | Self::Max
+            | Self::Percentile(_) => read.to_owned(),
+        };
 
-        match condition {
+        let called = match condition {
+            // WORKAROUND: `sumIf` over a nullable read gives NULL when no row meets the
+            // condition. A sum of no row is 0.
+            Some(condition) if self == Self::Sum => {
+                format!("ifNull(sumIf({read}, {condition}), 0)")
+            }
             Some(condition) => format!("{function}If{combinator}{level}({read}, {condition})"),
             None => format!("{function}{combinator}{level}({read})"),
-        }
+        };
+
+        Some(if self == Self::Last {
+            format!("tupleElement({called}, 1)")
+        } else {
+            called
+        })
     }
 }
 
@@ -83,6 +123,7 @@ enum AggName {
     Avg,
     Min,
     Max,
+    Last,
     Percentile,
 }
 
@@ -107,6 +148,7 @@ pub(super) fn aggregation<'de, D: Deserializer<'de>>(
         (Some(AggName::Avg), None) => Some(Agg::Avg),
         (Some(AggName::Min), None) => Some(Agg::Min),
         (Some(AggName::Max), None) => Some(Agg::Max),
+        (Some(AggName::Last), None) => Some(Agg::Last),
         (Some(AggName::Percentile), Some(p)) if p > 0.0 && p < 1.0 => {
             Some(Agg::Percentile(Level(p)))
         }
@@ -128,7 +170,8 @@ pub(super) fn aggregation<'de, D: Deserializer<'de>>(
                 | AggName::Sum
                 | AggName::Avg
                 | AggName::Min
-                | AggName::Max,
+                | AggName::Max
+                | AggName::Last,
             ),
             Some(_),
         ) => {

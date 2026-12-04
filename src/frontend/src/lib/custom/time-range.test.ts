@@ -7,6 +7,7 @@ import {
   isRangeToken,
   rangeLabel,
   toInterval,
+  type Grain,
 } from "./time-range";
 
 describe("isRangeToken", () => {
@@ -75,6 +76,14 @@ describe("dailyBuckets", () => {
     [undefined, false],
   ])("buckets %s by day: %s", (range, daily) => {
     expect(dailyBuckets(range)).toBe(daily);
+  });
+
+  it.each<[string | undefined, Grain, boolean]>([
+    ["PQC", "day", true],
+    ["PMC", "month", false],
+    [undefined, "day", false],
+  ])("buckets %s by the %s its metric fixes", (range, fixed, daily) => {
+    expect(dailyBuckets(range, fixed)).toBe(daily);
   });
 });
 

@@ -10,7 +10,7 @@ use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{
     ColumnKind, CompiledQuery, MetricQuery, MetricRunError, MetricRunner, People, TableEngine,
 };
-use crate::domain::query::time_window::Window;
+use crate::domain::query::time_window::{Grain, Window};
 
 #[derive(Debug)]
 pub(crate) struct Children {
@@ -115,6 +115,10 @@ impl Children {
         self.admitted.dated()
     }
 
+    pub(crate) fn grain(&self) -> Option<Grain> {
+        self.admitted.grain()
+    }
+
     pub(crate) fn column_kinds(&self, clocked: bool) -> Vec<(String, ColumnKind)> {
         self.admitted.column_kinds(clocked)
     }
@@ -149,6 +153,7 @@ impl Children {
         window: &Window,
         database: &str,
     ) -> Result<CompiledQuery, CompositeError> {
+        let window = &window.clone().grained(self.grain());
         let mut stacked = Vec::with_capacity(self.children.len());
         for child in &self.children {
             let (engine, over) = match &child.source {

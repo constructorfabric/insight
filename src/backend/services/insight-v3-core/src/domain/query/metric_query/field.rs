@@ -100,6 +100,12 @@ pub(super) struct Field {
     pub(super) label: Option<FieldLabel>,
     #[serde(default)]
     pub(super) money: Option<Money>,
+    #[serde(default = "zero_fill")]
+    pub(super) zero_fill: bool,
+}
+
+fn zero_fill() -> bool {
+    true
 }
 
 impl Field {
@@ -154,7 +160,7 @@ impl Field {
                 FieldType::Float
             }
 
-            (Some(Agg::Min | Agg::Max) | None, declared) => declared,
+            (Some(Agg::Min | Agg::Max | Agg::Last) | None, declared) => declared,
         };
         self.shown_type(result)
     }
@@ -207,6 +213,7 @@ impl Field {
         &self,
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
+        clock: Option<&str>,
         binds: &mut Vec<FilterBind>,
     ) -> Result<String, MetricQueryError> {
         if self.agg == Some(Agg::Count) && self.reads_nothing() {
@@ -219,7 +226,7 @@ impl Field {
         let read = self.read(over, qualifier, binds)?;
         let condition = self.condition(over, qualifier, binds)?;
 
-        Ok(self.aggregated_if(read, condition.as_deref()))
+        self.aggregated_if(read, condition.as_deref(), clock)
     }
 
     pub(super) fn read(
@@ -248,13 +255,14 @@ impl Field {
         };
 
         let matched = selector.r#type.extract("x", key)?;
-        binds.push(selector.bind(selected)?);
+        let bound = selector.bind(selected)?;
+        let compared = selector.compare(&matched, "?");
+        binds.push(bound);
 
         // ClickHouse refuses `Array(String)` inside a `Nullable`, and an
         // ingested JSON column may be declared `Nullable(String)`.
         let element = format!(
-            "arrayFirst(x -> {matched} {} ?, JSONExtractArrayRaw(ifNull({}, '')))",
-            selector.op.sql(),
+            "arrayFirst(x -> {compared}, JSONExtractArrayRaw(ifNull({}, '')))",
             source.payload_sql(qualifier)?
         );
 
@@ -327,11 +335,22 @@ impl Field {
         ))
     }
 
-    pub(super) fn aggregated_if(&self, read: String, condition: Option<&str>) -> String {
-        match self.agg {
-            Some(agg) => agg.call(&read, condition),
-            None => read,
-        }
+    pub(super) fn aggregated_if(
+        &self,
+        read: String,
+        condition: Option<&str>,
+        clock: Option<&str>,
+    ) -> Result<String, MetricQueryError> {
+        let Some(agg) = self.agg else {
+            return Ok(read);
+        };
+
+        agg.call(&read, condition, clock)
+            .ok_or_else(|| MetricQueryError::LastWithoutClock(self.as_name.clone()))
+    }
+
+    pub(super) fn zero_when_empty(&self) -> bool {
+        self.zero_fill && self.divide.is_none() && self.agg.is_some_and(Agg::zero_without_rows)
     }
 }
 

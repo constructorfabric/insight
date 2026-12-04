@@ -226,6 +226,7 @@ export interface DashboardWidget {
   units?: Partial<Record<string, DurationUnit>>;
   labels?: Partial<Record<string, string>>;
   currencies?: Partial<Record<string, string>>;
+  grain?: "hour" | "day" | "week" | "month";
   groups?: string[];
   series_names?: SeriesNames;
 }

@@ -179,7 +179,7 @@ function pointOf(value: unknown, percent: boolean): number | null {
   return percent ? amount / 100 : amount;
 }
 
-const rowsOfPeriods = ({
+export const rowsOfPeriods = ({
   periods,
   period_rows,
 }: MetricResult): RunPeriodRows[] | undefined =>

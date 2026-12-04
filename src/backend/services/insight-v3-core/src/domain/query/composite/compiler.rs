@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use super::field::Combine;
 use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
@@ -80,6 +81,7 @@ impl Composite {
         children: &[Stacked<'_>],
         window: &Window,
     ) -> Result<CompiledQuery, CompositeError> {
+        let window = &window.clone().grained(admitted.grain());
         let bucketed = window.grain().is_some() && admitted.dated();
         let mut keys: Vec<String> = Vec::with_capacity(self.group_by.len() + 1);
         if bucketed {
@@ -121,6 +123,7 @@ impl Composite {
             self.ordering(bucketed),
             &keys,
             &[],
+            kept.is_none(),
         );
 
         Ok(CompiledQuery::composed(
@@ -132,7 +135,8 @@ impl Composite {
             folded.units,
             folded.currencies,
             grid.is_some() && kept.is_none(),
-        ))
+        )
+        .pinned(admitted.grain()))
     }
 
     fn ordering(&self, bucketed: bool) -> Option<&OrderBy> {
@@ -208,11 +212,17 @@ impl Composite {
                     if *percent {
                         folded.percents.push(as_name.clone());
                     }
+                    if let Some(currency) = admitted.held_currency(as_name) {
+                        folded.currencies.insert(as_name.clone(), currency.clone());
+                    }
 
                     ratio_sql(numerator, denominator, *percent)
                 }
                 Field::Total {
-                    as_name, addends, ..
+                    as_name,
+                    addends,
+                    combine,
+                    ..
                 } => {
                     folded.total(
                         as_name,
@@ -221,7 +231,7 @@ impl Composite {
                         admitted.held_currency(as_name),
                     );
 
-                    total_sql(addends)
+                    total_sql(addends, *combine)
                 }
             };
             if let Some(unit) = field.unit() {
@@ -258,10 +268,14 @@ fn picked(index: usize, adds_up: bool) -> String {
     }
 }
 
-fn total_sql(addends: &[String]) -> String {
+fn total_sql(addends: &[String], combine: Combine) -> String {
     let terms: Vec<String> = addends.iter().map(|name| format!("`{name}`")).collect();
+    let operator = match combine {
+        Combine::Add => " + ",
+        Combine::Subtract => " - ",
+    };
 
-    format!("({})", terms.join(" + "))
+    format!("({})", terms.join(operator))
 }
 
 fn slot(index: usize) -> String {

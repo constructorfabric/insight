@@ -122,6 +122,24 @@ impl Window {
         }
     }
 
+    pub(crate) fn grained(self, pin: Option<Grain>) -> Self {
+        match (self, pin) {
+            (
+                Self::Requested {
+                    bounds,
+                    grain: Some(_),
+                    asked,
+                },
+                Some(pin),
+            ) => Self::Requested {
+                bounds,
+                grain: Some(pin),
+                asked,
+            },
+            (window, _) => window,
+        }
+    }
+
     pub(crate) fn grain(&self) -> Option<Grain> {
         match self {
             Self::Unwindowed => None,
@@ -163,6 +181,23 @@ impl Window {
             buckets,
             rows_per_series: buckets.saturating_add(u32::from(partial)),
         }))
+    }
+
+    pub(crate) fn label_of(&self, bucket: DateTime<Utc>) -> DateTime<Utc> {
+        self.opening_day().map_or(bucket, |day| bucket.max(day))
+    }
+
+    fn opening_day(&self) -> Option<DateTime<Utc>> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, .. },
+            grain: Some(_),
+            ..
+        } = *self
+        else {
+            return None;
+        };
+
+        Grain::Day.start_of(from)
     }
 
     pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {
