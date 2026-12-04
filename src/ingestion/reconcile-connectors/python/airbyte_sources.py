@@ -31,13 +31,16 @@ from typing import TextIO
 
 @dataclass(frozen=True)
 class SourceRecord:
-    """One Airbyte source, reduced to the three fields the readers use."""
+    """One Airbyte source, reduced to the fields the readers use."""
 
     source_id: str
     name: str
     #: The definition the source was created against. Empty only where the
     #: listing carried none, which is where ownership falls back to the name.
     definition_id: str
+    #: The `insight_tenant_id` the source was configured with. Empty when the
+    #: listing carried none, which `of_tenant` refuses.
+    tenant: str = ""
 
 
 def read_json_list(path: str, subject: str, what: str) -> list[object] | None:
@@ -94,11 +97,7 @@ def load_definitions(path: str, subject: str) -> dict[str, str] | None:
     return owners
 
 
-def owner_of(
-    record: SourceRecord,
-    definitions: dict[str, str],
-    connectors: set[str],
-) -> str | None:
+def owner_of(record: SourceRecord, definitions: dict[str, str], connectors: set[str]) -> str | None:
     """Which connector a source belongs to, or None when nothing establishes it.
 
     The definition answers first and alone — Airbyte created the source against
@@ -111,12 +110,26 @@ def owner_of(
     named = definitions.get(record.definition_id)
     if named is not None:
         return named
-    candidates = [
-        name
-        for name in connectors
-        if record.name == name or record.name.startswith(f"{name}-")
-    ]
+    candidates = [name for name in connectors if record.name == name or record.name.startswith(f"{name}-")]
     return candidates[0] if len(candidates) == 1 else None
+
+
+def of_tenant(records: list[SourceRecord], tenant: str, subject: str) -> list[SourceRecord] | None:
+    """The records configured for `tenant`, or None when one carries no tenant.
+
+    SAFETY: one Airbyte workspace can hold the sources of several tenants, and
+    every connector spec requires `insight_tenant_id`. A source without it was
+    made outside reconcile; its tenant is unknown, so a removal pass deletes
+    nothing and names it on stderr.
+    """
+    untenanted = [record.source_id for record in records if not record.tenant]
+    if untenanted:
+        sys.stderr.write(
+            f"{subject}: sources {', '.join(untenanted)} have no insight_tenant_id. "
+            "Nothing is deleted. Set or delete them by hand.\n"
+        )
+        return None
+    return [record for record in records if record.tenant == tenant]
 
 
 def _record(item: object) -> SourceRecord | None:
@@ -125,7 +138,9 @@ def _record(item: object) -> SourceRecord | None:
     source_id, name = _text(item, "sourceId"), item.get("name")
     if not source_id or not isinstance(name, str):
         return None
-    return SourceRecord(source_id, name, _text(item, "sourceDefinitionId"))
+    config = item.get("connectionConfiguration")
+    tenant = _text(config, "insight_tenant_id") if isinstance(config, dict) else ""
+    return SourceRecord(source_id, name, _text(item, "sourceDefinitionId"), tenant)
 
 
 def _text(item: dict[str, object], key: str) -> str:

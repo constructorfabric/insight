@@ -266,31 +266,20 @@ argo_delete_cronworkflow() {
   return "$rc"
 }
 
-# Every schedule this instance holds under a tenant other than `tenant`, found
-# by the connector and tenant labels the render stamps on it rather than by any
-# record of a rename — so a pass cut off before removing one leaves it to the
-# next. Only names this instance (or a shape naming no instance) would carry
-# under that tenant are removed; a sibling instance's schedule never matches.
-argo_delete_former_tenant_cronworkflows() {
-  local connector="$1" tenant="$2" source_id="$3"
-  local listed name other candidate rc=0
+# Logs a WARN for each connector CronWorkflow of a tenant other than `tenant`.
+# A tenant change is not supported: reconcile never changes these objects.
+argo_warn_foreign_tenant_cronworkflows() {
+  local tenant="$1" listed name other
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
-        -l "insight.cyberfabric.com/connector=${connector}" \
+        -l app.kubernetes.io/component=connector-sync \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\n"}{end}' 2>&1)"; then
-    printf '%s: kubectl get cronworkflows failed: %s\n' "$connector" "$listed" >&2
-    return 1
+    log_line WARN "CronWorkflow listing for the tenant check failed: ${listed}"
+    return 0
   fi
-
   while IFS=$'\t' read -r name other; do
-    [[ -n "${name}" && -n "${other}" && "${other}" != "${tenant}" ]] || continue
-    while IFS= read -r candidate; do
-      [[ "${candidate}" == "${name}" ]] || continue
-      _argo_delete_cronworkflow_named "${name}" || rc=1
-      break
-    done < <(argo_cron_workflow_name "$connector" "$other" "$source_id" 2>/dev/null; printf '\n'
-             _argo_superseded_names "$connector" "$other" "")
+    [[ -n "${name}" && "${other}" != "${tenant}" ]] || continue
+    log_line WARN "CronWorkflow ${name} has tenant '${other}', not ${tenant}. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
   done <<<"${listed}"
-  return "$rc"
 }
 
 # Unsuspends this instance's schedule. A merge patch, so the apply's

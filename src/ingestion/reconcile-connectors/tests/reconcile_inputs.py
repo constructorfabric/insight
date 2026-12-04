@@ -22,11 +22,16 @@ class Source(NamedTuple):
     #: Empty leaves the field out entirely, which is the listing that makes
     #: ownership fall back to the name.
     definition_id: str = ""
+    #: Empty leaves `connectionConfiguration` out, as for a source made before
+    #: reconcile wrote the tenant into it.
+    tenant: str = ""
 
-    def payload(self) -> dict[str, str]:
-        record = {"name": self.name, "sourceId": self.source_id}
+    def payload(self) -> dict[str, object]:
+        record: dict[str, object] = {"name": self.name, "sourceId": self.source_id}
         if self.definition_id:
             record["sourceDefinitionId"] = self.definition_id
+        if self.tenant:
+            record["connectionConfiguration"] = {"insight_tenant_id": self.tenant}
         return record
 
 

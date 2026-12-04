@@ -31,7 +31,7 @@ TENANT = "example-tenant"
 #: A source this connector owns by definition, whose instance the plan below no
 #: longer carries — so both passes have every reason to delete it, and only the
 #: listing decides whether they may.
-DOOMED = Source(f"{CONNECTOR}-{CONNECTOR}-gone-{TENANT}", "src-gone", "def-team")
+DOOMED = Source(f"{CONNECTOR}-{CONNECTOR}-gone-{TENANT}", "src-gone", "def-team", tenant=TENANT)
 PUBLISHED = [Definition(CONNECTOR, "def-team")]
 
 #: The ways the listing can answer. The first three are the same answer: this

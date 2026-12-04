@@ -290,7 +290,7 @@ for x in json.load(sys.stdin): print(x)')
       printf 'CHANGE  %s: would create/update Argo CronWorkflow (origin=%s)\n' "${name}" "${schedule_origin}"
     else
       local conn_name; conn_name="$(reconcile_compute_connection_name "${name}" "${source_id_label}")"
-      local tenant;    tenant="$(reconcile_compute_tenant "${name}")"
+      local tenant;    tenant="$(reconcile_compute_tenant "${name}")" || return 1
       # `source_id_label` — read above off the connector's one instance — is what
       # the rendered CronWorkflow carries as `insight_source_id` for
       # ingestion-pipeline, and what the schedule is named after.

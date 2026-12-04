@@ -65,7 +65,6 @@ def test_callers_record_the_deployment_fallback_when_saved_schedules_win(
     _CONNECTOR_SCHEDULES_RESULT={shlex.quote(json.dumps(snapshot))}
     kubectl() {{ printf '%s' {shlex.quote(annotation)}; }}
     argo_apply_cronworkflow() {{ argo_render_cronworkflow "$@" > '{manifest}'; }}
-    argo_delete_former_tenant_cronworkflows() {{ :; }}
     """
     result = run_caller(caller, tmp_path, overrides)
     assert result.returncode == 0, result.stdout + result.stderr

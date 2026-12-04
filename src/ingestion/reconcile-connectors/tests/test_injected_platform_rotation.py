@@ -37,14 +37,12 @@ kubectl() {
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf 'noop\\tnone\\tdef-1\\n'; }
 reconcile_catalog_tag()  { printf 'catalog:current'; }
-reconcile_rename_former_tenant() { return 0; }
 reconcile_classify_change() { printf 'noop'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *\\n0 17 * * *'; }
 ab_workspace_id()        { printf 'ws-1'; }
 ab_list_sources()        { cat "$SOURCES"; }
 ab_list_connections()    { cat "$CONNECTIONS"; }
 ab_update_source()       { printf 'UPDATE_SOURCE %s\\n' "$1" >> "$CALLS"; }
-argo_delete_former_tenant_cronworkflows() { return 0; }
 argo_submit_sync_trigger() { printf 'SYNC_TRIGGER %s\\n' "$1" >> "$CALLS"; }
 adopt_tag_connection() {
   printf 'TAG %s\\n' "${2:0:12}" >> "$CALLS"

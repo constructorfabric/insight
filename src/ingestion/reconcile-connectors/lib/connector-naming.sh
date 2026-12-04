@@ -130,22 +130,12 @@ reconcile_resolve_deployment_schedule() {
 
 # ---------------------------------------------------------------------------
 # reconcile_compute_tenant <connector_name>
-# Resolves tenant slug: env INSIGHT_TENANT_ID > Secret metadata > "default".
+# The install's tenant: env INSIGHT_TENANT_ID. A Secret never names it.
 # ---------------------------------------------------------------------------
 reconcile_compute_tenant() {
-  local connector="$1"
-  [[ -n "${INSIGHT_TENANT_ID:-}" ]] && { printf '%s' "${INSIGHT_TENANT_ID}"; return 0; }
-  local namespace="${INSIGHT_NAMESPACE}"
-  local secret_name
-  secret_name="$(disc_match_descriptor_to_secret "${connector}" "${namespace}" 2>/dev/null || true)"
-  if [[ -z "${secret_name}" ]]; then
-    printf 'default'
-    return 0
+  if [[ -z "${INSIGHT_TENANT_ID:-}" ]]; then
+    printf '%s: INSIGHT_TENANT_ID is empty. Reconcile stops for this connector.\n' "$1" >&2
+    return 1
   fi
-  local secret_file
-  secret_file="$(mktemp -t insight-reconcile.XXXXXX)" || { printf 'default'; return 0; }
-  kubectl -n "${namespace}" get secret "${secret_name}" -o json > "${secret_file}" 2>/dev/null || true
-  python3 "${_CN_PY_DIR}/resolve_tenant.py" \
-    --secret-json "${secret_file}" 2>/dev/null || printf 'default'
-  rm -f "${secret_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+  printf '%s' "${INSIGHT_TENANT_ID}"
 }

@@ -48,7 +48,6 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         reconcile_definitions() {{ printf 'republish\t{bump_kind}\texample-definition\n'; }}
         reconcile_refresh_catalog() {{ printf 'catalog\n' >> '{calls}'; }}
         argo_apply_cronworkflow() {{ printf 'apply\n' >> '{calls}'; }}
-        argo_delete_former_tenant_cronworkflows() {{ printf 'delete\n' >> '{calls}'; }}
         reconcile_prune_removed_instances() {{ :; }}
         reconcile_gc_orphans() {{ :; }}
         sweep_run() {{ :; }}

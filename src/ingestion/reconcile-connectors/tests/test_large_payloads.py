@@ -159,6 +159,25 @@ def test_a_failed_config_diff_fails_the_instance(tmp_path: Path, stub: str) -> N
     assert result.returncode != 0, f"a failed diff must not pass as noop: {result.stdout}"
 
 
+@pytest.mark.parametrize("listing", ["not json", '{"sources": []}'], ids=["not json", "not a list"])
+def test_an_unreadable_source_listing_creates_nothing(tmp_path: Path, listing: str) -> None:
+    calls = tmp_path / "calls"
+    script = f"""
+    set -uo pipefail
+    export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_NAMESPACE=example-namespace
+    export CONNECTORS_DIR="{ROOT.parent / "connectors"}" SOURCES='{listing}'
+    source "{ROOT}/lib/reconcile.sh"
+    {FAILED_WRITE_STUBS}
+    ab_create_source() {{ printf 'create\\n' >> "{calls}"; printf '{{"sourceId": "src-new"}}'; }}
+    reconcile_sources example '{{"token": "a"}}' {"a" * 64} def-1 example bronze_example
+    """
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0, f"should refuse: {listing}"
+    assert not calls.exists(), "a source was created from an unreadable listing"
+
+
 RECREATE_STUBS = """
 calls() { printf '%s\\n' "$*" >> "$CALLS"; }
 ab_workspace_id() { printf 'ws-1'; }

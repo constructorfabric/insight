@@ -28,10 +28,10 @@ def prune(tmp_path: Path, env: Mapping[str, str], *, mode: str = "full") -> subp
     calls = tmp_path / "calls"
     sources = listing(
         [
-            Source("example-main-example-tenant", "source-main", "definition"),
-            Source("example-gone-example-tenant", "source-gone", "definition"),
-            Source("other-main-example-tenant", "other-main", "other-definition"),
-            Source("other-gone-example-tenant", "other-gone", "other-definition"),
+            Source("example-main-example-tenant", "source-main", "definition", tenant="example-tenant"),
+            Source("example-gone-example-tenant", "source-gone", "definition", tenant="example-tenant"),
+            Source("other-main-example-tenant", "other-main", "other-definition", tenant="example-tenant"),
+            Source("other-gone-example-tenant", "other-gone", "other-definition", tenant="example-tenant"),
         ]
     )
     definitions = listing([Definition("example", "definition"), Definition("other", "other-definition")])

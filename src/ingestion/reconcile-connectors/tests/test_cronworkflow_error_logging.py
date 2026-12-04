@@ -20,7 +20,6 @@ reconcile_definitions() { printf 'noop\tnone\texample-definition\n'; }
 reconcile_sources() { printf 'noop\texample-source\n'; }
 reconcile_connections() { printf 'noop\texample-connection\tcatalog:example\n'; }
 reconcile_catalog_tag() { printf 'catalog:example'; }
-reconcile_rename_former_tenant() { return 0; }
 reconcile_compute_connection_name() { printf 'example-connection'; }
 reconcile_compute_tenant() { printf 'example-tenant'; }
 reconcile_resolve_schedule() { printf 'default\n0 0 * * *'; }
@@ -99,7 +98,6 @@ def test_apply_status_keeps_its_meaning_and_stdout_is_discarded(caller: str, app
       printf '  example apply reason\n  ' >&2
       return {apply_rc}
     }}
-    argo_delete_former_tenant_cronworkflows() {{ return 0; }}
     """
     result = run_caller(caller, tmp_path, overrides)
 
@@ -132,7 +130,6 @@ def test_successful_apply_logs_a_release_failure_without_failing(caller: str, tm
     export CONNECTOR_SCHEDULES_DB_NAME=example
     ARGO_PY_DIR={shlex.quote(str(tmp_path))}
     argo_render_cronworkflow() {{ printf 'example rendered workflow'; }}
-    argo_delete_former_tenant_cronworkflows() {{ return 0; }}
     _argo_delete_cronworkflow_named() {{ return 0; }}
     """
     result = run_caller(caller, tmp_path, overrides)

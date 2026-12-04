@@ -1,8 +1,6 @@
-"""A tenant transition cut off at any step is finished by a later pass.
+"""A connection name cut off mid-rename is finished by a later pass.
 
-The connection's name and the former tenant's schedules are derived from the
-objects themselves on every pass, never from a record that the source rename
-already consumed.
+The connection's name is derived from its source on every pass.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
@@ -26,12 +24,8 @@ CFG_HASH = "abcdefabcdef0123"
 TAGS = [{"name": "insight"}, {"name": f"cfg-hash:{CFG_HASH[:12]}"}]
 DESTINATION = "dest-1"
 
-CURRENT_SCHEDULE = "jira-main-0f6b3c2e-sync"
-FORMER_SCHEDULE = "jira-main-example-sync"
-FORMER_FULL_TENANT_SCHEDULE = f"jira-{FORMER}-sync"
-SIBLING_FORMER_SCHEDULE = "jira-main-eu-example-sync"
 
-#: Airbyte and kubectl answered from files the test writes; every write is
+#: Airbyte answered from files the test writes; every write is
 #: recorded and applied, so a second pass sees what the first one left. A
 #: name listed in FAIL fails; one listed in LOSE succeeds and then fails.
 STUBS = r"""
@@ -52,31 +46,7 @@ json.dump(rows, open(path, "w"))
 PY
   [[ " ${LOSE:-} " != *" $1 "* ]]
 }
-kubectl() {
-  case " $* " in
-    *" get secret "*) printf '{}' ;;
-    *" get "*)
-      [[ -z "${GET_FAILS:-}" ]] || { echo 'connection refused'; return 1; }
-      python3 - "$CRONS" <<'PY'
-import json, sys
-for name, tenant in json.load(open(sys.argv[1])):
-    print(f"{name}\t{tenant}", end="\n")
-PY
-      ;;
-    *" delete "*)
-      local args="$*" name
-      name="${args##*cronworkflow.argoproj.io/}"
-      name="${name%% *}"
-      printf 'DELETE %s\n' "${name}" >> "$CALLS"
-      [[ " ${FAIL:-} " == *" ${name} "* ]] && return 1
-      python3 - "$CRONS" "${name}" <<'PY'
-import json, sys
-path, gone = sys.argv[1:]
-json.dump([c for c in json.load(open(path)) if c[0] != gone], open(path, "w"))
-PY
-      ;;
-  esac
-}
+kubectl() { [[ " $* " != *" get secret "* ]] || printf '{}'; }
 """
 
 
@@ -94,7 +64,7 @@ def run(tmp_path: Path, command: str, **env: str) -> Pass:
     set -uo pipefail
     export INSIGHT_NAMESPACE=insight CONNECTORS_DIR="{ROOT}/../connectors" AIRBYTE_URL=http://127.0.0.1:1
     export RECONCILE_STATE_BACKUP_SECRET=insight-reconcile-state
-    export CONNECTIONS="{tmp_path / "connections.json"}" CRONS="{tmp_path / "crons.json"}" CALLS="{calls}" {exports}
+    export CONNECTIONS="{tmp_path / "connections.json"}" CALLS="{calls}" {exports}
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
     {command}
@@ -122,7 +92,7 @@ def reconcile_connection(tmp_path: Path, **env: str) -> Pass:
     return run(tmp_path, command, **env)
 
 
-def test_a_connection_still_named_for_the_former_tenant_is_renamed_in_place(tmp_path: Path) -> None:
+def test_a_connection_with_another_name_is_renamed_in_place(tmp_path: Path) -> None:
     connections(tmp_path, f"jira-main-{FORMER}-conn")
 
     result = reconcile_connection(tmp_path)
@@ -163,55 +133,3 @@ def test_an_unread_connection_listing_stops_the_pass_without_writing(
 
     assert result.code != 0, f"should refuse: {env or listing}"
     assert result.calls == [], "nothing is created or renamed from an unread listing"
-
-
-def crons(tmp_path: Path, *named: tuple[str, str]) -> None:
-    (tmp_path / "crons.json").write_text(json.dumps(list(named)), encoding="utf-8")
-
-
-def remaining(tmp_path: Path) -> set[str]:
-    return {name for name, _ in json.loads((tmp_path / "crons.json").read_text(encoding="utf-8"))}
-
-
-def sweep(tmp_path: Path, **env: str) -> Pass:
-    return run(tmp_path, f"argo_delete_former_tenant_cronworkflows jira {TENANT} main", **env)
-
-
-def every_schedule(tmp_path: Path) -> None:
-    crons(
-        tmp_path,
-        (CURRENT_SCHEDULE, TENANT),
-        (FORMER_SCHEDULE, FORMER),
-        (FORMER_FULL_TENANT_SCHEDULE, FORMER),
-        (SIBLING_FORMER_SCHEDULE, FORMER),
-        ("jira-hand-made-sync", FORMER),
-    )
-
-
-def test_only_this_instances_schedules_under_a_former_tenant_are_removed(tmp_path: Path) -> None:
-    every_schedule(tmp_path)
-
-    result = sweep(tmp_path)
-
-    assert result.code == 0
-    assert remaining(tmp_path) == {CURRENT_SCHEDULE, SIBLING_FORMER_SCHEDULE, "jira-hand-made-sync"}
-
-
-def test_a_schedule_removal_that_failed_is_finished_by_the_next_pass(tmp_path: Path) -> None:
-    every_schedule(tmp_path)
-
-    first = sweep(tmp_path, FAIL=FORMER_SCHEDULE)
-    second = sweep(tmp_path)
-
-    assert first.code != 0
-    assert FORMER_SCHEDULE not in remaining(tmp_path)
-    assert second.code == 0
-
-
-def test_an_unread_schedule_listing_removes_nothing(tmp_path: Path) -> None:
-    every_schedule(tmp_path)
-
-    result = sweep(tmp_path, GET_FAILS="1")
-
-    assert result.code != 0
-    assert result.calls == []

@@ -165,7 +165,6 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
             export PATH={shlex.quote(str(binaries))}:"$PATH"
             argo_render_cronworkflow() {{ cat {shlex.quote(str(tmp_path / "base.yaml"))}; }}
             _argo_superseded_names() {{ :; }}
-            argo_delete_former_tenant_cronworkflows() {{ :; }}
             connector_schedules_read
             """
             (tmp_path / "base.yaml").write_text(_render("0 2 * * *").stdout)
@@ -259,7 +258,6 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
       cat {shlex.quote(str(deployment))}
     }}
     _argo_superseded_names() {{ :; }}
-    argo_delete_former_tenant_cronworkflows() {{ :; }}
     """
     result = run_caller("reconcile", tmp_path, overrides)
     assert prepared.read_text() == "0 2 * * *|default"

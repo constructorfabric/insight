@@ -216,7 +216,7 @@ reconcile_cascade_delete() {
     return 0
   fi
   local tenant
-  tenant="$(reconcile_compute_tenant "${connector}")"
+  tenant="$(reconcile_compute_tenant "${connector}")" || return 1
   local workspace_id
   workspace_id="$(ab_workspace_id)"
 
@@ -246,6 +246,16 @@ reconcile_cascade_delete() {
   # source's name rather than from a Secret: there is no Secret — that is why
   # this path is running at all.
   # RECONCILE_DRY_RUN guard at top of reconcile_cascade_delete short-circuits.
+  local selected
+  if ! selected="$(printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/select_connector_sources.py" \
+            "${connector}" "${tenant}" "${known_file}" "${definitions_file}")"; then
+    rm -f "${known_file}" "${definitions_file}"
+    log_line ERROR "${connector}: source selection refused the Airbyte listing. The cascade deleted nothing."
+    return 1
+  fi
+  rm -f "${known_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+
   local removed_sources=0 cron_out=""
   local airbyte_source_id instance
   # Re-delimited on US: TAB is IFS-whitespace, so a row whose instance column is
@@ -265,11 +275,7 @@ reconcile_cascade_delete() {
     # kubectl --ignore-not-found prints "… deleted" only when the object
     # existed, so non-empty output = a CronWorkflow was actually removed.
     cron_out+="$(argo_delete_cronworkflow "${connector}" "${tenant}" "${instance}" 2>/dev/null || true)"
-  done < <(printf '%s' "${sources_json}" \
-    | python3 "${_RECONCILE_PY_DIR}/select_connector_sources.py" \
-        "${connector}" "${tenant}" "${known_file}" "${definitions_file}" \
-      2>/dev/null | tr '\t' '\037' || true)
-  rm -f "${known_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+  done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
 
   # A connector with no source left to read an instance out of still has the
   # schedule shapes that name no instance, from a release before one did.
@@ -782,39 +788,6 @@ reconcile_definitions() {
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_rename_former_tenant <connector_name> <definition_id> <source_id>
-#                                <tenant> <expected_source_name> <target_cfg_json>
-# Renames the instance's source from the tenant it was created under to
-# `tenant` in one update, keeping its id — and so its connection and the
-# connection's sync state. The connection's name and the former tenant's
-# schedule are converged on every pass from the objects themselves, so a pass
-# cut off after this update leaves nothing the next one cannot finish.
-# Fails when the rename would have to choose between sources.
-# ---------------------------------------------------------------------------
-reconcile_rename_former_tenant() {
-  local connector_name="$1" definition_id="$2" source_id_label="$3"
-  local tenant_id="$4" expected_source_name="$5" target_cfg_json="$6"
-  local workspace_id sources_json found former_src_id former_tenant former_name
-
-  workspace_id="$(ab_workspace_id)"
-  sources_json="$(ab_list_sources "${workspace_id}")" || return 1
-  found="$(printf '%s' "${sources_json}" | python3 "${_RECONCILE_PY_DIR}/find_former_tenant_source.py" \
-    "${definition_id}" "${connector_name}" "${source_id_label}" "${tenant_id}")" || return 1
-  [[ -n "${found}" ]] || return 0
-  IFS=$'\t' read -r former_src_id former_tenant former_name <<<"${found}"
-
-  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
-    reconcile__log CHANGE "${connector_name}" "would rename source ${former_name} to ${expected_source_name}"
-    return 0
-  fi
-
-  ab_update_source "${former_src_id}" "${target_cfg_json}" "${expected_source_name}" >/dev/null || return 1
-  reconcile__log CHANGE "${connector_name}" \
-    "renamed source ${former_name} (tenant ${former_tenant}) to ${expected_source_name}, keeping its id and sync state"
-  _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
-}
-
-# ---------------------------------------------------------------------------
 # reconcile_sources <connector_name> <target_cfg_json> <secret_cfg_hash> \
 #                   <definition_id> <expected_source_name>
 # diff-source-config algorithm. Returns TSV "action\tsource_id" on stdout.
@@ -835,13 +808,19 @@ reconcile_sources() {
   # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-name
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-none
-  source_id="$(printf '%s' "${sources_json}" | python3 -c '
+  if ! source_id="$(printf '%s' "${sources_json}" | python3 -c '
 import sys, json
 target = sys.argv[1]
-for s in json.load(sys.stdin):
-    if s.get("name") == target:
+listed = json.load(sys.stdin)
+if not isinstance(listed, list):
+    sys.exit("the source listing is not a list")
+for s in listed:
+    if isinstance(s, dict) and s.get("name") == target:
         print(s.get("sourceId", "")); break
-' "${expected_source_name}")"
+' "${expected_source_name}")"; then
+    reconcile__log ERROR "${connector_name}" "Source listing is unreadable. Reconcile stops before a create."
+    return 1
+  fi
   if [[ -z "${source_id}" ]]; then
     if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
       reconcile__log CHANGE "${connector_name}" \
@@ -1183,8 +1162,8 @@ print("\n".join(sorted(i for i in ids if i)))')"
 # ---------------------------------------------------------------------------
 # reconcile_converge_connection_name <connector_name> <connection_id>
 #                                    <current_name> <expected_name>
-# The schedule finds its connection by name, so a connection still named for
-# a former tenant is renamed in place — its id and sync state stay.
+# The schedule finds its connection by name, so a connection with another
+# name is renamed in place. Its id and sync state stay.
 # ---------------------------------------------------------------------------
 reconcile_converge_connection_name() {
   local connector_name="$1" connection_id="$2" current_name="$3" expected_name="$4"
@@ -1454,7 +1433,8 @@ reconcile_gc_orphans() {
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-gc-orphans:p2:inst-gc-conn-loop
 
-  local workspace_id descriptors_tsv known_names
+  local workspace_id descriptors_tsv known_names tenant
+  tenant="$(reconcile_compute_tenant gc)" || return 1
   workspace_id="$(ab_workspace_id)"
   descriptors_tsv="$(disc_load_descriptors)"
   known_names="$(printf '%s\n' "${descriptors_tsv}" \
@@ -1470,10 +1450,15 @@ reconcile_gc_orphans() {
   # carries a full syncCatalog per connection, so an inline blob fails
   # execve with E2BIG (`Argument list too long`) once enough streams exist.
   local orphan_lines
-  orphan_lines="$(python3 "${_RECONCILE_PY_DIR}/find_orphan_connections.py" \
-    <(printf '%s' "${known_names}") \
-    <(printf '%s' "${sources_json}") \
-    <(printf '%s' "${connections_json}"))"
+  if ! orphan_lines="$(python3 "${_RECONCILE_PY_DIR}/find_orphan_connections.py" \
+        <(printf '%s' "${known_names}") \
+        <(printf '%s' "${sources_json}") \
+        <(printf '%s' "${connections_json}") \
+        "${tenant}")"; then
+    reconcile__log ERROR "gc" "orphan selection refused the Airbyte listing. The GC deleted nothing."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-gc-orphans:p2:inst-gc-conn-orphan
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-gc-orphans:p2:inst-gc-src-loop
@@ -1700,12 +1685,6 @@ _reconcile_one_connector() {
     return 1
   fi
 
-  if ! reconcile_rename_former_tenant "${name}" "${def_id}" "${source_id_label}" \
-        "${tenant_id}" "${expected_source_name}" "${source_cfg_json}" >&2; then
-    log_line ERROR "${name}: cannot carry the source over from its former tenant — leaving it for an operator"
-    return 1
-  fi
-
   local src_result src_id src_action
   if ! src_result="$(reconcile_sources "${name}" "${source_cfg_json}" "${cfg_hash}" \
                 "${def_id}" "${expected_source_name}" "${ns_format}")"; then
@@ -1801,7 +1780,7 @@ _reconcile_one_connector() {
   # CronWorkflow apply (idempotent — kubectl apply no-op when YAML unchanged).
   local conn_name schedule tenant schedule_details schedule_origin
   conn_name="$(reconcile_compute_connection_name "${name}" "${source_id_label}")"
-  tenant="$(reconcile_compute_tenant "${name}")"
+  tenant="$(reconcile_compute_tenant "${name}")" || return 1
   if [[ "${catalog}" != "stale" ]] && connector_schedules_writable; then
     local deployment
     if ! deployment="$(reconcile_resolve_deployment_schedule "${name}" "${secret_name}")" \
@@ -1825,9 +1804,6 @@ _reconcile_one_connector() {
           rc=1
         elif [[ "${apply_rc}" -ne 0 ]]; then
           log_line ERROR "${name}: failed to create/update Argo CronWorkflow${apply_error:+: ${apply_error}}"
-          rc=1
-        elif ! argo_delete_former_tenant_cronworkflows "${name}" "${tenant}" "${source_id_label}" >/dev/null; then
-          log_line ERROR "${name}: applied Argo CronWorkflow but failed to remove the ones named for a former tenant"
           rc=1
         elif [[ "${catalog}" == "refreshed" ]]; then
           if [[ -z "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] \
@@ -1910,6 +1886,17 @@ reconcile_prune_removed_instances() {
     return 0
   fi
 
+  local removed
+  if ! removed="$(printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/find_removed_instances.py" \
+            "${plan_file}" "${tenant}" "${definitions_file}" "${opt_connector}")"; then
+    rm -f "${plan_file}" "${definitions_file}"
+    reconcile__log ERROR "prune" "instance selection refused the Airbyte listing. The prune deleted nothing."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
+  rm -f "${plan_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+
   local airbyte_source_id connector instance
   # Re-delimited on US for the same reason the cascade does it: an empty column
   # read under TAB coalesces, and the columns after it shift into its place.
@@ -1925,12 +1912,7 @@ reconcile_prune_removed_instances() {
     reconcile__log CHANGE "${connector}" \
       "removed instance ${instance}: no Secret names it and its siblings are still configured"
     _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
-  done < <(printf '%s' "${sources_json}" \
-    | python3 "${_RECONCILE_PY_DIR}/find_removed_instances.py" \
-        "${plan_file}" "${tenant}" "${definitions_file}" "${opt_connector}" \
-      2>/dev/null | tr '\t' '\037' || true)
-
-  rm -f "${plan_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+  done < <(printf '%s\n' "${removed}" | tr '\t' '\037')
 }
 
 reconcile_sweep_orphan_schedules() {
@@ -1996,7 +1978,7 @@ _reconcile_mark_colliding_connectors() {
     # One instance cannot collide with itself, and an unusable name on its own
     # is reported by the apply that tries it rather than twice.
     (( ${#ids[@]} > 1 )) || continue
-    tenant="$(reconcile_compute_tenant "${name}")"
+    tenant="$(reconcile_compute_tenant "${name}")" || return 1
     # The guard's own words: it refuses a collapsed pair and an over-cap name
     # for different reasons, and naming one of them here would mislabel the
     # other.
@@ -2077,6 +2059,8 @@ reconcile_run() {
   done < <(printf '%s\n' "${plan_tsv}" | tr '\t' '\037')
   # shellcheck disable=SC2034
   : "${connector_dir:=}"  # silence unused-variable warning when no descriptors
+
+  argo_warn_foreign_tenant_cronworkflows "${INSIGHT_TENANT_ID:-}"
 
   # Layer 4a — instances whose Secret is gone while their siblings' remain.
   reconcile_prune_removed_instances "${plan_tsv}" "${opt_connector}" "${opt_source_id}"

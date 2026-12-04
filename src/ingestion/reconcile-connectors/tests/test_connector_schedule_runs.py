@@ -76,7 +76,6 @@ def test_unavailable_skips_each_instance_schedule_but_keeps_its_other_work(calle
     adopt_tag_connection() {{ printf 'tag\n' >> '{calls}'; }}
     reconcile_connections() {{ printf 'connection\n' >> '{calls}'; printf 'created\texample-connection\n'; }}
     argo_apply_cronworkflow() {{ printf 'apply\n' >> '{calls}'; }}
-    argo_delete_former_tenant_cronworkflows() {{ printf 'delete\n' >> '{calls}'; }}
     """
     result = run_caller(caller, tmp_path, overrides)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -159,7 +158,6 @@ def test_one_failed_read_leaves_schedules_unchanged_and_finishes_other_work(
         adopt_tag_connection() {{ printf 'tag\n' >> '{calls}'; }}
         reconcile_connections() {{ printf 'connection\n' >> '{calls}'; printf 'created\texample-connection\n'; }}
         argo_apply_cronworkflow() {{ printf 'apply\n' >> '{calls}'; printf '{{}}' > '{state}'; }}
-        argo_delete_former_tenant_cronworkflows() {{ printf 'delete\n' >> '{calls}'; }}
         argo_submit_sync_trigger() {{ printf 'sync\n' >> '{calls}'; }}
         reconcile_prune_removed_instances() {{ printf 'prune\n' >> '{calls}'; }}
         reconcile_gc_orphans() {{ printf 'gc\n' >> '{calls}'; }}
@@ -231,7 +229,6 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
         ("argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api", ["apply", "example-tenant-sync"]),
         ("_argo_delete_cronworkflow_named example", ["example"]),
         ("argo_delete_cronworkflow example tenant main", ["example-tenant-sync", "example-main-tenant-sync"]),
-        ("argo_delete_former_tenant_cronworkflows example tenant main", ["example-main-former-sync"]),
         ("argo_delete_instance_cronworkflow example tenant main", ["example-main-tenant-sync"]),
         ("argo_delete_superseded_cronworkflows example tenant", ["example-tenant-sync"]),
     ],
@@ -268,7 +265,7 @@ def test_unavailable_schedule_reads_still_remove_deleted_instances(tmp_path: Pat
     sources = (
         []
         if operation == "cascade-without-sources"
-        else [Source("example-gone-example-tenant", "source-gone", "definition")]
+        else [Source("example-gone-example-tenant", "source-gone", "definition", tenant="example-tenant")]
     )
     plan = plan_row("example", "main", "example-secret")
     definitions = listing([Definition("example", "definition")])

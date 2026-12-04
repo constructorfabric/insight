@@ -58,16 +58,33 @@ a field that the Secret or the platform also sets, or a second ConfigMap for the
 same instance. The source then stays as it is, and the run counts the instance
 as failed.
 
-## A tenant change
+## Tenants
+
+One reconcile run serves one tenant: `INSIGHT_TENANT_ID`. The run stops when
+the value is empty. Reconcile never reads a tenant from a connector Secret.
 
 Sources, connections and CronWorkflows are named `{connector}-{source_id}-{tenant}`
-(`-conn`, and a bounded `-sync` form for the schedule). When the install's tenant
-changes, reconcile renames each instance's source and connection in place —
-same ids, so the connection keeps its sync state — and removes the schedule named
-for the former tenant. The former tenant is read from the source's own
-`insight_tenant_id`; an instance with two candidates, or with its new name
-already taken, is left for an operator. `tests/live` proves it against a real
-Airbyte.
+(`-conn`, and a bounded `-sync` form for the schedule). Each source holds its
+tenant in `insight_tenant_id`, which every connector spec requires. The removal
+passes (cascade, removed instances, orphan GC) skip a source of another tenant.
+A source with no `insight_tenant_id` stops the pass, and the pass deletes nothing.
+`tests/live` proves that a neighbour tenant does not change these objects.
+
+### A tenant change
+
+Reconcile does not support a change of `INSIGHT_TENANT_ID`. It creates new
+objects for the new tenant and does not change the objects of the former tenant.
+The CronWorkflows of the former tenant continue to sync. Each reconcile run logs
+a WARN for every CronWorkflow with a tenant label other than its own.
+
+To change the tenant of an install:
+
+1. Delete the CronWorkflows of the former tenant:
+   `kubectl -n <namespace> delete cronworkflows -l insight.cyberfabric.com/tenant=<former>`.
+2. In Airbyte, delete the sources whose names end with `-<former>`. Airbyte
+   deletes their connections and sync state.
+3. Set the new tenant and run reconcile. The new connections read all data again.
+4. The bronze rows of the former tenant stay. Delete them by hand if necessary.
 
 ## The sync-history sweep
 

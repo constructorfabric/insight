@@ -82,9 +82,11 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
     plan = f"example-connector\t{directory}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash"
     removed = "" if second != "deleted" else "example-connector\tdir\t1\tnocode\t\t\tbronze_example\t\t\t"
     definitions = listing([Definition("example-connector", "definition")])
-    sources_list = [Source("example-connector-main-example-tenant", "source", "definition")]
+    sources_list = [Source("example-connector-main-example-tenant", "source", "definition", tenant="example-tenant")]
     if second == "failed":
-        sources_list.append(Source("example-connector-gone-example-tenant", "source-gone", "definition"))
+        sources_list.append(
+            Source("example-connector-gone-example-tenant", "source-gone", "definition", tenant="example-tenant")
+        )
     sources = listing(sources_list)
     calls = tmp_path / "calls"
     state = tmp_path / "schedule"
@@ -122,7 +124,6 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
           printf '%s|%s|%s\n' "$1" "$5" "$7" >> '{calls}'
           printf '%s' "$3" > '{state}'
         }}
-        argo_delete_former_tenant_cronworkflows() {{ :; }}
         reconcile_gc_orphans() {{ :; }}
         sweep_run() {{ :; }}
         kubectl() {{
