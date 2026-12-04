@@ -39,8 +39,15 @@ const CHANGED_MEANWHILE =
   "The board changed after it was opened. Try again on the board as it is now.";
 
 interface Refocus {
+  board: string;
   place: number;
   from: HTMLElement;
+  boardKey: string;
+}
+
+interface DrawnButton {
+  button: HTMLElement;
+  boardKey: string;
 }
 
 export function useWidgetMenu(id: string, read: DashboardRead) {
@@ -49,15 +56,22 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
     open: boolean;
   }>();
   const refocus = useRef<Refocus>(undefined);
-  const savedPlace = useRef<number>(undefined);
-  const drawnButtons = useRef(new Map<number, HTMLElement>());
+  const savedPlace = useRef<{ board: string; place: number }>(undefined);
+  const drawnButtons = useRef(new Map<number, DrawnButton>());
 
-  // INVARIANT: a failed save puts the board back, which draws its cells again, so the button drawn now gives the focus to the next one.
+  // INVARIANT: a failed save puts the board back. A cell it draws again gets a new More button, and the button drawn now gives it the focus.
   const failed = (error: unknown, fallback: string) => {
-    const place = savedPlace.current;
-    const from =
-      place === undefined ? undefined : drawnButtons.current.get(place);
-    if (place !== undefined && from) refocus.current = { place, from };
+    const saved = savedPlace.current;
+    const drawn =
+      saved?.board === id ? drawnButtons.current.get(saved.place) : undefined;
+    if (saved && drawn) {
+      refocus.current = {
+        board: id,
+        place: saved.place,
+        from: drawn.button,
+        boardKey: drawn.boardKey,
+      };
+    }
     toast.add({
       type: "error",
       title:
@@ -92,14 +106,26 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
     staleTime: 0,
   });
 
-  const focusAgain = (button: HTMLElement, place: number) => {
+  // INVARIANT: a refocus belongs to one board and waits for a board key drawn after its change. The first More button at its place then ends it.
+  const focusAgain = (button: HTMLElement, place: number, boardKey: string) => {
     const pending = refocus.current;
-    if (pending?.place !== place || pending.from === button) return;
+    if (pending?.board !== id) {
+      refocus.current = undefined;
+      return;
+    }
+    if (pending.place !== place || pending.boardKey === boardKey) return;
     refocus.current = undefined;
-    button.focus();
+    // INVARIANT: a kept cell keeps its More button and its focus. A new button takes the focus only when the focus fell out.
+    if (pending.from === button) return;
+    const active = button.ownerDocument.activeElement;
+    if (active === null || active === button.ownerDocument.body) button.focus();
   };
 
-  const action = (drawn: DashboardWidget, place: number): CellAction => {
+  const action = (
+    drawn: DashboardWidget,
+    place: number,
+    boardKey: string
+  ): CellAction => {
     const title = drawn.body.title ?? drawn.name;
     let button: HTMLButtonElement | null = null;
 
@@ -109,8 +135,8 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
       buttonRef: (element) => {
         button = element;
         if (!element) return;
-        focusAgain(element, place);
-        drawnButtons.current.set(place, element);
+        focusAgain(element, place, boardKey);
+        drawnButtons.current.set(place, { button: element, boardKey });
       },
       menu: { open: open && shown.target.place === place },
       onSelect: () => {
@@ -135,10 +161,17 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
   const { target } = shown;
   const size = sizeAt(read, target.place);
   const chart = chartKind(target.widget.body);
-  // INVARIANT: the board reloads its cells after a change, so the new More button at this place takes the focus.
+  // INVARIANT: a change that draws the cell again gives it a new More button at this place, and that button takes the focus.
   const keepFocus = () => {
-    savedPlace.current = target.place;
-    refocus.current = { place: target.place, from: target.anchor };
+    const drawn = drawnButtons.current.get(target.place);
+    savedPlace.current = { board: id, place: target.place };
+    if (!drawn) return;
+    refocus.current = {
+      board: id,
+      place: target.place,
+      from: target.anchor,
+      boardKey: drawn.boardKey,
+    };
   };
 
   const resize = (next: WidgetSize) => {

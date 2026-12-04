@@ -38,6 +38,7 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-kinds
   for (const column of render.columns) {
     if (column.tones !== undefined && column.kind !== 'badge') return `grid: column ${column.key} has tones but is not a badge column`;
+    if (column.above_one !== undefined && column.kind !== 'progress') return `grid: column ${column.key} has above_one but is not a progress column`;
     if (column.kind === 'sparkline' && column.sortable === true) return `grid: sparkline column ${column.key} is marked sortable`;
   }
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-kinds
@@ -54,7 +55,7 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-values
   for (let row = 0; row < data.rows.length; row++) {
     for (let index = 0; index < keys.length; index++) {
-      const problem = valueProblemOf(render.columns[index].kind ?? 'text', data.rows[row][index]);
+      const problem = valueProblemOf(render.columns[index], data.rows[row][index]);
       if (problem) return `grid: row ${row} column ${keys[index]} ${problem}`;
     }
   }
@@ -63,13 +64,14 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
 }
 
 /** Why a value does not fit its column's kind, or null; the text never names the value, which is delivered data. */
-function valueProblemOf(kind: NonNullable<GridColumn['kind']>, value: GridValue): string | null {
+function valueProblemOf({ kind = 'text', above_one }: GridColumn, value: GridValue): string | null {
   if (value === null) return null;
   if (kind === 'sparkline') return Array.isArray(value) ? null : 'holds a value that is not a list';
   if (Array.isArray(value)) return 'holds a list outside a sparkline column';
   if (kind !== 'progress') return null;
   if (typeof value !== 'number') return 'holds a progress value that is not a number';
   // Written as the range it must be in, so NaN, which compares false, fails it too.
+  if (above_one === 'full') return value >= 0 ? null : 'holds a progress value below 0';
   return value >= 0 && value <= 1 ? null : 'holds a progress value outside 0 to 1';
 }
 

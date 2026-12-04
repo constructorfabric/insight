@@ -201,7 +201,15 @@
                       "sparkline"
                     ],
                     "default": "text",
-                    "description": "Optional way a cell draws its value. text (the default) shows it as text. badge shows a string as a badge toned by tones (null or a blank string is an empty cell). progress shows a number from 0 to 1 as a bar with its percent as text (null is an empty cell; a value that is not a number or lies outside 0 to 1 fails the grid's own check). sparkline shows a list of numbers or nulls as a small line in the theme's chart colour, with no axes, its text alternative naming the first, last, lowest and highest values (null is an empty cell; a value that is not a list fails the grid's own check). Without it, text."
+                    "description": "Optional way a cell draws its value. text (the default) shows it as text. badge shows a string as a badge toned by tones (null or a blank string is an empty cell). progress shows a number from 0 to 1 as a bar with its percent as text (null is an empty cell; a value that is not a number or lies outside 0 to 1 fails the grid's own check, except a value above 1 with above_one full). sparkline shows a list of numbers or nulls as a small line in the theme's chart colour, with no axes, its text alternative naming the first, last, lowest and highest values (null is an empty cell; a value that is not a list fails the grid's own check). Without it, text."
+                  },
+                  "above_one": {
+                    "enum": [
+                      "fail",
+                      "full"
+                    ],
+                    "default": "fail",
+                    "description": "Optional way a progress column takes a value above 1. fail (the default) fails the grid's own check. full draws a full bar with the value's own percent as text, so 1.2 shows a full bar and 120%. Allowed with kind progress only: with any other kind it fails the grid's own check."
                   },
                   "tones": {
                     "$ref": "gts://gts.frontx.dashboard.widget.tones.v1~",

@@ -161,12 +161,12 @@ function CellText({ value, column, valueFormat, locale, texts }: { value: GridVa
   );
 }
 
-/** A progress cell: a bar filled by the value, 0 to 1, with its percent as text, which carries the value; null is an empty cell. */
+/** A progress cell: a bar filled by the value, full from 1, with its percent as text, which carries the value; null is an empty cell. */
 function ProgressCell({ value, locale }: { value: GridValue; locale: string }) {
   if (typeof value !== 'number') return null;
   return (
     <span className={styles.gridProgress}>
-      <Progress value={value * 100} className={styles.gridProgressBar} aria-hidden />
+      <Progress value={Math.min(value, 1) * 100} className={styles.gridProgressBar} aria-hidden />
       <span className={styles.gridProgressText}>{formatValue(value, { value_type: 'percent' }, locale)}</span>
     </span>
   );

@@ -57,10 +57,13 @@ export function DashboardGrid({ layout, renderCell }: { layout: DashboardLayout;
     return () => observer.disconnect();
   }, []);
   const flexible = layout.flexible ?? true;
+  const groups = groupsOf(layout.cells);
   return (
     <div ref={groupsElement} className={styles.groups} style={initialGap}>
-      {groupsOf(layout.cells).map((group) => {
+      {groups.map((group, position) => {
         if (!Array.isArray(group)) return <Fragment key={`frameless:${group.cell.widget.id}`}>{renderCell(group.cell, group.index)}</Fragment>;
+        // INVARIANT: a Grid is keyed by its place among the Grids, not by a widget id, so an edit of its cells keeps the others mounted.
+        const grid = groups.slice(0, position).filter(Array.isArray).length;
         // @cpt-begin:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-cell
         const items = group.map(({ cell, index }) => (
           <GridItem key={cell.widget.id} layoutId={cell.widget.id} size={cell.size} height={cell.height ?? 'low'}>
@@ -70,7 +73,7 @@ export function DashboardGrid({ layout, renderCell }: { layout: DashboardLayout;
         // @cpt-end:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-cell
         // @cpt-begin:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-grid
         return (
-          <Grid key={`grid:${group[0].cell.widget.id}`} config={defaultGridConfig} flexible={flexible}>
+          <Grid key={`grid:${grid}`} config={defaultGridConfig} flexible={flexible}>
             {items}
           </Grid>
         );

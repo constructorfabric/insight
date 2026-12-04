@@ -172,6 +172,13 @@
                       "both"
                     ],
                     "description": "A line or area only (on another type, a cross-check the widget runs, cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks): a mark with its value on the series' lowest point, highest point, or both; of equal values, the first point in axis order (the drawn order), skipping nulls."
+                  },
+                  "point_labels": {
+                    "enum": [
+                      "always",
+                      "never"
+                    ],
+                    "description": "A line, or an area outside a stack group, only: whether values are written over the points of this series, always or never, in place of point_labels of the chart. A series in a stack group, and a series without it, follow point_labels of the chart."
                   }
                 }
               }

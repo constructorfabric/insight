@@ -754,7 +754,7 @@ export function CartesianChart({
     }
   // INVARIANT: `l<i>` holds the point label of a line or area series: its delivered value, or for a stacked area the
   // stack's delivered total, on the row of the stack's last area with a value there.
-  const pointLabels = render.point_labels === 'always';
+  const pointLabels = render.point_labels === 'always' || (render.series ?? []).some((option) => option.point_labels === 'always');
   if (pointLabels)
     for (const row of rows) {
       const tops = new Map<string, { index: number; total: number }>();
@@ -764,9 +764,10 @@ export function CartesianChart({
         const kind = typeOf(series.name);
         if ((kind !== 'line' && kind !== 'area') || typeof value !== 'number') return;
         if (kind === 'line' || option?.stack_group === undefined) {
-          row[`l${index}`] = value;
+          if ((option?.point_labels ?? render.point_labels) === 'always') row[`l${index}`] = value;
           return;
         }
+        if (render.point_labels !== 'always') return;
         const stack = `${option.y_axis === 'secondary' ? 'secondary' : 'primary'}:${option.stack_group}`;
         tops.set(stack, { index, total: (tops.get(stack)?.total ?? 0) + value });
       });
