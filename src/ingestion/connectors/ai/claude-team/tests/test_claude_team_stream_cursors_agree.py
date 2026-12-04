@@ -32,7 +32,6 @@ from freezegun import freeze_time
 _CONNECTOR = "ai/claude-team"
 _WORKED_DAY = "2026-08-18"
 _EMPTY_DAY = "2026-08-19"
-_JUST_AFTER_MIDNIGHT = f"{_EMPTY_DAY}T00:05:00Z"
 _PEOPLE = ["a@example.com", "b@example.com"]
 
 
@@ -95,11 +94,19 @@ class _Pair:
     member: str
     envelope: str
     mock_day: Callable[[HttpMocker, str, list[str]], None]
+    reads_empty_day_at: str
 
 
 _PAIRS = [
-    _Pair("claude_team_code_metrics", "claude_team_code_metrics_org", _mock_code_metrics_day),
-    _Pair("claude_team_member_activity", "claude_team_member_activity_org", _mock_member_activity_day),
+    _Pair(
+        "claude_team_code_metrics", "claude_team_code_metrics_org", _mock_code_metrics_day, f"{_EMPTY_DAY}T00:05:00Z"
+    ),
+    _Pair(
+        "claude_team_member_activity",
+        "claude_team_member_activity_org",
+        _mock_member_activity_day,
+        "2026-08-20T00:05:00Z",
+    ),
 ]
 
 
@@ -116,13 +123,14 @@ def _read_across_midnight(http_mocker: HttpMocker, pair: _Pair):
     pair.mock_day(http_mocker, _EMPTY_DAY, [])
     config = ClaudeTeamConfigBuilder().with_start_date(_WORKED_DAY).build()
 
-    with freeze_time(_JUST_AFTER_MIDNIGHT):
+    with freeze_time(pair.reads_empty_day_at):
         return read_streams(_CONNECTOR, [pair.member, pair.envelope], config)
 
 
 @pytest.mark.parametrize("pair", _PAIRS, ids=[p.member for p in _PAIRS])
 def test_a_day_with_no_people_moves_neither_cursor_ahead_of_the_other(http_mocker: HttpMocker, pair: _Pair) -> None:
-    """A read that crosses midnight asks for the new, still-empty day. The vendor
+    """A read just after midnight asks for the newest day the stream reads, still
+    empty: today for Claude Code, yesterday (UTC) for member activity. The vendor
     answers it with an envelope and no members, and both streams must leave the
     same cursor behind, or the next read re-reads members for a day it no longer
     re-reads the envelope for."""
@@ -166,7 +174,7 @@ def test_a_failure_on_a_later_page_stops_both_member_activity_streams_on_that_da
         state = state.with_stream_state(stream, {"metric_date": saved})
     config = ClaudeTeamConfigBuilder().with_start_date(saved).build()
 
-    with freeze_time(f"{after}T23:50:00Z"):
+    with freeze_time("2026-08-20T23:50:00Z"):
         output = read_streams(
             _CONNECTOR, streams, config, state=state.build(), sync_mode=SyncMode.incremental, expecting_exception=True
         )

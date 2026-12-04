@@ -132,7 +132,10 @@ name: claude-team
 #   creates on the next sync and a new staging relation dbt creates; no
 #   existing column or output changes, so nothing re-materializes and no
 #   warehouse heal ships with it.
-version: "5.3.0"
+# 5.3.1: the two member activity streams stop at yesterday (UTC). claude.ai
+#   refuses today with a 400, which failed both streams and the sync. PATCH per
+#   ADR-0015: no schema or dbt output change; reconcile republishes the manifest.
+version: "5.3.1"
 # Daily at 23:50 UTC, as late in the day as the boundary allows. The seat
 # endpoint reports the billing month in progress and carries no history, so a
 # month's spend is frozen at the last read INSIDE it and whatever follows is

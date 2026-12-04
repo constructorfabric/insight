@@ -31,7 +31,8 @@ _CONNECTOR = "ai/claude-team"
 _MEMBER_STREAM = "claude_team_member_activity"
 _ORG_STREAM = "claude_team_member_activity_org"
 _DAY = "2026-08-19"
-_NOW = f"{_DAY}T11:30:00Z"
+_NEXT_DAY = "2026-08-20"
+_NOW = f"{_NEXT_DAY}T11:30:00Z"
 _PAGE_SIZE = 100
 
 
@@ -107,7 +108,7 @@ def test_each_read_of_a_day_keeps_its_own_member_rows(http_mocker: HttpMocker) -
     http_mocker.get(
         HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), _page([_member(1)], page=1, total=1, has_more=False)
     )
-    later = f"{_DAY}T23:50:00Z"
+    later = f"{_NEXT_DAY}T23:50:00Z"
 
     keys = []
     for read_at in (_NOW, later):
@@ -250,11 +251,34 @@ def test_a_start_date_before_the_vendor_floor_asks_for_no_earlier_day(http_mocke
     )
     config = ClaudeTeamConfigBuilder().with_start_date("2025-12-30").build()
 
-    with freeze_time(f"{day}T23:50:00Z"):
+    with freeze_time("2026-01-02T23:50:00Z"):
         output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], config)
 
     assert not output.errors, f"the read failed: {output.errors}"
     assert {r.record.data["metric_date"] for r in output.records} == {day}
+
+
+@pytest.mark.parametrize("now", ["2026-08-20T00:04:00Z", "2026-08-20T23:56:00Z"])
+def test_a_sync_asks_for_no_day_after_yesterday_utc(http_mocker: HttpMocker, now: str) -> None:
+    """claude.ai serves member activity through yesterday (UTC) and refuses today with a
+    400 that fails the sync. On either side of the UTC day, the walk ends at yesterday."""
+    for day in ("2026-08-18", "2026-08-19"):
+        http_mocker.get(
+            HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1, day)),
+            _page([_member(1)], page=1, total=1, has_more=False),
+        )
+    config = ClaudeTeamConfigBuilder().with_start_date("2026-08-18").build()
+
+    with freeze_time(now):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], config)
+
+    assert not output.errors, f"the read asked for a day the vendor does not serve yet: {output.errors}"
+    assert {(r.record.stream, r.record.data["metric_date"]) for r in output.records} == {
+        (_MEMBER_STREAM, "2026-08-18"),
+        (_MEMBER_STREAM, "2026-08-19"),
+        (_ORG_STREAM, "2026-08-18"),
+        (_ORG_STREAM, "2026-08-19"),
+    }
 
 
 def test_a_day_the_vendor_refuses_as_before_its_floor_reads_as_empty(http_mocker: HttpMocker) -> None:
@@ -271,7 +295,7 @@ def test_a_day_the_vendor_refuses_as_before_its_floor_reads_as_empty(http_mocker
     )
     config = ClaudeTeamConfigBuilder().with_start_date(refused).build()
 
-    with freeze_time(f"{served}T23:50:00Z"):
+    with freeze_time("2026-03-03T23:50:00Z"):
         output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], config)
 
     assert not output.errors, f"the read failed: {output.errors}"
