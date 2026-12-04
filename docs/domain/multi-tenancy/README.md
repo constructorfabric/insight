@@ -4,7 +4,7 @@ In plain words: what it takes for one Insight install to serve many tenants, who
 
 ## TL;DR
 
-- Today an install serves exactly one tenant, and its id is a chart value.
+- Today an install serves exactly one tenant, and its id is a chart value (`authenticator.oidc.defaultTenantId`).
 - The goal is many tenants in one install:
   - an operator with cluster access creates and removes tenants;
   - the same operator adds the connectors of each tenant and, where the identity provider cannot supply them, the roles.
@@ -12,30 +12,36 @@ In plain words: what it takes for one Insight install to serve many tenants, who
 - Every tenant has its own subdomain, for example `acme.insight.example`. Its sign-in page lists the identity providers that tenant uses, and the user picks one.
 - Every tenant signs in through an identity provider. Keycloak only brokers to those providers and stamps the tenant into the token.
 - All tenants share the same warehouse tables. Every row has a tenant column.
-- Queries that our code writes add the tenant filter themselves.
-- Queries that users and the AI write go through one query compiler. The compiler parses the SQL, checks it, adds the tenant to every table, and writes new SQL. The original text never runs.
+- Every read of tenant data goes through the scoped read of `insight-clickhouse`. It parses the SQL and lists every table that the SQL reads. ClickHouse then filters each of these tables to the tenant of the caller.
+- Queries that users and the AI write also get a check against a catalogue of silver and gold before they run. This check does not exist yet.
 - Bronze is an input for dbt only. No user, admin or AI query reads it.
 - A semantic layer describes silver and gold for the AI: a catalogue generated from dbt, plus the predefined metrics.
 - Data isolation must land before a second tenant exists in an install.
 
 ## Where things stand
 
-- **The tenant is a chart value.** It is set by `authenticator.oidc.defaultTenantId`, plus copies under `global.tenantDefaultId` and `ingestion.reconcile.tenantId`. The Keycloak config job stamps that one value into every login.
+State of `main` on 2026-12-04.
+
+- **The tenant is a chart value.** It is set by `authenticator.oidc.defaultTenantId`. The chart refuses the old copies (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). The Keycloak config job pins this one value in every login, and the services and jobs in [Remove the chart tenant](#remove-the-chart-tenant) read it.
 - **There is no tenant registry.** No table anywhere lists the tenants of an install.
 - **Connectors are K8s Secrets.** Someone with cluster access applies them, and the reconcile job turns them into Airbyte and Argo objects, stamping them with the install-wide tenant. There is no API or UI for creating a connector.
-- **Some paths run SQL that our code does not write, with no tenant scope:**
+- **The tenant column is in every table.** Every staging, silver and gold model writes a non-Nullable `insight_tenant_id` and has a `not_null` test on it ([#267](https://github.com/hello1101n/insight/pull/267), [#268](https://github.com/hello1101n/insight/pull/268)). The sort key of every gold table starts with the tenant. No silver table does: all 79 sort by `unique_key` ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
+- **The cutover to one canonical tenant UUID is done** ([#116](https://github.com/hello1101n/insight/pull/116)) and its one-shot code is removed ([#258](https://github.com/hello1101n/insight/pull/258)). The ClickHouse floor refuses a warehouse that still has the old `tenant_id` or `source_id` columns.
+- **`identity.identity_persons` has one partition for each tenant** ([#133](https://github.com/hello1101n/insight/pull/133)). The persons sync replaces the partition of each tenant on its own.
+- **Sign-in is bound to one tenant.** Sessions and service tokens carry one UUID tenant ([#234](https://github.com/hello1101n/insight/pull/234)). Sign-in and view-as look up persons only in the tenant of the token ([#273](https://github.com/hello1101n/insight/pull/273)). The git CLI proxy takes the tenant from a signed token, not from a header ([#239](https://github.com/hello1101n/insight/pull/239)). Each field-value-map bundle loads under its own tenant ([#232](https://github.com/hello1101n/insight/pull/232)).
+- **The scoped read exists** ([#264](https://github.com/hello1101n/insight/pull/264), section 1.4). These paths use it:
+  - analytics: metric results, reports, drilldown, usage, person names, custom metric SQL;
+  - identity-resolution: evidence reads in requests.
+- **Some paths still read with no tenant scope** (`system_query`):
 
 | Path | Who can use it | Tenant scope today |
 |---|---|---|
-| analytics MCP `query_sql` | admin | none |
+| analytics MCP `query_sql` | admin | none; it can also read bronze |
 | SQL API `POST /api/sql/query` | holder of the install-wide token | none |
-| saved queries `/v1/queries/{id}/run` | any signed-in user | a `{tenant}` parameter that the SQL can ignore |
-| custom metric `observation_sql` | any signed-in user | a filter on the tenant column that the user SQL itself produces, so the SQL can put any tenant there |
-| insight-v3-core metrics (MCP, UI, chat) | admins write, all users run | none; a metric can name any `database.table` |
+| insight-v3-core metrics (MCP, UI, chat) | admins write, all users run | none; its reader role has `SELECT ON *.*` |
+| connectors service: connector health, schedules, run history | admin | none |
 
-- **Most silver and gold tables have no correct tenant column yet** ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
-- **The tenant cutover is in `main`** ([#116](https://github.com/hello1101n/insight/pull/116), 2026-11-28). Every install has one canonical tenant UUID in `insight_tenant_id`, and analytics adds the tenant predicate to every query it writes.
-- **`identity.identity_persons` has one partition for each tenant** ([#133](https://github.com/hello1101n/insight/pull/133)). The persons sync replaces the partition of each tenant on its own.
+Saved queries are removed: their table is dropped. Custom metric SQL is now scoped, and only admins can create or change it ([#229](https://github.com/hello1101n/insight/pull/229)).
 
 ## What needs to be done
 
@@ -46,8 +52,8 @@ Rows of different tenants never mix, and no query can read the rows of another t
 #### 1.1 Data
 
 - One tenant value end to end.
-- One tenant column, `insight_tenant_id`, in every staging, silver and gold table ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
-- The sort key of each silver and gold table starts with `insight_tenant_id`, so a tenant filter reads only the rows of that tenant.
+- One tenant column, `insight_tenant_id`, in every staging, silver and gold table. Done ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
+- The sort key of each silver and gold table starts with `insight_tenant_id`, so a tenant filter reads only the rows of that tenant. Done for gold. Silver sorts by `unique_key` and needs a rebuild.
 - Tenant-scoped dbt.
 - A job that writes a whole table, for example the persons sync of identity-resolution into `identity.identity_persons`, uses one partition for each tenant (`PARTITION BY insight_tenant_id`; done for the persons sync in [#133](https://github.com/hello1101n/insight/pull/133)). The job replaces the partition of one tenant at a time (`REPLACE PARTITION`). Thus a sync of one tenant does not touch the rows of other tenants, and a failure stays in one tenant.
 - Tenant-aware MariaDB through the gears ORM.
@@ -60,15 +66,18 @@ flowchart LR
     B -->|read| DBT[dbt]
     DBT -->|write| S[(staging / silver / gold)]
     S --> M[Predefined metrics<br/>analytics registry]
-    S --> Q[Query compiler]
-    M --> UI[UI and dashboards]
-    Q --> AI[AI chat, MCP, SQL API,<br/>saved queries, custom metrics]
-    B -. no query path .-x Q
+    S --> SR[Scoped read<br/>insight-clickhouse]
+    M --> SR
+    SR --> UI[UI and dashboards]
+    CC[Catalogue check] --> SR
+    AI[AI chat, MCP, SQL API,<br/>custom metrics] --> CC
+    B -. no query path .-x SR
 ```
 
 - **Bronze** holds raw JSON payloads. It is dirty and noisy. Only dbt reads it.
-- **Predefined metrics** are queries that we write and review: the analytics registry. They add the tenant filter on every read, with no switch.
-- **The query compiler** handles every query that a user or the AI writes.
+- **Predefined metrics** are queries that we write and review: the analytics registry. They add the tenant filter themselves, and they also run through the scoped read.
+- **The scoped read** binds every read to the tenant of the caller.
+- **The catalogue check** comes first for every query that a user or the AI writes.
 
 #### 1.3 The semantic layer
 
@@ -80,13 +89,14 @@ flowchart LR
     REG[Analytics registry<br/>registry.yaml] --> MET[(Predefined metrics<br/>passports)]
     CAT --> T1[list_tables<br/>describe_table]
     MET --> T2[list_metrics<br/>run_metric]
-    CAT --> QC[Query compiler]
+    CAT --> QC[Catalogue check]
     T1 --> AI[AI]
     T2 --> AI
     AI -->|SQL| QC
+    QC --> SR[Scoped read]
 ```
 
-The semantic layer has three parts:
+The semantic layer has three parts. None of them exists yet in this form.
 
 1. **The catalogue.** A script generates it from dbt (`manifest.json` and `schema.yml`). It lists the silver and gold tables, their columns, types and descriptions, and optional relationships such as `person_id -> persons`.
    - It does not show `insight_tenant_id`.
@@ -94,57 +104,62 @@ The semantic layer has three parts:
    - It does not show bronze.
    - The dbt descriptions are the documentation for the AI. Their quality sets the quality of the answers.
 2. **Predefined metrics.** The analytics registry (`registry.yaml`, documented in `passports.md`) defines measures, formulas, units and notes. We write and review these metrics. The AI can run a metric by its key, without SQL.
-3. **The query compiler** (1.4). It uses the catalogue to check every query. It is the only path for SQL that a user or the AI writes.
+3. **The catalogue check** (1.4). It checks every query that a user or the AI writes against the catalogue, before the scoped read runs it.
 
 The AI gets tools on top of these parts:
 
 - `list_tables` and `describe_table` read the catalogue;
 - `list_metrics` and `run_metric` use the predefined metrics;
-- `run_sql` sends SQL to the query compiler.
+- `run_sql` sends SQL to the catalogue check and then to the scoped read.
 
 **What exists today:**
 
 - The analytics registry has about 118 measures. It stays as it is.
 - insight-v3-core has datasets and a `MetricQuery` JSON: one table for each query, no joins, no tenant. Its future is an open question.
-- The analytics MCP shows the schema through `system.tables` and `system.columns`. This shows bronze, the tenant column and technical columns. The catalogue replaces it.
+- The analytics MCP shows the schema through `system.tables` and `system.columns`, and its reader role can read bronze. This shows bronze, the tenant column and technical columns. The catalogue replaces it.
 
-#### 1.4 The query compiler
+#### 1.4 The scoped read
 
-The compiler is the one place where SQL from users and the AI enters the system.
+`insight-clickhouse` has two ways to read ([#264](https://github.com/hello1101n/insight/pull/264)):
+
+- `Client::scoped(&SecurityContext)`: a read of tenant data. The tenant comes only from the `SecurityContext` of the caller. A context with no tenant is refused.
+- `system_query()`: writes, DDL, metadata probes and batch jobs over all tenants. A path that serves a request of a user must not use it.
 
 ```mermaid
 flowchart TD
-    U[User question] --> AI[AI]
-    AI -->|SQL text| P[Parse<br/>sqlparser-rs, ClickHouse dialect]
-    H[User, MCP, SQL API,<br/>saved query, custom metric] -->|SQL text| P
-    P -->|syntax tree| CK{Check}
-    CAT[(Catalogue<br/>silver + gold, from dbt)] --> CK
-    AL[(Function allowlist)] --> CK
-    CK -->|reject with reason| AI
-    CK -->|pass| RW[Rewrite:<br/>add the tenant to every table]
-    SES[Session: tenant id] --> RW
-    RW --> PR[Print new SQL,<br/>bind values as parameters]
-    PR --> CH[(ClickHouse<br/>reader user: silver + gold only,<br/>readonly, limits)]
-    CH --> AI
+    AI[AI, MCP, SQL API,<br/>custom metric] -->|SQL text| CC{Catalogue check<br/>not built yet}
+    CAT[(Catalogue<br/>silver + gold, from dbt)] --> CC
+    CC -->|reject with reason| AI
+    CC -->|pass| P
+    OWN[Our code: predefined metrics,<br/>reports, drilldown] -->|SQL text| P[Parse<br/>sqlparser-rs]
+    P -->|list every table read| L{Refuse what<br/>the filter cannot bind}
+    L -->|refuse| ERR[Error]
+    L -->|pass| SET[One additional_table_filters entry per table<br/>quota_key = tenant]
+    SES[SecurityContext: tenant] --> SET
+    SET --> CH[(ClickHouse filters each table,<br/>also inside views)]
 ```
 
-1. **Parse.** The compiler parses the SQL text into a syntax tree. It rejects any syntax that it does not understand.
-2. **Check.** The compiler rejects the query when:
-   - a table is not in the catalogue;
-   - a column does not exist;
-   - the query names `insight_tenant_id`;
-   - a function is not on the allowlist.
-3. **Rewrite.** The compiler adds the tenant from the session to every table in the tree.
-4. **Print.** The compiler writes new SQL from the tree and binds all values as parameters.
-5. **Run.** A reader user runs the SQL. This user can read only silver and gold.
+1. **Parse.** The lib parses the statement and lists every table that it reads: `FROM`, `JOIN`, CTEs, subqueries and `IN (SELECT ...)`.
+2. **Refuse.** The lib refuses what the server filter cannot bind:
+   - table functions, except the ones that only generate rows (`numbers`, `zeros`, `values`, `generate_series`);
+   - functions that read a dictionary or a Join table (`dict*`, `joinGet*`);
+   - `IN <table>`;
+   - inline settings, except tags and resource limits.
+3. **Bind.** The lib sends the SQL text as it is, with one `additional_table_filters` entry for each table, `insight_tenant_id = '<tenant>'`. The tenant is also the `quota_key`.
+4. **Run.** ClickHouse adds the filter to each table, also when the table is read through a view. A table without the tenant column fails the read.
 
-**The function allowlist** fails closed. Only listed functions run. A new ClickHouse function stays blocked until we add it. The list does not contain functions that read data by name instead of by a table reference: table functions (`remote`, `url`, `file`, `s3`, `merge`, `cluster`, `dictionary`), `dictGet*` and `joinGet`.
+**The catalogue check** is still to be built. It sits in front of the scoped read for SQL that a user or the AI writes. It refuses the query when:
+
+- a table is not in the catalogue (bronze is not in the catalogue);
+- a column does not exist;
+- the query names `insight_tenant_id`;
+- a function is not on the function allowlist.
+
+**The function allowlist** fails closed: only listed functions run, and a new ClickHouse function stays blocked until we add it. Today the scoped read refuses `dict*` and `joinGet*` by name and lets every other scalar function run. That protects our own SQL, not SQL from users and the AI.
 
 **A rejected query** returns a clear reason. The AI uses the reason to write a new query.
 
-#### 1.5 The tenant rewrite
-
-Every table reference becomes a subquery with the tenant filter. This covers `FROM`, `JOIN`, subqueries, `IN (SELECT ...)`, `WITH`, `ARRAY JOIN` and `UNION`, because SQL has no other way to name a table.
+#### 1.5 Example
 
 The AI writes:
 
@@ -156,16 +171,17 @@ WHERE c.committed_at >= now() - INTERVAL 90 DAY
 GROUP BY p.department
 ```
 
-The compiler runs:
+The scoped read sends the same text with these settings:
 
-```sql
-SELECT p.department, count() AS commits
-FROM (SELECT * FROM silver.class_commits WHERE insight_tenant_id = {tenant:UUID}) AS c
-JOIN (SELECT * FROM silver.persons WHERE insight_tenant_id = {tenant:UUID}) AS p
-  ON p.person_id = c.person_id
-WHERE c.committed_at >= now() - INTERVAL {p1:UInt32} DAY
-GROUP BY p.department
+```text
+additional_table_filters = {
+  'silver.class_commits': 'insight_tenant_id = ''<tenant>''',
+  'silver.persons':       'insight_tenant_id = ''<tenant>'''
+}
+quota_key = '<tenant>'
 ```
+
+ClickHouse reads only the rows of `<tenant>` from both tables. The SQL cannot change these settings, because the lib refuses inline settings.
 
 #### 1.6 Where the tenant comes from
 
@@ -202,7 +218,7 @@ sequenceDiagram
     participant KC as Keycloak (broker)
     participant GW as Gateway
     participant SVC as Analytics / v3-core
-    participant QC as Query compiler
+    participant SR as Scoped read
     participant CH as ClickHouse
 
     B->>KC: sign in at acme.insight.example
@@ -211,8 +227,8 @@ sequenceDiagram
     KC-->>B: Keycloak token, tenant = acme pinned in the Keycloak config
     B->>GW: request with session cookie (bound to the host)
     GW->>SVC: request + tenant from the session
-    SVC->>QC: SQL text + tenant
-    QC->>CH: new SQL, tenant bound as a parameter
+    SVC->>SR: SQL text + SecurityContext
+    SR->>CH: SQL + a tenant filter for each table
     CH-->>SVC: rows of acme only
 ```
 
@@ -220,10 +236,11 @@ sequenceDiagram
 
 | Path | Change |
 |---|---|
-| analytics MCP `query_sql`, SQL API | Use the query compiler. Bronze is no longer readable. |
-| saved queries, custom metric `observation_sql` | Use the query compiler. Stop using the main analytics ClickHouse user. |
-| insight-v3-core metrics | Add the tenant rule. Remove `SELECT ON *.*` and the fallback to the admin client. |
-| predefined metrics (analytics registry) | No change: the tenant filter is always on. |
+| analytics MCP `query_sql`, SQL API | Use the catalogue check and the scoped read. Bronze is no longer readable ([#4378](https://github.com/constructorfabric/insight/issues/4378)). |
+| insight-v3-core metrics | Use the scoped read. Remove `SELECT ON *.*` ([#4379](https://github.com/constructorfabric/insight/issues/4379)). |
+| connectors service reads | Use the scoped read ([#4386](https://github.com/constructorfabric/insight/issues/4386)). |
+| custom metric SQL | Done: the scoped read ([#229](https://github.com/hello1101n/insight/pull/229), [#264](https://github.com/hello1101n/insight/pull/264)). Add the catalogue check. |
+| predefined metrics (analytics registry) | Done: their own tenant filter, and the scoped read. |
 
 ### 2. Tenant registry
 
@@ -244,11 +261,12 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 |---|---|---|
 | Keycloak config job (`INSIGHT_TENANT_ID`) | Pins one tenant in the identity provider mappers of the realm. | Read the registry. Create one registration for each identity provider of each tenant, with the tenant of that registration pinned. |
 | authenticator `oidc.defaultTenantId` | Uses the default when a token has no tenant. | Remove the fallback. Refuse a token with no tenant. |
-| identity-resolution: login bootstrap | Creates a person in the default tenant at the first sign-in. | Use the tenant of the session. |
+| identity-resolution: login bootstrap | Creates a person at the first sign-in only when the tenant of the token is the configured tenant. It refuses every other tenant. | Use the tenant of the token. Remove the configured tenant. |
 | identity-resolution: bootstrap admin | Creates the first admin in the default tenant. | Create the first admin in the tenant create operation, for each tenant. |
+| field-value-map loader | Done ([#232](https://github.com/hello1101n/insight/pull/232)). Each bundle loads under its own tenant. | None. |
 | identity-resolution: persons sync | Done ([#133](https://github.com/hello1101n/insight/pull/133)). Takes the tenants from the persons log and publishes each tenant to its own partition. | None. |
 | identity-resolution: persons seed | Seeds the configured tenant only. Refuses when `persons` holds other tenants and none under the configured one, unless `--force` ([#183](https://github.com/hello1101n/insight/pull/183)). | Take the tenant as a parameter of the run, from the tenant create operation. |
-| reconcile `ingestion.reconcile.tenantId` | `INSIGHT_TENANT_ID` overrides the tenant of every connector Secret and is part of the connection names. | Take the tenant from each connector Secret. Remove the install-wide override. |
+| reconcile (`INSIGHT_TENANT_ID`) | The chart tenant overrides the tenant of every connector Secret and is part of the connection names. | Take the tenant from each connector Secret. Remove the install-wide override. |
 
 ### 3. Sign-in and routing
 
@@ -268,8 +286,8 @@ The operator with cluster access configures every tenant. There is no API or UI 
 - Ingestion takes the tenant from each connector Secret, never from an install-wide setting.
 - The reconcile job never takes over a source or connection of another tenant.
 - All tenants share the bronze tables. An Airbyte Clear or Refresh of one connector must not remove the rows of other tenants.
-- **Roles** are managed in Insight only where the identity provider cannot supply them. The operator assigns them. Today the `roles` table has no tenant, so it needs one.
-- Connector health and similar views show the caller's tenant only.
+- **Roles** are managed in Insight only where the identity provider cannot supply them. The operator assigns them. The role names (`roles`) are the same for all tenants. Each role assignment (`person_roles`) already has a tenant.
+- Connector health and similar views show the caller's tenant only. Today they show all tenants (see 1.7).
 
 ### 5. Tenant lifecycle
 
@@ -280,7 +298,7 @@ The operator with cluster access configures every tenant. There is no API or UI 
 ### 6. Operations
 
 - **No tenant, no access.** Without a tenant there is no sign-in, so no connectors and no work that could write a record without a tenant. A request, job or record that reaches the system with an empty tenant is a fatal error, never something to fall back from.
-- Quotas and limits per tenant: connectors, sync frequency, query load ([#724](https://github.com/constructorfabric/insight/issues/724)). All tenants share one ClickHouse reader user, so the query compiler sets a quota key per tenant.
+- Quotas and limits per tenant: connectors, sync frequency, query load ([#724](https://github.com/constructorfabric/insight/issues/724)). All tenants share one ClickHouse reader user, so the scoped read sets the tenant as the quota key. Done.
 
 ## Not now
 
@@ -302,25 +320,26 @@ Each of these is a separate task, picked up once there is an explicit requiremen
 | Option | Reason |
 |---|---|
 | A tenant filter in application code only | SQL that users and the AI write does not pass through it. |
-| A ClickHouse row policy keyed on a custom setting | The SQL text can change the setting. |
+| A ClickHouse row policy keyed on a custom setting | The SQL text can change the setting. The scoped read uses a setting too, but it refuses every inline setting that can change the filter. |
 | One ClickHouse user per tenant | It needs too many connections. |
 | One ClickHouse database and role per tenant | It needs about 480 tables per tenant and one dbt run per tenant. The role in each request is a fragile point. |
 | A new query language | It costs too much, and AI questions need more than a simple language gives. |
+| A compiler that rewrites every table into a subquery with the tenant filter | The server filter (`additional_table_filters`) does the same without printing new SQL, and it also applies inside views. |
 
 ## Open questions
 
 - For the later tenant admin: how are connector secrets stored and encrypted, so that tenant isolation also holds for them?
 - How do roles or groups from an identity provider map to Insight roles?
-- Function allowlist: which functions go on it? A test on real AI queries shows how much the parser and the list block.
-- insight-v3-core: does it use the query compiler, or keep its own compiler with the tenant rule?
+- Function allowlist: which functions go on it? A test on real AI queries shows how much the parser and the list block. Does the allowlist go into the scoped read too, or only into the catalogue check?
+- insight-v3-core: it keeps its own `MetricQuery` compiler and moves to the scoped read. Does it also need the catalogue?
 - Relationships for the catalogue: do they come from dbt tests and meta, or from a separate file?
 - **Org chart and the AI.** The AI knows nothing about the org chart:
-  - Access: can a manager see only their own subtree inside the tenant? If yes, the compiler needs a second scope from the session, and tables without a person key need a rule.
+  - Access: can a manager see only their own subtree inside the tenant? If yes, the scoped read needs a second filter from the session, and tables without a person key need a rule.
   - Answers: the catalogue must describe the org tables, and the AI must know the position of the user in the org chart.
 
 ## Order
 
-1. Data isolation (block 1) comes before a second tenant exists in an install. Its first step is the tenant column in every table ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
+1. Data isolation (block 1) comes before a second tenant exists in an install. The tenant column and the scoped read are done. Next: the scoped read for the paths in 1.7, the catalogue check, and the tenant-first sort key for silver.
 2. The registry and sign-in (blocks 2–3) can run in parallel with it. They touch the authenticator, identity and Keycloak, not dbt or the warehouse.
 3. Connectors and roles per tenant (block 4) come after the registry and sign-in.
 4. Lifecycle and operations (blocks 5–6) come last.
