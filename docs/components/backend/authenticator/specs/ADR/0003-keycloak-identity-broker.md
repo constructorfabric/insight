@@ -181,9 +181,9 @@ social (GitHub / Google / Facebook / Apple)┴─brokered──▶ Keycloak real
   (OIDC client and JWKS caches keyed by issuer); a single-entry map is the dedicated-install
   degenerate case, so existing deployments are untouched.
 - The authenticator's configurable tenant-claim name (`idp.tenant_claim`) loses its purpose once
-  every environment is brokered -- the broker always emits `tenant_id`. It is defaulted to
-  `tenant_id` and frozen (kept as a chart value for third-party consumers wiring a non-broker
-  IdP directly, mirroring ADR-0002's `authDisabled` precedent), not removed.
+  every environment is brokered -- the broker always emits `tenant_id`. It was first defaulted to
+  `tenant_id` and frozen; it is now removed (#4433), and the authenticator reads only
+  `tenant_id`. The chart refuses a leftover `authenticator.oidc.tenantClaim`.
 - The per-IdP branching at our edge (audience/scope quirks, `account_person_map`-style seams)
   collapses: the authenticator sees one issuer shape, and claim normalisation lives in versioned
   mapper definitions.

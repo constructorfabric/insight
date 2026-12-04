@@ -68,7 +68,6 @@ pub struct OidcClient {
     client_id: String,
     client_secret: String,
     redirect_uri: String,
-    tenant_claim: String,
     external_id_claim: String,
     resolve_by: ResolveBy,
     http: reqwest::Client,
@@ -85,7 +84,6 @@ impl OidcClient {
             client_id: idp.client_id.clone(),
             client_secret: idp.client_secret.clone(),
             redirect_uri: redirect_uri.to_owned(),
-            tenant_claim: idp.tenant_claim.clone(),
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
@@ -105,7 +103,6 @@ impl OidcClient {
             client_id: entry.client_id.clone(),
             client_secret: entry.client_secret.clone(),
             redirect_uri: pick(&entry.redirect_uri, default_redirect_uri),
-            tenant_claim: idp.tenant_claim.clone(),
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
@@ -202,7 +199,7 @@ impl OidcClient {
         let email = claims.email().map(|e| e.to_string()).unwrap_or_default();
 
         let raw = id_token.to_string();
-        let tenant_id = payload_tenant(&raw, &self.tenant_claim);
+        let tenant_id = payload_tenant(&raw);
         let idp_sid = payload_string(&raw, "sid");
 
         let resolve_by =
@@ -333,9 +330,15 @@ pub(crate) fn login_tenant(tenant_claim_value: &str) -> Option<Uuid> {
     Uuid::parse_str(tenant_claim_value.trim()).ok()
 }
 
+/// The broker realm stamps this claim on every id_token (ADR-0003).
+const TENANT_CLAIM: &str = "tenant_id";
+
 /// A string array is tolerated by taking its first entry (a Keycloak multivalued mapper).
-fn payload_tenant(jwt: &str, field: &str) -> String {
-    match payload(jwt).as_ref().and_then(|v| v.get(field).cloned()) {
+fn payload_tenant(jwt: &str) -> String {
+    match payload(jwt)
+        .as_ref()
+        .and_then(|v| v.get(TENANT_CLAIM).cloned())
+    {
         Some(serde_json::Value::String(s)) => s,
         Some(v) => serde_json::from_value::<Vec<String>>(v)
             .ok()
@@ -432,23 +435,21 @@ mod tests {
     #[test]
     fn tenant_claim_string_and_array_shapes() {
         let jwt = jwt_with(&serde_json::json!({"tenant_id": "t1"}));
-        assert_eq!(payload_tenant(&jwt, "tenant_id"), "t1");
-        let jwt = jwt_with(&serde_json::json!({"tid": "dir-guid"}));
-        assert_eq!(payload_tenant(&jwt, "tid"), "dir-guid");
+        assert_eq!(payload_tenant(&jwt), "t1");
 
         let jwt = jwt_with(&serde_json::json!({"tenant_id": ["t1", "t2"]}));
-        assert_eq!(payload_tenant(&jwt, "tenant_id"), "t1");
+        assert_eq!(payload_tenant(&jwt), "t1");
     }
 
     #[test]
     fn tenant_claim_absent_or_malformed_is_empty() {
         let jwt = jwt_with(&serde_json::json!({"sub": "u1"}));
-        assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+        assert!(payload_tenant(&jwt).is_empty());
 
         let jwt = jwt_with(&serde_json::json!({"tenant_id": 42}));
-        assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+        assert!(payload_tenant(&jwt).is_empty());
         let jwt = jwt_with(&serde_json::json!({"tenant_id": ["t1", 2]}));
-        assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+        assert!(payload_tenant(&jwt).is_empty());
     }
 
     #[test]
@@ -478,7 +479,7 @@ mod tests {
         ] {
             let jwt = jwt_with(&claims);
             assert_eq!(
-                login_tenant(&payload_tenant(&jwt, "tenant_id")),
+                login_tenant(&payload_tenant(&jwt)),
                 None,
                 "should deny login: {case}"
             );
@@ -513,7 +514,7 @@ mod tests {
         ] {
             let jwt = jwt_with(&serde_json::json!({"sub": "u1", "tenant_id": claim}));
             assert_eq!(
-                login_tenant(&payload_tenant(&jwt, "tenant_id")),
+                login_tenant(&payload_tenant(&jwt)),
                 Some(expected),
                 "wrong tenant for: {case}"
             );

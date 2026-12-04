@@ -73,7 +73,7 @@ Every seeded user's tokens (id / access / userinfo) carry these claims, on both 
 | `aud` += `insight` | audience mapper | — |
 
 The authenticator reads the single-string **`tenant_id`** claim from the
-validated id_token (`services/authenticator` `oidc.rs`, `idp.tenant_claim`) —
+validated id_token (`services/authenticator` `oidc.rs`) —
 one and only one tenant per token.
 
 ## Realm is generated — don't hand-edit the JSON

@@ -51,7 +51,9 @@ pub struct IdpConfig {
     pub issuer_url: String,
     pub client_id: String,
     pub client_secret: String,
-    pub tenant_claim: String,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "tenant_claim")]
+    pub retired_tenant_claim: Option<serde::de::IgnoredAny>,
     pub source_type: String,
     /// The generic OIDC `sub` is NOT the stable directory id for directory-backed
     /// IdPs (Entra: `oid`).
@@ -78,7 +80,7 @@ impl std::fmt::Debug for IdpConfig {
             .field("issuer_url", &self.issuer_url)
             .field("client_id", &self.client_id)
             .field("client_secret", &REDACTED_SECRET)
-            .field("tenant_claim", &self.tenant_claim)
+            .field("retired_tenant_claim", &self.retired_tenant_claim.is_some())
             .field("source_type", &self.source_type)
             .field("external_id_claim", &self.external_id_claim)
             .field("resolve_by", &self.resolve_by)
@@ -111,7 +113,7 @@ impl Default for IdpConfig {
             issuer_url: String::new(),
             client_id: String::new(),
             client_secret: String::new(),
-            tenant_claim: "tenant_id".to_owned(),
+            retired_tenant_claim: None,
             source_type: String::new(),
             external_id_claim: "sub".to_owned(),
             resolve_by: ResolveBy::ExternalId,
@@ -126,6 +128,25 @@ impl Default for IdpConfig {
             refresher_tick_seconds: 5,
             refresh_due_jitter_seconds: 30,
         }
+    }
+}
+
+impl IdpConfig {
+    /// Retired keys this config still sets; the authenticator ignores their values.
+    pub(crate) fn retired_keys(&self) -> Vec<&'static str> {
+        let host_sets_default_tenant_id = self
+            .hosts
+            .values()
+            .any(|host| host.retired_default_tenant_id.is_some());
+
+        let mut keys = Vec::new();
+        if self.retired_default_tenant_id.is_some() || host_sets_default_tenant_id {
+            keys.push("default_tenant_id");
+        }
+        if self.retired_tenant_claim.is_some() {
+            keys.push("tenant_claim");
+        }
+        keys
     }
 }
 
@@ -583,6 +604,38 @@ mod tests {
                 idp.retired_default_tenant_id.is_some(),
                 "should mark the key: {value}"
             );
+        }
+    }
+
+    #[test]
+    fn a_config_secret_from_an_older_release_with_tenant_claim_still_parses() {
+        for value in ["tenant_id", "tid"] {
+            let idp: IdpConfig = serde_yaml::from_str(&format!("tenant_claim: {value}"))
+                .expect("the retired key parses");
+            assert!(
+                idp.retired_tenant_claim.is_some(),
+                "should mark the key: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_retired_key_a_config_still_sets_is_reported() {
+        for (yaml, expected) in [
+            ("source_type: faketest", vec![]),
+            ("default_tenant_id: \"\"", vec!["default_tenant_id"]),
+            (
+                "hosts:\n  a.example:\n    default_tenant_id: \"\"",
+                vec!["default_tenant_id"],
+            ),
+            ("tenant_claim: tid", vec!["tenant_claim"]),
+            (
+                "tenant_claim: tenant_id\ndefault_tenant_id: \"\"",
+                vec!["default_tenant_id", "tenant_claim"],
+            ),
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("parses");
+            assert_eq!(idp.retired_keys(), expected, "wrong keys for: {yaml}");
         }
     }
 

@@ -93,7 +93,6 @@ gears:
         issuer_url: ""
         client_id: ""
         client_secret: ""
-        tenant_claim: "tenant_id"
         source_type: ""
         external_id_claim: "sub"
       service_tokens:

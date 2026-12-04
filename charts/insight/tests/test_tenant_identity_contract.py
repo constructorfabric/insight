@@ -98,6 +98,24 @@ def test_sign_in_takes_the_tenant_only_from_the_id_token(chart_dependencies: Non
     assert found == {}, "the authenticator must not get a fallback tenant for an id_token without the claim"
 
 
+@pytest.mark.parametrize("value", ["tenant_id", "tid"])
+def test_a_leftover_tenant_claim_fails_the_render(chart_dependencies: None, value: str) -> None:
+    result = _helm(
+        "templates/secrets.yaml",
+        ["--set", f"{TENANT_KEY}={TENANT}", "--set", f"authenticator.oidc.tenantClaim={value}"],
+    )
+
+    assert result.returncode != 0, f"rendered with tenantClaim={value}"
+    assert "authenticator.oidc.tenantClaim is removed" in result.stderr, result.stderr
+
+
+def test_the_authenticator_gets_no_tenant_claim_name(chart_dependencies: None) -> None:
+    retired = "APP__gears__authenticator__config__idp__tenant_claim"
+    found = _carried("templates/secrets.yaml", ["--set", f"{TENANT_KEY}={TENANT}"], (retired,))
+
+    assert found == {}, "the authenticator must read only the tenant_id claim"
+
+
 @pytest.mark.parametrize("off", ["keycloak.deploy=false", "keycloakConfig.enabled=false"])
 def test_an_install_without_the_keycloak_broker_fails_the_render(chart_dependencies: None, off: str) -> None:
     result = _helm("templates/secrets.yaml", ["--set", f"{TENANT_KEY}={TENANT}", "--set", off])

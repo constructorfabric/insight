@@ -117,9 +117,6 @@ gears:
         issuer_url: ""
         client_id: ""
         client_secret: ""
-        # id_token claim naming the user's single tenant (string; an array is
-        # tolerated — first entry wins). The Keycloak broker emits `tenant_id`.
-        tenant_claim: "tenant_id"
         # Mint a person on first login instead of refusing one the journal has
         # no binding for yet (the nightly persons-seed links by e-mail, so a
         # roster member without one never gets a binding). Off here: the
