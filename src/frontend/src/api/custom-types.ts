@@ -226,9 +226,18 @@ export interface DashboardWidget {
   units?: Partial<Record<string, DurationUnit>>;
   labels?: Partial<Record<string, string>>;
   currencies?: Partial<Record<string, string>>;
+  records?: boolean;
+  top?: MetricTop;
+  orders_by_measure?: boolean;
   grain?: "hour" | "day" | "week" | "month";
   groups?: string[];
   series_names?: SeriesNames;
+}
+
+export interface MetricTop {
+  column: string;
+  by: string;
+  other?: string;
 }
 
 export interface SeriesNames {
@@ -400,6 +409,7 @@ export interface DrilldownColumn extends MetricEvidenceColumn {
   percent: boolean;
   unit?: DurationUnit | null;
   exact: boolean;
+  currency?: string;
 }
 
 export type DrilldownRow = Pick<MetricEvidenceRow, "values"> & {

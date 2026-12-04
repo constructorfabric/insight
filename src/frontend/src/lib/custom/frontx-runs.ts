@@ -11,7 +11,12 @@ import {
   type ComparedChart,
 } from "@/lib/custom/board-range";
 import { sparklineColumns } from "@/lib/custom/draws-bucket";
-import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
+import {
+  earlier,
+  frontxAnswer,
+  scalar,
+  type FrontxAnswer,
+} from "@/lib/custom/frontx-board";
 import { rangeLabel, toRangeToken } from "@/lib/custom/time-range";
 
 const NO_PERIODS = "The run answered rows without their periods.";
@@ -32,7 +37,7 @@ export function cellAnswer(
   results: CellResults
 ): FrontxAnswer {
   const { body } = widget;
-  const answer = (result: MetricResult) => frontxAnswer(result, body);
+  const answer = (result: MetricResult) => frontxAnswer(result, body, widget);
   if (comparedChart(body)) {
     const before =
       results.previous && previousRows(results.drawn, results.previous, body);
@@ -134,17 +139,20 @@ function previousRows(
     )
   );
 
-  return drawn.rows.map((row, index) => {
-    const place = placeOf.get(index);
-    const earlier = place === undefined ? undefined : before[place];
-    const compared =
-      place !== undefined && current[place].complete && earlier?.complete;
-    const value =
-      compared && earlier.row !== null
-        ? numberOf(previous.rows[earlier.row][yAt])
-        : null;
-    return [row[xAt], value];
-  });
+  // INVARIANT: frontxAnswer draws the current rows in calendar order, so the period before follows the same order.
+  return drawn.rows
+    .map((row, index) => {
+      const place = placeOf.get(index);
+      const prior = place === undefined ? undefined : before[place];
+      const compared =
+        place !== undefined && current[place].complete && prior?.complete;
+      const value =
+        compared && prior.row !== null
+          ? numberOf(previous.rows[prior.row][yAt])
+          : null;
+      return [row[xAt], value];
+    })
+    .toSorted((a, b) => earlier(a[0], b[0]));
 }
 
 function completePeriods({
@@ -169,7 +177,7 @@ function keyOf(columns: string[], groups: string[]): KeyOf | undefined {
   const at = groups.map((group) => columns.indexOf(group));
   if (at.some((index) => index < 0)) return undefined;
 
-  return (row) => JSON.stringify(at.map((index) => row[index]));
+  return (row) => JSON.stringify(at.map((index) => scalar(row[index])));
 }
 
 // INVARIANT: an Insight percent column holds 0 to 100, and a FrontX percent format reads a fraction.
@@ -227,21 +235,21 @@ function trendsByRow(
 // INVARIANT: each shown row of a table carries one trend per sparkline column after the answer's own columns, in the widget's order.
 function withTrends(
   answer: FrontxAnswer,
-  { drawn, periods }: CellResults,
+  { periods }: CellResults,
   widget: DashboardWidget
 ): FrontxAnswer {
   const trended = sparklineColumns(widget.body);
   if (trended.length === 0) return answer;
 
   const trends = trendsByRow(periods, widget, trended);
-  const key = keyOf(drawn.columns, widget.groups ?? []);
+  const key = keyOf(answer.columns, widget.groups ?? []);
   const none = trended.map(() => null);
 
   return {
     ...answer,
     shownRows: answer.shownRows.map((shown, index) => [
       ...shown,
-      ...((key && trends.get(key(drawn.rows[index]))) ?? none),
+      ...((key && trends.get(key(answer.rows[index]))) ?? none),
     ]),
   };
 }

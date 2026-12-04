@@ -13,10 +13,12 @@ use crate::domain::query::time_window::{RequestedRange, Window};
 fn column(key: &str, kind: ColumnKind) -> Column {
     Column {
         key: key.to_owned(),
+        label: None,
         kind,
         percent: false,
         exact: false,
         unit: None,
+        currency: None,
     }
 }
 

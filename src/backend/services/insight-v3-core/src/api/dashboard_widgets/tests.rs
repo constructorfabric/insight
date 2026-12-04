@@ -339,6 +339,134 @@ async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_t
     Ok(())
 }
 
+impl Harness {
+    async fn ranked_metrics(&self) -> R {
+        let ranked = |other: Value| {
+            json!({
+                "table": "merges",
+                "fields": [
+                    { "column": "repo", "type": "string", "as_name": "repo" },
+                    { "agg": "count", "type": "int", "as_name": "merged" }
+                ],
+                "group_by": ["repo"],
+                "top": { "by": "merged", "n": 5, "other": other }
+            })
+        };
+        self.stored(
+            DefinitionKind::Metric,
+            "folded",
+            &ranked(json!("All other repos")),
+        )
+        .await?;
+        self.stored(DefinitionKind::Metric, "dropped", &ranked(json!(false)))
+            .await?;
+        let ordered = |field: &str| {
+            json!({
+                "table": "merges",
+                "fields": [
+                    { "column": "repo", "type": "string", "as_name": "repo" },
+                    { "agg": "count", "type": "int", "as_name": "merged" }
+                ],
+                "group_by": ["repo"],
+                "order_by": { "field": field, "direction": "desc" }
+            })
+        };
+        self.stored(DefinitionKind::Metric, "by-measure", &ordered("merged"))
+            .await?;
+        self.stored(DefinitionKind::Metric, "by-group", &ordered("repo"))
+            .await?;
+        self.stored(
+            DefinitionKind::Metric,
+            "combined",
+            &json!({
+                "combine": { "a": "folded", "b": "dropped" },
+                "group_by": ["repo"],
+                "fields": [{ "as_name": "merged", "field": "a.merged" }]
+            }),
+        )
+        .await
+    }
+
+    async fn board_drawing(&self, widgets: &[(&str, &str, Option<&str>)]) -> R {
+        for (widget, metric, detail) in widgets {
+            let mut body = json!({ "type": "table", "metric": metric, "columns": [] });
+            if let Some(detail) = detail {
+                body["detail"] = json!(detail);
+            }
+            self.stored(DefinitionKind::Widget, widget, &body).await?;
+        }
+        let items: Vec<Value> = widgets
+            .iter()
+            .map(|(widget, ..)| json!({ "widget": widget }))
+            .collect();
+
+        self.stored(
+            DefinitionKind::Dashboard,
+            BOARD,
+            &json!({ "title": "Board", "items": items }),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn each_listed_widget_says_if_it_has_records_and_how_its_metric_ranks_and_orders() -> R {
+    let harness = Harness::new();
+    harness.ranked_metrics().await?;
+    let folded = json!({ "column": "repo", "by": "merged", "other": "All other repos" });
+    let dropped = json!({ "column": "repo", "by": "merged" });
+    let cases = [
+        (("folded-widget", "folded", None), true, folded),
+        (("dropped-widget", "dropped", None), true, dropped.clone()),
+        (("combined-widget", "combined", None), false, Value::Null),
+        (
+            ("combined-with-detail", "combined", Some("dropped")),
+            true,
+            Value::Null,
+        ),
+        (
+            ("detail-combined", "dropped", Some("combined")),
+            false,
+            dropped.clone(),
+        ),
+        (
+            ("detail-missing", "dropped", Some("never-stored")),
+            false,
+            dropped,
+        ),
+        (("by-measure-widget", "by-measure", None), true, Value::Null),
+        (("by-group-widget", "by-group", None), true, Value::Null),
+    ];
+    let orders_by_measure = |widget: &str| widget == "by-measure-widget";
+    let widgets: Vec<_> = cases.iter().map(|(widget, ..)| *widget).collect();
+    harness.board_drawing(&widgets).await?;
+
+    let (status, listed) = harness.listed().await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let drawn = listed["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(drawn.len(), cases.len(), "every widget is listed: {listed}");
+    for (((widget, ..), records, top), drawn) in cases.iter().zip(&drawn) {
+        assert_eq!(drawn["id"], json!(widget), "{drawn}");
+        assert_eq!(drawn["records"], json!(records), "{widget}: {drawn}");
+        assert_eq!(
+            drawn.get("top").cloned().unwrap_or(Value::Null),
+            *top,
+            "{widget}: {drawn}"
+        );
+        assert_eq!(
+            drawn
+                .get("orders_by_measure")
+                .cloned()
+                .unwrap_or(json!(false)),
+            json!(orders_by_measure(widget)),
+            "{widget}: {drawn}"
+        );
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn each_listed_chart_names_its_series_as_the_service_checks_them() -> R {
     let harness = Harness::new();

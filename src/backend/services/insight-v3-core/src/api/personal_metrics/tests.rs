@@ -1183,6 +1183,32 @@ async fn records_answer_in_the_drilldown_shape() {
     assert_eq!(keys, ["columns", "next_cursor", "rows", "value"]);
 }
 
+#[tokio::test]
+async fn records_title_a_column_by_its_field_label_else_by_its_key() {
+    let harness = Harness::new().await;
+    let mut labelled = lines_metric();
+    labelled["fields"][1]["label"] = json!("Lines merged");
+    harness
+        .made_personal_as("lines_merged", "Lines merged", &labelled)
+        .await;
+
+    let answer = harness
+        .records(ADMIN, "lines_merged", records_of(ALICE))
+        .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let labels: Vec<Value> = answer.body["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|column| column["label"].clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [json!("Time"), json!("Author"), json!("Lines merged")]
+    );
+}
+
 #[test]
 fn a_records_column_title_is_its_key_in_plain_words() {
     for (key, title) in [

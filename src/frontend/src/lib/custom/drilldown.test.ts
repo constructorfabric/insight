@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DrilldownColumn } from "@/api/custom-client";
-import { formatMetricValue } from "@/lib/format";
-
-import { drawable, pointText } from "./drilldown";
+import { drawable, leading, namedColumn, pointText } from "./drilldown";
 
 const column = (
   key: string,
@@ -72,11 +70,12 @@ describe("drawable", () => {
   );
 
   it.each<[string, DrilldownColumn, unknown, unknown]>([
+    ["hours", { ...column("lead", "number"), unit: "h" }, 52.4, "52h 24m"],
     [
-      "hours",
-      { ...column("lead", "number"), unit: "h" },
-      52.4,
-      formatMetricValue(52.4, "decimal", "h"),
+      "seconds past a day",
+      { ...column("ci", "number"), unit: "s" },
+      983_640,
+      "273h 14m",
     ],
     ["milliseconds", { ...column("wait", "number"), unit: "ms" }, 120, "120ms"],
     [
@@ -100,6 +99,18 @@ describe("drawable", () => {
       ).toEqual(shown);
     }
   );
+
+  it("writes money with its currency, and leaves a column without one as a number", () => {
+    const spend = { ...column("spend", "number"), currency: "USD" };
+    const euros = { ...column("fee", "number"), currency: "EUR" };
+    expect(
+      drawable({ values: { spend: 7.228, fee: 1234.5, n: 3 } }, [
+        spend,
+        euros,
+        column("n", "number"),
+      ]).values
+    ).toEqual({ spend: "$7.23", fee: "€1,234.50", n: 3 });
+  });
 
   it("links a cell that is an absolute URL", () => {
     const url = "https://example.com/pull/1";
@@ -129,6 +140,48 @@ describe("pointText", () => {
           label: "repo",
         }
       )
-    ).toBe("bucket is 2026-10-01 and repo is example-web and team is empty");
+    ).toBe("Date is 2026-10-01 and Repo is example-web and Team is empty");
   });
+
+  it("names a column by its field label when the widget's metric has one", () => {
+    expect(
+      pointText(
+        { x: "2026-10-01", series: "fix" },
+        { type: "bar", metric: "m", x: "bucket", y: "runs", series: "outcome" },
+        { outcome: "Outcome of the fix", bucket: "Day" }
+      )
+    ).toBe("Day is 2026-10-01 and Outcome of the fix is fix");
+  });
+});
+
+describe("namedColumn", () => {
+  it("names a column the service left unlabelled as a chart names it, and keeps a field label", () => {
+    expect(namedColumn(column("merged_at", "date")).label).toBe("Merged at");
+    expect(namedColumn(column("bucket", "date")).label).toBe("Date");
+    expect(
+      namedColumn({ ...column("over", "number"), label: "Over the limit" })
+        .label
+    ).toBe("Over the limit");
+  });
+});
+
+describe("leading", () => {
+  const keys = (columns: { key: string }[]) => columns.map(({ key }) => key);
+  const columns = ["title", "author", "repo", "hours"].map((key) => ({ key }));
+
+  it("puts the column of the first sort second, after the column that names each row", () => {
+    expect(keys(leading(columns, "hours"))).toEqual([
+      "title",
+      "hours",
+      "author",
+      "repo",
+    ]);
+  });
+
+  it.each([["title"], ["author"], ["missing"], [undefined]])(
+    "keeps the order for the sort column %s, which already shows or is not there",
+    (key) => {
+      expect(keys(leading(columns, key))).toEqual(keys(columns));
+    }
+  );
 });

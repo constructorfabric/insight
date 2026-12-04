@@ -29,7 +29,9 @@ pub(super) fn records_out(page: Page, value_field: &str) -> RecordsResponse {
 
 fn titled(column: &Column) -> ColumnOut {
     let mut out = column_out(column, false);
-    out.label = title(&column.key);
+    if column.label.is_none() {
+        out.label = title(&column.key);
+    }
 
     out
 }

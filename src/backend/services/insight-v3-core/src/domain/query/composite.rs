@@ -202,6 +202,14 @@ impl Composite {
         imposed_limit(self.limit, self.cap)
     }
 
+    pub(crate) fn orders_by_measure(&self) -> bool {
+        self.order_by.as_ref().is_some_and(|order| {
+            self.fields
+                .iter()
+                .any(|field| field.as_name() == order.field)
+        })
+    }
+
     pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
         self.fields
             .iter()

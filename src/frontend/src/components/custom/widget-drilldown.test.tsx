@@ -125,6 +125,75 @@ beforeEach(() => {
 });
 
 describe("<WidgetDrilldown>", () => {
+  it("names each column by its field label, as a chart does without one, and writes money with its currency", async () => {
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([{ merged_at: "2026-11-03", spend: 7.228, over: 2 }], {
+        selection: { metric: "m", sort: { key: "merged_at", direction: "asc" } },
+        columns: [
+          { key: "merged_at", label: "merged_at", type: "date", sortable: true, percent: false, exact: false },
+          { key: "spend", label: "Extra-usage spend", type: "number", sortable: true, percent: false, exact: false, currency: "USD" },
+          { key: "over", label: "Over the limit", type: "number", sortable: true, percent: false, exact: false },
+        ],
+      })
+    );
+
+    renderDrilldown();
+
+    expect(await screen.findByText("$7.23")).toBeInTheDocument();
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    expect(headers).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Merged at"),
+        expect.stringContaining("Extra-usage spend"),
+        expect.stringContaining("Over the limit"),
+      ])
+    );
+  });
+
+  it("shows the column of the first sort second, and keeps it there when the reader sorts by another one", async () => {
+    const user = userEvent.setup();
+    const columns: DrilldownPage["columns"] = [
+      ...COLUMNS,
+      { key: "repo", label: "repo", type: "string", sortable: true, percent: false, exact: false },
+      { key: "hours", label: "hours", type: "number", sortable: true, percent: false, exact: false },
+    ];
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockImplementation(
+      (_board, _widget, request) =>
+        Promise.resolve(
+          page([{ service: "example-api", commits: 96, repo: "api", hours: 5 }], {
+            columns,
+            selection: {
+              metric: "m",
+              sort: request?.sort ?? { key: "hours", direction: "desc" },
+            },
+          })
+        )
+    );
+    const order = () =>
+      screen
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent ?? "")
+        .map((text) => text.replace(/[^A-Za-z]/g, ""))
+        .filter((text) => text !== "" && text !== "Expandrecord");
+
+    renderDrilldown();
+    await screen.findByText("example-api");
+
+    expect(order()).toEqual(["Service", "Hours", "Commits", "Repo"]);
+    await user.click(screen.getByRole("button", { name: /Repo/ }));
+    await waitFor(() =>
+      expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
+        "board",
+        "w1",
+        expect.objectContaining({ sort: { key: "repo", direction: "asc" } }),
+        expect.anything()
+      )
+    );
+    expect(order()).toEqual(["Service", "Hours", "Commits", "Repo"]);
+  });
+
   it("reads the window the card read, so the two cannot disagree", async () => {
     listed({ clock: CLOCK });
     vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(page([]));
@@ -222,10 +291,10 @@ describe("<WidgetDrilldown>", () => {
     expect(await screen.findByText("example-api")).toBeInTheDocument();
     expect(screen.getByText("example-web")).toBeInTheDocument();
     expect(
-      screen.getByRole("columnheader", { name: /service/ })
+      screen.getByRole("columnheader", { name: /Service/ })
     ).toHaveAttribute("aria-sort", "ascending");
     expect(
-      screen.getByRole("columnheader", { name: /commits/ })
+      screen.getByRole("columnheader", { name: /Commits/ })
     ).toHaveAttribute("aria-sort", "none");
   });
 
@@ -261,7 +330,7 @@ describe("<WidgetDrilldown>", () => {
     );
     await screen.findByText("example-api");
 
-    await user.click(screen.getByRole("button", { name: /commits/ }));
+    await user.click(screen.getByRole("button", { name: /Commits/ }));
 
     await waitFor(() => {
       expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
@@ -289,7 +358,7 @@ describe("<WidgetDrilldown>", () => {
     renderDrilldown();
     await screen.findByText("example-api");
 
-    const header = screen.getByRole("columnheader", { name: /service/ });
+    const header = screen.getByRole("columnheader", { name: /Service/ });
     await user.click(within(header).getByRole("button"));
 
     await waitFor(() => {
@@ -313,11 +382,11 @@ describe("<WidgetDrilldown>", () => {
     renderDrilldown();
     await screen.findByText("example-api");
 
-    await user.click(screen.getByRole("button", { name: /commits/ }));
+    await user.click(screen.getByRole("button", { name: /Commits/ }));
 
     expect(screen.getByText("example-api")).toBeInTheDocument();
     expect(
-      screen.getByRole("columnheader", { name: /service/ })
+      screen.getByRole("columnheader", { name: /Service/ })
     ).toHaveAttribute("aria-sort", "ascending");
 
     reordered.resolve(
@@ -328,7 +397,7 @@ describe("<WidgetDrilldown>", () => {
 
     expect(await screen.findByText("example-cli")).toBeInTheDocument();
     expect(
-      screen.getByRole("columnheader", { name: /commits/ })
+      screen.getByRole("columnheader", { name: /Commits/ })
     ).toHaveAttribute("aria-sort", "ascending");
   });
 
@@ -536,7 +605,7 @@ describe("<WidgetDrilldown> for a picked mark", () => {
     renderPoint();
 
     expect(
-      await screen.findByText("Rows where service is example-api")
+      await screen.findByText("Rows where Service is example-api")
     ).toBeInTheDocument();
     expect(screen.getByText("96")).toBeInTheDocument();
     expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalledWith(
@@ -561,13 +630,13 @@ describe("<WidgetDrilldown> for a picked mark", () => {
       );
 
     renderPoint();
-    await screen.findByText("Rows where service is example-api");
+    await screen.findByText("Rows where Service is example-api");
 
     await user.click(screen.getByRole("button", { name: "Show all rows" }));
 
     expect(await screen.findByText("example-web")).toBeInTheDocument();
     expect(
-      screen.queryByText("Rows where service is example-api")
+      screen.queryByText("Rows where Service is example-api")
     ).not.toBeInTheDocument();
     expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
       "board",
@@ -575,6 +644,42 @@ describe("<WidgetDrilldown> for a picked mark", () => {
       { limit: 100, cursor: undefined },
       expect.anything()
     );
+  });
+
+  it("names a column of the mark by the field label of the widget's metric", async () => {
+    listed({ labels: { service: "Service name" } });
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      narrowedPage([{ service: "example-api", commits: 96 }])
+    );
+
+    renderPoint();
+
+    expect(
+      await screen.findByText("Rows where Service name is example-api")
+    ).toBeInTheDocument();
+  });
+
+  it("draws all rows from the top after Show all rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(customClient.fetchDashboardDrilldownPage)
+      .mockResolvedValueOnce(
+        narrowedPage([{ service: "example-api", commits: 96 }])
+      )
+      .mockResolvedValue(
+        page([
+          { service: "example-api", commits: 96 },
+          { service: "example-web", commits: 128 },
+        ])
+      );
+    renderPoint();
+    await screen.findByText("Rows where Service is example-api");
+    const scroller = () => screen.getByRole("table").parentElement!;
+    scroller().scrollTop = 480;
+
+    await user.click(screen.getByRole("button", { name: "Show all rows" }));
+
+    expect(await screen.findByText("example-web")).toBeInTheDocument();
+    expect(scroller().scrollTop).toBe(0);
   });
 
   it("names only the roles the service narrowed by", async () => {
@@ -585,7 +690,7 @@ describe("<WidgetDrilldown> for a picked mark", () => {
     renderPoint({ x: "example-api", series: "web" });
 
     expect(
-      await screen.findByText("Rows where service is example-api")
+      await screen.findByText("Rows where Service is example-api")
     ).toBeInTheDocument();
     expect(screen.queryByText(/web/)).not.toBeInTheDocument();
   });
@@ -618,7 +723,7 @@ describe("<WidgetDrilldown> for a picked mark", () => {
     renderPoint();
 
     expect(
-      await screen.findByText("No rows where service is example-api.")
+      await screen.findByText("No rows where Service is example-api.")
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Show all rows" })

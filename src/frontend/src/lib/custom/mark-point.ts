@@ -47,7 +47,10 @@ export function markPoint(
       return seriesPoint(answer, rows, mark, widget.x, widget.series);
     case "heatmap":
       if (widget.y !== undefined)
-        return picked(rows, { x: widget.x, y: widget.y });
+        return picked(
+          rows.filter((row) => row[widget.value] != null),
+          { x: widget.x, y: widget.y }
+        );
       if (!dailyBuckets(range, grain)) return picked(rows, { x: widget.x });
       return picked(
         rows.filter((row) => isDate(row[widget.x])),

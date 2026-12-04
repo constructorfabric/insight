@@ -73,6 +73,23 @@
   min-block-size: 0;
 }
 
+/* WORKAROUND: the FrontX shadow root sets `all: initial` on its host, so the widget container does not inherit the
+   hidden slot's visibility. */
+.placing > * {
+  visibility: hidden;
+}
+
+.reloading {
+  opacity: 0.5;
+  transition: opacity 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reloading {
+    transition: none;
+  }
+}
+
 .loading {
   display: flex;
   flex: 1;

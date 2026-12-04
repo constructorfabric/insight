@@ -39,6 +39,15 @@
       ],
       "description": "Optional, for a compound duration only. The larger of the two parts it shows: the value shows in this part and the part after it only, rounded to the part after it, and a part of 0 is left out. The count of the first part has group separators. With h, 16078.5 h shows as 16,078h 30m and 0.5 h as 30m. Without it, the two largest whole parts."
     },
+    "compound_max": {
+      "enum": [
+        "d",
+        "h",
+        "min",
+        "s"
+      ],
+      "description": "Optional, for a compound duration only. The largest part it shows: the value shows as its two largest whole parts, as with compound alone, but a part larger than this one is counted in this one, and the count of the first part has group separators. With h, 52 h shows as 52h, 16078.5 h as 16,078h 30m, and 400 s as 6m 40s. Not allowed with compound_from. Without it, the largest part is days."
+    },
     "currency": {
       "type": "string",
       "pattern": "^[A-Z]{3}$",
@@ -180,6 +189,33 @@
             "compound_from"
           ]
         }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "compound"
+        ],
+        "properties": {
+          "compound": {
+            "const": true
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "compound_max"
+          ]
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "compound_from",
+          "compound_max"
+        ]
       }
     }
   ],

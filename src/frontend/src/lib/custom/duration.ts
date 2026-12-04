@@ -1,5 +1,4 @@
 import type { DurationUnit } from "@/api/custom-client";
-import { formatHoursDuration, HOURS_UNIT } from "@/lib/format";
 
 const UNIT_MS: Record<DurationUnit, number> = {
   ms: 1,
@@ -17,33 +16,31 @@ const UNIT_LABEL: Record<DurationUnit, string> = {
   d: "d",
 };
 
-// INVARIANT: a part shows at the precision of the part after it, so a duration has at most two parts.
-const PARTS: readonly [label: string, size: number, step: number][] = [
-  ["d", UNIT_MS.d, UNIT_MS.h],
-  ["h", UNIT_MS.h, UNIT_MS.min],
-  ["m", UNIT_MS.min, UNIT_MS.s],
-  ["s", UNIT_MS.s, UNIT_MS.s],
+// INVARIANT: hours are the largest part, so a long duration counts up in hours and never shows days.
+const PARTS: readonly [part: DurationUnit, next: DurationUnit | null][] = [
+  ["h", "min"],
+  ["min", "s"],
+  ["s", null],
 ];
 
-const NEXT_LABEL: Record<string, string> = { d: "h", h: "m", m: "s" };
+const GROUPED = new Intl.NumberFormat("en");
 
+// INVARIANT: this is the FrontX compound duration with compound_max h that formatOf in frontx-board.ts gives every duration column, so a dialog writes a duration as the chart does.
 export function durationText(value: number, unit: DurationUnit): string {
-  if (unit === HOURS_UNIT) return formatHoursDuration(value);
-
-  const sign = value < 0 ? "-" : "";
   const ms = Math.abs(value) * UNIT_MS[unit];
   if (Math.round(ms) === 0) return `0${UNIT_LABEL[unit]}`;
 
-  for (const [label, size, step] of PARTS) {
+  const sign = value < 0 ? "-" : "";
+  for (const [part, next] of PARTS) {
+    const size = UNIT_MS[part];
+    const step = UNIT_MS[next ?? part];
     const rounded = Math.round(ms / step) * step;
     if (rounded < size) continue;
 
     const whole = Math.floor(rounded / size);
     const rest = Math.round((rounded - whole * size) / step);
-    const next = NEXT_LABEL[label];
-    return rest > 0 && next
-      ? `${sign}${whole}${label} ${rest}${next}`
-      : `${sign}${whole}${label}`;
+    const first = `${sign}${GROUPED.format(whole)}${UNIT_LABEL[part]}`;
+    return rest > 0 && next ? `${first} ${rest}${UNIT_LABEL[next]}` : first;
   }
 
   return `${sign}${Math.round(ms)}ms`;

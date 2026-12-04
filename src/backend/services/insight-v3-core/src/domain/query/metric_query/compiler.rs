@@ -622,9 +622,7 @@ impl MetricQuery {
         let Some(order) = &self.order_by else {
             return unscored;
         };
-        let Some(measure) = self.fields.iter().find(|field| {
-            field.as_name == order.field && (field.agg.is_some() || field.divide.is_some())
-        }) else {
+        let Some(measure) = self.measure(&order.field) else {
             return unscored;
         };
 

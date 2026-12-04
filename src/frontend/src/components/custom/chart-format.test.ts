@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { formatMetricValue } from "@/lib/format";
-
 import {
   categoryTick,
   compactNumber,
@@ -57,11 +55,10 @@ describe("chart-format", () => {
     }
   );
 
-  it("writes an hours column as the built-in metrics do, compact or grouped", () => {
-    expect(groupedNumber(16_078.517, "h")).toBe(
-      formatMetricValue(16_078.517, "decimal", "h")
-    );
-    expect(compactNumber(52, "h")).toBe(formatMetricValue(52, "decimal", "h"));
+  it("writes a duration column in hours at most, as a FrontX board writes it, compact or grouped", () => {
+    expect(groupedNumber(16_078.517, "h")).toBe("16,078h 31m");
+    expect(compactNumber(52, "h")).toBe("52h");
+    expect(groupedNumber(86_400, "s")).toBe("24h");
   });
 
   it("leaves a missing number as a dash rather than printing null", () => {

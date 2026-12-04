@@ -70,6 +70,28 @@
                   }
                 }
               }
+            },
+            "x_order": {
+              "type": "array",
+              "description": "Optional, matrix mode only. The x categories to draw first, in this order, also a category with no row, whose tiles are empty. The other categories of the rows follow in the order of their first appearance. Not allowed in calendar mode (a cross-check the widget runs).",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "y_order": {
+              "type": "array",
+              "description": "Optional, matrix mode only. The y categories to draw first, in this order, also a category with no row, whose tiles are empty. The other categories of the rows follow in the order of their first appearance. Not allowed in calendar mode (a cross-check the widget runs).",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              }
             }
           }
         }
@@ -114,6 +136,14 @@
               "type": "boolean",
               "description": "Whether to show each cell's value inside the cell. A value its cell would cut is left out, whole, in a matrix as in a calendar, and stays in the cell's name."
             },
+            "color_scale": {
+              "enum": [
+                "linear",
+                "quantile"
+              ],
+              "default": "linear",
+              "description": "Optional colour scale. linear, the default, places a value by its distance from the scale ends. quantile places it by its rank among the distinct delivered values, from the lowest at the colour floor to the highest at the full colour, so one outlier does not push every other value to the floor. Not allowed with min_value or max_value set (a cross-check the widget runs)."
+            },
             "mode": {
               "enum": [
                 "matrix",
@@ -138,6 +168,11 @@
               ],
               "default": false,
               "description": "Whether the heatmap offers its data view and opens it from a click on a tile; the tiles are then buttons. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
+            },
+            "empty_tile_drill_down": {
+              "type": "boolean",
+              "default": true,
+              "description": "With drill_down, whether a tile whose value is null opens the drill-down too. With false, such a tile stays an image, as a tile without a delivered row does, and keeps its place in the calendar or the matrix. Without it, true."
             }
           }
         }

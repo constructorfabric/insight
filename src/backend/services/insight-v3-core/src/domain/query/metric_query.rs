@@ -121,6 +121,13 @@ pub(crate) struct MetricQuery {
     cap: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ranking<'a> {
+    pub(crate) column: &'a str,
+    pub(crate) by: &'a str,
+    pub(crate) other: Option<&'a str>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum FillTo {
@@ -252,6 +259,17 @@ impl MetricQuery {
         named
     }
 
+    pub(crate) fn ranking(&self) -> Option<Ranking<'_>> {
+        let top = self.top.as_deref()?;
+        let (column, _) = self.ranked_groups().ok()?;
+
+        Some(Ranking {
+            column,
+            by: top.by(),
+            other: top.folded_label(),
+        })
+    }
+
     pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
         self.fields
             .iter()
@@ -366,6 +384,18 @@ impl MetricQuery {
             .iter()
             .find(|field| field.as_name == column)
             .and_then(|field| field.unit)
+    }
+
+    pub(crate) fn orders_by_measure(&self) -> bool {
+        self.order_by
+            .as_ref()
+            .is_some_and(|order| self.measure(&order.field).is_some())
+    }
+
+    fn measure(&self, name: &str) -> Option<&Field> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == name && field.measures())
     }
 
     pub(crate) fn own_order(&self) -> Option<(&str, bool)> {

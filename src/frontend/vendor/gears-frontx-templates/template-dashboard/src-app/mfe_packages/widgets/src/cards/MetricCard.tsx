@@ -43,13 +43,17 @@ const variantOf = (direction: Trend['direction'], better: MetricCardRender['bett
   return (direction === 'up') === (better !== 'lower') ? 'success' : 'danger';
 };
 
-/** The direction icon with its accessible name (English, gears-frontx-templates#105), beside the change it stands for. */
-function TrendBadge({ direction, change, better, texts }: { direction: Trend['direction']; change: string | null; better: MetricCardRender['better']; texts: WidgetTexts }) {
+/**
+ * The direction icon with its accessible name (English, gears-frontx-templates#105), beside the change it stands for.
+ * A `name` is the badge's hover title and the end of its accessible name, for a badge that shows no name beside it.
+ */
+function TrendBadge({ direction, change, better, texts, name }: { direction: Trend['direction']; change: string | null; better: MetricCardRender['better']; texts: WidgetTexts; name?: string }) {
   const Icon = ICON[direction];
   return (
-    <Badge variant={variantOf(direction, better)}>
+    <Badge variant={variantOf(direction, better)} title={name}>
       <Icon role="img" aria-label={texts.trend[direction]} />
       {change}
+      {name ? <VisuallyHidden> {name}</VisuallyHidden> : null}
     </Badge>
   );
 }
@@ -123,11 +127,13 @@ function ReferenceChange({ value, reference, render, valueFormat, texts, locale 
   const shown = Number.isFinite(change) ? (points ? whole.format(change) : formatShare(whole, change)) : null;
   const direction: Trend['direction'] = value === reference || shown === whole.format(0) ? 'flat' : value > reference ? 'up' : 'down';
   const text = shown !== null && points ? texts.metric.points(shown) : shown;
+  const name = render.reference_label ?? texts.metric.reference;
+  if (render.reference_display === 'badge') return <TrendBadge direction={direction} change={text} better={render.better} texts={texts} name={name} />;
   return (
     <>
       <TrendBadge direction={direction} change={text} better={render.better} texts={texts} />
       <Text typography="meta" tone="muted" render={<span />}>
-        {render.reference_label ?? texts.metric.reference}
+        {name}
       </Text>
     </>
   );
@@ -166,7 +172,7 @@ export function MetricCard({
   // One point per step; a single point draws no line.
   const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y }));
   return (
-    <div ref={measure} className={styles.metric}>
+    <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
       <div className={styles.metricHead}>
         {/* The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole. */}
         <Text typography="kpi" render={<strong />}>
@@ -194,7 +200,7 @@ export function MetricCard({
                 {render.value_label}
               </Text>
             ) : null}
-            {value === null || reference === null ? null : render.reference_display === 'change' ? (
+            {value === null || reference === null ? null : render.reference_display === 'change' || render.reference_display === 'badge' ? (
               <ReferenceChange value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
             ) : (
               <Reference value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />

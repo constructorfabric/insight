@@ -540,6 +540,36 @@ describe("a table with sparkline columns", () => {
     ]);
   });
 
+  it("keeps each row's trend when the folded group of the metric's top goes last", () => {
+    const ranked: DashboardWidget = {
+      ...TRENDS,
+      top: { column: "team", by: "commits", other: "Other teams" },
+    };
+
+    const answer = cellAnswer(ranked, {
+      drawn: {
+        columns: DRAWN.columns,
+        rows: [
+          ["Other teams", 2, 20],
+          ["Atlas", 9, 50],
+        ],
+      },
+      periods: {
+        columns: BUCKETS.columns,
+        rows: [
+          ["2026-11-12 00:00:00", "Other teams", 2, 20],
+          ["2026-11-12 00:00:00", "Atlas", 9, 50],
+        ],
+        period_rows: [period("2026-11-12", true, [0, 1])],
+      },
+    });
+
+    expect(answer.shownRows).toEqual([
+      ["Atlas", 9, 50, [9], [0.5]],
+      ["Other teams", 2, 20, [2], [0.2]],
+    ]);
+  });
+
   it("keeps each row's value over the range when the bucket run fails", () => {
     expect(grid({ drawn: DRAWN, periods: null }).rows).toEqual([
       ["Atlas", 9, null, null],
@@ -588,6 +618,29 @@ describe("a table with sparkline columns", () => {
         width: 120,
         value_format: { value_type: "percent" },
       },
+    ]);
+  });
+});
+
+describe("a chart answer", () => {
+  it("puts the folded group of the metric's top last, as the listed widget names it", () => {
+    const widget: DashboardWidget = {
+      id: "w",
+      name: "w name",
+      body: { type: "bar", metric: "m", x: "kind", y: "n", series: "repo" },
+      top: { column: "repo", by: "n", other: "All other repos" },
+    };
+    const drawn: MetricResult = {
+      columns: ["kind", "repo", "n"],
+      rows: [
+        ["fix", "All other repos", 4],
+        ["fix", "api", 9],
+      ],
+    };
+
+    expect(cellAnswer(widget, { drawn }).distinct.repo).toEqual([
+      "api",
+      "All other repos",
     ]);
   });
 });

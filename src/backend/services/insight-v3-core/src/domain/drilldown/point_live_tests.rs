@@ -47,7 +47,11 @@ async fn labels(
     let compiled = metric
         .compile_paged(runner.people(), &window, TableEngine::Other, None, &[])
         .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
-    let columns = columns_of(&metric.column_kinds(None, false), &compiled);
+    let columns = columns_of(
+        &metric.column_kinds(None, false),
+        &metric.labels(),
+        &compiled,
+    );
     let point = Point::resolve(
         BTreeMap::from([(Role::Y, value.clone())]),
         &[(Role::Y, column.to_owned())],

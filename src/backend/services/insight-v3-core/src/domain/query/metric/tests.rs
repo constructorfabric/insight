@@ -156,3 +156,61 @@ fn a_money_field_is_a_currency_code_with_cents_or_not_and_nothing_else() {
         }
     }
 }
+
+fn ordered_by(field: &str) -> Value {
+    json!({
+        "table": "silver.class_pr_activity",
+        "time": { "column": "merged_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "agg": "count", "type": "int", "as_name": "merged" },
+            { "agg": "sum", "column": "passed", "type": "int", "as_name": "passed" },
+            { "divide": ["passed", "merged"], "type": "float", "as_name": "rate" }
+        ],
+        "group_by": ["repo"],
+        "order_by": { "field": field, "direction": "desc" }
+    })
+}
+
+#[test]
+fn a_metric_orders_by_a_measure_only_when_its_order_field_aggregates_or_divides() {
+    let raw = json!({
+        "table": "silver.class_pr_activity",
+        "fields": [
+            { "column": "title", "type": "string", "as_name": "title" },
+            { "column": "merged_at", "type": "string", "as_name": "merged_at" }
+        ],
+        "order_by": { "field": "merged_at", "direction": "desc" }
+    });
+    let composite = |field: &str| {
+        json!({
+            "combine": { "chat": "chat-sessions", "code": "code-sessions" },
+            "group_by": ["tool"],
+            "fields": [
+                { "as_name": "chat_sessions", "field": "chat.sessions" },
+                { "as_name": "code_sessions", "field": "code.sessions" }
+            ],
+            "order_by": { "field": field, "direction": "desc" }
+        })
+    };
+    let cases = [
+        (ordered_by("merged"), true),
+        (ordered_by("rate"), true),
+        (ordered_by("repo"), false),
+        (ordered_by("bucket"), false),
+        (raw, false),
+        (composite("code_sessions"), true),
+        (composite("tool"), false),
+        (composite("bucket"), false),
+    ];
+
+    for (body, measure) in cases {
+        let metric =
+            Metric::parse(body.clone()).unwrap_or_else(|error| panic!("{body} parses: {error}"));
+        assert_eq!(
+            metric.orders_by_measure(),
+            measure,
+            "should say whether a measure orders: {body}"
+        );
+    }
+}

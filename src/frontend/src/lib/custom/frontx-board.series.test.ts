@@ -163,6 +163,17 @@ describe("a chart of several y columns", () => {
     expect(drawn(mixed, { drawn: ACTIVITY }).series[0].points[0].y).toBe(4);
   });
 
+  it("steps the shared y axis of several duration columns by whole durations", () => {
+    const hours = listed(several("bar"), {
+      units: { commits: "h", reviews: "h" },
+    });
+
+    expect(cellOf(hours).render.y_axis).toEqual({
+      type: "value",
+      tick_steps: "duration",
+    });
+  });
+
   it("opens the rows at the x of a picked mark, whichever series it is on", () => {
     const answer = cellAnswer(listed(several("bar")), { drawn: ACTIVITY });
 
@@ -243,6 +254,41 @@ describe("a chart compared with the period before", () => {
         },
       ],
     });
+  });
+
+  it("draws the period before in calendar order, as the range, when the metric answers its rows out of order", () => {
+    const unordered: MetricResult = {
+      ...WITH_A_GAP,
+      rows: [
+        ["2026-11-03", 8],
+        ["2026-11-01", 4],
+      ],
+      periods: [
+        day("2026-11-01", 1),
+        day("2026-11-02", null),
+        day("2026-11-03", 0),
+      ],
+    };
+
+    expect(
+      drawn(shown(compared("line")), { drawn: unordered, previous: BEFORE })
+        .series
+    ).toEqual([
+      {
+        name: "Commits",
+        points: [
+          { x: "Nov 1", y: 4 },
+          { x: "Nov 3", y: 8 },
+        ],
+      },
+      {
+        name: "Previous period",
+        points: [
+          { x: "Nov 1", y: 5 },
+          { x: "Nov 3", y: 7 },
+        ],
+      },
+    ]);
   });
 
   it("leaves a gap in the period before where its period has no row, and shows its values as the range shows its own", () => {

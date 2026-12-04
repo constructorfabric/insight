@@ -151,6 +151,8 @@ pub(super) struct ColumnOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     unit: Option<&'static str>,
     exact: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    currency: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -309,7 +311,10 @@ pub(super) fn rows_out(rows: Vec<Row>) -> Vec<RowOut> {
 pub(super) fn column_out(column: &Column, sortable: bool) -> ColumnOut {
     ColumnOut {
         key: column.key.clone(),
-        label: column.key.clone(),
+        label: column
+            .label
+            .clone()
+            .map_or_else(|| column.key.clone(), String::from),
         r#type: match column.kind {
             ColumnKind::Text => "string",
             ColumnKind::Number => "number",
@@ -319,6 +324,10 @@ pub(super) fn column_out(column: &Column, sortable: bool) -> ColumnOut {
         percent: column.percent,
         unit: column.unit.map(Unit::as_str),
         exact: column.exact,
+        currency: column
+            .currency
+            .as_ref()
+            .map(|currency| currency.as_str().to_owned()),
     }
 }
 

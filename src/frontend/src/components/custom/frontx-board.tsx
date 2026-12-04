@@ -268,8 +268,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
 
   const details = ({ widgetId }: CellActionTarget): CellAction[] => {
     const widget = board.widgets.get(widgetId);
-    // INVARIANT: the drilldown sends no query to a warehouse that refused this widget's run as busy.
-    if (!widget || busy.has(widget.id)) return [];
+    // INVARIANT: the drilldown sends no query to a warehouse that refused this widget's run as busy, and reads nothing for a metric with no records of its own.
+    if (!widget || busy.has(widget.id) || widget.records === false) return [];
 
     return [
       {

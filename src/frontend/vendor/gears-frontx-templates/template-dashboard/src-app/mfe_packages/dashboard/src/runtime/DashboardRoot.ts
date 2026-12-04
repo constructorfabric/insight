@@ -30,11 +30,12 @@ export type LoadOutcome = { ok: true; dashboard: Dashboard; failed: ReadonlyMap<
 
 /**
  * What a cell shows; the root reports each change to the cell's frame. `placing`: the data is ready and the cell lays out the widget's container, still under its loader, before `render_widget` goes out.
+ * `reloading`, under `keepWhileReloading` only: the cell runs again and its widget keeps its last drawing until the new one.
  * A cannot-be-shown state names its failure `kind`, for the frame's text; `retry` is true when it came from a failed data
  * request (`RequestFailed`): the frame offers a retry.
  */
 export type CellUpdate =
-  | { state: 'loading' | 'placing' | 'shown' }
+  | { state: 'loading' | 'reloading' | 'placing' | 'shown' }
   | { state: 'cannot-be-shown'; kind: CellFailureKind; retry?: boolean }
   | { container: HTMLElement; placed: () => void };
 
@@ -102,8 +103,9 @@ export interface DashboardRootOptions {
   /**
    * Keeps a shown dashboard on screen across a `reload()`. Its cells keep their frames until the new file loads; a cell
    * whose widget the new file serves unchanged keeps running and keeps its drawn widget, a changed widget runs again in
-   * its frame, a removed one leaves and a new one enters. A cell that cannot be shown runs again. Off by default: a
-   * reload shows the dashboard-level loader and runs every cell again.
+   * its frame, a removed one leaves and a new one enters. A cell that cannot be shown runs again. A drawn cell that runs
+   * again, for a changed widget of the same type or for a new variable value, keeps its drawing until the new one draws.
+   * Off by default: a reload shows the dashboard-level loader and runs every cell again.
    */
   keepWhileReloading?: boolean;
 }
@@ -166,6 +168,7 @@ export class DashboardRoot {
   private readonly onFailure?: (failure: CellFailureReport) => void;
   /** The number of cells and larger views each dashboard id runs now: a kept dashboard with any keeps its extensions at a reload. */
   private readonly liveRuns = new Map<string, number>();
+  private readonly handovers = new Map<string, { extensionId: string; unmount: () => void }>();
 
   constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure, keepWhileReloading = false }: DashboardRootOptions) {
     this.host = host;
@@ -434,11 +437,19 @@ export class DashboardRoot {
     let requestFailed = false;
     /** The held shared answer the newest run awaits; a new run clears it. */
     let awaited: Promise<unknown> | undefined;
+    let drawn = false;
     let current = values;
     let extensionId: string | undefined;
     const registry = this.registry;
     const typeId = typeOfWidget(widget.id);
+    const slotKey = `${dashboardId}\n${role}\n${widget.id}`;
+    // INVARIANT: React runs the cleanup of the previous run of a cell and this run in one task. The claim comes before the microtask that unmounts.
+    let handover = this.handovers.get(slotKey);
+    this.handovers.delete(slotKey);
     const fail = (kind: CellFailureKind, problem: string, request = false) => {
+      handover?.unmount();
+      handover = undefined;
+      drawn = false;
       if (!deliver) ended = true;
       if (!live) return;
       console.error(`[dashboard] ${escapeControls(`dashboard ${dashboardId}, widget ${widget.id} (${typeId}), ${role}: ${problem}`)}`);
@@ -451,7 +462,7 @@ export class DashboardRoot {
       }
     };
     const binding = this.bindingOf(widget, failure);
-    update({ state: sendsRequest(binding) ? 'loading' : 'shown' });
+    update({ state: !sendsRequest(binding) ? 'shown' : handover ? 'reloading' : 'loading' });
     this.countRun(dashboardId, 1);
 
     const run = async () => {
@@ -484,6 +495,19 @@ export class DashboardRoot {
         return fail('registration', render ? `the render fails ${renderType}: ${problem}` : `the render cannot be read: ${problem}`);
       }
       const id = extensionIdOf(widget.id, role, entry);
+      const adopted = handover?.extensionId === id;
+      if (handover && !adopted) {
+        handover.unmount();
+        if (sendsRequest(binding)) update({ state: 'loading' });
+      }
+      handover = undefined;
+      drawn = adopted;
+      if (adopted) {
+        extensionId = id;
+        // INVARIANT: a cell that mounted again after the handover has no container. This gives it the container that holds the drawing.
+        const container = this.containers.get(id);
+        if (container) update({ container, placed: () => undefined });
+      }
       // Extension ids do not depend on the dashboard: a widget named by two dashboards waits for every running release.
       await Promise.all(this.releasing.values());
       if (!live) return;
@@ -498,7 +522,7 @@ export class DashboardRoot {
         return fail('mount', `the generated extension is rejected: ${String(error)}`);
       }
       if (!live) return;
-      const mounted = new Promise<void>((resolve, reject) => {
+      const mount = () => new Promise<void>((resolve, reject) => {
         // Each run waits on its own: a re-run of the same extension never takes over an earlier run's waiter.
         const waiters = this.mountWaiters.get(id) ?? new Set<(error?: unknown) => void>();
         this.mountWaiters.set(id, waiters);
@@ -510,8 +534,9 @@ export class DashboardRoot {
           else resolve();
         };
         waiters.add(waiter);
+        registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
       });
-      registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
+      const mounted = adopted ? Promise.resolve() : mount();
       // The binding runs while the widget mounts; the root sends nothing before both have finished.
       latest = start(current);
       try {
@@ -527,7 +552,11 @@ export class DashboardRoot {
         token += 1;
         fail('render_widget', problem);
       };
-      deliver = (data, run) => this.deliverCell({ id, widget, role, binding, dataType, render, registry, data, isCurrent: () => live && run === token, fail, fellBack, update });
+      const report = (change: CellUpdate) => {
+        if ('state' in change && change.state === 'shown') drawn = true;
+        update(change);
+      };
+      deliver = (data, run) => this.deliverCell({ id, widget, role, binding, dataType, render, registry, data, isCurrent: () => live && run === token, fail, fellBack, update: report });
       // A re-run during the mount replaced `latest`: the newest run delivers.
       await deliver(latest!.data, latest!.run);
     };
@@ -551,10 +580,23 @@ export class DashboardRoot {
       leave: () => {
         if (live) this.countRun(dashboardId, -1);
         live = false;
+        handover?.unmount();
+        handover = undefined;
         if (!registry || !extensionId) return;
-        this.renderFallbacks.delete(extensionId);
-        this.leaving.add(extensionId);
-        registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: extensionId, history: 'none' } } });
+        const id = extensionId;
+        this.renderFallbacks.delete(id);
+        const unmount = () => {
+          this.leaving.add(id);
+          registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
+        };
+        if (!this.keepWhileReloading || !drawn) return unmount();
+        const left = { extensionId: id, unmount };
+        this.handovers.set(slotKey, left);
+        queueMicrotask(() => {
+          if (this.handovers.get(slotKey) !== left) return;
+          this.handovers.delete(slotKey);
+          unmount();
+        });
       },
       rerun: (next) => {
         current = next;
@@ -562,7 +604,7 @@ export class DashboardRoot {
         // whose binding has not started yet starts it with `current`.
         if (!live || ended || !sendsRequest(binding) || latest === undefined) return;
         latest = start(next);
-        update({ state: 'loading' });
+        update({ state: this.keepWhileReloading && drawn ? 'reloading' : 'loading' });
         if (deliver) void deliver(latest.data, latest.run);
       },
       ended: () => ended,

@@ -25,6 +25,8 @@ import {
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import {
   drawable,
+  leading,
+  namedColumn,
   pointText,
   refusedForRebuiltSource,
 } from "@/lib/custom/drilldown";
@@ -258,6 +260,7 @@ function Rows({
 }) {
   const widgets = useQuery(dashboardWidgetsQuery(dashboard));
   const [sort, setSort] = useState<DrilldownSort | null>(null);
+  const [lead, setLead] = useState<string>();
 
   const listed = widgets.data?.find((drawn) => drawn.id === widgetId);
   const clocked = widget.detail
@@ -274,7 +277,7 @@ function Rows({
   });
 
   const columns = useMemo(
-    () => pages.data?.pages[0]?.columns ?? [],
+    () => (pages.data?.pages[0]?.columns ?? []).map(namedColumn),
     [pages.data]
   );
   const rows = useMemo(
@@ -285,6 +288,8 @@ function Rows({
     [pages.data, columns]
   );
   const shownSort = pages.data?.pages[0]?.selection.sort ?? null;
+  // INVARIANT: the column of the first sort keeps its place when the reader sorts by another one.
+  const leadKey = lead ?? (sort === null ? shownSort?.key : undefined);
   const applied = pages.data?.pages[0]?.selection.point ?? {};
   const pageLimitReached =
     (pages.data?.pages.length ?? 0) >= MAX_PAGES && pages.hasNextPage;
@@ -306,8 +311,8 @@ function Rows({
       >
         <span>
           {rows.length === 0
-            ? `No rows where ${pointText(applied, widget)}.`
-            : `Rows where ${pointText(applied, widget)}`}
+            ? `No rows where ${pointText(applied, widget, listed?.labels)}.`
+            : `Rows where ${pointText(applied, widget, listed?.labels)}`}
         </span>
         {showAll}
       </div>
@@ -358,12 +363,17 @@ function Rows({
       )}
     >
       {narrowed}
+      {/* INVARIANT: the key changes with the narrowing, so "Show all rows" draws the rows from the top. */}
       <MetricEvidenceTable
+        key={point ? "narrowed" : "all"}
         metricKey={null}
         rows={rows}
-        columns={columns}
+        columns={leading(columns, leadKey)}
         sort={shownSort}
-        onSortChange={(key) => setSort(nextSort(shownSort, key))}
+        onSortChange={(key) => {
+          if (sort === null && shownSort) setLead(shownSort.key);
+          setSort(nextSort(shownSort, key));
+        }}
         fetchNextPage={() =>
           refusedForRebuiltSource(pages.error)
             ? pages.refetch()

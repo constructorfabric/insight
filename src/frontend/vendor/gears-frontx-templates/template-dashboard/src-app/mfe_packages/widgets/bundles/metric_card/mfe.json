@@ -96,9 +96,9 @@
               "description": "Optional name of reference_value, such as Last week, written before it. Under reference_display change, the words after the change, such as since last week. Without it, Reference."
             },
             "reference_display": {
-              "enum": ["values", "change"],
+              "enum": ["values", "change", "badge"],
               "default": "values",
-              "description": "Optional way the comparison with reference_value reads. values (the default): the reference's name and its value, and a badge with the difference, absolute and in percent. change: a badge with the direction icon and the change in whole units, then reference_label. A percent value changes by points (-3 pp), any other value by its relative percent (+25%); against a 0 reference that is no percent, the badge shows the icon alone. The reference's own value is not shown."
+              "description": "Optional way the comparison with reference_value reads. values (the default): the reference's name and its value, and a badge with the difference, absolute and in percent. change: a badge with the direction icon and the change in whole units, then reference_label. A percent value changes by points (-3 pp), any other value by its relative percent (+25%); against a 0 reference that is no percent, the badge shows the icon alone. The reference's own value is not shown. badge: the badge of change alone; reference_label is its hover title and the end of its accessible name, not words beside it."
             },
             "link": {
               "type": "object",

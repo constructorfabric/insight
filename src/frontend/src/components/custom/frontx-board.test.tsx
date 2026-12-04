@@ -257,6 +257,8 @@ describe("FrontxBoard", () => {
       distinct: { bucket: ["2026-10-01"], deploys: [3] },
       seriesGrid: [],
       shownRows: [[{ text: "1 Oct 2026", value: "2026-10-01" }, 3]],
+      xOrder: [],
+      yOrder: [],
       grain: "day",
     });
   });
@@ -370,6 +372,23 @@ describe("FrontxBoard", () => {
     expect(
       await screen.findByRole("dialog", { name: "Deploys" })
     ).toBeInTheDocument();
+  });
+
+  it("offers no Details and no click on a mark for a widget whose metric has no records of its own", async () => {
+    fetchWithAuth.mockImplementation(
+      async (_url: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? json({ columns: ["bucket", "deploys"], rows: [["2026-10-01", 3]] })
+          : json({ items: [{ ...WIDGETS[0], records: false }] })
+    );
+    const dashboard = await shownDashboard(await hostOf("board-r"));
+    const [cell] = dashboard.layout.cells;
+
+    expect(actionsOf(dashboard, cell.widget.id)).toEqual([]);
+    expect(actionsOf(dashboard, cell.larger_view!.id, "larger_view")).toEqual(
+      []
+    );
+    expect(cell.widget.render).not.toHaveProperty("drill_down");
   });
 
   it("hides Details on a widget cell and its larger view while the warehouse refuses its run as busy, and shows it again when the run starts once more", async () => {
@@ -556,7 +575,7 @@ describe("FrontxBoard", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Deploys" });
     expect(
-      await within(dialog).findByText("Rows where bucket is 2026-10-02")
+      await within(dialog).findByText("Rows where Date is 2026-10-02")
     ).toBeInTheDocument();
     const drilled = fetchWithAuth.mock.calls.find(([url]) =>
       String(url).endsWith("/drilldown")

@@ -449,6 +449,42 @@ async fn a_column_read_as_a_duration_names_its_unit_beside_its_percent() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_column_carries_its_field_label_and_the_currency_of_its_money() -> R {
+    let (url, _seen) = upstream().await;
+    let harness = TestHarness::new(&url);
+    harness
+        .store(
+            "spend_per_day",
+            json!({
+                "dataset": "commits",
+                "fields": [
+                    { "field": "day", "type": "string", "as_name": "day", "label": "Day" },
+                    {
+                        "field": "lines", "type": "int", "agg": "sum", "as_name": "total",
+                        "money": { "currency": "EUR" }
+                    }
+                ],
+                "group_by": ["day"]
+            }),
+        )
+        .await;
+
+    let (status, body) = harness.page("spend_per_day", json!({ "limit": 2 })).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["columns"][0]["label"], json!("Day"), "{body}");
+    assert_eq!(body["columns"][0].get("currency"), None, "{body}");
+    assert_eq!(
+        body["columns"][1]["label"],
+        json!("total"),
+        "a column with no label is named by its key: {body}"
+    );
+    assert_eq!(body["columns"][1]["currency"], json!("EUR"), "{body}");
+
+    Ok(())
+}
+
 const NO_ENGINE: &[u8] = b"\x01\x06engine\x06String";
 const NO_UUID: &[u8] = b"\x01\x04uuid\x06String";
 

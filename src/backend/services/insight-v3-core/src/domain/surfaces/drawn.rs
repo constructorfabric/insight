@@ -29,6 +29,11 @@ pub(crate) struct DrawnWidget {
     labels: BTreeMap<String, FieldLabel>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     currencies: BTreeMap<String, Currency>,
+    records: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top: Option<Top>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    orders_by_measure: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     grain: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -37,11 +42,21 @@ pub(crate) struct DrawnWidget {
     series_names: Option<SeriesNames>,
 }
 
+#[derive(Debug, Serialize)]
+struct Top {
+    column: String,
+    by: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other: Option<String>,
+}
+
 #[derive(Debug, Default)]
 struct DrawnReading {
     clock: Option<EffectiveClock>,
     compiled: Option<CompiledQuery>,
     labels: BTreeMap<String, FieldLabel>,
+    top: Option<Top>,
+    orders_by_measure: bool,
     groups: Vec<String>,
 }
 
@@ -79,7 +94,13 @@ impl Surfaces<'_> {
                 continue;
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
-            let detail_windowed = self.detail_windowed(&stored.body).await?;
+            let detail = self.detail_of(&stored.body).await?;
+            // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
+            let detail_windowed = match &detail {
+                Some(body) => self.clock_of(DefinitionKind::Metric, body).await.is_some(),
+                None => false,
+            };
+            let records = self.has_records(&stored.body).await?;
             let (percents, units, currencies, grain) = reading
                 .compiled
                 .map(|compiled| {
@@ -103,6 +124,9 @@ impl Surfaces<'_> {
                 units,
                 labels: reading.labels,
                 currencies,
+                records,
+                top: reading.top,
+                orders_by_measure: reading.orders_by_measure,
                 grain,
                 groups: reading.groups,
                 series_names,
@@ -168,23 +192,33 @@ impl Surfaces<'_> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
     }
 
-    // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
-    async fn detail_windowed(&self, widget: &Value) -> Result<bool, CustomError> {
+    async fn detail_of(&self, widget: &Value) -> Result<Option<Value>, CustomError> {
         let Some(detail) =
             kinds::widget::detail_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let Some(body) = self
-            .definitions
+
+        self.definitions
             .get(DefinitionKind::Metric, &detail)
             .await
-            .map_err(CustomError::Store)?
+            .map_err(CustomError::Store)
+    }
+
+    // INVARIANT: the drilldown reads the metric that drilled_metric names, and a missing or composite metric has no records.
+    async fn has_records(&self, widget: &Value) -> Result<bool, CustomError> {
+        let Some(metric) =
+            kinds::widget::drilled_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
         else {
             return Ok(false);
         };
+        let body = self
+            .definitions
+            .get(DefinitionKind::Metric, &metric)
+            .await
+            .map_err(CustomError::Store)?;
 
-        Ok(self.clock_of(DefinitionKind::Metric, &body).await.is_some())
+        Ok(body.is_some_and(|body| !Metric::combines(&body)))
     }
 
     async fn drawn_reading(
@@ -224,6 +258,15 @@ impl Surfaces<'_> {
         };
         let parsed = Metric::parse(body).ok();
         let labels = parsed.as_ref().map(Metric::labels).unwrap_or_default();
+        let top = parsed
+            .as_ref()
+            .and_then(Metric::ranking)
+            .map(|ranking| Top {
+                column: ranking.column.to_owned(),
+                by: ranking.by.to_owned(),
+                other: ranking.other.map(str::to_owned),
+            });
+        let orders_by_measure = parsed.as_ref().is_some_and(Metric::orders_by_measure);
         let groups = parsed
             .as_ref()
             .map(|metric| {
@@ -240,6 +283,8 @@ impl Surfaces<'_> {
             clock,
             compiled,
             labels,
+            top,
+            orders_by_measure,
             groups,
         })
     }

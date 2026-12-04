@@ -175,6 +175,9 @@ function watchLoaders(inside: (status: Element) => boolean) {
 const outsideCells = (status: Element) =>
   status.closest("[data-cell-frame]") === null;
 
+const inCells = (status: Element) =>
+  status.closest("[data-cell-frame]") !== null;
+
 const inFramelessCell = (status: Element) =>
   status.closest('[data-cell-frame="none"]') !== null;
 
@@ -321,6 +324,80 @@ describe("FrontxBoard on the FrontX runtime", () => {
     expect(statOutput("Repos")).toBe(allTimeOutput);
     expect(statText("Repos")).toMatch(/: 3$/);
     expect(fx.requests.map((path) => path.split("/").at(-2))).toEqual(["s1"]);
+  }, 20_000);
+
+  it("keeps the drawn stat on screen, busy and with no loader, until the answer for the new range draws", async () => {
+    const lastPeriod: DashboardWidget = {
+      id: "s1",
+      name: "Deploys",
+      body: { type: "stat", metric: "m", value: "n", value_of: "last_period" },
+      clock: { field: "day", from: "metric" },
+    };
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    fx.parts = [METRIC_CARD_PART];
+    fetchWithAuth.mockImplementation(
+      async (_url: string, init?: RequestInit) => {
+        if (init?.method !== "POST") return json({ items: [lastPeriod] });
+        const { range } = JSON.parse(String(init.body ?? "{}")) as {
+          range?: string;
+        };
+        if (range === "PQC") await answered;
+        return json({
+          columns: ["bucket", "n"],
+          rows: [["2026-01-01", range === "PQC" ? 5 : 3]],
+          periods: [
+            { start: "2026-01-01", end: "2026-01-02", complete: true, row: 0 },
+          ],
+        });
+      }
+    );
+    const read: DashboardRead = {
+      ...readOf(["s1"]),
+      body: {
+        title: "Board",
+        items: [{ widget: "s1" }],
+        time_ranges: ["P30D", "PQC"],
+      },
+    };
+    const busy = () =>
+      screen
+        .getByRole("group", { name: "Deploys" })
+        .querySelector('[aria-busy="true"]');
+    const firstLoaders = watchLoaders(inCells);
+    const view = render(<FrontxBoard id="board-k" read={read} range="P30D" />, {
+      wrapper,
+    });
+    await waitFor(() => expect(statText("Deploys")).toMatch(/: 3$/), {
+      timeout: 8000,
+    });
+    firstLoaders.stop();
+    const drawn = statOutput("Deploys");
+    const drawnText = statText("Deploys");
+    fx.requests.length = 0;
+    const reloadLoaders = watchLoaders(inCells);
+
+    view.rerender(<FrontxBoard id="board-k" read={read} range="PQC" />);
+    await waitFor(() => expect(fx.requests).toHaveLength(1), {
+      timeout: 8000,
+    });
+    await waitFor(() => expect(busy()).not.toBeNull());
+
+    expect(statOutput("Deploys")).toBe(drawn);
+    expect(statText("Deploys")).toBe(drawnText);
+    expect(reloadLoaders.seen).toEqual([]);
+
+    answer();
+    await waitFor(() => expect(statText("Deploys")).toMatch(/: 5$/), {
+      timeout: 8000,
+    });
+    reloadLoaders.stop();
+
+    expect(firstLoaders.seen).not.toEqual([]);
+    expect(reloadLoaders.seen).toEqual([]);
+    expect(busy()).toBeNull();
   }, 20_000);
 
   it("never draws a loader in a text item, from the first frame until the widget under it settles", async () => {
