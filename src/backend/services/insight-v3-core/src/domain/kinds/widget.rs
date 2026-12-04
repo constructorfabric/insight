@@ -203,6 +203,8 @@ enum Widget {
         #[expect(dead_code, reason = "parsed only to refuse a malformed comparison")]
         compare: Option<Compare>,
         #[serde(default)]
+        sparkline: bool,
+        #[serde(default)]
         detail: Option<String>,
     },
     Pie {
@@ -445,6 +447,19 @@ impl Widget {
                 return Err(WidgetError::PeriodsOfManyRows(self.metric().to_owned()));
             }
         }
+        if let Self::Stat {
+            sparkline: true, ..
+        } = self
+        {
+            if !clocked {
+                return Err(WidgetError::SparklineWithoutClock(self.metric().to_owned()));
+            }
+            if !metric.answers_one_row_per_bucket() {
+                return Err(WidgetError::StatSparklineOfManyRows(
+                    self.metric().to_owned(),
+                ));
+            }
+        }
         if self.chart().is_some_and(|chart| chart.compare) && !metric.answers_one_row_per_bucket() {
             return Err(WidgetError::CompareOfManyRows(self.metric().to_owned()));
         }
@@ -585,7 +600,7 @@ pub(crate) enum WidgetError {
          number columns as `y`, one series each, in place of one column; a line, bar or area \
          with `x` of `bucket`, one `y` column and no `series` may add `compare: true` to draw \
          the period before as a dashed line; a stat may add `compare` with `better` of `higher`, `lower` \
-         or `neutral`, and `value_of` of `range` or `last_period`"
+         or `neutral`, `value_of` of `range` or `last_period`, and `sparkline: true`"
     )]
     Shape(#[from] serde_json::Error),
     #[error(
@@ -603,6 +618,12 @@ pub(crate) enum WidgetError {
          does not"
     )]
     PeriodsOfManyRows(String),
+    #[error(
+        "a stat with `sparkline: true` draws one value for each period, so its metric must \
+         aggregate its fields with no `group_by` other than `bucket` and no `limit`; `{0}` does \
+         not"
+    )]
+    StatSparklineOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
     StackWithoutSeries,
     #[error(

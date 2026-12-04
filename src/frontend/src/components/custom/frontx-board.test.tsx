@@ -1422,7 +1422,13 @@ describe("FrontxBoard compared stat", () => {
   const STAT: DashboardWidget = {
     id: "w1",
     name: "Deploys",
-    body: { type: "stat", metric: "m", value: "n", compare: {} },
+    body: {
+      type: "stat",
+      metric: "m",
+      value: "n",
+      compare: {},
+      sparkline: true,
+    },
     clock: { field: "day", from: "metric" },
   };
   const STAT_READ: DashboardRead = {
@@ -1477,6 +1483,55 @@ describe("FrontxBoard compared stat", () => {
     expect(answer).toMatchObject({
       rows: [[125]],
       previous: { columns: ["n"], rows: [[100]], at: { n: 0 } },
+    });
+  });
+
+  it("runs no periods for a stat without a sparkline", async () => {
+    const plain: DashboardWidget = {
+      ...STAT,
+      body: { type: "stat", metric: "m", value: "n", compare: {} },
+    };
+    answering(() => json({ columns: ["n"], rows: [[100]] }), undefined, plain);
+    const host = await hostOf("board-c6", STAT_READ, "P30D");
+
+    await ask(host, "board-c6", "P30D");
+
+    expect(bodies()).toEqual([
+      { bucket: false, range: "P30D" },
+      { bucket: false, range: "P30D", previous: true },
+    ]);
+  });
+
+  it("names the sparkline points by the grain the metric fixes", async () => {
+    const week = (start: string, end: string, row: number) => ({
+      start: `${start}T00:00:00Z`,
+      end: `${end}T00:00:00Z`,
+      complete: true,
+      row,
+    });
+    answering(
+      () => json({ columns: ["n"], rows: [[100]] }),
+      () =>
+        json({
+          columns: ["bucket", "n"],
+          rows: [
+            ["2026-11-02", 3],
+            ["2026-11-09", 5],
+          ],
+          periods: [
+            week("2026-11-02", "2026-11-09", 0),
+            week("2026-11-09", "2026-11-16", 1),
+          ],
+        }),
+      { ...STAT, grain: "week" }
+    );
+    const host = await hostOf("board-c7", STAT_READ, "P30D");
+
+    const answer = await ask(host, "board-c7", "P30D");
+
+    expect(answer).toMatchObject({
+      sparkline: [3, 5],
+      sparkline_labels: ["Week of Nov 2", "Week of Nov 9"],
     });
   });
 

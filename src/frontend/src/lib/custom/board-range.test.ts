@@ -36,13 +36,13 @@ describe("selectedRange", () => {
 
   it("opens on a custom interval whether or not the board listed one", () => {
     expect(selectedRange(OFFERED, "P30D", "2026-08-01/2026-09-01")).toBe(
-      "2026-08-01/2026-09-01",
+      "2026-08-01/2026-09-01"
     );
   });
 
   it("ignores a token the server would refuse", () => {
     expect(selectedRange(OFFERED, "P30D", "2026-09-02/2026-09-01")).toBe(
-      "P30D",
+      "P30D"
     );
   });
 });
@@ -91,7 +91,9 @@ describe("cellRuns", () => {
     body: { type: "stat", metric: "m", value: "n", ...body },
     clock,
   });
-  const trends = (clock: DashboardWidget["clock"] = CLOCK): DashboardWidget => ({
+  const trends = (
+    clock: DashboardWidget["clock"] = CLOCK
+  ): DashboardWidget => ({
     id: "w",
     name: "w",
     body: {
@@ -115,8 +117,8 @@ describe("cellRuns", () => {
       { drawn: { range: "P30D", bucket: true } },
     ],
     [
-      "a compared stat over its range runs the range, the previous period and the periods",
-      stat({ compare: {} }),
+      "a compared stat with a sparkline runs the range, the previous period and the periods",
+      stat({ compare: {}, sparkline: true }),
       OVER_30_DAYS,
       {
         drawn: OVER_30_DAYS,
@@ -125,10 +127,22 @@ describe("cellRuns", () => {
       },
     ],
     [
-      "a stat on a board with no range reads its periods over all time",
-      stat(),
+      "a compared stat without a sparkline runs the range and the previous period",
+      stat({ compare: {} }),
+      OVER_30_DAYS,
+      { drawn: OVER_30_DAYS, previous: { ...OVER_30_DAYS, previous: true } },
+    ],
+    [
+      "a stat with a sparkline on a board with no range reads its periods over all time",
+      stat({ sparkline: true }),
       undefined,
       { drawn: undefined, periods: { range: "inf", bucket: true } },
+    ],
+    [
+      "a stat with a sparkline whose metric has no clock runs what it draws",
+      stat({ sparkline: true }, null),
+      OVER_30_DAYS,
+      { drawn: OVER_30_DAYS },
     ],
     [
       "a stat that shows its last period runs the periods alone",

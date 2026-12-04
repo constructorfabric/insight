@@ -68,6 +68,10 @@ export function readsLastPeriod({ body, clock }: DashboardWidget): boolean {
   return body.type === "stat" && body.value_of === "last_period" && !!clock;
 }
 
+export function drawsSparkline({ body, clock }: DashboardWidget): boolean {
+  return body.type === "stat" && body.sparkline === true && !!clock;
+}
+
 export interface CellRuns {
   drawn: RunOptions | undefined;
   previous?: RunOptions;
@@ -79,7 +83,9 @@ export function cellRuns(
   options: RunOptions | undefined
 ): CellRuns {
   const byPeriod =
-    widget.body.type === "stat" || sparklineColumns(widget.body).length > 0;
+    readsLastPeriod(widget) ||
+    drawsSparkline(widget) ||
+    sparklineColumns(widget.body).length > 0;
   const periods =
     byPeriod && widget.clock
       ? { range: options?.range ?? ALL_TIME, bucket: true }

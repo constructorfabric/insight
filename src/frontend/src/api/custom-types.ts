@@ -57,6 +57,7 @@ export interface StatWidget extends WidgetBase {
   label?: string;
   value_of?: "range" | "last_period";
   compare?: { better?: Better };
+  sparkline?: boolean;
 }
 
 export interface PieWidget extends WidgetBase {

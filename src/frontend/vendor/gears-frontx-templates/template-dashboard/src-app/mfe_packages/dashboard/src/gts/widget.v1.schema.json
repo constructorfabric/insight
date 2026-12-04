@@ -28,6 +28,11 @@
       "maxLength": 160,
       "description": "A short text the cell frame shows in a muted line under the title, wrapped to at most two lines, as the cell's accessible description. The larger view shows it under the overlay title, with the description in a badge beside the overlay actions. Without it the header has no such line."
     },
+    "title_overflow": {
+      "enum": ["wrap", "truncate"],
+      "default": "wrap",
+      "description": "How the cell frame draws a title too long for its line. wrap shows the whole title on as many lines as it needs. truncate keeps the title on one line and ends it in an ellipsis; the full title is its hover title, and the cell's accessible name stays the full title. Without it, wrap. The larger view always wraps its title."
+    },
     "render": {
       "$ref": "gts://gts.frontx.dashboard.widget.render.v1~",
       "description": "Presentation fields, closed by each concrete widget type through its own render type or inline."

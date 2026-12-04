@@ -54,6 +54,13 @@
                 ]
               }
             },
+            "sparkline_labels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Optional name of each sparkline point, such as its day, in the order of sparkline. With it, hovering the sparkline shows the name of the nearest point and its value formatted by value_format. A point without a name shows its value alone, and a gap shows nothing. Without it, the sparkline shows no tooltip."
+            },
             "reference_value": {
               "type": [
                 "number",
@@ -82,6 +89,11 @@
               "type": "string",
               "description": "Optional caption of the headline value. Without it, no caption shows."
             },
+            "value_label_overflow": {
+              "enum": ["wrap", "truncate"],
+              "default": "wrap",
+              "description": "Optional way a caption too long for its line draws. wrap (the default) shows the whole caption on as many lines as it needs. truncate keeps it on one line and ends it in an ellipsis; the full caption is its hover title, and its text stays whole for assistive technology."
+            },
             "better": {
               "enum": [
                 "higher",
@@ -99,6 +111,11 @@
               "enum": ["values", "change", "badge"],
               "default": "values",
               "description": "Optional way the comparison with reference_value reads. values (the default): the reference's name and its value, and a badge with the difference, absolute and in percent. change: a badge with the direction icon and the change in whole units, then reference_label. A percent value changes by points (-3 pp), any other value by its relative percent (+25%); against a 0 reference that is no percent, the badge shows the icon alone. The reference's own value is not shown. badge: the badge of change alone; reference_label is its hover title and the end of its accessible name, not words beside it."
+            },
+            "change_position": {
+              "enum": ["caption", "headline"],
+              "default": "caption",
+              "description": "Optional place of the trend and of a comparison read as a change (reference_display change or badge). caption (the default): on the line under the headline, with the caption, which wraps. headline: on the headline's line, after the number and its unit, with the caption alone on the line under it. A badge wraps under the number when the card is too narrow for both. A comparison read as values stays on the line under the headline."
             },
             "link": {
               "type": "object",

@@ -189,6 +189,8 @@ export type Tones = Record<string, Tone>;
 /** The `metric_card` render: an optional caption of the headline value; without it, no caption shows. */
 export interface MetricCardRender {
   value_label?: string;
+  /** How a caption too long for its line draws: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis. */
+  value_label_overflow?: 'wrap' | 'truncate';
   /** The direction of an improvement, for the trend's colour: `higher` when absent; `neutral` paints no change as better or worse. */
   better?: 'higher' | 'lower' | 'neutral';
   /** What `reference_value` is, such as last week; under `reference_display: change`, the words after the change, such as since last week. */
@@ -199,6 +201,11 @@ export interface MetricCardRender {
    * `badge` as `change` with the name only as the badge's hover title and the end of its accessible name.
    */
   reference_display?: 'values' | 'change' | 'badge';
+  /**
+   * Where the trend and a comparison read as a change (`reference_display` `change` or `badge`) stand: `caption` (the
+   * default) on the line under the headline, with the caption; `headline` after the number and its unit, the caption alone under them.
+   */
+  change_position?: 'caption' | 'headline';
   /** A link at the card's foot. */
   link?: WidgetLink;
   /** What a null `value` shows: the empty state (`empty`, when absent), or a dash as the headline with the rest of the card (`dash`). */
@@ -215,6 +222,8 @@ export interface MetricCardData {
   previous_value?: number | null;
   /** One point per step; a null point is a gap. */
   sparkline?: (number | null)[];
+  /** The name of each sparkline point, such as its day; with it, hovering the sparkline names the point and its value. */
+  sparkline_labels?: string[];
   /** A value to compare with, shown under the headline with the difference. Absent or null shows none. */
   reference_value?: number | null;
 }
@@ -265,6 +274,8 @@ export interface HeatmapRender {
   mode?: 'matrix' | 'calendar';
   /** Calendar mode only: the weekday each week column starts on; Monday when absent. */
   week_start?: 'monday' | 'sunday';
+  /** Calendar mode only: `alternate` (when absent) names every second weekday beside the rows, `all` names all seven. */
+  weekday_labels?: 'alternate' | 'all';
   /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
   /** With `drill_down`, whether a tile whose value is null opens it too; false keeps such a tile an image. True when absent. */

@@ -1,11 +1,12 @@
 import type { CSSProperties } from 'react';
 import { Area, AreaChart } from 'recharts';
-import { Badge, ChartContainer, Text, VisuallyHidden, type ChartConfig } from '@gears-frontx/ui-kit';
+import { Badge, ChartContainer, ChartTooltip, Text, VisuallyHidden, type ChartConfig } from '@gears-frontx/ui-kit';
 import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
 import { intlLocaleOf, type RenderWidgetPayload, type ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatShare, formatValue, nonFiniteProblemOf, percentOfShare, relativeChangeOf } from '../format';
 import { isLaidOut, useElementSize } from '../chart/size';
+import { PlotTooltipContent } from '../chart/tooltip';
 import { SafeLink } from '../links';
 import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { MetricCardData, MetricCardRender } from '../types';
@@ -170,47 +171,87 @@ export function MetricCard({
   const trend = value === null ? null : trendOf(value, data.previous_value);
   const reference = value !== null && typeof data.reference_value === 'number' ? data.reference_value : null;
   // One point per step; a single point draws no line.
-  const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y }));
+  const labels = data.sparkline_labels;
+  const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y, label: labels?.[index] }));
+  const headline = (
+    // The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole.
+    <Text typography="kpi" render={<strong />}>
+      {value === null ? (
+        <>
+          <span aria-hidden="true">{DASH}</span>
+          <VisuallyHidden>{texts.metric.noValue}</VisuallyHidden>
+        </>
+      ) : (
+        formatValue(value, numberFormat, locale)
+      )}
+      {unit && value !== null ? (
+        <>
+          {' '}
+          <span className={styles.metricUnit}>{unit}</span>
+        </>
+      ) : null}
+    </Text>
+  );
+  const trendBadge = trend ? <TrendBadge direction={trend.direction} change={trend.change === null ? null : formatValue(trend.change, { value_type: 'percent' }, locale)} better={render.better} texts={texts} /> : null;
+  const asChange = render.reference_display === 'change' || render.reference_display === 'badge';
+  const comparison =
+    value === null || reference === null ? null : asChange ? (
+      <ReferenceChange value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
+    ) : (
+      <Reference value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
+    );
+  // Under change_position headline, the trend and a comparison read as a change follow the number on its own line.
+  const besideNumber = render.change_position === 'headline' && (trendBadge || (asChange && comparison));
+  const metaTrend = besideNumber ? null : trendBadge;
+  const metaComparison = besideNumber && asChange ? null : comparison;
+  const truncatedCaption = render.value_label_overflow === 'truncate';
   return (
     <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
       <div className={styles.metricHead}>
-        {/* The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole. */}
-        <Text typography="kpi" render={<strong />}>
-          {value === null ? (
-            <>
-              <span aria-hidden="true">{DASH}</span>
-              <VisuallyHidden>{texts.metric.noValue}</VisuallyHidden>
-            </>
-          ) : (
-            formatValue(value, numberFormat, locale)
-          )}
-          {unit && value !== null ? (
-            <>
-              {' '}
-              <span className={styles.metricUnit}>{unit}</span>
-            </>
-          ) : null}
-        </Text>
+        {besideNumber ? (
+          <div className={styles.metricHeadline}>
+            {headline}
+            {trendBadge}
+            {asChange ? comparison : null}
+          </div>
+        ) : (
+          headline
+        )}
         {/* The trend, the caption and the reference share one line that wraps, so a low card keeps room for its foot. */}
-        {trend || render.value_label || reference !== null ? (
-          <div className={styles.metricMeta}>
-            {trend ? <TrendBadge direction={trend.direction} change={trend.change === null ? null : formatValue(trend.change, { value_type: 'percent' }, locale)} better={render.better} texts={texts} /> : null}
+        {metaTrend || render.value_label || metaComparison ? (
+          <div className={truncatedCaption ? `${styles.metricMeta} ${styles.metricMetaTruncated}` : styles.metricMeta}>
+            {metaTrend}
             {render.value_label ? (
-              <Text typography="meta" tone="muted" render={<span />}>
+              <Text
+                typography="meta"
+                tone="muted"
+                render={<span />}
+                className={truncatedCaption ? styles.metricCaptionTruncated : undefined}
+                title={truncatedCaption ? render.value_label : undefined}
+              >
                 {render.value_label}
               </Text>
             ) : null}
-            {value === null || reference === null ? null : render.reference_display === 'change' || render.reference_display === 'badge' ? (
-              <ReferenceChange value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
-            ) : (
-              <Reference value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
-            )}
+            {metaComparison}
           </div>
         ) : null}
       </div>
       {steps.length > 1 && isLaidOut(box) ? (
         <ChartContainer config={SPARK_CONFIG} style={FILL} className={styles.spark}>
           <AreaChart data={steps} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+            {labels ? (
+              <ChartTooltip
+                content={(props) => (
+                  <PlotTooltipContent
+                    {...props}
+                    // A gap has no value, so it shows no tooltip.
+                    payload={props.payload?.filter((item) => typeof item.value === 'number')}
+                    labelFormatter={(_label, payload) => (payload?.[0]?.payload as { label?: string } | undefined)?.label}
+                    formatter={(point) => <span className={styles.tooltipValue}>{formatValue(Number(point), value_format, locale)}</span>}
+                  />
+                )}
+              />
+            ) : null}
             {/* connectNulls off draws a null point as a gap, not a straight line through it. */}
             <Area dataKey="y" type="monotone" stroke="var(--color-y)" fill="var(--color-y)" fillOpacity={0.12} strokeWidth={2} connectNulls={false} isAnimationActive={false} />
           </AreaChart>

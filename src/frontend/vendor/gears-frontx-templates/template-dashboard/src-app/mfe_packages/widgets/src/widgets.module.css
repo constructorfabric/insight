@@ -264,6 +264,28 @@
   overflow-wrap: anywhere;
 }
 
+/* Under change_position headline: the number and its change badges share a line, and a badge wraps under the number when the card is too narrow for both. */
+.metricHeadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+}
+
+/* A caption under value_label_overflow truncate: one line, ended in an ellipsis. Its line may be narrower than the
+   caption, or the grid of the head would widen its column to the whole caption and clip it with no ellipsis. */
+.metricCaptionTruncated {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metricMetaTruncated {
+  min-inline-size: 0;
+}
+
 .metricMeta {
   display: flex;
   flex-wrap: wrap;

@@ -27,6 +27,14 @@
   max-inline-size: 10rem;
 }
 
+/* A title under title_overflow truncate: one line, ended in an ellipsis. The header grid would otherwise widen its column to the whole title. */
+.titleTruncated {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .descriptionText {
   min-inline-size: 0;
   overflow: hidden;

@@ -7,6 +7,7 @@ import type {
 } from "@/api/custom-client";
 import {
   comparedChart,
+  drawsSparkline,
   readsLastPeriod,
   type ComparedChart,
 } from "@/lib/custom/board-range";
@@ -17,7 +18,8 @@ import {
   scalar,
   type FrontxAnswer,
 } from "@/lib/custom/frontx-board";
-import { rangeLabel, toRangeToken } from "@/lib/custom/time-range";
+import { rangeLabel, toRangeToken, type Grain } from "@/lib/custom/time-range";
+import { formatUtcClock } from "@/lib/format";
 
 const NO_PERIODS = "The run answered rows without their periods.";
 
@@ -34,7 +36,8 @@ export interface CellResults {
 
 export function cellAnswer(
   widget: DashboardWidget,
-  results: CellResults
+  results: CellResults,
+  grain?: Grain
 ): FrontxAnswer {
   const { body } = widget;
   const answer = (result: MetricResult) => frontxAnswer(result, body, widget);
@@ -53,23 +56,25 @@ export function cellAnswer(
   if (readsLastPeriod(widget)) {
     const periods = completePeriods(results.drawn);
     if (!periods) throw new Error(NO_PERIODS);
-    const period = (row: unknown[] | undefined) =>
-      answer({ ...results.drawn, rows: row ? [row] : [] });
+    const period = (complete: CompletePeriod | undefined) =>
+      answer({ ...results.drawn, rows: complete ? [complete.row] : [] });
     return {
       ...period(periods.at(-1)),
       ...(body.compare ? { previous: period(periods.at(-2)) } : {}),
-      ...sparkline(periods, results.drawn, body),
+      ...(drawsSparkline(widget)
+        ? sparkline(periods, results.drawn, body, grain)
+        : {}),
     };
   }
 
   const { previous, periods } = results;
-  const line = periods && completePeriods(periods);
+  const line = drawsSparkline(widget) && periods && completePeriods(periods);
   return {
     ...answer(results.drawn),
     ...(previous === undefined
       ? {}
       : { previous: previous && answer(previous) }),
-    ...(periods && line ? sparkline(line, periods, body) : {}),
+    ...(periods && line ? sparkline(line, periods, body, grain) : {}),
   };
 }
 
@@ -102,18 +107,36 @@ export function lastPeriodRows(
   };
 }
 
-function sparkline(
-  periods: unknown[][],
-  result: MetricResult,
-  widget: StatWidget
-): Pick<FrontxAnswer, "sparkline"> {
-  const at = result.columns.indexOf(widget.value);
-  const values = periods.map((row) => {
-    const value = row[at] == null ? Number.NaN : Number(row[at]);
-    return Number.isFinite(value) ? value : null;
-  });
+const PERIOD_NAMES: Record<Grain, { oneYear: string; years: string }> = {
+  hour: { oneYear: "MMM d, HH:mm", years: "MMM d, yyyy, HH:mm" },
+  day: { oneYear: "MMM d", years: "MMM d, yyyy" },
+  week: { oneYear: "'Week of' MMM d", years: "'Week of' MMM d, yyyy" },
+  month: { oneYear: "MMM yyyy", years: "MMM yyyy" },
+};
 
-  return values.some((value) => value !== null) ? { sparkline: values } : {};
+function periodNames(starts: string[], grain: Grain = "day"): string[] {
+  const years = new Set(starts.map((start) => start.slice(0, 4)));
+  const pattern = PERIOD_NAMES[grain][years.size > 1 ? "years" : "oneYear"];
+  return starts.map((start) => formatUtcClock(start, pattern));
+}
+
+function sparkline(
+  periods: CompletePeriod[],
+  result: MetricResult,
+  widget: StatWidget,
+  grain: Grain | undefined
+): Pick<FrontxAnswer, "sparkline" | "sparkline_labels"> {
+  const at = result.columns.indexOf(widget.value);
+  const values = periods.map(({ row }) => numberOf(row[at]));
+  if (values.every((value) => value === null)) return {};
+
+  return {
+    sparkline: values,
+    sparkline_labels: periodNames(
+      periods.map(({ start }) => start),
+      grain
+    ),
+  };
 }
 
 const numberOf = (value: unknown): number | null => {
@@ -155,18 +178,26 @@ function previousRows(
     .toSorted((a, b) => earlier(a[0], b[0]));
 }
 
+interface CompletePeriod {
+  start: string;
+  row: unknown[];
+}
+
 function completePeriods({
   columns,
   rows,
   periods,
-}: MetricResult): unknown[][] | undefined {
+}: MetricResult): CompletePeriod[] | undefined {
   if (rows.length === 0) return [];
   if (!periods) return undefined;
 
   const blank = columns.map(() => null);
   return periods
     .filter((period) => period.complete)
-    .map(({ row }) => (row === null ? blank : rows[row]));
+    .map(({ start, row }) => ({
+      start,
+      row: row === null ? blank : rows[row],
+    }));
 }
 
 type Trend = (number | null)[];

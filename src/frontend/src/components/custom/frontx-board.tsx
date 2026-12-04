@@ -108,9 +108,10 @@ const host: DashboardHost = {
       optional(runs.periods),
     ]);
     // INVARIANT: a run buckets by the grain its metric fixes, or else by the grain of its range, as the service does.
+    const grain = run.widget.grain ?? bucketGrain(options?.range ?? ALL_TIME);
     const answer = {
-      ...cellAnswer(run.widget, { drawn, previous, periods }),
-      grain: run.widget.grain ?? bucketGrain(options?.range ?? ALL_TIME),
+      ...cellAnswer(run.widget, { drawn, previous, periods }, grain),
+      grain,
     };
     answers.set(answer, answer);
     return answer;

@@ -266,6 +266,7 @@ export interface LargerView {
  */
 export function CellFrame({
   title,
+  titleOverflow = 'wrap',
   description,
   subtitle,
   state,
@@ -282,6 +283,8 @@ export function CellFrame({
   /** `false`: no card, header or larger-view button; the states and the widget sit straight in the grid cell. */
   frame?: boolean;
   title?: string;
+  /** `truncate` keeps the title on one line ended in an ellipsis, with the full title as its hover title. */
+  titleOverflow?: 'wrap' | 'truncate';
   /** A short text in a badge beside the cell's actions, cut with an ellipsis; without it the header shows the title alone. */
   description?: string;
   subtitle?: string;
@@ -296,6 +299,7 @@ export function CellFrame({
 }) {
   const focus = useRetryFocus(state, onRetry);
   const subtitleId = useId();
+  const truncated = titleOverflow === 'truncate';
   if (!frame) {
     return (
       <div ref={focus.wrapper} tabIndex={-1} data-cell-frame="none" className={styles.frameless} aria-busy={state === 'loading' || undefined}>
@@ -321,7 +325,11 @@ export function CellFrame({
     >
       {title || subtitle || description || largerView || actions?.length ? (
         <CardHeader>
-          {title ? <CardTitle>{title}</CardTitle> : null}
+          {title ? (
+            <CardTitle className={truncated ? styles.titleTruncated : undefined} title={truncated ? title : undefined}>
+              {title}
+            </CardTitle>
+          ) : null}
           {subtitle ? <Subtitle id={subtitleId} text={subtitle} /> : null}
           {description || largerView || actions?.length ? (
             <CardAction className={styles.actions}>

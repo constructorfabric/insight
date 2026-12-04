@@ -333,8 +333,8 @@ export function Heatmap({
           ))}
           {layout.weekdays.map((weekday, line) => (
             <Text key={weekday} typography="micro" tone="muted" render={<span />} className={styles.heatRowAxis} style={{ gridColumn: 1, gridRow: line + 2 }}>
-              {/* Every second weekday is named (Monday, Wednesday, Friday, and Sunday when it ends the week), as the tiles are too low for seven labels. */}
-              {(line + (render.week_start === 'sunday' ? 0 : 1)) % 2 === 1 ? weekday : null}
+              {/* Without weekday_labels all, every second weekday is named (Monday, Wednesday, Friday, and Sunday when it ends the week), as low tiles have no room for seven labels. */}
+              {render.weekday_labels === 'all' || (line + (render.week_start === 'sunday' ? 0 : 1)) % 2 === 1 ? weekday : null}
             </Text>
           ))}
           {/* The tiles week by week, so the page order, the Tab order and a screen reader follow the dates; the grid places each. */}

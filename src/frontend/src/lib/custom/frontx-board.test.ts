@@ -96,6 +96,13 @@ const WIDGETS = {
     value: "rate",
     label: "of deploys",
     title: "Rate",
+    sparkline: true,
+  }),
+  count: widget("count", {
+    type: "stat",
+    metric: "m",
+    value: "rate",
+    title: "Count",
   }),
   pie: widget(
     "pie",
@@ -443,11 +450,13 @@ describe("frontxBoard", () => {
     expect(bound(bar).data.request).toMatchObject({ body: { bucket: false } });
   });
 
-  it("gives a stat cell a low frame and every other widget a larger view", () => {
+  it("gives a stat cell a low frame with a one-line title and every other widget a larger view with its title whole", () => {
     const [stat] = cells([{ widget: "figure" }]);
     const [line] = cells([{ widget: "line" }]);
 
     expect(stat).toMatchObject({ size: "medium", height: "low" });
+    expect(stat.widget.title_overflow).toBe("truncate");
+    expect(line.widget).not.toHaveProperty("title_overflow");
     expect(stat).not.toHaveProperty("larger_view");
     expect(line).toMatchObject({ size: "medium", height: "high" });
     expect(line.larger_view).toMatchObject({
@@ -460,6 +469,7 @@ describe("frontxBoard", () => {
     ["figure", "small", "low"],
     ["figure", "large", "low"],
     ["stat", "small", "high"],
+    ["count", "small", "low"],
     ["line", "small", "high"],
     ["line", "medium", "high"],
     ["pie", "large", "high"],
@@ -544,7 +554,7 @@ describe("frontxBoard", () => {
       { widget: "stat" },
       { widget: "line" },
       { widget: "figure" },
-      { widget: "figure" },
+      { widget: "count" },
       { heading: "Next" },
       { widget: "stat" },
       { widget: "gone" },
@@ -663,7 +673,7 @@ describe("frontxBoard", () => {
     }
   );
 
-  it("writes the values of a calendar heatmap by default, and none with labels false", () => {
+  it("names all seven weekdays of a calendar heatmap, and writes its values by default and none with labels false", () => {
     const body: Widget = {
       type: "heatmap",
       metric: "m",
@@ -680,12 +690,14 @@ describe("frontxBoard", () => {
 
     expect(on.widget.render).toEqual({
       mode: "calendar",
+      weekday_labels: "all",
       show_cell_values: true,
       empty_tile_drill_down: false,
       drill_down: "host",
     });
     expect(off.widget.render).toEqual({
       mode: "calendar",
+      weekday_labels: "all",
       empty_tile_drill_down: false,
       drill_down: "host",
     });
@@ -898,9 +910,14 @@ describe("frontxBoard", () => {
 
     expect(labelled.widget.render).toEqual({
       value_label: "runs",
+      value_label_overflow: "truncate",
       null_value: "dash",
+      change_position: "headline",
     });
-    expect(bare.widget.render).toEqual({ null_value: "dash" });
+    expect(bare.widget.render).toEqual({
+      null_value: "dash",
+      change_position: "headline",
+    });
   });
 
   it("titles the board and each widget, and falls back to their names", () => {
@@ -2007,7 +2024,9 @@ describe("frontxBoard options", () => {
     (_, body, render) => {
       expect(renderOf(body)).toEqual({
         value_label: "runs",
+        value_label_overflow: "truncate",
         null_value: "dash",
+        change_position: "headline",
         reference_display: "badge",
         reference_label: "since the previous period",
         ...render,
@@ -2016,7 +2035,12 @@ describe("frontxBoard options", () => {
   );
 
   it("leaves a stat that does not compare without a reference", () => {
-    expect(renderOf(STAT)).toEqual({ value_label: "runs", null_value: "dash" });
+    expect(renderOf(STAT)).toEqual({
+      value_label: "runs",
+      value_label_overflow: "truncate",
+      null_value: "dash",
+      change_position: "headline",
+    });
     expect(
       compared(STAT, [], frontxAnswer({ columns: ["n"], rows: [[100]] }, STAT))
     ).toEqual({
@@ -2634,6 +2658,7 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(CALENDAR, "P30D").widget.render).toEqual({
       mode: "calendar",
+      weekday_labels: "all",
       show_cell_values: true,
       empty_tile_drill_down: false,
       drill_down: "host",

@@ -160,6 +160,14 @@
               "default": "monday",
               "description": "Calendar mode only: the weekday each week column starts on. Set with the matrix mode, it fails the widget's cross-check. Without it, monday."
             },
+            "weekday_labels": {
+              "enum": [
+                "alternate",
+                "all"
+              ],
+              "default": "alternate",
+              "description": "Calendar mode only: which weekdays are named beside the rows. alternate names every second weekday: Monday, Wednesday and Friday, and Sunday when it ends the week. all names all seven, for a cell whose tiles are tall enough for a label each. The matrix mode ignores it. Without it, alternate."
+            },
             "drill_down": {
               "enum": [
                 false,

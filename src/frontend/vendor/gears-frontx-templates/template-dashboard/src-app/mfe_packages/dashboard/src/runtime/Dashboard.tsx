@@ -414,6 +414,7 @@ function Cell({
     <CellFrame
       frame={frame}
       title={cell.widget.title}
+      titleOverflow={cell.widget.title_overflow}
       description={cell.widget.description}
       subtitle={cell.widget.subtitle}
       state={frameStateOf(state)}

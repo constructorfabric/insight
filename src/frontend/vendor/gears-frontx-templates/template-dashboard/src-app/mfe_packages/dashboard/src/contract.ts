@@ -46,6 +46,8 @@ export interface WidgetInstance {
   /** A short text in a badge beside the cell's actions; without it the header shows the title alone. */
   description?: string;
   subtitle?: string;
+  /** How the frame draws a title too long for one line: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis. */
+  title_overflow?: 'wrap' | 'truncate';
   render: Record<string, unknown>;
   /** Data widgets only. */
   value_format?: ValueFormat;

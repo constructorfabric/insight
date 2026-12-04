@@ -30,6 +30,7 @@ import {
 import { BAR_MAX_PX } from "@/components/chart-series";
 import {
   ALL_TIME,
+  drawsSparkline,
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
@@ -58,6 +59,7 @@ export interface FrontxAnswer extends MetricResult {
   previous?: FrontxAnswer | null;
   previousRows?: unknown[][];
   sparkline?: (number | null)[];
+  sparkline_labels?: string[];
   grain?: Grain;
 }
 
@@ -99,10 +101,13 @@ type Rounding = (value: string) => string;
 
 // WORKAROUND: CEL types both ternary branches alike, so a nullable number goes through dyn.
 // INVARIANT: an Insight percent column holds 0 to 100, and a FrontX percent format reads a fraction.
-const number = (row: string, at: string, percent = false, round?: Rounding) => {
-  const value = `double(${row}[${at}])`;
-  return `(${row}[${at}] == null ? dyn(null) : dyn(${round ? round(value) : value}${percent ? " / 100.0" : ""}))`;
+const numeric = (read: string, percent = false, round?: Rounding) => {
+  const value = `double(${read})`;
+  return `(${read} == null ? dyn(null) : dyn(${round ? round(value) : value}${percent ? " / 100.0" : ""}))`;
 };
+
+const number = (row: string, at: string, percent = false, round?: Rounding) =>
+  numeric(`${row}[${at}]`, percent, round);
 
 type ValueFormat = NonNullable<WidgetInstance["value_format"]>;
 
@@ -510,6 +515,7 @@ function heatmap(
     type: "heatmap",
     render: {
       mode: "calendar",
+      weekday_labels: "all",
       ...values,
       ...scale,
       empty_tile_drill_down: false,
@@ -796,15 +802,20 @@ function drawn(
       const reference = widget.compare
         ? `, 'reference_value': ${previousFigure(widget.value, percent, round)}`
         : "";
+      const rounding = round ? rounded : undefined;
       const card = (sparkline: string) =>
-        `dyn({'value': ${number("response.rows[0]", "v", percent, round ? rounded : undefined)}${reference}${sparkline}})`;
+        `dyn({'value': ${number("response.rows[0]", "v", percent, rounding)}${reference}${sparkline}})`;
+      const spark = `, 'sparkline': response.sparkline.map(p, ${numeric("p", percent, rounding)}), 'sparkline_labels': response.sparkline_labels`;
       const caption = statCaption(widget.label, period);
       return {
         type: "metric_card",
         ...formatted(shown),
         render: {
-          ...(caption ? { value_label: caption } : {}),
+          ...(caption
+            ? { value_label: caption, value_label_overflow: "truncate" }
+            : {}),
           null_value: "dash",
+          change_position: "headline",
           ...(widget.compare
             ? {
                 better: widget.compare.better ?? "higher",
@@ -815,7 +826,7 @@ function drawn(
               }
             : {}),
         },
-        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, has(response.sparkline) ? ${card(", 'sparkline': response.sparkline")} : ${card("")}))`,
+        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, has(response.sparkline) ? ${card(spark)} : ${card("")}))`,
       };
     }
     case "pie": {
@@ -894,7 +905,11 @@ function widgetCell(
   });
 
   if (widget.body.type === "stat") {
-    return { size, height: tall ? "high" : "low", widget: instance("cell") };
+    return {
+      size,
+      height: tall ? "high" : "low",
+      widget: { ...instance("cell"), title_overflow: "truncate" },
+    };
   }
   return {
     size,
@@ -974,8 +989,7 @@ function tallStats(
       return;
     }
     run.push(index);
-    // INVARIANT: cellRuns in board-range.ts reads the periods of a sparkline for every stat with a clock.
-    sparkline ||= Boolean(widget.clock);
+    sparkline ||= drawsSparkline(widget);
   });
   close();
 
