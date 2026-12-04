@@ -55,10 +55,12 @@ impl PersonsLogReader for FakeReader {
     async fn read_all(&self) -> anyhow::Result<Vec<PersonsLogRow>> {
         Ok(self.0.clone())
     }
-    async fn read_tenant(&self, tenant: Uuid) -> anyhow::Result<Vec<PersonsLogRow>> {
+    async fn read_tenant(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<PersonsLogRow>> {
+        let tenant = ctx.subject_tenant_id();
         Ok(of_tenant(&self.0, tenant))
     }
-    async fn latest_id(&self, tenant: Uuid) -> anyhow::Result<Option<u64>> {
+    async fn latest_id(&self, ctx: &SecurityContext) -> anyhow::Result<Option<u64>> {
+        let tenant = ctx.subject_tenant_id();
         Ok(of_tenant(&self.0, tenant).iter().map(|r| r.id).max())
     }
 }
@@ -157,10 +159,11 @@ struct FakeJournal {
 }
 #[async_trait]
 impl SyncJournal for FakeJournal {
-    async fn open(&self, _: Uuid) -> anyhow::Result<Uuid> {
+    async fn open(&self, _: &SecurityContext) -> anyhow::Result<Uuid> {
         Ok(Uuid::now_v7())
     }
-    async fn close(&self, _: Uuid, tenant: Uuid, result: &TenantResult) {
+    async fn close(&self, _: Uuid, ctx: &SecurityContext, result: &TenantResult) {
+        let tenant = ctx.subject_tenant_id();
         let status = match result {
             TenantResult::Synced(_) => "completed",
             TenantResult::Refused(_) | TenantResult::Failed(_) => "failed",
@@ -187,7 +190,8 @@ impl PersonsLogReader for GrowingReader {
     async fn read_all(&self) -> anyhow::Result<Vec<PersonsLogRow>> {
         Ok(self.versions.lock().await[0].clone())
     }
-    async fn read_tenant(&self, tenant: Uuid) -> anyhow::Result<Vec<PersonsLogRow>> {
+    async fn read_tenant(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<PersonsLogRow>> {
+        let tenant = ctx.subject_tenant_id();
         let mut versions = self.versions.lock().await;
         if versions.len() > 1 {
             Ok(of_tenant(&versions.remove(0), tenant))
@@ -195,7 +199,8 @@ impl PersonsLogReader for GrowingReader {
             Ok(of_tenant(&versions[0], tenant))
         }
     }
-    async fn latest_id(&self, tenant: Uuid) -> anyhow::Result<Option<u64>> {
+    async fn latest_id(&self, ctx: &SecurityContext) -> anyhow::Result<Option<u64>> {
+        let tenant = ctx.subject_tenant_id();
         let versions = self.versions.lock().await;
         Ok(of_tenant(&versions[0], tenant).iter().map(|r| r.id).max())
     }
@@ -224,7 +229,7 @@ async fn until_quiescent(
     run_sync_until_quiescent(
         reader,
         writer,
-        TENANT,
+        &job_ctx(TENANT)?,
         ticking_clock("2026-07-29 12:00:00")?,
         force,
     )
@@ -360,7 +365,7 @@ async fn an_empty_tenant_log_refusal_ends_the_loop_immediately() -> anyhow::Resu
     let result = run_sync_until_quiescent(
         &reader,
         &writer,
-        TENANT,
+        &job_ctx(TENANT)?,
         ticking_clock("2026-07-29 12:00:00")?,
         false,
     )
@@ -378,7 +383,7 @@ async fn an_empty_tenant_log_is_refused_without_writing_anything() -> anyhow::Re
     let result = run_sync(
         &FakeReader(Vec::new()),
         &writer,
-        TENANT,
+        &job_ctx(TENANT)?,
         parse("2026-07-29 12:00:00")?,
         false,
     )
@@ -399,7 +404,7 @@ async fn force_empties_the_partition_of_a_tenant_with_no_rows() -> anyhow::Resul
     let summary = run_sync(
         &FakeReader(Vec::new()),
         &writer,
-        TENANT,
+        &job_ctx(TENANT)?,
         parse("2026-07-29 12:00:00")?,
         true,
     )
@@ -422,7 +427,7 @@ async fn summarizes_rows_and_watermarks() -> anyhow::Result<()> {
     let writer = FakeWriter::default();
     let now = parse("2026-07-29 12:00:00")?;
 
-    let summary = run_sync(&reader, &writer, TENANT, now, false)
+    let summary = run_sync(&reader, &writer, &job_ctx(TENANT)?, now, false)
         .await
         .map_err(into_anyhow)?;
 
@@ -449,7 +454,7 @@ async fn a_sync_reads_and_replaces_only_its_own_tenant() -> anyhow::Result<()> {
     let summary = run_sync(
         &reader,
         &writer,
-        OTHER,
+        &job_ctx(OTHER)?,
         parse("2026-07-29 12:00:00")?,
         false,
     )

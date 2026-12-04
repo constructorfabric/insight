@@ -3,7 +3,10 @@
 
 use sea_orm::prelude::DateTime;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+use super::tenant_scope::tenant_of;
 
 const COLUMNS: &str = "visibility_id, insight_tenant_id, viewer_person_id, viewed_person_id, \
      valid_from, valid_to, author_person_id, reason, created_at";
@@ -51,9 +54,10 @@ fn row_to_visibility(r: &sea_orm::QueryResult) -> anyhow::Result<Visibility> {
 
 pub async fn get_by_id(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     visibility_id: Uuid,
 ) -> anyhow::Result<Option<Visibility>> {
+    let tenant_id = tenant_of(ctx)?;
     let sql = format!(
         "SELECT {COLUMNS} FROM visibility \
          WHERE insight_tenant_id = ? AND visibility_id = ? LIMIT 1"
@@ -75,12 +79,13 @@ pub async fn get_by_id(
 
 pub async fn list(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     filter_viewer: Option<Uuid>,
     filter_viewed: Option<Uuid>,
     active_only: bool,
     limit: u64,
 ) -> anyhow::Result<Vec<Visibility>> {
+    let tenant_id = tenant_of(ctx)?;
     let mut sql = format!("SELECT {COLUMNS} FROM visibility WHERE insight_tenant_id = ?");
     let mut params: Vec<Value> = vec![tenant_id.as_bytes().to_vec().into()];
     if let Some(v) = filter_viewer {
@@ -111,7 +116,7 @@ pub async fn list(
 pub async fn insert(
     db: &DatabaseConnection,
     visibility_id: Uuid,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     viewed_person_id: Option<Uuid>,
     valid_from: Option<DateTime>,
@@ -125,6 +130,8 @@ pub async fn insert(
         VALUES
             (?, ?, ?, ?, IFNULL(?, UTC_TIMESTAMP(6)), NULL, ?, ?)
     ";
+
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -144,7 +151,7 @@ pub async fn insert(
 
 pub async fn soft_delete(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     visibility_id: Uuid,
     reason: Option<&str>,
 ) -> anyhow::Result<u64> {
@@ -156,6 +163,8 @@ pub async fn soft_delete(
           AND visibility_id     = ?
           AND valid_to IS NULL
     ";
+
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,

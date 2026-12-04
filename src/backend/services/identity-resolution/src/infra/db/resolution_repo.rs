@@ -4,8 +4,10 @@ use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, IsolationLevel, RuntimeErr,
     SqlxMySqlError, Statement, TransactionTrait, Value,
 };
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::tenant_of;
 use crate::domain::provenance::Provenance;
 use crate::domain::resolution::{BINDING_VALUE_TYPE, BindingRow};
 use crate::domain::seed::{KnownBinding, SourceAccountKey};
@@ -86,9 +88,10 @@ fn current_bindings_sql(scope: Scope) -> String {
 
 pub async fn current_bindings(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     accounts: &[SourceAccountKey],
 ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
+    let tenant_id = tenant_of(ctx)?;
     let mut map = HashMap::with_capacity(accounts.len());
     for chunk in accounts.chunks(LOOKUP_CHUNK) {
         let sql = current_bindings_sql(Scope::Named(chunk.len()));
@@ -122,9 +125,10 @@ pub struct BindingSnapshot {
 
 pub async fn current_bindings_in_tenant(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     ceiling: Ceiling,
 ) -> anyhow::Result<BindingSnapshot> {
+    let tenant_id = tenant_of(ctx)?;
     let probe = ceiling.rows().saturating_add(1);
     let mut rows = db
         .query_all_raw(Statement::from_sql_and_values(
@@ -181,7 +185,7 @@ fn collect_bindings(
 
 pub async fn accounts_of_person(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<Vec<SourceAccountKey>> {
     const SQL: &str = r"
@@ -205,6 +209,7 @@ pub async fn accounts_of_person(
         WHERE rn = 1 AND person_id = ?
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -232,12 +237,13 @@ pub async fn accounts_of_person(
 
 pub async fn person_exists(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<bool> {
     const SQL: &str =
         "SELECT 1 AS hit FROM persons WHERE insight_tenant_id = ? AND person_id = ? LIMIT 1";
 
+    let tenant_id = tenant_of(ctx)?;
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -255,7 +261,7 @@ pub async fn person_exists(
 /// table is what makes the self-reference legal.
 pub async fn append_binding_if_unbound(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     row: &BindingRow,
 ) -> anyhow::Result<bool> {
     const SQL: &str = r"
@@ -279,6 +285,7 @@ pub async fn append_binding_if_unbound(
         )
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     // InnoDB's `INSERT ... SELECT` takes a locking read under REPEATABLE READ but not
     // under READ COMMITTED, where an operator decision could slip between the guard's
     // self-read and the insert, so the level is stated rather than inherited.
@@ -350,7 +357,7 @@ fn is_lock_conflict_number(number: u16) -> bool {
 
 pub async fn append_bindings(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     rows: &[BindingRow],
 ) -> anyhow::Result<u64> {
     const INSERT_PREFIX: &str = "INSERT IGNORE INTO persons \
@@ -360,6 +367,7 @@ pub async fn append_bindings(
     const ROW_TUPLE: &str = "(?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)";
     const INSERT_CHUNK: usize = 500;
 
+    let tenant_id = tenant_of(ctx)?;
     let txn = db.begin().await?;
 
     let mut appended = 0u64;
@@ -406,7 +414,7 @@ pub struct BindingHistoryRow {
 
 pub async fn binding_history(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     account: &SourceAccountKey,
 ) -> anyhow::Result<Vec<BindingHistoryRow>> {
     const SQL: &str = r"
@@ -420,6 +428,7 @@ pub async fn binding_history(
         ORDER BY created_at DESC, id DESC
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -449,7 +458,7 @@ pub async fn binding_history(
 
 pub async fn present_rows(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     rows: &[BindingRow],
 ) -> anyhow::Result<Vec<bool>> {
     const SQL_PREFIX: &str = "SELECT insight_source_type, insight_source_id, value_id, \
@@ -461,6 +470,7 @@ pub async fn present_rows(
     const ROW_TUPLE: &str = "(?, ?, ?, ?, ?, ?)";
     const PRESENCE_CHUNK: usize = 200;
 
+    let tenant_id = tenant_of(ctx)?;
     let mut found: HashSet<(String, Uuid, String, Uuid, Uuid, sea_orm::prelude::DateTime)> =
         HashSet::new();
 

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use serde::Serialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::employee_id::RosterEmployeeIds;
@@ -16,32 +17,32 @@ use super::seed::{
 
 #[async_trait]
 pub trait IdentityInputsReader {
-    async fn stream(&self, tenant_id: Uuid) -> anyhow::Result<Vec<IdentityInputRow>>;
+    async fn stream(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<IdentityInputRow>>;
 }
 
 #[async_trait]
 pub trait SeedStore {
     async fn known_account_bindings(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
     ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>>;
 
     async fn latest_email_to_person(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
     ) -> anyhow::Result<HashMap<String, Uuid>>;
 
     /// The latest employee ID that the roster source states for each person,
     /// as `(employee_id, person_id)` pairs.
     async fn roster_employee_ids(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
         roster: &RosterSource,
     ) -> anyhow::Result<Vec<(String, Uuid)>>;
 
     async fn apply(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
         author_person_id: Uuid,
         rows: &[SeedObservationRow],
         people: &[PersonChange],
@@ -91,7 +92,7 @@ pub struct SeedSummary {
 pub async fn seed_from_rows<S>(
     rows: Vec<IdentityInputRow>,
     store: &S,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     author_person_id: Uuid,
     roster: Option<&RosterSource>,
     mint: impl FnMut() -> Uuid,
@@ -104,11 +105,11 @@ where
     warn_if_roster_spans_instances(&profiles, roster);
 
     let groups = group_by_email(profiles);
-    let known = store.known_account_bindings(tenant_id).await?;
-    let email_to_person = store.latest_email_to_person(tenant_id).await?;
+    let known = store.known_account_bindings(ctx).await?;
+    let email_to_person = store.latest_email_to_person(ctx).await?;
     let employee_ids = match roster {
         Some(roster) => {
-            RosterEmployeeIds::from_pairs(store.roster_employee_ids(tenant_id, roster).await?)
+            RosterEmployeeIds::from_pairs(store.roster_employee_ids(ctx, roster).await?)
         }
         None => RosterEmployeeIds::default(),
     };
@@ -134,7 +135,7 @@ where
     );
     let counts = store
         .apply(
-            tenant_id,
+            ctx,
             author_person_id,
             &observation_rows,
             &people_changes,
@@ -248,6 +249,7 @@ mod tests {
     use sea_orm::prelude::DateTime;
 
     use super::*;
+    use crate::domain::job_context::job_ctx;
     use crate::domain::provenance::Provenance;
 
     #[derive(Default)]
@@ -260,26 +262,26 @@ mod tests {
     impl SeedStore for FakeStore {
         async fn known_account_bindings(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
         ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
             Ok(self.known.clone())
         }
         async fn latest_email_to_person(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
         ) -> anyhow::Result<HashMap<String, Uuid>> {
             Ok(self.emails.clone())
         }
         async fn roster_employee_ids(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
             _roster: &RosterSource,
         ) -> anyhow::Result<Vec<(String, Uuid)>> {
             Ok(self.employee_ids.clone())
         }
         async fn apply(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
             _author: Uuid,
             rows: &[SeedObservationRow],
             people: &[PersonChange],
@@ -342,7 +344,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             None,
             counter(),
@@ -386,7 +388,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             None,
             counter(),
@@ -417,7 +419,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             Some(&roster),
             counter(),
@@ -446,7 +448,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             None,
             counter(),

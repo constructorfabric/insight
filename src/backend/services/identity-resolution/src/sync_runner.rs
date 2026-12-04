@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::config::GearConfig;
@@ -179,13 +180,14 @@ struct OpsJournal<'a> {
 
 #[async_trait]
 impl SyncJournal for OpsJournal<'_> {
-    async fn open(&self, tenant: Uuid) -> anyhow::Result<Uuid> {
+    async fn open(&self, ctx: &SecurityContext) -> anyhow::Result<Uuid> {
+        let tenant = ctx.subject_tenant_id();
         let operation_id = Uuid::now_v7();
         ops_repo::enqueue(
             self.db,
             operation_id,
             ops_repo::PERSONS_SYNC_OP,
-            tenant,
+            ctx,
             SYSTEM_AUTHOR,
             Some(&self.request_json),
         )
@@ -195,7 +197,8 @@ impl SyncJournal for OpsJournal<'_> {
         Ok(operation_id)
     }
 
-    async fn close(&self, operation_id: Uuid, tenant: Uuid, result: &TenantResult) {
+    async fn close(&self, operation_id: Uuid, ctx: &SecurityContext, result: &TenantResult) {
+        let tenant = ctx.subject_tenant_id();
         let recorded = match result {
             TenantResult::Synced(outcome) => {
                 tracing::info!(%operation_id, %tenant, ?outcome, "persons-sync: tenant completed");

@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::domain::review_queue::AccountDescription;
 use crate::domain::seed::{MAX_VALUE_ID_CHARS, SourceAccountKey};
+use crate::infra::db::tenant_scope::tenant_of;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -441,12 +442,13 @@ impl ClickHouseEvidenceReader {
 
 pub async fn observed_account(
     client: &Client,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     source_type: &str,
     account_id: &str,
 ) -> anyhow::Result<Option<ObservedAccount>> {
-    // SAFETY: the caller is a service, not the tenant. The tenant is the
-    // provisioning tenant that `login_bootstrap::provisioning_tenant` checked.
+    let tenant = tenant_of(ctx)?;
+    // SAFETY: the caller is a service, not the tenant. The tenant of its context is
+    // the provisioning tenant that `login_bootstrap::provisioning_tenant` checked.
     let row: Result<Option<ObservedRow>, _> = client
         .system_query(OBSERVED_ACCOUNT_SQL)
         .bind(tenant.to_string())

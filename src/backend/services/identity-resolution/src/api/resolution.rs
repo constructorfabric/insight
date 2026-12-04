@@ -133,7 +133,6 @@ pub async fn bind(
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
     reject_long_comment(&req.comment)?;
     reject_empty(req.bindings.is_empty(), "bindings")?;
@@ -155,7 +154,7 @@ pub async fn bind(
         }
 
         reject_excluded_person(item.person_id, "person_id")?;
-        require_known_person(&state.db, tenant, item.person_id).await?;
+        require_known_person(&state.db, &ctx, item.person_id).await?;
         targets.push(Target {
             account,
             person_id: item.person_id,
@@ -164,7 +163,7 @@ pub async fn bind(
 
     let response = apply_correction(
         &state,
-        tenant,
+        &ctx,
         operator,
         targets,
         Decision {
@@ -184,7 +183,6 @@ pub async fn merge(
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
     reject_long_comment(&req.comment)?;
     if req.source_person_id == req.target_person_id {
@@ -195,10 +193,10 @@ pub async fn merge(
     }
     reject_excluded_person(req.source_person_id, "source_person_id")?;
     reject_excluded_person(req.target_person_id, "target_person_id")?;
-    require_known_person(&state.db, tenant, req.source_person_id).await?;
-    require_known_person(&state.db, tenant, req.target_person_id).await?;
+    require_known_person(&state.db, &ctx, req.source_person_id).await?;
+    require_known_person(&state.db, &ctx, req.target_person_id).await?;
 
-    let accounts = resolution_repo::accounts_of_person(&state.db, tenant, req.source_person_id)
+    let accounts = resolution_repo::accounts_of_person(&state.db, &ctx, req.source_person_id)
         .await
         .map_err(|e| internal(&e, "failed to read the person's accounts"))?;
     let targets = accounts
@@ -211,7 +209,7 @@ pub async fn merge(
 
     let outcome = apply_correction(
         &state,
-        tenant,
+        &ctx,
         operator,
         targets,
         Decision {
@@ -231,7 +229,6 @@ pub async fn detach(
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
@@ -245,7 +242,7 @@ pub async fn detach(
 
     let mut outcome = apply_correction(
         &state,
-        tenant,
+        &ctx,
         operator,
         targets,
         Decision {
@@ -269,7 +266,6 @@ pub async fn exclude(
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
@@ -282,7 +278,7 @@ pub async fn exclude(
 
     let outcome = apply_correction(
         &state,
-        tenant,
+        &ctx,
         operator,
         targets,
         Decision {
@@ -304,7 +300,7 @@ struct Decision<'a> {
 
 async fn apply_correction(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     operator: Uuid,
     targets: Vec<Target>,
     decision: Decision<'_>,
@@ -316,7 +312,7 @@ async fn apply_correction(
     } = decision;
 
     let accounts: Vec<SourceAccountKey> = targets.iter().map(|t| t.account.clone()).collect();
-    let current = resolution_repo::current_bindings(&state.db, tenant, &accounts)
+    let current = resolution_repo::current_bindings(&state.db, ctx, &accounts)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
@@ -335,7 +331,7 @@ async fn apply_correction(
         })
         .map(|(index, _)| index)
         .collect();
-    let landed = write_rows(state, tenant, rows).await?;
+    let landed = write_rows(state, ctx, rows).await?;
 
     let mut outcomes = vec![OUTCOME_ALREADY_DECIDED; targets.len()];
     for (slot, index) in written.iter().enumerate() {
@@ -359,7 +355,7 @@ async fn apply_correction(
 
     journal(
         state,
-        tenant,
+        ctx,
         operator,
         verb,
         target_person_id,
@@ -406,19 +402,19 @@ fn count_items(items: &[ItemResult], wanted: &str) -> usize {
 
 async fn write_rows(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: Vec<resolution::BindingRow>,
 ) -> Result<Vec<bool>, CanonicalError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
 
-    let appended = append(state, tenant, &rows).await?;
+    let appended = append(state, ctx, &rows).await?;
     if appended == rows.len() as u64 {
         return Ok(vec![true; rows.len()]);
     }
 
-    let mut present = present_rows(state, tenant, &rows).await?;
+    let mut present = present_rows(state, ctx, &rows).await?;
 
     let missing = resolution::missing(&rows, &present);
     if missing.is_empty() {
@@ -426,9 +422,9 @@ async fn write_rows(
     }
 
     let retry = resolution::restamp(&missing, chrono::Utc::now().naive_utc());
-    append(state, tenant, &retry).await?;
+    append(state, ctx, &retry).await?;
 
-    let recovered = present_rows(state, tenant, &retry).await?;
+    let recovered = present_rows(state, ctx, &retry).await?;
     resolution::apply_recovery(&mut present, &recovered);
 
     let refused = present.iter().filter(|landed| !**landed).count();
@@ -443,27 +439,27 @@ async fn write_rows(
 
 async fn append(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: &[resolution::BindingRow],
 ) -> Result<u64, CanonicalError> {
-    resolution_repo::append_bindings(&state.db, tenant, rows)
+    resolution_repo::append_bindings(&state.db, ctx, rows)
         .await
         .map_err(|e| internal(&e, "failed to append the correction"))
 }
 
 async fn present_rows(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: &[resolution::BindingRow],
 ) -> Result<Vec<bool>, CanonicalError> {
-    resolution_repo::present_rows(&state.db, tenant, rows)
+    resolution_repo::present_rows(&state.db, ctx, rows)
         .await
         .map_err(|e| internal(&e, "failed to verify the correction"))
 }
 
 async fn journal(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     operator: Uuid,
     verb: Verb,
     target_person_id: Uuid,
@@ -493,7 +489,7 @@ async fn journal(
             &state.db,
             operation_id,
             RESOLUTION_OP,
-            tenant,
+            ctx,
             operator,
             Some(&request.to_string()),
         )
@@ -519,11 +515,9 @@ async fn require_known_account(
     ctx: &SecurityContext,
     account: &SourceAccountKey,
 ) -> Result<(), CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
-    let bindings =
-        resolution_repo::current_bindings(&state.db, tenant, std::slice::from_ref(account))
-            .await
-            .map_err(|e| internal(&e, "failed to read current bindings"))?;
+    let bindings = resolution_repo::current_bindings(&state.db, ctx, std::slice::from_ref(account))
+        .await
+        .map_err(|e| internal(&e, "failed to read current bindings"))?;
     if !bindings.is_empty() {
         return Ok(());
     }
@@ -547,10 +541,10 @@ async fn require_known_account(
 
 async fn require_known_person(
     db: &sea_orm::DatabaseConnection,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> Result<(), CanonicalError> {
-    let known = resolution_repo::person_exists(db, tenant, person_id)
+    let known = resolution_repo::person_exists(db, ctx, person_id)
         .await
         .map_err(|e| internal(&e, "failed to check the person"))?;
     if known {
@@ -703,11 +697,11 @@ impl From<PersonCard> for PersonSummaryResponse {
 
 pub async fn mark_provisional(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     people: &mut [PersonSummaryResponse],
 ) -> Result<(), CanonicalError> {
     let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
-    let provisional = persons_repo::provisional_persons(&state.db, tenant, &ids)
+    let provisional = persons_repo::provisional_persons(&state.db, ctx, &ids)
         .await
         .map_err(|e| internal(&e, "failed to read which persons are provisional"))?;
 
@@ -755,7 +749,6 @@ pub async fn attention(
     axum::extract::Query(params): axum::extract::Query<AttentionParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
     let sources = parse_sources(params.source.as_deref())?;
     let kinds = parse_kinds(params.kind.as_deref())?;
@@ -766,14 +759,14 @@ pub async fn attention(
     });
     let (page, items_truncated) = queue_page(review.items, &sources, &kinds, limit);
 
-    let cards = candidate_cards(state.as_ref(), tenant, &page).await?;
+    let cards = candidate_cards(state.as_ref(), &ctx, &page).await?;
     let candidate_ids: Vec<Uuid> = page
         .iter()
         .flat_map(|i| i.candidates.iter().copied())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let provisional = persons_repo::provisional_persons(&state.db, tenant, &candidate_ids)
+    let provisional = persons_repo::provisional_persons(&state.db, &ctx, &candidate_ids)
         .await
         .map_err(|e| internal(&e, "failed to read which persons are provisional"))?;
 
@@ -968,11 +961,11 @@ pub async fn search_accounts(
 
     let found: Vec<AccountEvidence> = page.accounts.into_iter().map(|row| row.evidence).collect();
     let keys: Vec<SourceAccountKey> = found.iter().map(|e| e.account.clone()).collect();
-    let bindings = resolution_repo::current_bindings(&state.db, tenant, &keys)
+    let bindings = resolution_repo::current_bindings(&state.db, &ctx, &keys)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
-    let claimed = seed_repo::latest_email_to_person(&state.db, tenant)
+    let claimed = seed_repo::latest_email_to_person(&state.db, &ctx)
         .await
         .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
     let holders: HashMap<SourceAccountKey, Uuid> = found
@@ -995,10 +988,10 @@ pub async fn search_accounts(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &person_ids)
+    let cards = persons_repo::person_cards(&state.db, &ctx, &person_ids)
         .await
         .map_err(|e| internal(&e, "failed to hydrate the holders"))?;
-    let provisional = persons_repo::provisional_persons(&state.db, tenant, &person_ids)
+    let provisional = persons_repo::provisional_persons(&state.db, &ctx, &person_ids)
         .await
         .map_err(|e| internal(&e, "failed to read which persons are provisional"))?;
 
@@ -1144,20 +1137,19 @@ pub async fn account_binding(
     )>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
     let account = SourceAccountKey {
         source_type: source.clone(),
         source_id,
         account_id: account_id.clone(),
     };
-    let history = resolution_repo::binding_history(&state.db, tenant, &account)
+    let history = resolution_repo::binding_history(&state.db, &ctx, &account)
         .await
         .map_err(|e| internal(&e, "failed to read the binding history"))?;
 
     let operations = ops_repo::corrections_for_account(
         &state.db,
-        tenant,
+        &ctx,
         RESOLUTION_OP,
         &source,
         source_id,
@@ -1175,7 +1167,7 @@ pub async fn account_binding(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &named)
+    let cards = persons_repo::person_cards(&state.db, &ctx, &named)
         .await
         .map_err(|e| internal(&e, "failed to read the persons named in the trail"))?;
     let card_of = |id: Uuid| cards.get(&id).cloned().map(PersonSummaryResponse::from);
@@ -1280,12 +1272,11 @@ pub async fn person_accounts(
     axum::extract::Path(person_id): axum::extract::Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
 
-    let accounts = resolution_repo::accounts_of_person(&state.db, tenant, person_id)
+    let accounts = resolution_repo::accounts_of_person(&state.db, &ctx, person_id)
         .await
         .map_err(|e| internal(&e, "failed to read the person's accounts"))?;
-    let bindings = resolution_repo::current_bindings(&state.db, tenant, &accounts)
+    let bindings = resolution_repo::current_bindings(&state.db, &ctx, &accounts)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
     let evidence = read_evidence(&state, &ctx).await?;
@@ -1328,11 +1319,10 @@ async fn build_review(
     state: &AppState,
     ctx: &SecurityContext,
 ) -> Result<(Review, bool), CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     let evidence = read_evidence(state, ctx).await?;
     let bindings = resolution_repo::current_bindings_in_tenant(
         &state.db,
-        tenant,
+        ctx,
         resolution_repo::Ceiling::Bounded(resolution_repo::MAX_TENANT_BINDINGS),
     )
     .await
@@ -1355,7 +1345,7 @@ async fn build_review(
         })
         .collect();
 
-    let claimed_addresses = seed_repo::latest_email_to_person(&state.db, tenant)
+    let claimed_addresses = seed_repo::latest_email_to_person(&state.db, ctx)
         .await
         .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
 
@@ -1367,7 +1357,7 @@ async fn build_review(
 
 async fn candidate_cards(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     page: &[review_queue::QueueItem],
 ) -> Result<HashMap<Uuid, PersonCard>, CanonicalError> {
     let ids: Vec<Uuid> = page
@@ -1377,7 +1367,7 @@ async fn candidate_cards(
         .into_iter()
         .collect();
 
-    persons_repo::person_cards(&state.db, tenant, &ids)
+    persons_repo::person_cards(&state.db, ctx, &ids)
         .await
         .map_err(|e| internal(&e, "failed to read candidate cards"))
 }

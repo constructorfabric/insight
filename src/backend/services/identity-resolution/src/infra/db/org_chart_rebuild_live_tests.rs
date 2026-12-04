@@ -46,7 +46,7 @@ async fn a_rebuild_links_reports_to_managers_and_roots_the_rest_as_the_seed_auth
         .await?;
     let seed_author = Uuid::now_v7();
 
-    let counts = seed_repo::apply(&f.db, f.tenant, seed_author, &[], &[], None).await?;
+    let counts = seed_repo::apply(&f.db, &f.service_ctx()?, seed_author, &[], &[], None).await?;
 
     assert_eq!(counts.org_chart_rows_rebuilt, 2);
     assert_eq!(

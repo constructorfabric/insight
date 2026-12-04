@@ -5,12 +5,14 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait, Value,
 };
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::people::PersonChange;
 use crate::domain::roster::RosterSource;
 use crate::domain::seed::{KnownBinding, SeedObservationRow, SourceAccountKey, normalize_email};
 use crate::domain::seed_service::{ApplyCounts, SeedStore};
+use crate::infra::db::tenant_scope::{Tenant, tenant_of};
 use crate::infra::db::{people_repo, resolution_repo, sql_named::bind_named};
 use crate::infra::metrics::{self, DbQuery};
 
@@ -29,38 +31,38 @@ impl<'a> MariaDbSeedStore<'a> {
 impl SeedStore for MariaDbSeedStore<'_> {
     async fn known_account_bindings(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
     ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
         let started = std::time::Instant::now();
-        let result = known_account_bindings(self.db, tenant_id).await;
+        let result = known_account_bindings(self.db, ctx).await;
         metrics::record_db_query(DbQuery::KnownAccountBindings, started.elapsed());
         result
     }
 
     async fn latest_email_to_person(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
     ) -> anyhow::Result<HashMap<String, Uuid>> {
         let started = std::time::Instant::now();
-        let result = latest_email_to_person(self.db, tenant_id).await;
+        let result = latest_email_to_person(self.db, ctx).await;
         metrics::record_db_query(DbQuery::LatestEmailToPerson, started.elapsed());
         result
     }
 
     async fn roster_employee_ids(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
         roster: &RosterSource,
     ) -> anyhow::Result<Vec<(String, Uuid)>> {
         let started = std::time::Instant::now();
-        let result = roster_employee_ids(self.db, tenant_id, roster.name()).await;
+        let result = roster_employee_ids(self.db, ctx, roster.name()).await;
         metrics::record_db_query(DbQuery::RosterEmployeeIds, started.elapsed());
         result
     }
 
     async fn apply(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
         author_person_id: Uuid,
         rows: &[SeedObservationRow],
         people: &[PersonChange],
@@ -69,7 +71,7 @@ impl SeedStore for MariaDbSeedStore<'_> {
         let started = std::time::Instant::now();
         let result = apply(
             self.db,
-            tenant_id,
+            ctx,
             author_person_id,
             rows,
             people,
@@ -107,10 +109,12 @@ pub async fn distinct_tenants(db: &DatabaseConnection, cap: u64) -> anyhow::Resu
 /// Returns an error if the query fails.
 pub async fn other_tenant_only(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
 ) -> anyhow::Result<Option<Uuid>> {
     const SQL: &str = "SELECT insight_tenant_id FROM persons WHERE insight_tenant_id <> ? \
                        AND NOT EXISTS (SELECT 1 FROM persons WHERE insight_tenant_id = ?) LIMIT 1";
+
+    let tenant_id = tenant_of(ctx)?;
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -130,20 +134,18 @@ pub async fn other_tenant_only(
 
 pub async fn known_account_bindings(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
 ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
-    Ok(resolution_repo::current_bindings_in_tenant(
-        db,
-        tenant_id,
-        resolution_repo::Ceiling::Unbounded,
+    Ok(
+        resolution_repo::current_bindings_in_tenant(db, ctx, resolution_repo::Ceiling::Unbounded)
+            .await?
+            .by_account,
     )
-    .await?
-    .by_account)
 }
 
 pub async fn latest_email_to_person(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
 ) -> anyhow::Result<HashMap<String, Uuid>> {
     const SQL: &str = r"
         WITH ranked AS (
@@ -165,6 +167,7 @@ pub async fn latest_email_to_person(
         WHERE rn = 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -183,7 +186,7 @@ pub async fn latest_email_to_person(
 
 pub async fn roster_employee_ids(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     roster_source_type: &str,
 ) -> anyhow::Result<Vec<(String, Uuid)>> {
     const SQL: &str = r"
@@ -207,6 +210,7 @@ pub async fn roster_employee_ids(
         WHERE rn = 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -230,7 +234,7 @@ pub async fn roster_employee_ids(
 #[expect(clippy::too_many_lines)]
 async fn rebuild_org_chart(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     author_person_id: Uuid,
 ) -> anyhow::Result<u64> {
     const DELETE_ORG_CHART: &str = "DELETE FROM org_chart WHERE insight_tenant_id = ?";
@@ -480,7 +484,7 @@ async fn rebuild_org_chart(
 
 pub async fn apply(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     author_person_id: Uuid,
     rows: &[SeedObservationRow],
     people: &[PersonChange],
@@ -492,6 +496,8 @@ pub async fn apply(
          created_at) VALUES ";
     const ROW_TUPLE: &str = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const INSERT_CHUNK: usize = 500; // 500 rows × 11 cols = 5500 binds (< 65535)
+
+    let tenant_id = tenant_of(ctx)?;
     let tenant_bytes = tenant_id.as_bytes().to_vec();
     let txn = db.begin().await?;
 
@@ -524,7 +530,7 @@ pub async fn apply(
     }
     tracing::info!(inserted, "persons-seed apply: observations inserted");
 
-    let people_counts = people_repo::reconcile(&txn, tenant_id, people, retained_people).await?;
+    let people_counts = people_repo::reconcile(&txn, ctx, people, retained_people).await?;
     let org_chart_rows_rebuilt = rebuild_org_chart(&txn, tenant_id, author_person_id).await?;
 
     txn.commit().await?;

@@ -1,6 +1,9 @@
 use sea_orm::prelude::DateTime;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+use super::tenant_scope::tenant_of;
 
 pub const PERSONS_SEED_OP: &str = "persons-seed";
 pub const PERSONS_SYNC_OP: &str = "persons-sync";
@@ -58,7 +61,7 @@ pub async fn enqueue(
     db: &DatabaseConnection,
     operation_id: Uuid,
     operation_type: &str,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     author_person_id: Uuid,
     request_json: Option<&str>,
 ) -> anyhow::Result<()> {
@@ -68,6 +71,8 @@ pub async fn enqueue(
              insight_tenant_id, author_person_id, request_json)
         VALUES (?, ?, 'queued', ?, ?, ?)
     ";
+
+    let tenant_id = tenant_of(ctx)?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -139,9 +144,10 @@ pub async fn fail(
 
 pub async fn get_by_id(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     operation_id: Uuid,
 ) -> anyhow::Result<Option<Operation>> {
+    let tenant_id = tenant_of(ctx)?;
     let sql = format!(
         "SELECT {COLUMNS} FROM operations WHERE insight_tenant_id = ? AND operation_id = ? LIMIT 1"
     );
@@ -160,11 +166,12 @@ pub async fn get_by_id(
 
 pub async fn list(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     operation_type: Option<&str>,
     status: Option<OperationStatus>,
     limit: u64,
 ) -> anyhow::Result<Vec<Operation>> {
+    let tenant_id = tenant_of(ctx)?;
     let mut sql = format!("SELECT {COLUMNS} FROM operations WHERE insight_tenant_id = ?");
     let mut params: Vec<sea_orm::Value> = vec![tenant_id.as_bytes().to_vec().into()];
     if let Some(t) = operation_type {
@@ -190,13 +197,14 @@ pub async fn list(
 
 pub async fn corrections_for_account(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     operation_type: &str,
     source_type: &str,
     source_id: Uuid,
     account_id: &str,
     limit: u64,
 ) -> anyhow::Result<Vec<Operation>> {
+    let tenant_id = tenant_of(ctx)?;
     let sql = format!(
         "SELECT {COLUMNS} FROM operations          WHERE insight_tenant_id = ?            AND operation_type = ?            AND JSON_CONTAINS(                 request_json,                  JSON_OBJECT('source', ?, 'source_id', ?, 'account_id', ?),                  '$.accounts')          ORDER BY started_at DESC, operation_id DESC LIMIT ?"
     );

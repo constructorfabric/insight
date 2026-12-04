@@ -73,9 +73,8 @@ pub async fn get_persons_sync(
     Extension(ctx): Extension<SecurityContext>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     require_admin(&state.db, &ctx).await?;
-    let op = ops_repo::get_by_id(&state.db, tenant, id)
+    let op = ops_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "get operation failed");
@@ -95,13 +94,12 @@ pub async fn list_persons_sync(
     Extension(ctx): Extension<SecurityContext>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     require_admin(&state.db, &ctx).await?;
     let status = super::seed::status_filter(params.status.as_deref());
     let limit = params.limit.map_or(LIST_DEFAULT_LIMIT, |l| {
         u64::try_from(l).unwrap_or(1).clamp(1, LIST_MAX_LIMIT)
     });
-    let ops = ops_repo::list(&state.db, tenant, Some(PERSONS_SYNC_OP), status, limit)
+    let ops = ops_repo::list(&state.db, &ctx, Some(PERSONS_SYNC_OP), status, limit)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "list operations failed");

@@ -100,7 +100,6 @@ pub async fn create_visibility(
     Extension(ctx): Extension<SecurityContext>,
     CanonicalJson(req): CanonicalJson<CreateVisibilityRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     let author = require_admin(&state.db, &ctx).await?;
 
     if req.viewer_person_id.is_nil() {
@@ -129,7 +128,7 @@ pub async fn create_visibility(
     visibility_repo::insert(
         &state.db,
         visibility_id,
-        tenant,
+        &ctx,
         req.viewer_person_id,
         req.viewed_person_id,
         req.valid_from,
@@ -143,7 +142,7 @@ pub async fn create_visibility(
     })?;
     tracing::info!(%visibility_id, viewer = %req.viewer_person_id, author_person_id = %author, "visibility.create");
 
-    let created = visibility_repo::get_by_id(&state.db, tenant, visibility_id)
+    let created = visibility_repo::get_by_id(&state.db, &ctx, visibility_id)
         .await
         .map_err(read_err)?
         .ok_or_else(|| CanonicalError::internal("grant vanished after insert").create())?;
@@ -161,13 +160,12 @@ pub async fn list_visibility(
     Extension(ctx): Extension<SecurityContext>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     require_admin(&state.db, &ctx).await?;
 
     let limit = super::listing::clamp_limit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = visibility_repo::list(
         &state.db,
-        tenant,
+        &ctx,
         params.viewer,
         params.viewed,
         params.active.unwrap_or(false),
@@ -188,14 +186,13 @@ pub async fn delete_visibility(
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());
     }
 
-    if visibility_repo::get_by_id(&state.db, tenant, id)
+    if visibility_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(read_err)?
         .is_none()
@@ -205,7 +202,7 @@ pub async fn delete_visibility(
             .create());
     }
 
-    let rows = visibility_repo::soft_delete(&state.db, tenant, id, reason.as_deref())
+    let rows = visibility_repo::soft_delete(&state.db, &ctx, id, reason.as_deref())
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "revoke visibility failed");

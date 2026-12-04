@@ -413,7 +413,7 @@ impl Fixture {
     ) -> anyhow::Result<Vec<Uuid>> {
         subchart_repo::visible_targets(
             &self.db,
-            self.tenant,
+            &self.service_ctx()?,
             viewer,
             candidates,
             SOURCE_TYPE,
@@ -438,7 +438,7 @@ impl Fixture {
     ) -> anyhow::Result<bool> {
         subchart_repo::is_target_in_visible_set(
             &self.db,
-            self.tenant,
+            &self.service_ctx()?,
             viewer,
             target,
             SOURCE_TYPE,

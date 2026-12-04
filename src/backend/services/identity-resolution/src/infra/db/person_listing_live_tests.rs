@@ -13,7 +13,7 @@ async fn find(f: &Fixture, query: &str) -> anyhow::Result<Vec<Uuid>> {
     let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
     let rows = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &terms,
         &[],
         Restrict::EVERY_IDENTITY,
@@ -149,7 +149,7 @@ async fn an_id_named_search_answers_exactly_that_person() -> TestResult {
 
     let named = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &[],
         &[wanted],
         Restrict::EVERY_IDENTITY,
@@ -163,7 +163,7 @@ async fn an_id_named_search_answers_exactly_that_person() -> TestResult {
     );
     let by_id = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &[],
         &[emailless],
         Restrict::EVERY_IDENTITY,
@@ -189,7 +189,7 @@ async fn the_excluded_sentinel_is_never_listed_as_a_person() -> TestResult {
 
     let browsed = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &[],
         &[],
         Restrict::EVERY_IDENTITY,
@@ -238,7 +238,7 @@ async fn the_page_is_ordered_by_the_label_the_row_shows() -> TestResult {
 
     let rows = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &[],
         &[],
         Restrict::EVERY_IDENTITY,
@@ -267,7 +267,7 @@ async fn the_handle_labels_a_person_the_source_gave_no_name() -> TestResult {
 
     let rows = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &[],
         &[handled, addressed],
         Restrict::EVERY_IDENTITY,
@@ -302,7 +302,7 @@ async fn paging_one_row_at_a_time_retraces_the_same_order() -> TestResult {
 
     let whole: Vec<(Uuid, String)> = list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         &[],
         &[],
         Restrict::EVERY_IDENTITY,
@@ -323,7 +323,7 @@ async fn paging_one_row_at_a_time_retraces_the_same_order() -> TestResult {
         });
         let page = list_persons(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             &[],
             &[],
             Restrict::EVERY_IDENTITY,
@@ -371,7 +371,7 @@ async fn the_unnarrowed_fallback_answers_exactly_what_the_probe_narrowed_to() ->
         let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
         let narrowed = list_persons(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             &terms,
             &[],
             Restrict::EVERY_IDENTITY,
@@ -379,7 +379,8 @@ async fn the_unnarrowed_fallback_answers_exactly_what_the_probe_narrowed_to() ->
             PAGE,
         )
         .await?;
-        let whole_tenant = list_persons_unnarrowed(&f.db, f.tenant, &terms, None, PAGE).await?;
+        let whole_tenant =
+            list_persons_unnarrowed(&f.db, &f.service_ctx()?, &terms, None, PAGE).await?;
 
         assert_eq!(
             narrowed.iter().map(|r| r.person_id).collect::<Vec<_>>(),

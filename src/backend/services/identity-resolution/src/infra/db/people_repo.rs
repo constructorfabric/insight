@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{NaiveDateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult, Statement};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::{NoTenant, Tenant, tenant_of};
 use crate::domain::people::{PersonChange, PersonProjection};
 
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +18,8 @@ pub(crate) enum PeopleRepoError {
     InvalidPersonId(#[from] uuid::Error),
     #[error("people repository attributes are invalid")]
     InvalidAttributes(#[from] serde_json::Error),
+    #[error(transparent)]
+    NoTenant(#[from] NoTenant),
 }
 
 impl From<sea_orm::TryGetError> for PeopleRepoError {
@@ -42,10 +46,11 @@ pub struct ReconcileCounts {
 
 pub async fn reconcile(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     changes: &[PersonChange],
     retained_people: Option<&HashSet<Uuid>>,
 ) -> Result<ReconcileCounts, PeopleRepoError> {
+    let tenant_id = tenant_of(ctx)?;
     let current = current_people(txn, tenant_id).await?;
     let previously_closed = previously_closed_people(txn, tenant_id).await?;
     let now = Utc::now().naive_utc();
@@ -154,7 +159,7 @@ fn same_state(current: &PersonProjection, projected: &PersonProjection) -> bool 
 
 async fn current_people<C>(
     db: &C,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
 ) -> Result<HashMap<Uuid, CurrentPerson>, PeopleRepoError>
 where
     C: ConnectionTrait,
@@ -180,7 +185,7 @@ where
 
 async fn previously_closed_people<C>(
     db: &C,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
 ) -> Result<HashSet<Uuid>, PeopleRepoError>
 where
     C: ConnectionTrait,
@@ -237,7 +242,7 @@ async fn close(
 
 async fn insert(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     person: &PersonProjection,
     valid_from: NaiveDateTime,
 ) -> Result<(), PeopleRepoError> {
@@ -332,7 +337,7 @@ mod tests {
         let txn = fixture.db.begin().await?;
         reconcile(
             &txn,
-            fixture.tenant,
+            &fixture.service_ctx()?,
             &[PersonChange::Upsert(projected.clone())],
             None,
         )
@@ -342,7 +347,7 @@ mod tests {
         let txn = fixture.db.begin().await?;
         reconcile(
             &txn,
-            fixture.tenant,
+            &fixture.service_ctx()?,
             &[PersonChange::Close {
                 person_id,
                 valid_to: Utc::now().naive_utc(),
@@ -355,7 +360,7 @@ mod tests {
         let txn = fixture.db.begin().await?;
         reconcile(
             &txn,
-            fixture.tenant,
+            &fixture.service_ctx()?,
             &[PersonChange::Upsert(projected)],
             None,
         )

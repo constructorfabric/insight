@@ -39,6 +39,8 @@ mod roster_email_live_tests;
 mod roster_live_tests;
 #[cfg(test)]
 mod tenant_guard_live_tests;
+#[cfg(test)]
+mod tenant_isolation_live_tests;
 pub(crate) mod tenant_scope;
 #[cfg(test)]
 pub(crate) mod test_fixture;
@@ -86,16 +88,17 @@ const SEED_LOCK_PREFIX: &str = "persons-seed:";
 /// `GET_LOCK` lock server-side when its session ends.
 pub struct SeedLockGuard {
     conn: DatabaseConnection,
-    tenant_id: uuid::Uuid,
+    tenant_id: tenant_scope::Tenant,
 }
 
 impl SeedLockGuard {
     pub async fn acquire(
         database_url: &str,
-        tenant_id: uuid::Uuid,
+        ctx: &toolkit_security::SecurityContext,
         wait_secs: u32,
     ) -> anyhow::Result<Option<Self>> {
         use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        let tenant_id = tenant_scope::tenant_of(ctx)?;
         let conn = connect_single(database_url).await?;
         // SAFETY: CAST so the column type is deterministic — the lock builtins
         // are typed per expression by the server, and an uncast result can

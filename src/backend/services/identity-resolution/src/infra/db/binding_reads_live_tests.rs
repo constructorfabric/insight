@@ -30,8 +30,8 @@ async fn naming_every_account_and_taking_the_tenant_answer_the_same() -> TestRes
     let unasked = f.bound_at("acct-unasked", anna, FIXTURE_REASON, 20).await?;
     let asked = [plain, rebound, decided, minted];
 
-    let by_name = current_bindings(&f.db, f.tenant, &asked).await?;
-    let by_tenant = current_bindings_in_tenant(&f.db, f.tenant, Ceiling::Unbounded)
+    let by_name = current_bindings(&f.db, &f.service_ctx()?, &asked).await?;
+    let by_tenant = current_bindings_in_tenant(&f.db, &f.service_ctx()?, Ceiling::Unbounded)
         .await?
         .by_account;
 
@@ -71,7 +71,7 @@ async fn asking_about_more_accounts_than_one_statement_carries_answers_for_all_o
         );
     }
 
-    let bindings = current_bindings(&f.db, f.tenant, &asked).await?;
+    let bindings = current_bindings(&f.db, &f.service_ctx()?, &asked).await?;
 
     assert_eq!(
         bindings.len(),
@@ -93,7 +93,8 @@ async fn a_read_that_ends_exactly_on_the_ceiling_is_not_truncated() -> TestResul
     }
 
     for (ceiling, expected) in [(2, true), (3, false), (4, false)] {
-        let read = current_bindings_in_tenant(&f.db, f.tenant, Ceiling::Bounded(ceiling)).await?;
+        let read =
+            current_bindings_in_tenant(&f.db, &f.service_ctx()?, Ceiling::Bounded(ceiling)).await?;
 
         assert_eq!(
             read.truncated, expected,
@@ -122,7 +123,7 @@ async fn the_tenant_read_carries_what_the_review_surface_reads() -> TestResult {
         .bound_at("acct-minted", person, LOGIN_BOOTSTRAP_REASON, 45)
         .await?;
 
-    let bindings = current_bindings_in_tenant(&f.db, f.tenant, Ceiling::Unbounded)
+    let bindings = current_bindings_in_tenant(&f.db, &f.service_ctx()?, Ceiling::Unbounded)
         .await?
         .by_account;
 
@@ -158,10 +159,11 @@ async fn the_binding_in_force_is_the_latest_observed_not_the_last_written() -> T
     f.bound_at("acct-backdated", left, FIXTURE_REASON, 3600)
         .await?;
 
-    let by_tenant = current_bindings_in_tenant(&f.db, f.tenant, Ceiling::Unbounded)
+    let by_tenant = current_bindings_in_tenant(&f.db, &f.service_ctx()?, Ceiling::Unbounded)
         .await?
         .by_account;
-    let by_name = current_bindings(&f.db, f.tenant, std::slice::from_ref(&account)).await?;
+    let by_name =
+        current_bindings(&f.db, &f.service_ctx()?, std::slice::from_ref(&account)).await?;
 
     assert_eq!(
         by_tenant.get(&account).map(|b| b.person_id),
@@ -186,10 +188,11 @@ async fn both_readers_stop_at_the_tenant() -> TestResult {
         .bound_at(&shared_id, theirs, FIXTURE_REASON, 30)
         .await?;
 
-    let by_tenant = current_bindings_in_tenant(&f.db, f.tenant, Ceiling::Unbounded)
+    let by_tenant = current_bindings_in_tenant(&f.db, &f.service_ctx()?, Ceiling::Unbounded)
         .await?
         .by_account;
-    let by_name = current_bindings(&f.db, f.tenant, std::slice::from_ref(&account)).await?;
+    let by_name =
+        current_bindings(&f.db, &f.service_ctx()?, std::slice::from_ref(&account)).await?;
 
     for (reader, bindings) in [("tenant-wide", &by_tenant), ("by-name", &by_name)] {
         assert_eq!(

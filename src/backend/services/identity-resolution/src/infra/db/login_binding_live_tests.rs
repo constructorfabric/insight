@@ -33,9 +33,9 @@ async fn a_sign_in_binds_an_unbound_account_to_the_person_it_names() -> TestResu
     };
     let row = sign_in(&f, Uuid::now_v7())?;
 
-    assert!(append_binding_if_unbound(&f.db, f.tenant, &row).await?);
+    assert!(append_binding_if_unbound(&f.db, &f.service_ctx()?, &row).await?);
 
-    let history = binding_history(&f.db, f.tenant, &row.account).await?;
+    let history = binding_history(&f.db, &f.service_ctx()?, &row.account).await?;
     let written: Vec<_> = history
         .iter()
         .map(|h| {
@@ -70,10 +70,10 @@ async fn a_sign_in_never_rebinds_an_account_already_decided() -> TestResult {
     f.bound_at(&row.account.account_id, holder, FIXTURE_REASON, 60)
         .await?;
 
-    let rebound = append_binding_if_unbound(&f.db, f.tenant, &row).await?;
+    let rebound = append_binding_if_unbound(&f.db, &f.service_ctx()?, &row).await?;
 
     assert!(!rebound, "a decided account must not take a second binding");
-    let history = binding_history(&f.db, f.tenant, &row.account).await?;
+    let history = binding_history(&f.db, &f.service_ctx()?, &row.account).await?;
     assert_eq!(
         history.iter().map(|h| h.person_id).collect::<Vec<_>>(),
         vec![holder]

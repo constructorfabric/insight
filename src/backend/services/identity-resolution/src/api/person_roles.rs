@@ -99,7 +99,6 @@ pub async fn create_person_role(
     Extension(ctx): Extension<SecurityContext>,
     CanonicalJson(req): CanonicalJson<CreatePersonRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     let author = require_admin(&state.db, &ctx).await?;
 
     if req.person_id.is_nil() {
@@ -124,7 +123,7 @@ pub async fn create_person_role(
     person_roles_repo::insert(
         &state.db,
         person_role_id,
-        tenant,
+        &ctx,
         req.person_id,
         req.role_id,
         req.valid_from,
@@ -138,7 +137,7 @@ pub async fn create_person_role(
     })?;
     tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author, "person_roles.create");
 
-    let created = person_roles_repo::get_by_id(&state.db, tenant, person_role_id)
+    let created = person_roles_repo::get_by_id(&state.db, &ctx, person_role_id)
         .await
         .map_err(read_err)?
         .ok_or_else(|| CanonicalError::internal("assignment vanished after insert").create())?;
@@ -156,13 +155,12 @@ pub async fn list_person_roles(
     Extension(ctx): Extension<SecurityContext>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     require_admin(&state.db, &ctx).await?;
 
     let limit = super::listing::clamp_limit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = person_roles_repo::list(
         &state.db,
-        tenant,
+        &ctx,
         params.person,
         params.role,
         params.active.unwrap_or(false),
@@ -183,14 +181,13 @@ pub async fn delete_person_role(
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());
     }
 
-    let existing = match person_roles_repo::get_by_id(&state.db, tenant, id)
+    let existing = match person_roles_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(read_err)?
     {
@@ -201,13 +198,14 @@ pub async fn delete_person_role(
     let revoked = if existing.role_id == ADMIN_ROLE_ID {
         person_roles_repo::try_soft_delete_protecting_last_admin(
             &state.db,
+            &ctx,
             id,
             ADMIN_ROLE_ID,
             reason.as_deref(),
         )
         .await
     } else {
-        person_roles_repo::soft_delete(&state.db, tenant, id, reason.as_deref()).await
+        person_roles_repo::soft_delete(&state.db, &ctx, id, reason.as_deref()).await
     }
     .map_err(|e| {
         tracing::error!(error = %e, "revoke person_role failed");
@@ -218,7 +216,7 @@ pub async fn delete_person_role(
         return Ok(StatusCode::NO_CONTENT);
     }
 
-    let refetched = person_roles_repo::get_by_id(&state.db, tenant, id)
+    let refetched = person_roles_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(read_err)?;
     if refetched.is_none_or(|pr| pr.valid_to.is_some()) {

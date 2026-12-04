@@ -68,7 +68,8 @@ async fn the_wildcard_echo_is_bounded_by_the_tenant() -> TestResult {
     let foreign = other.person("other-tenant@example.com").await?;
 
     let got =
-        persons_repo::persons_in_tenant(&f.db, f.tenant, &[ours, foreign, Uuid::now_v7()]).await?;
+        persons_repo::persons_in_tenant(&f.db, &f.service_ctx()?, &[ours, foreign, Uuid::now_v7()])
+            .await?;
 
     assert_eq!(got, vec![ours], "only the caller-tenant person survives");
     Ok(())
@@ -86,15 +87,15 @@ async fn a_person_exists_only_inside_their_own_tenant() -> TestResult {
         .await?;
 
     assert!(
-        persons_repo::person_exists(&f.db, f.tenant, ours).await?,
+        persons_repo::person_exists(&f.db, &f.service_ctx()?, ours).await?,
         "a person the tenant observed exists"
     );
     assert!(
-        !persons_repo::person_exists(&f.db, f.tenant, foreign).await?,
+        !persons_repo::person_exists(&f.db, &f.service_ctx()?, foreign).await?,
         "another tenant's person does not"
     );
     assert!(
-        !persons_repo::person_exists(&f.db, f.tenant, Uuid::now_v7()).await?,
+        !persons_repo::person_exists(&f.db, &f.service_ctx()?, Uuid::now_v7()).await?,
         "an id nobody observed does not"
     );
     Ok(())
@@ -107,7 +108,7 @@ async fn a_person_with_no_email_still_exists() -> TestResult {
     };
     let person = f.emailless_person().await?;
 
-    assert!(persons_repo::person_exists(&f.db, f.tenant, person).await?);
+    assert!(persons_repo::person_exists(&f.db, &f.service_ctx()?, person).await?);
     Ok(())
 }
 
@@ -121,7 +122,7 @@ async fn a_wildcard_grant_covers_the_whole_tenant() -> TestResult {
     f.grant(viewer, None).await?;
 
     assert!(
-        subchart_repo::has_wildcard_grant(&f.db, f.tenant, viewer).await?,
+        subchart_repo::has_wildcard_grant(&f.db, &f.service_ctx()?, viewer).await?,
         "the probe must see the wildcard grant"
     );
     let mut visible = f.visible(viewer, &[unrelated]).await?;
@@ -144,11 +145,12 @@ async fn the_admin_role_confers_no_visibility() -> TestResult {
     f.make_admin(admin).await?;
 
     assert!(
-        roles_repo::has_active_role(&f.db, f.tenant, admin, roles_repo::ADMIN_ROLE_ID).await?,
+        roles_repo::has_active_role(&f.db, &f.service_ctx()?, admin, roles_repo::ADMIN_ROLE_ID)
+            .await?,
         "the fixture really did grant the admin role"
     );
     assert!(
-        !subchart_repo::has_wildcard_grant(&f.db, f.tenant, admin).await?,
+        !subchart_repo::has_wildcard_grant(&f.db, &f.service_ctx()?, admin).await?,
         "the role is not a grant"
     );
     assert_eq!(

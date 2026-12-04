@@ -16,8 +16,13 @@ async fn an_address_resolves_whatever_case_the_token_carries_it_in() -> TestResu
 
     for typed in [addr.clone(), addr.to_uppercase(), format!("  {addr}  ")] {
         assert_eq!(
-            persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &typed)
-                .await?,
+            persons_repo::resolve_person_ids_by_roster_email(
+                &f.db,
+                &f.service_ctx()?,
+                SOURCE_TYPE,
+                &typed
+            )
+            .await?,
             vec![person],
             "{typed:?} must reach the same person",
         );
@@ -38,7 +43,7 @@ async fn only_the_roster_s_own_addresses_admit_anyone() -> TestResult {
     assert_eq!(
         persons_repo::resolve_person_ids_by_roster_email(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             &roster_addr
         )
@@ -46,9 +51,14 @@ async fn only_the_roster_s_own_addresses_admit_anyone() -> TestResult {
         vec![person],
     );
     assert!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &chat_addr)
-            .await?
-            .is_empty(),
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &chat_addr
+        )
+        .await?
+        .is_empty(),
         "an address only the chat ever stated must not resolve a login",
     );
     Ok(())
@@ -66,9 +76,14 @@ async fn an_address_stated_under_another_value_type_admits_nobody() -> TestResul
     f.observed(person, "username", &addr).await?;
 
     assert!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &addr)
-            .await?
-            .is_empty(),
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &addr
+        )
+        .await?
+        .is_empty(),
     );
     Ok(())
 }
@@ -84,8 +99,13 @@ async fn an_excluded_account_no_longer_admits_anyone() -> TestResult {
     f.bound_at(&account, person, "auto-seed-link", 60).await?;
 
     assert_eq!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &addr)
-            .await?,
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &addr
+        )
+        .await?,
         vec![person],
         "precondition: a live roster account resolves",
     );
@@ -93,9 +113,14 @@ async fn an_excluded_account_no_longer_admits_anyone() -> TestResult {
     f.bound_at(&account, EXCLUDED_PERSON, "excluded", 0).await?;
 
     assert!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &addr)
-            .await?
-            .is_empty(),
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &addr
+        )
+        .await?
+        .is_empty(),
         "an excluded account must not sign in, address row or not",
     );
     Ok(())
@@ -110,9 +135,14 @@ async fn an_address_with_no_account_behind_it_admits_nobody() -> TestResult {
     f.person(&addr).await?;
 
     assert!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &addr)
-            .await?
-            .is_empty(),
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &addr
+        )
+        .await?
+        .is_empty(),
     );
     Ok(())
 }
@@ -128,15 +158,20 @@ async fn another_tenant_s_roster_cannot_resolve_this_tenant_s_login() -> TestRes
     let theirs = neighbour.account_holder(&addr).await?;
 
     assert_eq!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &addr)
-            .await?,
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &addr
+        )
+        .await?,
         vec![ours],
         "our tenant resolves our person, never the neighbour's newer row",
     );
     assert_eq!(
         persons_repo::resolve_person_ids_by_roster_email(
             &f.db,
-            neighbour.tenant,
+            &neighbour.service_ctx()?,
             SOURCE_TYPE,
             &addr
         )
@@ -155,9 +190,13 @@ async fn two_persons_on_one_roster_address_are_both_returned() -> TestResult {
     let first = f.account_holder(&addr).await?;
     let second = f.account_holder(&addr).await?;
 
-    let candidates =
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &addr)
-            .await?;
+    let candidates = persons_repo::resolve_person_ids_by_roster_email(
+        &f.db,
+        &f.service_ctx()?,
+        SOURCE_TYPE,
+        &addr,
+    )
+    .await?;
 
     assert_eq!(candidates.len(), 2, "both persons must be reported");
     assert!(candidates.contains(&first) && candidates.contains(&second));
@@ -176,15 +215,25 @@ async fn an_address_the_roster_has_replaced_no_longer_admits() -> TestResult {
     f.observed_at(person, "email", &new_addr, 0).await?;
 
     assert_eq!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &new_addr)
-            .await?,
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &new_addr
+        )
+        .await?,
         vec![person],
         "the address the roster states now resolves",
     );
     assert!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &old_addr)
-            .await?
-            .is_empty(),
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &old_addr
+        )
+        .await?
+        .is_empty(),
         "the address it has replaced does not",
     );
     Ok(())
@@ -203,8 +252,13 @@ async fn a_reassigned_alias_admits_its_new_owner_and_not_the_leaver() -> TestRes
     let newcomer = f.account_holder(&alias).await?;
 
     assert_eq!(
-        persons_repo::resolve_person_ids_by_roster_email(&f.db, f.tenant, SOURCE_TYPE, &alias)
-            .await?,
+        persons_repo::resolve_person_ids_by_roster_email(
+            &f.db,
+            &f.service_ctx()?,
+            SOURCE_TYPE,
+            &alias
+        )
+        .await?,
         vec![newcomer],
         "only whoever the roster states the alias for NOW",
     );
@@ -222,7 +276,7 @@ async fn an_address_nobody_stated_resolves_nobody() -> TestResult {
     assert!(
         persons_repo::resolve_person_ids_by_roster_email(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             &format!("stranger.{}@vz.com", f.tenant.simple()),
         )

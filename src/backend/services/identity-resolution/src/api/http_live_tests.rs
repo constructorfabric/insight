@@ -519,7 +519,7 @@ async fn grant_admin(f: &Fixture, person: Uuid) -> anyhow::Result<Uuid> {
     person_roles_repo::insert(
         &f.db,
         grant,
-        f.tenant,
+        &f.service_ctx()?,
         person,
         roles_repo::ADMIN_ROLE_ID,
         None,
@@ -582,7 +582,7 @@ async fn me_omits_a_revoked_grant() -> TestResult {
     };
     let caller = f.person("me-revoked@http-live.test").await?;
     let grant = grant_admin(&f, caller).await?;
-    person_roles_repo::soft_delete(&f.db, f.tenant, grant, None).await?;
+    person_roles_repo::soft_delete(&f.db, &f.service_ctx()?, grant, None).await?;
 
     let (status, body) = get(app(&f, caller), "/v1/me").await?;
 
@@ -1475,7 +1475,7 @@ fn account_ref(f: &Fixture, account_id: &str) -> Value {
 async fn bound_to(f: &Fixture, account_id: &str) -> anyhow::Result<Option<Uuid>> {
     let key = f.account(account_id);
     Ok(
-        resolution_repo::current_bindings(&f.db, f.tenant, std::slice::from_ref(&key))
+        resolution_repo::current_bindings(&f.db, &f.service_ctx()?, std::slice::from_ref(&key))
             .await?
             .get(&key)
             .map(|b| b.person_id),
@@ -1798,7 +1798,7 @@ async fn a_correction_names_its_operator_in_the_journal() -> TestResult {
 
     let trail = ops_repo::corrections_for_account(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         crate::api::resolution::RESOLUTION_OP,
         SOURCE_TYPE,
         f.source_id,
@@ -1948,7 +1948,7 @@ async fn each_verb_journals_the_decision_it_made() -> TestResult {
     ] {
         let trail = ops_repo::corrections_for_account(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             crate::api::resolution::RESOLUTION_OP,
             SOURCE_TYPE,
             f.source_id,
@@ -2092,7 +2092,13 @@ async fn a_role_nobody_holds_can_be_deleted_and_one_in_use_cannot() -> TestResul
         "and it must still be in the catalogue"
     );
 
-    person_roles_repo::soft_delete(&f.db, f.tenant, assignment, Some("http-live cleanup")).await?;
+    person_roles_repo::soft_delete(
+        &f.db,
+        &f.service_ctx()?,
+        assignment,
+        Some("http-live cleanup"),
+    )
+    .await?;
     forget_role(&f, held).await
 }
 
@@ -2254,7 +2260,7 @@ async fn another_tenants_visibility_grant_is_neither_listed_nor_revocable() -> T
         "and it must not be reachable for revocation either"
     );
     assert!(
-        visibility_repo::get_by_id(&other.db, other.tenant, theirs.parse()?)
+        visibility_repo::get_by_id(&other.db, &other.service_ctx()?, theirs.parse()?)
             .await?
             .is_some_and(|g| g.valid_to.is_none()),
         "the grant must still stand in the tenant that made it"

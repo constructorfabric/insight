@@ -1,7 +1,9 @@
 use sea_orm::prelude::DateTime;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::tenant_of;
 use crate::config::VisibilityPolicy;
 
 use super::sql_named::{bind_named, named_list};
@@ -32,7 +34,7 @@ fn row_to_flat(r: &sea_orm::QueryResult) -> anyhow::Result<SubchartFlatNode> {
 /// A `LIMIT 1` probe, not `SELECT EXISTS`, for the decode reason `roles_repo::has_active_role` gives.
 pub async fn is_target_in_visible_set(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     target_person_id: Uuid,
     org_source_type: &str,
@@ -78,11 +80,12 @@ pub async fn is_target_in_visible_set(
         SELECT 1 FROM visible_set WHERE person_id = @target_person_id LIMIT 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
         SQL,
         &[
             ("viewer_person_id", bytes(viewer_person_id)),
-            ("tenant_id", bytes(tenant_id)),
+            ("tenant_id", tenant_id.into()),
             ("valid_at", valid_at.into()),
             ("target_person_id", bytes(target_person_id)),
             ("org_source_type", org_source_type.into()),
@@ -102,7 +105,7 @@ pub async fn is_target_in_visible_set(
 
 pub async fn has_wildcard_grant(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
 ) -> anyhow::Result<bool> {
     const SQL: &str = r"
@@ -116,10 +119,11 @@ pub async fn has_wildcard_grant(
         LIMIT 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
-        [bytes(tenant_id), bytes(viewer_person_id)],
+        [tenant_id.into(), bytes(viewer_person_id)],
     );
 
     Ok(db.query_one_raw(stmt).await?.is_some())
@@ -127,7 +131,7 @@ pub async fn has_wildcard_grant(
 
 pub async fn visible_targets(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     candidates: &[Uuid],
     org_source_type: &str,
@@ -169,6 +173,7 @@ pub async fn visible_targets(
         SELECT person_id FROM visible_set WHERE person_id IN (@candidates)
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
@@ -176,7 +181,7 @@ pub async fn visible_targets(
     let (list, mut params) = named_list("candidate", candidates.iter().copied().map(bytes));
     params.extend([
         ("viewer_person_id".to_owned(), bytes(viewer_person_id)),
-        ("tenant_id".to_owned(), bytes(tenant_id)),
+        ("tenant_id".to_owned(), tenant_id.into()),
         ("org_source_type".to_owned(), org_source_type.into()),
         ("flat_tenant".to_owned(), policy.is_flat().into()),
     ]);
@@ -202,7 +207,7 @@ pub async fn visible_targets(
 /// `max_depth = None` is bounded only by MariaDB's `cte_max_recursion_depth`.
 pub async fn get_subchart_flat(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     root_person_id: Uuid,
     source_type: &str,
     max_depth: Option<i32>,
@@ -253,11 +258,12 @@ pub async fn get_subchart_flat(
         ORDER BY s.depth, s.person_id
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
         SQL,
         &[
             ("root_person_id", bytes(root_person_id)),
-            ("tenant_id", bytes(tenant_id)),
+            ("tenant_id", tenant_id.into()),
             ("source_type", source_type.into()),
             ("valid_at", valid_at.into()),
             ("max_depth", max_depth.into()),
@@ -277,7 +283,7 @@ pub async fn get_subchart_flat(
 #[expect(clippy::too_many_lines)] // one verbatim multi-CTE SQL const dominates
 pub async fn get_forest_flat(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     source_type: &str,
     max_depth: Option<i32>,
@@ -393,11 +399,12 @@ pub async fn get_forest_flat(
         ORDER BY s.depth, s.person_id
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
         SQL,
         &[
             ("viewer_person_id", bytes(viewer_person_id)),
-            ("tenant_id", bytes(tenant_id)),
+            ("tenant_id", tenant_id.into()),
             ("valid_at", valid_at.into()),
             ("source_type", source_type.into()),
             ("max_depth", max_depth.into()),

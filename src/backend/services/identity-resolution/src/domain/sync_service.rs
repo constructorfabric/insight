@@ -3,7 +3,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sea_orm::prelude::DateTime;
 use serde::Serialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+use super::job_context::job_ctx;
 
 #[derive(Debug, Clone)]
 pub struct PersonsLogRow {
@@ -28,9 +31,9 @@ pub trait PersonsLogReader: Send + Sync {
 
     async fn read_all(&self) -> anyhow::Result<Vec<PersonsLogRow>>;
 
-    async fn read_tenant(&self, tenant: Uuid) -> anyhow::Result<Vec<PersonsLogRow>>;
+    async fn read_tenant(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<PersonsLogRow>>;
 
-    async fn latest_id(&self, tenant: Uuid) -> anyhow::Result<Option<u64>>;
+    async fn latest_id(&self, ctx: &SecurityContext) -> anyhow::Result<Option<u64>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +60,9 @@ pub trait IdentityPersonsWriter: Send + Sync {
 
 #[async_trait]
 pub trait SyncJournal: Send + Sync {
-    async fn open(&self, tenant: Uuid) -> anyhow::Result<Uuid>;
+    async fn open(&self, ctx: &SecurityContext) -> anyhow::Result<Uuid>;
 
-    async fn close(&self, operation: Uuid, tenant: Uuid, result: &TenantResult);
+    async fn close(&self, operation: Uuid, ctx: &SecurityContext, result: &TenantResult);
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -154,7 +157,15 @@ pub async fn sync_tenants(
 ) -> Vec<TenantReport> {
     let mut reports = Vec::with_capacity(tenants.len());
     for &tenant in tenants {
-        let operation = match journal.open(tenant).await {
+        let ctx = match job_ctx(tenant) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                let result = TenantResult::Failed(e);
+                reports.push(TenantReport { tenant, result });
+                continue;
+            }
+        };
+        let operation = match journal.open(&ctx).await {
             Ok(operation) => operation,
             Err(e) => {
                 let result = TenantResult::Failed(e.context("opening the operation record"));
@@ -163,7 +174,7 @@ pub async fn sync_tenants(
             }
         };
 
-        let sync = run_sync_until_quiescent(reader, writer, tenant, &mut now, force);
+        let sync = run_sync_until_quiescent(reader, writer, &ctx, &mut now, force);
         let result = match tokio::time::timeout(tenant_timeout, sync).await {
             Ok(Ok(outcome)) => TenantResult::Synced(outcome),
             Ok(Err(SyncError::EmptyLog(msg))) => TenantResult::Refused(msg),
@@ -174,7 +185,7 @@ pub async fn sync_tenants(
             )),
         };
 
-        journal.close(operation, tenant, &result).await;
+        journal.close(operation, &ctx, &result).await;
         reports.push(TenantReport { tenant, result });
     }
     reports
@@ -190,17 +201,19 @@ fn empty_log_guard(log_rows: usize, force: bool) -> Result<(), String> {
 pub async fn run_sync(
     reader: &dyn PersonsLogReader,
     writer: &dyn IdentityPersonsWriter,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     now: DateTime,
     force: bool,
 ) -> Result<SyncSummary, SyncError> {
-    let rows = reader.read_tenant(tenant).await?;
+    let rows = reader.read_tenant(ctx).await?;
 
     if let Err(msg) = empty_log_guard(rows.len(), force) {
         return Err(SyncError::EmptyLog(msg));
     }
 
-    writer.replace_tenant(tenant, &rows, now).await?;
+    writer
+        .replace_tenant(ctx.subject_tenant_id(), &rows, now)
+        .await?;
 
     Ok(SyncSummary {
         rows: rows.len() as u64,
@@ -215,12 +228,13 @@ pub const MAX_QUIESCENCE_PASSES: u32 = 2;
 pub async fn run_sync_until_quiescent(
     reader: &dyn PersonsLogReader,
     writer: &dyn IdentityPersonsWriter,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     mut now: impl FnMut() -> DateTime + Send,
     force: bool,
 ) -> Result<SyncOutcome, SyncError> {
+    let tenant = ctx.subject_tenant_id();
     if !force {
-        let latest = reader.latest_id(tenant).await.map_err(SyncError::Failed)?;
+        let latest = reader.latest_id(ctx).await.map_err(SyncError::Failed)?;
         if latest.is_some()
             && latest
                 == writer
@@ -231,15 +245,15 @@ pub async fn run_sync_until_quiescent(
             return Ok(SyncOutcome::AlreadyCurrent { max_id: latest });
         }
     }
-    let mut summary = run_sync(reader, writer, tenant, now(), force).await?;
+    let mut summary = run_sync(reader, writer, ctx, now(), force).await?;
     for _ in 0..MAX_QUIESCENCE_PASSES {
-        let latest = reader.latest_id(tenant).await.map_err(SyncError::Failed)?;
+        let latest = reader.latest_id(ctx).await.map_err(SyncError::Failed)?;
         if latest <= summary.max_id {
             return Ok(SyncOutcome::Published(summary));
         }
-        summary = run_sync(reader, writer, tenant, now(), force).await?;
+        summary = run_sync(reader, writer, ctx, now(), force).await?;
     }
-    if reader.latest_id(tenant).await.map_err(SyncError::Failed)? > summary.max_id {
+    if reader.latest_id(ctx).await.map_err(SyncError::Failed)? > summary.max_id {
         tracing::warn!(
             %tenant,
             passes = 1 + MAX_QUIESCENCE_PASSES,

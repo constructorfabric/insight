@@ -1,8 +1,10 @@
 use async_trait::async_trait;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::entities::persons;
+use super::tenant_scope::tenant_of;
 use crate::domain::sync_service::{PersonsLogReader, PersonsLogRow};
 
 pub struct MariaDbPersonsLogReader<'a> {
@@ -44,7 +46,8 @@ impl PersonsLogReader for MariaDbPersonsLogReader<'_> {
         models.into_iter().map(map_row).collect()
     }
 
-    async fn read_tenant(&self, tenant: Uuid) -> anyhow::Result<Vec<PersonsLogRow>> {
+    async fn read_tenant(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<PersonsLogRow>> {
+        let tenant = tenant_of(ctx)?;
         let models = persons::Entity::find()
             .filter(persons::Column::InsightTenantId.eq(tenant.as_bytes().to_vec()))
             .order_by_asc(persons::Column::Id)
@@ -53,7 +56,8 @@ impl PersonsLogReader for MariaDbPersonsLogReader<'_> {
         models.into_iter().map(map_row).collect()
     }
 
-    async fn latest_id(&self, tenant: Uuid) -> anyhow::Result<Option<u64>> {
+    async fn latest_id(&self, ctx: &SecurityContext) -> anyhow::Result<Option<u64>> {
+        let tenant = tenant_of(ctx)?;
         let latest = persons::Entity::find()
             .filter(persons::Column::InsightTenantId.eq(tenant.as_bytes().to_vec()))
             .order_by_desc(persons::Column::Id)

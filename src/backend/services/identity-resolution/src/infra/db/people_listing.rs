@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
 use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::{NoTenant, Tenant, tenant_of};
 use crate::config::VisibilityPolicy;
 
 use super::sql_named::{BindError, bind_named, named_clauses, named_list};
@@ -24,6 +26,8 @@ pub(crate) enum PeopleListingError {
     InvalidAttributes(#[from] serde_json::Error),
     #[error("people listing query does not bind")]
     Bind(#[from] BindError),
+    #[error(transparent)]
+    NoTenant(#[from] NoTenant),
 }
 
 impl From<sea_orm::TryGetError> for PeopleListingError {
@@ -85,9 +89,10 @@ pub struct ListQuery<'a> {
 
 pub async fn list_persons(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     query: ListQuery<'_>,
 ) -> Result<Vec<PersonListRow>, PeopleListingError> {
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = build_query(tenant_id, query)?;
     let statement = Statement::from_sql_and_values(DbBackend::MySql, &sql, values);
 
@@ -129,9 +134,9 @@ fn visible_scope(visible_to: Option<VisibleTo<'_>>) -> VisibleScopeSql {
     }
 }
 
-fn build_query(tenant_id: Uuid, query: ListQuery<'_>) -> Result<(String, Vec<Value>), BindError> {
+fn build_query(tenant_id: Tenant, query: ListQuery<'_>) -> Result<(String, Vec<Value>), BindError> {
     let mut params = vec![
-        ("tenant_id".to_owned(), bytes(tenant_id)),
+        ("tenant_id".to_owned(), tenant_id.into()),
         (
             "org_chart_source_type".to_owned(),
             query.org_chart_source_type.into(),
@@ -311,7 +316,7 @@ mod tests {
         after: Option<After<'_>>,
     ) -> Result<(String, Vec<Value>), BindError> {
         build_query(
-            Uuid::from_u128(1),
+            Tenant::for_test(Uuid::from_u128(1)),
             ListQuery {
                 org_chart_source_type: "directory",
                 terms,
@@ -345,7 +350,7 @@ mod tests {
     fn people_asked_for_by_id_widen_into_one_any_of_match() -> R {
         let any_of = [Uuid::from_u128(2), Uuid::from_u128(3), Uuid::from_u128(4)];
         let (sql, values) = build_query(
-            Uuid::from_u128(1),
+            Tenant::for_test(Uuid::from_u128(1)),
             ListQuery {
                 org_chart_source_type: "directory",
                 terms: &[],

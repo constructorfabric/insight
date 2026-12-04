@@ -18,7 +18,7 @@ async fn an_address_is_owned_by_the_latest_person_to_state_it() -> TestResult {
     f.observed_at(joiner, "email", &shared, 60).await?;
     f.observed_at(leaver, "email", &shared, 86_400).await?;
 
-    let map = seed_repo::latest_email_to_person(&f.db, f.tenant).await?;
+    let map = seed_repo::latest_email_to_person(&f.db, &f.service_ctx()?).await?;
 
     assert_eq!(
         map.get(&shared),
@@ -36,7 +36,7 @@ async fn an_address_is_keyed_in_lower_case() -> TestResult {
     let stated = format!("Ivan.Petrov.{}@EmailMap.test", f.tenant.simple());
     let person = f.person(&stated).await?;
 
-    let map = seed_repo::latest_email_to_person(&f.db, f.tenant).await?;
+    let map = seed_repo::latest_email_to_person(&f.db, &f.service_ctx()?).await?;
 
     assert_eq!(
         map.get(&stated.to_lowercase()),
@@ -61,7 +61,7 @@ async fn another_tenants_address_is_absent_from_this_tenants_map() -> TestResult
     other.person(&addr).await?;
     let mine = f.person(&ours).await?;
 
-    let map = seed_repo::latest_email_to_person(&f.db, f.tenant).await?;
+    let map = seed_repo::latest_email_to_person(&f.db, &f.service_ctx()?).await?;
 
     assert!(
         !map.contains_key(&addr),
@@ -84,7 +84,7 @@ async fn an_address_the_source_left_blank_is_not_a_key() -> TestResult {
     let person = f.person(&addr).await?;
     f.observed(person, "email", "").await?;
 
-    let map = seed_repo::latest_email_to_person(&f.db, f.tenant).await?;
+    let map = seed_repo::latest_email_to_person(&f.db, &f.service_ctx()?).await?;
 
     assert!(
         !map.contains_key(""),

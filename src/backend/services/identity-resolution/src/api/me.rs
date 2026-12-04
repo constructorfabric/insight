@@ -47,7 +47,7 @@ pub async fn get_me(
     let caller = require_caller(&ctx)?;
     let tenant = ctx.subject_tenant_id();
 
-    let roles = roles_repo::active_roles_of_person(&state.db, tenant, caller)
+    let roles = roles_repo::active_roles_of_person(&state.db, &ctx, caller)
         .await
         .map_err(read_err)?;
 

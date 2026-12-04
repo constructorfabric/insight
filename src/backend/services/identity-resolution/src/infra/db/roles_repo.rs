@@ -1,5 +1,8 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+use super::tenant_scope::tenant_of;
 
 pub const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
 
@@ -7,7 +10,7 @@ pub const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_
 /// inconsistently, and a mistyped decode fails.
 pub async fn has_active_role(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
     role_id: Uuid,
 ) -> anyhow::Result<bool> {
@@ -21,6 +24,7 @@ pub async fn has_active_role(
         LIMIT 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -71,7 +75,7 @@ pub async fn get_by_id(db: &DatabaseConnection, role_id: Uuid) -> anyhow::Result
 
 pub async fn active_roles_of_person(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<Vec<Role>> {
     const SQL: &str = r"
@@ -84,6 +88,7 @@ pub async fn active_roles_of_person(
         ORDER BY r.name
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,

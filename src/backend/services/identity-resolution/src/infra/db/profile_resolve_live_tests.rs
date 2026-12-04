@@ -17,7 +17,7 @@ async fn an_address_resolves_in_whatever_case_it_is_asked_for() -> TestResult {
 
     for asked in [addr.clone(), addr.to_uppercase(), format!("  {addr}  ")] {
         assert_eq!(
-            persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &asked).await?,
+            persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &asked).await?,
             vec![person],
             "{asked:?} must reach the same person",
         );
@@ -35,11 +35,11 @@ async fn an_address_nobody_stated_resolves_nobody() -> TestResult {
     let person = f.person(&stated).await?;
 
     assert_eq!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &stated).await?,
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &stated).await?,
         vec![person],
     );
     assert!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &absent)
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &absent)
             .await?
             .is_empty(),
         "an address the journal never carried must resolve nobody"
@@ -60,20 +60,20 @@ async fn another_tenants_address_resolves_nobody_here() -> TestResult {
         .await?;
 
     assert!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &addr)
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &addr)
             .await?
             .is_empty(),
         "a person another tenant states must not resolve here"
     );
     assert_eq!(
-        persons_repo::resolve_person_ids_by_email(&other.db, other.tenant, &addr).await?,
+        persons_repo::resolve_person_ids_by_email(&other.db, &other.service_ctx()?, &addr).await?,
         vec![theirs],
         "and they must still resolve where they were stated"
     );
     assert_eq!(
         persons_repo::resolve_person_ids_by_email(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             &format!("ours.{}@profiles.test", f.tenant.simple())
         )
         .await?,
@@ -93,13 +93,13 @@ async fn a_replaced_address_no_longer_resolves_its_owner() -> TestResult {
     f.observed_at(person, "email", &former, 86_400).await?;
 
     assert!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &former)
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &former)
             .await?
             .is_empty(),
         "the superseded address must resolve nobody"
     );
     assert_eq!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &current).await?,
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &current).await?,
         vec![person],
         "the address in force must still resolve its owner"
     );
@@ -115,7 +115,8 @@ async fn two_persons_stating_one_address_are_both_returned() -> TestResult {
     let first = f.person(&shared).await?;
     let second = f.person(&shared).await?;
 
-    let mut got = persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &shared).await?;
+    let mut got =
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &shared).await?;
     got.sort();
     let mut want = vec![first, second];
     want.sort();
@@ -138,13 +139,13 @@ async fn the_excluded_sentinel_never_resolves_as_a_person() -> TestResult {
     let person = f.person(&real).await?;
 
     assert!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &addr)
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &addr)
             .await?
             .is_empty(),
         "the exclusion sentinel is not a person any lookup may answer with"
     );
     assert_eq!(
-        persons_repo::resolve_person_ids_by_email(&f.db, f.tenant, &real).await?,
+        persons_repo::resolve_person_ids_by_email(&f.db, &f.service_ctx()?, &real).await?,
         vec![person],
         "while a person stated the same way still resolves"
     );
@@ -165,7 +166,7 @@ async fn a_source_native_id_resolves_the_person_holding_it() -> TestResult {
     assert_eq!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             f.source_id,
             &account
@@ -190,7 +191,7 @@ async fn an_id_only_another_source_stated_resolves_nobody_under_this_one() -> Te
     assert!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             f.source_id,
             &account
@@ -200,8 +201,14 @@ async fn an_id_only_another_source_stated_resolves_nobody_under_this_one() -> Te
         "an id is answered only for the source that stated it"
     );
     assert_eq!(
-        persons_repo::resolve_person_ids_by_source_id(&f.db, f.tenant, CHAT, f.source_id, &account)
-            .await?,
+        persons_repo::resolve_person_ids_by_source_id(
+            &f.db,
+            &f.service_ctx()?,
+            CHAT,
+            f.source_id,
+            &account
+        )
+        .await?,
         vec![person],
         "the source that stated it must still resolve it"
     );
@@ -227,7 +234,7 @@ async fn an_id_another_instance_of_the_same_source_stated_resolves_its_own_perso
     assert_eq!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             f.source_id,
             &account
@@ -239,7 +246,7 @@ async fn an_id_another_instance_of_the_same_source_stated_resolves_its_own_perso
     assert_eq!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             other.source_id,
             &account
@@ -265,7 +272,7 @@ async fn another_tenants_account_id_resolves_nobody_here() -> TestResult {
     assert!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             f.source_id,
             &account
@@ -277,7 +284,7 @@ async fn another_tenants_account_id_resolves_nobody_here() -> TestResult {
     assert_eq!(
         persons_repo::resolve_person_ids_by_source_id(
             &other.db,
-            other.tenant,
+            &other.service_ctx()?,
             SOURCE_TYPE,
             other.source_id,
             &account
@@ -305,7 +312,7 @@ async fn a_superseded_id_no_longer_resolves_its_owner() -> TestResult {
     assert!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             f.source_id,
             &former
@@ -317,7 +324,7 @@ async fn a_superseded_id_no_longer_resolves_its_owner() -> TestResult {
     assert_eq!(
         persons_repo::resolve_person_ids_by_source_id(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             SOURCE_TYPE,
             f.source_id,
             &current

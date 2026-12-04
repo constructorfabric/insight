@@ -12,7 +12,7 @@ async fn admin(f: &Fixture, email: &str) -> anyhow::Result<Uuid> {
     insert(
         &f.db,
         grant,
-        f.tenant,
+        &f.service_ctx()?,
         person,
         ADMIN_ROLE_ID,
         None,
@@ -31,12 +31,17 @@ async fn revoking_an_admin_who_is_not_the_last_records_the_reason_given() -> Tes
     admin(&f, "stays@person-roles.test").await?;
     let leaving = admin(&f, "leaves@person-roles.test").await?;
 
-    let revoked =
-        try_soft_delete_protecting_last_admin(&f.db, leaving, ADMIN_ROLE_ID, Some("rotated off"))
-            .await?;
+    let revoked = try_soft_delete_protecting_last_admin(
+        &f.db,
+        &f.service_ctx()?,
+        leaving,
+        ADMIN_ROLE_ID,
+        Some("rotated off"),
+    )
+    .await?;
 
     assert_eq!(revoked, 1);
-    let row = get_by_id(&f.db, f.tenant, leaving)
+    let row = get_by_id(&f.db, &f.service_ctx()?, leaving)
         .await?
         .ok_or_else(|| anyhow::anyhow!("the revoked assignment vanished"))?;
     assert!(row.valid_to.is_some(), "the assignment must be closed");
@@ -51,12 +56,17 @@ async fn the_last_admin_stays_even_when_the_revoke_names_a_reason() -> TestResul
     };
     let sole = admin(&f, "sole@person-roles.test").await?;
 
-    let revoked =
-        try_soft_delete_protecting_last_admin(&f.db, sole, ADMIN_ROLE_ID, Some("one too many"))
-            .await?;
+    let revoked = try_soft_delete_protecting_last_admin(
+        &f.db,
+        &f.service_ctx()?,
+        sole,
+        ADMIN_ROLE_ID,
+        Some("one too many"),
+    )
+    .await?;
 
     assert_eq!(revoked, 0, "the tenant must keep its last admin");
-    let row = get_by_id(&f.db, f.tenant, sole)
+    let row = get_by_id(&f.db, &f.service_ctx()?, sole)
         .await?
         .ok_or_else(|| anyhow::anyhow!("the assignment vanished"))?;
     assert!(row.valid_to.is_none(), "the assignment must stay open");

@@ -28,7 +28,7 @@ async fn a_person_gives_the_latest_employee_id_of_the_roster() -> TestResult {
     f.observed_at(person, "employee_id", &old_id, 86_400)
         .await?;
 
-    let pairs = seed_repo::roster_employee_ids(&f.db, f.tenant, SOURCE_TYPE).await?;
+    let pairs = seed_repo::roster_employee_ids(&f.db, &f.service_ctx()?, SOURCE_TYPE).await?;
 
     assert_eq!(
         pairs,
@@ -54,7 +54,7 @@ async fn an_employee_id_from_another_source_is_not_returned() -> TestResult {
     )
     .await?;
 
-    let pairs = seed_repo::roster_employee_ids(&f.db, f.tenant, SOURCE_TYPE).await?;
+    let pairs = seed_repo::roster_employee_ids(&f.db, &f.service_ctx()?, SOURCE_TYPE).await?;
 
     assert_eq!(
         pairs,
@@ -79,7 +79,7 @@ async fn two_persons_with_one_employee_id_both_come_back() -> TestResult {
     f.observed(first, "employee_id", &shared).await?;
     f.observed(second, "employee_id", &shared).await?;
 
-    let mut pairs = seed_repo::roster_employee_ids(&f.db, f.tenant, SOURCE_TYPE).await?;
+    let mut pairs = seed_repo::roster_employee_ids(&f.db, &f.service_ctx()?, SOURCE_TYPE).await?;
     pairs.sort();
 
     let mut expected = vec![(shared.clone(), first), (shared, second)];

@@ -31,35 +31,34 @@ pub async fn resolve_profile(
 ) -> Result<impl IntoResponse, CanonicalError> {
     let tenant = ctx.subject_tenant_id();
     let caller = require_caller(&ctx)?;
-    let candidate_ids = resolve_person_ids(&state, tenant, &req).await?;
-    let person_ids = visible_person_ids(&state, tenant, caller, candidate_ids).await?;
+    let candidate_ids = resolve_person_ids(&state, &ctx, &req).await?;
+    let person_ids = visible_person_ids(&state, &ctx, caller, candidate_ids).await?;
 
     match person_ids.as_slice() {
         [] => Err(ProfileError::not_found("person not found")
             .with_resource(req.value)
             .create()),
         [person_id] => {
-            let observations =
-                persons_repo::fetch_person_observations(&state.db, tenant, *person_id)
-                    .await
-                    .map_err(|e| {
-                        tracing::error!(error = %e, "fetch person observations failed");
-                        CanonicalError::internal("profile assembly failed").create()
-                    })?;
+            let observations = persons_repo::fetch_person_observations(&state.db, &ctx, *person_id)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "fetch person observations failed");
+                    CanonicalError::internal("profile assembly failed").create()
+                })?;
             if observations.is_empty() {
                 return Err(ProfileError::not_found("person not found")
                     .with_resource(req.value.clone())
                     .create());
             }
             let source_ids =
-                persons_repo::current_source_ids_for_person(&state.db, tenant, *person_id)
+                persons_repo::current_source_ids_for_person(&state.db, &ctx, *person_id)
                     .await
                     .map_err(|e| {
                         tracing::error!(error = %e, "fetch source ids failed");
                         CanonicalError::internal("profile assembly failed").create()
                     })?;
-            let parent = resolve_parent(&state, tenant, *person_id).await?;
-            let subordinates = resolve_subordinates(&state, tenant, *person_id).await?;
+            let parent = resolve_parent(&state, &ctx, *person_id).await?;
+            let subordinates = resolve_subordinates(&state, &ctx, *person_id).await?;
             Ok(Json(assemble_profile(
                 *person_id,
                 tenant,
@@ -90,12 +89,11 @@ pub async fn batch_profiles(
     Extension(ctx): Extension<SecurityContext>,
     CanonicalJson(req): CanonicalJson<BatchProfilesRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
     let caller = require_caller(&ctx)?;
 
     let response = profile_batch::resolve_batch_profiles(
         &state.db,
-        tenant,
+        &ctx,
         caller,
         req,
         &state.config.org_chart_source_type,
@@ -115,7 +113,7 @@ fn batch_profile_read_error(error: BatchProfilesError) -> CanonicalError {
 
 async fn visible_person_ids(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     caller: Uuid,
     candidate_ids: Vec<Uuid>,
 ) -> Result<Vec<Uuid>, CanonicalError> {
@@ -123,7 +121,7 @@ async fn visible_person_ids(
     for person_id in candidate_ids {
         let can_see = subchart_repo::is_target_in_visible_set(
             &state.db,
-            tenant,
+            ctx,
             caller,
             person_id,
             &state.config.org_chart_source_type,
@@ -219,7 +217,7 @@ pub async fn internal_provision_person(
     }
 
     let evidence = super::resolution::evidence_client(&state);
-    let observed = identity_evidence::observed_account(&evidence, tenant, source_type, external_id)
+    let observed = identity_evidence::observed_account(&evidence, &ctx, source_type, external_id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "login bootstrap: connector evidence lookup failed");
@@ -236,7 +234,7 @@ pub async fn internal_provision_person(
     let row = login_bootstrap::decide(principal, &observed, tenant, chrono::Utc::now().naive_utc())
         .map_err(|refusal| refused(refusal, &req))?;
 
-    let minted = resolution_repo::append_binding_if_unbound(&state.db, tenant, &row)
+    let minted = resolution_repo::append_binding_if_unbound(&state.db, &ctx, &row)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "login bootstrap: binding write failed");
@@ -355,13 +353,12 @@ pub async fn internal_person_active_roles(
             .create());
     }
 
-    let roles =
-        roles_repo::active_roles_of_person(&state.db, ctx.subject_tenant_id(), query.person_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "internal active-roles lookup failed");
-                CanonicalError::internal("lookup failed").create()
-            })?;
+    let roles = roles_repo::active_roles_of_person(&state.db, &ctx, query.person_id)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "internal active-roles lookup failed");
+            CanonicalError::internal("lookup failed").create()
+        })?;
 
     Ok(Json(InternalActiveRolesResponse {
         person_id: query.person_id,
@@ -429,7 +426,7 @@ pub async fn internal_person_by_roster_email(
 
     let candidates = persons_repo::resolve_person_ids_by_roster_email(
         &state.db,
-        asked.tenant_id,
+        &ctx,
         asked.source_type,
         asked.address,
     )
@@ -520,7 +517,7 @@ pub(super) fn refused_roster_email(refusal: login_bootstrap::RosterEmailRefusal)
 
 async fn resolve_person_ids(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     req: &ResolveProfileRequest,
 ) -> Result<Vec<Uuid>, CanonicalError> {
     let value_type = req.value_type.trim();
@@ -551,7 +548,7 @@ async fn resolve_person_ids(
     }
 
     if value_type == "person_id" {
-        return resolve_person_id_mode(state, tenant, req).await;
+        return resolve_person_id_mode(state, ctx, req).await;
     }
 
     if value_type == "id" {
@@ -575,7 +572,7 @@ async fn resolve_person_ids(
         })?;
         persons_repo::resolve_person_ids_by_source_id(
             &state.db,
-            tenant,
+            ctx,
             source_type,
             source_id,
             &req.value,
@@ -595,7 +592,7 @@ async fn resolve_person_ids(
                 )
                 .create());
         }
-        persons_repo::resolve_person_ids_by_email(&state.db, tenant, &req.value)
+        persons_repo::resolve_person_ids_by_email(&state.db, ctx, &req.value)
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "resolve by email failed");
@@ -606,7 +603,7 @@ async fn resolve_person_ids(
 
 async fn resolve_person_id_mode(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     req: &ResolveProfileRequest,
 ) -> Result<Vec<Uuid>, CanonicalError> {
     if req.insight_source_type.is_some() || req.insight_source_id.is_some() {
@@ -632,7 +629,7 @@ async fn resolve_person_id_mode(
                 .create()
         })?;
 
-    let exists = persons_repo::person_exists(&state.db, tenant, person_id)
+    let exists = persons_repo::person_exists(&state.db, ctx, person_id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "resolve by person id failed");
@@ -643,12 +640,12 @@ async fn resolve_person_id_mode(
 
 async fn resolve_parent(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     child_person_id: Uuid,
 ) -> Result<Option<ParentProjection>, CanonicalError> {
     let source_type = &state.config.org_chart_source_type;
 
-    let edges = persons_repo::current_parents_for_child(&state.db, tenant, child_person_id)
+    let edges = persons_repo::current_parents_for_child(&state.db, ctx, child_person_id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "fetch parent edges failed");
@@ -658,15 +655,14 @@ async fn resolve_parent(
         return Ok(None);
     };
 
-    let parent_obs =
-        persons_repo::fetch_person_observations(&state.db, tenant, edge.parent_person_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "fetch parent observations failed");
-                CanonicalError::internal("profile assembly failed").create()
-            })?;
+    let parent_obs = persons_repo::fetch_person_observations(&state.db, ctx, edge.parent_person_id)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "fetch parent observations failed");
+            CanonicalError::internal("profile assembly failed").create()
+        })?;
     let parent_ids =
-        persons_repo::current_source_ids_for_person(&state.db, tenant, edge.parent_person_id)
+        persons_repo::current_source_ids_for_person(&state.db, ctx, edge.parent_person_id)
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "fetch parent source ids failed");
@@ -689,7 +685,7 @@ async fn resolve_parent(
 
 async fn resolve_subordinates(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     root_person_id: Uuid,
 ) -> Result<Vec<PersonResponse>, CanonicalError> {
     if !state.config.expand_subordinates {
@@ -697,14 +693,14 @@ async fn resolve_subordinates(
     }
     let mut visited = HashSet::new();
     visited.insert(root_person_id);
-    hydrate_children(state, tenant, root_person_id, 0, &mut visited).await
+    hydrate_children(state, ctx, root_person_id, 0, &mut visited).await
 }
 
 /// Returns a boxed future: `hydrate_children` and `hydrate_person` are mutually
 /// recursive `async fn`s, which Rust cannot size without an explicit `Box::pin`.
 fn hydrate_children<'a>(
     state: &'a AppState,
-    tenant: Uuid,
+    ctx: &'a SecurityContext,
     person_id: Uuid,
     depth: usize,
     visited: &'a mut HashSet<Uuid>,
@@ -714,7 +710,7 @@ fn hydrate_children<'a>(
             return Ok(Vec::new());
         }
         let source_type = &state.config.org_chart_source_type;
-        let edges = persons_repo::current_children_for_parent(&state.db, tenant, person_id)
+        let edges = persons_repo::current_children_for_parent(&state.db, ctx, person_id)
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "fetch child edges failed");
@@ -731,7 +727,7 @@ fn hydrate_children<'a>(
 
         let mut subordinates = Vec::new();
         for child_id in child_ids {
-            if let Some(node) = hydrate_person(state, tenant, child_id, depth + 1, visited).await? {
+            if let Some(node) = hydrate_person(state, ctx, child_id, depth + 1, visited).await? {
                 subordinates.push(node);
             }
         }
@@ -741,7 +737,7 @@ fn hydrate_children<'a>(
 
 fn hydrate_person<'a>(
     state: &'a AppState,
-    tenant: Uuid,
+    ctx: &'a SecurityContext,
     person_id: Uuid,
     depth: usize,
     visited: &'a mut HashSet<Uuid>,
@@ -750,7 +746,7 @@ fn hydrate_person<'a>(
         if !visited.insert(person_id) {
             return Ok(None);
         }
-        let observations = persons_repo::fetch_person_observations(&state.db, tenant, person_id)
+        let observations = persons_repo::fetch_person_observations(&state.db, ctx, person_id)
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "fetch subordinate observations failed");
@@ -759,8 +755,8 @@ fn hydrate_person<'a>(
         if observations.is_empty() {
             return Ok(None);
         }
-        let parent = resolve_parent(state, tenant, person_id).await?;
-        let subordinates = hydrate_children(state, tenant, person_id, depth, visited).await?;
+        let parent = resolve_parent(state, ctx, person_id).await?;
+        let subordinates = hydrate_children(state, ctx, person_id, depth, visited).await?;
         Ok(Some(assemble_person(
             person_id,
             observations,

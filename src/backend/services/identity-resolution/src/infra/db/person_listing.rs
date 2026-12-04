@@ -1,6 +1,8 @@
 use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::{Tenant, tenant_of};
 use crate::config::VisibilityPolicy;
 use crate::domain::resolution::EXCLUDED_PERSON;
 
@@ -68,13 +70,14 @@ pub struct After<'a> {
 
 pub async fn list_persons(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     terms: &[String],
     within: &[Uuid],
     restrict: Restrict<'_>,
     after: Option<After<'_>>,
     limit: u64,
 ) -> anyhow::Result<Vec<PersonListRow>> {
+    let tenant_id = tenant_of(ctx)?;
     match narrowing(db, tenant_id, terms, within).await? {
         Narrowing::Nobody => Ok(Vec::new()),
         Narrowing::Tenant => page(db, tenant_id, terms, None, restrict, after, limit).await,
@@ -93,7 +96,7 @@ enum Narrowing {
 
 async fn page(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     terms: &[String],
     narrowed_to: Option<&[Uuid]>,
     restrict: Restrict<'_>,
@@ -107,7 +110,7 @@ async fn page(
 
 async fn narrowing(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     terms: &[String],
     within: &[Uuid],
 ) -> anyhow::Result<Narrowing> {
@@ -135,7 +138,7 @@ fn from_probe(candidates: Vec<Uuid>) -> Narrowing {
 
 async fn candidate_persons(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     first: &str,
     rest: &[String],
 ) -> anyhow::Result<Vec<Uuid>> {
@@ -152,7 +155,7 @@ async fn candidate_persons(
 }
 
 fn build_probe(
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     first: &str,
     rest: &[String],
 ) -> Result<(String, Vec<Value>), BindError> {
@@ -171,7 +174,7 @@ fn build_probe(
         },
     );
     params.extend([
-        ("tenant_id".to_owned(), bytes(tenant_id)),
+        ("tenant_id".to_owned(), tenant_id.into()),
         ("first_term".to_owned(), like_pattern(first).into()),
         ("probe_limit".to_owned(), PROBE_LIMIT.into()),
     ]);
@@ -193,11 +196,12 @@ fn build_probe(
 #[cfg(test)]
 pub(super) async fn list_persons_unnarrowed(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     terms: &[String],
     after: Option<After<'_>>,
     limit: u64,
 ) -> anyhow::Result<Vec<PersonListRow>> {
+    let tenant_id = tenant_of(ctx)?;
     page(
         db,
         tenant_id,
@@ -285,7 +289,7 @@ fn visible_scope(visible_to: Option<VisibleTo<'_>>) -> VisibleScopeSql {
 }
 
 fn build_query(
-    tenant_id: Uuid,
+    tenant_id: Tenant,
     terms: &[String],
     narrowed_to: Option<&[Uuid]>,
     restrict: Restrict<'_>,
@@ -294,7 +298,7 @@ fn build_query(
 ) -> Result<(String, Vec<Value>), BindError> {
     let type_list = searched_types();
     let mut params = vec![
-        ("tenant_id".to_owned(), bytes(tenant_id)),
+        ("tenant_id".to_owned(), tenant_id.into()),
         ("excluded_person".to_owned(), bytes(EXCLUDED_PERSON)),
         ("limit".to_owned(), limit.into()),
     ];
@@ -422,7 +426,7 @@ mod tests {
         after: Option<After<'_>>,
     ) -> anyhow::Result<String> {
         Ok(build_query(
-            Uuid::nil(),
+            Tenant::for_test(Uuid::nil()),
             terms,
             narrowed_to,
             Restrict::EVERY_IDENTITY,
@@ -442,7 +446,7 @@ mod tests {
 
     fn visible_query(policy: VisibilityPolicy) -> anyhow::Result<String> {
         Ok(build_query(
-            Uuid::nil(),
+            Tenant::for_test(Uuid::nil()),
             &[],
             None,
             Restrict {
@@ -457,7 +461,7 @@ mod tests {
 
     fn listed_query(listed: Listed) -> anyhow::Result<String> {
         Ok(build_query(
-            Uuid::nil(),
+            Tenant::for_test(Uuid::nil()),
             &[],
             None,
             Restrict {
@@ -513,7 +517,7 @@ mod tests {
             };
 
             let bound = build_query(
-                Uuid::from_u128(0xA1),
+                Tenant::for_test(Uuid::from_u128(0xA1)),
                 if bit(2) { &terms } else { &[] },
                 bit(3).then_some(&within[..]),
                 restrict,
@@ -590,7 +594,7 @@ mod tests {
     fn the_probe_requires_every_term_of_a_person() -> R {
         let terms = ["iva".to_owned(), "example.com".to_owned()];
 
-        let (sql, values) = build_probe(Uuid::nil(), &terms[0], &terms[1..])?;
+        let (sql, values) = build_probe(Tenant::for_test(Uuid::nil()), &terms[0], &terms[1..])?;
 
         assert_eq!(
             sql.matches("LIKE ?").count(),
@@ -685,7 +689,7 @@ mod tests {
             (VisibilityPolicy::Flat, true),
         ] {
             let (_, values) = build_query(
-                Uuid::nil(),
+                Tenant::for_test(Uuid::nil()),
                 &[],
                 None,
                 Restrict {

@@ -5,12 +5,14 @@ use clickhouse::Row;
 use insight_clickhouse::{Client, Config};
 use sea_orm::prelude::DateTime;
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 const READ_TIMEOUT: Duration = Duration::from_mins(5);
 
 use crate::domain::seed::IdentityInputRow;
 use crate::domain::seed_service::IdentityInputsReader;
+use crate::infra::db::tenant_scope::tenant_of;
 
 /// `toString` of a `Nullable` column stays `Nullable`, which the strict decoder rejects
 /// against a `String` field, hence `ifNull`. Aliases differ from the column names: a
@@ -71,7 +73,8 @@ impl ClickHouseIdentityInputsReader {
 
 #[async_trait]
 impl IdentityInputsReader for ClickHouseIdentityInputsReader {
-    async fn stream(&self, tenant_id: Uuid) -> anyhow::Result<Vec<IdentityInputRow>> {
+    async fn stream(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<IdentityInputRow>> {
+        let tenant_id = tenant_of(ctx)?;
         let rows: Vec<InputRow> = self
             .client
             .system_query(STREAM_SQL)

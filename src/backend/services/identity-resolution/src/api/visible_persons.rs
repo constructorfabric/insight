@@ -84,7 +84,7 @@ pub async fn list_visible_persons(
 
     let rows = person_listing::list_persons(
         &state.db,
-        tenant,
+        &ctx,
         &terms,
         &[],
         person_listing::Restrict {
@@ -115,14 +115,14 @@ pub async fn list_visible_persons(
         })?;
 
     let ids: Vec<Uuid> = rows.iter().map(|row| row.person_id).collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &ids)
+    let cards = persons_repo::person_cards(&state.db, &ctx, &ids)
         .await
         .map_err(read_err)?;
     let mut items: Vec<PersonSummaryResponse> = person_card::in_requested_order(&ids, &cards)
         .into_iter()
         .map(PersonSummaryResponse::from)
         .collect();
-    super::resolution::mark_provisional(&state, tenant, &mut items).await?;
+    super::resolution::mark_provisional(&state, &ctx, &mut items).await?;
 
     Ok(Json(VisiblePersonsPageResponse { items, next_cursor }))
 }
@@ -139,24 +139,23 @@ pub async fn filter_visible_persons(
     CanonicalJson(req): CanonicalJson<VisiblePersonsRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let caller = require_caller(&ctx)?;
-    let tenant = ctx.subject_tenant_id();
 
     let requested = dedup_person_ids(&req.person_ids)?;
 
     let policy = state.config.visibility_policy;
     let whole_tenant = policy.is_flat()
-        || subchart_repo::has_wildcard_grant(&state.db, tenant, caller)
+        || subchart_repo::has_wildcard_grant(&state.db, &ctx, caller)
             .await
             .map_err(read_err)?;
 
     let visible = if whole_tenant {
-        persons_repo::persons_in_tenant(&state.db, tenant, &requested)
+        persons_repo::persons_in_tenant(&state.db, &ctx, &requested)
             .await
             .map_err(read_err)?
     } else {
         let visible = subchart_repo::visible_targets(
             &state.db,
-            tenant,
+            &ctx,
             caller,
             &requested,
             &state.config.org_chart_source_type,

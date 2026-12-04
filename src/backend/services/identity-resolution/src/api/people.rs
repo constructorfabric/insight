@@ -143,7 +143,7 @@ pub async fn list_people(
     } else {
         people_listing::list_persons(
             &state.db,
-            tenant,
+            &ctx,
             ListQuery {
                 org_chart_source_type: &state.config.org_chart_source_type,
                 terms: &values,
@@ -191,11 +191,10 @@ pub async fn get_person(
     Path(person_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let caller = require_caller(&ctx)?;
-    let tenant = ctx.subject_tenant_id();
     let person_ids = [person_id];
     let rows = people_listing::list_persons(
         &state.db,
-        tenant,
+        &ctx,
         ListQuery {
             org_chart_source_type: &state.config.org_chart_source_type,
             terms: &[],

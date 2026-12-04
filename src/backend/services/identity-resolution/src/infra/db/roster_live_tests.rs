@@ -57,7 +57,7 @@ async fn listed_page(
 ) -> anyhow::Result<Vec<PersonListRow>> {
     person_listing::list_persons(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         terms,
         &[],
         Restrict {

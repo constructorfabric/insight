@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::entities::persons;
 use super::sql_named::bind_named;
-use super::tenant_scope::tenant_of;
+use super::tenant_scope::{NoTenant, tenant_of};
 use crate::domain::person_card::{self, CARD_VALUE_TYPES, PersonCard};
 use crate::domain::profile::SAFE_PROFILE_ATTRIBUTE_TYPES;
 use crate::domain::provenance::UNCONFIRMED_MINT_REASONS;
@@ -23,6 +23,8 @@ pub enum BatchProfileReadError {
     RowDecode(String),
     #[error("batch profile row contains an invalid person id")]
     InvalidPersonId(#[from] uuid::Error),
+    #[error(transparent)]
+    NoTenant(#[from] NoTenant),
 }
 
 impl From<sea_orm::TryGetError> for BatchProfileReadError {
@@ -36,7 +38,7 @@ impl From<sea_orm::TryGetError> for BatchProfileReadError {
 
 pub async fn resolve_person_ids_by_email(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     email: &str,
 ) -> anyhow::Result<Vec<Uuid>> {
     const SQL: &str = r"
@@ -59,6 +61,7 @@ pub async fn resolve_person_ids_by_email(
           AND person_id != ?
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -123,7 +126,7 @@ pub async fn resolve_override_person_id_by_email(
 
 pub async fn resolve_person_ids_by_roster_email(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     roster_source_type: &str,
     email: &str,
 ) -> anyhow::Result<Vec<Uuid>> {
@@ -179,6 +182,7 @@ pub async fn resolve_person_ids_by_roster_email(
         ORDER BY MAX(c.created_at) DESC, MAX(c.id) DESC
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
         SQL,
         &[
@@ -249,7 +253,7 @@ pub async fn resolve_login_person_id(
 
 pub async fn resolve_person_ids_by_source_id(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     source_type: &str,
     source_id: Uuid,
     value: &str,
@@ -276,6 +280,7 @@ pub async fn resolve_person_ids_by_source_id(
           AND person_id != ?
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -294,9 +299,10 @@ pub async fn resolve_person_ids_by_source_id(
 
 pub async fn persons_in_tenant(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, BatchProfileReadError> {
+    let tenant_id = tenant_of(ctx)?;
     if person_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -317,9 +323,10 @@ pub async fn persons_in_tenant(
 
 pub async fn person_exists(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<bool> {
+    let tenant_id = tenant_of(ctx)?;
     if person_id == EXCLUDED_PERSON {
         return Ok(false);
     }
@@ -334,9 +341,10 @@ pub async fn person_exists(
 
 pub async fn provisional_persons(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_ids: &[Uuid],
 ) -> anyhow::Result<HashSet<Uuid>> {
+    let tenant_id = tenant_of(ctx)?;
     if person_ids.is_empty() {
         return Ok(HashSet::new());
     }
@@ -377,9 +385,10 @@ pub async fn provisional_persons(
 
 pub async fn person_cards(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_ids: &[Uuid],
 ) -> anyhow::Result<HashMap<Uuid, PersonCard>> {
+    let tenant_id = tenant_of(ctx)?;
     if person_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -422,9 +431,10 @@ pub async fn person_cards(
 
 pub async fn current_profile_observations(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Vec<persons::Model>>, BatchProfileReadError> {
+    let tenant_id = tenant_of(ctx)?;
     if person_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -473,9 +483,10 @@ pub async fn current_profile_observations(
 
 pub async fn fetch_person_observations(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<Vec<persons::Model>> {
+    let tenant_id = tenant_of(ctx)?;
     let rows = persons::Entity::find()
         .filter(persons::Column::InsightTenantId.eq(tenant_id.as_bytes().to_vec()))
         .filter(persons::Column::PersonId.eq(person_id.as_bytes().to_vec()))
@@ -492,7 +503,7 @@ pub struct SourceIdRow {
 
 pub async fn current_source_ids_for_person(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<Vec<SourceIdRow>> {
     const SQL: &str = r"
@@ -516,6 +527,7 @@ pub async fn current_source_ids_for_person(
         ORDER BY insight_source_type, insight_source_id
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -554,7 +566,7 @@ pub struct OrgChartParentEdge {
 
 pub async fn current_parents_for_child(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     child_person_id: Uuid,
 ) -> anyhow::Result<Vec<OrgChartEdge>> {
     const SQL: &str = r"
@@ -567,6 +579,7 @@ pub async fn current_parents_for_child(
         ORDER BY insight_source_type, insight_source_id
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -593,9 +606,10 @@ pub async fn current_parents_for_child(
 
 pub async fn current_parents_for_children(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     child_person_ids: &[Uuid],
 ) -> Result<Vec<OrgChartParentEdge>, BatchProfileReadError> {
+    let tenant_id = tenant_of(ctx)?;
     if child_person_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -648,7 +662,7 @@ pub struct OrgChartChildEdge {
 
 pub async fn current_children_for_parent(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     parent_person_id: Uuid,
 ) -> anyhow::Result<Vec<OrgChartChildEdge>> {
     const SQL: &str = r"
@@ -660,6 +674,7 @@ pub async fn current_children_for_parent(
         ORDER BY insight_source_type, insight_source_id, child_person_id
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,

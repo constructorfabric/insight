@@ -29,7 +29,6 @@ pub async fn get_forest(
     Query(params): Query<SubchartParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let caller = require_caller(&ctx)?;
-    let tenant = ctx.subject_tenant_id();
     let max_depth = Some(effective_depth(
         validate_depth(params.depth)?,
         state.config.max_depth,
@@ -39,7 +38,7 @@ pub async fn get_forest(
 
     let flat = subchart_repo::get_forest_flat(
         &state.db,
-        tenant,
+        &ctx,
         caller,
         source,
         max_depth,
@@ -60,7 +59,6 @@ pub async fn get_subchart(
     Query(params): Query<SubchartParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let caller = require_caller(&ctx)?;
-    let tenant = ctx.subject_tenant_id();
     let max_depth = Some(effective_depth(
         validate_depth(params.depth)?,
         state.config.max_depth,
@@ -70,7 +68,7 @@ pub async fn get_subchart(
 
     let can_see = subchart_repo::is_target_in_visible_set(
         &state.db,
-        tenant,
+        &ctx,
         caller,
         person_id,
         source,
@@ -84,7 +82,7 @@ pub async fn get_subchart(
     }
 
     let flat =
-        subchart_repo::get_subchart_flat(&state.db, tenant, person_id, source, max_depth, valid_at)
+        subchart_repo::get_subchart_flat(&state.db, &ctx, person_id, source, max_depth, valid_at)
             .await
             .map_err(read_err)?;
     match assemble_forest(flat).into_iter().next() {

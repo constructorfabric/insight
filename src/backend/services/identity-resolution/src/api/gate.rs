@@ -71,17 +71,12 @@ pub(crate) async fn holds_admin(
     ctx: &SecurityContext,
     caller: Uuid,
 ) -> Result<bool, CanonicalError> {
-    roles_repo::has_active_role(
-        db,
-        ctx.subject_tenant_id(),
-        caller,
-        roles_repo::ADMIN_ROLE_ID,
-    )
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "admin role check failed");
-        CanonicalError::internal("failed to verify caller permissions").create()
-    })
+    roles_repo::has_active_role(db, ctx, caller, roles_repo::ADMIN_ROLE_ID)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "admin role check failed");
+            CanonicalError::internal("failed to verify caller permissions").create()
+        })
 }
 
 #[cfg(test)]

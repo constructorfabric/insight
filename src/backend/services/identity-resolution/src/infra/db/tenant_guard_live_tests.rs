@@ -15,7 +15,7 @@ async fn a_tenant_beside_other_tenants_is_not_reported() -> TestResult {
     f.person(&format!("ours.{}@guard.test", f.tenant.simple()))
         .await?;
 
-    let found = seed_repo::other_tenant_only(&f.db, f.tenant).await?;
+    let found = seed_repo::other_tenant_only(&f.db, &f.service_ctx()?).await?;
 
     assert_eq!(
         found, None,
@@ -34,7 +34,7 @@ async fn a_tenant_without_persons_beside_another_is_reported() -> TestResult {
         .person(&format!("elsewhere.{}@guard.test", other.tenant.simple()))
         .await?;
 
-    let found = seed_repo::other_tenant_only(&f.db, f.tenant).await?;
+    let found = seed_repo::other_tenant_only(&f.db, &f.service_ctx()?).await?;
 
     assert!(
         found.is_some_and(|t| t != f.tenant),
