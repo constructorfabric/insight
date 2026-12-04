@@ -260,7 +260,8 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 | Component | What it does today | Change |
 |---|---|---|
 | Keycloak config job (`INSIGHT_TENANT_ID`) | Pins one tenant in the identity provider mappers of the realm. | Read the registry. Create one registration for each identity provider of each tenant, with the tenant of that registration pinned. |
-| authenticator `oidc.defaultTenantId` | Uses the default when a token has no tenant. | Remove the fallback. Refuse a token with no tenant. |
+| authenticator: sign-in | Done ([#292](https://github.com/hello1101n/insight/pull/292)). Takes the tenant only from the id_token claim. It refuses a token with no tenant claim or a claim that is not a UUID. The chart no longer passes the tenant to it. | None. |
+| authenticator: service tokens | The chart gives a service principal with no `tenants` list the chart tenant. | Make `tenants` required on each principal, or set it from the tenant create operation. |
 | identity-resolution: login bootstrap | Creates a person at the first sign-in only when the tenant of the token is the configured tenant. It refuses every other tenant. | Use the tenant of the token. Remove the configured tenant. |
 | identity-resolution: bootstrap admin | Creates the first admin in the default tenant. | Create the first admin in the tenant create operation, for each tenant. |
 | field-value-map loader | Done ([#232](https://github.com/hello1101n/insight/pull/232)). Each bundle loads under its own tenant. | None. |
