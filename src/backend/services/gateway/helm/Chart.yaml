@@ -2,5 +2,5 @@ apiVersion: v2
 name: insight-gateway
 description: Insight gateway — OpenResty edge (routing, cookie-to-JWT exchange, header hygiene, HSTS)
 version: 0.1.0
-appVersion: "2026.12.05.11.40-f8e0259"
+appVersion: "2026.12.05.18.49-b8e6bea"
 type: application

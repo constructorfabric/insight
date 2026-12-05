@@ -2,5 +2,5 @@ apiVersion: v2
 name: insight-identity-resolution
 description: Insight Identity Resolution (epic #1602)
 version: 0.2.0
-appVersion: "2026.12.05.14.04-e87cdd2"
+appVersion: "2026.12.05.18.49-b8e6bea"
 type: application
