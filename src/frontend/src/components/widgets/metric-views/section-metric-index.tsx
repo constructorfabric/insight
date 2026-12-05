@@ -57,6 +57,7 @@ export function SectionMetricIndex({
             <dt className={cn("min-w-0 truncate", TEXT_NAME)}>
               <MetricName metric={metric} truncate />
             </dt>
+            {/* INVARIANT: 26rem is the readings' 368px (w-32, w-28, the peer mark's 112px, two gaps) plus a name floor. */}
             <dd className="ms-auto flex min-w-0 flex-wrap items-baseline justify-end gap-2 tabular-nums">
               <span className={cn("w-auto text-right @min-[26rem]:w-32", TEXT_BODY)}>
                 {formatMetricValue(

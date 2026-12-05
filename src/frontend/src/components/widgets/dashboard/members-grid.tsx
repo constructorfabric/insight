@@ -55,6 +55,7 @@ import {
   withOwnTarget,
 } from "@/components/metric-evidence-context";
 
+// INVARIANT: every step leaves room for the names plus one `METRIC_COL_PX` column inside its container.
 const MEMBER_COL_WIDTH =
   "[--member-col:9rem] @min-[26rem]:[--member-col:12rem] @min-[32rem]:[--member-col:16rem]";
 

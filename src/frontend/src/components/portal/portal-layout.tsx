@@ -57,6 +57,7 @@ export function PortalLayout() {
       >
         <PaneStateForLayout />
         <ShellSidebar />
+        {/* INVARIANT: `isolate` keeps the inset's stacking, sticky topbar included, under the fixed sidebar. */}
         <SidebarInset
           id={CONTENT_ID}
           data-scroll-restoration-id={CONTENT_ID}

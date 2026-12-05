@@ -39,6 +39,7 @@ import {
   usePersonSectionCohort,
   usePersonSectionCollection,
   usePersonSectionStandings,
+  type SectionStanding,
 } from "@/lib/portal/use-person-sections";
 import {
   collectionSetPending,
@@ -213,11 +214,8 @@ export function MetricGroupsView({
 
   const renderedHeadlineKeys = new Set(tiles.map((t) => t.key));
 
-  const blank = showKpis
-    ? sectionStandings.filter((st) => !st.isPending && !st.hasData)
-    : [];
-  const unmeasured = blank.filter((st) => !st.peersHaveData).map((st) => st.title);
-  const inactive = blank.filter((st) => st.peersHaveData).map((st) => st.title);
+  const sectionTitles = (state: SectionStanding["state"]) =>
+    sectionStandings.filter((st) => st.state === state).map((st) => st.title);
 
   const attentionItems = showAttention
     ? orderAttentionItems(
@@ -261,7 +259,10 @@ export function MetricGroupsView({
         ) : null}
         {showKpis ? (
           <>
-            <PersonCoverage unmeasured={unmeasured} inactive={inactive} />
+            <PersonCoverage
+              unmeasured={sectionTitles("no_data_reaches_us")}
+              inactive={sectionTitles("nothing_recorded")}
+            />
             <section className="flex flex-col gap-3">
               <p className={cn("flex flex-wrap items-baseline gap-x-2", TEXT_EYEBROW)}>
                 At a glance

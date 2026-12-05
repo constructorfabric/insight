@@ -7,7 +7,6 @@ import {
   selectedMembers,
   type MemberSelection,
 } from "@/components/portal/member-selection";
-import { personDisplayName } from "@/lib/identities/person-display";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
 import {
   MembersGrid,
@@ -37,7 +36,6 @@ import {
   usePortalScope,
   usePortalSlice,
 } from "@/lib/portal/portal-nav";
-import type { TeamMember } from "@/types/insight";
 import { isAdditive } from "@/lib/portal/metric-stats";
 import { useCohortLabel } from "@/lib/portal/use-cohort-label";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
@@ -99,20 +97,8 @@ export function TeamStateView() {
   const orgScope = useOrgScope();
   const portalScope = usePortalScope();
   const { setScope } = usePortalNavActions();
-  const { pivot, roster } = orgScope;
+  const { pivot, members } = orgScope;
 
-  const members = useMemo<TeamMember[]>(
-    () => [
-      ...(pivot
-        ? [{ person_id: pivot.person_id, name: personDisplayName(pivot) }]
-        : []),
-      ...(roster ?? []).map((entry) => ({
-        person_id: entry.person_id,
-        name: personDisplayName(entry),
-      })),
-    ],
-    [pivot, roster],
-  );
   const memberIds = useMemo(
     () => members.map((m) => normalizePersonId(m.person_id)),
     [members],

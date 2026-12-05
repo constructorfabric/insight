@@ -4,7 +4,6 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { PANE_ITEM_COMING_SOON } from "@/lib/portal/aicost-configs";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
-import { personDisplayName } from "@/lib/identities/person-display";
 import { MembersGrid } from "@/components/widgets/dashboard/members-grid";
 import {
   Table,
@@ -36,7 +35,6 @@ import { normalizePersonId } from "@/lib/metrics/entity";
 import {
   usePortalSlice,
 } from "@/lib/portal/portal-nav";
-import type { TeamMember } from "@/types/insight";
 import { useCohortLabel } from "@/lib/portal/use-cohort-label";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useMemberGridData } from "@/queries/member-grid";
@@ -122,20 +120,8 @@ export function AiCostView({ item }: { item: string | null }) {
   const { dateRange, compareTo } = usePortalPeriod();
 
   const orgScope = useOrgScope();
-  const { pivot, roster } = orgScope;
+  const { pivot, members } = orgScope;
 
-  const members = useMemo<TeamMember[]>(
-    () => [
-      ...(pivot
-        ? [{ person_id: pivot.person_id, name: personDisplayName(pivot) }]
-        : []),
-      ...(roster ?? []).map((entry) => ({
-        person_id: entry.person_id,
-        name: personDisplayName(entry),
-      })),
-    ],
-    [pivot, roster],
-  );
   const memberIds = useMemo(
     () => members.map((m) => normalizePersonId(m.person_id)),
     [members],

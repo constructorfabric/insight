@@ -45,8 +45,7 @@ describe("resolveScopeRoster", () => {
   it("defaults to the viewer's whole subtree", () => {
     const s = resolveScopeRoster(TREE, "p-ao", { root: null, directOnly: false });
     expect(s.label).toBe("Ao");
-    expect(s.rosterCount).toBe(5);
-    expect(s.scopeMemberCount).toBe(6);
+    expect(s.roster).toHaveLength(5);
   });
   it("scopes to a sub-lead's subtree", () => {
     const s = resolveScopeRoster(TREE, "p-ao", { root: "p-lead1", directOnly: false });
@@ -64,8 +63,27 @@ describe("resolveScopeRoster", () => {
       "p-ic1",
       "p-lead2",
     ]);
-    expect(s.rosterCount).toBe(2);
-    expect(s.scopeMemberCount).toBe(3);
+  });
+  it.each([
+    [
+      "the viewer's whole subtree",
+      { root: null, directOnly: false },
+      ["Ao", "Lead One", "IC One", "Lead Two", "IC Two", "IC Three"],
+    ],
+    [
+      "a sub-lead's subtree",
+      { root: "p-lead1", directOnly: false },
+      ["Lead One", "IC One", "Lead Two", "IC Two"],
+    ],
+    [
+      "a sub-lead's direct reports",
+      { root: "p-lead1", directOnly: true },
+      ["Lead One", "IC One", "Lead Two"],
+    ],
+    ["a pivot with no reports", { root: "p-ic3", directOnly: false }, ["IC Three"]],
+  ])("counts the pivot once, ahead of its reports, in %s", (_case, scope, names) => {
+    const s = resolveScopeRoster(TREE, "p-ao", scope);
+    expect(s.members.map((member) => member.name)).toEqual(names);
   });
   it("falls back to the viewer when root is outside the tree", () => {
     const s = resolveScopeRoster(TREE, "p-ao", { root: "p-stranger", directOnly: false });
@@ -124,8 +142,11 @@ describe("flatOrgScope", () => {
     const scope = flatOrgScope(roster);
 
     expect(scope.roster?.map((r) => r.person_id)).toEqual(["p-me", "p-b", "p-c"]);
-    expect(scope.rosterCount).toBe(3);
-    expect(scope.scopeMemberCount).toBe(3);
+    expect(scope.members).toEqual([
+      { person_id: "p-me", name: "Me" },
+      { person_id: "p-b", name: "Bea" },
+      { person_id: "p-c", name: "Cyd" },
+    ]);
   });
 
   it("offers no manager nodes and no direct-only cut", () => {
@@ -174,7 +195,6 @@ describe("flatOrgScope", () => {
     const scope = flatOrgScope(null);
 
     expect(scope.roster).toBeNull();
-    expect(scope.rosterCount).toBe(0);
-    expect(scope.scopeMemberCount).toBe(0);
+    expect(scope.members).toEqual([]);
   });
 });

@@ -2,8 +2,11 @@ import { useTranslation } from "react-i18next";
 
 import { resolveText } from "@/i18n/localized-text";
 import { visibleGroups, type GroupId } from "@/lib/insight/groups";
-import { groupHasData } from "@/lib/insight/group-data";
-import { partState, everObservedMetricKeys } from "@/lib/insight/coverage";
+import {
+  partState,
+  everObservedMetricKeys,
+  type PartState,
+} from "@/lib/insight/coverage";
 import { injectCohortPeer } from "@/lib/insight/within-team-peer";
 import { countableSignals } from "@/lib/insight/metric-containment";
 import {
@@ -25,17 +28,11 @@ import {
   type MetricCollectionResult,
 } from "@/queries/metric-results";
 
-export interface SectionStanding {
-  id: GroupId;
-  title: string;
-  status: Status;
-  phrase: string;
-  hasData: boolean;
-  peersHaveData: boolean;
-  isPending: boolean;
-  isError: boolean;
-  refetch: () => void;
-}
+export type SectionStanding = { id: GroupId; title: string } & (
+  | { state: "pending" }
+  | { state: "reads"; status: Status; phrase: string }
+  | { state: Exclude<PartState, "reads"> }
+);
 
 const CLOSED_ENTITY = { type: "person" as const, ids: [] as string[] };
 
@@ -103,13 +100,20 @@ export function usePersonSectionStandings(personId: string): SectionStanding[] {
 
   const reachable = everObservedMetricKeys(definitions.data?.metrics ?? []);
 
-  return groups.map((def) => {
+  return groups.map((def): SectionStanding => {
+    const section = { id: def.id, title: resolveText(t, def.title) };
     const result = groupData.get(def.id);
+    if (definitions.isPending || !result || result.isPending) {
+      return { ...section, state: "pending" };
+    }
+
     const cohort = cohortGroup.get(def.id);
     const byKey =
-      result && cohortIds.length && cohort
+      cohortIds.length && cohort
         ? injectCohortPeer(result.byKey, cohort.byKey, cohortIds)
-        : (result?.byKey ?? new Map());
+        : result.byKey;
+    const part = partState(def, byKey, entityId, reachable);
+    if (part !== "reads") return { ...section, state: part };
 
     const ranks = def.collection.metrics.flatMap((m) => {
       const metric = byKey.get(m.key);
@@ -134,19 +138,10 @@ export function usePersonSectionStandings(personId: string): SectionStanding[] {
     );
 
     return {
-      id: def.id,
-      title: resolveText(t, def.title),
+      ...section,
+      state: "reads",
       status: gradeSectionStanding(counts),
       phrase: sectionStandingPhrase(counts),
-      hasData: groupHasData(def, byKey, entityId),
-      peersHaveData:
-        partState(def, byKey, entityId, reachable) !== "no_data_reaches_us",
-      isPending: definitions.isPending || (result?.isPending ?? true),
-      isError: definitions.isError || (result?.isError ?? false),
-      refetch: () => {
-        void definitions.refetch();
-        result?.refetch();
-      },
     };
   });
 }

@@ -7,7 +7,6 @@ import { resolveText } from "@/i18n/localized-text";
 import { MetricName } from "@/components/widgets/metric-name";
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { AttentionList } from "@/components/portal/attention-list";
-import { personDisplayName } from "@/lib/identities/person-display";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
 import {
@@ -190,21 +189,11 @@ export function DomainLensView({
 
   const orgScope = useOrgScope();
   const { isFlat } = useVisibilityPolicy();
-  const { pivot, roster } = orgScope;
+  const { pivot, members: scopeMembers } = orgScope;
   const members = useMemo<TeamMember[]>(
     () =>
-      personId
-        ? [{ person_id: personId, name: OWN_NAME }]
-        : [
-            ...(pivot
-              ? [{ person_id: pivot.person_id, name: personDisplayName(pivot) }]
-              : []),
-            ...(roster ?? []).map((entry) => ({
-              person_id: entry.person_id,
-              name: personDisplayName(entry),
-            })),
-          ],
-    [personId, pivot, roster]
+      personId ? [{ person_id: personId, name: OWN_NAME }] : scopeMembers,
+    [personId, scopeMembers]
   );
   const memberIds = useMemo(
     () => members.map((m) => normalizePersonId(m.person_id)),

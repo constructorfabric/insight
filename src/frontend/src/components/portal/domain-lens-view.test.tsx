@@ -35,7 +35,6 @@ const mocks = vi.hoisted(() => ({
     isError: false,
     refetch: vi.fn(),
   },
-  call: 0,
   requested: [] as Array<{
     metrics: Array<{
       key: string;
@@ -45,13 +44,20 @@ const mocks = vi.hoisted(() => ({
   }>,
   definitions: [] as unknown[],
   dateRange: { from: "2026-07-20", to: "2026-07-26" },
-  collections: [] as Array<{
-    byKey: Map<string, NormalizedMetricResult>;
-    isPending: boolean;
-    isError: boolean;
-    refetch: () => void;
-  }>,
+  collections: {} as Partial<
+    Record<
+      CollectionKind,
+      {
+        byKey: Map<string, NormalizedMetricResult>;
+        isPending: boolean;
+        isError: boolean;
+        refetch: () => void;
+      }
+    >
+  >,
 }));
+
+type CollectionKind = "trend" | "breakdown" | "histogram" | "rollup" | "hours";
 
 vi.mock("@/auth", () => ({
   useViewer: () => ({ email: "boss@x", personId: mocks.personId }),
@@ -89,15 +95,11 @@ vi.mock("@/queries/visible-roster", () => ({
 vi.mock("@/queries/member-grid", () => ({
   useMemberGridData: () => mocks.grid,
 }));
-const COLLECTION_CALLS = 5;
 vi.mock("@/queries/metric-results", () => ({
-  useMetricCollection: (collection: unknown) => {
-    mocks.requested.push(
-      collection as (typeof mocks.requested)[number],
-    );
-    const r = mocks.collections[mocks.call % COLLECTION_CALLS] ?? emptyCollection();
-    mocks.call += 1;
-    return r;
+  useMetricCollection: (collection: (typeof mocks.requested)[number]) => {
+    mocks.requested.push(collection);
+    const kind = collectionKind(collection);
+    return (kind && mocks.collections[kind]) ?? emptyCollection();
   },
   useUnattributedShares: (_keys: readonly string[], anchor: string | null) => {
     mocks.unattributedAnchors.push(anchor);
@@ -155,6 +157,24 @@ import { EvidenceDialogContext } from "@/components/metric-evidence-context";
 import type { LensConfig } from "@/lib/portal/lens-configs";
 import { DomainLensView } from "./domain-lens-view";
 
+function collectionKind(
+  collection: (typeof mocks.requested)[number]
+): CollectionKind | null {
+  const view = collection.metrics[0]?.views[0] as
+    | { view: string; dimensions?: string[] }
+    | undefined;
+  switch (view?.view) {
+    case "timeseries":
+      return view.dimensions ? "hours" : "trend";
+    case "breakdown":
+    case "histogram":
+    case "rollup":
+      return view.view;
+    default:
+      return null;
+  }
+}
+
 function emptyCollection() {
   return {
     byKey: new Map<string, NormalizedMetricResult>(),
@@ -210,7 +230,7 @@ function seedHappyOrg() {
   mocks.grid.previousByKey = new Map([
     ["t.commits", metric("t.commits", [[pid("a"), 20], [pid("b"), 40], [pid("c"), 60], [pid("d"), 80]])],
   ]);
-  mocks.collections = [emptyCollection(), emptyCollection(), emptyCollection()];
+  mocks.collections = {};
 }
 
 const HEADLINE_CONFIG: LensConfig = {
@@ -220,7 +240,6 @@ const HEADLINE_CONFIG: LensConfig = {
 };
 
 beforeEach(() => {
-  mocks.call = 0;
   mocks.requested = [];
   mocks.isAdmin = false;
   mocks.unattributed = new Map();
@@ -874,7 +893,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
         ]),
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection()];
+    mocks.collections = { breakdown: comp };
     render(
       <DomainLensView
         config={{
@@ -903,7 +922,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
         ]),
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection()];
+    mocks.collections = { breakdown: comp };
     render(
       <DomainLensView
         config={{
@@ -963,7 +982,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
         ]),
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection()];
+    mocks.collections = { breakdown: comp };
     mocks.grid.byKey = new Map([
       [
         "t.commits",
@@ -1051,7 +1070,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
         ]),
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection()];
+    mocks.collections = { breakdown: comp };
     mocks.grid.byKey = new Map([
       [
         "t.commits",
@@ -1137,7 +1156,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
           ]),
         },
       } as never);
-      mocks.collections = [emptyCollection(), comp, emptyCollection()];
+      mocks.collections = { breakdown: comp };
       mocks.grid.byKey = new Map([
         ["git.lines_added", drillable("git.lines_added", "Lines added")],
         ...(commitsReadable
@@ -1246,7 +1265,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
         ]),
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection()];
+    mocks.collections = { breakdown: comp };
     render(
       <DomainLensView
         config={{
@@ -1271,7 +1290,7 @@ describe("composition (rule 7: only real server dimensions)", () => {
   it("shows a retryable error card when the breakdown request fails", () => {
     const comp = emptyCollection();
     comp.isError = true;
-    mocks.collections = [emptyCollection(), comp, emptyCollection()];
+    mocks.collections = { breakdown: comp };
     render(
       <DomainLensView
         config={{
@@ -1435,7 +1454,7 @@ function trendWorld() {
       }),
     ],
   ]);
-  mocks.collections = [trend, emptyCollection(), emptyCollection()];
+  mocks.collections = { trend };
 }
 
 function openedDrilldown(): {
@@ -1513,7 +1532,7 @@ describe("trend lines hold only buckets the range covers whole", () => {
         }),
       ],
     ]);
-    mocks.collections = [trend, emptyCollection(), emptyCollection()];
+    mocks.collections = { trend };
   }
 
   function plottedDates(): Record<string, string[]> {
@@ -1579,7 +1598,10 @@ describe("trend lines hold only buckets the range covers whole", () => {
       trendOver(buckets);
       render(<DomainLensView config={CONFIG} />);
 
-      expect(mocks.requested[0]?.metrics[0]?.views).toEqual([
+      const trendRequest = mocks.requested.find(
+        (collection) => collectionKind(collection) === "trend"
+      );
+      expect(trendRequest?.metrics[0]?.views).toEqual([
         { view: "timeseries", bucket },
       ]);
       expect(plottedDates(), `plotted buckets for ${range.from}..${range.to}`).toEqual({
@@ -1654,7 +1676,7 @@ describe("dimension-table (rollup: one row per dimension value)", () => {
         { computation: "median" },
       ),
     );
-    mocks.collections = [emptyCollection(), emptyCollection(), emptyCollection(), table];
+    mocks.collections = { rollup: table };
     render(<DomainLensView config={TABLE_CONFIG} />);
 
     expect(screen.getByText("Repositories ranked · 3 repositories")).toBeInTheDocument();
@@ -1678,7 +1700,7 @@ describe("dimension-table (rollup: one row per dimension value)", () => {
         ["src-b:org/app", "org/app", 10, 1],
       ]),
     );
-    mocks.collections = [emptyCollection(), emptyCollection(), emptyCollection(), table];
+    mocks.collections = { rollup: table };
     render(<DomainLensView config={TABLE_CONFIG} />);
 
     const rows = screen.getAllByRole("row").slice(1);
@@ -1690,7 +1712,7 @@ describe("dimension-table (rollup: one row per dimension value)", () => {
   it("renders nothing for a single row (empty-shell rule)", () => {
     const table = emptyCollection();
     table.byKey.set("t.commits", rollup("t.commits", [["r1", "org/one", 40, 3]]));
-    mocks.collections = [emptyCollection(), emptyCollection(), emptyCollection(), table];
+    mocks.collections = { rollup: table };
     render(<DomainLensView config={TABLE_CONFIG} />);
     expect(screen.queryByText(/Repositories ranked/)).not.toBeInTheDocument();
   });
@@ -1706,12 +1728,7 @@ describe("dimension-table (rollup: one row per dimension value)", () => {
         ["r3", "org/three", 10, 1],
       ])
     );
-    mocks.collections = [
-      emptyCollection(),
-      emptyCollection(),
-      emptyCollection(),
-      table,
-    ];
+    mocks.collections = { rollup: table };
     render(<DomainLensView config={TABLE_CONFIG} />);
 
     expect(screen.queryByText("org/three")).not.toBeInTheDocument();
@@ -1725,7 +1742,7 @@ describe("dimension-table (rollup: one row per dimension value)", () => {
   it("shows a retryable error card when the rollup request fails", () => {
     const table = emptyCollection();
     table.isError = true;
-    mocks.collections = [emptyCollection(), emptyCollection(), emptyCollection(), table];
+    mocks.collections = { rollup: table };
     render(<DomainLensView config={TABLE_CONFIG} />);
     expect(screen.getByText(/unable to load/i)).toBeInTheDocument();
   });
@@ -1770,7 +1787,7 @@ describe("ownership (concentration risk per dimension value)", () => {
         ],
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection(), emptyCollection()];
+    mocks.collections = { breakdown: comp };
     render(<DomainLensView config={OWNERSHIP_CONFIG} />);
 
     expect(screen.getByText("Ownership concentration")).toBeInTheDocument();
@@ -1799,12 +1816,7 @@ describe("ownership (concentration risk per dimension value)", () => {
         ],
       },
     } as never);
-    mocks.collections = [
-      emptyCollection(),
-      comp,
-      emptyCollection(),
-      emptyCollection(),
-    ];
+    mocks.collections = { breakdown: comp };
     render(<DomainLensView config={OWNERSHIP_CONFIG} />);
 
     expect(screen.queryByText(/Top person ·/)).not.toBeInTheDocument();
@@ -1828,12 +1840,7 @@ describe("ownership (concentration risk per dimension value)", () => {
         ]),
       },
     } as never);
-    mocks.collections = [
-      emptyCollection(),
-      comp,
-      emptyCollection(),
-      emptyCollection(),
-    ];
+    mocks.collections = { breakdown: comp };
     render(<DomainLensView config={OWNERSHIP_CONFIG} />);
 
     const hidden = repos[repos.length - 1]!;
@@ -1853,7 +1860,7 @@ describe("ownership (concentration risk per dimension value)", () => {
         values: [breakdownRow(pid("a"), "alpha", 70)],
       },
     } as never);
-    mocks.collections = [emptyCollection(), comp, emptyCollection(), emptyCollection()];
+    mocks.collections = { breakdown: comp };
     render(<DomainLensView config={OWNERSHIP_CONFIG} />);
     expect(screen.queryByText("Ownership concentration")).not.toBeInTheDocument();
   });
@@ -1913,23 +1920,19 @@ describe("descending into one dimension value", () => {
 
   it("opens the value from a table row and comes back through the breadcrumb", async () => {
     const user = userEvent.setup();
-    mocks.collections = [
-      emptyCollection(),
-      emptyCollection(),
-      emptyCollection(),
-      rollupOf([
+    mocks.collections = {
+      rollup: rollupOf([
         ["src:acme/api", "acme/api", 60, 3],
         ["src:acme/web", "acme/web", 40, 2],
       ]),
-      emptyCollection(),
-    ];
+    };
     render(<DomainLensView config={SCOPED_CONFIG} />);
 
     await user.click(screen.getByRole("button", { name: "acme/api" }));
     expect(portalRouter.search.repo).toBe("src:acme/api");
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "acme/api" }),
+      screen.getByRole("heading", { level: 1, name: /acme\/api/ }),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("Repositories ranked · 2 repositories"),
@@ -1971,13 +1974,7 @@ describe("descending into one dimension value", () => {
         })),
       },
     } as never);
-    mocks.collections = [
-      emptyCollection(),
-      emptyCollection(),
-      emptyCollection(),
-      emptyCollection(),
-      hours,
-    ];
+    mocks.collections = { hours };
     mocks.grid.byKey = new Map([
       [
         "t.commits",
@@ -2060,13 +2057,7 @@ describe("descending into one dimension value", () => {
         })),
       },
     } as never);
-    mocks.collections = [
-      emptyCollection(),
-      emptyCollection(),
-      emptyCollection(),
-      emptyCollection(),
-      hours,
-    ];
+    mocks.collections = { hours };
     act(() => portalRouter.set({ repo: "src:acme/api" }));
     render(<DomainLensView config={SCOPED_CONFIG} />);
 

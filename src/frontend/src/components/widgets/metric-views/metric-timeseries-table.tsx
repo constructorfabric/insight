@@ -54,6 +54,7 @@ const NO_GUTTERS = { start: false, end: false };
 
 const NEARLY_A_FRAME = 0.8;
 
+// INVARIANT: the end gutter stacks three controls in about 104px of height; every caller renders the table taller.
 const SIDE_CHROME: Record<
   Side,
   { icon: typeof ChevronLeft; label: string; place: string }

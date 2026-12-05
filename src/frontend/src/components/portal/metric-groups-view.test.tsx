@@ -33,12 +33,13 @@ const mocks = vi.hoisted(() => ({
     compareTo?: { from: string; to: string };
   }>,
   collectionEntities: [] as Array<{ type: string; ids?: string[] }>,
+  definitions: [] as unknown[],
 }));
 
 vi.mock("@/queries/metric-definitions", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   useMetricDefinitionsResponse: () => ({
-    data: { metrics: [] },
+    data: { metrics: mocks.definitions },
     isPending: false,
     isError: false,
   }),
@@ -149,6 +150,7 @@ beforeEach(() => {
   mocks.cohort = [];
   mocks.collectionEntities = [];
   mocks.setCalls.length = 0;
+  mocks.definitions = [];
   seedSet();
 });
 
@@ -261,5 +263,26 @@ describe("MetricGroupsView", () => {
     await userEvent.click(screen.getAllByTestId("kpi-tile")[0]!);
     expect(onSelect).toHaveBeenCalled();
     expect(screen.queryByTestId("drilldown-git_output")).not.toBeInTheDocument();
+  });
+
+  it("names a section nothing feeds apart from one this person was quiet in, and no section still loading", () => {
+    mocks.definitions = [
+      {
+        metric_key: GROUP_METRIC.git_output,
+        is_enabled: true,
+        schema_status: "ok",
+        schema_error_code: null,
+        last_observed_date: "2026-07-26",
+      },
+    ];
+    seedSet({}, { withData: false });
+
+    render(<MetricGroupsView personId="p@x" groupIds={GROUPS} content="glance" />);
+
+    const note = screen.getByText(/^No data source is connected for Collaboration —/);
+    expect(note).toHaveTextContent(/Nothing recorded in Git output this period\./);
+    for (const loading of ["Task delivery", "AI adoption", "Wiki"]) {
+      expect(note, `should not name loading section: ${loading}`).not.toHaveTextContent(loading);
+    }
   });
 });

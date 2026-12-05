@@ -18,19 +18,13 @@ import {
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SectionStanding } from "@/lib/portal/use-person-sections";
+
 import "@/i18n";
 
 const mocks = vi.hoisted(() => ({
   isFlat: false,
-  standings: [] as Array<{
-    id: string;
-    title: string;
-    status: string;
-    phrase: string;
-    hasData: boolean;
-    peersHaveData: boolean;
-    isPending: boolean;
-  }>,
+  standings: [] as SectionStanding[],
   isAdmin: false,
   canSeeOthers: true,
   reachPending: false,
@@ -406,11 +400,9 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
+        state: "reads",
         status: "bad",
         phrase: "4 of 6 behind peers",
-        hasData: true,
-        peersHaveData: true,
-        isPending: false,
       },
     ];
     pane();
@@ -424,11 +416,7 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
-        status: "neutral",
-        phrase: "no comparison",
-        hasData: false,
-        peersHaveData: true,
-        isPending: false,
+        state: "nothing_recorded",
       },
     ];
     pane();
@@ -442,11 +430,7 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
-        status: "neutral",
-        phrase: "no comparison",
-        hasData: false,
-        peersHaveData: false,
-        isPending: false,
+        state: "no_data_reaches_us",
       },
     ];
     pane();
@@ -462,11 +446,7 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
-        status: "neutral",
-        phrase: "",
-        hasData: false,
-        peersHaveData: true,
-        isPending: true,
+        state: "pending",
       },
     ];
     pane();

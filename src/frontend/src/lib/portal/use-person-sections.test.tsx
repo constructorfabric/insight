@@ -115,6 +115,7 @@ function standings() {
 }
 
 beforeEach(() => {
+  mocks.definitions = [];
   mocks.byKey = new Map();
   mocks.isPending = false;
   mocks.cohort = [];
@@ -158,22 +159,23 @@ describe("usePersonSectionCollection", () => {
 describe("usePersonSectionStandings", () => {
   it("marks a section whose metric sits below its cohort", () => {
     mocks.byKey = normalizeMetricResults([metric("git.default_branch_commits", 1, 20)]);
-    const git = standings().find((s) => s.id === "git_output")!;
-    expect(git.hasData).toBe(true);
-    expect(git.status).toBe("warn");
-    expect(git.phrase).toContain("behind peers");
+    expect(standings().find((s) => s.id === "git_output")).toMatchObject({
+      state: "reads",
+      status: "warn",
+      phrase: expect.stringContaining("behind peers"),
+    });
   });
 
   it("counts a measured zero as data — it is a finding, not a gap", () => {
     mocks.byKey = normalizeMetricResults([metric("git.default_branch_commits", 0, 20)]);
-    expect(standings().find((s) => s.id === "git_output")!.hasData).toBe(true);
+    expect(standings().find((s) => s.id === "git_output")!.state).toBe("reads");
   });
 
   it("reports no data when nothing in the section has a value", () => {
     mocks.byKey = normalizeMetricResults([metric("git.default_branch_commits", null, 20)]);
-    const git = standings().find((s) => s.id === "git_output")!;
-    expect(git.hasData).toBe(false);
-    expect(git.phrase).toBe("no comparison");
+    expect(standings().find((s) => s.id === "git_output")!.state).toBe(
+      "no_data_reaches_us"
+    );
   });
 
   it("separates a section this person is absent from one nobody is measured in", () => {
@@ -188,8 +190,8 @@ describe("usePersonSectionStandings", () => {
         last_observed_date: "2026-07-26",
       },
     ];
-    expect(standings().find((s) => s.id === "git_output")!.peersHaveData).toBe(
-      true
+    expect(standings().find((s) => s.id === "git_output")!.state).toBe(
+      "nothing_recorded"
     );
 
     mocks.definitions = [
@@ -201,8 +203,8 @@ describe("usePersonSectionStandings", () => {
         last_observed_date: null,
       },
     ];
-    expect(standings().find((s) => s.id === "git_output")!.peersHaveData).toBe(
-      false
+    expect(standings().find((s) => s.id === "git_output")!.state).toBe(
+      "no_data_reaches_us"
     );
   });
 
@@ -217,14 +219,14 @@ describe("usePersonSectionStandings", () => {
         last_observed_date: "2026-07-26",
       },
     ];
-    expect(standings().find((s) => s.id === "git_output")!.peersHaveData).toBe(
-      true
+    expect(standings().find((s) => s.id === "git_output")!.state).toBe(
+      "nothing_recorded"
     );
   });
 
   it("stays pending while the queries are, so the nav shows no mark yet", () => {
     mocks.isPending = true;
-    expect(standings().every((s) => s.isPending)).toBe(true);
+    expect(standings().every((s) => s.state === "pending")).toBe(true);
   });
 
   it("covers every section, including ones the response never mentions", () => {
@@ -236,7 +238,7 @@ describe("while the definition listing is still loading", () => {
   it("claims nothing about any section", () => {
     mocks.definitionsPending = true;
     mocks.byKey = normalizeMetricResults([metric("git.default_branch_commits", null, 20)]);
-    expect(standings().every((s) => s.isPending)).toBe(true);
+    expect(standings().every((s) => s.state === "pending")).toBe(true);
     mocks.definitionsPending = false;
   });
 });

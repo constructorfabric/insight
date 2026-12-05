@@ -234,8 +234,7 @@ describe("usePersonCohort", () => {
 describe("useOrgScope", () => {
   it("resolves the viewer's subtree with counts and pivot id", () => {
     const { result } = renderHook(() => useOrgScope());
-    expect(result.current.rosterCount).toBe(3);
-    expect(result.current.scopeMemberCount).toBe(4);
+    expect(result.current.members.map((m) => m.person_id)).toEqual([BOSS, A, B, C]);
     expect(result.current.pivotPersonId).toBe(BOSS);
     expect(result.current.isLoading).toBe(false);
   });
@@ -244,8 +243,7 @@ describe("useOrgScope", () => {
     act(() => portalRouter.set({ scope: B }));
     const { result } = renderHook(() => useOrgScope());
     expect(result.current.pivotPersonId).toBe(B);
-    expect(result.current.rosterCount).toBe(0);
-    expect(result.current.scopeMemberCount).toBe(1);
+    expect(result.current.members.map((m) => m.person_id)).toEqual([B]);
   });
 
   it("surfaces identity errors and delegates refetch", () => {

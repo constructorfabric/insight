@@ -1,4 +1,5 @@
 import { Layers, LayoutGrid, Search, User } from "lucide-react";
+import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -31,6 +32,7 @@ import type { ZoneNav } from "@/lib/portal/use-zone-nav";
 import {
   usePersonSectionStandings,
   useSelectedPersonSection,
+  type SectionStanding,
 } from "@/lib/portal/use-person-sections";
 import { STATUS_BG_CLASS } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -135,6 +137,26 @@ function WorkChart() {
   );
 }
 
+function sectionCue(
+  standing: SectionStanding | undefined,
+  t: TFunction
+): { title: string; mark: string } | null {
+  switch (standing?.state) {
+    case undefined:
+    case "pending":
+      return null;
+    case "reads":
+      return { title: standing.phrase, mark: STATUS_BG_CLASS[standing.status] };
+    case "nothing_recorded":
+      return { title: t("nav.no_data_period"), mark: "bg-muted-foreground/30" };
+    case "no_data_reaches_us":
+      return {
+        title: t("nav.no_source_connected"),
+        mark: "border border-muted-foreground/40",
+      };
+  }
+}
+
 function PersonSectionsNav() {
   const { t } = useTranslation();
   const { setItem } = usePortalNavActions();
@@ -163,7 +185,7 @@ function PersonSectionsNav() {
             </SidebarMenuButton>
           </SidebarMenuItem>
           {groups.map((g) => {
-            const standing = standingById.get(g.id as string);
+            const cue = sectionCue(standingById.get(g.id as string), t);
             return (
               <SidebarMenuItem key={g.id}>
                 <SidebarMenuButton
@@ -176,28 +198,13 @@ function PersonSectionsNav() {
                     setItem(g.id);
                     dismiss();
                   }}
-                  title={
-                    standing == null || standing.isPending
-                      ? undefined
-                      : standing.hasData
-                        ? standing.phrase
-                        : standing.peersHaveData
-                          ? t("nav.no_data_period")
-                          : t("nav.no_source_connected")
-                  }
+                  title={cue?.title}
                 >
                   <Layers />
                   <span className="min-w-0 flex-1 truncate">{resolveText(t, g.title)}</span>
-                  {standing && !standing.isPending ? (
+                  {cue ? (
                     <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        standing.hasData
-                          ? STATUS_BG_CLASS[standing.status]
-                          : standing.peersHaveData
-                            ? "bg-muted-foreground/30"
-                            : "border border-muted-foreground/40"
-                      )}
+                      className={cn("size-1.5 shrink-0 rounded-full", cue.mark)}
                       aria-hidden
                     />
                   ) : null}

@@ -40,6 +40,7 @@ export function stackColor(index: number, tone?: SeriesTone): string {
 
 // WORKAROUND: Recharts reads a dotted `dataKey` as a path, so a series value is never a key.
 // INVARIANT: with gaps, a series with no value at an x holds null there, so a line breaks instead of dropping to 0.
+// INVARIANT: the keys added here hold a `-`, which no `as_name` can, so none overwrites a column.
 export function stacks(
   result: MetricResult,
   x: string,

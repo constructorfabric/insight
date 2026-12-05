@@ -50,6 +50,7 @@ function ViewFilters() {
   const { team, change, weeks } = usePortalSearch();
 
   return (
+    // WORKAROUND: `justify-end` in a horizontal scroller pushes the overflow past the start edge, out of scroll reach.
     <div
       role="group"
       aria-label={t("common.cohort.filters")}

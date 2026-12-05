@@ -15,7 +15,7 @@ import type { PeopleListItem } from "@/api/identity-client";
 import { personDisplayName } from "@/lib/identities/person-display";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { useVisibleRoster } from "@/queries/visible-roster";
-import type { IdentityPerson } from "@/types/insight";
+import type { IdentityPerson, TeamMember } from "@/types/insight";
 
 export interface ManagerNode {
   person_id: string;
@@ -28,14 +28,17 @@ export interface ManagerNode {
 export interface ResolvedScope {
   pivot: IdentityPerson | null;
   roster: RosterEntry[] | null;
+  members: TeamMember[];
   label: string;
-  rosterCount: number;
-  scopeMemberCount: number;
   managerNodes: ManagerNode[];
   canDirectOnly: boolean;
 }
 
 export const WHOLE_ORG_LABEL = "Whole organisation";
+
+function teamMember(person: IdentityPerson | RosterEntry): TeamMember {
+  return { person_id: person.person_id, name: personDisplayName(person) };
+}
 
 export function flatOrgScope(
   roster: readonly PeopleListItem[] | null,
@@ -44,15 +47,14 @@ export function flatOrgScope(
     return {
       pivot: null,
       roster: null,
+      members: [],
       label: WHOLE_ORG_LABEL,
-      rosterCount: 0,
-      scopeMemberCount: 0,
       managerNodes: [],
       canDirectOnly: false,
     };
   }
 
-  const members: RosterEntry[] = roster.map((person) => ({
+  const entries: RosterEntry[] = roster.map((person) => ({
     person_id: person.person_id,
     email: person.email ?? "",
     display_name: person.display_name ?? "",
@@ -63,10 +65,9 @@ export function flatOrgScope(
 
   return {
     pivot: null,
-    roster: members,
+    roster: entries,
+    members: entries.map(teamMember),
     label: WHOLE_ORG_LABEL,
-    rosterCount: members.length,
-    scopeMemberCount: members.length,
     managerNodes: [],
     canDirectOnly: false,
   };
@@ -81,9 +82,8 @@ export function resolveScopeRoster(
     return {
       pivot: null,
       roster: null,
+      members: [],
       label: "",
-      rosterCount: 0,
-      scopeMemberCount: 0,
       managerNodes: [],
       canDirectOnly: false,
     };
@@ -119,9 +119,8 @@ export function resolveScopeRoster(
   return {
     pivot,
     roster,
+    members: [pivot, ...(roster ?? [])].map(teamMember),
     label: personDisplayName(pivot),
-    rosterCount: roster?.length ?? 0,
-    scopeMemberCount: (roster?.length ?? 0) + 1,
     managerNodes,
     canDirectOnly,
   };

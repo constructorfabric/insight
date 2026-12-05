@@ -6,17 +6,6 @@ import {
 import { derivePeerStanding } from "@/lib/metrics/peer-standing";
 import type { PeerStatusWithNeutral } from "@/lib/peers";
 
-export function groupHasData(
-  def: MetricGroup,
-  byKey: Map<string, NormalizedMetricResult>,
-  entityId: string,
-): boolean {
-  return def.collection.metrics.some((m) => {
-    const metric = byKey.get(m.key);
-    return metric != null && forEntity(metric, entityId).value != null;
-  });
-}
-
 const HEADLINE_TIER: Record<PeerStatusWithNeutral, number> = {
   bottom: 3,
   in_pack: 2,
