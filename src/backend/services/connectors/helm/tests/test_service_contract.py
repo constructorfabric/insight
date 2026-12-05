@@ -221,7 +221,7 @@ def test_gears_host_verifies_gateway_identity(connectors_umbrella: Path) -> None
         if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "contract-test-connectors-gears-config"
     )
     config = yaml.safe_load(configmap["data"]["insight.yaml"])
-    assert config["logging"]["default"] == {"console_level": "debug", "console_format": "pretty"}
+    assert config["logging"]["default"] == {"console_level": "debug", "console_format": "pretty", "file": ""}
     assert config["gears"]["connectors"]["config"]["cluster"]["enabled"] is True
     assert "drift" not in config["gears"]["connectors"]["config"]
     assert config["gears"]["connectors"]["config"]["namespace"] == "default"

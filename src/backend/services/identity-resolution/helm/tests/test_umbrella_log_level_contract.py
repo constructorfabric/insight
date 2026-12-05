@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 
+import yaml
 from conftest import TENANT, UMBRELLA, UMBRELLA_BASE, render
 
 GEARS_SERVICES = {"analytics", "connectors", "authenticator", "gitCliProxy", "identityResolution", "insightV3Core"}
@@ -60,6 +61,27 @@ def assert_every_service_renders_exactly(stdout: str, key: str, expected: str) -
     )
     for service, values in per_service.items():
         assert values == [expected], f"{service} rendered {key}: {values}, expected [{expected!r}]"
+
+
+def rendered_default_log_sections(stdout: str) -> dict[str, dict]:
+    """Map each gears service to the `logging.default` section of its config."""
+    sections: dict[str, dict] = {}
+    for doc in stdout.split("\n---\n"):
+        source = re.search(r"# Source: insight/charts/([^/]+)/templates/configmap\.yaml", doc)
+        if source:
+            service = source.group(1)
+        elif "# Source: insight/templates/connectors.yaml" in doc:
+            service = "connectors"
+        else:
+            continue
+        manifest = yaml.safe_load(doc)
+        if not manifest or manifest.get("kind") != "ConfigMap":
+            continue
+        for body in (manifest.get("data") or {}).values():
+            config = yaml.safe_load(body)
+            if isinstance(config, dict) and "logging" in config:
+                sections[service] = config["logging"]["default"]
+    return sections
 
 
 def rendered_platform_level(stdout: str) -> str:
@@ -162,3 +184,15 @@ def test_a_legacy_top_level_format_override_cannot_split_the_surfaces(umbrella_d
 
     assert_every_service_renders_exactly(out, "console_format", "json")
     assert rendered_platform_format(out) == "json"
+
+
+def test_no_service_writes_a_log_file(umbrella_deps) -> None:
+    """The toolkit default adds a DEBUG file sink under home_dir, a size-limited
+    emptyDir. It fills the volume and the pod is evicted. Logs go to stdout only."""
+    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"authenticator.oidc.defaultTenantId={TENANT}")
+    assert code == 0, err
+
+    sections = rendered_default_log_sections(out)
+    assert set(sections) == GEARS_SERVICES, f"services with a logging section: {sorted(sections)}"
+    for service, section in sections.items():
+        assert section.get("file") == "", f"{service} keeps the toolkit file sink: {section}"

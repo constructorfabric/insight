@@ -16,6 +16,7 @@ data:
         # INSIGHT_LOG_FORMAT.
         console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
         console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
 
     opentelemetry:
       resource:

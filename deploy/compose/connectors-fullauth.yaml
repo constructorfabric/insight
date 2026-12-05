@@ -6,6 +6,7 @@ logging:
   default:
     console_level: info
     console_format: json
+    file: ""
 
 opentelemetry:
   resource:
