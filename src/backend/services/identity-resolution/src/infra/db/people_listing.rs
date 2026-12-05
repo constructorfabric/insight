@@ -249,9 +249,11 @@ fn narrowing_filters(query: ListQuery<'_>) -> (String, Vec<(String, Value)>) {
         query.terms.iter().map(|term| like_pattern(term).into()),
         |name| {
             format!(
-                " AND (p.display_name LIKE @{name} ESCAPE '!' OR p.first_name LIKE @{name} ESCAPE '!' \
-                 OR p.last_name LIKE @{name} ESCAPE '!' OR p.username LIKE @{name} ESCAPE '!' \
-                 OR p.email LIKE @{name} ESCAPE '!')"
+                " AND (CONCAT(' ', p.display_name) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.first_name) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.last_name) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.username) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.email) LIKE @{name} ESCAPE '!')"
             )
         },
     );
@@ -278,7 +280,7 @@ fn like_pattern(term: &str) -> String {
         .replace('!', "!!")
         .replace('%', "!%")
         .replace('_', "!_");
-    format!("%{escaped}%")
+    format!("% {escaped}%")
 }
 
 fn rows_from(rows: Vec<QueryResult>) -> Result<Vec<PersonListRow>, PeopleListingError> {
@@ -375,10 +377,13 @@ mod tests {
         let (sql, values) = query(&terms, &[person_id], Restrict::UNRESTRICTED, None)?;
 
         assert!(sql.contains("p.person_id = ?"));
-        assert_eq!(sql.matches("p.display_name LIKE ?").count(), terms.len());
+        assert_eq!(
+            sql.matches("CONCAT(' ', p.display_name) LIKE ?").count(),
+            terms.len()
+        );
         assert_eq!(sql.matches('?').count(), values.len());
-        assert!(values.contains(&Value::from("%50!%%".to_owned())));
-        assert!(values.contains(&Value::from("%name!_with!_underscore%".to_owned())));
+        assert!(values.contains(&Value::from("% 50!%%".to_owned())));
+        assert!(values.contains(&Value::from("% name!_with!_underscore%".to_owned())));
         Ok(())
     }
 

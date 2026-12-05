@@ -29,6 +29,8 @@ mod login_lookup_live_tests;
 #[cfg(test)]
 mod org_chart_rebuild_live_tests;
 #[cfg(test)]
+mod people_listing_live_tests;
+#[cfg(test)]
 mod person_listing_live_tests;
 #[cfg(test)]
 mod person_roles_live_tests;

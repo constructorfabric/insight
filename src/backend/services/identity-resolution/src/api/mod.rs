@@ -161,7 +161,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .query_param(
             "q",
             false,
-            "Search display name, first name, last name, username, or email; every whitespace-separated term must match",
+            "Search display name, first name, last name, username, or email; every whitespace-separated term must match the start of one of them or of a word after a space",
         )
         .query_param(
             "ids",
@@ -214,11 +214,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             "Search terms, at most 8 (200 characters total); every \
              whitespace-separated term must match one of the person's current \
              identity values — email, username or display/first/last name \
-             (case-insensitive substring), the same five the row's own label is \
-             built from. Titles, statuses and the HR employee id are served on \
-             the profile but not searched. A term that parses as a UUID names a \
-             person id instead. Absent or blank lists every person of the \
-             tenant.",
+             (case-insensitive, from the start of the value or of a word after \
+             a space), the same five the row's own label is built from. Titles, \
+             statuses and the HR employee id are served on the profile but not \
+             searched. A term that parses as a UUID names a person id instead. \
+             Absent or blank lists every person of the tenant.",
         )
         .query_param_typed(
             "limit",

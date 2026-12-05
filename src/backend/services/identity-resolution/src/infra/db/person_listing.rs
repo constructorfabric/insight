@@ -169,7 +169,7 @@ fn build_probe(
                  WHERE t.insight_tenant_id = p.insight_tenant_id \
                    AND t.person_id = p.person_id \
                    AND t.value_type IN ({type_list}) \
-                   AND t.value_effective LIKE @{name} ESCAPE '!')"
+                   AND CONCAT(' ', t.value_effective) LIKE @{name} ESCAPE '!')"
             )
         },
     );
@@ -185,7 +185,7 @@ fn build_probe(
         FROM persons p
         WHERE p.insight_tenant_id = @tenant_id
           AND p.value_type IN ({type_list})
-          AND p.value_effective LIKE @first_term ESCAPE '!'{also}
+          AND CONCAT(' ', p.value_effective) LIKE @first_term ESCAPE '!'{also}
         LIMIT @probe_limit
     "
     );
@@ -339,7 +339,7 @@ fn build_query(
         |name| {
             format!(
                 " AND EXISTS (SELECT 1 FROM current_vals t \
-                 WHERE t.person_id = p.person_id AND t.value_effective LIKE @{name} ESCAPE '!')"
+                 WHERE t.person_id = p.person_id AND CONCAT(' ', t.value_effective) LIKE @{name} ESCAPE '!')"
             )
         },
     );
@@ -399,7 +399,7 @@ fn like_pattern(term: &str) -> String {
         .replace('!', "!!")
         .replace('%', "!%")
         .replace('_', "!_");
-    format!("%{escaped}%")
+    format!("% {escaped}%")
 }
 
 fn rows_from(rows: Vec<QueryResult>) -> anyhow::Result<Vec<PersonListRow>> {
@@ -711,10 +711,10 @@ mod tests {
     #[test]
     fn like_pattern_neutralises_wildcards() {
         for (term, expected) in [
-            ("alice", "%alice%"),
-            ("50%", "%50!%%"),
-            ("a_b", "%a!_b%"),
-            ("!", "%!!%"),
+            ("alice", "% alice%"),
+            ("50%", "% 50!%%"),
+            ("a_b", "% a!_b%"),
+            ("!", "% !!%"),
         ] {
             assert_eq!(like_pattern(term), expected, "should escape: {term:?}");
         }

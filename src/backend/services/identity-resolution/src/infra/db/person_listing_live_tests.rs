@@ -59,6 +59,31 @@ async fn a_term_matches_regardless_of_case() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_term_matches_only_at_the_start_of_a_value_or_after_a_space() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let short = f.person("ada@word.test").await?;
+    let dashed = f.person("ada-word@word.test").await?;
+    let named = f.person("first.mirada@word.test").await?;
+    f.observed(named, "display_name", "Anna-Maria Example")
+        .await?;
+
+    for (term, expected) in [
+        ("ada@word", vec![short]),
+        ("ada-word", vec![dashed]),
+        ("ada_word", vec![]),
+        ("example", vec![named]),
+        ("mirada", vec![]),
+        ("maria", vec![]),
+        ("-", vec![]),
+    ] {
+        assert_eq!(find(&f, term).await?, expected, "searching {term:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_employee_id_is_not_a_searchable_value() -> TestResult {
     let Some(f) = fixture_or_skip().await? else {
         return Ok(());

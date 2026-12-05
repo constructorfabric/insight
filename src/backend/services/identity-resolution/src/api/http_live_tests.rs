@@ -661,10 +661,10 @@ async fn people_lists_only_current_roster_people_visible_to_the_caller() -> Test
     .await?;
     f.reports_to(report, caller).await?;
     let identity_only = f
-        .identity_only_person(&format!("observed-{marker}@http-live.test"))
+        .identity_only_person(&format!("{marker}-observed@http-live.test"))
         .await?;
     let unrelated = f
-        .person(&format!("unrelated-{marker}@http-live.test"))
+        .person(&format!("{marker}-unrelated@http-live.test"))
         .await?;
 
     let (status, body) = get(app(&f, caller), &format!("/v1/people?q={marker}")).await?;
@@ -823,8 +823,8 @@ async fn people_org_chart_visibility_does_not_widen_without_an_edge() -> TestRes
         return Ok(());
     };
     let marker = format!("find-{}", Uuid::now_v7().simple());
-    let caller = f.person(&format!("caller-{marker}@http-live.test")).await?;
-    let other = f.person(&format!("other-{marker}@http-live.test")).await?;
+    let caller = f.person(&format!("{marker}-caller@http-live.test")).await?;
+    let other = f.person(&format!("{marker}-other@http-live.test")).await?;
     let uri = format!("/v1/people?q={marker}");
 
     let (status, body) = get(app(&f, caller), &uri).await?;
@@ -849,10 +849,10 @@ async fn people_hide_a_manager_outside_the_callers_visible_set() -> TestResult {
     let caller = f.person("manager-hidden-caller@http-live.test").await?;
     let marker = format!("find-{}", Uuid::now_v7().simple());
     let report = f
-        .person(&format!("manager-hidden-report-{marker}@http-live.test"))
+        .person(&format!("{marker}-manager-hidden-report@http-live.test"))
         .await?;
     let manager = f
-        .person(&format!("manager-hidden-manager-{marker}@http-live.test"))
+        .person(&format!("{marker}-manager-hidden-manager@http-live.test"))
         .await?;
     f.reports_to(report, manager).await?;
     f.grant(caller, Some(report)).await?;
@@ -872,9 +872,9 @@ async fn people_show_the_caller_their_own_manager() -> TestResult {
     };
     let marker = format!("find-{}", Uuid::now_v7().simple());
     let caller = f
-        .person(&format!("own-manager-caller-{marker}@http-live.test"))
+        .person(&format!("{marker}-own-manager-caller@http-live.test"))
         .await?;
-    let manager_email = format!("own-manager-manager-{marker}@http-live.test");
+    let manager_email = format!("{marker}-own-manager-manager@http-live.test");
     let manager = f.person(&manager_email).await?;
     f.project_person_with_attributes(
         manager,
