@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use sea_orm::{
@@ -12,9 +13,15 @@ use crate::domain::people::PersonChange;
 use crate::domain::roster::RosterSource;
 use crate::domain::seed::{KnownBinding, SeedObservationRow, SourceAccountKey, normalize_email};
 use crate::domain::seed_service::{ApplyCounts, SeedStore};
+use crate::infra::db::lock_retry::{self, RetryPolicy};
 use crate::infra::db::tenant_scope::{Tenant, tenant_of};
 use crate::infra::db::{people_repo, resolution_repo, sql_named::bind_named};
 use crate::infra::metrics::{self, DbQuery};
+
+const APPLY_RETRY: RetryPolicy = RetryPolicy {
+    attempts: 3,
+    backoff: Duration::from_millis(200),
+};
 
 pub struct MariaDbSeedStore<'a> {
     db: &'a DatabaseConnection,
@@ -310,8 +317,13 @@ async fn rebuild_org_chart(
             SELECT
                 pe.insight_tenant_id, pe.insight_source_type, pe.insight_source_id,
                 pe.person_id AS child_person_id,
-                pe.value_id AS parent_email,
-                pe.author_person_id, pe.reason,
+                (SELECT p.person_id FROM persons p
+                  WHERE p.insight_tenant_id = pe.insight_tenant_id
+                    AND p.value_type = 'email'
+                    AND p.value_id = pe.value_id
+                  ORDER BY p.created_at DESC, p.id DESC
+                  LIMIT 1) AS parent_person_id,
+                pe.author_person_id, CAST(pe.reason AS CHAR(50)) AS reason,
                 pe.created_at AS pe_from,
                 LEAD(pe.created_at) OVER (
                     PARTITION BY pe.insight_tenant_id, pe.insight_source_type,
@@ -323,24 +335,12 @@ async fn rebuild_org_chart(
               AND pe.value_id IS NOT NULL
               AND pe.insight_tenant_id = @tenant_id
         ),
-        email_to_person AS (
-            SELECT
-                p.insight_tenant_id, p.value_id, p.person_id,
-                ROW_NUMBER() OVER (
-                    PARTITION BY p.insight_tenant_id, p.value_id
-                    ORDER BY p.created_at DESC, p.id DESC
-                ) AS rn
-            FROM persons p
-            WHERE p.value_type = 'email'
-              AND p.value_id IS NOT NULL
-              AND p.insight_tenant_id = @tenant_id
-        ),
         existing_edges AS (
             SELECT
                 insight_tenant_id, insight_source_type, insight_source_id,
                 person_id                                       AS child_person_id,
                 UNHEX(REPLACE(value_id, '-', ''))               AS parent_person_id,
-                author_person_id, reason,
+                author_person_id, CAST(reason AS CHAR(50))      AS reason,
                 created_at                                      AS valid_from,
                 LEAD(created_at) OVER (
                     PARTITION BY insight_tenant_id, insight_source_type,
@@ -359,7 +359,7 @@ async fn rebuild_org_chart(
             SELECT
                 pe.insight_tenant_id, pe.insight_source_type, pe.insight_source_id,
                 pe.child_person_id,
-                parent.person_id                                AS parent_person_id,
+                pe.parent_person_id                             AS parent_person_id,
                 pe.author_person_id, pe.reason,
                 GREATEST(pe.pe_from, ai.interval_start)         AS valid_from,
                 CASE
@@ -369,10 +369,6 @@ async fn rebuild_org_chart(
                     ELSE LEAST(pe.pe_to, ai.interval_end)
                 END                                             AS valid_to
             FROM pe_periods pe
-            INNER JOIN email_to_person parent
-                ON parent.insight_tenant_id = pe.insight_tenant_id
-               AND parent.value_id          = pe.parent_email
-               AND parent.rn                = 1
             INNER JOIN all_active ai
                 ON ai.insight_tenant_id   = pe.insight_tenant_id
                AND ai.insight_source_type = pe.insight_source_type
@@ -380,7 +376,7 @@ async fn rebuild_org_chart(
                AND ai.person_id           = pe.child_person_id
                AND ai.interval_start < COALESCE(pe.pe_to, '9999-12-31 23:59:59.999999')
                AND COALESCE(ai.interval_end, '9999-12-31 23:59:59.999999') > pe.pe_from
-            WHERE parent.person_id <> pe.child_person_id
+            WHERE pe.parent_person_id <> pe.child_person_id
               AND NOT EXISTS (
                   SELECT 1 FROM persons ppi
                   WHERE ppi.insight_tenant_id   = pe.insight_tenant_id
@@ -483,6 +479,23 @@ async fn rebuild_org_chart(
 }
 
 pub async fn apply(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+    author_person_id: Uuid,
+    rows: &[SeedObservationRow],
+    people: &[PersonChange],
+    retained_people: Option<&std::collections::HashSet<Uuid>>,
+) -> anyhow::Result<ApplyCounts> {
+    lock_retry::retry_on_lock_conflict(
+        "persons-seed apply",
+        &APPLY_RETRY,
+        resolution_repo::is_lock_conflict,
+        || apply_once(db, ctx, author_person_id, rows, people, retained_people),
+    )
+    .await
+}
+
+async fn apply_once(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
     author_person_id: Uuid,

@@ -576,7 +576,7 @@ persons-seed
 rebuilds it as an SCD2 cache of direct parent->child edges
 derived from `persons` via two sources: `value_type='parent_person_id'`
 observations (Source 1, future reconciliation service) and
-`value_type='parent_email'` observations resolved by JOIN to the
+`value_type='parent_email'` observations resolved by a lookup of the
 latest matching `value_type='email'` observation per tenant
 (Source 2, the current pipeline's only edge producer). Source 2
 intersects each parent_email period with the child's active

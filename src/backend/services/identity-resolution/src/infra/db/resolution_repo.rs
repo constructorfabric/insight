@@ -336,7 +336,7 @@ pub async fn append_binding_if_unbound(
     Ok(result.rows_affected() > 0)
 }
 
-fn is_lock_conflict(error: &DbErr) -> bool {
+pub(super) fn is_lock_conflict(error: &DbErr) -> bool {
     let (DbErr::Exec(RuntimeErr::SqlxError(sqlx_error))
     | DbErr::Query(RuntimeErr::SqlxError(sqlx_error))) = error
     else {

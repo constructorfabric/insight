@@ -592,12 +592,12 @@ same transaction as the observation writes. The rebuild **MUST** UNION two sourc
 1. `value_type='parent_person_id'` observations (resolved Insight
    UUIDs that a future reconciliation service will write; currently
    zero rows but the path stays live).
-2. `value_type='parent_email'` observations resolved by JOIN to the
-   latest `value_type='email'` observation per (tenant, email)
-   partition. The JOIN **MUST** lowercase + trim the
-   `parent_email` side and **MUST** pick at most one `person_id`
-   per (tenant, email) via `ROW_NUMBER() OVER (...) WHERE rn=1`
-   ordered by `created_at DESC` so pending-iresolution
+2. `value_type='parent_email'` observations resolved by a lookup of
+   the latest `value_type='email'` observation per (tenant, email).
+   The lookup **MUST** compare emails case-insensitively (the
+   `utf8mb4_unicode_ci` collation of `value_id`). It **MUST** pick at
+   most one `person_id` per (tenant, email): the latest `email`
+   observation by `created_at DESC, id DESC`. Thus pending-iresolution
    accumulation cannot break the UNIQUE key.
 
 Source 1 **MUST** take precedence over Source 2 when both have a

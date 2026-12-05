@@ -1,5 +1,6 @@
 pub mod bootstrap;
 pub mod entities;
+mod lock_retry;
 pub mod ops_repo;
 pub mod people_listing;
 pub mod people_repo;
