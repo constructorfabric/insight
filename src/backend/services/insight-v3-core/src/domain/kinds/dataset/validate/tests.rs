@@ -130,6 +130,8 @@ fn a_path_that_cannot_address_a_key_is_refused() {
         ("test..name", Reason::Malformed),
         ("trailing.", Reason::Malformed),
         (r"half\", Reason::Malformed),
+        (r"three\\\", Reason::Malformed),
+        (r"\\\\\", Reason::Malformed),
         ("a.b.c.d.e.f.g.h.i", Reason::NotAdmissible),
     ] {
         let found = violations(
@@ -146,6 +148,21 @@ fn a_path_that_cannot_address_a_key_is_refused() {
             "should reject: {path:?}"
         );
         assert_eq!(found[0].reason, reason, "should reject: {path:?}");
+    }
+}
+
+#[test]
+fn a_path_ending_in_an_escaped_backslash_is_accepted() {
+    for path in [r"half\\", r"two\\\\", r"outer.inner\\"] {
+        let found = violations(
+            "qa_test_runs",
+            json!({
+                "title": "QA test runs",
+                "fields": [{ "name": "value", "path": path, "type": "string" }]
+            }),
+        );
+
+        assert_eq!(found, Vec::new(), "should accept: {path:?}");
     }
 }
 

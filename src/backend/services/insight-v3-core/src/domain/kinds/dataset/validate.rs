@@ -119,7 +119,12 @@ fn check_path(path: &str, at: &str, violations: &mut Vec<Violation>) {
         return;
     }
 
-    if path.ends_with('\\') && !path.ends_with("\\\\") {
+    let trailing_backslashes = path
+        .chars()
+        .rev()
+        .take_while(|&character| character == '\\')
+        .count();
+    if trailing_backslashes % 2 == 1 {
         violations.push(Violation::new(
             at,
             Reason::Malformed,
