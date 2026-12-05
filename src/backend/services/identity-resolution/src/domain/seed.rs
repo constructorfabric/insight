@@ -64,16 +64,41 @@ pub struct ProfileGroup {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Author {
+    System,
+    Operator(Uuid),
+}
+
+impl Author {
+    #[must_use]
+    pub fn from_wire(author_person_id: Uuid) -> Self {
+        if author_person_id.is_nil() {
+            Self::System
+        } else {
+            Self::Operator(author_person_id)
+        }
+    }
+
+    #[must_use]
+    pub const fn wire_id(self) -> Uuid {
+        match self {
+            Self::System => Uuid::nil(),
+            Self::Operator(person_id) => person_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownBinding {
     pub person_id: Uuid,
-    pub author_person_id: Uuid,
+    pub author: Author,
     pub provenance: Provenance,
 }
 
 impl KnownBinding {
     #[must_use]
-    pub fn is_operator_authored(&self) -> bool {
-        !self.author_person_id.is_nil()
+    pub const fn is_operator_authored(&self) -> bool {
+        matches!(self.author, Author::Operator(_))
     }
 
     #[must_use]
@@ -116,22 +141,40 @@ pub struct ResolveOutcome {
     pub minted_from_roster: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NormalizedEmail(String);
+
+impl NormalizedEmail {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[must_use]
-pub fn normalize_email(email: &str) -> String {
-    email.to_lowercase()
+pub fn casefold_email(email: &str) -> NormalizedEmail {
+    NormalizedEmail(email.to_lowercase())
+}
+
+#[must_use]
+pub fn claimant(email: &NormalizedEmail, claimed: &HashMap<NormalizedEmail, Uuid>) -> Option<Uuid> {
+    claimed
+        .get(email)
+        .copied()
+        .filter(|person| *person != EXCLUDED_PERSON)
 }
 
 #[must_use]
 pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
-    let mut by_email: HashMap<String, Vec<SeedProfile>> = HashMap::new();
+    let mut by_email: HashMap<NormalizedEmail, Vec<SeedProfile>> = HashMap::new();
     let mut singletons: Vec<ProfileGroup> = Vec::new();
 
     for profile in profiles {
         match profile
             .latest_email
             .as_deref()
-            .map(normalize_email)
-            .filter(|e| !e.trim().is_empty())
+            .map(casefold_email)
+            .filter(|e| !e.as_str().trim().is_empty())
         {
             Some(email) => by_email.entry(email).or_default().push(profile),
             None => singletons.push(ProfileGroup {
@@ -152,7 +195,7 @@ pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
 pub fn resolve_assignments(
     groups: Vec<ProfileGroup>,
     known: &HashMap<SourceAccountKey, KnownBinding>,
-    email_to_person: &HashMap<String, Uuid>,
+    email_to_person: &HashMap<NormalizedEmail, Uuid>,
     mut employee_ids: RosterEmployeeIds,
     roster: Option<&RosterSource>,
     mut mint: impl FnMut() -> Uuid,
@@ -231,7 +274,7 @@ fn employee_id_claim(
 fn resolve_group(
     group: ProfileGroup,
     known: &HashMap<SourceAccountKey, KnownBinding>,
-    email_to_person: &HashMap<String, Uuid>,
+    email_to_person: &HashMap<NormalizedEmail, Uuid>,
     employee_ids: &RosterEmployeeIds,
     roster: Option<&RosterSource>,
     mint: &mut impl FnMut() -> Uuid,
@@ -258,18 +301,15 @@ fn resolve_group(
     let email = remaining
         .first()
         .and_then(|p| p.latest_email.as_deref())
-        .map(normalize_email)
-        .filter(|e| !e.trim().is_empty());
+        .map(casefold_email)
+        .filter(|e| !e.as_str().trim().is_empty());
 
     // The person that address already names, if any. A binding automation
     // wrote and nobody confirmed gives way to it: leaving such an account on
     // its minted person would hand one human two persons AND give the
     // address two claimants, which resolves to NOBODY downstream — so the
     // human's activity would reach no metric at all.
-    let email_claim = email
-        .as_deref()
-        .and_then(|e| email_to_person.get(e).copied())
-        .filter(|pid| *pid != EXCLUDED_PERSON);
+    let email_claim = email.as_ref().and_then(|e| claimant(e, email_to_person));
     let claim = email_claim
         .map(Claim::Address)
         .or_else(|| employee_id_claim(&remaining, employee_ids, roster).map(Claim::EmployeeId));
@@ -638,7 +678,7 @@ mod tests {
     fn resolve_without_roster(
         groups: Vec<ProfileGroup>,
         known: &HashMap<SourceAccountKey, KnownBinding>,
-        email_to_person: &HashMap<String, Uuid>,
+        email_to_person: &HashMap<NormalizedEmail, Uuid>,
         mint: impl FnMut() -> Uuid,
     ) -> ResolveOutcome {
         resolve_assignments(
@@ -688,7 +728,7 @@ mod tests {
     fn seed_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::Resolved,
         }
     }
@@ -696,7 +736,7 @@ mod tests {
     fn operator_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::from_u128(0xAD_1119),
+            author: Author::Operator(Uuid::from_u128(0xAD_1119)),
             provenance: Provenance::Resolved,
         }
     }
@@ -774,7 +814,7 @@ mod tests {
         let mut known = HashMap::new();
         known.insert(p.account.clone(), seed_bound(42));
         let mut email_map = HashMap::new();
-        email_map.insert("anna@corp.com".to_owned(), Uuid::from_u128(99));
+        email_map.insert(casefold_email("anna@corp.com"), Uuid::from_u128(99));
 
         let out = resolve_without_roster(group_by_email(vec![p]), &known, &email_map, counter());
         assert_eq!(out.reused_known, 1);
@@ -787,7 +827,7 @@ mod tests {
     fn links_new_account_to_existing_person_by_email() {
         let groups = group_by_email(vec![prof("github", "gh1", Some("Anna@corp.com"), false)]);
         let mut email_map = HashMap::new();
-        email_map.insert("anna@corp.com".to_owned(), Uuid::from_u128(7));
+        email_map.insert(casefold_email("anna@corp.com"), Uuid::from_u128(7));
         let out = resolve_without_roster(groups, &HashMap::new(), &email_map, counter());
         assert_eq!(out.linked_by_email, 1);
         assert_eq!(out.assignments[0].kind, AssignmentKind::LinkedByEmail);
@@ -893,7 +933,7 @@ mod tests {
     fn excluded_bound() -> KnownBinding {
         KnownBinding {
             person_id: EXCLUDED_PERSON,
-            author_person_id: Uuid::from_u128(0xAD_1119),
+            author: Author::Operator(Uuid::from_u128(0xAD_1119)),
             provenance: Provenance::Resolved,
         }
     }
@@ -945,7 +985,7 @@ mod tests {
     fn a_legacy_email_map_entry_naming_the_sentinel_links_nobody() {
         let newcomer = prof("jira", "jr-1", Some("ci@corp.com"), false);
         let mut email_map = HashMap::new();
-        email_map.insert("ci@corp.com".to_owned(), EXCLUDED_PERSON);
+        email_map.insert(casefold_email("ci@corp.com"), EXCLUDED_PERSON);
 
         let out = resolve_without_roster(
             group_by_email(vec![newcomer]),
@@ -1450,7 +1490,7 @@ mod tests {
     fn a_roster_account_with_an_address_takes_the_address_path() {
         let addressed = prof("bamboohr", "e-1", Some("sam@example.com"), false);
         let mut known_person = HashMap::new();
-        known_person.insert("sam@example.com".to_owned(), Uuid::from_u128(0x5A_11));
+        known_person.insert(casefold_email("sam@example.com"), Uuid::from_u128(0x5A_11));
 
         let out = resolve_assignments(
             group_by_email(vec![addressed]),
@@ -1477,7 +1517,7 @@ mod tests {
             },
             KnownBinding {
                 person_id: Uuid::from_u128(0x5A_11),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: Provenance::RosterMint,
             },
         );
@@ -1546,7 +1586,7 @@ mod tests {
     fn roster_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::RosterMint,
         }
     }
@@ -1597,7 +1637,7 @@ mod tests {
             account.clone(),
             KnownBinding {
                 person_id: Uuid::from_u128(0x5A_11),
-                author_person_id: Uuid::from_u128(0xAD_1119),
+                author: Author::Operator(Uuid::from_u128(0xAD_1119)),
                 provenance: Provenance::RosterMint,
             },
         );
@@ -1634,7 +1674,7 @@ mod tests {
             roster_bound(0x5A_11),
         );
         let mut email_map = HashMap::new();
-        email_map.insert("sam@example.com".to_owned(), real);
+        email_map.insert(casefold_email("sam@example.com"), real);
 
         let mut addressed = rostered("bamboohr", "e-1", false);
         addressed.latest_email = Some("sam@example.com".to_owned());
@@ -1673,7 +1713,7 @@ mod tests {
             operator_bound(0x5A_11),
         );
         let mut email_map = HashMap::new();
-        email_map.insert("sam@example.com".to_owned(), Uuid::from_u128(0x0B_11));
+        email_map.insert(casefold_email("sam@example.com"), Uuid::from_u128(0x0B_11));
 
         let mut addressed = rostered("bamboohr", "e-1", false);
         addressed.latest_email = Some("sam@example.com".to_owned());
@@ -1703,7 +1743,7 @@ mod tests {
             },
             KnownBinding {
                 person_id: EXCLUDED_PERSON,
-                author_person_id: Uuid::from_u128(0xAD_1119),
+                author: Author::Operator(Uuid::from_u128(0xAD_1119)),
                 provenance: Provenance::Resolved,
             },
         );

@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use crate::domain::login_bootstrap::LOGIN_BOOTSTRAP_REASON;
 use crate::domain::provenance::Provenance;
-use crate::domain::seed::KnownBinding;
+use crate::domain::seed::{Author, KnownBinding};
 
 use super::resolution_repo::{Ceiling, LOOKUP_CHUNK, current_bindings, current_bindings_in_tenant};
 use super::test_fixture::{FIXTURE_REASON, fixture_or_skip};
@@ -131,7 +131,7 @@ async fn the_tenant_read_carries_what_the_review_surface_reads() -> TestResult {
         bindings.get(&decided),
         Some(&KnownBinding {
             person_id: person,
-            author_person_id: operator,
+            author: Author::Operator(operator),
             provenance: Provenance::Resolved,
         })
     );
@@ -139,7 +139,7 @@ async fn the_tenant_read_carries_what_the_review_surface_reads() -> TestResult {
         bindings.get(&minted),
         Some(&KnownBinding {
             person_id: person,
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::LoginBootstrap,
         })
     );

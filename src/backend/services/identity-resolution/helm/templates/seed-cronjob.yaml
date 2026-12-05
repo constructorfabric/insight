@@ -21,9 +21,7 @@ spec:
       template:
         metadata:
           labels:
-            app.kubernetes.io/name: identity-resolution-seed
-            app.kubernetes.io/instance: {{ .Release.Name }}
-            app.kubernetes.io/component: persons-seed
+            {{- include "insight-identity-resolution.jobLabels" . | nindent 12 }}
         spec:
           {{- with .Values.global }}
           {{- with .imagePullSecrets }}

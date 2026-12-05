@@ -53,10 +53,26 @@ pub struct BindingRow {
     pub created_at: DateTime,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindTarget {
+    Person(Uuid),
+    Excluded,
+}
+
+impl BindTarget {
+    #[must_use]
+    pub const fn person_id(self) -> Uuid {
+        match self {
+            Self::Person(person_id) => person_id,
+            Self::Excluded => EXCLUDED_PERSON,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub account: SourceAccountKey,
-    pub person_id: Uuid,
+    pub person: BindTarget,
 }
 
 #[must_use]
@@ -71,12 +87,13 @@ pub fn build_rows<'a>(
     let mut rows = Vec::new();
 
     for (target, current) in targets {
-        if decide(current, target.person_id) == Outcome::AlreadyDecided {
+        let person_id = target.person.person_id();
+        if decide(current, person_id) == Outcome::AlreadyDecided {
             continue;
         }
 
         let created_at = slots.claim(
-            target.person_id,
+            person_id,
             &target.account.source_type,
             target.account.source_id,
             BINDING_VALUE_TYPE,
@@ -85,7 +102,7 @@ pub fn build_rows<'a>(
 
         rows.push(BindingRow {
             account: target.account.clone(),
-            person_id: target.person_id,
+            person_id,
             author_person_id: operator_person_id,
             reason: verb.reason_code().to_owned(),
             created_at,
@@ -142,6 +159,7 @@ mod tests {
     use super::restamp as resolution_restamp;
     use super::*;
     use crate::domain::provenance::Provenance;
+    use crate::domain::seed::Author;
 
     fn account(source_type: &str, account_id: &str) -> SourceAccountKey {
         SourceAccountKey {
@@ -154,7 +172,7 @@ mod tests {
     fn seed_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::Resolved,
         }
     }
@@ -162,7 +180,7 @@ mod tests {
     fn operator_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::from_u128(0xAD_1119),
+            author: Author::Operator(Uuid::from_u128(0xAD_1119)),
             provenance: Provenance::Resolved,
         }
     }
@@ -209,11 +227,11 @@ mod tests {
 
         let settled_target = Target {
             account: settled.clone(),
-            person_id: target,
+            person: BindTarget::Person(target),
         };
         let fresh_target = Target {
             account: fresh.clone(),
-            person_id: target,
+            person: BindTarget::Person(target),
         };
         let rows = build_rows(
             [
@@ -239,11 +257,11 @@ mod tests {
 
         let a_target = Target {
             account: a,
-            person_id: Uuid::from_u128(5),
+            person: BindTarget::Person(Uuid::from_u128(5)),
         };
         let b_target = Target {
             account: b,
-            person_id: Uuid::from_u128(5),
+            person: BindTarget::Person(Uuid::from_u128(5)),
         };
         let rows = build_rows(
             [(&a_target, None), (&b_target, None)],
@@ -263,7 +281,7 @@ mod tests {
         // never match them against what the database returns.
         let target = Target {
             account: account("slack", "U1"),
-            person_id: Uuid::from_u128(5),
+            person: BindTarget::Person(Uuid::from_u128(5)),
         };
         let os_clock = ts() + TimeDelta::nanoseconds(1_999);
 

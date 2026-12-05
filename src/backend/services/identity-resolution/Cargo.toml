@@ -38,6 +38,7 @@ axum = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 thiserror = { workspace = true }
+secrecy = { workspace = true }
 
 sea-orm = { workspace = true }
 sea-orm-migration = { workspace = true }

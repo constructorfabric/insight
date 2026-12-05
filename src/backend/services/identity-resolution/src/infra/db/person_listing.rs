@@ -4,10 +4,11 @@ use uuid::Uuid;
 
 use super::tenant_scope::{Tenant, tenant_of};
 use crate::config::VisibilityPolicy;
+use crate::domain::profile::{LABEL_PRECEDENCE, LabelPart};
 use crate::domain::resolution::EXCLUDED_PERSON;
 
 use super::sql_named::{BindError, bind_named, named_clauses, named_list};
-use super::visible_set_sql::CURRENT_VISIBLE_SET_CTE;
+use super::visible_set_sql::{AsOf, WildcardArm, visible_set_cte};
 
 /// MariaDB truncates a TEXT sort key at `max_sort_length` (1024 bytes by default) but
 /// compares the resume predicate in full, so a longer key would let paging skip a row.
@@ -222,7 +223,26 @@ fn searched_types() -> String {
         .join(", ")
 }
 
-const LABEL_CTES: &str = r"
+pub(super) fn label_sql(alias: &str) -> String {
+    let parts: Vec<String> = LABEL_PRECEDENCE
+        .into_iter()
+        .map(|part| match part {
+            LabelPart::DisplayName => format!("NULLIF(TRIM({alias}display_name), '')"),
+            LabelPart::ComposedName => format!(
+                "NULLIF(TRIM(CONCAT_WS(' ', NULLIF(TRIM({alias}first_name), ''), \
+                 NULLIF(TRIM({alias}last_name), ''))), '')"
+            ),
+            LabelPart::Username => format!("NULLIF(TRIM({alias}username), '')"),
+            LabelPart::Email => format!("NULLIF(TRIM({alias}email), '')"),
+        })
+        .collect();
+    format!("COALESCE({})", parts.join(", "))
+}
+
+fn label_ctes() -> String {
+    let label = label_sql("");
+    format!(
+        r"
         current_vals AS (
             SELECT person_id, value_type, value_effective, created_at, id
             FROM ranked
@@ -238,14 +258,7 @@ const LABEL_CTES: &str = r"
         ),
         card AS (
             SELECT person_id,
-                   COALESCE(
-                       NULLIF(TRIM(display_name), ''),
-                       NULLIF(TRIM(CONCAT_WS(' ',
-                           NULLIF(TRIM(first_name), ''),
-                           NULLIF(TRIM(last_name), ''))), ''),
-                       NULLIF(TRIM(username), ''),
-                       NULLIF(TRIM(email), '')
-                   ) AS label
+                   {label} AS label
             FROM (
                 SELECT person_id,
                        MAX(CASE WHEN value_type = 'display_name' THEN value_effective END) AS display_name,
@@ -257,7 +270,9 @@ const LABEL_CTES: &str = r"
                 WHERE rn = 1
                 GROUP BY person_id
             ) pivoted
-        )";
+        )"
+    )
+}
 
 struct VisibleScopeSql {
     recursive: &'static str,
@@ -278,7 +293,10 @@ fn visible_scope(visible_to: Option<VisibleTo<'_>>) -> VisibleScopeSql {
 
     VisibleScopeSql {
         recursive: "RECURSIVE ",
-        cte: format!(",\n{CURRENT_VISIBLE_SET_CTE}"),
+        cte: format!(
+            ",\n{}",
+            visible_set_cte(AsOf::Now, WildcardArm::EveryTenantPerson)
+        ),
         filter: " AND EXISTS (SELECT 1 FROM visible_set vs WHERE vs.person_id = p.person_id)",
         params: vec![
             ("viewer_person_id".to_owned(), bytes(scope.viewer_person_id)),
@@ -354,6 +372,7 @@ fn build_query(
         params.push(("after_person_id".to_owned(), bytes(after.person_id)));
     }
 
+    let label_ctes = label_ctes();
     let sql = format!(
         r"
         WITH {recursive}people AS (
@@ -371,7 +390,7 @@ fn build_query(
             WHERE insight_tenant_id = @tenant_id
               AND value_type IN ({type_list}){ranked_within}
         ),
-{LABEL_CTES}{visible_cte}
+{label_ctes}{visible_cte}
         SELECT person_id, order_key FROM (
             SELECT p.person_id AS person_id,
                    CONCAT(

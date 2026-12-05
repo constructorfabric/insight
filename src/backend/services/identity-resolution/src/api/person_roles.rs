@@ -15,7 +15,8 @@ use uuid::Uuid;
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
-use super::gate::require_admin;
+use super::gate::Operator;
+use super::listing::PageLimit;
 use crate::infra::db::person_roles_repo::{self, PersonRole};
 use crate::infra::db::roles_repo::ADMIN_ROLE_ID;
 
@@ -91,16 +92,15 @@ pub struct ListParams {
     pub person: Option<Uuid>,
     pub role: Option<Uuid>,
     pub active: Option<bool>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
 pub async fn create_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(author): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreatePersonRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
-
     if req.person_id.is_nil() {
         return Err(invalid_field(
             "person_id",
@@ -127,7 +127,7 @@ pub async fn create_person_role(
         req.person_id,
         req.role_id,
         req.valid_from,
-        author,
+        author.person_id(),
         req.reason.as_deref(),
     )
     .await
@@ -135,7 +135,7 @@ pub async fn create_person_role(
         tracing::error!(error = %e, "insert person_role failed");
         CanonicalError::internal("failed to create assignment").create()
     })?;
-    tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author, "person_roles.create");
+    tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
 
     let created = person_roles_repo::get_by_id(&state.db, &ctx, person_role_id)
         .await
@@ -153,11 +153,10 @@ pub async fn create_person_role(
 pub async fn list_person_roles(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
-    let limit = super::listing::clamp_limit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = person_roles_repo::list(
         &state.db,
         &ctx,
@@ -178,10 +177,10 @@ pub async fn list_person_roles(
 pub async fn delete_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(author): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());
@@ -212,7 +211,7 @@ pub async fn delete_person_role(
         CanonicalError::internal("failed to revoke assignment").create()
     })?;
     if revoked == 1 {
-        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author, "person_roles.revoke");
+        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
         return Ok(StatusCode::NO_CONTENT);
     }
 
@@ -278,25 +277,25 @@ mod tests {
     #[test]
     fn limit_clamping() {
         assert_eq!(
-            crate::api::listing::clamp_limit(None, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(None).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_DEFAULT_LIMIT
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(10), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(10)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             10
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(0), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(0)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "zero → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(-5), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(-5)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "negative → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(9999), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(9999)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_MAX_LIMIT,
             "over cap → 500"
         );

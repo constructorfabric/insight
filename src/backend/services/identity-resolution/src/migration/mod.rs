@@ -79,7 +79,7 @@ pub(crate) fn irreversible() -> DbErr {
 
 #[cfg(test)]
 mod tests {
-    use super::{Migrator, MigratorTrait, SQUASHED, split_statements};
+    use super::{Migrator, MigratorTrait, split_statements};
 
     #[test]
     fn splits_every_script_into_the_expected_statement_count() {
@@ -139,11 +139,34 @@ mod tests {
             .map(|migration| migration.name().to_owned())
             .collect();
 
-        let mut expected = vec!["m20261030_000001_baseline".to_owned()];
-        expected.extend(SQUASHED.iter().map(|name| (*name).to_owned()));
-        expected.push("m20261014_000019_drop_dbup_ledger_lowercase".to_owned());
-        expected.push("m20261124_000020_drop_previews_admin_role".to_owned());
-        assert_eq!(names, expected);
+        assert_eq!(
+            names,
+            [
+                "m20261030_000001_baseline",
+                "m20260724_000001_persons",
+                "m20260724_000002_account_person_map",
+                "m20260724_000003_org_chart",
+                "m20260724_000004_persons_relax_constraints",
+                "m20260724_000005_tighten_source_type",
+                "m20260724_000006_visibility",
+                "m20260724_000007_roles",
+                "m20260724_000008_person_roles",
+                "m20260724_000009_align_existing_tables_to_conventions",
+                "m20260724_000010_account_person_map_idx_by_account",
+                "m20260724_000011_operations",
+                "m20260724_000012_org_chart_nullable_parent",
+                "m20260724_000013_persons_email_any_tenant_idx",
+                "m20260724_000014_account_person_map_datetime",
+                "m20260817_000015_drop_account_person_map",
+                "m20260817_000016_drop_dbup_ledger",
+                "m20260831_000017_previews_admin_role",
+                "m20260901_000018_people",
+                "m20261014_000019_drop_dbup_ledger_lowercase",
+                "m20261124_000020_drop_previews_admin_role",
+            ],
+            "a squashed name that is renamed, reordered or dropped stops matching \
+             the ledger rows existing installations already hold"
+        );
     }
 
     #[test]

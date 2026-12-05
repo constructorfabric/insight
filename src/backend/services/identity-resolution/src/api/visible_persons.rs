@@ -14,7 +14,7 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::VisibilityError;
 use super::gate::require_caller;
-use super::listing::{self, CursorRejected, PagePosition};
+use super::listing::{self, CursorKind, CursorRejected, PageLimit, PagePosition};
 use super::resolution::PersonSummaryResponse;
 use crate::domain::person_card;
 use crate::infra::db::person_listing::{self, PersonListRow, VisibleTo};
@@ -43,7 +43,7 @@ impl toolkit::api::api_dto::ResponseApiDto for VisiblePersonsResponse {}
 #[derive(Debug, Deserialize)]
 pub struct RosterParams {
     pub q: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -54,7 +54,7 @@ struct PageKey {
 }
 
 impl PagePosition for PageKey {
-    const KIND: &'static str = "visible-persons";
+    const KIND: CursorKind = CursorKind::VisiblePersons;
 }
 
 /// One page of the persons the caller may see.
@@ -76,7 +76,7 @@ pub async fn list_visible_persons(
 
     let terms = listing::search_terms(params.q.as_deref().unwrap_or_default())
         .map_err(|message| invalid_query("q", &message))?;
-    let limit = listing::clamp_limit(params.limit, ROSTER_DEFAULT_LIMIT, ROSTER_MAX_LIMIT);
+    let limit = params.limit.clamp(ROSTER_DEFAULT_LIMIT, ROSTER_MAX_LIMIT);
 
     let query = terms.join(" ");
     let resume = listing::resume_from::<PageKey>(params.cursor.as_deref(), tenant, &query)

@@ -5,6 +5,7 @@ use super::persons_log_repo::MariaDbPersonsLogReader;
 use super::roles_repo::{self, ADMIN_ROLE_ID};
 use super::test_fixture::{FIXTURE_REASON, Fixture, fixture_or_skip};
 use super::{person_roles_repo, persons_repo, resolution_repo, seed_repo, visibility_repo};
+use crate::domain::seed::casefold_email;
 use crate::domain::sync_service::PersonsLogReader;
 
 type TestResult = anyhow::Result<()>;
@@ -68,7 +69,7 @@ async fn the_seed_reads_only_the_tenant_of_its_context() -> TestResult {
     let bindings = seed_repo::known_account_bindings(&ours.db, &other).await?;
 
     assert!(
-        !emails.contains_key(&address),
+        !emails.contains_key(&casefold_email(&address)),
         "another tenant must not see the address"
     );
     assert!(

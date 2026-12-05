@@ -11,10 +11,9 @@ the assertion, so a route added to `operations.py` and not here is one absence
 in one place rather than a test nobody wrote.
 
 Every case is addressed by the ADMIN OPERATOR where the route is admin-gated.
-That is deliberate and it costs a stronger claim: a non-admin caller would also
-show that the parse happens before the gate, but a failure would then be
-ambiguous between "the gate ran first" and "the parse does not reject". Asking
-as somebody entitled to an answer leaves only one thing being tested.
+The admin gate runs before the parse on those routes, so a non-admin caller
+would only ever see the 403. Asking as somebody entitled to an answer is what
+reaches the parse at all.
 
 Nothing here mutates: the 400s fail before any write, and the 404s name ids
 that do not exist.
@@ -214,8 +213,9 @@ def _body_for(operation: Operation) -> dict[str, object] | None:
 @pytest.mark.security
 def test_every_gated_write_has_a_body_the_extractor_accepts() -> None:
     """A gated POST added to the catalogue and not here would be sent no body at
-    all, answer 415 from the extractor, and fail the sweep below on a status that
-    says nothing about the gate."""
+    all. The gate answers before the extractor today, but a gate moved back into
+    a handler would then answer 415 from the extractor, and the sweep below
+    would fail on a status that says nothing about the gate."""
     posts = {op.path for op in ADMIN_GATED_OPERATIONS if op.method == "POST"}
     described = {identity_path(suffix) for method, suffix in _VALID_BODIES if method == "POST"}
 
@@ -230,18 +230,16 @@ def test_every_admin_gated_operation_is_403_without_the_grant(
 ) -> None:
     """The whole gate, as one table.
 
-    Each handler calls `require_admin` for itself, so a gate dropped from any
-    one of them is invisible to a case that drives another — and the catalogue
-    is the only list that grows when a route does.
+    One route layer runs `require_admin` for the operator router, so a route
+    registered outside that router is invisible to a case that drives another —
+    and the catalogue is the only list that grows when a route does.
 
     Two properties fold in here. The gate comes FIRST, so a caller without it
     cannot use a delete route to learn which ids are real: every id named below
-    belongs to nobody, and the answer is 403 rather than 404. And the body is
-    validated BEFORE the gate — Axum runs a handler's extractors before the
-    handler, and the gate lives inside it — so each write sends a body the
-    extractor accepts, which is what makes its 403 prove the grant check. That
-    an ungranted caller can still learn a route's rough shape is a small
-    disclosure, unavoidable at this layer, and not the one that matters.
+    belongs to nobody, and the answer is 403 rather than 404. The gate also runs
+    before the extractors, so an ungranted caller learns nothing of a route's
+    body shape. Each write still sends a body the extractor accepts, so its 403
+    proves the grant check whichever of the two runs first.
 
     `admin_operator` is seeded although it is never called: without somebody
     holding the grant, a stand refuses everyone and every case here passes

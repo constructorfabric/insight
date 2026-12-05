@@ -335,6 +335,21 @@ fn sort_by_label(nodes: &mut [PersonResponse]) {
     });
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LabelPart {
+    DisplayName,
+    ComposedName,
+    Username,
+    Email,
+}
+
+pub(crate) const LABEL_PRECEDENCE: [LabelPart; 4] = [
+    LabelPart::DisplayName,
+    LabelPart::ComposedName,
+    LabelPart::Username,
+    LabelPart::Email,
+];
+
 fn label_key(person: &PersonResponse) -> (bool, String) {
     let composed = [person.first_name.trim(), person.last_name.trim()]
         .into_iter()
@@ -342,15 +357,16 @@ fn label_key(person: &PersonResponse) -> (bool, String) {
         .collect::<Vec<_>>()
         .join(" ");
 
-    let label = [
-        person.display_name.trim(),
-        composed.as_str(),
-        person.username.trim(),
-        person.email.trim(),
-    ]
-    .into_iter()
-    .find(|candidate| !candidate.is_empty())
-    .unwrap_or_default();
+    let label = LABEL_PRECEDENCE
+        .into_iter()
+        .map(|part| match part {
+            LabelPart::DisplayName => person.display_name.trim(),
+            LabelPart::ComposedName => composed.as_str(),
+            LabelPart::Username => person.username.trim(),
+            LabelPart::Email => person.email.trim(),
+        })
+        .find(|candidate| !candidate.is_empty())
+        .unwrap_or_default();
 
     (label.is_empty(), label.to_lowercase())
 }

@@ -68,6 +68,16 @@ fn app_for(f: &Fixture, caller: Caller, config: GearConfig) -> Router {
     Router::new().merge(api)
 }
 
+fn app_without_store(caller: Caller) -> Router {
+    let state = Arc::new(AppState {
+        db: sea_orm::DatabaseConnection::default(),
+        config: GearConfig::default(),
+    });
+    super::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+        .layer(from_fn_with_state(caller, inject_host_context))
+        .layer(axum::Extension(state))
+}
+
 async fn inject_host_context(
     axum::extract::State(caller): axum::extract::State<Caller>,
     mut req: Request<Body>,
@@ -2268,72 +2278,39 @@ async fn another_tenants_visibility_grant_is_neither_listed_nor_revocable() -> T
     Ok(())
 }
 
-fn operator_routes(f: &Fixture, person: Uuid) -> Vec<(&'static str, String, Option<Value>)> {
-    let some = Uuid::now_v7();
-    let account = json!({"account": account_ref(f, "acct-gate")});
-    vec![
-        (
-            "POST",
-            "/v1/resolution/bind".to_owned(),
-            Some(bind_body(f, "acct-gate", person)),
-        ),
-        (
-            "POST",
-            "/v1/resolution/merge".to_owned(),
-            Some(json!({
-                "source_person_id": person.to_string(), "target_person_id": some.to_string(),
-            })),
-        ),
-        (
-            "POST",
-            "/v1/resolution/detach".to_owned(),
-            Some(account.clone()),
-        ),
-        ("POST", "/v1/resolution/exclude".to_owned(), Some(account)),
-        ("GET", "/v1/resolution/attention".to_owned(), None),
-        ("GET", "/v1/resolution/accounts".to_owned(), None),
-        (
-            "GET",
-            format!(
-                "/v1/resolution/accounts/{SOURCE_TYPE}/{}/acct-gate",
-                f.source_id
-            ),
-            None,
-        ),
-        (
-            "GET",
-            format!("/v1/resolution/persons/{person}/accounts"),
-            None,
-        ),
-        ("GET", "/v1/persons?q=anything".to_owned(), None),
-        ("GET", "/v1/persons-seed".to_owned(), None),
-        ("GET", format!("/v1/persons-seed/{some}"), None),
-        ("GET", "/v1/persons-sync".to_owned(), None),
-        ("GET", format!("/v1/persons-sync/{some}"), None),
-        (
-            "POST",
-            "/v1/roles".to_owned(),
-            Some(json!({"name": "gate-probe"})),
-        ),
-        ("GET", "/v1/roles".to_owned(), None),
-        ("DELETE", format!("/v1/roles/{some}"), None),
-        (
-            "POST",
-            "/v1/person-roles".to_owned(),
-            Some(json!({
-                "person_id": person.to_string(), "role_id": roles_repo::ADMIN_ROLE_ID.to_string(),
-            })),
-        ),
-        ("GET", "/v1/person-roles".to_owned(), None),
-        ("DELETE", format!("/v1/person-roles/{some}"), None),
-        (
-            "POST",
-            "/v1/visibility".to_owned(),
-            Some(json!({"viewer_person_id": person.to_string()})),
-        ),
-        ("GET", "/v1/visibility".to_owned(), None),
-        ("DELETE", format!("/v1/visibility/{some}"), None),
-    ]
+fn operator_routes() -> anyhow::Result<Vec<(&'static str, String)>> {
+    let registry = OpenApiRegistryImpl::new();
+    let _ = super::operator_operations(Router::new(), &registry);
+    let document = registry
+        .build_openapi(&super::openapi_info())
+        .map_err(|e| anyhow::anyhow!("operator operations: {e}"))?;
+
+    let mut routes = Vec::new();
+    for (path, item) in &document.paths.paths {
+        let uri = path
+            .split('/')
+            .map(|segment| {
+                if segment.starts_with('{') {
+                    Uuid::now_v7().to_string()
+                } else {
+                    segment.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        for (method, operation) in [
+            ("GET", &item.get),
+            ("POST", &item.post),
+            ("PUT", &item.put),
+            ("PATCH", &item.patch),
+            ("DELETE", &item.delete),
+        ] {
+            if operation.is_some() {
+                routes.push((method, uri.clone()));
+            }
+        }
+    }
+    Ok(routes)
 }
 
 async fn send(
@@ -2358,10 +2335,9 @@ async fn every_operator_route_refuses_a_caller_without_the_admin_grant() -> Test
         return Ok(());
     };
     let caller = f.person("gate-plain@http-live.test").await?;
-    f.bound_at("acct-gate", caller, FIXTURE_REASON, 60).await?;
 
-    for (method, uri, body) in operator_routes(&f, caller) {
-        let status = send(app(&f, caller), method, &uri, body.as_ref()).await?;
+    for (method, uri) in operator_routes()? {
+        let status = send(app(&f, caller), method, &uri, None).await?;
         assert_eq!(
             status,
             StatusCode::FORBIDDEN,
@@ -2379,10 +2355,9 @@ async fn an_admin_of_another_tenant_is_refused_here() -> TestResult {
     let other = f.in_another_tenant();
     let caller = other.person("admin-elsewhere@http-live.test").await?;
     other.make_admin(caller).await?;
-    f.bound_at("acct-gate", caller, FIXTURE_REASON, 60).await?;
 
-    for (method, uri, body) in operator_routes(&f, caller) {
-        let status = send(app(&f, caller), method, &uri, body.as_ref()).await?;
+    for (method, uri) in operator_routes()? {
+        let status = send(app(&f, caller), method, &uri, None).await?;
         assert_eq!(
             status,
             StatusCode::FORBIDDEN,
@@ -2393,20 +2368,31 @@ async fn an_admin_of_another_tenant_is_refused_here() -> TestResult {
 }
 
 #[tokio::test]
-async fn every_operator_route_refuses_a_caller_the_gateway_did_not_name() -> TestResult {
-    let Some(f) = fixture_or_skip().await? else {
-        return Ok(());
-    };
-    let person = f.person("gate-anon@http-live.test").await?;
-    f.bound_at("acct-gate", person, FIXTURE_REASON, 60).await?;
-
-    for (method, uri, body) in operator_routes(&f, person) {
-        let status = send(app(&f, Uuid::nil()), method, &uri, body.as_ref()).await?;
-        assert_eq!(
-            status,
+async fn every_operator_route_refuses_a_caller_or_tenant_the_gateway_did_not_name() -> TestResult {
+    let named = Uuid::now_v7();
+    for (caller, refusal) in [
+        (
+            Caller {
+                person_id: Uuid::nil(),
+                tenant: named,
+            },
             StatusCode::UNAUTHORIZED,
-            "{method} {uri} answered a caller with no identity"
-        );
+        ),
+        (
+            Caller {
+                person_id: named,
+                tenant: Uuid::nil(),
+            },
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        for (method, uri) in operator_routes()? {
+            let status = send(app_without_store(caller), method, &uri, None).await?;
+            assert_eq!(
+                status, refusal,
+                "{method} {uri} let through a caller the gateway did not fully name"
+            );
+        }
     }
     Ok(())
 }

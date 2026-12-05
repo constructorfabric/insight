@@ -15,7 +15,8 @@ use uuid::Uuid;
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::VisibilityError;
-use super::gate::require_admin;
+use super::gate::Operator;
+use super::listing::PageLimit;
 use crate::infra::db::visibility_repo::{self, Visibility};
 
 const LIST_DEFAULT_LIMIT: u64 = 50;
@@ -92,16 +93,15 @@ pub struct ListParams {
     pub viewer: Option<Uuid>,
     pub viewed: Option<Uuid>,
     pub active: Option<bool>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
 pub async fn create_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(author): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreateVisibilityRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
-
     if req.viewer_person_id.is_nil() {
         return Err(VisibilityError::invalid_argument()
             .with_field_violation(
@@ -132,7 +132,7 @@ pub async fn create_visibility(
         req.viewer_person_id,
         req.viewed_person_id,
         req.valid_from,
-        author,
+        author.person_id(),
         req.reason.as_deref(),
     )
     .await
@@ -140,7 +140,7 @@ pub async fn create_visibility(
         tracing::error!(error = %e, "insert visibility failed");
         CanonicalError::internal("failed to create grant").create()
     })?;
-    tracing::info!(%visibility_id, viewer = %req.viewer_person_id, author_person_id = %author, "visibility.create");
+    tracing::info!(%visibility_id, viewer = %req.viewer_person_id, author_person_id = %author.person_id(), "visibility.create");
 
     let created = visibility_repo::get_by_id(&state.db, &ctx, visibility_id)
         .await
@@ -158,11 +158,10 @@ pub async fn create_visibility(
 pub async fn list_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
-    let limit = super::listing::clamp_limit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = visibility_repo::list(
         &state.db,
         &ctx,
@@ -183,10 +182,10 @@ pub async fn list_visibility(
 pub async fn delete_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(author): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());
@@ -208,7 +207,7 @@ pub async fn delete_visibility(
             tracing::error!(error = %e, "revoke visibility failed");
             CanonicalError::internal("failed to revoke grant").create()
         })?;
-    tracing::info!(visibility_id = %id, rows_affected = rows, author_person_id = %author, "visibility.revoke");
+    tracing::info!(visibility_id = %id, rows_affected = rows, author_person_id = %author.person_id(), "visibility.revoke");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -251,25 +250,25 @@ mod tests {
     #[test]
     fn limit_clamping() {
         assert_eq!(
-            crate::api::listing::clamp_limit(None, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(None).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_DEFAULT_LIMIT
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(10), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(10)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             10
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(0), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(0)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "zero → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(-5), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(-5)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "negative → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(9999), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(9999)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_MAX_LIMIT,
             "over cap → 500"
         );

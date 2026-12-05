@@ -7,6 +7,7 @@ use super::tenant_scope::tenant_of;
 use crate::config::VisibilityPolicy;
 
 use super::sql_named::{bind_named, named_list};
+use super::visible_set_sql::{AsOf, WildcardArm, in_force, visible_set_cte};
 
 #[derive(Debug, Clone)]
 pub struct SubchartFlatNode {
@@ -41,48 +42,14 @@ pub async fn is_target_in_visible_set(
     valid_at: Option<DateTime>,
     policy: VisibilityPolicy,
 ) -> anyhow::Result<bool> {
-    const SQL: &str = r"
-        WITH RECURSIVE visible_set (person_id) AS (
-            SELECT @viewer_person_id
-            UNION
-            SELECT viewed_person_id
-            FROM visibility
-            WHERE insight_tenant_id = @tenant_id
-              AND viewer_person_id  = @viewer_person_id
-              AND viewed_person_id  IS NOT NULL
-              AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-            UNION
-            -- SAFETY: scoped to the tenant's persons, not to the id asked
-            -- about — an unscoped arm confirms any UUID a caller can type.
-            SELECT person_id
-            FROM persons
-            WHERE insight_tenant_id = @tenant_id
-              AND person_id         = @target_person_id
-              AND (@flat_tenant OR EXISTS (
-                  SELECT 1 FROM visibility
-                  WHERE insight_tenant_id = @tenant_id
-                    AND viewer_person_id  = @viewer_person_id
-                    AND viewed_person_id  IS NULL
-                    AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-                    AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-              ))
-            UNION
-            SELECT oc.child_person_id
-            FROM visible_set vs
-            JOIN org_chart oc
-              ON  oc.parent_person_id    = vs.person_id
-              AND oc.insight_tenant_id   = @tenant_id
-              AND oc.insight_source_type = @org_source_type
-              AND oc.valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (oc.valid_to IS NULL OR oc.valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-        )
-        SELECT 1 FROM visible_set WHERE person_id = @target_person_id LIMIT 1
-    ";
+    let sql = format!(
+        "WITH RECURSIVE {}\n        SELECT 1 FROM visible_set WHERE person_id = @target_person_id LIMIT 1",
+        visible_set_cte(AsOf::ValidAtOrNow, WildcardArm::OnlyTheTarget)
+    );
 
     let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
-        SQL,
+        &sql,
         &[
             ("viewer_person_id", bytes(viewer_person_id)),
             ("tenant_id", tenant_id.into()),
@@ -108,21 +75,23 @@ pub async fn has_wildcard_grant(
     ctx: &SecurityContext,
     viewer_person_id: Uuid,
 ) -> anyhow::Result<bool> {
-    const SQL: &str = r"
+    let sql = format!(
+        r"
         SELECT 1
         FROM visibility
         WHERE insight_tenant_id = ?
           AND viewer_person_id  = ?
           AND viewed_person_id  IS NULL
-          AND valid_from <= UTC_TIMESTAMP(6)
-          AND (valid_to IS NULL OR valid_to > UTC_TIMESTAMP(6))
+          AND {}
         LIMIT 1
-    ";
+    ",
+        in_force("", AsOf::Now)
+    );
 
     let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
-        SQL,
+        &sql,
         [tenant_id.into(), bytes(viewer_person_id)],
     );
 
@@ -137,41 +106,10 @@ pub async fn visible_targets(
     org_source_type: &str,
     policy: VisibilityPolicy,
 ) -> anyhow::Result<Vec<Uuid>> {
-    const SQL: &str = r"
-        WITH RECURSIVE visible_set (person_id) AS (
-            SELECT @viewer_person_id
-            UNION
-            SELECT viewed_person_id
-            FROM visibility
-            WHERE insight_tenant_id = @tenant_id
-              AND viewer_person_id  = @viewer_person_id
-              AND viewed_person_id  IS NOT NULL
-              AND valid_from <= UTC_TIMESTAMP(6)
-              AND (valid_to IS NULL OR valid_to > UTC_TIMESTAMP(6))
-            UNION
-            SELECT DISTINCT person_id
-            FROM persons
-            WHERE insight_tenant_id = @tenant_id
-              AND (@flat_tenant OR EXISTS (
-                  SELECT 1 FROM visibility
-                  WHERE insight_tenant_id = @tenant_id
-                    AND viewer_person_id  = @viewer_person_id
-                    AND viewed_person_id  IS NULL
-                    AND valid_from <= UTC_TIMESTAMP(6)
-                    AND (valid_to IS NULL OR valid_to > UTC_TIMESTAMP(6))
-              ))
-            UNION
-            SELECT oc.child_person_id
-            FROM visible_set vs
-            JOIN org_chart oc
-              ON  oc.parent_person_id    = vs.person_id
-              AND oc.insight_tenant_id   = @tenant_id
-              AND oc.insight_source_type = @org_source_type
-              AND oc.valid_from <= UTC_TIMESTAMP(6)
-              AND (oc.valid_to IS NULL OR oc.valid_to > UTC_TIMESTAMP(6))
-        )
-        SELECT person_id FROM visible_set WHERE person_id IN (@candidates)
-    ";
+    let sql = format!(
+        "WITH RECURSIVE {}\n        SELECT person_id FROM visible_set WHERE person_id IN (@candidates)",
+        visible_set_cte(AsOf::Now, WildcardArm::EveryTenantPerson)
+    );
 
     let tenant_id = tenant_of(ctx)?;
     if candidates.is_empty() {
@@ -186,7 +124,7 @@ pub async fn visible_targets(
         ("flat_tenant".to_owned(), policy.is_flat().into()),
     ]);
 
-    let (sql, values) = bind_named(&SQL.replace("@candidates", &list), &params)?;
+    let (sql, values) = bind_named(&sql.replace("@candidates", &list), &params)?;
 
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
@@ -280,7 +218,7 @@ pub async fn get_subchart_flat(
     rows.iter().map(row_to_flat).collect()
 }
 
-#[expect(clippy::too_many_lines)] // one verbatim multi-CTE SQL const dominates
+#[expect(clippy::too_many_lines)] // one multi-CTE SQL statement dominates
 pub async fn get_forest_flat(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
@@ -290,40 +228,8 @@ pub async fn get_forest_flat(
     valid_at: Option<DateTime>,
     policy: VisibilityPolicy,
 ) -> anyhow::Result<Vec<SubchartFlatNode>> {
-    const SQL: &str = r"
-        WITH RECURSIVE
-        visible_set (person_id) AS (
-            SELECT @viewer_person_id
-            UNION
-            SELECT viewed_person_id
-            FROM visibility
-            WHERE insight_tenant_id = @tenant_id
-              AND viewer_person_id  = @viewer_person_id
-              AND viewed_person_id  IS NOT NULL
-              AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-            UNION
-            SELECT DISTINCT person_id FROM persons
-            WHERE insight_tenant_id = @tenant_id
-              AND (@flat_tenant OR EXISTS (
-                  SELECT 1 FROM visibility
-                  WHERE insight_tenant_id = @tenant_id
-                    AND viewer_person_id  = @viewer_person_id
-                    AND viewed_person_id  IS NULL
-                    AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-                    AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-              ))
-            UNION
-            SELECT oc.child_person_id
-            FROM visible_set vs
-            JOIN org_chart oc
-              ON  oc.parent_person_id    = vs.person_id
-              AND oc.insight_tenant_id   = @tenant_id
-              AND oc.insight_source_type = @source_type
-              AND oc.valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (oc.valid_to IS NULL OR oc.valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-        ),
-        in_source AS (
+    let sql = format!(
+        "WITH RECURSIVE {},\n        in_source AS (
             SELECT DISTINCT vs.person_id
             FROM visible_set vs
             JOIN org_chart oc
@@ -397,16 +303,19 @@ pub async fn get_forest_flat(
           ON l.person_id = s.person_id AND l.rn = 1
         GROUP BY s.person_id, s.parent_person_id, s.depth
         ORDER BY s.depth, s.person_id
-    ";
+    ",
+        visible_set_cte(AsOf::ValidAtOrNow, WildcardArm::EveryTenantPerson)
+    );
 
     let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
-        SQL,
+        &sql,
         &[
             ("viewer_person_id", bytes(viewer_person_id)),
             ("tenant_id", tenant_id.into()),
             ("valid_at", valid_at.into()),
             ("source_type", source_type.into()),
+            ("org_source_type", source_type.into()),
             ("max_depth", max_depth.into()),
             ("flat_tenant", policy.is_flat().into()),
         ],

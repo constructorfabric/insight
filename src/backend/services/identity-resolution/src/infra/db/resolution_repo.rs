@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::tenant_scope::tenant_of;
 use crate::domain::provenance::Provenance;
 use crate::domain::resolution::{BINDING_VALUE_TYPE, BindingRow};
-use crate::domain::seed::{KnownBinding, SourceAccountKey};
+use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
 
 use super::sql_named::bind_named;
 
@@ -175,7 +175,7 @@ fn collect_bindings(
             },
             KnownBinding {
                 person_id: Uuid::from_slice(&person_id)?,
-                author_person_id: Uuid::from_slice(&author_person_id)?,
+                author: Author::from_wire(Uuid::from_slice(&author_person_id)?),
                 provenance: Provenance::of_reason(reason.as_deref()),
             },
         );

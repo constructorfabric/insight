@@ -10,9 +10,9 @@ use super::people::{self, PersonChange};
 use super::resolution::EXCLUDED_PERSON;
 use super::roster::RosterSource;
 use super::seed::{
-    IdentityInputRow, KnownBinding, PersonAssignment, ResolveOutcome, SeedObservationRow,
-    SeedProfile, SourceAccountKey, assignments_to_rows, build_profiles, group_by_email,
-    resolve_assignments,
+    IdentityInputRow, KnownBinding, NormalizedEmail, PersonAssignment, ResolveOutcome,
+    SeedObservationRow, SeedProfile, SourceAccountKey, assignments_to_rows, build_profiles,
+    group_by_email, resolve_assignments,
 };
 
 #[async_trait]
@@ -30,7 +30,7 @@ pub trait SeedStore {
     async fn latest_email_to_person(
         &self,
         ctx: &SecurityContext,
-    ) -> anyhow::Result<HashMap<String, Uuid>>;
+    ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>>;
 
     /// The latest employee ID that the roster source states for each person,
     /// as `(employee_id, person_id)` pairs.
@@ -251,11 +251,12 @@ mod tests {
     use super::*;
     use crate::domain::job_context::job_ctx;
     use crate::domain::provenance::Provenance;
+    use crate::domain::seed::Author;
 
     #[derive(Default)]
     struct FakeStore {
         known: HashMap<SourceAccountKey, KnownBinding>,
-        emails: HashMap<String, Uuid>,
+        emails: HashMap<NormalizedEmail, Uuid>,
         employee_ids: Vec<(String, Uuid)>,
     }
     #[async_trait]
@@ -269,7 +270,7 @@ mod tests {
         async fn latest_email_to_person(
             &self,
             _ctx: &SecurityContext,
-        ) -> anyhow::Result<HashMap<String, Uuid>> {
+        ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
             Ok(self.emails.clone())
         }
         async fn roster_employee_ids(
@@ -375,7 +376,7 @@ mod tests {
             },
             KnownBinding {
                 person_id: Uuid::from_u128(7),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: Provenance::Resolved,
             },
         );
@@ -473,7 +474,7 @@ mod tests {
             account,
             KnownBinding {
                 person_id: Uuid::from_u128(1),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: crate::domain::provenance::Provenance::Resolved,
             },
         )]);
@@ -507,7 +508,7 @@ mod tests {
             account,
             KnownBinding {
                 person_id: Uuid::from_u128(1),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: crate::domain::provenance::Provenance::Resolved,
             },
         )]);

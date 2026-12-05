@@ -4,6 +4,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::Extension;
 use axum::response::IntoResponse;
+use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -14,13 +15,13 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::comma_list::{self, CommaListError, ListSpec};
 use super::error::CorrectionError;
-use super::gate::require_admin;
-use super::listing;
+use super::gate::Operator;
+use super::listing::{self, CursorKind, PageLimit};
 use super::source_set::SourceSet;
 use crate::domain::person_card::{self, PersonCard};
-use crate::domain::resolution::{self, EXCLUDED_PERSON, Target, Verb};
+use crate::domain::resolution::{self, BindTarget, EXCLUDED_PERSON, Target, Verb};
 use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, Review};
-use crate::domain::seed::{KnownBinding, SourceAccountKey};
+use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo, seed_repo};
 use crate::infra::identity_evidence::{
     self, AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
@@ -130,10 +131,9 @@ impl toolkit::api::api_dto::ResponseApiDto for CorrectionResponse {}
 pub async fn bind(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     reject_empty(req.bindings.is_empty(), "bindings")?;
     reject_oversized(req.bindings.len())?;
@@ -153,18 +153,15 @@ pub async fn bind(
             ));
         }
 
-        reject_excluded_person(item.person_id, "person_id")?;
+        let person = bind_target(item.person_id, "person_id")?;
         require_known_person(&state.db, &ctx, item.person_id).await?;
-        targets.push(Target {
-            account,
-            person_id: item.person_id,
-        });
+        targets.push(Target { account, person });
     }
 
     let response = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Bind,
@@ -180,10 +177,9 @@ pub async fn bind(
 pub async fn merge(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     if req.source_person_id == req.target_person_id {
         return Err(invalid(
@@ -191,8 +187,8 @@ pub async fn merge(
             "source and target are the same person",
         ));
     }
-    reject_excluded_person(req.source_person_id, "source_person_id")?;
-    reject_excluded_person(req.target_person_id, "target_person_id")?;
+    bind_target(req.source_person_id, "source_person_id")?;
+    let target = bind_target(req.target_person_id, "target_person_id")?;
     require_known_person(&state.db, &ctx, req.source_person_id).await?;
     require_known_person(&state.db, &ctx, req.target_person_id).await?;
 
@@ -203,14 +199,14 @@ pub async fn merge(
         .into_iter()
         .map(|account| Target {
             account,
-            person_id: req.target_person_id,
+            person: target,
         })
         .collect();
 
     let outcome = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Merge,
@@ -226,10 +222,9 @@ pub async fn merge(
 pub async fn detach(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
     require_known_account(&state, &ctx, &account).await?;
@@ -237,13 +232,13 @@ pub async fn detach(
     let new_person_id = Uuid::now_v7();
     let targets = vec![Target {
         account,
-        person_id: new_person_id,
+        person: BindTarget::Person(new_person_id),
     }];
 
     let mut outcome = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Detach,
@@ -263,27 +258,27 @@ pub async fn detach(
 pub async fn exclude(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
     require_known_account(&state, &ctx, &account).await?;
 
+    let excluded = BindTarget::Excluded;
     let targets = vec![Target {
         account,
-        person_id: EXCLUDED_PERSON,
+        person: excluded,
     }];
 
     let outcome = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Exclude,
-            target_person_id: EXCLUDED_PERSON,
+            target_person_id: excluded.person_id(),
             comment: &req.comment,
         },
     )
@@ -327,7 +322,7 @@ async fn apply_correction(
         .enumerate()
         .filter(|(_, t)| {
             rows.iter()
-                .any(|r| r.account == t.account && r.person_id == t.person_id)
+                .any(|r| r.account == t.account && r.person_id == t.person.person_id())
         })
         .map(|(index, _)| index)
         .collect();
@@ -555,14 +550,14 @@ async fn require_known_person(
         .create())
 }
 
-fn reject_excluded_person(person_id: Uuid, field: &str) -> Result<(), CanonicalError> {
+fn bind_target(person_id: Uuid, field: &str) -> Result<BindTarget, CanonicalError> {
     if person_id == EXCLUDED_PERSON {
         return Err(invalid(
             field,
             "the reserved excluded person cannot take part in a correction; use the exclude verb",
         ));
     }
-    Ok(())
+    Ok(BindTarget::Person(person_id))
 }
 
 fn reject_long_query(needle: &str) -> Result<(), CanonicalError> {
@@ -630,7 +625,7 @@ fn bindings_beyond_ceiling() -> CanonicalError {
 pub struct AttentionParams {
     pub source: Option<String>,
     pub kind: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -746,17 +741,15 @@ impl toolkit::api::api_dto::ResponseApiDto for AttentionResponse {}
 pub async fn attention(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Query(params): axum::extract::Query<AttentionParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let sources = parse_sources(params.source.as_deref())?;
     let kinds = parse_kinds(params.kind.as_deref())?;
     let (review, truncated) = build_review(&state, &ctx).await?;
 
-    let limit = params.limit.map_or(DEFAULT_QUEUE_LIMIT, |l| {
-        usize::try_from(l).unwrap_or(1).clamp(1, MAX_QUEUE_LIMIT)
-    });
+    let limit = usize::try_from(params.limit.clamp(DEFAULT_QUEUE_LIMIT, MAX_QUEUE_LIMIT))
+        .unwrap_or(usize::MAX);
     let (page, items_truncated) = queue_page(review.items, &sources, &kinds, limit);
 
     let cards = candidate_cards(state.as_ref(), &ctx, &page).await?;
@@ -902,7 +895,7 @@ impl toolkit::api::api_dto::ResponseApiDto for AccountSearchResponse {}
 pub struct AccountSearchParams {
     pub q: Option<String>,
     pub source: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -914,27 +907,25 @@ struct AccountPageKey {
     account_id: String,
 }
 
-impl super::listing::PagePosition for AccountPageKey {
-    const KIND: &'static str = "observed-accounts";
+impl listing::PagePosition for AccountPageKey {
+    const KIND: CursorKind = CursorKind::ObservedAccounts;
 }
 
 pub async fn search_accounts(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Query(params): axum::extract::Query<AccountSearchParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let tenant = ctx.subject_tenant_id();
 
     let needle = params.q.unwrap_or_default().trim().to_owned();
     reject_long_query(&needle)?;
     let sources = parse_sources(params.source.as_deref())?;
     let scope = account_cursor_scope(&needle, &sources);
-    let limit = super::listing::clamp_limit(
-        params.limit,
-        DEFAULT_ACCOUNT_SEARCH_LIMIT,
-        MAX_ACCOUNT_SEARCH_LIMIT,
-    );
+    let limit = params
+        .limit
+        .clamp(DEFAULT_ACCOUNT_SEARCH_LIMIT, MAX_ACCOUNT_SEARCH_LIMIT);
     let resume = account_resume_from(params.cursor.as_deref(), tenant, &scope)?;
 
     let reader = evidence_reader(&state, &ctx);
@@ -1029,9 +1020,8 @@ impl toolkit::api::api_dto::ResponseApiDto for SourcesResponse {}
 pub async fn sources(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let items = evidence_reader(&state, &ctx)
         .sources()
         .await
@@ -1130,14 +1120,13 @@ fn next_account_cursor(
 pub async fn account_binding(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Path((source, source_id, account_id)): axum::extract::Path<(
         String,
         Uuid,
         String,
     )>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let account = SourceAccountKey {
         source_type: source.clone(),
         source_id,
@@ -1179,7 +1168,7 @@ pub async fn account_binding(
             person: card_of(h.person_id),
             author_person_id: h.author_person_id,
             author: card_of(h.author_person_id),
-            by_operator: !h.author_person_id.is_nil(),
+            by_operator: matches!(Author::from_wire(h.author_person_id), Author::Operator(_)),
             reason: h.reason.clone(),
             recorded_at: super::datetime::fmt_ts(h.created_at),
         })
@@ -1269,10 +1258,9 @@ impl toolkit::api::api_dto::ResponseApiDto for PersonAccountsResponse {}
 pub async fn person_accounts(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Path(person_id): axum::extract::Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let accounts = resolution_repo::accounts_of_person(&state.db, &ctx, person_id)
         .await
         .map_err(|e| internal(&e, "failed to read the person's accounts"))?;
@@ -1306,8 +1294,8 @@ pub async fn person_accounts(
     }))
 }
 
-const DEFAULT_QUEUE_LIMIT: usize = 100;
-const MAX_QUEUE_LIMIT: usize = 1_000;
+const DEFAULT_QUEUE_LIMIT: u64 = 100;
+const MAX_QUEUE_LIMIT: u64 = 1_000;
 
 const KIND_SPEC: ListSpec = ListSpec {
     field: "kind",
@@ -1377,7 +1365,7 @@ pub(super) fn evidence_client(state: &AppState) -> insight_clickhouse::Client {
         &state.config.clickhouse_url,
         &state.config.clickhouse_database,
         &state.config.clickhouse_user,
-        &state.config.clickhouse_password,
+        state.config.clickhouse_password.expose_secret(),
     )
 }
 

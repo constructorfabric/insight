@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::provenance::Provenance;
 use super::resolution::EXCLUDED_PERSON;
-use super::seed::{KnownBinding, SourceAccountKey, normalize_email};
+use super::seed::{KnownBinding, NormalizedEmail, SourceAccountKey, casefold_email, claimant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
@@ -35,6 +35,18 @@ impl ItemKind {
             Self::MintedFromRoster => "minted_from_roster",
             Self::NoSourceId => "no_source_id",
             Self::NoEvidence => "no_evidence",
+        }
+    }
+
+    #[must_use]
+    pub const fn priority(self) -> u8 {
+        match self {
+            Self::Contested => 0,
+            Self::BindingConflict => 1,
+            Self::ProvisionedAtLogin => 2,
+            Self::MintedFromRoster => 3,
+            Self::NoSourceId => 4,
+            Self::NoEvidence => 5,
         }
     }
 
@@ -94,13 +106,13 @@ pub struct EvidenceAccount {
 pub fn build(
     evidence: Vec<EvidenceAccount>,
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
-    claimed_addresses: &HashMap<String, Uuid>,
+    claimed_addresses: &HashMap<NormalizedEmail, Uuid>,
 ) -> Review {
     let active: Vec<EvidenceAccount> = evidence.into_iter().filter(|e| !e.is_closed).collect();
 
-    let mut by_email: HashMap<String, Vec<&EvidenceAccount>> = HashMap::new();
+    let mut by_email: HashMap<NormalizedEmail, Vec<&EvidenceAccount>> = HashMap::new();
     for account in &active {
-        if let Some(email) = account.email.as_deref().map(normalize_email) {
+        if let Some(email) = account.email.as_deref().map(casefold_email) {
             by_email.entry(email).or_default().push(account);
         }
     }
@@ -144,13 +156,13 @@ pub fn build(
 
     items.sort_by(|a, b| {
         (
-            a.kind as u8,
+            a.kind.priority(),
             &a.account.source_type,
             a.account.source_id,
             &a.account.account_id,
         )
             .cmp(&(
-                b.kind as u8,
+                b.kind.priority(),
                 &b.account.source_type,
                 b.account.source_id,
                 &b.account.account_id,
@@ -201,7 +213,7 @@ pub fn narrow(items: Vec<QueueItem>, sources: &[String], kinds: &KindFilter) -> 
 }
 
 fn binding_conflicts(
-    by_email: &HashMap<String, Vec<&EvidenceAccount>>,
+    by_email: &HashMap<NormalizedEmail, Vec<&EvidenceAccount>>,
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
 ) -> Vec<QueueItem> {
     let mut conflicts = Vec::new();
@@ -236,10 +248,10 @@ fn binding_conflicts(
 
 fn candidates_for(
     account: &EvidenceAccount,
-    by_email: &HashMap<String, Vec<&EvidenceAccount>>,
+    by_email: &HashMap<NormalizedEmail, Vec<&EvidenceAccount>>,
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
 ) -> Vec<Uuid> {
-    let Some(email) = account.email.as_deref().map(normalize_email) else {
+    let Some(email) = account.email.as_deref().map(casefold_email) else {
         return Vec::new();
     };
     let Some(group) = by_email.get(&email) else {
@@ -261,7 +273,7 @@ fn has_matchable_evidence(account: &EvidenceAccount) -> bool {
     account.email.is_some()
 }
 
-fn address_is_claimed(account: &EvidenceAccount, claimed: &HashMap<String, Uuid>) -> bool {
+fn address_is_claimed(account: &EvidenceAccount, claimed: &HashMap<NormalizedEmail, Uuid>) -> bool {
     address_holder(account.email.as_deref(), None, claimed).is_some()
 }
 
@@ -269,16 +281,15 @@ fn address_is_claimed(account: &EvidenceAccount, claimed: &HashMap<String, Uuid>
 pub fn address_holder(
     email: Option<&str>,
     binding: Option<&KnownBinding>,
-    claimed: &HashMap<String, Uuid>,
+    claimed: &HashMap<NormalizedEmail, Uuid>,
 ) -> Option<Uuid> {
     if binding.is_some() {
         return None;
     }
 
     email
-        .map(normalize_email)
-        .and_then(|email| claimed.get(&email).copied())
-        .filter(|person| *person != EXCLUDED_PERSON)
+        .map(casefold_email)
+        .and_then(|email| claimant(&email, claimed))
 }
 
 fn unconfirmed_item(account: &EvidenceAccount, binding: &KnownBinding) -> Option<QueueItem> {
@@ -320,6 +331,7 @@ fn item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::seed::Author;
 
     fn account(source_type: &str, id: &str) -> SourceAccountKey {
         SourceAccountKey {
@@ -361,7 +373,7 @@ mod tests {
     fn seed_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::Resolved,
         }
     }
@@ -369,7 +381,7 @@ mod tests {
     fn login_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::LoginBootstrap,
         }
     }
@@ -377,7 +389,7 @@ mod tests {
     fn operator_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::from_u128(0xAD_1119),
+            author: Author::Operator(Uuid::from_u128(0xAD_1119)),
             provenance: Provenance::Resolved,
         }
     }
@@ -385,7 +397,7 @@ mod tests {
     fn roster_bound(person: u128) -> KnownBinding {
         KnownBinding {
             person_id: Uuid::from_u128(person),
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::RosterMint,
         }
     }
@@ -424,7 +436,7 @@ mod tests {
             account("bamboohr", "e-1"),
             KnownBinding {
                 person_id: Uuid::from_u128(7),
-                author_person_id: Uuid::from_u128(0xAD_1119),
+                author: Author::Operator(Uuid::from_u128(0xAD_1119)),
                 provenance: Provenance::RosterMint,
             },
         );
@@ -554,7 +566,7 @@ mod tests {
     fn an_address_the_journal_already_owns_keeps_its_account_with_automation() {
         let claim = without_source_id("github-commit-email", "sam@corp.com", Some("Sam@Corp.com"));
         let mut claimed = HashMap::new();
-        claimed.insert("sam@corp.com".to_owned(), Uuid::from_u128(17));
+        claimed.insert(casefold_email("sam@corp.com"), Uuid::from_u128(17));
 
         let review = build(vec![claim], &HashMap::new(), &claimed);
 
@@ -567,7 +579,7 @@ mod tests {
     fn an_address_held_only_by_the_excluded_sentinel_is_held_by_nobody() {
         let claim = without_source_id("github-commit-email", "bot@corp.com", Some("bot@corp.com"));
         let mut claimed = HashMap::new();
-        claimed.insert("bot@corp.com".to_owned(), EXCLUDED_PERSON);
+        claimed.insert(casefold_email("bot@corp.com"), EXCLUDED_PERSON);
 
         let review = build(vec![claim], &HashMap::new(), &claimed);
 
@@ -757,7 +769,7 @@ mod tests {
             account("github", "gh-1"),
             KnownBinding {
                 person_id: Uuid::from_u128(7),
-                author_person_id: Uuid::from_u128(99),
+                author: Author::Operator(Uuid::from_u128(99)),
                 provenance: Provenance::LoginBootstrap,
             },
         );
@@ -851,7 +863,7 @@ mod tests {
             bot.account.clone(),
             KnownBinding {
                 person_id: EXCLUDED_PERSON,
-                author_person_id: Uuid::from_u128(0xAD_1119),
+                author: Author::Operator(Uuid::from_u128(0xAD_1119)),
                 provenance: Provenance::Resolved,
             },
         );
@@ -995,13 +1007,13 @@ mod tests {
     fn the_address_holder_is_the_person_an_unbound_address_resolves_to() {
         let holder = Uuid::from_u128(7);
         let claimed = HashMap::from([
-            ("a@example.com".to_owned(), holder),
-            ("bot@example.com".to_owned(), EXCLUDED_PERSON),
+            (casefold_email("a@example.com"), holder),
+            (casefold_email("bot@example.com"), EXCLUDED_PERSON),
         ]);
         let bound = seed_bound(9);
         let excluded = KnownBinding {
             person_id: EXCLUDED_PERSON,
-            author_person_id: Uuid::nil(),
+            author: Author::System,
             provenance: Provenance::Resolved,
         };
 

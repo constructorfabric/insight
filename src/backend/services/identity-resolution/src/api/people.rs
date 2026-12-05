@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::error::PersonSearchError;
 use super::gate::{holds_admin, require_caller};
-use super::listing::{self, CursorRejected};
+use super::listing::{self, CursorKind, CursorRejected, PageLimit};
 use crate::infra::db::people_listing::{
     self, After, ListQuery, PeopleListingError, PersonListRow, Restrict, VisibleTo,
 };
@@ -27,7 +27,7 @@ pub struct PeopleParams {
     pub visibility: Option<String>,
     pub q: Option<String>,
     pub ids: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -54,6 +54,12 @@ impl PeopleVisibility {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RosterView {
+    Directory,
+    Full,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct PageKey {
     order_key: String,
@@ -61,7 +67,7 @@ struct PageKey {
 }
 
 impl listing::PagePosition for PageKey {
-    const KIND: &'static str = "people";
+    const KIND: CursorKind = CursorKind::People;
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -123,13 +129,17 @@ pub async fn list_people(
     let tenant = ctx.subject_tenant_id();
     let visibility = PeopleVisibility::parse(params.visibility.as_deref())?;
 
-    let directory_only =
-        visibility == PeopleVisibility::Tenant && !holds_admin(&state.db, &ctx, caller).await?;
+    let roster_view =
+        if visibility == PeopleVisibility::Tenant && !holds_admin(&state.db, &ctx, caller).await? {
+            RosterView::Directory
+        } else {
+            RosterView::Full
+        };
 
     let terms = search_terms(params.q.as_deref())?;
     let any_of = person_ids(params.ids.as_deref())?;
     let (named, values) = listing::partition_person_terms(&terms);
-    let limit = listing::clamp_limit(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    let limit = params.limit.clamp(DEFAULT_LIMIT, MAX_LIMIT);
     let query = cursor_query(visibility, caller, &cursor_terms(&terms, &any_of));
     let resume = resume_from(params.cursor.as_deref(), tenant, &query)?;
     let restrict = if visibility == PeopleVisibility::Caller {
@@ -174,12 +184,9 @@ pub async fn list_people(
     let items = rows
         .into_iter()
         .map(PeopleListItemResponse::from)
-        .map(|item| {
-            if directory_only {
-                item.directory_entry()
-            } else {
-                item
-            }
+        .map(|item| match roster_view {
+            RosterView::Directory => item.directory_entry(),
+            RosterView::Full => item,
         })
         .collect();
     Ok(Json(PeopleListResponse { items, next_cursor }))

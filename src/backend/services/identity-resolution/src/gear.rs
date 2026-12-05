@@ -1,6 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use secrecy::ExposeSecret;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
@@ -19,7 +20,7 @@ impl Gear for IdentityResolutionGear {
         let config: GearConfig = ctx.config()?;
         tracing::info!("starting identity-resolution gear");
 
-        let db = crate::infra::db::connect(&config.database_url).await?;
+        let db = crate::infra::db::connect(config.database_url.expose_secret()).await?;
 
         crate::infra::db::assert_schema_compatible(&db).await?;
 
@@ -47,10 +48,10 @@ pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<
     tracing::info!("running migrations");
     let cfg = extract_gear_config(app)?;
     anyhow::ensure!(
-        !cfg.database_url.is_empty(),
+        !cfg.database_url.expose_secret().is_empty(),
         "`gears.identity-resolution.config.database_url` is required for migrate"
     );
-    crate::infra::db::run_migrations(&cfg.database_url, &cfg).await?;
+    crate::infra::db::run_migrations(cfg.database_url.expose_secret(), &cfg).await?;
     Ok(())
 }
 
@@ -60,7 +61,7 @@ pub async fn run_seed(
     force: bool,
 ) -> Result<(), crate::seed_runner::SeedRunError> {
     let cfg = extract_gear_config(app).map_err(crate::seed_runner::SeedRunError::Failed)?;
-    if cfg.database_url.is_empty() {
+    if cfg.database_url.expose_secret().is_empty() {
         return Err(crate::seed_runner::SeedRunError::Failed(anyhow::anyhow!(
             "`gears.identity-resolution.config.database_url` is required for seed"
         )));
@@ -111,7 +112,7 @@ pub async fn run_sync(
     force: bool,
 ) -> Result<(), crate::sync_runner::SyncRunError> {
     let cfg = extract_gear_config(app).map_err(crate::sync_runner::SyncRunError::Failed)?;
-    if cfg.database_url.is_empty() {
+    if cfg.database_url.expose_secret().is_empty() {
         return Err(crate::sync_runner::SyncRunError::Failed(anyhow::anyhow!(
             "`gears.identity-resolution.config.database_url` is required for sync"
         )));

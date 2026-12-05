@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::error::PersonsSyncError;
-use super::gate::require_admin;
+use super::gate::Operator;
 use super::seed::ListParams;
 use crate::infra::db::ops_repo::{self, Operation, PERSONS_SYNC_OP};
 
@@ -71,9 +71,9 @@ impl toolkit::api::api_dto::ResponseApiDto for PersonsSyncListResponse {}
 pub async fn get_persons_sync(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let op = ops_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(|e| {
@@ -92,13 +92,11 @@ pub async fn get_persons_sync(
 pub async fn list_persons_sync(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let status = super::seed::status_filter(params.status.as_deref());
-    let limit = params.limit.map_or(LIST_DEFAULT_LIMIT, |l| {
-        u64::try_from(l).unwrap_or(1).clamp(1, LIST_MAX_LIMIT)
-    });
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let ops = ops_repo::list(&state.db, &ctx, Some(PERSONS_SYNC_OP), status, limit)
         .await
         .map_err(|e| {

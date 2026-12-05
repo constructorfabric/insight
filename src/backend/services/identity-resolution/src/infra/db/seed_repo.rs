@@ -11,7 +11,9 @@ use uuid::Uuid;
 
 use crate::domain::people::PersonChange;
 use crate::domain::roster::RosterSource;
-use crate::domain::seed::{KnownBinding, SeedObservationRow, SourceAccountKey, normalize_email};
+use crate::domain::seed::{
+    KnownBinding, NormalizedEmail, SeedObservationRow, SourceAccountKey, casefold_email,
+};
 use crate::domain::seed_service::{ApplyCounts, SeedStore};
 use crate::infra::db::lock_retry::{self, RetryPolicy};
 use crate::infra::db::tenant_scope::{Tenant, tenant_of};
@@ -49,7 +51,7 @@ impl SeedStore for MariaDbSeedStore<'_> {
     async fn latest_email_to_person(
         &self,
         ctx: &SecurityContext,
-    ) -> anyhow::Result<HashMap<String, Uuid>> {
+    ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
         let started = std::time::Instant::now();
         let result = latest_email_to_person(self.db, ctx).await;
         metrics::record_db_query(DbQuery::LatestEmailToPerson, started.elapsed());
@@ -153,7 +155,7 @@ pub async fn known_account_bindings(
 pub async fn latest_email_to_person(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
-) -> anyhow::Result<HashMap<String, Uuid>> {
+) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
     const SQL: &str = r"
         WITH ranked AS (
             SELECT
@@ -186,7 +188,7 @@ pub async fn latest_email_to_person(
     for row in rows {
         let email: String = row.try_get("", "email")?;
         let person_id: Vec<u8> = row.try_get("", "person_id")?;
-        map.insert(normalize_email(&email), Uuid::from_slice(&person_id)?);
+        map.insert(casefold_email(&email), Uuid::from_slice(&person_id)?);
     }
     Ok(map)
 }

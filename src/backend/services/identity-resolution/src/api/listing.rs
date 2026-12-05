@@ -10,12 +10,32 @@ const CURSOR_VERSION: u8 = 1;
 
 const MAX_CURSOR_BYTES: usize = 4 * 1024;
 
-pub(crate) trait PagePosition: Serialize + DeserializeOwned {
-    const KIND: &'static str;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CursorKind {
+    Persons,
+    People,
+    ObservedAccounts,
+    VisiblePersons,
+    #[cfg(test)]
+    TestKey,
+    #[cfg(test)]
+    OtherTestKey,
 }
 
-pub(crate) fn clamp_limit(limit: Option<i64>, default: u64, max: u64) -> u64 {
-    limit.map_or(default, |l| u64::try_from(l).unwrap_or(1).clamp(1, max))
+pub(crate) trait PagePosition: Serialize + DeserializeOwned {
+    const KIND: CursorKind;
+}
+
+#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct PageLimit(pub(crate) Option<i64>);
+
+impl PageLimit {
+    pub(crate) fn clamp(self, default: u64, max: u64) -> u64 {
+        self.0
+            .map_or(default, |l| u64::try_from(l).unwrap_or(1).clamp(1, max))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,9 +59,11 @@ impl CursorRejected {
 #[serde(deny_unknown_fields)]
 struct Envelope<K> {
     v: u8,
-    kind: String,
-    t: Uuid,
-    q: String,
+    kind: CursorKind,
+    #[serde(rename = "t")]
+    tenant: Uuid,
+    #[serde(rename = "q")]
+    ordered_query: String,
     k: K,
 }
 
@@ -52,9 +74,9 @@ pub(crate) fn encode_cursor<K: PagePosition>(
 ) -> Result<String, serde_json::Error> {
     let envelope = Envelope {
         v: CURSOR_VERSION,
-        kind: K::KIND.to_owned(),
-        t: tenant,
-        q: query.to_owned(),
+        kind: K::KIND,
+        tenant,
+        ordered_query: query.to_owned(),
         k: key,
     };
     Ok(B64.encode(serde_json::to_vec(&envelope)?))
@@ -73,10 +95,10 @@ pub(crate) fn decode_cursor<K: PagePosition>(
     let envelope: Envelope<K> =
         serde_json::from_slice(&bytes).map_err(|_| CursorRejected::Malformed)?;
 
-    if envelope.v != CURSOR_VERSION || envelope.kind != K::KIND || envelope.t != tenant {
+    if envelope.v != CURSOR_VERSION || envelope.kind != K::KIND || envelope.tenant != tenant {
         return Err(CursorRejected::Malformed);
     }
-    if envelope.q != query {
+    if envelope.ordered_query != query {
         return Err(CursorRejected::ForeignQuery);
     }
 
@@ -168,7 +190,7 @@ mod tests {
     }
 
     impl PagePosition for Key {
-        const KIND: &'static str = "test-key";
+        const KIND: CursorKind = CursorKind::TestKey;
     }
 
     #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,7 +201,7 @@ mod tests {
     }
 
     impl PagePosition for OtherKey {
-        const KIND: &'static str = "other-test-key";
+        const KIND: CursorKind = CursorKind::OtherTestKey;
     }
 
     fn key() -> Key {
@@ -201,8 +223,42 @@ mod tests {
             (Some(7), 7),
             (Some(9_000), 500),
         ] {
-            assert_eq!(clamp_limit(limit, 50, 500), expected, "limit: {limit:?}");
+            assert_eq!(
+                PageLimit(limit).clamp(50, 500),
+                expected,
+                "limit: {limit:?}"
+            );
         }
+    }
+
+    #[test]
+    fn an_absent_limit_reads_as_the_listing_default() -> R {
+        #[derive(Deserialize)]
+        struct Params {
+            limit: PageLimit,
+        }
+
+        let params: Params = serde_json::from_str("{}")?;
+
+        assert_eq!(params.limit.clamp(50, 500), 50);
+        Ok(())
+    }
+
+    #[test]
+    fn each_listing_issues_the_cursor_kind_it_always_has() -> R {
+        for (kind, wire) in [
+            (CursorKind::Persons, "persons"),
+            (CursorKind::People, "people"),
+            (CursorKind::ObservedAccounts, "observed-accounts"),
+            (CursorKind::VisiblePersons, "visible-persons"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(kind)?,
+                wire,
+                "an in-flight cursor of kind {kind:?} must keep resuming"
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -294,9 +350,9 @@ mod tests {
 
         let stale = B64.encode(serde_json::to_vec(&Envelope {
             v: CURSOR_VERSION + 1,
-            kind: Key::KIND.to_owned(),
-            t: TENANT,
-            q: "iva".to_owned(),
+            kind: Key::KIND,
+            tenant: TENANT,
+            ordered_query: "iva".to_owned(),
             k: key(),
         })?);
         assert_eq!(

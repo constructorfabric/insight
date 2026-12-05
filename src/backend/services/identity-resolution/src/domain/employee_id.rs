@@ -230,7 +230,7 @@ mod resolution_tests {
     use crate::domain::resolution::BINDING_VALUE_TYPE;
     use crate::domain::seed::{
         AssignmentKind, EMPLOYEE_ID_LINK_REASON, IdentityInputRow, RosterMembership,
-        SourceAccountKey, assignments_to_rows, group_by_email, resolve_assignments,
+        SourceAccountKey, assignments_to_rows, casefold_email, group_by_email, resolve_assignments,
     };
 
     const ANN: Uuid = Uuid::from_u128(0xA11);
@@ -353,7 +353,7 @@ mod resolution_tests {
     #[test]
     fn the_address_wins_when_the_address_and_the_employee_id_name_different_persons() {
         let roster = RosterSource::parse("bamboohr");
-        let emails = HashMap::from([("bob@example.com".to_owned(), BOB)]);
+        let emails = HashMap::from([(casefold_email("bob@example.com"), BOB)]);
 
         let out = resolve_assignments(
             group_by_email(vec![account(
