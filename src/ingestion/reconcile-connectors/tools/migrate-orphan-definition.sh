@@ -25,13 +25,17 @@
 #   6. Delete the old orphan source_definition.
 #
 # Required env: KUBECONFIG, INSIGHT_NAMESPACE, AIRBYTE_URL,
-#               INSIGHT_TENANT_ID, CONNECTORS_DIR; GIT_PROXY_URL and
+#               INSIGHT_TENANT_ID, CONNECTORS_DIR,
+#               RECONCILE_DEST_CLICKHOUSE_USERNAME,
+#               RECONCILE_SYNC_PASSWORD_SECRET, RECONCILE_SYNC_PASSWORD_KEY,
+#               RECONCILE_DESTINATION_STATE; GIT_PROXY_URL and
 #               GIT_PROXY_TOKEN when the descriptor sets
 #               platform_config.git_proxy.
 # Workspace UUID is auto-discovered via ab_workspace_id (ADR-0009).
 # Destination is resolved via reconcile_resolve_destination_id (ADR-0012):
 # either RECONCILE_DESTINATION_ID is set (legacy override) or the
-# RECONCILE_DEST_CLICKHOUSE_* env triplet must be present.
+# RECONCILE_DEST_CLICKHOUSE_* env triplet must be present. Both paths write
+# the sync user's credentials, so both need the sync variables above.
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -63,6 +67,11 @@ source "${LIB_DIR}/discover.sh"
 # shellcheck source=../lib/reconcile.sh
 source "${LIB_DIR}/reconcile.sh"
 
+if ! ab_destination_credentials_init; then
+  printf 'The ClickHouse sync credentials or destination state read failed.\n' >&2
+  exit 1
+fi
+trap ab_destination_credentials_close EXIT
 WORKSPACE_ID="$(ab_workspace_id)"
 RECONCILE_DESTINATION_ID="$(reconcile_resolve_destination_id "${CONNECTOR_NAME}")"
 
@@ -107,7 +116,7 @@ SOURCES_JSON="$(ab_list_sources "${WORKSPACE_ID}")"
 CONNS_JSON="$(ab_list_connections "${WORKSPACE_ID}")"
 
 WORKDIR="$(mktemp -d -t orphan-mig.XXXXXX)"
-trap 'rm -rf "${WORKDIR}"' EXIT
+trap 'rm -rf "${WORKDIR}"; ab_destination_credentials_close' EXIT
 
 printf '%s' "${SOURCES_JSON}" | python3 -c '
 import sys, json
@@ -171,12 +180,9 @@ DESCRIPTOR_PATH="${CONNECTORS_DIR}/${CONNECTOR_NAME}/descriptor.yaml"
 USES_GIT_PROXY="$(python3 "${PY_DIR}/parse_descriptor.py" \
   --descriptor "${DESCRIPTOR_PATH}" --field platform_config.git_proxy 2>/dev/null \
   | tr '[:upper:]' '[:lower:]')"
-INJECTED_JSON="{}"
 if [[ "${USES_GIT_PROXY}" == "true" ]]; then
   : "${GIT_PROXY_URL:?descriptor sets platform_config.git_proxy; GIT_PROXY_URL must be set}"
   : "${GIT_PROXY_TOKEN:?descriptor sets platform_config.git_proxy; GIT_PROXY_TOKEN must be set}"
-  INJECTED_JSON="$(GIT_PROXY_URL_VAL="${GIT_PROXY_URL}" GIT_PROXY_TOKEN_VAL="${GIT_PROXY_TOKEN}" \
-    python3 -c 'import os, json; print(json.dumps({"git_proxy_url": os.environ["GIT_PROXY_URL_VAL"], "git_proxy_token": os.environ["GIT_PROXY_TOKEN_VAL"]}))')"
 fi
 NEW_BUILDER_ID="$(ab_builder_create_with_manifest \
   "${WORKSPACE_ID}" "${CONNECTOR_NAME}" "${MANIFEST_PATH}")"
@@ -201,12 +207,17 @@ while IFS= read -r src_line; do
   [[ -n "${src_line}" ]] || continue
   old_src_id="$(printf '%s' "${src_line}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["sourceId"])')"
   src_name="$(printf '%s' "${src_line}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["name"])')"
+  injected_json="{}"
+  if [[ "${USES_GIT_PROXY}" == "true" ]]; then
+    insight_source_id="$(printf '%s' "${src_line}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["connectionConfiguration"]["insight_source_id"])')"
+    injected_json="$(python3 "${PY_DIR}/git_proxy_injection.py" "${INSIGHT_TENANT_ID}" "${insight_source_id}")"
+  fi
   cfg_json="$(printf '%s' "${src_line}" | python3 -c '
 import sys, json
 cfg = json.load(sys.stdin).get("connectionConfiguration", {})
 cfg.update(json.loads(sys.argv[1]))
 print(json.dumps(cfg))
-' "${INJECTED_JSON}")"
+' "${injected_json}")"
   tmp_name="${src_name}-migrating-$$"
   if ! new_src_json="$(ab_create_source "${WORKSPACE_ID}" "${NEW_DEF_ID}" \
         "${tmp_name}" "${cfg_json}")"; then

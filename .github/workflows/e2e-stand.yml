@@ -101,8 +101,10 @@ jobs:
       analytics: ${{ steps.filter.outputs.analytics }}
       authenticator: ${{ steps.filter.outputs.authenticator }}
       identity_resolution: ${{ steps.filter.outputs.identity_resolution }}
+      connectors: ${{ steps.filter.outputs.connectors }}
       gateway: ${{ steps.filter.outputs.gateway }}
       gateway_checks: ${{ steps.filter.outputs.gateway_checks }}
+      downstream_checks: ${{ steps.filter.outputs.downstream_checks }}
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,11 +118,11 @@ jobs:
         run: |
           set -euo pipefail
           emit() {
-            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nbackend_artifacts=%s\nanalytics=%s\nauthenticator=%s\nidentity_resolution=%s\ngateway=%s\ngateway_checks=%s\n' \
+            printf 'relevant=%s\nbackend=%s\nfrontend=%s\nbackend_artifacts=%s\nanalytics=%s\nauthenticator=%s\nidentity_resolution=%s\nconnectors=%s\ngateway=%s\ngateway_checks=%s\ndownstream_checks=%s\n' \
               "$relevant" "$backend" "$frontend" "$backend_artifacts" \
-              "$analytics" "$authenticator" "$identity_resolution" "$gateway" "$gateway_checks" >> "$GITHUB_OUTPUT"
+              "$analytics" "$authenticator" "$identity_resolution" "$connectors" "$gateway" "$gateway_checks" "$downstream_checks" >> "$GITHUB_OUTPUT"
             echo "relevant=$relevant backend=$backend frontend=$frontend backend_artifacts=$backend_artifacts"
-            echo "analytics=$analytics authenticator=$authenticator identity_resolution=$identity_resolution gateway=$gateway"
+            echo "analytics=$analytics authenticator=$authenticator identity_resolution=$identity_resolution connectors=$connectors gateway=$gateway"
           }
           # Match pull_request path-filter semantics: compare the branch from
           # its merge base, not from the current base-branch tip. A two-dot diff
@@ -148,8 +150,10 @@ jobs:
             analytics=false
             authenticator=false
             identity_resolution=false
+            connectors=false
             gateway=false
             gateway_checks=false
+            downstream_checks=false
             emit
             exit 0
           fi
@@ -177,8 +181,10 @@ jobs:
           analytics=false
           authenticator=false
           identity_resolution=false
+          connectors=false
           gateway=false
           gateway_checks=false
+          downstream_checks=false
           if echo "$changes_to_test" | grep -qE '^(tests/|deploy/compose/|src/ingestion/tools/seed/|docker-compose\.yml|dev-compose\.sh|src/backend/|src/frontend/|docs/components/backend/.*/openapi\.json|\.github/workflows/(build-images|e2e-stand)\.yml|\.github/workflows/scripts/redact-playwright-trace\.py|scripts/ci/prebuilt_images\.py)'; then
             relevant=true
           elif [ "$forced" = true ]; then
@@ -188,16 +194,18 @@ jobs:
           fi
           if echo "$changes_to_test" | grep -q '^src/backend/'; then backend=true; fi
           if echo "$changes_to_test" | grep -q '^src/frontend/'; then frontend=true; fi
-          if echo "$changes_to_test" | grep -qE '^(src/backend/services/analytics/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/insight-clickhouse/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then analytics=true; fi
+          if echo "$changes_to_test" | grep -qE '^(src/backend/services/analytics/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-external-sources)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then analytics=true; fi
           # INVARIANT: these three cross into gateway.yml, which lints the chart
           # and runs its own e2e suite from these trees — so they read the raw
           # diff, not the stand's filtered list.
           if echo "$changed" | grep -qE '^(src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/authenticator-sdk/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then authenticator=true; fi
           if echo "$changes_to_test" | grep -qE '^(src/backend/services/identity-resolution/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/insight-clickhouse/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then identity_resolution=true; fi
+          if echo "$changes_to_test" | grep -qE '^(src/backend/services/connectors/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/(insight-clickhouse|insight-migration|insight-http-metrics|insight-log-context|insight-openapi)/|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(build-images|e2e-stand)\.yml$)'; then connectors=true; fi
           if echo "$changed" | grep -qE '^(src/backend/services/gateway/|src/backend/tools/routegen/|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/prebuilt_images\.py$)'; then gateway=true; fi
           if echo "$changed" | grep -qE '^(src/backend/tools/routegen/|src/backend/services/gateway/|src/backend/services/authenticator/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/libs/authenticator-sdk/|src/backend/Cargo\.(toml|lock)$|src/ingestion/tools/seed/insight_seed/|\.github/workflows/(gateway|build-images|e2e-stand)\.yml$|scripts/ci/(prebuilt_images|test_prebuilt_images)\.py$)'; then gateway_checks=true; fi
+          if echo "$changed" | grep -qE '^(src/backend/services/(analytics|identity-resolution|authenticator|gateway)/|src/backend/libs/authenticator-sdk/|src/backend/Dockerfile$|src/backend/\.dockerignore$|src/backend/docker-entrypoint\.sh$|src/backend/Cargo\.(toml|lock)$|\.github/workflows/(gateway|e2e-stand)\.yml$)'; then downstream_checks=true; fi
           if [[ "$GITHUB_EVENT_NAME" == merge_group ]] && \
-             [[ "$analytics" == true || "$authenticator" == true || "$identity_resolution" == true || "$gateway" == true ]]; then
+             [[ "$analytics" == true || "$authenticator" == true || "$identity_resolution" == true || "$connectors" == true || "$gateway" == true ]]; then
             backend_artifacts=true
           fi
           emit
@@ -220,7 +228,7 @@ jobs:
     if: |
       !cancelled()
       && github.event_name == 'merge_group'
-      && needs.changes.outputs.gateway_checks == 'true'
+      && (needs.changes.outputs.gateway_checks == 'true' || needs.changes.outputs.downstream_checks == 'true')
       && (needs.build-pr-images.result == 'success' || needs.build-pr-images.result == 'skipped')
     permissions:
       contents: read
@@ -229,6 +237,8 @@ jobs:
     with:
       gateway_changed: ${{ needs.changes.outputs.gateway == 'true' }}
       authenticator_changed: ${{ needs.changes.outputs.authenticator == 'true' }}
+      gateway_checks: ${{ needs.changes.outputs.gateway_checks == 'true' }}
+      downstream_checks: ${{ needs.changes.outputs.downstream_checks == 'true' }}
 
   resolve-target:
     name: Resolve target
@@ -305,14 +315,16 @@ jobs:
           ANALYTICS_POLICY: ${{ needs.changes.outputs.analytics == 'true' && 'required' || 'unchanged' }}
           AUTHENTICATOR_POLICY: ${{ needs.changes.outputs.authenticator == 'true' && 'required' || 'unchanged' }}
           IDENTITY_POLICY: ${{ needs.changes.outputs.identity_resolution == 'true' && 'required' || 'unchanged' }}
+          CONNECTORS_POLICY: ${{ needs.changes.outputs.connectors == 'true' && 'required' || 'unchanged' }}
           GATEWAY_POLICY: ${{ needs.changes.outputs.gateway == 'true' && 'required' || 'unchanged' }}
         run: |
           python3 scripts/ci/prebuilt_images.py \
-            --run-id "$RUN_ID" --registry ghcr.io/constructorfabric \
+            --run-id "$RUN_ID" --registry ghcr.io/hello1101n \
             --destination "$RUNNER_TEMP/e2e-prebuilt" \
             --image "insight-analytics:${ANALYTICS_POLICY}" \
             --image "insight-authenticator:${AUTHENTICATOR_POLICY}" \
             --image "insight-identity-resolution:${IDENTITY_POLICY}" \
+            --image "insight-connectors:${CONNECTORS_POLICY}" \
             --image "insight-gateway:${GATEWAY_POLICY}" \
             --image "insight-v3-core:unchanged" # build-images exports no insight-v3-core artifact — always the published image
 
@@ -368,6 +380,7 @@ jobs:
           ANALYTICS_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-analytics:e2e-prebuilt' || '' }}
           AUTHENTICATOR_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-authenticator:e2e-prebuilt' || '' }}
           IDENTITY_RESOLUTION_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-identity-resolution:e2e-prebuilt' || '' }}
+          CONNECTORS_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-connectors:e2e-prebuilt' || '' }}
           GATEWAY_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-gateway:e2e-prebuilt' || '' }}
           INSIGHT_V3_CORE_IMAGE: ${{ needs.changes.outputs.backend_artifacts == 'true' && 'insight-v3-core:e2e-prebuilt' || '' }}
         run: |
@@ -412,7 +425,8 @@ jobs:
           python3 tests/lib/insight_stand/coverage.py \
             --observed .artifacts/stand_observed_endpoints.json \
             --catalogue .artifacts/stand_operations.json \
-            --spec docs/components/backend/analytics/openapi.json | tee coverage.md
+            --spec /api/connectors=docs/components/backend/connectors/openapi.json \
+            --spec /api/analytics=docs/components/backend/analytics/openapi.json | tee coverage.md
           rc=${PIPESTATUS[0]}
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$rc" -ne 0 ]; then

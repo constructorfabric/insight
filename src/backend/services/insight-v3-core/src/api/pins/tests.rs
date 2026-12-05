@@ -26,7 +26,6 @@ struct Harness {
     definitions: Arc<MemoryDefinitions>,
 }
 
-/// A pinned list as the route answers it: each pin by id, named after it.
 fn listed(ids: &[&str]) -> Value {
     let pins: Vec<Value> = ids
         .iter()
@@ -77,7 +76,10 @@ impl Harness {
     }
 
     async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Answer {
-        let request = Request::builder().method(method).uri(path);
+        let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
+            .method(method)
+            .uri(path);
         let request = match body {
             Some(body) => request
                 .header("content-type", "application/json")
@@ -106,7 +108,6 @@ impl Harness {
         Answer { status, body }
     }
 
-    /// Stores a dashboard under an id the case chooses, named after it.
     async fn dashboard(&self, id: &str) {
         let parsed = DefinitionId::parse(id).unwrap_or_else(|error| panic!("{id}: {error}"));
 

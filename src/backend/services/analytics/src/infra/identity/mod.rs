@@ -1,11 +1,7 @@
-//! Identity client.
-//!
-//! Calls the Identity service to resolve which persons the caller may see.
-//! Used by the person-visibility gate on the metric-result surfaces.
-
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
+use authenticator_sdk::Bearer;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,18 +11,13 @@ pub(crate) use people::RosterPerson;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Request body of the identity service's `POST /v1/visible-persons`
-/// (canonical person UUIDs since the identity cutover).
 #[derive(Debug, Serialize)]
 struct VisiblePersonsRequest<'a> {
     person_ids: &'a [Uuid],
 }
 
-/// Response body of `POST /v1/visible-persons`.
 #[derive(Debug, Deserialize)]
 struct VisiblePersonsResponse {
-    // INVARIANT: no serde default — a 200 omitting this field is a contract
-    // mismatch, and an empty set here would deny every caller.
     visible: Vec<Uuid>,
 }
 
@@ -56,8 +47,6 @@ pub(crate) struct IdentityProfileRelationship {
     pub(crate) attributes: BTreeMap<String, String>,
 }
 
-/// The seeded `admin` role id — a stable migration constant of the identity
-/// service, mirrored here so a role check needs no extra round trip.
 const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
 
 #[derive(Debug, serde::Deserialize)]
@@ -70,7 +59,6 @@ struct MeRole {
     role_id: Uuid,
 }
 
-/// Identity API client.
 #[derive(Clone)]
 pub struct IdentityClient {
     base_url: String,
@@ -78,16 +66,10 @@ pub struct IdentityClient {
 }
 
 impl IdentityClient {
-    /// Create a new client. `base_url` is the identity service root,
-    /// e.g. `http://insight-identity-resolution:8082`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the HTTP client cannot be built.
     pub fn new(base_url: &str) -> anyhow::Result<Self> {
         Ok(Self {
             base_url: base_url.trim_end_matches('/').to_owned(),
-            http: reqwest::Client::builder()
+            http: insight_http_client::client_builder()?
                 .timeout(REQUEST_TIMEOUT)
                 .build()?,
         })
@@ -96,7 +78,7 @@ impl IdentityClient {
     pub(crate) async fn visible_person_ids(
         &self,
         person_ids: &[Uuid],
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<HashSet<Uuid>> {
         let url = format!("{}/v1/visible-persons", self.base_url);
 
@@ -104,7 +86,7 @@ impl IdentityClient {
             .http
             .post(&url)
             .json(&VisiblePersonsRequest { person_ids });
-        let resp = Self::send(req, authorization, "visibility check").await?;
+        let resp = Self::send(req, bearer, "visibility check").await?;
 
         let checked: VisiblePersonsResponse = resp.json().await?;
         Ok(checked.visible.into_iter().collect())
@@ -113,7 +95,7 @@ impl IdentityClient {
     pub(crate) async fn profiles_batch(
         &self,
         person_ids: &[Uuid],
-        authorization: Option<&str>,
+        bearer: &Bearer,
     ) -> anyhow::Result<Vec<IdentityProfile>> {
         let url = format!("{}/v1/profiles/batch", self.base_url);
 
@@ -121,38 +103,30 @@ impl IdentityClient {
             .http
             .post(&url)
             .json(&ProfilesBatchRequest { person_ids });
-        let resp = Self::send(req, authorization, "profile batch").await?;
+        let resp = Self::send(req, bearer, "profile batch").await?;
 
         let batch: ProfilesBatchResponse = resp.json().await?;
         Ok(batch.profiles)
     }
 
-    /// Whether the caller holds the active `admin` identity role.
-    ///
-    /// The role lives in the identity service's `person_roles`, not in the
-    /// gateway JWT — the `roles` claim carries realm roles, which no identity
-    /// endpoint reads.
-    pub(crate) async fn is_admin(&self, authorization: Option<&str>) -> anyhow::Result<bool> {
+    pub(crate) async fn is_admin(&self, bearer: &Bearer) -> anyhow::Result<bool> {
         let url = format!("{}/v1/me", self.base_url);
 
-        let resp = Self::send(self.http.get(&url), authorization, "role lookup").await?;
+        let resp = Self::send(self.http.get(&url), bearer, "role lookup").await?;
 
         let me: MeResponse = resp.json().await?;
         Ok(me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID))
     }
 
-    /// Forward the caller's authorization, if the gateway supplied one, and
-    /// fail loudly on anything but success.
     async fn send(
         req: reqwest::RequestBuilder,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         what: &str,
     ) -> anyhow::Result<reqwest::Response> {
-        let req = match authorization {
-            Some(auth) => req.header(reqwest::header::AUTHORIZATION, auth),
-            None => req,
-        };
-        let resp = req.send().await?;
+        let resp = req
+            .header(reqwest::header::AUTHORIZATION, bearer.header_value())
+            .send()
+            .await?;
         if !resp.status().is_success() {
             let status = resp.status();
             tracing::warn!(status = %status, what, "identity request failed");
@@ -161,7 +135,6 @@ impl IdentityClient {
         Ok(resp)
     }
 
-    /// Check if the identity service is configured (URL is non-empty).
     #[must_use]
     pub fn is_configured(&self) -> bool {
         !self.base_url.is_empty()
@@ -179,8 +152,11 @@ mod tests {
     use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
     use axum::routing::post;
 
-    /// What the loopback identity observed: forwarded Authorization + request body.
     type Seen = Arc<Mutex<Option<(Option<String>, serde_json::Value)>>>;
+
+    fn user(token: &'static str) -> Bearer {
+        Bearer::synthetic(token)
+    }
 
     async fn spawn_visible_persons(status: StatusCode, body: serde_json::Value) -> (String, Seen) {
         let seen: Seen = Arc::default();
@@ -246,7 +222,7 @@ mod tests {
             .unwrap()
             .visible_person_ids(
                 &[Uuid::from_u128(0xa), Uuid::from_u128(0xb)],
-                Some("Bearer caller-tok"),
+                &user("Bearer caller-tok"),
             )
             .await
             .unwrap();
@@ -272,7 +248,7 @@ mod tests {
 
         let err = IdentityClient::new(&url)
             .unwrap()
-            .visible_person_ids(&[Uuid::from_u128(0xa)], Some("Bearer tok"))
+            .visible_person_ids(&[Uuid::from_u128(0xa)], &user("Bearer tok"))
             .await
             .unwrap_err();
 
@@ -306,7 +282,7 @@ mod tests {
 
         let profiles = IdentityClient::new(&url)
             .unwrap()
-            .profiles_batch(&[person_id], Some("Bearer caller-tok"))
+            .profiles_batch(&[person_id], &user("Bearer caller-tok"))
             .await
             .unwrap();
 
@@ -337,7 +313,7 @@ mod tests {
 
         let error = IdentityClient::new(&url)
             .unwrap()
-            .profiles_batch(&[person_id], Some("Bearer tok"))
+            .profiles_batch(&[person_id], &user("Bearer tok"))
             .await
             .unwrap_err();
 

@@ -89,7 +89,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  - package-ecosystem: pip
+  - package-ecosystem: uv
     directories: ["/src/ingestion/connectors/*/*"]
     schedule:
       interval: daily
@@ -154,6 +154,9 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # INVARIANT: scripts/vendor-frontx.sh writes the vendored FrontX copy. Dependabot alerts still cover it.
+    exclude-paths:
+      - "vendor/**"
     cooldown:
       default-days: 7
     groups:

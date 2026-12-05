@@ -32,9 +32,7 @@ Reader = Callable[[list[object], Path], subprocess.CompletedProcess[str]]
 
 
 def _run(argv: list[str], sources: list[object]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv, input=json.dumps(sources), capture_output=True, text=True, check=False
-    )
+    return subprocess.run(argv, input=json.dumps(sources), capture_output=True, text=True, check=False)
 
 
 def _written(tmp_path: Path, name: str, content: str = "[]") -> Path:
@@ -47,16 +45,11 @@ def _written(tmp_path: Path, name: str, content: str = "[]") -> Path:
 def select(sources: list[object], tmp_path: Path) -> subprocess.CompletedProcess[str]:
     known = _written(tmp_path, "known.json", json.dumps([CONNECTOR]))
     definitions = _written(tmp_path, "definitions.json")
-    return _run(
-        [sys.executable, str(SELECTOR), CONNECTOR, TENANT, str(known), str(definitions)],
-        sources,
-    )
+    return _run([sys.executable, str(SELECTOR), CONNECTOR, TENANT, str(known), str(definitions)], sources)
 
 
 def find(sources: list[object], tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    plan = _written(
-        tmp_path, "plan.tsv", plan_row(CONNECTOR, f"{CONNECTOR}-main", "secret") + "\n"
-    )
+    plan = _written(tmp_path, "plan.tsv", plan_row(CONNECTOR, f"{CONNECTOR}-main", "secret") + "\n")
     definitions = _written(tmp_path, "definitions.json")
     return _run([sys.executable, str(FINDER), str(plan), TENANT, str(definitions)], sources)
 
@@ -78,12 +71,16 @@ class TestARecordThatIsNotTwoStrings:
         [{"name": 7, "sourceId": "src-bad"}, "not-a-source"],
         ids=["a name that is not a string", "a record that is not an object"],
     )
-    def test_the_records_after_it_are_still_read(
-        self, unreadable: object, tmp_path: Path
-    ) -> None:
+    def test_the_records_after_it_are_still_read(self, unreadable: object, tmp_path: Path) -> None:
         """It must not end the listing: the caller cannot tell a crash from an
         empty listing, and an empty listing means "nothing to remove"."""
-        result = select([unreadable, {"name": GONE_NAME, "sourceId": "src-good"}], tmp_path)
+        result = select(
+            [
+                unreadable,
+                {"name": GONE_NAME, "sourceId": "src-good", "connectionConfiguration": {"insight_tenant_id": TENANT}},
+            ],
+            tmp_path,
+        )
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [f"src-good\t{CONNECTOR}-gone"]

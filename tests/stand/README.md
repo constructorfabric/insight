@@ -65,7 +65,7 @@ image below runs its bundled tests directly against a deployed stand. See
 
 ## Running from the published image
 
-`ghcr.io/constructorfabric/insight-ui-tests:<tag>` includes the suite, its
+`ghcr.io/hello1101n/insight-ui-tests:<tag>` includes the suite, its
 locked Python dependencies and browsers for `linux/amd64` and `linux/arm64`.
 Use the build tag reported by the image workflow, or `latest` for the most
 recent image published from main. No checkout or Python installation is needed.
@@ -83,7 +83,7 @@ docker run --rm --init --ipc=host \
   -e INSIGHT_STAND_ARTIFACT_DIR=/results \
   -v "$PWD/stand-manifest.json:/stand/manifest.json:ro" \
   -v "$PWD/test-results:/results" \
-  ghcr.io/constructorfabric/insight-ui-tests:<tag> \
+  ghcr.io/hello1101n/insight-ui-tests:<tag> \
   /tests/stand -m stand_smoke --stand-manifest /stand/manifest.json \
   --junitxml=/results/junit.xml \
   --tracing retain-on-failure --screenshot only-on-failure \
@@ -145,7 +145,9 @@ All page tests and `ui/test_portal_navigation.py` carry `stand_smoke` and
 `reliability`; run them with `-m stand_smoke`.
 
 Page checks cover rendering, loading completion, visible errors and failed
-requests. Navigation keeps its expected zones and entries in the test and
+requests. With a `data_window` in the manifest, the portal opens on at most 30
+seeded days, ending on the window's last day or today (UTC), whichever is
+earlier. With an empty one, it opens on its default period. Navigation keeps its expected zones and entries in the test and
 reports additional entries without failing. Planned display mode is enabled
 before page scripts run; the Planned group, New actions, WorkChart and the org
 tree are excluded from visits and discovery. Dashboard folders are excluded,
@@ -202,9 +204,12 @@ smoke tests skip with a reason naming the missing fixtures.
 ```
 
 Any `portal_*` definition capability implies `custom_catalogue` and promises an
-existing definition readable by the test's persona. The seed creates no custom
-definitions, and a seeded stand's manifest advertises none of these capabilities,
-so it skips those pages. A stand that has them declares them in its manifest.
+existing definition readable by the test's persona. The seed writes the custom
+catalogue when `MARIADB_V3_DB` names the insight-v3-core database, and the
+compose stack sets it. The manifest then declares all five capabilities and
+lists the seeded boards under `custom_catalogue`, by a stable key. A stand
+without that variable declares none of them, and the tests for those pages skip.
+[`PROFILE.md`](../../src/ingestion/tools/seed/PROFILE.md) lists the boards.
 To collect without a stand, supply a synthetic manifest and
 `--base-url https://example.com`.
 

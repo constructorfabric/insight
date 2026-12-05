@@ -1,0 +1,20 @@
+name: zoom-joined
+# 1.0.0: the `joined_meetings` stream (external meetings), moved from `zoom`.
+#   It reads one Zoom report per user and 28 days, which can reach the Zoom
+#   rate limit. An hourly schedule lets a sync stop at a 429 and the next sync
+#   continue from the saved cursor, while `zoom` stays a short daily sync.
+# 1.1.0: each hourly sync reads one of 24 user groups, and the connector sends
+#   at most 100 report requests per hour. A sync ends before the Zoom rate limit.
+# MINOR per ADR-0015: republish + catalog refresh, no full refresh.
+version: "1.1.0"
+schedule: 0 * * * *
+dbt_select: tag:zoom+
+workflow: sync
+connection:
+  namespace: bronze_zoom
+secret:
+  from_connector: zoom
+  required_fields:
+    - zoom_account_id
+    - zoom_client_id
+    - zoom_client_secret

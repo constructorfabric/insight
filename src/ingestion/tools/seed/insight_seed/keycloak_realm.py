@@ -95,9 +95,8 @@ def _protocol_mappers(tenant_id: str) -> list[dict[str, Any]]:
     }
     return [
         {
-            # The authenticator reads this single-string claim (idp.tenant_claim,
-            # default `tenant_id`) — one and only one tenant per token — and it
-            # becomes the gateway JWT's `tenant_id`.
+            # The authenticator reads this single-string claim — one and only
+            # one tenant per token — and it becomes the gateway JWT's `tenant_id`.
             #
             # Read from the USER, not hardcoded on the client, so the realm can
             # hold people in more than one tenant. A hardcoded value gives every

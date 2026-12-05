@@ -1,49 +1,11 @@
-//! What a signed-in person without the administrator role reaches, and what
-//! an editor may do.
-
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use super::{Harness, MEMBER, OWNER, STRANGER, VIEWER};
+use super::{Harness, MEMBER, OWNER, STRANGER, VIEWER, drawn_board};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
-/// A board drawing one widget over one metric, made by `owner`; answers the
-/// board and the widget.
-async fn drawn_board(harness: &Harness, owner: &str) -> (String, String) {
-    let metric = harness
-        .made(
-            owner,
-            "metrics",
-            "Commit count",
-            json!({
-                "dataset": "commits",
-                "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
-            }),
-        )
-        .await;
-    let widget = harness
-        .made(
-            owner,
-            "widgets",
-            "Commits",
-            json!({ "type": "table", "metric": metric, "columns": ["total"] }),
-        )
-        .await;
-    let board = harness
-        .made(
-            owner,
-            "dashboards",
-            "Board",
-            json!({ "title": "Board", "items": [{ "heading": "Top" }, { "widget": widget }] }),
-        )
-        .await;
-
-    (board, widget)
-}
-
-/// Every route only an administrator reaches, as a member asks it.
 fn administrators_only(board: &str, widget: &str) -> Vec<(&'static str, String, Option<Value>)> {
     let definition = json!({ "name": "Mine", "body": { "title": "Mine", "widgets": [] } });
 
@@ -78,11 +40,6 @@ fn administrators_only(board: &str, widget: &str) -> Vec<(&'static str, String, 
         (
             "DELETE",
             format!("/v1/dashboards/{board}/grants/{VIEWER}"),
-            None,
-        ),
-        (
-            "POST",
-            format!("/v1/dashboards/{board}/widgets/{widget}/drilldown"),
             None,
         ),
         ("GET", "/v1/orphaned-dashboards".to_owned(), None),

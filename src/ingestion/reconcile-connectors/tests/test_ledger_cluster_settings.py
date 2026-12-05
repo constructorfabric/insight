@@ -31,8 +31,8 @@ CLUSTER = "insight_cluster"
 ENV = {
     "RECONCILE_DEST_CLICKHOUSE_HOST": "ledger.invalid",
     "RECONCILE_DEST_CLICKHOUSE_PORT": "8123",
-    "RECONCILE_DEST_CLICKHOUSE_USERNAME": "user",
-    "RECONCILE_DEST_CLICKHOUSE_PASSWORD": "password",
+    "RECONCILE_SWEEP_CLICKHOUSE_USERNAME": "user",
+    "RECONCILE_SWEEP_CLICKHOUSE_PASSWORD": "password",
 }
 
 
@@ -55,6 +55,7 @@ class _Request:
             name: values[0] for name, values in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).items()
         }
         self.sql = body.decode()
+        self.user = ""
 
     @property
     def settings(self) -> dict[str, str]:
@@ -67,6 +68,7 @@ def requests(monkeypatch: pytest.MonkeyPatch) -> list[_Request]:
 
     def fake_urlopen(request: urllib.request.Request, timeout: int) -> _Response:
         seen.append(_Request(request.full_url, request.data))
+        seen[-1].user = request.get_header("X-clickhouse-user")
         return _Response()
 
     monkeypatch.setattr(ledger_module.urllib.request, "urlopen", fake_urlopen)
@@ -178,6 +180,15 @@ class TestASingleNodeSendsTheRequestItAlwaysHas:
         assert "clusterAllReplicas" not in request.sql
 
 
+def test_the_sweep_signs_in_as_its_own_account_not_the_sync_user(requests: list[_Request]) -> None:
+    Ledger.from_env(
+        {**ENV, "RECONCILE_DEST_CLICKHOUSE_USERNAME": "sync", "RECONCILE_DEST_CLICKHOUSE_PASSWORD": "sync"}
+    ).watermark()
+    assert requests[0].user == "user"
+    with pytest.raises(LedgerError, match="RECONCILE_SWEEP_CLICKHOUSE_PASSWORD"):
+        Ledger.from_env({key: value for key, value in ENV.items() if key != "RECONCILE_SWEEP_CLICKHOUSE_PASSWORD"})
+
+
 class TestTheTopologyComesFromTheReconcileEnv:
     @pytest.mark.parametrize("flag", ["true", "True", " yes ", "1", "on"])
     def test_the_flag_turns_the_session_on(self, requests: list[_Request], flag: str) -> None:
@@ -214,3 +225,13 @@ class TestTheTopologyComesFromTheReconcileEnv:
                     "RECONCILE_DEST_CLICKHOUSE_CLUSTER_NAME": name,
                 }
             )
+
+
+@pytest.mark.parametrize("ledger", [_standalone, _clustered], ids=["standalone", "clustered"])
+def test_the_tenant_cutover_copies_are_never_the_relation_read(requests: list[_Request], ledger: Callable) -> None:
+    """`<t>__tenant_backup` / `__tenant_copy` keep the old column names and
+    may hold the most rows; the real-server case is in the sweep suite."""
+    ledger().recorded_instance("bronze_example_tracker")
+
+    (request,) = requests
+    assert "position(name, '__tenant_') = 0" in request.sql

@@ -50,30 +50,33 @@
 {%- endmacro %}
 
 
-{% macro hubspot_staging_tail(cte, source_key='source_id') %}
+{% macro hubspot_staging_tail(cte) %}
 {#-
-  Incremental boundary per source instance, then one row per unique_key: a
-  batch can carry several versions of a record (unmerged Bronze parts, a live
-  and an archived arm), and silver must not inherit them.
+  One row per unique_key at a version this table does not hold yet: a batch
+  can carry several versions of a record (unmerged Bronze parts, a live and an
+  archived arm), and silver must not inherit them.
 -#}
 SELECT {{ cte }}.*
 FROM {{ cte }}
 {% if is_incremental() %}
+{#- INVARIANT: the boundary is per record; a per-source maximum drops every record a new stream or a backfill brings with an older version. -#}
 LEFT JOIN (
-    SELECT tenant_id, {{ source_key }}, max(_version) AS hwm
+    SELECT unique_key, max(_version) AS stored_version
     FROM {{ this }}
-    GROUP BY tenant_id, {{ source_key }}
-) AS w
-    ON w.tenant_id = {{ cte }}.tenant_id AND w.{{ source_key }} = {{ cte }}.{{ source_key }}
+    GROUP BY unique_key
+) AS stored
+    ON stored.unique_key = {{ cte }}.unique_key
 {% endif %}
-{#- INVARIANT: the latest version is chosen over (unique_key, _version) alone; sorting the wide rows exhausts server memory. -#}
-WHERE ({{ cte }}.unique_key, {{ cte }}._version) IN (
+{#- INVARIANT: the latest version is chosen over (unique_key, _version) alone; sorting the wide rows exhausts server memory.
+    The guard comes first: a NULL unique_key never matches the IN and would vanish. -#}
+WHERE {{ tenant_guard_fail(cte ~ '.unique_key IS NULL', 'unique_key is NULL before dedup') }} = 0
+  AND ({{ cte }}.unique_key, {{ cte }}._version) IN (
     SELECT unique_key, max(_version)
     FROM {{ cte }}
     GROUP BY unique_key
 )
 {% if is_incremental() %}
-  AND {{ cte }}._version > coalesce(w.hwm, 0)
+  AND {{ cte }}._version > coalesce(stored.stored_version, 0)
 {% endif %}
 LIMIT 1 BY {{ cte }}.unique_key
 {% endmacro %}
@@ -88,8 +91,8 @@ LIMIT 1 BY {{ cte }}.unique_key
 -#}
     {% for tbl in ['deal_pipelines', 'ticket_pipelines'] %}
     SELECT
-        tenant_id,
-        source_id,
+        {{ bronze_tenant() }}                           AS insight_tenant_id,
+        insight_source_id,
         objectType                                      AS object_type,
         id                                              AS pipeline_id,
         label,
@@ -100,7 +103,7 @@ LIMIT 1 BY {{ cte }}.unique_key
         updatedAt,
         data_source,
         _airbyte_extracted_at,
-        max(_airbyte_extracted_at) OVER (PARTITION BY tenant_id, source_id, objectType) AS polled_at
+        max(_airbyte_extracted_at) OVER (PARTITION BY insight_tenant_id, insight_source_id, objectType) AS polled_at
     FROM {{ source('bronze_hubspot', tbl) }} FINAL
     {% if not loop.last %}UNION ALL{% endif %}
     {% endfor %}

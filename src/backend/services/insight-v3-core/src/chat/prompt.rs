@@ -1,5 +1,3 @@
-//! What the model is told before it is asked anything.
-
 use super::Catalogue;
 use crate::domain::definition::Listed;
 
@@ -19,10 +17,12 @@ pub(super) fn system_prompt(datasets: &str, catalogue: &Catalogue) -> String {
          A question about the most, the largest or the top of something needs order_by on the aggregated field with direction desc, and a limit. Without it the rows come back in the grouping's order and the first row is not the largest.\n\
          group_by and order_by name what the metric itself produces: an `as_name`, or `bucket` for a windowed run. Never a declared field the metric did not select.\n\
          A rate is two fields and a third that divides them: give each half its own `when` condition, then a field with \"divide\":[numerator,denominator] and \"percent\":true where a percentage is what the question asked for.\n\
+         A number that is a duration says its unit, \"unit\":\"ms\"|\"s\"|\"min\"|\"h\"|\"d\", so a reader sees 2d 4h; a field that is not a number takes no unit.\n\
          Where a declared field holds a person the rows already read the name that person is known by, so group by that field rather than by any other name in the record.\n\
          A widget draws its metric's columns by their as_name: a metric whose as_name is total_lines is drawn as y total_lines.\n\
-         A widget is one of: {\"type\":\"table\",\"metric\":<metric>,\"columns\":[<string>]}; {\"type\":\"line\"|\"bar\"|\"area\",\"metric\":<metric>,\"x\":<string>,\"y\":<string>}; {\"type\":\"stat\",\"metric\":<metric>,\"value\":<string>,\"label\":<string>}; {\"type\":\"pie\",\"metric\":<metric>,\"label\":<string>,\"value\":<string>}.\n\
-         Pick the one that answers the question: a count per category is a bar, a count over time is a line, a running total is an area, a single number is a stat, a share of a total is a pie, and anything with several columns worth reading is a table.\n\
+         A widget is one of: {\"type\":\"table\",\"metric\":<metric>,\"columns\":[<string>]}; {\"type\":\"line\"|\"bar\"|\"area\",\"metric\":<metric>,\"x\":<string>,\"y\":<string>}; {\"type\":\"stat\",\"metric\":<metric>,\"value\":<string>,\"label\":<string>}; {\"type\":\"pie\",\"metric\":<metric>,\"label\":<string>,\"value\":<string>}; {\"type\":\"heatmap\",\"metric\":<metric>,\"x\":<string>,\"y\":<string>,\"value\":<string>}, where a heatmap without y is a calendar with x \"bucket\"; {\"type\":\"funnel\",\"metric\":<metric>,\"stages\":[<string>]}, 2 to 12 distinct columns of one row; {\"type\":\"treemap\",\"metric\":<metric>,\"label\":<string>,\"value\":<string>,\"group\":<string>}; {\"type\":\"scatter\",\"metric\":<metric>,\"x\":<string>,\"y\":<string>,\"size\":<string>,\"series\":<string>,\"label\":<string>}. The y of a heatmap, the group of a treemap, and the size, series and label of a scatter are optional.\n\
+         A line, area or bar may add \"series\":<string>, a column with one line, area or bar segment per value, and \"target\":{\"value\":<number>,\"label\":<string>} for a level to reach, in the units a reader sees. A bar may add \"horizontal\":true, and \"stack\":\"percent\" with a series to show shares. A stat may add \"compare\":{\"better\":\"higher\"|\"lower\"|\"neutral\"} to show the change since the period before.\n\
+         Pick the one that answers the question: a count per category is a bar, a count over time is a line, a running total is an area, a single number is a stat, a share of a total is a pie, a count by two categories or by day is a heatmap, steps that each keep fewer are a funnel, shares within groups are a treemap, two measures per item are a scatter, and anything with several columns worth reading is a table.\n\
          A dashboard is {\"title\":<string>,\"items\":[<item>]}, drawn top to bottom. An item is {\"widget\":<widget>}, {\"heading\":<string>} for a section title over the widgets that follow, or {\"text\":<string>} for a line saying what a number means or leaves out. Group the widgets under headings when a board holds more than a handful.\n",
     );
 
@@ -50,7 +50,6 @@ pub(super) fn system_prompt(datasets: &str, catalogue: &Catalogue) -> String {
     prompt
 }
 
-/// The label as a heading: the kinds name themselves in lower case.
 fn capitalized(word: &str) -> String {
     let mut letters = word.chars();
 

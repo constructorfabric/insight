@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use sea_orm::DatabaseConnection;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::profile::{BatchProfilesRequest, BatchProfilesResponse, assemble_batch_profile};
@@ -18,7 +19,7 @@ pub enum BatchProfilesError {
 
 pub async fn resolve_batch_profiles(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     caller_id: Uuid,
     request: BatchProfilesRequest,
     org_chart_source_type: &str,
@@ -26,7 +27,7 @@ pub async fn resolve_batch_profiles(
 ) -> Result<BatchProfilesResponse, BatchProfilesError> {
     let visible = subchart_repo::visible_targets(
         db,
-        tenant_id,
+        ctx,
         caller_id,
         &request.person_ids,
         org_chart_source_type,
@@ -39,7 +40,7 @@ pub async fn resolve_batch_profiles(
     })?
     .into_iter()
     .collect::<HashSet<_>>();
-    let existing = persons_repo::persons_in_tenant(db, tenant_id, &request.person_ids)
+    let existing = persons_repo::persons_in_tenant(db, ctx, &request.person_ids)
         .await?
         .into_iter()
         .collect::<HashSet<_>>();
@@ -49,9 +50,8 @@ pub async fn resolve_batch_profiles(
         .filter(|person_id| visible.contains(person_id) && existing.contains(person_id))
         .collect::<Vec<_>>();
 
-    let observations =
-        persons_repo::current_profile_observations(db, tenant_id, &person_ids).await?;
-    let parents = persons_repo::current_parents_for_children(db, tenant_id, &person_ids).await?;
+    let observations = persons_repo::current_profile_observations(db, ctx, &person_ids).await?;
+    let parents = persons_repo::current_parents_for_children(db, ctx, &person_ids).await?;
     let mut supervisors = HashMap::new();
     for edge in parents {
         if edge.source_type == org_chart_source_type {
@@ -63,14 +63,14 @@ pub async fn resolve_batch_profiles(
 
     let supervisor_ids = supervisors.values().copied().collect::<HashSet<_>>();
     let supervisor_ids = supervisor_ids.into_iter().collect::<Vec<_>>();
-    let existing_supervisor_ids = persons_repo::persons_in_tenant(db, tenant_id, &supervisor_ids)
+    let existing_supervisor_ids = persons_repo::persons_in_tenant(db, ctx, &supervisor_ids)
         .await?
         .into_iter()
         .collect::<HashSet<_>>();
     supervisors.retain(|_, supervisor_id| existing_supervisor_ids.contains(supervisor_id));
     let supervisor_ids = supervisors.values().copied().collect::<Vec<_>>();
     let supervisor_observations =
-        persons_repo::current_profile_observations(db, tenant_id, &supervisor_ids).await?;
+        persons_repo::current_profile_observations(db, ctx, &supervisor_ids).await?;
 
     let profiles = person_ids
         .into_iter()

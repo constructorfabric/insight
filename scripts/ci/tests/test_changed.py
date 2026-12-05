@@ -17,7 +17,7 @@ CI_DIR = ROOT / "scripts" / "ci"
 sys.path.insert(0, str(CI_DIR))
 
 import changed  # noqa: E402
-from components import COMPONENTS  # noqa: E402
+from components import COMPONENTS, RECONCILE_GUARD_PATHS  # noqa: E402
 
 
 def trigger_paths(workflow: str, trigger: str) -> list[str]:
@@ -101,13 +101,29 @@ class ChangedCliTests(unittest.TestCase):
             },
         )
 
-    def test_only_insight_v3_core_runs_its_ignored_live_suites(self) -> None:
+    def test_only_insight_v3_core_and_connectors_run_their_ignored_live_suites(self) -> None:
         """identity-resolution's live tests are never #[ignore]d (they skip when
         the URL is unset), so the flag must stay off everywhere else."""
         matrix = changed.all_components(COMPONENTS)
 
         flagged = {job["name"] for job in matrix["rust"] if job["include_ignored"]}
-        self.assertEqual(flagged, {"insight-v3-core"})
+        self.assertEqual(flagged, {"insight-v3-core", "connectors"})
+
+    def test_only_ingestion_scripts_gets_a_clickhouse_among_python_jobs(self) -> None:
+        """The tenant migration's integration suite skips without a ClickHouse,
+        so losing the flag would turn it green without running it."""
+        matrix = changed.all_components(COMPONENTS)
+
+        flagged = {job["name"] for job in matrix["python"] if job["live_ch"]}
+        self.assertEqual(flagged, {"ingestion-scripts"})
+
+    def test_a_python_job_that_starts_clickhouse_takes_a_docker_runner(self) -> None:
+        """The small runner has no Docker daemon, so a live_ch job there could
+        not start its ClickHouse."""
+        matrix = changed.all_components(COMPONENTS)
+
+        on_small = {job["name"] for job in matrix["python"] if job["live_ch"] and job["runner"] == "small"}
+        self.assertEqual(on_small, set())
 
     def test_insight_clickhouse_change_runs_insight_v3_core_tests(self) -> None:
         completed = subprocess.CompletedProcess(
@@ -144,14 +160,15 @@ class ChangedCliTests(unittest.TestCase):
         push = trigger_paths(workflow, "push")
         self.assertTrue(pull_request and push, "both trigger blocks must parse to a non-empty glob list")
 
+        paths = {owned for comp in COMPONENTS for owned in comp["paths"]}
+        paths.update(RECONCILE_GUARD_PATHS)
         for trigger, globs in (("pull_request", pull_request), ("push", push)):
-            for comp in COMPONENTS:
-                for owned in comp["paths"]:
-                    probe = owned if "." in owned.rsplit("/", 1)[-1] else owned + "/file"
-                    self.assertTrue(
-                        any(fnmatch.fnmatch(probe, g) for g in globs),
-                        f"ci.yml on.{trigger}.paths misses component path: {owned}",
-                    )
+            for owned in sorted(paths):
+                probe = owned if "." in owned.rsplit("/", 1)[-1] else owned + "/file"
+                self.assertTrue(
+                    any(fnmatch.fnmatch(probe, g) for g in globs),
+                    f"ci.yml on.{trigger}.paths misses component path: {owned}",
+                )
         self.assertEqual(
             set(pull_request), set(push), "ci.yml on.pull_request.paths and on.push.paths must list the same globs"
         )
@@ -166,6 +183,37 @@ class ChangedCliTests(unittest.TestCase):
         drift_gated = sorted(c["name"] for c in COMPONENTS if c.get("drift_test"))
         self.assertEqual(tested, drift_gated)
         self.assertFalse(any(job["cover"] for job in matrix["rust"]))
+
+    def test_connectors_changes_run_ignored_clickhouse_tests_without_coverage(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["git", "diff"], returncode=0, stdout="src/backend/services/connectors/src/gear.rs\n"
+        )
+
+        with patch.object(changed.subprocess, "run", return_value=completed):
+            matrix = changed.changed_components("origin/main", COMPONENTS)
+
+        job = next(job for job in matrix["rust"] if job["name"] == "connectors")
+        self.assertIs(job["test"], True)
+        self.assertIs(job["cover"], False)
+        self.assertIs(job["live_ch"], True)
+        self.assertIs(job["include_ignored"], True)
+
+    def test_resource_fixture_change_runs_each_contract_suite(self) -> None:
+        fixture = "tests/fixtures/connector-resource-parameters.json"
+        completed = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout=f"{fixture}\n")
+
+        with patch.object(changed.subprocess, "run", return_value=completed):
+            matrix = changed.changed_components("origin/main", COMPONENTS)
+
+        self.assertIn("connectors", {job["name"] for job in matrix["rust"] if job["test"]})
+        self.assertIn(fixture, RECONCILE_GUARD_PATHS)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        for event in ("pull_request", "push"):
+            self.assertIn(fixture, trigger_paths(ci, event), event)
+        self.assertIn("pytest src/ingestion/reconcile-connectors/tests", ci)
+
+        chart_ci = (ROOT / ".github" / "workflows" / "insight-helm.yml").read_text()
+        self.assertIn(fixture, trigger_paths(chart_ci, "pull_request"))
 
 
 if __name__ == "__main__":

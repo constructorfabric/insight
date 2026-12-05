@@ -40,27 +40,21 @@ def find(
     argv = [sys.executable, str(FINDER), str(plan_file), TENANT, str(definitions_file)]
     if connector is not None:
         argv.append(connector)
-    result = subprocess.run(
-        argv, input=listing(sources), capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(argv, input=listing(sources), capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     return [tuple(line.split("\t")) for line in result.stdout.splitlines()]
 
 
 #: One connector installed twice, as Airbyte holds it.
 SIBLINGS = [
-    Source(f"claude-team-claude-team-main-{TENANT}", "src-main"),
-    Source(f"claude-team-claude-team-second-{TENANT}", "src-second"),
+    Source(f"claude-team-claude-team-main-{TENANT}", "src-main", tenant=TENANT),
+    Source(f"claude-team-claude-team-second-{TENANT}", "src-second", tenant=TENANT),
 ]
 
 
 class TestTheSiblingCase:
     def test_the_instance_whose_secret_is_gone_is_removed(self, tmp_path: Path) -> None:
-        removed = find(
-            tmp_path,
-            [plan_row("claude-team", "claude-team-main", "secret-main")],
-            SIBLINGS,
-        )
+        removed = find(tmp_path, [plan_row("claude-team", "claude-team-main", "secret-main")], SIBLINGS)
 
         assert removed == [("src-second", "claude-team", "claude-team-second")]
 
@@ -80,28 +74,24 @@ class TestTheSiblingCase:
 
 
 class TestWhatThisPassRefusesToTouch:
-    def test_a_connector_with_no_instance_left_belongs_to_the_cascade(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_connector_with_no_instance_left_belongs_to_the_cascade(self, tmp_path: Path) -> None:
         """The cascade takes its definition and schedules too. Taking the
         sources here would race it and report one removal twice."""
         removed = find(
             tmp_path,
             [plan_row("claude-team")],
-            [Source(f"claude-team-claude-team-main-{TENANT}", "src-main")],
+            [Source(f"claude-team-claude-team-main-{TENANT}", "src-main", tenant=TENANT)],
         )
 
         assert removed == []
 
-    def test_a_source_that_does_not_carry_this_tenant_is_left_alone(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_source_that_does_not_carry_this_tenant_is_left_alone(self, tmp_path: Path) -> None:
         """Its instance cannot be read out of the name, and deleting a source
         whose owner is unknown is how a healthy connector loses its data."""
         removed = find(
             tmp_path,
             [plan_row("claude-team", "claude-team-main", "secret-main")],
-            [Source("claude-team-claude-team-second-someone-else", "src-elsewhere")],
+            [Source("claude-team-claude-team-second-someone-else", "src-elsewhere", tenant="someone-else")],
         )
 
         assert removed == []
@@ -117,8 +107,8 @@ class TestWhatThisPassRefusesToTouch:
                 plan_row("claude-team-invoices", "claude-team-invoices-main", "secret-b"),
             ],
             [
-                Source(f"claude-team-claude-team-main-{TENANT}", "src-team"),
-                Source(f"claude-team-invoices-claude-team-invoices-main-{TENANT}", "src-invoices"),
+                Source(f"claude-team-claude-team-main-{TENANT}", "src-team", tenant=TENANT),
+                Source(f"claude-team-invoices-claude-team-invoices-main-{TENANT}", "src-invoices", tenant=TENANT),
             ],
         )
 
@@ -128,17 +118,12 @@ class TestWhatThisPassRefusesToTouch:
 #: `claude-team` with the source id `invoices-main` is named exactly as an
 #: instance of `claude-team-invoices` would be — the INVARIANT in
 #: `python/airbyte_sources.py`.
-AMBIGUOUS = Source(f"claude-team-invoices-main-{TENANT}", "src-ambiguous", "def-team")
-BOTH_PUBLISHED = [
-    Definition("claude-team", "def-team"),
-    Definition("claude-team-invoices", "def-invoices"),
-]
+AMBIGUOUS = Source(f"claude-team-invoices-main-{TENANT}", "src-ambiguous", "def-team", tenant=TENANT)
+BOTH_PUBLISHED = [Definition("claude-team", "def-team"), Definition("claude-team-invoices", "def-invoices")]
 
 
 class TestANameTwoConnectorsCanSpell:
-    def test_a_live_source_is_not_pruned_as_its_neighbours_removed_instance(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_live_source_is_not_pruned_as_its_neighbours_removed_instance(self, tmp_path: Path) -> None:
         """The destructive case. Read as `claude-team-invoices`'s, the instance
         comes out as `main`, which that connector does not have — so the pass
         would delete a source that is live, configured, and someone else's."""
@@ -154,9 +139,7 @@ class TestANameTwoConnectorsCanSpell:
 
         assert removed == [], "a live source was pruned under another connector's name"
 
-    def test_the_definition_still_names_its_owner_when_the_instance_is_gone(
-        self, tmp_path: Path
-    ) -> None:
+    def test_the_definition_still_names_its_owner_when_the_instance_is_gone(self, tmp_path: Path) -> None:
         """The other half: the same name, and this time the Secret really is
         gone. It must be removed as `claude-team`'s instance `invoices-main`,
         never as `claude-team-invoices`'s instance `main`."""
@@ -172,9 +155,7 @@ class TestANameTwoConnectorsCanSpell:
 
         assert removed == [("src-ambiguous", "claude-team", "invoices-main")]
 
-    def test_a_source_outside_the_listing_is_claimed_by_nobody(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_source_outside_the_listing_is_claimed_by_nobody(self, tmp_path: Path) -> None:
         """Fail closed per source: the listing reads but does not carry this
         source's definition, so the name is all there is — and two connectors
         can spell it. Inaction is the only answer that cannot delete the wrong
@@ -191,22 +172,56 @@ class TestANameTwoConnectorsCanSpell:
 
         assert removed == []
 
-    def test_a_source_of_a_connector_outside_the_filter_is_left_alone(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_source_of_a_connector_outside_the_filter_is_left_alone(self, tmp_path: Path) -> None:
         """`--connector` narrows what a tick reconciles, so it has to narrow
         what the tick removes by the same amount."""
         removed = find(
             tmp_path,
+            [plan_row("claude-team", "claude-team-main", "secret-a"), plan_row("zulip", "zulip-main", "secret-b")],
             [
-                plan_row("claude-team", "claude-team-main", "secret-a"),
-                plan_row("zulip", "zulip-main", "secret-b"),
-            ],
-            [
-                Source(f"claude-team-claude-team-gone-{TENANT}", "src-gone"),
-                Source(f"zulip-zulip-gone-{TENANT}", "src-zulip-gone"),
+                Source(f"claude-team-claude-team-gone-{TENANT}", "src-gone", tenant=TENANT),
+                Source(f"zulip-zulip-gone-{TENANT}", "src-zulip-gone", tenant=TENANT),
             ],
             connector="zulip",
         )
 
         assert removed == [("src-zulip-gone", "zulip", "zulip-gone")]
+
+
+class TestANeighbourTenant:
+    def test_a_source_configured_for_another_tenant_is_never_removed(self, tmp_path: Path) -> None:
+        """The name is not the proof of the tenant: the source configuration is."""
+        removed = find(
+            tmp_path,
+            [plan_row("claude-team", "claude-team-main", "insight-claude-team-main")],
+            [
+                Source(f"claude-team-claude-team-main-{TENANT}", "src-main", tenant=TENANT),
+                Source(f"claude-team-claude-team-second-{TENANT}", "src-other", tenant="example-neighbour"),
+            ],
+        )
+
+        assert removed == []
+
+
+class TestASourceWithNoTenant:
+    def test_the_pass_stops_and_names_it(self, tmp_path: Path) -> None:
+        plan = tmp_path / "plan.tsv"
+        plan.write_text(plan_row("claude-team", "claude-team-main", "secret-main") + "\n", encoding="utf-8")
+        definitions = tmp_path / "definitions.json"
+        definitions.write_text("[]", encoding="utf-8")
+        sources = [
+            Source(f"claude-team-claude-team-second-{TENANT}", "src-second", tenant=TENANT),
+            Source(f"claude-team-claude-team-third-{TENANT}", "src-untenanted"),
+        ]
+
+        result = subprocess.run(
+            [sys.executable, str(FINDER), str(plan), TENANT, str(definitions)],
+            input=listing(sources),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert result.returncode != 0
+        assert result.stdout == "", "the pass emitted a source to delete while one of unknown tenant exists"
+        assert "src-untenanted have no insight_tenant_id" in result.stderr

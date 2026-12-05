@@ -45,7 +45,6 @@ impl Stored {
             .keys()
             .filter(|(held, _)| held == dashboard)
             .map(|(_, grantee)| reach(grantee));
-        // INVARIANT: matches `folder_carrying` - a carrying folder shows the dashboard to its owner and its grantees.
         let carried = self
             .entries
             .iter()
@@ -81,14 +80,18 @@ impl Stored {
                 .filter(|((held, _), _)| *held == id)
                 .map(|(_, grant)| grant.clone())
                 .collect(),
+            Shared::Metric(id) => self
+                .metric_grants
+                .iter()
+                .filter(|((held, _), _)| held == id.as_str())
+                .map(|(_, grant)| grant.clone())
+                .collect(),
         };
         grants.sort_by_key(|grant| (grant.created_at, grant.grantee));
 
         grants
     }
 
-    /// Who owns it now, and whether `by` may change its grants, as the
-    /// store's locked read answers it; none when it is not stored.
     fn sharing_standing(&self, shared: Shared<'_>, by: PersonId) -> Option<(Owner, bool)> {
         let owner = match shared {
             Shared::Dashboard(id) => {
@@ -98,6 +101,15 @@ impl Stored {
                 self.owner_of(id.as_str())
             }
             Shared::Folder(id) => self.folders.get(&id)?.owner,
+            Shared::Metric(id) => {
+                if !self
+                    .definitions
+                    .contains_key(&(DefinitionKind::Metric.table(), id.as_str().to_owned()))
+                {
+                    return None;
+                }
+                return Some((Owner::Unowned, true));
+            }
         };
         let editor = self.grants(shared).iter().any(|grant| {
             let reaches = match grant.grantee {
@@ -113,7 +125,9 @@ impl Stored {
 
 fn missing(shared: Shared<'_>) -> DefinitionStoreError {
     match shared {
-        Shared::Dashboard(id) => DefinitionStoreError::Missing(id.as_str().to_owned()),
+        Shared::Dashboard(id) | Shared::Metric(id) => {
+            DefinitionStoreError::Missing(id.as_str().to_owned())
+        }
         Shared::Folder(id) => DefinitionStoreError::Missing(id.to_string()),
     }
 }
@@ -275,6 +289,13 @@ impl Grants for MemoryDefinitions {
                     .and_modify(|held| held.level = level)
                     .or_insert(fresh);
             }
+            Shared::Metric(id) => {
+                stored
+                    .metric_grants
+                    .entry((id.as_str().to_owned(), grantee))
+                    .and_modify(|held| held.level = level)
+                    .or_insert(fresh);
+            }
         }
 
         Ok(Granting::Done)
@@ -305,6 +326,11 @@ impl Grants for MemoryDefinitions {
             Shared::Folder(id) => {
                 stored.folder_grants.remove(&(id, grantee));
             }
+            Shared::Metric(id) => {
+                stored
+                    .metric_grants
+                    .remove(&(id.as_str().to_owned(), grantee));
+            }
         }
 
         Ok(Withdrawal::Done)
@@ -322,7 +348,6 @@ impl Grants for MemoryDefinitions {
             return Ok(Handover::OwnerChanged);
         }
 
-        // INVARIANT: all or nothing, as the real transaction is.
         let mut applied = stored.clone();
         let key = dashboard.as_str().to_owned();
         applied.owners.insert(key.clone(), to);

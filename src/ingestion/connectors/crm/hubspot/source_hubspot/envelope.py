@@ -14,7 +14,10 @@ from collections.abc import Mapping, MutableMapping, MutableSet
 from datetime import UTC, datetime
 from typing import Any
 
+from pydantic import ValidationError
+
 from source_hubspot.constants import BODY_PROPERTIES
+from source_hubspot.models import RecordKeys, unexpected_payload
 
 logger = logging.getLogger("airbyte")
 
@@ -23,7 +26,9 @@ DATA_SOURCE = "hubspot"
 # Field names injected by the envelope. A HubSpot property that collides
 # (unlikely but possible with custom flat-top properties) would otherwise be
 # silently overwritten; we log and drop it instead.
-_RESERVED_FIELD_NAMES = frozenset({"tenant_id", "source_id", "unique_key", "data_source", "collected_at", "raw_data"})
+_RESERVED_FIELD_NAMES = frozenset(
+    {"insight_tenant_id", "insight_source_id", "unique_key", "data_source", "collected_at", "raw_data"}
+)
 
 # Per-property string truncation cap. Bounds the worst-case row width
 # regardless of how a portal customizes its CRM (some custom properties hold
@@ -73,6 +78,7 @@ def envelope(
     tenant_id: str,
     source_id: str,
     allowed_property_names: frozenset,
+    excluded_property_names: frozenset = frozenset(),
     collision_seen: MutableSet[str] | None = None,
 ) -> MutableMapping[str, Any]:
     """Return a copy of ``record`` with Insight metadata injected.
@@ -90,14 +96,24 @@ def envelope(
       association helper before this call).
     - Serializes the whole incoming record into ``raw_data`` so properties
       outside the advertised schema are still recoverable downstream.
-    - Adds ``tenant_id`` / ``source_id`` / ``unique_key`` / ``data_source`` /
+    - Drops the properties named in ``excluded_property_names`` from both,
+      so a value HubSpot sends unrequested is not stored.
+    - Adds ``insight_tenant_id`` / ``insight_source_id`` / ``unique_key`` / ``data_source`` /
       ``collected_at``.
 
     ``collision_seen`` gates one-shot-per-stream warnings on reserved-name
     collisions.
     """
+    try:
+        keys = RecordKeys.model_validate(record)
+    except ValidationError as exc:
+        raise unexpected_payload("record shape", exc) from None
+
+    kept_properties = {name: value for name, value in keys.properties.items() if name not in excluded_property_names}
+    if "properties" in record:
+        record = {**record, "properties": kept_properties}
+
     out: MutableMapping[str, Any] = {}
-    properties = record.get("properties") or {}
 
     for key, value in record.items():
         if key == "properties":
@@ -107,7 +123,7 @@ def envelope(
             continue
         out[key] = value
 
-    for prop_name, prop_value in properties.items():
+    for prop_name, prop_value in kept_properties.items():
         # A column the advertised schema never declared would be drift;
         # ``raw_data`` carries what the allowlist leaves out.
         if prop_name not in allowed_property_names:
@@ -121,10 +137,8 @@ def envelope(
     # JSON would leave it unparseable.
     out["raw_data"] = json.dumps(_truncate_deep(record), separators=(",", ":"), default=str)
 
-    hs_id = record.get("id")
-    # Treat only None / empty string as missing — a numeric 0 is still a
-    # legitimate id from HubSpot's perspective.
-    if hs_id is None or hs_id == "":
+    hs_id = keys.id
+    if not hs_id:
         # Every HubSpot CRM object carries a numeric ``id``. An empty value
         # likely means a malformed response; derive a stable content hash so
         # Bronze ReplacingMergeTree doesn't collapse these rows into each
@@ -138,8 +152,8 @@ def envelope(
         canonical = json.dumps(record, sort_keys=True, default=str)
         hs_id = f"nohash:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:16]}"
 
-    out["tenant_id"] = tenant_id
-    out["source_id"] = source_id
+    out["insight_tenant_id"] = tenant_id
+    out["insight_source_id"] = source_id
     out["unique_key"] = f"{tenant_id}-{source_id}-{hs_id}"
     out["data_source"] = DATA_SOURCE
     out["collected_at"] = _now_iso()
@@ -154,8 +168,8 @@ def _warn_once(seen: MutableSet[str] | None, key: str) -> None:
 
 
 ENVELOPE_FIELDS_SCHEMA = {
-    "tenant_id": {"type": "string"},
-    "source_id": {"type": "string"},
+    "insight_tenant_id": {"type": "string"},
+    "insight_source_id": {"type": "string"},
     "unique_key": {"type": "string"},
     "data_source": {"type": "string"},
     "collected_at": {"type": "string", "format": "date-time"},

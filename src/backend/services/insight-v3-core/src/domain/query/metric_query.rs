@@ -1,75 +1,80 @@
-//! A metric definition: the JSON a reader stores, and what it compiles into.
-
+mod agg;
 mod clock;
 mod compiler;
 mod engine;
 mod field;
 mod filter;
+mod label;
+mod money;
 pub(crate) mod over;
 mod people;
 mod runner;
+mod top;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 
 use crate::domain::kinds::dataset::declaration::{
     BUCKET_COLUMN, Declaration, FieldType as DeclaredType,
 };
-use crate::domain::query::time_window::MaximumRange;
+use crate::domain::personal::SettingsError;
+use crate::domain::query::time_window::{Grain, MaximumRange};
 
+pub(crate) use agg::Agg;
+pub(crate) use compiler::{
+    Bound, bound_by, imposed_limit, rows_each_period, series_by_name, series_kept, whole_series,
+};
+
+use compiler::ROWS_COLUMN;
 pub(crate) use engine::TableEngine;
-use field::FieldType;
+pub(crate) use field::{FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
+pub(crate) use label::FieldLabel;
+pub(crate) use money::{Currency, Money, MoneyConflict, whole_units};
 pub(crate) use people::People;
-pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
+pub(crate) use runner::{MetricRunError, MetricRunner, RunPeriods, RunResult};
 
 use clock::TimeField;
-use field::is_identifier;
-use field::{Field, OrderBy};
+use field::Field;
 use filter::Filter;
+use top::Top;
 
 use crate::domain::query::time_window::WindowError;
 
-/// The alias the fact table is read under, so a column of the metric's own
-/// table is never mistaken for one a join brought in.
 const FACT_ALIAS: &str = "__f";
 
-/// The column a paged read of a plain metric over a dataset carries beside
-/// the metric's own: the record's id, which tells two records apart that
-/// the selected columns cannot. Never shown; a reader paging strips it.
 pub(crate) const RECORD_COLUMN: &str = "__drilldown_record";
 
-/// The column a paged read of a plain metric over a warehouse table numbers
-/// its twins under: rows the selected columns cannot tell apart, counted
-/// off so a page cut between two of them keeps the rest. Never shown.
 pub(crate) const TWIN_COLUMN: &str = "__drilldown_twin";
 
-/// One place a metric names a field of its dataset.
+pub(crate) const RECORD_TIME_COLUMN: &str = "time";
+
+const CARRIED_PREFIX: &str = "__drilldown_carried_";
+
+pub(crate) fn carried_column(column: &str) -> String {
+    format!("{CARRIED_PREFIX}{column}")
+}
+
+pub(crate) fn is_carried(name: &str) -> bool {
+    name.starts_with(CARRIED_PREFIX)
+}
+
 #[derive(Debug)]
 pub(crate) struct Reference<'a> {
-    /// Where in the submitted body this reference sits.
     pub(crate) at: String,
     pub(crate) field: &'a str,
     pub(crate) used: Used<'a>,
 }
 
-/// What a metric does with the field it names, which is what decides whether
-/// the declared type admits it.
 #[derive(Debug)]
 pub(crate) enum Used<'a> {
-    /// Selected, with the aggregate applied to it if there is one.
     Selected(Option<Aggregate>),
-    /// Compared against a value.
     Compared(&'a serde_json::Value),
-    /// Read as the window's clock.
     Clock,
 }
 
-/// What a result column holds, as far as a reader ordering or narrowing by
-/// it needs to know. Coarser than the field's own type on purpose: a page
-/// is compared and shown, never computed with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ColumnKind {
@@ -78,19 +83,14 @@ pub(crate) enum ColumnKind {
     Date,
 }
 
-/// The aggregates that need a number under them, told from those that do not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Aggregate {
-    /// Sum or average, which only a number admits.
     Arithmetic,
-    /// Count, minimum or maximum, which any type admits.
     Ordering,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct MetricQuery {
-    /// The dataset this metric reads. The relation below it is refused, and
-    /// is read back only to say so.
     #[serde(default)]
     dataset: Option<String>,
     #[serde(default)]
@@ -98,9 +98,10 @@ pub(crate) struct MetricQuery {
     #[serde(default)]
     table: String,
     #[serde(default)]
-    time: Option<TimeField>,
+    time: Option<Box<TimeField>>,
     #[serde(default)]
     max_range: Option<String>,
+    #[serde(deserialize_with = "named_fields")]
     fields: Vec<Field>,
     #[serde(default)]
     group_by: Vec<String>,
@@ -110,27 +111,88 @@ pub(crate) struct MetricQuery {
     order_by: Option<OrderBy>,
     #[serde(default)]
     limit: Option<u32>,
+    #[serde(default)]
+    top: Option<Box<Top>>,
+    #[serde(default)]
+    grain: Option<PinnedGrain>,
+    #[serde(default)]
+    fill_to: FillTo,
+    #[serde(skip)]
+    cap: Option<u32>,
 }
 
-/// What this query addresses, and whether the clock it declares is sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ranking<'a> {
+    pub(crate) column: &'a str,
+    pub(crate) by: &'a str,
+    pub(crate) other: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FillTo {
+    #[default]
+    Window,
+    Data,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PinnedGrain {
+    Hour,
+    Day,
+    Week,
+    Month,
+}
+
+impl From<PinnedGrain> for Grain {
+    fn from(pinned: PinnedGrain) -> Self {
+        match pinned {
+            PinnedGrain::Hour => Self::Hour,
+            PinnedGrain::Day => Self::Day,
+            PinnedGrain::Week => Self::Week,
+            PinnedGrain::Month => Self::Month,
+        }
+    }
+}
+
+// INVARIANT: a refused field names its place and its `as_name`, which a bare serde error leaves out.
+fn named_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Field>, D::Error> {
+    let written = Vec::<serde_json::Value>::deserialize(deserializer)?;
+
+    written
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let at = match value.get("as_name").and_then(serde_json::Value::as_str) {
+                Some(name) => format!("fields[{index}] `{name}`"),
+                None => format!("fields[{index}]"),
+            };
+            if value.get("divide").is_some() && value.get("type").is_none() {
+                return Err(de::Error::custom(format!(
+                    "{at} has no `type`; a `divide` answers a number, so give it \
+                     \"type\": \"float\""
+                )));
+            }
+
+            Field::deserialize(value).map_err(|error| de::Error::custom(format!("{at}: {error}")))
+        })
+        .collect()
+}
+
 impl MetricQuery {
-    /// The dataset this metric reads, when it names one.
     pub(crate) fn dataset(&self) -> Option<&str> {
         self.dataset.as_deref()
     }
 
-    /// Whether this metric addresses a relation of its own, which a metric
-    /// over a dataset may not.
+    pub(crate) fn pinned_grain(&self) -> Option<Grain> {
+        self.grain.map(Grain::from)
+    }
+
     pub(crate) fn addresses_a_relation(&self) -> bool {
         !self.table.is_empty() || self.database.is_some()
     }
 
-    /// Every place this metric reaches into a record itself instead of naming
-    /// a field the dataset declares.
-    ///
-    /// Where a value sits, and whether it holds a person, are the
-    /// declaration's to answer; a metric that answers them itself reads
-    /// something the dataset never promised.
     pub(crate) fn physical_references(&self) -> Vec<(String, &'static str)> {
         let mut reached = Vec::new();
 
@@ -147,18 +209,13 @@ impl MetricQuery {
             filter.physical_keys(&format!("filters[{index}]"), &mut reached);
         }
 
-        if let Some(time) = self.time.as_ref() {
+        if let Some(time) = self.time.as_deref() {
             time.physical_keys("time", &mut reached);
         }
 
         reached
     }
 
-    /// Every declared field this metric names: the source of each selected
-    /// field, of each filter, and of the clock.
-    ///
-    /// Told apart from the names the metric produces, which are its own
-    /// columns and answer to nothing in the declaration.
     pub(crate) fn field_references(&self) -> Vec<Reference<'_>> {
         let mut named = Vec::new();
 
@@ -191,7 +248,7 @@ impl MetricQuery {
             }
         }
 
-        if let Some(read) = self.time.as_ref().and_then(TimeField::reads) {
+        if let Some(read) = self.time.as_deref().and_then(TimeField::reads) {
             named.push(Reference {
                 at: "time.field".to_owned(),
                 field: read,
@@ -202,8 +259,24 @@ impl MetricQuery {
         named
     }
 
-    /// The columns this metric produces, which is what its grouping and its
-    /// ordering may name.
+    pub(crate) fn ranking(&self) -> Option<Ranking<'_>> {
+        let top = self.top.as_deref()?;
+        let (column, _) = self.ranked_groups().ok()?;
+
+        Some(Ranking {
+            column,
+            by: top.by(),
+            other: top.folded_label(),
+        })
+    }
+
+    pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.as_name.clone(), field.label.clone()?)))
+            .collect()
+    }
+
     pub(crate) fn output_names(&self) -> Vec<&str> {
         self.fields
             .iter()
@@ -211,8 +284,6 @@ impl MetricQuery {
             .collect()
     }
 
-    /// Where the grouping and the ordering name a column, with the place in
-    /// the body each came from.
     pub(crate) fn output_references(&self) -> Vec<(String, &str)> {
         let mut named: Vec<(String, &str)> = self
             .group_by
@@ -228,11 +299,32 @@ impl MetricQuery {
         named
     }
 
-    /// The clock the metric names itself, if it names one.
-    pub(crate) fn own_clock(&self) -> Option<&str> {
-        self.time.as_ref().and_then(TimeField::reads)
+    pub(crate) fn aggregates(&self, as_name: &str) -> bool {
+        let mut aggregated: Vec<bool> = Vec::with_capacity(self.fields.len());
+        for (index, field) in self.fields.iter().enumerate() {
+            let this = match field.divide.as_deref() {
+                Some(names) => names.iter().all(|name| {
+                    self.fields[..index]
+                        .iter()
+                        .rposition(|earlier| &earlier.as_name == name)
+                        .and_then(|earlier| aggregated.get(earlier).copied())
+                        .unwrap_or(false)
+                }),
+                None => field.agg.is_some(),
+            };
+            aggregated.push(this);
+        }
+
+        self.fields
+            .iter()
+            .position(|field| field.as_name == as_name)
+            .and_then(|index| aggregated.get(index).copied())
+            .unwrap_or(false)
     }
-    /// The database, whether it came in its own field or qualified the table.
+
+    pub(crate) fn own_clock(&self) -> Option<&str> {
+        self.time.as_deref().and_then(TimeField::reads)
+    }
     pub(crate) fn database(&self) -> Option<&str> {
         self.split().0
     }
@@ -241,21 +333,12 @@ impl MetricQuery {
         self.split().1
     }
 
-    /// The column or json path a metric over a table windows by.
     pub(crate) fn table_clock(&self) -> Option<&str> {
-        let time = self.time.as_ref()?;
+        let time = self.time.as_deref()?;
 
         time.column.as_deref().or(time.json.as_deref())
     }
 
-    /// A table written `database.table` is read as both.
-    ///
-    /// The map the model is shown, and the lookup tool it calls, both address
-    /// a table as `database.table` - so it writes the qualified name in the
-    /// table field, and refusing that only spends a round trip teaching it a
-    /// distinction the wire format makes and nothing else does. Split only on
-    /// a single dot with an identifier either side; anything else stays whole
-    /// and is refused by the identifier check as before.
     fn split(&self) -> (Option<&str>, &str) {
         if self.database.is_some() {
             return (self.database.as_deref(), &self.table);
@@ -269,25 +352,58 @@ impl MetricQuery {
         }
     }
 
-    /// The columns this metric groups its rows by.
     pub(crate) fn groups(&self) -> &[String] {
         &self.group_by
     }
 
-    /// The order this metric asks for, when it asks for one: the column and
-    /// whether it runs downward.
-    pub(crate) fn own_order(&self) -> Option<(&str, bool)> {
-        self.order_by.as_ref().map(|order| {
-            (
-                order.field.as_str(),
-                matches!(order.direction, field::Direction::Desc),
-            )
-        })
+    pub(crate) fn names_a_limit(&self) -> bool {
+        self.limit.is_some()
     }
 
-    /// What each result column holds, in result order, for a reader that
-    /// orders or narrows by it. Over a dataset the declaration says what a
-    /// plain field is; over a table the metric's own `type` does.
+    pub(crate) fn read_up_to(&mut self, rows: u32) {
+        self.cap = Some(rows);
+    }
+
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        let splits = self.group_by.iter().any(|group| group != BUCKET_COLUMN);
+        !splits && !self.names_a_limit() && self.groups_its_rows()
+    }
+
+    pub(crate) fn names_a_top(&self) -> bool {
+        self.top.is_some()
+    }
+
+    pub(crate) fn adds_up(&self, column: &str) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.as_name == column && field.zero_when_empty())
+    }
+
+    pub(crate) fn unit_of(&self, column: &str) -> Option<Unit> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == column)
+            .and_then(|field| field.unit)
+    }
+
+    pub(crate) fn orders_by_measure(&self) -> bool {
+        self.order_by
+            .as_ref()
+            .is_some_and(|order| self.measure(&order.field).is_some())
+    }
+
+    fn measure(&self, name: &str) -> Option<&Field> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == name && field.measures())
+    }
+
+    pub(crate) fn own_order(&self) -> Option<(&str, bool)> {
+        self.order_by
+            .as_ref()
+            .map(|order| (order.field.as_str(), order.descending()))
+    }
+
     pub(crate) fn column_kinds(
         &self,
         declaration: Option<&Declaration>,
@@ -299,36 +415,23 @@ impl MetricQuery {
         }
 
         for field in &self.fields {
-            let counted = field.agg == Some(field::Agg::Count)
-                || field.agg.is_some_and(field::Agg::arithmetic)
-                || field.divide.is_some();
-            let kind = if counted {
-                ColumnKind::Number
-            } else {
-                let declared = declaration
-                    .zip(field.reads())
-                    .and_then(|(declaration, named)| declaration.field(named))
-                    .map(|declared| declared.r#type);
-                match declared {
-                    Some(DeclaredType::Int | DeclaredType::Float) => ColumnKind::Number,
-                    Some(DeclaredType::Datetime) => ColumnKind::Date,
-                    Some(DeclaredType::String | DeclaredType::Bool) => ColumnKind::Text,
-                    None => match field.r#type {
-                        FieldType::Int | FieldType::Float => ColumnKind::Number,
-                        FieldType::String => ColumnKind::Text,
-                    },
-                }
-            };
-            kinds.push((field.as_name.clone(), kind));
+            kinds.push((field.as_name.clone(), column_kind(field, declaration)));
         }
 
         kinds
     }
 
-    /// The columns a result carries, in order — each field's `as_name`. What
-    /// a widget must name to draw anything.
-    /// `clocked` says whether a window over this metric has a date to bucket
-    /// by, which for a metric over a dataset only the declaration knows.
+    pub(crate) fn output<'a>(
+        &'a self,
+        as_name: &str,
+        declaration: Option<&'a Declaration>,
+    ) -> Option<Output<'a>> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == as_name)
+            .map(|field| Output { field, declaration })
+    }
+
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {
         let mut names = Vec::with_capacity(self.fields.len() + usize::from(clocked));
         if clocked {
@@ -346,10 +449,6 @@ impl MetricQuery {
             .transpose()?)
     }
 
-    /// Whether the window this metric declares holds up on its own.
-    ///
-    /// A metric over a dataset names a declared field as its clock, and
-    /// whether that field is a date is the declaration's to answer, not this.
     pub(crate) fn check_window(&self) -> Result<(), MetricQueryError> {
         if self.dataset.is_none() {
             self.has_clock()?;
@@ -359,19 +458,82 @@ impl MetricQuery {
         Ok(())
     }
 
-    /// Whether this metric names a timestamp to window and bucket by, and a
-    /// refusal when it names one it cannot read.
     pub(crate) fn has_clock(&self) -> Result<bool, MetricQueryError> {
         Ok(self
             .time
-            .as_ref()
+            .as_deref()
             .map(TimeField::source)
             .transpose()?
             .is_some())
     }
 }
 
-/// The one read that resolves a relative window before the metric runs.
+fn column_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
+    let counted = matches!(field.agg, Some(Agg::Count | Agg::CountDistinct))
+        || field.agg.is_some_and(Agg::arithmetic)
+        || field.divide.is_some();
+    if counted {
+        return ColumnKind::Number;
+    }
+
+    read_kind(field, declaration)
+}
+
+fn read_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
+    let declared = declaration
+        .zip(field.reads())
+        .and_then(|(declaration, named)| declaration.field(named))
+        .map(|declared| declared.r#type);
+    match declared {
+        Some(DeclaredType::Int | DeclaredType::Float) => ColumnKind::Number,
+        Some(DeclaredType::Datetime) => ColumnKind::Date,
+        Some(DeclaredType::String | DeclaredType::Bool) => ColumnKind::Text,
+        None => match field.r#type {
+            FieldType::Int | FieldType::Float => ColumnKind::Number,
+            FieldType::String => ColumnKind::Text,
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Output<'a> {
+    field: &'a Field,
+    declaration: Option<&'a Declaration>,
+}
+
+impl Output<'_> {
+    pub(crate) fn carries_a_person(self) -> bool {
+        match self.declaration {
+            Some(declaration) => self
+                .field
+                .reads()
+                .and_then(|named| declaration.field(named))
+                .is_some_and(|declared| declared.person.is_some()),
+            None => self.field.person.is_some(),
+        }
+    }
+
+    pub(crate) fn kind(self) -> ColumnKind {
+        column_kind(self.field, self.declaration)
+    }
+
+    pub(crate) fn agg(self) -> Option<Agg> {
+        self.field.agg
+    }
+
+    pub(crate) fn divides(self) -> bool {
+        self.field.divide.is_some()
+    }
+
+    pub(crate) fn percent(self) -> bool {
+        self.field.percent
+    }
+
+    pub(crate) fn unit(self) -> Option<Unit> {
+        self.field.unit
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct UndatedQuery {
     sql: String,
@@ -383,18 +545,54 @@ pub(crate) struct CompiledQuery {
     sql: String,
     binds: Vec<FilterBind>,
     column_types: HashMap<String, FieldType>,
-    /// The columns whose numbers are percentages, so a reader can say so.
     percents: Vec<String>,
     exacts: Vec<String>,
-    /// Columns the query carries for its own reasons, which no reader is
-    /// shown.
+    units: BTreeMap<String, Unit>,
+    currencies: BTreeMap<String, Currency>,
     hidden: Vec<String>,
-    /// Whether twins - rows the columns cannot tell apart - have to be
-    /// numbered by whoever pages this, because nothing in the row can.
     numbered: bool,
+    unfilled: bool,
+    grain: Option<Grain>,
 }
 
 impl CompiledQuery {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a composite hands over each part of the compiled answer it folds"
+    )]
+    pub(crate) fn composed(
+        sql: String,
+        binds: Vec<FilterBind>,
+        column_types: HashMap<String, FieldType>,
+        percents: Vec<String>,
+        exacts: Vec<String>,
+        units: BTreeMap<String, Unit>,
+        currencies: BTreeMap<String, Currency>,
+        unfilled: bool,
+    ) -> Self {
+        Self {
+            sql,
+            binds,
+            column_types,
+            percents,
+            exacts,
+            units,
+            currencies,
+            hidden: Vec::new(),
+            numbered: false,
+            unfilled,
+            grain: None,
+        }
+    }
+
+    pub(crate) fn pinned(self, grain: Option<Grain>) -> Self {
+        Self { grain, ..self }
+    }
+
+    pub(crate) fn grain(&self) -> Option<Grain> {
+        self.grain
+    }
+
     pub(crate) fn sql(&self) -> &str {
         &self.sql
     }
@@ -411,6 +609,18 @@ impl CompiledQuery {
         &self.exacts
     }
 
+    pub(crate) fn unit_of(&self, column: &str) -> Option<Unit> {
+        self.units.get(column).copied()
+    }
+
+    pub(crate) fn units(&self) -> &BTreeMap<String, Unit> {
+        &self.units
+    }
+
+    pub(crate) fn currencies(&self) -> &BTreeMap<String, Currency> {
+        &self.currencies
+    }
+
     pub(crate) fn hidden(&self) -> &[String] {
         &self.hidden
     }
@@ -418,12 +628,21 @@ impl CompiledQuery {
     pub(crate) fn numbered(&self) -> bool {
         self.numbered
     }
+
+    pub(crate) fn column_type(&self, column: &str) -> Option<FieldType> {
+        self.column_types.get(column).copied()
+    }
 }
 
 #[derive(Debug, Error)]
 pub(crate) enum MetricQueryError {
     #[error("`{0}` must be 1-128 characters of letters, digits or underscore")]
     Identifier(String),
+    #[error(
+        "`{0}` starts with `__`, which this service keeps for the names it writes itself; \
+         give that field another `as_name`"
+    )]
+    ReservedName(String),
     #[error("`{0}` must name a json key of 1-128 characters between its dots")]
     JsonKey(String),
     #[error("`{0}` must name one of this query's as_name values")]
@@ -455,16 +674,52 @@ pub(crate) enum MetricQueryError {
     ClockSource,
     #[error("time type `{0}` is not datetime")]
     ClockType(String),
-    #[error("time source `{0}` cannot also be a metric filter")]
-    ClockFilter(String),
     #[error("`bucket` is reserved for a metric's time bucket")]
     BucketAlias,
-    #[error("a requested time range needs a metric time source")]
+    #[error(
+        "a requested time range needs a metric time source: add `time` naming the column that \
+         dates each row, such as {{\"time\": {{\"column\": \"created_at\"}}}}, or over a \
+         dataset a datetime `field`"
+    )]
     ClocklessWindow,
+    #[error(
+        "`{0}` reads `agg: last`, the value of the latest row by the metric's time, and this \
+         metric has no time source"
+    )]
+    LastWithoutClock(String),
+    #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
+    UnitOnText(String),
+    #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
+    Money(String),
+    #[error("`{as_name}` {conflict}")]
+    MoneyConflict {
+        as_name: String,
+        conflict: MoneyConflict,
+    },
+    #[error("`{0}` is not a number, so it has no percentile")]
+    PercentileOfText(String),
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
     #[error(transparent)]
     Window(#[from] WindowError),
+    #[error(transparent)]
+    Personal(#[from] SettingsError),
+    #[error("a personal value needs at least one person")]
+    NoPersons,
+    #[error("`top` ranks the first `group_by` entry other than `bucket`, and this metric has none")]
+    TopUngrouped,
+    #[error(
+        "`top.by` names `{0}`, which is not a count or a sum of this metric; the groups rank by \
+         their total over every series and bucket"
+    )]
+    TopBy(String),
+    #[error("`{0}` is not text, so its groups after `top.n` cannot fold into one named group")]
+    TopOtherOfNonText(String),
+    #[error(
+        "`{0}` cannot fold into the `top.other` group: only a count, a sum, a min, a max, or a \
+         divide of these folds"
+    )]
+    TopUnfolded(String),
 }
 
 #[cfg(test)]

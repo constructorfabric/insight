@@ -32,7 +32,6 @@ struct RuntimeState {
     admission: crate::api::admission::IngestAdmission,
 }
 
-/// The state the alert worker checks against.
 struct AlertChecks(Arc<crate::api::AppState>);
 
 impl crate::store::alert_schedule::Checks for AlertChecks {
@@ -57,12 +56,8 @@ impl crate::store::alert_schedule::Sends for AlertChecks {
     }
 }
 
-/// How often the schedule is made to say what the store says again. A rule
-/// write that reached the store but not the schedule is put right here.
 const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_mins(5);
 
-/// The schedule and the delivery queue as the store says they should be,
-/// logged when they were not.
 async fn repair(app: &crate::api::AppState) {
     let (Some(store), Some(schedule), Some(deliveries)) = (
         app.alert_store(),
@@ -102,10 +97,80 @@ async fn repair(app: &crate::api::AppState) {
     }
 }
 
-/// Brings the alert schedule and workers up, after the rest of the state:
-/// the schedule and the delivery queue are made to say what the store says,
-/// then checks and sends start. What cannot be put right yet is left to the
-/// periodic repair.
+async fn start_workers(
+    config: &crate::config::ValidatedConfig,
+    app: &Arc<crate::api::AppState>,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    start_alerts(config.alerts(), app, cancellation.child_token()).await?;
+    start_scoring_nightly(config, app, cancellation.child_token()).await
+}
+
+struct ScoringNightly(Arc<crate::api::AppState>);
+
+#[async_trait]
+impl crate::store::scoring_schedule::NightlyRun for ScoringNightly {
+    async fn run(&self) -> Result<serde_json::Value, String> {
+        crate::api::scoring_nightly::run_nightly(&self.0, chrono::Utc::now().date_naive())
+            .await
+            .map_err(|error| format!("{error:?}"))
+    }
+}
+
+async fn start_scoring_nightly(
+    config: &crate::config::ValidatedConfig,
+    app: &Arc<crate::api::AppState>,
+    cancellation: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    let nightly = config.scoring_nightly();
+    if nightly.redis_url.is_empty() {
+        if nightly.enabled {
+            tracing::warn!(
+                "the nightly scoring job is off: set scoring_nightly.redis_url, or enable alerts"
+            );
+        }
+        return Ok(());
+    }
+
+    let schedule =
+        crate::store::scoring_schedule::NightlySchedule::connect(&nightly.redis_url).await?;
+    if !nightly.enabled || app.scoring_service().is_none() {
+        schedule.remove().await?;
+        tracing::info!(
+            enabled = nightly.enabled,
+            credential = app.scoring_service().is_some(),
+            "the nightly scoring job is off"
+        );
+        return Ok(());
+    }
+
+    schedule
+        .ensure(
+            &nightly.pattern,
+            nightly.attempts,
+            std::time::Duration::from_secs(nightly.backoff_secs),
+        )
+        .await?;
+    let worker = crate::store::scoring_schedule::NightlyWorker::start(
+        &nightly.redis_url,
+        Arc::new(ScoringNightly(Arc::clone(app))),
+        std::time::Duration::from_secs(nightly.lock_secs),
+    )
+    .await?;
+    tracing::info!(
+        pattern = nightly.pattern.as_str(),
+        "the nightly scoring job is scheduled"
+    );
+
+    tokio::spawn(async move {
+        cancellation.cancelled().await;
+        worker.stop().await;
+        tracing::info!("nightly scoring worker stopped");
+    });
+
+    Ok(())
+}
+
 async fn start_alerts(
     config: &crate::config::AlertsConfig,
     app: &Arc<crate::api::AppState>,
@@ -173,10 +238,9 @@ impl Gear for InsightV3CoreGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
         let config: crate::config::GearConfig = ctx.config()?;
         let config = config.validate()?;
-        // The definitions are rows read by name and edited in place, so they
-        // live in MariaDB rather than beside the data they describe.
         let db = sea_orm::Database::connect(config.database_url()).await?;
         let db_for_alerts = db.clone();
+        let db_for_scoring = db.clone();
         let definitions = Arc::new(crate::store::definitions::MariaDefinitions::new(db.clone()));
         let datasets = crate::api::Datasets::new(
             Arc::new(crate::store::datasets::MariaDatasets::new(
@@ -230,7 +294,28 @@ impl Gear for InsightV3CoreGear {
                 destinations: alerts.destinations(),
             });
         }
-        let app = Arc::new(app);
+        let mut app = app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::new(
+            db_for_scoring,
+        )));
+        if !config.analytics_url().is_empty() {
+            app = app.with_analytics_url(config.analytics_url().to_owned());
+        }
+        if let Some(credential) = config.service_credential() {
+            let service = crate::api::scoring::ScoringService::open(
+                credential.name,
+                std::path::Path::new(credential.key_path),
+                credential.endpoint,
+                credential.tenant_id,
+            )
+            .map_err(|error| anyhow::anyhow!("scoring service credential: {error}"))?;
+            app = app.with_scoring_service(service);
+        }
+        let app = Arc::new(
+            app.with_record_links(crate::domain::record_link::RecordLinks::new(
+                config.external_sources().clone(),
+                config.clickhouse_database(),
+            )),
+        );
         let runtime = RuntimeState {
             app: Arc::clone(&app),
             admission,
@@ -246,12 +331,7 @@ impl Gear for InsightV3CoreGear {
         )
         .await?;
 
-        start_alerts(
-            config.alerts(),
-            &app,
-            ctx.cancellation_token().child_token(),
-        )
-        .await?;
+        start_workers(&config, &app, ctx.cancellation_token()).await?;
 
         Ok(())
     }

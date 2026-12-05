@@ -1,5 +1,3 @@
-//! The shapes the model must answer in.
-
 use serde_json::{Value, json};
 
 use crate::domain::definition::DefinitionId;
@@ -7,11 +5,8 @@ use crate::domain::definition::DefinitionId;
 pub(super) const ANSWER_TOOL: &str = "answer";
 pub(super) const CREATE_TOOL: &str = "create";
 pub(super) const LOOK_UP_TOOL: &str = "look_up";
-/// Definition ids, as the store spells the rule.
 pub(super) const ID_PATTERN: &str = DefinitionId::PATTERN;
 
-/// The structured query a metric carries. Shared by both tools: the
-/// answer tool runs one, the create tool stores one.
 pub(super) fn metric_query_schema() -> Value {
     let plain = json!({ "type": "string" });
 
@@ -59,7 +54,6 @@ pub(super) fn metric_query_schema() -> Value {
     })
 }
 
-/// One condition over a declared field of the dataset.
 fn condition_schema() -> Value {
     json!({
         "type": "object",
@@ -74,7 +68,6 @@ fn condition_schema() -> Value {
     })
 }
 
-/// One field of a metric query.
 fn metric_field_schema() -> Value {
     let plain = json!({ "type": "string" });
     let field_type = json!({ "enum": ["string", "int", "float"] });
@@ -109,6 +102,10 @@ fn metric_field_schema() -> Value {
                 "type": "boolean",
                 "description": "Show this field's numbers with every digit in the rows behind a widget. Left out, a fraction is rounded to two decimals.",
             },
+            "unit": {
+                "enum": ["ms", "s", "min", "h", "d"],
+                "description": "A number that is a duration: the unit its values are in, so a reader sees 2d 4h rather than the raw number.",
+            },
         },
     })
 }
@@ -117,8 +114,6 @@ fn described(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
-/// One definition a create carries: new, or replacing the built one its id
-/// names.
 fn proposed_item(body: &Value) -> Value {
     let name =
         described("What a reader calls it, free text. Other items of this create name it by this.");
@@ -136,35 +131,75 @@ fn proposed_item(body: &Value) -> Value {
     })
 }
 
-/// The tools the model may call. The tool it picks IS the intent, so a
-/// question cannot be mistaken for a creation.
-///
-/// WORKAROUND: `strict` is deliberately NOT set. The nested `MetricQuery`
-/// shape exceeds the API's compiled-grammar budget and a strict request is
-/// refused outright. What the schema cannot enforce, our own validation
-/// refuses and the repair round fixes.
-pub(super) fn proposal_tools() -> Vec<Value> {
+fn widget_schema() -> Value {
     let plain = json!({ "type": "string" });
     let metric_reference =
         described("The name of the metric in this create, or the id of a built metric.");
-    let widget_reference =
-        described("The name of a widget in this create, or the id of a built widget.");
-    let metric_query = metric_query_schema();
+    let target = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "description": "A line, bar or area: a level drawn across the chart, in the units a reader sees - on a percentage, 15 is 15%.",
+        "properties": { "value": { "type": "number" }, "label": plain },
+    });
+    let compare = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A stat: show the change since the period before the picked range.",
+        "properties": {
+            "better": {
+                "enum": ["higher", "lower", "neutral"],
+                "description": "Which way is good news. Left out, higher is better.",
+            },
+        },
+    });
 
-    let widget = json!({
+    json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["type", "metric"],
         "properties": {
-            "type": { "enum": ["table", "line", "bar", "area", "stat", "pie"] },
+            "type": {
+                "enum": [
+                    "table", "line", "bar", "area", "stat", "pie", "heatmap", "funnel", "treemap",
+                    "scatter",
+                ],
+            },
             "metric": metric_reference,
             "columns": { "type": "array", "items": plain },
             "x": plain,
             "y": plain,
             "value": plain,
             "label": plain,
+            "series": described("A line, area or bar: the column whose values each get their own line, area or bar segment."),
+            "horizontal": { "type": "boolean", "description": "A bar: draw the bars across." },
+            "stack": {
+                "enum": ["percent"],
+                "description": "A bar with a series: stack each bar to 100%.",
+            },
+            "target": target,
+            "compare": compare,
+            "stages": {
+                "type": "array",
+                "items": plain,
+                "description": "A funnel: 2 to 12 distinct columns of one row, one stage each, in order.",
+            },
+            "group": described("A treemap: the column that groups its tiles."),
+            "size": described("A scatter: the column that sizes each point."),
         },
-    });
+    })
+}
+
+/// WORKAROUND: `strict` is deliberately NOT set. The nested `MetricQuery`
+/// shape exceeds the API's compiled-grammar budget and a strict request is
+/// refused outright. What the schema cannot enforce, our own validation
+/// refuses and the repair round fixes.
+pub(super) fn proposal_tools() -> Vec<Value> {
+    let widget_reference =
+        described("The name of a widget in this create, or the id of a built widget.");
+    let metric_query = metric_query_schema();
+    let widget = widget_schema();
+
     let item = json!({
         "type": "object",
         "additionalProperties": false,

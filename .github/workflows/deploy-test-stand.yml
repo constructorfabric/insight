@@ -10,7 +10,7 @@ on:
         type: string
       chart_version:
         description: >-
-          Exact umbrella chart version to install, as published to oci://ghcr.io/constructorfabric/charts/insight — e.g. 0.5.101. Leave empty to install the registry's newest published version. Never from deploy/gitops/.insight-version: that file is committed at the END of publish-chart, so a checkout of the trigger SHA reads the PREVIOUS release.
+          Exact umbrella chart version to install, as published to oci://ghcr.io/hello1101n/charts/insight — e.g. 0.5.101. Leave empty to install the registry's newest published version. Never from deploy/gitops/.insight-version: that file is committed at the END of publish-chart, so a checkout of the trigger SHA reads the PREVIOUS release.
         required: false
         default: ''
         type: string
@@ -75,7 +75,7 @@ jobs:
       ENV_NAME: test-stand
       VALUES_FILE: deploy/gitops/environments/test-stand/values.yaml
       INVENTORY_FILE: deploy/gitops/environments/test-stand/inventory.yaml
-      CHART_REF: oci://ghcr.io/constructorfabric/charts/insight
+      CHART_REF: oci://ghcr.io/hello1101n/charts/insight
       STAND_NAMESPACE: insight
       STAND_RELEASE: insight
       # The routes the chart renders, from values gateway.route/keycloak.route.
@@ -98,9 +98,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
-          # Pinned to match publish-chart, and below the helm 4.2.1 `--wait`
-          # regression deploy/gitops/scripts/doctor.sh refuses.
-          version: '3.14.0'
+          version: '4.3.2'
 
       # `gh api`, not curl/urllib, for the fallback: a dynamic URL through a
       # URL opener trips a Semgrep finding no suppression can silence.
@@ -352,7 +350,7 @@ jobs:
           # Compares the CHART field ("<name>-<version>"), never app_version:
           # this chart's appVersion is a date+sha build stamp, not a semver.
           chart_name=insight
-          if ! listed="$(helm ls -n "$STAND_NAMESPACE" --filter "^${STAND_RELEASE}\$" -o json 2>&1)"; then
+          if ! listed="$(helm ls -n "$STAND_NAMESPACE" --deployed --failed --filter "^${STAND_RELEASE}\$" -o json 2>&1)"; then
             echo "::error::could not list helm releases in namespace $STAND_NAMESPACE: $listed"
             echo "This is a reachability problem, not a downgrade — 'make deploy' below would refuse it too,"
             echo "via its vpn-up/kube-ctx prerequisites (deploy/gitops/Makefile)."
@@ -638,7 +636,8 @@ jobs:
           python3 tests/lib/insight_stand/coverage.py \
             --observed "$RUNNER_TEMP/stand-artifacts/stand_observed_endpoints.json" \
             --catalogue "$RUNNER_TEMP/stand-artifacts/stand_operations.json" \
-            --spec docs/components/backend/analytics/openapi.json \
+            --spec /api/connectors=docs/components/backend/connectors/openapi.json \
+            --spec /api/analytics=docs/components/backend/analytics/openapi.json \
             2>&1 | python3 "$REDACT"
 
       # Affirms the durable copy matches what this run emitted, so phase 2 can

@@ -16,6 +16,7 @@ toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }
 toolkit-canonical-errors = { workspace = true }
 insight-clickhouse = { workspace = true }
+insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
@@ -31,6 +32,7 @@ grpc_hub = { workspace = true }
 service_discovery = { workspace = true }
 types_registry = { workspace = true }
 
+authenticator-sdk = { workspace = true }
 anyhow = { workspace = true }
 jsonwebtoken = { workspace = true }
 rmcp = { workspace = true }
@@ -44,7 +46,9 @@ axum = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 clickhouse = { workspace = true }
+futures = { workspace = true }
 reqwest = { workspace = true }
+insight-http-client = { workspace = true }
 sea-orm = { workspace = true }
 sea-orm-migration = { workspace = true }
 secrecy = { workspace = true }
@@ -60,9 +64,9 @@ utoipa = { workspace = true, features = ["uuid"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
+authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
 p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
 clickhouse = { workspace = true, features = ["test-util"] }
-futures = { workspace = true }
 tower = { version = "0.5", features = ["util"] }

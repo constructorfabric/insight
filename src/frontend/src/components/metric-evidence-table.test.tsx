@@ -81,9 +81,6 @@ describe("MetricEvidenceTable", () => {
     });
   });
 
-  // A row that sized its own cells drifted out of the headings above it as
-  // soon as the two had different space to grow into, and put its last cell on
-  // a line of its own. One template decides both.
   it("lays the headings and the rows out on one set of columns", () => {
     renderTable();
     const [header, ...body] = screen.getAllByRole("row");
@@ -96,8 +93,6 @@ describe("MetricEvidenceTable", () => {
     }
   });
 
-  // A column the reader can widen must widen in both places or the values slide
-  // out from under their heading.
   it("gives every column a track, expander included", () => {
     renderTable();
     const header = screen.getAllByRole("row")[0]!;
@@ -136,8 +131,6 @@ describe("MetricEvidenceTable", () => {
   });
 
   it("renders a branch column the server sent, value and header alike", () => {
-    // The branch is server-driven like every other column (#2806): the table
-    // must not need to know the key to show it.
     renderTable({
       columns: [
         { key: "ref", label: "Ref", type: "string" as const },
@@ -203,10 +196,6 @@ describe("MetricEvidenceTable", () => {
     expect(onSortChange).toHaveBeenCalledWith("value");
   });
 
-  // A control that does nothing when clicked is worse than a label: the
-  // reader spends the click finding out.
-  // Announcing the served order means a click on a header changes nothing on
-  // screen until the rows land; the busy state is what acknowledges it.
   it("says it is busy while the rows it shows are being replaced", () => {
     renderTable({ reordering: true });
 
@@ -223,6 +212,26 @@ describe("MetricEvidenceTable", () => {
 
     expect(screen.queryByRole("button", { name: "Who" })).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Who" })).toBeDefined();
+  });
+
+  describe("a value with a badge", () => {
+    const badge = { row: 0, column: "value", label: "Median" };
+
+    it("puts the badge beside the value of its own cell only", () => {
+      renderTable({ badge });
+      const first = screen.getAllByRole("row")[1]!;
+      const cell = within(first).getAllByRole("cell")[2]!;
+
+      expect(within(cell).getByText("Median")).toBeInTheDocument();
+      expect(cell).toHaveTextContent("1.234");
+      expect(screen.getAllByText("Median")).toHaveLength(1);
+    });
+
+    it("puts no badge when none is asked for", () => {
+      renderTable();
+
+      expect(screen.queryByText("Median")).toBeNull();
+    });
   });
 
   describe("a metric measured in time", () => {
@@ -246,7 +255,7 @@ describe("MetricEvidenceTable", () => {
       [
         "t.hours",
         [1.5, 0.2, 0, 130.5],
-        ["1 h 30 min", "12 min", "0 min", "131 h"],
+        ["1 h 30 min", "12 min", "0 min", "130 h 30 min"],
       ],
       ["t.minutes", [3.25, 12.3456, 75.5], ["3.3 min", "12.3 min", "75.5 min"]],
       ["t.span_days", [0.5, 2.25, 7.125], ["0.5 d", "2.3 d", "7.1 d"]],
@@ -429,7 +438,6 @@ describe("MetricEvidenceTable", () => {
 
     it("shows a cut value whole in a tooltip, and leaves a whole one alone", async () => {
       const user = userEvent.setup();
-      // A text past twelve characters overflows its cell.
       vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
         function (this: HTMLElement) {
           return (this.textContent?.length ?? 0) * 10;
@@ -576,7 +584,10 @@ describe("MetricEvidenceTable", () => {
       { values: { person: "Ann Lee", title: "x".repeat(80), lines: 42 } },
     ];
 
-    function tracksAt(viewportPx: number) {
+    function tracksAt(
+      viewportPx: number,
+      overrides: Partial<React.ComponentProps<typeof MetricEvidenceTable>> = {}
+    ) {
       vi.stubGlobal(
         "ResizeObserver",
         class {
@@ -600,7 +611,7 @@ describe("MetricEvidenceTable", () => {
         }
       );
 
-      renderTable({ columns: sizedColumns, rows: sizedRows });
+      renderTable({ columns: sizedColumns, rows: sizedRows, ...overrides });
       const header = screen.getAllByRole("row")[0]!;
       return {
         tracks: header.style.gridTemplateColumns.split(" ").slice(1),
@@ -613,8 +624,6 @@ describe("MetricEvidenceTable", () => {
       vi.restoreAllMocks();
     });
 
-    // Who needs 82px, Title 346px (its 80 characters cut at the 40-character
-    // cap) and Lines 66px for its header. The expander takes 36px.
     it.each([
       [
         "a row with room gives the spare to its text columns",
@@ -634,6 +643,14 @@ describe("MetricEvidenceTable", () => {
       const minimumPx = Number(/([\d.]+)px/.exec(minWidth)?.[1]);
       expect(minWidth, `case: ${_case}`).toContain("2.25rem");
       expect(minimumPx, `case: ${_case}`).toBeCloseTo(total, 1);
+    });
+
+    it("widens a badged column to hold the badge beside its value", () => {
+      const { tracks } = tracksAt(400, {
+        badge: { row: 0, column: "lines", label: "Median" },
+      });
+
+      expect(tracks[2]).toBe("110.0px");
     });
   });
 
@@ -675,8 +692,6 @@ describe("MetricEvidenceTable", () => {
       );
     });
 
-    // A link inside a row must not also work the row: the whole row toggles
-    // the expanded record, and following a link is not asking for that.
     it("does not expand the row when a link is followed", async () => {
       renderTable({
         columns: linkColumns,
@@ -691,8 +706,6 @@ describe("MetricEvidenceTable", () => {
       );
     });
 
-    // The expanded record shows a value entire, trailers included, so the
-    // title is a paragraph there rather than something to click.
     it("leaves the title unlinked in the expanded record", async () => {
       renderTable({
         columns: linkColumns,

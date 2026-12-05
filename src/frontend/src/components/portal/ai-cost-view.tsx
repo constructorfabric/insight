@@ -4,9 +4,7 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { PANE_ITEM_COMING_SOON } from "@/lib/portal/aicost-configs";
 import { orgScopeGate } from "@/components/portal/org-scope-gate";
-import { personDisplayName } from "@/lib/identities/person-display";
 import { MembersGrid } from "@/components/widgets/dashboard/members-grid";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -14,6 +12,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Card,
+  CardContent,
 } from "@gears-frontx/ui-kit";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
 import { formatMetricValue } from "@/lib/format";
@@ -35,7 +35,6 @@ import { normalizePersonId } from "@/lib/metrics/entity";
 import {
   usePortalSlice,
 } from "@/lib/portal/portal-nav";
-import type { TeamMember } from "@/types/insight";
 import { useCohortLabel } from "@/lib/portal/use-cohort-label";
 import { useOrgScope } from "@/lib/portal/use-org-scope";
 import { useMemberGridData } from "@/queries/member-grid";
@@ -45,19 +44,20 @@ import { cn } from "@/lib/utils";
 
 const EMPTY_COLLECTION: MetricCollectionConfig = { metrics: [] };
 const COST_KEY = "ai.cost";
-// INVARIANT: the per-day metric. The cumulative one is anchored to the first day
-// of its billing month and returns nothing for a window inside a month.
-const ACTUAL_COST_KEY = "ai.daily_approximate_extra_usage_cost";
+const DAILY_ACTUAL_COST_KEY = "ai.daily_approximate_extra_usage_cost";
 const LINES_KEY = "ai.accepted_lines";
 const DAYS_KEY = "ai.active_days";
-/** Grid columns for the cost-leaders scan. */
 const GRID_KEYS = [
   COST_KEY,
-  ACTUAL_COST_KEY,
+  DAILY_ACTUAL_COST_KEY,
   DAYS_KEY,
   LINES_KEY,
   "ai.dev_conversations",
 ];
+
+const BILLED_SEAT_TO_USAGE_TOOL: ReadonlyMap<string, string> = new Map([
+  ["claude", "claude_code"],
+]);
 
 const TOOL_LABEL: Record<string, string> = {
   claude_code: "Claude Code",
@@ -65,7 +65,6 @@ const TOOL_LABEL: Record<string, string> = {
   chatgpt: "ChatGPT",
 };
 
-/** One "By unit" row. `*Seen` says a reading existed, so a 0 is a measurement. */
 interface UnitRow {
   unit: string;
   people: number;
@@ -87,7 +86,6 @@ interface ToolRow {
   actualTracked: boolean;
 }
 
-/** A person's reading of a metric, or null where they have none. */
 function reading(
   r: NormalizedMetricResult | undefined,
   id: string,
@@ -96,7 +94,6 @@ function reading(
   return v != null && Number.isFinite(v) ? v : null;
 }
 
-/** Sum a breakdown metric across members, grouped by the `tool` dimension. */
 function aggregateByTool(
   result: NormalizedMetricResult | undefined,
   memberIds: readonly string[],
@@ -118,41 +115,13 @@ function aggregateByTool(
 
 const PLANNED_KEYS = new Set(PLANNED_SLICES.map((d) => d.key));
 
-/**
- * AI & Cost — org-level adoption + spend across the active org scope (set in
- * the topbar). Shows what's actually ingested; everything unavailable is an
- * explicit ComingSoon rather than a fabricated or zero-filled panel.
- *
- * Honest data caveats surfaced in the UI:
- *  - only Claude Code is usage-metered → the cost total is Claude-only;
- *  - ChatGPT/Codex report usage but no per-user cost (subscription / token
- *    billing isn't ingested), so their cost reads "not tracked", never $0;
- *  - actual cost is the vendor's monthly bill spread over the days it was
- *    spent, so it is exact in sum over a month and approximate within it.
- */
 export function AiCostView({ item }: { item: string | null }) {
   const cohortLabel = useCohortLabel();
   const { dateRange, compareTo } = usePortalPeriod();
 
   const orgScope = useOrgScope();
-  const { pivot, roster } = orgScope;
+  const { pivot, members } = orgScope;
 
-  // The scope IS the member list — pivot included: identity owns who is on the team and
-  // every metric for them comes from `/v1/metric-results`. There is no second
-  // source to reconcile — the legacy per-member batch this used to call was
-  // removed upstream with the rest of the old metric UI.
-  const members = useMemo<TeamMember[]>(
-    () => [
-      ...(pivot
-        ? [{ person_id: pivot.person_id, name: personDisplayName(pivot) }]
-        : []),
-      ...(roster ?? []).map((entry) => ({
-        person_id: entry.person_id,
-        name: personDisplayName(entry),
-      })),
-    ],
-    [pivot, roster],
-  );
   const memberIds = useMemo(
     () => members.map((m) => normalizePersonId(m.person_id)),
     [members],
@@ -172,7 +141,7 @@ export function AiCostView({ item }: { item: string | null }) {
   );
   const toolCollection = useMemo<MetricCollectionConfig>(
     () => ({
-      metrics: [COST_KEY, ACTUAL_COST_KEY, LINES_KEY].map((key) => ({
+      metrics: [COST_KEY, DAILY_ACTUAL_COST_KEY, LINES_KEY].map((key) => ({
         key,
         views: [{ view: "breakdown" as const, dimensions: ["tool"] }],
       })),
@@ -194,16 +163,12 @@ export function AiCostView({ item }: { item: string | null }) {
 
   const teamName = orgScope.label;
 
-  const sum = (key: string) => {
+  const total = (key: string): number | null => {
     const r = grid.byKey.get(key);
-    if (!r) return 0;
-    return memberIds.reduce((acc, id) => acc + (reading(r, id) ?? 0), 0);
-  };
-  // A metric can be served and still hold no reading for these people. A sum
-  // folds that to 0, and a printed $0 claims a measurement nobody made.
-  const observed = (key: string) => {
-    const r = grid.byKey.get(key);
-    return !!r && memberIds.some((id) => reading(r, id) != null);
+    const readings = memberIds
+      .map((id) => reading(r, id))
+      .filter((v): v is number => v != null);
+    return readings.length ? readings.reduce((acc, v) => acc + v, 0) : null;
   };
   const activeUsers = useMemo(() => {
     const r = grid.byKey.get(DAYS_KEY);
@@ -213,11 +178,9 @@ export function AiCostView({ item }: { item: string | null }) {
 
   const toolRows = useMemo<ToolRow[]>(() => {
     const cost = aggregateByTool(toolData.byKey.get(COST_KEY), memberIds);
-    // Claude Team bills the seat under `claude`; the coding usage that seat
-    // paid for arrives as `claude_code`. One card, not two.
     const actual = new Map(
-      [...aggregateByTool(toolData.byKey.get(ACTUAL_COST_KEY), memberIds)].map(
-        ([tool, sums]) => [tool === "claude" ? "claude_code" : tool, sums] as const,
+      [...aggregateByTool(toolData.byKey.get(DAILY_ACTUAL_COST_KEY), memberIds)].map(
+        ([tool, sums]) => [BILLED_SEAT_TO_USAGE_TOOL.get(tool) ?? tool, sums] as const,
       ),
     );
     const lines = aggregateByTool(toolData.byKey.get(LINES_KEY), memberIds);
@@ -232,8 +195,6 @@ export function AiCostView({ item }: { item: string | null }) {
           users: (l?.users.size ?? 0) || (c?.users.size ?? 0),
           lines: l?.sum ?? 0,
           cost: c?.sum ?? 0,
-          // A bucket exists only where a reading did, so its absence is what
-          // "not tracked" means — a measured $0 stays $0.
           costTracked: c != null,
           actual: a?.sum ?? 0,
           actualTracked: a != null,
@@ -242,8 +203,6 @@ export function AiCostView({ item }: { item: string | null }) {
       .sort((a, b) => b.lines - a.lines);
   }, [toolData.byKey, memberIds]);
 
-  // Data-driven slice options + the active slice's cohort accessor. The slice
-  // is global (portal-store) so it re-cohorts every view at once.
   const attrByEntity = useMemo(
     () => collectRosterAttrs(pivot, normalizePersonId),
     [pivot],
@@ -258,8 +217,6 @@ export function AiCostView({ item }: { item: string | null }) {
     [attrByEntity, slice],
   );
 
-  // Grid heat / attention rank each person within their active-slice cohort
-  // (whole roster when no slice is set).
   const heatByKey = useMemo(() => {
     const m = new Map<string, NormalizedMetricResult>();
     for (const k of GRID_KEYS) {
@@ -269,11 +226,10 @@ export function AiCostView({ item }: { item: string | null }) {
     return m;
   }, [grid.byKey, memberIds, cohortOf]);
 
-  // "By unit" groups the roster by the active slice attribute.
   const unitRows = useMemo(() => {
     if (!slice || PLANNED_KEYS.has(slice)) return [];
     const costR = grid.byKey.get(COST_KEY);
-    const actualR = grid.byKey.get(ACTUAL_COST_KEY);
+    const actualR = grid.byKey.get(DAILY_ACTUAL_COST_KEY);
     const linesR = grid.byKey.get(LINES_KEY);
     const daysR = grid.byKey.get(DAYS_KEY);
     const val = (r: NormalizedMetricResult | undefined, id: string) =>
@@ -295,7 +251,6 @@ export function AiCostView({ item }: { item: string | null }) {
         };
       b.people += 1;
       if (val(daysR, id) > 0) b.active += 1;
-      // A unit whose members have no reading is not a unit that spent nothing.
       const cost = reading(costR, id);
       if (cost != null) {
         b.cost += cost;
@@ -312,23 +267,10 @@ export function AiCostView({ item }: { item: string | null }) {
     return [...map.values()].sort((a, b) => b.cost - a.cost || b.lines - a.lines);
   }, [grid.byKey, memberIds, attrByEntity, slice]);
 
-  // Adoption funnel from active-days: org → any use → active → heavy. Stage
-  // cuts are data-relative (median / top-quartile among AI users), so they hold
-  // regardless of the selected period length.
   const funnel = useMemo(() => {
     const daysR = grid.byKey.get(DAYS_KEY);
     const days = memberIds.map((id) => (daysR ? (forEntity(daysR, id).value ?? 0) : 0));
-    const users = days.filter((d) => d > 0).sort((a, b) => a - b);
-    // Rounded ONCE and reused for both the label and the comparison, so the
-    // stage count always matches the threshold the label promises.
-    const med = users.length ? Math.round(quantile(users, 0.5)) : 0;
-    const p75 = users.length ? Math.round(quantile(users, 0.75)) : 0;
-    return [
-      { label: "In org", n: memberIds.length },
-      { label: "Used AI (≥1 day)", n: users.length },
-      { label: `Active (≥${med} days · median)`, n: days.filter((d) => d > 0 && d >= med).length },
-      { label: `Heavy (≥${p75} days · top quartile)`, n: days.filter((d) => d > 0 && d >= p75).length },
-    ];
+    return funnelStages(days, memberIds.length);
   }, [grid.byKey, memberIds]);
 
   if (item && PANE_ITEM_COMING_SOON[item])
@@ -356,25 +298,21 @@ export function AiCostView({ item }: { item: string | null }) {
   if (gate) return gate;
 
   const costR = grid.byKey.get(COST_KEY);
-  const actualR = grid.byKey.get(ACTUAL_COST_KEY);
+  const actualR = grid.byKey.get(DAILY_ACTUAL_COST_KEY);
   const linesR = grid.byKey.get(LINES_KEY);
-  const totalCost = sum(COST_KEY);
-  const totalActual = sum(ACTUAL_COST_KEY);
-  const totalLines = sum(LINES_KEY);
+  const totalCost = total(COST_KEY);
+  const totalActual = total(DAILY_ACTUAL_COST_KEY);
+  const totalLines = total(LINES_KEY) ?? 0;
   const adoptionPct = members.length
     ? Math.round((activeUsers / members.length) * 100)
     : 0;
-  const avgCost = activeUsers ? totalCost / activeUsers : 0;
-  const avgActual = activeUsers ? totalActual / activeUsers : 0;
+  const perActiveUser = (value: number) => (activeUsers ? value / activeUsers : 0);
   const actualMoney = (value: number) =>
     formatMetricValue(
       value,
       actualR?.format ?? "currency",
       actualR?.unit ?? "USD",
     );
-  // Absent, not zero: a measured $0 is a reading and prints as one.
-  const hasActual = observed(ACTUAL_COST_KEY);
-  const hasCost = observed(COST_KEY);
   const costMoney = (value: number) =>
     formatMetricValue(value, costR?.format ?? "currency", costR?.unit ?? "USD");
 
@@ -398,12 +336,11 @@ export function AiCostView({ item }: { item: string | null }) {
         </p>
       </div>
 
-      {/* Headline */}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
         <Tile
           label={costR?.label ?? "AI potential cost"}
-          value={hasCost ? costMoney(totalCost) : "—"}
-          note={hasActual ? `actual cost ${actualMoney(totalActual)}` : null}
+          value={totalCost != null ? costMoney(totalCost) : "—"}
+          note={totalActual != null ? `actual cost ${actualMoney(totalActual)}` : null}
           sub="Claude Code only"
         />
         <Tile label="Active AI users" value={String(activeUsers)} sub={`${adoptionPct}% of ${members.length}`} />
@@ -414,10 +351,10 @@ export function AiCostView({ item }: { item: string | null }) {
         />
         <Tile
           label="Avg potential cost / active user"
-          value={hasCost ? costMoney(avgCost) : "—"}
+          value={totalCost != null ? costMoney(perActiveUser(totalCost)) : "—"}
           note={
-            hasActual
-              ? `avg actual ${actualMoney(avgActual)} / active user`
+            totalActual != null
+              ? `avg actual ${actualMoney(perActiveUser(totalActual))} / active user`
               : null
           }
           sub="Claude Code"
@@ -436,16 +373,11 @@ export function AiCostView({ item }: { item: string | null }) {
         />
       ) : (
         <>
-      {/* By tool */}
       <section className="flex flex-col gap-3">
         <p className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           By tool
         </p>
         {toolData.isError ? (
-          // A failed breakdown is not an empty one: reporting "nothing for this
-          // period" would hide exactly the failure the scope gate exists to
-          // surface, and the reader would take a broken request for a fact
-          // about their org.
           <ComingSoon state="error" label="Unable to load the per-tool breakdown" />
         ) : toolData.isPending ? (
           <CenteredSpinner className="min-h-32" />
@@ -453,7 +385,7 @@ export function AiCostView({ item }: { item: string | null }) {
           <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">
             {toolRows.map((t) => (
               <Card key={t.tool}>
-                <CardContent className="flex flex-col gap-1 p-4">
+                <CardContent className="flex flex-col gap-1">
                   <div className="text-sm font-semibold">
                     {TOOL_LABEL[t.tool] ?? t.tool}
                   </div>
@@ -486,13 +418,12 @@ export function AiCostView({ item }: { item: string | null }) {
         </p>
       </section>
 
-      {/* Cost leaders */}
       <section className="flex flex-col gap-3">
         <p className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Cost &amp; usage by person
         </p>
         <Card>
-          <CardContent className="p-0">
+          <CardContent>
             <MembersGrid
               members={members.map((m) => ({
                 entityId: normalizePersonId(m.person_id),
@@ -514,8 +445,26 @@ export function AiCostView({ item }: { item: string | null }) {
   );
 }
 
-/** Adoption funnel — successive stages as proportional bars. */
-function FunnelSection({ funnel }: { funnel: { label: string; n: number }[] }) {
+interface FunnelStage {
+  label: string;
+  n: number;
+}
+
+function funnelStages(days: readonly number[], orgSize: number): FunnelStage[] {
+  const users = days.filter((d) => d > 0).sort((a, b) => a - b);
+  const roundedCut = (q: number) => (users.length ? Math.round(quantile(users, q)) : 0);
+  const atLeast = (minDays: number) => users.filter((d) => d >= minDays).length;
+  const median = roundedCut(0.5);
+  const topQuartile = roundedCut(0.75);
+  return [
+    { label: "In org", n: orgSize },
+    { label: "Used AI (≥1 day)", n: users.length },
+    { label: `Active (≥${median} days · median)`, n: atLeast(median) },
+    { label: `Heavy (≥${topQuartile} days · top quartile)`, n: atLeast(topQuartile) },
+  ];
+}
+
+function FunnelSection({ funnel }: { funnel: FunnelStage[] }) {
   const top = funnel[0]?.n || 1;
   return (
     <section className="flex flex-col gap-3">
@@ -523,7 +472,7 @@ function FunnelSection({ funnel }: { funnel: { label: string; n: number }[] }) {
         Adoption funnel
       </p>
       <Card>
-        <CardContent className="flex flex-col gap-2 p-4">
+        <CardContent className="flex flex-col gap-2">
           {funnel.map((s) => {
             const pct = Math.round((s.n / top) * 100);
             return (
@@ -551,7 +500,6 @@ function FunnelSection({ funnel }: { funnel: { label: string; n: number }[] }) {
   );
 }
 
-/** AI cost + adoption grouped by the active slice (driven by the header SliceSelect). */
 function UnitSection({
   rows,
   costR,
@@ -599,11 +547,11 @@ function UnitSection({
           <TableBody>
             {rows.map((r) => (
               <TableRow key={r.unit}>
-                <TableCell className="font-medium">{r.unit}</TableCell>
-                <TableCell className="text-right tabular-nums text-muted-foreground">
+                <TableCell>{r.unit}</TableCell>
+                <TableCell className="text-right tabular-nums">
                   {r.people}
                 </TableCell>
-                <TableCell className="text-right tabular-nums text-muted-foreground">
+                <TableCell className="text-right tabular-nums">
                   {r.active}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
@@ -624,7 +572,7 @@ function UnitSection({
                       )
                     : "—"}
                 </TableCell>
-                <TableCell className="text-right tabular-nums text-muted-foreground">
+                <TableCell className="text-right tabular-nums">
                   {formatMetricValue(r.lines, linesR?.format ?? "integer", linesR?.unit ?? null)}
                 </TableCell>
               </TableRow>
@@ -651,13 +599,12 @@ function Tile({
 }: {
   label: string;
   value: string;
-  /** A second figure held beside `value`, never added to it. */
   note?: string | null;
   sub: string;
 }) {
   return (
     <Card>
-      <CardContent className="p-4">
+      <CardContent>
         <div className="text-xs font-medium text-muted-foreground">{label}</div>
         <div className={cn("mt-1", TEXT_FIGURE)}>{value}</div>
         {note ? (

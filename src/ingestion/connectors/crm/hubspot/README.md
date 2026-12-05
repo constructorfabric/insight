@@ -44,6 +44,7 @@ stringData:
 |-------|--------|
 | `insight_tenant_id` | `tenant_id` from tenant YAML |
 | `insight_source_id` | `insight.cyberfabric.com/source-id` annotation |
+| `hubspot_property_selection` | settings ConfigMap of the instance (see "Property selection") |
 
 ### Multi-instance
 
@@ -120,7 +121,7 @@ The history streams search for objects modified since the cursor, requesting onl
 
 | History stream | Properties |
 |---|---|
-| `deals_property_history` | `dealstage`, `pipeline`, `amount`, `amount_in_home_currency`, `deal_currency_code`, `closedate`, `hubspot_owner_id`, `hs_manual_forecast_category` |
+| `deals_property_history` | `dealstage`, `pipeline`, `closedate`, `hubspot_owner_id`, `hs_manual_forecast_category` |
 | `tickets_property_history` | `hs_pipeline_stage`, `hs_pipeline`, `hubspot_owner_id`, `hs_ticket_priority` |
 
 Teams come from the `teams` array on `owners` (`id`, `name`, `primary`): `/settings/v3/users/teams` needs a settings scope a CRM-only Private App does not carry.
@@ -146,7 +147,46 @@ Bronze advertises **exactly the `ALLOWED_PROPERTIES_BY_OBJECT` allowlist** as `p
 
 Free-text bodies (`hs_call_body`, `hs_email_text`, `hs_meeting_body`, `hs_internal_meeting_notes`, `hs_task_body`, `hs_note_body`, `hs_communication_body`, ticket `content`, deal `description`) keep up to 64 KiB in their `properties_*` column; every other value is capped at 2 KiB.
 
-Syncs still request **every** property the portal defines. Nothing is discarded: the full record — nested `properties` object plus association ids — is serialized into the `raw_data` JSON column, so a property with no dedicated column stays recoverable downstream. The per-value byte cap (see envelope) applies before serializing, so the blob itself stays parseable. This keeps the typed width bounded regardless of portal customization depth.
+Syncs request the allowlist and the `collect` list of the instance (see "Property selection" below), and never a property that holds money. The full record — nested `properties` object plus association ids — is serialized into the `raw_data` JSON column, so a requested property with no dedicated column stays recoverable downstream. The per-value byte cap (see envelope) applies before serializing, so the blob itself stays parseable.
+
+### Property selection
+The optional config field `hubspot_property_selection` holds the decisions for one instance. It is a JSON object keyed by CRM object type, with a `collect` list and an `ignore` list of property names:
+
+```json
+{"deals": {"collect": ["deal_type"], "ignore": ["internal_notes"]}}
+```
+
+An instance without the field has no decisions yet: the connector requests every property that is not money, and every status is `collected` or `forbidden`. Write the first values file with `tools/selection_baseline.py` to start the review.
+
+The curated set is the bronze column allowlist plus `MODEL_PROPERTIES_BY_OBJECT`: the properties the dbt models read from `raw_data` (for example `hs_merged_object_ids` of tickets). A test fails when a model reads a property outside the curated set.
+
+Put it in a settings ConfigMap, not in the Secret. Set `ingestion.reconcile.connectorSettings` in the chart values, and the chart renders the ConfigMap. The gitops flow passes `environments/<env>/connector-settings.yaml` to Helm as a second values file (see `deploy/gitops/environments/local/connector-settings.yaml.example`). The reconciler finds the ConfigMap by the same two annotations as the Secret and adds the field to the source config. A changed ConfigMap updates the source on the next reconcile tick.
+
+`property_definitions` writes a `selection` status for each property (`source_hubspot/selection.py`):
+
+| `selection` | Meaning | Requested |
+|---|---|---|
+| `collected` | curated, in `collect`, or the instance has no decisions | yes |
+| `ignored` | in `ignore` | no |
+| `forbidden` | holds money, and has a decision, is curated, or the instance has no decisions | no |
+| `unreviewed` | in no list, and the instance has decisions | no |
+| `conflict` | holds money and is in `collect` | no |
+
+The check `assert_hubspot_properties_have_a_decision` (`connector_quality`, tier `error`) reports each live property with the status `unreviewed` or `conflict`. Add the property to `collect` or `ignore` to clear it.
+
+A property moved to `collect` arrives only with records that change after the move. To fill older records, refresh the stream in Airbyte. A property moved to `ignore` keeps its old values in bronze until its record changes.
+
+`tools/selection_baseline.py` writes a first ConfigMap for a portal: it puts every unreviewed property in `ignore` and keeps the decisions of `--existing`. It reads property definitions only.
+
+### Money is not collected
+The connector does not request a property that holds money, also when the property is in `collect`, and does not store one that HubSpot sends without a request. `source_hubspot/money.py` decides:
+
+- a property that the portal displays as currency (`showCurrencySymbol`, or `numberDisplayHint = currency`) is money;
+- a standard property that holds an amount, a currency or an exchange rate (`amount`, `deal_currency_code`, `hs_exchange_rate`, `annualrevenue`, …) is money.
+
+The money columns (`properties_amount`, `properties_annualrevenue`, …) stay in the advertised schema, so the bronze tables keep their shape. Records written by this version have NULL in them, and so do `amount`, `amount_home`, `acv`, `tcv`, `arr`, `currency` and `exchange_rate` in `class_crm_deals`.
+
+The connector does not change stored rows. Money values written by an earlier version stay in bronze (columns, `raw_data`, `deals_property_history`) and in staging and silver until a record changes. Remove them with a separate purge if the installation must not hold them. The purge must cover the same set as the connector: every property in `MONEY_PROPERTY_NAMES` and every property with a currency flag, for each object type. Run the purge after the new version is deployed. A sync on an earlier version writes the money again. Free text (deal names, descriptions, notes, email bodies) can still contain an amount: this filter reads property types, not text.
 
 ### Deleted / archived records
 Each archived stream runs as **client-side incremental on `archivedAt`** — page the full archived set, drop records at-or-below the prior cursor state, batch_read full properties for the survivors. After the first sync, only newly-archived rows write to Bronze. Silver UNIONs the live and archived sources and ranks rows by `greatest(updatedAt, archivedAt)` so an archive event outranks the prior live update. Silver rows carry it as `is_deleted` / `deleted_at`.
@@ -162,8 +202,9 @@ The connector's staging models (`dbt/hubspot__crm_*.sql`, tag `hubspot`) feed th
 
 - `unique_key` is `{tenant}-{source}-{natural key}`; the natural key includes the object type wherever HubSpot ids are unique only per type (associations, pipelines, stages, history, property definitions).
 - **Deletion is a row state, not a missing row.** Archived records stay with `is_deleted = 1` and `deleted_at`; filter `is_deleted = 0` for the live picture.
-- **`properties`** (`Map(String, String)`) on accounts, contacts, deals, activities, leads and tickets holds every non-empty property of the record — standard and custom — as HubSpot returns it (`properties['my_custom_field']`). Labels, types and option labels are in `class_crm_property_definitions`. It is read from `raw_data`, so each value is capped at 2 KiB; dedicated columns carry the untruncated bodies.
-- Staging keeps one row per `unique_key` per batch (`LIMIT 1 BY unique_key` over `_version DESC`), and silver is delete+insert on `unique_key`; `FINAL` still guards against parts that have not merged yet.
+- **`properties`** (`Map(String, String)`) on accounts, contacts, deals, activities, leads and tickets holds every non-empty requested property of the record — standard and custom — as HubSpot returns it (`properties['my_custom_field']`). Labels, types and option labels are in `class_crm_property_definitions`. It is read from `raw_data`, so each value is capped at 2 KiB; dedicated columns carry the untruncated bodies.
+- Staging keeps the latest version of each `unique_key` per batch, and silver is delete+insert on `unique_key`; `FINAL` still guards against parts that have not merged yet.
+- Staging and silver pass a record when its `_version` is newer than the one they already hold for that `unique_key`, so a stream added later or a backfill of old records lands with its original versions. A record re-read at an unchanged version is skipped: a newly extracted column reaches existing rows only through a `--full-refresh` of the HubSpot models.
 - Owner columns (`owner_id`) join `class_crm_users.user_id` (owners.id); creator columns (`created_by_user_id`, `changed_by_user_id`) join `class_crm_users.hs_user_id` (owners.userId).
 
 ### Classes
@@ -172,10 +213,10 @@ The connector's staging models (`dbt/hubspot__crm_*.sql`, tag `hubspot`) feed th
 |---|---|---|---|
 | `class_crm_accounts` | company | `companies` (+archived) | `account_id`, `name`, `domain`, `owner_id` |
 | `class_crm_contacts` | contact | `contacts` (+archived) | `contact_id`, `email`, `owner_id`, `lifecycle_stage`, `account_id` (primary company) |
-| `class_crm_deals` | deal | `deals` (+archived) | `deal_id`, `pipeline_id`, `stage`, `amount`, `amount_home`, `currency`, `close_date`, `is_closed`, `is_won`, `owner_id` |
+| `class_crm_deals` | deal | `deals` (+archived) | `deal_id`, `pipeline_id`, `stage`, `close_date`, `is_closed`, `is_won`, `owner_id`; the money columns are NULL |
 | `class_crm_activities` | engagement | `engagements_{calls,emails,meetings,tasks,notes,communications}` (+archived) | `activity_type`, `timestamp`, `owner_id`, `created_by_user_id`, `subject`, `body`, `direction`, `status`, `channel`, `duration_seconds`, `ended_at` |
 | `class_crm_leads` | lead | `leads` (+archived) | `lead_id`, `pipeline_id`, `stage_id`, `owner_id`, `contact_id`, `account_id` |
-| `class_crm_tickets` | ticket | `tickets` (+archived) | layout of `silver.dim_support_ticket`, then `pipeline_id`, `stage_id`, `content`, `deal_id` |
+| `class_crm_tickets` | ticket | `tickets` (+archived) | ticket attributes, then `pipeline_id`, `stage_id`, `content`, `deal_id` |
 | `class_crm_users` | owner | `owners` (+archived) | `user_id`, `hs_user_id`, `email`, `is_active`, `primary_team_id`, `team_ids` |
 | `class_crm_teams` | team | `owners.teams` | `team_id`, `name` |
 | `class_crm_associations` | record × associated object type | every object stream | `from_object_type`, `from_object_id`, `to_object_type`, `to_object_ids` |
@@ -187,11 +228,32 @@ The connector's staging models (`dbt/hubspot__crm_*.sql`, tag `hubspot`) feed th
 ### Notes per class
 
 - **Activities.** `body` is the engagement's free text: call notes, email plain text, meeting body, task body, note body, message text. Meeting `timestamp` is the meeting start; `ended_at` is set for meetings only. `channel` is set for communications only (`SMS`, `WHATS_APP`, `LINKEDIN_MESSAGE`, …). `contact_id` / `deal_id` / `account_id` hold the first association; the full lists are in `class_crm_associations`.
-- **Tickets.** Columns up to `_version` repeat `silver.dim_support_ticket` in name, order and type (including `insight_source_id`), so CRM and support tickets can be unioned positionally. `status_canonical` is `open` / `closed` from `hs_is_closed`; `priority_canonical` lowercases `hs_ticket_priority` with `MEDIUM` → `normal`; `type_canonical` is the lowercased category; `group_source_id` is the HubSpot team; requester and organisation are the first associated contact and company.
+- **Tickets.** `status_canonical` is `open` / `closed` from `hs_is_closed`; `priority_canonical` lowercases `hs_ticket_priority` with `MEDIUM` → `normal`; `type_canonical` is the lowercased category; `group_source_id` is the HubSpot team; requester and organisation are the first associated contact and company.
 - **Associations.** One row per record and associated object type with the complete id list, replaced whenever the record changes — a removed association disappears with the record's next version. Use `ARRAY JOIN to_object_ids` for pairs.
 - **Pipeline stages.** `is_won` is set for deal stages that close at probability 1 (HubSpot carries no explicit won flag); ticket stages carry `ticket_state` instead. Outcomes such as *refunded* are stage labels, read from `label`. A stage or pipeline the latest poll no longer returns stays with `is_deleted = 1` and its last label, so history still joins to it.
 - **Field history.** One row per value change of the tracked properties, with `change_source_type` (`CRM_UI`, `IMPORT`, `API`, `CALCULATED`, …). Deal stage transitions are `field = 'dealstage'`; time in stage is the gap to the next change of the same object and field.
 - **Teams.** Known only through owner memberships, so a team without members is absent.
+
+### Support classes
+
+HubSpot tickets also feed the `class_support_*` contract that the Zendesk connector feeds. The models read the `hubspot__crm_*` staging models; the connector itself does not change.
+
+| Model | Feeds | Built from |
+|---|---|---|
+| `hubspot__support_tickets` | `class_support_tickets` | tickets, ticket stages, custom ticket properties |
+| `hubspot__support_ticket_field_history` | `class_support_ticket_field_history` | `tickets_property_history`, archived and merged tickets |
+| `hubspot__support_field_definitions` | `class_support_field_definitions` | ticket property definitions |
+| `hubspot__support_agents` | `class_support_agents` | owners |
+| `hubspot__support_customers` | `class_support_customers` | the contacts and companies that tickets name |
+| `hubspot__support_groups` | `class_support_groups` | teams |
+| `hubspot__support_group_memberships` | `class_support_group_memberships` | the current teams of each owner |
+
+- **Status.** `status` is `open` or `closed`: a stage is closed when its `ticketState` is `CLOSED` or it is marked closed. `status_raw` is the stage id. `solved_at` and `closed_at` are both `closed_date`, because HubSpot does not tell solved from closed.
+- **History.** Only the tracked properties have history: stage, pipeline, owner and priority. The owner becomes `assignee_id` and the priority becomes `priority`. A stage change that opens or closes the ticket also writes a `status` row.
+- **Updates and actors.** One update (`event_id`) is all changes of one user on one ticket at one instant. The actor is the owner whose `userId` is `updatedByUserId`. A change without a user is `system`. `channel` is the `change_source_type`, so gold can exclude `IMPORT` or `AUTOMATION`.
+- **Availability.** An archived ticket is `deleted`, or `merged` when another ticket lists it in `hs_merged_object_ids`.
+- **Memberships.** HubSpot gives only the current teams of an owner, so `valid_from` is NULL.
+- **Not filled.** `class_support_interactions` needs the engagement streams to carry their association to tickets. `class_support_satisfaction` needs a feedback-submission stream. HubSpot has no source for the SLA, schedule, knowledge-base and issue-link classes.
 
 ### Identity
 
@@ -205,7 +267,7 @@ HubSpot owners feed `identity.identity_inputs` with `insight_source_type = 'hubs
 
 ### Example: open deals per owner at a point in time
 
-The state of a deal at a moment `T` is its last change at or before `T` in `class_crm_field_history`, falling back to the current value when the deal has no change in that window. A deal is open when that stage is not closing. The sketch shows the idea; a real query also reads with `FINAL`, scopes joins by `tenant_id` / `source_id` and drops deals deleted before `T`.
+The state of a deal at a moment `T` is its last change at or before `T` in `class_crm_field_history`, falling back to the current value when the deal has no change in that window. A deal is open when that stage is not closing. The sketch shows the idea; a real query also reads with `FINAL`, scopes joins by `insight_tenant_id` / `insight_source_id` and drops deals deleted before `T`.
 
 ```sql
 SELECT owner_at_T, count() AS open_deals

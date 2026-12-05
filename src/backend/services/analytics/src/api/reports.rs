@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::Extension;
 use axum::http::HeaderMap;
@@ -66,23 +67,18 @@ async fn build_preview(
     let mut preview_plan =
         plan_report(&preview_recipe, &preview_profiles, limits).map_err(map_planning_error)?;
     preview_plan.columns = full_plan.columns.clone();
-    let runner = ClickHouseReportQueryRunner::new(&state.ch);
+    let runner = ClickHouseReportQueryRunner::new(&state.ch, ctx);
     let execution = execute_report(
         &preview_recipe,
         &preview_plan,
         &preview_profiles,
-        ReportExecutionContext {
-            tenant_id: ctx.subject_tenant_id(),
-            enforce_tenant_scope: state.config.metric_catalog.enforce_tenant_scope,
-        },
+        ReportExecutionContext { ctx: ctx.clone() },
         &runner,
         PreviewSink::default(),
     )
     .await
     .map_err(report_internal)?;
 
-    // A not-ready read answers the columns it would have filled and no rows;
-    // the planned total describes a table nothing has built, so it reads 0.
     let total_rows = if execution.not_ready.is_some() {
         0
     } else {
@@ -125,13 +121,8 @@ pub(super) async fn hydrate_profiles(
         return Ok(Vec::new());
     };
 
-    authorize_and_hydrate_person_profiles(
-        &state.identity,
-        ctx,
-        super::forwarded_authorization(headers),
-        ids,
-    )
-    .await
+    authorize_and_hydrate_person_profiles(&state.identity, ctx, &Bearer::forwarded(headers)?, ids)
+        .await
 }
 
 fn planner_limits(state: &AppState) -> ReportPlannerLimits {

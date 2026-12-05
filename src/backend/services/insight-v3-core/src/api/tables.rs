@@ -1,6 +1,3 @@
-//! The warehouse tables a metric may read: the catalogue the editor offers,
-//! and the columns of one table.
-
 use std::sync::Arc;
 
 use axum::extract::{Extension, Path, Query};
@@ -100,6 +97,7 @@ pub(crate) fn register_routes(
         .exposed()
         .param(ParamSpec::query("database").description("Only this database's tables"))
         .json_response(StatusCode::OK, "Every table, by database and name")
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -115,6 +113,7 @@ pub(crate) fn register_routes(
         .param(path_param("database", "Database name"))
         .param(path_param("table", "Table name"))
         .json_response(StatusCode::OK, "The table, its engine and its columns")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -203,8 +202,6 @@ fn detail(schema: TableSchema) -> TableDetail {
     }
 }
 
-/// A catalogue that did not answer. Only the wait is the caller's to see;
-/// what the warehouse said is logged, not answered.
 fn catalog_error(error: CatalogError) -> CanonicalError {
     match error {
         CatalogError::Timeout => TableApiError::timed_out("the warehouse catalogue timed out"),

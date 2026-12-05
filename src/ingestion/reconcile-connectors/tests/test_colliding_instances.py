@@ -18,12 +18,13 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import plan_row
+from reconcile_inputs import plan_row, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
 #: The real plan reader, naming, and guard; everything else answers harmlessly.
 STUBS = """
+connector_schedules_read() { _CONNECTOR_SCHEDULES_STATUS=ok; _CONNECTOR_SCHEDULES_RESULT='{"schedules":[]}'; }
 log_init()          { :; }
 log_close()         { :; }
 log_run_summary()   { :; }
@@ -34,6 +35,7 @@ sweep_run()         { :; }
 reconcile_compute_tenant() { printf 'example-tenant'; }
 reconcile_gc_orphans()              { printf 'GC\\n' >> "$CALLS"; }
 reconcile_prune_removed_instances() { printf 'PRUNE\\n' >> "$CALLS"; }
+reconcile_sweep_orphan_schedules()   { :; }
 _reconcile_one_connector()          { printf 'RECONCILE %s %s\\n' "$1" "$8" >> "$CALLS"; }
 """
 
@@ -52,6 +54,7 @@ def run_tick(rows: list[str], tmp_path: Path) -> tuple[int, list[str], str]:
     export CALLS="{calls}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ printf '%b\\n' '{plan}'; }}
     reconcile_run 0 1 0 "" ""
     """

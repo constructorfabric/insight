@@ -20,6 +20,7 @@
 
 WITH held AS (
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         id_readable,
@@ -39,6 +40,7 @@ WITH held AS (
 
 issue_reads AS (
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         read_at
@@ -47,6 +49,7 @@ issue_reads AS (
 
 held_keys AS (
     SELECT
+        insight_tenant_id AS held_tenant_id,
         insight_source_id AS held_source_id,
         issue_id AS held_issue_id,
         kind AS held_kind,
@@ -57,6 +60,7 @@ held_keys AS (
 missing_rows AS (
     {% if previous is not none %}
     SELECT
+        p.insight_tenant_id AS insight_tenant_id,
         p.insight_source_id AS insight_source_id,
         p.issue_id AS issue_id,
         p.id_readable AS id_readable,
@@ -73,12 +77,14 @@ missing_rows AS (
         p.target_key AS target_key
     FROM {{ previous }} AS p FINAL
     LEFT ANTI JOIN held_keys AS h
-        ON h.held_source_id = p.insight_source_id
+        ON h.held_tenant_id = p.insight_tenant_id
+       AND h.held_source_id = p.insight_source_id
        AND h.held_issue_id = p.issue_id
        AND h.held_kind = p.kind
        AND h.held_link_id = p.link_id
     {% else %}
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         id_readable,
@@ -100,6 +106,7 @@ missing_rows AS (
 
 missing_links AS (
     SELECT
+        m.insight_tenant_id AS insight_tenant_id,
         m.insight_source_id AS insight_source_id,
         m.issue_id AS issue_id,
         m.id_readable AS id_readable,
@@ -117,7 +124,8 @@ missing_links AS (
         r.read_at AS read_at
     FROM missing_rows AS m
     LEFT JOIN issue_reads AS r
-        ON r.insight_source_id = m.insight_source_id
+        ON r.insight_tenant_id = m.insight_tenant_id
+       AND r.insight_source_id = m.insight_source_id
        AND r.issue_id = m.issue_id
 ),
 
@@ -127,6 +135,7 @@ visible_links AS (
 
 remembered AS (
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         id_readable,
@@ -146,6 +155,7 @@ remembered AS (
     UNION ALL
 
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         id_readable,
@@ -165,7 +175,8 @@ remembered AS (
 )
 
 SELECT
-    CAST(concat(insight_source_id, '-', issue_id, '-', kind, '-', link_id, '-', target_id, '-', target_key) AS String) AS unique_key,
+    CAST(concat(ifNull(insight_tenant_id, ''), '-', insight_source_id, '-', issue_id, '-', kind, '-', link_id, '-', target_id, '-', target_key) AS String) AS unique_key,
+    insight_tenant_id,
     insight_source_id,
     issue_id,
     id_readable,

@@ -64,7 +64,29 @@ name: bitbucket-cloud
 #   newest commit predates it is not looked up at the vendor. MINOR per
 #   ADR-0015: the catalog is unchanged in shape and nothing stored changes
 #   meaning; republished so the request carries the bound.
-version: "7.10.0"
+# 7.11.0: `pipelines` keeps the selector, the target type, a pull request's
+#   source branch, the paused stage and the rerun counter, and `deployments`
+#   keeps the environment's name and type and the state version, so both feed
+#   the CI classes. Both streams move their cursor from `created_on`. A rerun,
+#   a finished run and a manual deploy that runs late keep their `created_on`.
+#   After a newer row was synced, the old bound dropped their new state.
+#   `deployments` reads `last_update_time`. `pipelines` reads `changed_on`,
+#   the latest of its `created_on`, `run_creation_date` and `completed_on`.
+#   MINOR per ADR-0015: the catalog gains columns and cursors, so reconcile
+#   must republish the connection; saved state names the old cursor and is
+#   ignored, so a repository's pipelines and deployments are read from the
+#   start date again at its next visit. A row stored before this version has
+#   no selector or environment, and the CI classes leave it out until that
+#   read replaces it.
+# 7.12.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
+# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
+# catalog.
+# 7.13.0: every stream stamps its source as `insight_source_id`, not `source_id`.
+# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
+# catalog.
+# 7.13.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
+#   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
+version: "7.13.1"
 # Every four hours, off the hours other connectors use: replication pods sharing
 # a slot with other connector syncs can be starved of workers, which surfaces as
 # startup and activity timeouts rather than as a connector error.

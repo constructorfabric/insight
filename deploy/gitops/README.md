@@ -2,7 +2,7 @@
 
 The real deployment surface for [Insight](https://github.com/constructorfabric/insight)
 on Kubernetes. The umbrella Helm chart is published from the public
-Insight repo to `oci://ghcr.io/constructorfabric/charts/insight` per
+Insight repo to `oci://ghcr.io/hello1101n/charts/insight` per
 merge to `main`; this directory holds everything else — values
 overlays, sealed-secret manifests, the Makefile, and a few helper
 scripts.
@@ -15,6 +15,39 @@ when you go past sandbox, and you have a working gitops setup.
 
 > Below is the operator-facing summary; the linked docs go deeper into
 > rationale (DESIGN, PRD, ADR).
+
+## Connector schedule requests
+
+With `ingestion.templates.enabled: true`, reconcile runs and reads schedule
+requests from the connectors service's MariaDB database with its own account.
+
+The provisioning hook creates the schedule-account Secret at runtime in both Helm
+and GitOps modes, using a cryptographically random password. Upgrades reuse the
+existing credentials and reapply the account's grants. A supplied Secret takes
+precedence and the hook never updates it. If creation races with another writer,
+the hook rereads the Secret and provisions with the winning credentials.
+Chart values under `global.connectorSchedules.database` select the Secret name,
+initial username and username/password keys. No schedule password needs to be
+supplied for GitOps upgrades. `connectors.databaseName` selects the database
+(default `connectors`). With ingestion templates disabled, the hook and reconcile
+CronWorkflow are absent.
+
+The hook reads MariaDB admin credentials from `insight-db-creds`. Its dedicated
+ServiceAccount can get and patch only the named schedule Secret and create Secrets in the
+release namespace. Kubernetes RBAC cannot restrict `create` by resource name;
+the Role grants no update, delete or list access. Created Secrets carry
+release labels and persist independently of the hook Job. Reconcile's required
+`secretKeyRef` entries keep its container waiting in `CreateContainerConfigError`
+if its first pass precedes Secret creation. Kubelet retries container startup
+once the Secret exists, within the workflow's 1800-second deadline; later cron
+passes retry if that deadline expires. Only the dedicated credentials reach reconcile.
+
+The idempotent account hook runs at weight 15, after the connectors service's
+migration at 10. Its default role permits exactly SELECT on
+`<connectors.databaseName>.connector_schedule_requests_v1`. An external database
+administrator must allow the provisioning account to create this account and
+role, or provision the equivalent grants before deployment. The runtime account
+needs no base-table, write or DDL privileges.
 
 ## What's in this directory
 
@@ -64,7 +97,7 @@ deploy/gitops/
     ├── secret-fetch.sh          # password-manager stub for `make seal-secret`
     ├── compose-app-secrets.sh   # derives the app *-config Secrets from insight-db-creds
     ├── airbyte-setup.sh         # post-install Airbyte setup-wizard automation
-    ├── provision-ci-deployer.sh # namespace-scoped ServiceAccount for the test-stand CI deploy
+    ├── provision-ci-deployer.sh # ServiceAccount and RBAC for the test-stand CI deploy
     ├── recreate-test-stand.sh   # tear down + rebuild the test stand
     └── push-deploy-log.sh       # ships the deploy log into in-cluster Loki
 ```
@@ -97,7 +130,7 @@ Gateway creates per Gateway in `envoy-gateway-system`, labeled
 Before running any `make` target against a cluster:
 
 1. **Tooling** — `brew bundle install` then `make doctor`. Required:
-   `kubectl`, `helm`, `yq`, `jq`, `kubeseal`, plus whatever your
+   `kubectl`, Helm 4, `yq`, `jq`, `kubeseal`, plus whatever your
    password-manager backend needs. The default sample stub only needs
    `yq`.
 
@@ -196,7 +229,7 @@ AIRBYTE_SETUP_EMAIL=admin@example.com AIRBYTE_SETUP_ORG=Sandbox \
   make system            ENV=local
 make system-status       ENV=local   # what's installed in insight-infra
 
-# L3 — the umbrella app. Only touches the `insight` namespace. Applies
+# L3 — the umbrella app. Applies
 # every L3 sealed manifest, waits for `insight-db-creds` to materialise,
 # composes the derived `insight-analytics-config`,
 # `insight-identity-resolution-config`, and `insight-v3-core-config` Secrets,
@@ -206,6 +239,9 @@ make system-status       ENV=local   # what's installed in insight-infra
 make diff   ENV=local                # inspect what would change
 make deploy ENV=local
 ```
+
+`make diff`, `make validate-insight`, and the deploy preview render on the client.
+Those renders write local manifests without reading Secrets from the cluster.
 
 ## Adding a new environment
 
@@ -238,12 +274,16 @@ make system     ENV=<new>
 make deploy     ENV=<new>           # protected envs need CONFIRM=yes-deploy-<new>
 ```
 
-Every env runs a real OIDC login — the chart has no auth-off toggle,
-and `local` wires the in-stack Keycloak subchart as its issuer. For
-production or staging envs, configure an OIDC IdP (Okta, Entra, Auth0,
-Keycloak, …) and seal a corresponding `insight-oidc` Secret — see
-[`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template)
-for the seven required keys.
+Every env runs a real OIDC login — the chart has no auth-off toggle.
+The authenticator signs in only through the in-stack Keycloak broker,
+and the chart refuses to render unless `keycloak.deploy` and
+`keycloakConfig.enabled` are both `true`. To use an upstream identity
+provider (Okta, Entra, GitHub, …), register it in the env's broker realm
+(next section). Do not point `authenticator.oidc.issuerUrl` at the
+upstream provider: its tokens carry no `tenant_id`, and the
+authenticator refuses them. Seal the authenticator's client secret of the broker realm in an
+`insight-oidc` Secret — see
+[`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template).
 
 ## Keycloak broker realms as code
 
@@ -262,11 +302,15 @@ or from other existing Secrets via `keycloakConfig.extraEnv`. Never put
 placeholder syntax in realm YAML comments — config-cli substitution
 scans comments and fails the import.
 
-The tenant is pinned per environment: `global.tenantDefaultId` reaches
-the import as `INSIGHT_TENANT_ID` (e.g.
-`033dcbad-2374-4548-a9fa-04e2d5e0889a`), stamped by each IdP's
-`hardcoded-attribute-idp-mapper` — never derived from upstream claims,
-so an IdP swap or upstream drift cannot change the tenant. Canonical
+The tenant is pinned per environment, and the realm never holds its
+value. The chart sets the keycloak-config Job's `INSIGHT_TENANT_ID` from
+`authenticator.oidc.defaultTenantId` (e.g.
+`0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f`); config-cli substitutes it into
+each IdP's `hardcoded-attribute-idp-mapper`, written literally as
+`$(env:INSIGHT_TENANT_ID)`. A UUID typed into the mapper instead stops
+following the chart value, and the token tenant drifts from the one
+identity and analytics check. The tenant is never derived from upstream
+claims, so an IdP swap or upstream drift cannot change it. Canonical
 realm shape to copy:
 [`environments/local/keycloak/realms/insight-broker.yaml`](environments/local/keycloak/realms/insight-broker.yaml).
 
@@ -282,7 +326,7 @@ identityProviderMappers:
     config:
       syncMode: FORCE
       attribute: tenant_id
-      attribute.value: <env placeholder INSIGHT_TENANT_ID>
+      attribute.value: $(env:INSIGHT_TENANT_ID)
   - name: idp-sub
     identityProviderAlias: <alias>
     identityProviderMapper: oidc-user-attribute-idp-mapper
@@ -341,14 +385,15 @@ real `*.yaml` siblings beside them, safe to commit.
 ## Chart-pin flow (L3)
 
 1. The public Insight repo's CI publishes umbrella chart versions to
-   `oci://ghcr.io/constructorfabric/charts/insight:<semver>` per merge to
+   `oci://ghcr.io/hello1101n/charts/insight:<semver>` per merge to
    `main`.
 2. The `.insight-version` file in this repo pins one semver. Bump it
    to promote a new chart version. The Makefile reads it as
    `INSIGHT_VERSION` and passes `--version $INSIGHT_VERSION` to every
    `helm` invocation.
-3. `make deploy` pulls the chart at the pinned semver and runs
-   `helm upgrade --install --atomic`.
+3. `make deploy` pulls the chart at the pinned version and runs `helm upgrade --install`.
+   Helm uses `--rollback-on-failure` unless `deploy.atomic` is `false`.
+   Set `deploy.wait` to select a Helm wait strategy. The default is `watcher`.
 
 ### Automating the `.insight-version` bump
 
@@ -364,7 +409,7 @@ A standalone deployment repo has to wire its own bump; the pattern is:
 1. List semver tags at the chart registry on a cron schedule (e.g.
    hourly):
    ```bash
-   skopeo list-tags docker://ghcr.io/constructorfabric/charts/insight \
+   skopeo list-tags docker://ghcr.io/hello1101n/charts/insight \
      | jq -r '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1
    ```
 2. If the highest tag is newer than `.insight-version`, write it and
@@ -422,9 +467,8 @@ spec:
             matchExpressions:
               - key: kubernetes.io/metadata.name
                 operator: In
-                # Substituted from inventory.yaml `namespaces.*` at apply time;
-                # the previews namespace carries the per-experiment HTTPRoutes.
-                values: [${NS_APP}, ${NS_INFRA}, ${NS_PREVIEWS}]
+                # Substituted from inventory.yaml `namespaces.*` at apply time.
+                values: [${NS_APP}, ${NS_INFRA}]
 ```
 
 cert-manager (installed with `config.enableGatewayAPI=true`) watches

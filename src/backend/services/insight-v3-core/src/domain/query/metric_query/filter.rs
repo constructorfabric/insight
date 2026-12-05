@@ -1,6 +1,5 @@
-//! A condition a metric keeps rows by, and the value bound into it.
-
-use serde::Deserialize;
+use serde::ser::SerializeSeq as _;
+use serde::{Deserialize, Serialize, Serializer};
 
 use super::MetricQueryError;
 use super::field::{FieldType, Source};
@@ -8,8 +7,8 @@ use super::over::Over;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
 use crate::domain::kinds::dataset::read::Form;
 
-/// How a bound value is written into the condition, so a moment reads back
-/// as the same instant the record's own value was parsed into.
+const MAX_LISTED_VALUES: usize = 1000;
+
 fn placeholder(declared: DeclaredType) -> &'static str {
     match declared {
         DeclaredType::Datetime => "parseDateTime64BestEffortOrNull(?, 3, 'UTC')",
@@ -19,7 +18,6 @@ fn placeholder(declared: DeclaredType) -> &'static str {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct Filter {
-    /// The declared field of the dataset this compares.
     #[serde(default, rename = "field")]
     pub(super) declared: Option<String>,
     #[serde(default)]
@@ -32,13 +30,10 @@ pub(super) struct Filter {
 }
 
 impl Filter {
-    /// The declared field this compares, when it names one.
     pub(super) fn reads(&self) -> Option<&str> {
         self.declared.as_deref()
     }
 
-    /// Where this condition addresses a record itself rather than naming a
-    /// declared field.
     pub(super) fn physical_keys(&self, at: &str, into: &mut Vec<(String, &'static str)>) {
         if self.json.is_some() {
             into.push((format!("{at}.json"), "json"));
@@ -53,66 +48,108 @@ impl Filter {
             .ok_or_else(|| MetricQueryError::FieldSource("a filter".to_owned()))
     }
 
-    /// The whole condition: what this filter reads, the comparison, and the
-    /// value bound against it.
-    ///
-    /// Over a dataset the declaration decides the type, because that is what
-    /// the record was read as; the metric's own `type` describes the legacy
-    /// relation only.
     pub(super) fn predicate(
         &self,
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
     ) -> Result<(String, FilterBind), MetricQueryError> {
-        let operator = self.op.sql();
-
         if let Some(over) = over {
-            // Raw: a substitute is what a reader is shown, never what a
-            // condition is judged against, or filtering on the substitute
-            // would match every record that carries no value at all.
             let read = over.read_as(self.declared.as_deref(), "a filter", qualifier, Form::Raw)?;
             let declared = over.type_of(self.declared.as_deref(), "a filter")?;
             let named = self.declared.as_deref().unwrap_or("a filter");
             let bound = self.declared_bind(declared, named)?;
 
-            return Ok((
-                format!("{read} {operator} {}", placeholder(declared)),
-                bound,
-            ));
+            return Ok((self.compare(&read, placeholder(declared)), bound));
         }
 
         let source = self.source()?;
         let read = source.sql(self.r#type, qualifier)?;
+        let bound = self.bind(source)?;
 
-        Ok((format!("{read} {operator} ?"), self.bind(source)?))
+        Ok((self.compare(&read, "?"), bound))
     }
 
-    /// The value as the declared type takes it.
+    pub(super) fn compare(&self, read: &str, placeholder: &str) -> String {
+        let operator = match self.op {
+            // INVARIANT: ClickHouse converts each listed value to the type of `read` and drops
+            // a value it cannot hold exactly, so a list of one value keeps the rows of `eq`.
+            FilterOp::In => "IN",
+            FilterOp::Eq => "=",
+            FilterOp::Ne => "!=",
+            FilterOp::Gt => ">",
+            FilterOp::Gte => ">=",
+            FilterOp::Lt => "<",
+            FilterOp::Lte => "<=",
+        };
+
+        format!("{read} {operator} {placeholder}")
+    }
+
     fn declared_bind(
         &self,
         declared: DeclaredType,
         named: &str,
     ) -> Result<FilterBind, MetricQueryError> {
-        match declared {
-            // A moment is bound as the text it was written in and parsed by
-            // the warehouse, the same way the record's own value is.
-            DeclaredType::String | DeclaredType::Datetime => {
-                self.value.as_str().map(|v| FilterBind::Str(v.to_owned()))
+        let refused = || MetricQueryError::FilterValue(named.to_owned());
+        let listed = self.op == FilterOp::In;
+        let read = match declared {
+            DeclaredType::String => Read::Str,
+            DeclaredType::Int => Read::Int,
+            DeclaredType::Float => Read::Float,
+            DeclaredType::Datetime if !listed => Read::Str,
+            DeclaredType::Bool if !listed => {
+                return self
+                    .value
+                    .as_bool()
+                    .map(FilterBind::Bool)
+                    .ok_or_else(refused);
             }
-            DeclaredType::Int => self.value.as_i64().map(FilterBind::Int),
-            DeclaredType::Float => self.value.as_f64().map(FilterBind::Float),
-            DeclaredType::Bool => self.value.as_bool().map(FilterBind::Bool),
-        }
-        .ok_or_else(|| MetricQueryError::FilterValue(named.to_owned()))
+            DeclaredType::Datetime | DeclaredType::Bool => return Err(refused()),
+        };
+
+        self.bound(read).ok_or_else(refused)
     }
 
     pub(super) fn bind(&self, source: Source<'_>) -> Result<FilterBind, MetricQueryError> {
-        match self.r#type {
-            FieldType::String => self.value.as_str().map(|v| FilterBind::Str(v.to_owned())),
-            FieldType::Int => self.value.as_i64().map(FilterBind::Int),
-            FieldType::Float => self.value.as_f64().map(FilterBind::Float),
+        let read = match self.r#type {
+            FieldType::String => Read::Str,
+            FieldType::Int => Read::Int,
+            FieldType::Float => Read::Float,
+        };
+
+        self.bound(read)
+            .ok_or_else(|| MetricQueryError::FilterValue(source.name().to_owned()))
+    }
+
+    fn bound(&self, read: Read) -> Option<FilterBind> {
+        if self.op != FilterOp::In {
+            return read.one(&self.value);
         }
-        .ok_or_else(|| MetricQueryError::FilterValue(source.name().to_owned()))
+
+        let listed = self.value.as_array()?;
+        if listed.is_empty() || listed.len() > MAX_LISTED_VALUES {
+            return None;
+        }
+        let values: Option<Vec<FilterBind>> = listed.iter().map(|value| read.one(value)).collect();
+
+        values.map(FilterBind::List)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Read {
+    Str,
+    Int,
+    Float,
+}
+
+impl Read {
+    fn one(self, value: &serde_json::Value) -> Option<FilterBind> {
+        match self {
+            Self::Str => value.as_str().map(|v| FilterBind::Str(v.to_owned())),
+            Self::Int => value.as_i64().map(FilterBind::Int),
+            Self::Float => value.as_f64().map(FilterBind::Float),
+        }
     }
 }
 
@@ -125,28 +162,16 @@ pub(super) enum FilterOp {
     Gte,
     Lt,
     Lte,
+    In,
 }
 
-impl FilterOp {
-    pub(super) fn sql(self) -> &'static str {
-        match self {
-            Self::Eq => "=",
-            Self::Ne => "!=",
-            Self::Gt => ">",
-            Self::Gte => ">=",
-            Self::Lt => "<",
-            Self::Lte => "<=",
-        }
-    }
-}
-
-/// A filter value, bound as the type the dataset declares the field to be.
 #[derive(Debug, Clone)]
 pub(crate) enum FilterBind {
     Str(String),
     Int(i64),
     Float(f64),
     Bool(bool),
+    List(Vec<FilterBind>),
 }
 
 impl FilterBind {
@@ -157,6 +182,10 @@ impl FilterBind {
             Self::Int(value) => value.to_string(),
             Self::Float(value) => value.to_string(),
             Self::Bool(value) => value.to_string(),
+            Self::List(values) => {
+                let shown: Vec<String> = values.iter().map(Self::as_display_string).collect();
+                format!("[{}]", shown.join(", "))
+            }
         }
     }
 
@@ -165,14 +194,31 @@ impl FilterBind {
             Self::Str(value) => query.bind(value),
             Self::Int(value) => query.bind(value),
             Self::Float(value) => query.bind(value),
-            // `Bool` is the warehouse's own one-byte number.
             Self::Bool(value) => query.bind(u8::from(*value)),
+            Self::List(values) => query.bind(Listed(values)),
         }
     }
 }
 
-/// Compares against the string form the compiler's tests assert, without
-/// stringifying the value the query is actually bound with.
+// INVARIANT: the driver writes a sequence as an array literal, which `IN` reads.
+struct Listed<'a>(&'a [FilterBind]);
+
+impl Serialize for Listed<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            match value {
+                FilterBind::Str(text) => sequence.serialize_element(text)?,
+                FilterBind::Int(whole) => sequence.serialize_element(whole)?,
+                FilterBind::Float(number) => sequence.serialize_element(number)?,
+                FilterBind::Bool(flag) => sequence.serialize_element(&u8::from(*flag))?,
+                FilterBind::List(inner) => sequence.serialize_element(&Listed(inner))?,
+            }
+        }
+        sequence.end()
+    }
+}
+
 #[cfg(test)]
 impl PartialEq<String> for FilterBind {
     fn eq(&self, other: &String) -> bool {

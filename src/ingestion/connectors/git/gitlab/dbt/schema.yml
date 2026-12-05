@@ -44,46 +44,171 @@ sources:
 models:
   - name: gitlab__repositories
     description: "GitLab projects -> staging, feeds class_git_repositories"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__repository_branches
     description: "GitLab branches (git-cli-proxy) -> staging, feeds class_git_repository_branches"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__commits
     description: "GitLab commits (git-cli-proxy) -> staging, feeds class_git_commits"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__file_changes
     description: "GitLab per-file commit changes (git-cli-proxy) -> staging, feeds class_git_file_changes"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__pull_requests
     description: "GitLab merge requests with GraphQL diff totals -> staging, feeds class_git_pull_requests"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__pull_requests_reviewers
     description: "Requested reviewers and review verdicts from system notes -> staging, feeds class_git_pull_requests_reviewers"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__pull_requests_comments
     description: "User-written merge-request notes -> staging, feeds class_git_pull_requests_comments"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__pull_requests_commits
     description: "Merge request <-> commit membership -> staging, feeds class_git_pull_requests_commits"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__pr_review_events
     description: "Review verdicts and comments as one event stream -> staging, feeds class_git_pr_review_events"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__item_events
     description: "Merge-request state and label events -> staging, feeds class_git_item_events"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__ci_runs
     description: "GitLab pipelines -> staging, feeds class_git_ci_runs (gate + outcome semantics live here)"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__deployments
     description: "GitLab deployments, newest status per deployment -> staging, feeds class_git_deployments"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__deployment_events
     description: "Every observed deployment status -> staging, feeds class_git_deployment_events"
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
 
   - name: gitlab__account_emails
     description: "Every (GitLab account, e-mail) pair the connector observed, one row per pair"
     columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
       - name: account_id
         description: "GitLab's immutable numeric user id the e-mail was observed under, stringified (ADR-0002 binding key)"
         data_tests:
@@ -100,6 +225,14 @@ models:
   - name: gitlab__account_names
     description: "The display name GitLab shows for each account, from the most recent stream that carried it"
     columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
       - name: account_id
         description: "GitLab's immutable numeric user id, stringified"
         data_tests:
@@ -112,6 +245,14 @@ models:
   - name: gitlab__unowned_commit_emails
     description: "Commit author e-mails no GitLab account claims, with the name their commits carry"
     columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
       - name: email
         description: "Lowercased commit author e-mail, and the account id it is published under"
         data_tests:
@@ -125,6 +266,14 @@ models:
   - name: gitlab__identity_inputs
     description: "E-mail and display-name claims against GitLab accounts -> staging, feeds silver.identity_inputs"
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        data_tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
       - name: unique_key
         description: "One claim per (tenant, source, account, value_type, operation, value)"
         data_tests:

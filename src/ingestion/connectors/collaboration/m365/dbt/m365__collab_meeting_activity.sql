@@ -1,6 +1,8 @@
 {{ config(
     materialized='incremental',
     unique_key='unique_key',
+    incremental_strategy='delete+insert',
+    engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'allow_nullable_key': 1},
     schema='staging',
@@ -10,9 +12,9 @@
 WITH newest_extract AS (
 
     SELECT
-        tenant_id,
-        source_id AS insight_source_id,
-        MD5(concat(tenant_id, '-', source_id, '-', lower(coalesce(userPrincipalName, '')), '-', toString(reportRefreshDate))) AS unique_key,
+        {{ bronze_tenant() }} AS insight_tenant_id,
+        insight_source_id,
+        MD5(concat(insight_tenant_id, '-', insight_source_id, '-', lower(coalesce(userPrincipalName, '')), '-', toString(reportRefreshDate))) AS unique_key,
         lower(userPrincipalName) AS user_id,
         lower(userPrincipalName) AS user_name,
         lower(userPrincipalName) AS email,
@@ -37,13 +39,14 @@ WITH newest_extract AS (
         toNullable(toInt64({{ iso8601_duration_seconds("ifNull(videoDuration, 'PT0S')") }})) AS video_duration_seconds,
         toNullable(toInt64({{ iso8601_duration_seconds("ifNull(screenShareDuration, 'PT0S')") }})) AS screen_share_duration_seconds,
         reportPeriod AS report_period,
-        now() AS collected_at,
+        toDateTime(_airbyte_extracted_at) AS collected_at,
         'insight_m365' AS data_source,
         'email' AS account_source_type,
         '' AS account_source_id,
         '' AS account_id,
         -- The daily report names no meetings.
         CAST([] AS Array(String)) AS attended_meeting_keys,
+        CAST([] AS Array(String)) AS external_meeting_keys,
         toUnixTimestamp64Milli(now64()) AS _version,
         coalesce(isLicensed, false) = true AS licensed
     FROM {{ source('bronze_m365', 'teams_activity') }} FINAL
@@ -51,19 +54,13 @@ WITH newest_extract AS (
       AND userPrincipalName != ''
       AND {{ m365_day_was_reported('teams_activity') }}
     {% if is_incremental() %}
-      -- Watermark on the source EXTRACT time, not the business date: a forward-only
-      -- `reportRefreshDate > max(date) - 3d` filter permanently strands backfilled /
-      -- late-arriving history (older business dates never re-enter the model — see the
-      -- zoom model header). Re-pulled rows carry a fresh `_airbyte_extracted_at`, so we
-      -- reprocess every business date touched by a recent extract; cheap in steady state.
-      AND (
-        (SELECT count() FROM {{ this }}) = 0
-        OR toDate(reportRefreshDate) IN (
-          SELECT DISTINCT toDate(reportRefreshDate)
-          FROM {{ source('bronze_m365', 'teams_activity') }}
-          WHERE _airbyte_extracted_at
-                > (SELECT max(_airbyte_extracted_at) FROM {{ source('bronze_m365', 'teams_activity') }}) - INTERVAL 3 DAY
-        )
+      -- INVARIANT: the window starts at the newest extract this model has already built for
+      -- the source instance, so days extracted while runs failed are built on the next run.
+      AND toDate(reportRefreshDate) IN (
+        SELECT DISTINCT toDate(reportRefreshDate)
+        FROM {{ source('bronze_m365', 'teams_activity') }}
+        WHERE _airbyte_extracted_at
+              > {{ instance_incremental_watermark('collected_at', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}
       )
     {% endif %}
     -- INVARIANT: Microsoft may return one account's UPN in a different letter case

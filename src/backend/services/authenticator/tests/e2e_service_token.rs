@@ -1,20 +1,3 @@
-//! End-to-end service-token loop against a running authenticator (nginx+auth
-//! step 06). `#[ignore]` by default — needs the stack up (Redis + authenticator
-//! with the dev `testclient` registry). `run-e2e.sh` brings it up and runs it.
-//!
-//! It drives the whole flow through the SDK `ServiceTokenClient`:
-//!   1. obtain a tenant-scoped service token and verify it against the JWKS
-//!      (`sub = sid = service:testclient`, `roles` includes `service`,
-//!      `tenant_id = tenant-a`);
-//!   2. a replayed assertion is rejected (single-use `jti`);
-//!   3. an assertion signed with a key the registry does not hold is rejected;
-//!   4. a request that names no tenant is rejected (tenant isolation).
-//!
-//! ```text
-//! AUTH_BASE=http://localhost:8083 TOKEN_ENDPOINT=http://localhost:8093/internal/token \
-//!   cargo test -p authenticator --test e2e_service_token -- --ignored --nocapture
-//! ```
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -22,6 +5,19 @@ mod common;
 use authenticator_sdk::ServiceTokenClient;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
+use uuid::Uuid;
+
+const ALLOWED_TENANT: Uuid = Uuid::from_u128(0x0000_0000_df51_5b42_9538_d2b5_6b7e_e953);
+const OTHER_TENANT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_000b);
+
+fn ctx(tenant: Uuid) -> SecurityContext {
+    SecurityContext::builder()
+        .subject_id(Uuid::from_u128(1))
+        .subject_tenant_id(tenant)
+        .build()
+        .unwrap()
+}
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
@@ -35,9 +31,6 @@ fn token_endpoint() -> String {
     env("TOKEN_ENDPOINT", "http://localhost:8093/internal/token")
 }
 
-/// Path to the generated dev private key matching the `testclient` registry
-/// entry. run-e2e.sh generates the keypair and exports `SVC_KEY` (no key
-/// material is committed).
 fn testclient_key_path() -> String {
     std::env::var("SVC_KEY").expect("SVC_KEY must point at the generated testclient private key")
 }
@@ -58,13 +51,11 @@ struct Jwk {
 struct Claims {
     sub: String,
     tenant_id: String,
-    /// Space-delimited on the wire (OAuth `scope` shape).
     roles: String,
     sid: String,
     aud: String,
 }
 
-/// Fetch + verify a gateway JWT against the authenticator's published JWKS.
 async fn verify_against_jwks(jwt: &str) -> Claims {
     let http = common::client();
     let jwks: Jwks = http
@@ -96,19 +87,16 @@ async fn service_token_full_loop() {
     let endpoint = token_endpoint();
     let client =
         ServiceTokenClient::from_key_file("testclient", testclient_key_path(), &endpoint).unwrap();
-    let tenant = "tenant-a";
+    let tenant = ctx(ALLOWED_TENANT);
 
-    // 1. Obtain a (tenant-scoped) service token and verify it against the JWKS.
     let bearer = client
-        .bearer(tenant)
+        .bearer(&tenant)
         .await
         .expect("bearer() should mint a tenant-scoped token");
     let jwt = bearer
         .strip_prefix("Bearer ")
         .expect("bearer() returns a Bearer value");
     let claims = verify_against_jwks(jwt).await;
-    // `sub` is the stable per-service UUID (v5 over "service:<name>"); `sid`
-    // carries the service:<name> correlation handle.
     let expected_sub =
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, b"service:testclient").to_string();
     assert_eq!(claims.sub, expected_sub, "sub is the per-service UUIDv5");
@@ -120,39 +108,39 @@ async fn service_token_full_loop() {
         claims.roles
     );
     assert_eq!(
-        claims.tenant_id, tenant,
+        claims.tenant_id,
+        ALLOWED_TENANT.to_string(),
         "the requested tenant is carried in the token"
     );
 
-    // 2. Replay: the same assertion must be accepted once, then rejected.
     let assertion = client.make_assertion().unwrap();
     client
-        .post(&assertion, tenant)
+        .post(&assertion, &tenant)
         .await
         .expect("first use of an assertion succeeds");
     assert!(
-        client.post(&assertion, tenant).await.is_err(),
+        client.post(&assertion, &tenant).await.is_err(),
         "a replayed assertion must be rejected"
     );
 
-    // 3. Wrong key: an assertion signed by a key the registry does not hold is
-    //    rejected, even though it claims iss/sub = testclient.
     let (wrong_priv, _) = generate_keypair();
     let impostor = ServiceTokenClient::from_key_pem("testclient", &wrong_priv, &endpoint).unwrap();
     let forged = impostor.make_assertion().unwrap();
     assert!(
-        impostor.post(&forged, tenant).await.is_err(),
+        impostor.post(&forged, &tenant).await.is_err(),
         "an assertion signed with an unregistered key must be rejected"
     );
 
-    // 4. Tenant isolation: a request that names no tenant is refused (400).
+    let refused = client
+        .fetch(&ctx(OTHER_TENANT))
+        .await
+        .expect_err("a tenant outside the service's allowlist must be refused");
     assert!(
-        client.fetch("").await.is_err(),
-        "a service token must name a tenant; an unscoped request is rejected"
+        format!("{refused:?}").contains("403"),
+        "refusal must be 403, got {refused:?}"
     );
 }
 
-/// A fresh P-256 keypair: (PKCS#8 private PEM, SPKI public PEM).
 fn generate_keypair() -> (String, String) {
     use p256::SecretKey;
     use p256::elliptic_curve::Generate as _;

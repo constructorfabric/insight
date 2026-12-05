@@ -37,7 +37,7 @@
   - [REC-IR-01: ClickHouse atomicity for merge/split — SUPERSEDED](#rec-ir-01-clickhouse-atomicity-for-mergesplit--superseded)
   - [REC-IR-02: Incremental watermark for identity inputs (open)](#rec-ir-02-incremental-watermark-for-identity-inputs-open)
   - [REC-IR-03: Shared unmapped table for all domains — RESOLVED](#rec-ir-03-shared-unmapped-table-for-all-domains--resolved)
-  - [REC-IR-04: Temporary tenant and source ID derivation via sipHash128 (Phase 1)](#rec-ir-04-temporary-tenant-and-source-id-derivation-via-siphash128-phase-1)
+  - [REC-IR-04: Canonical tenant and hashed source ID (Phase 1)](#rec-ir-04-canonical-tenant-and-hashed-source-id-phase-1)
   - [REC-IR-05: Explicit canonical id emission per connector (Phase 2)](#rec-ir-05-explicit-canonical-id-emission-per-connector-phase-2)
 - [6. Traceability](#6-traceability)
 
@@ -60,7 +60,7 @@ The implemented architecture is a **journal model** with one source of truth and
 - Connectors emit identity observations into ClickHouse `identity_inputs` (evidence; unchanged from v2.0).
 - The **persons-seed** (a subcommand of the Rust `identity-resolution` service, run as a scheduled job) folds new observations into the append-only MariaDB **`persons`** observation log: reuse an account's existing binding; else link the group to the person its e-mail already maps to (`LinkedByEmail`); else mint a new person; accounts without e-mail are skipped. It never merges two existing persons. Known gap: when accounts of one e-mail group are bound to *different* persons, the current seed collapses the group onto the first binding and can thereby silently re-derive a binding — the hardening that makes it respect per-account (in particular operator-authored) bindings ships with the manual-resolution feature.
 - **Operator corrections** (merge, detach/split, bind, exclude — ADR-0003, reviewed design in constructorfabric/insight#2180) are appended to the same `persons` journal as binding observations authored by a real operator UUID — the same currency the seed reads, so durability requires no parallel store; the seed hardening above closes the one path that could overwrite them.
-- The service's **persons-sync** runner republishes the journal into ClickHouse (`identity.identity_persons`) via an atomic table swap. Nothing schedules it on its own: it runs as the final step of every persons-seed run and after every applied operator correction, and the `sync` subcommand remains as the manual repair tool for a snapshot that has fallen behind; the dbt `resolve_person_id` macro resolves `person_id` at build time from that mirror. The v1 macro resolves **by e-mail only** (latest `value_type='email'` observation per normalized e-mail); the manual-resolution feature upgrades it to **account-first with e-mail fallback** (§4.4) — required for corrections, which are `value_type='id'` bindings, to reach gold.
+- The service's **persons-sync** runner republishes the journal into ClickHouse (`identity.identity_persons`). The table has one partition for each tenant, and the sync replaces the partition of each tenant atomically. Nothing schedules it on its own: it runs as the final step of every persons-seed run and after every applied operator correction, and the `sync` subcommand remains as the manual repair tool for a snapshot that has fallen behind; the dbt `resolve_person_id` macro resolves `person_id` at build time from that mirror. The v1 macro resolves **by e-mail only** (latest `value_type='email'` observation per normalized e-mail); the manual-resolution feature upgrades it to **account-first with e-mail fallback** (§4.4) — required for corrections, which are `value_type='id'` bindings, to reach gold.
 
 The v2.0 ClickHouse-native plan — a resolution store in `aliases` plus `match_rules`/`unmapped`/`conflicts`/`merge_audits` tables operated by a BootstrapJob/MatchingEngine/ResolutionService pipeline — **was not built**. Its matching-engine material is retained as future direction (§4.1, §4.2, §3.7 future tables); its snapshot-based merge/split mechanism is superseded by the journal-based operator flow of ADR-0003 (§4.3).
 
@@ -91,7 +91,7 @@ This domain is deliberately narrow: it owns the account-to-person binding (the `
 | `cpt-ir-nfr-bootstrap-throughput` | Seed processes 100K inputs/run | persons-seed | Batched ClickHouse reads + batched `INSERT IGNORE` writes | Load test with 100K `identity_inputs` rows |
 | `cpt-ir-nfr-bootstrap-idempotency` | Seed re-runs produce no duplicates | persons-seed | `uq_person_observation` natural-key UNIQUE (keyed by `created_at`, migration 004) + `INSERT IGNORE`; known-account rule keeps bindings stable | Run seed 3x on same data; verify row counts |
 | `cpt-ir-nfr-no-fuzzy-autolink` | Zero false-positive auto-merges | Structural (no auto-merge path exists); future MatchingEngine | The seed has no branch that merges existing persons; fuzzy rules (future) never auto-link | Seed re-run tests; audit test when matcher ships |
-| `cpt-ir-nfr-tenant-isolation` | No cross-tenant data leaks | All tables + service auth | `insight_tenant_id` scoping on keys and journal queries. **Known gap**: the seed's evidence read applies no tenant predicate (hashed producer-side tenant ids — see the note in the reader); single-tenant deployments only until the filter is restored | Cross-tenant resolution query returns empty |
+| `cpt-ir-nfr-tenant-isolation` | No cross-tenant data leaks | All tables + service auth | `insight_tenant_id` scoping on keys, journal queries and every evidence read: the evidence carries the canonical tenant UUID, so the seed and the review surface read only the configured tenant's rows | Cross-tenant resolution query returns empty |
 | `cpt-ir-nfr-gdpr-erasure` | Hard purge within SLA | Future purge flow | Not implemented; see §3.7 future tables | Deferred with the purge flow |
 | `cpt-ir-nfr-merge-reversibility` | Corrections are auditable and reversible | `persons` journal (ADR-0003) | Append-only history with author + reason on every row; undo = counter-action; full pre-correction state always reconstructible | Correction + counter-action round-trip test |
 
@@ -288,7 +288,7 @@ All temporal ranges use `[effective_from, effective_to)` half-open intervals. `e
 
 **Relationships**:
 - `identity_inputs` → (folded by persons-seed, ADR-0002) → `persons`
-- `persons` → (persons-sync atomic swap) → `identity.identity_persons` → (dbt `resolve_person_id`) → gold `person_id` columns
+- `persons` → (persons-sync partition replace for each tenant) → `identity.identity_persons` → (dbt `resolve_person_id`) → gold `person_id` columns
 - Operator corrections (ADR-0003) → append to `persons`; payloads journaled in `operations`
 - `persons.person_id` is the stable cross-domain join key (random UUIDv7, never re-derived; ADR-0002)
 
@@ -329,12 +329,13 @@ Folds new connector observations from `identity_inputs` into the `persons` journ
 
 Implemented behaviour (groups accounts by normalized current e-mail, then resolves each group in priority order):
 
-- Reads `identity_inputs` — the **full evidence set each run** (no incremental watermark yet; REC-IR-02) and currently **without a tenant predicate** (producer-side tenant ids are hashed; single-tenant deployments only — restoring the filter is a multi-tenant prerequisite). UPSERT rows carry values; DELETE rows are closure signals only. **Known gap**: by the write contract DELETE rows arrive with an empty `value`, and the current reader's non-empty filter drops them — closure/tombstone handling is inert until the reader fix ships with the manual-resolution feature. Groups observations per source account and accounts by e-mail.
+- Reads `identity_inputs` — the **full evidence set each run** (no incremental watermark yet; REC-IR-02) for the configured tenant only (the evidence carries the canonical tenant UUID). UPSERT rows carry values; DELETE rows are closure signals only. **Known gap**: by the write contract DELETE rows arrive with an empty `value`, and the current reader's non-empty filter drops them — closure/tombstone handling is inert until the reader fix ships with the manual-resolution feature. Groups observations per source account and accounts by e-mail.
 - Branch 1 — reuse: a group containing an already-bound account reuses that binding. **Known gap**: if the group's accounts are bound to *different* persons, the whole group currently collapses onto the first binding (with `known_binding_conflicts` counted and logged) — which can silently re-bind the other accounts.
 - Branch 2 — `LinkedByEmail`: an unbound group whose e-mail already maps to an existing person is linked to that person automatically.
+- Branch 2b — `LinkedByEmployeeId`: when the e-mail names no person, a group links to the person that its `employee_id` names. Only the roster source (`roster_source_type`) teaches an ID. An ID that two persons hold links nobody. The journal reason is `auto-seed-employee-id-link`.
 - Branch 3 — mint: a new person for a group with a new e-mail (at least one active profile); groups with no e-mail, or wholly closed, are skipped.
 - Writes observations via `INSERT IGNORE` (idempotent for re-emitted observations under the natural key, which includes `created_at` taken from `_synced_at`); rebuilds `org_chart` atomically.
-- Guards destructive/suspicious runs (empty input, foreign tenant) with an explicit `--force` override; journals every run in `operations` (queued → running → completed/failed with summary counters).
+- Guards destructive/suspicious runs: no evidence for the configured tenant (overridable with an explicit `--force`), and `persons` holding other tenants but none under the configured one (overridable with `--force`, to seed a new tenant); journals every run in `operations` (queued → running → completed/failed with summary counters).
 
 Hardening shipped with the manual-resolution feature (required by ADR-0003; not yet implemented):
 
@@ -365,7 +366,9 @@ The analytical pipeline (dbt) cannot read MariaDB directly at build time; it nee
 
 ##### Responsibility scope
 
-- Mirrors the full `persons` journal into ClickHouse as an atomic snapshot swap (`EXCHANGE TABLES`), so readers never observe a partial mirror.
+- Mirrors the `persons` journal into ClickHouse. `identity.identity_persons` is `PARTITION BY insight_tenant_id`. The sync replaces the partition of each tenant on its own (`REPLACE PARTITION` from a staging table), so readers never observe a partial mirror of a tenant.
+- Takes the tenants from the `persons` journal. A failure of one tenant does not stop the other tenants, and each tenant gets its own operation record. A tenant that is not in the journal keeps its partition.
+- Publishes one full snapshot by `EXCHANGE TABLES` when the live table is missing or has a different structure (columns, sort key or partition key). This upgrades the live schema; the partition replaces follow.
 - Runs inside the identity-resolution service as a background worker.
 
 ##### Responsibility boundaries
@@ -498,7 +501,7 @@ All write verbs append to the `persons` journal (never update/delete), record th
 |---|---|---|
 | dbt models (Bronze → Silver) | ClickHouse tables | Connectors populate `identity_inputs` via the `identity_inputs_from_history` macro applied to `fields_history` models |
 | persons-seed (`seed` subcommand) | ClickHouse read + MariaDB write | Folds `identity_inputs` into `persons` per ADR-0002; scheduled by the umbrella chart; journaled in `operations` |
-| persons-sync (service worker) | MariaDB read + ClickHouse write | Republishes `persons` into `identity.identity_persons` via atomic swap |
+| persons-sync (service worker) | MariaDB read + ClickHouse write | Republishes `persons` into `identity.identity_persons`, one partition replace for each tenant |
 | dbt `resolve_person_id` macro | ClickHouse mirror | The single place resolution semantics live for analytics; every gold model resolves `person_id` through it at build time |
 | Person domain | `persons` observations (read) | Person domain builds its golden record from this domain's journal |
 
@@ -516,7 +519,7 @@ All write verbs append to the `persons` journal (never update/delete), record th
 
 | Aspect | Value |
 |---|---|
-| Tables | `identity_inputs` (`ReplacingMergeTree(_version)` through the `insight_engine` macro, connector-written), `identity.identity_persons` (mirror, swapped atomically) |
+| Tables | `identity_inputs` (`ReplacingMergeTree(_version)` through the `insight_engine` macro, connector-written), `identity.identity_persons` (mirror, one partition for each tenant, replaced atomically) |
 | Version | 24.x+ (for `generateUUIDv7()` support) |
 | Access | Read by persons-seed; written by dbt (inputs) and persons-sync (mirror) |
 | Connection | HTTP interface / native protocol |
@@ -612,8 +615,8 @@ sequenceDiagram
     participant DBT as dbt build (resolve_person_id)
     participant G as gold tables
 
-    Sync ->> P: read full journal
-    Sync ->> MIR: EXCHANGE TABLES (atomic snapshot swap)
+    Sync ->> P: read the journal of one tenant
+    Sync ->> MIR: REPLACE PARTITION of the tenant (atomic)
     DBT ->> MIR: v1: latest e-mail observation per e-mail -> person_id
     Note over DBT: upgrade with manual resolution: account-first<br/>(latest value_type='id' binding per source account),<br/>e-mail fallback for facts without an account,<br/>contested e-mail -> NULL
     DBT ->> G: person_id column (honest NULL when unresolved;<br/>excluded sentinel maps to NULL)
@@ -698,8 +701,8 @@ Identity-attribute observation history for persons, stored in MariaDB. Each row 
 | `id` | `BIGINT UNSIGNED AUTO_INCREMENT` | PK (row identifier for operator references) |
 | `value_type` | `VARCHAR(50) NOT NULL` | Attribute kind — canonical: `id`, `email`, `username`, `display_name`. Known custom: `employee_id`, `platform_id`, etc. (free-form, extensible) |
 | `insight_source_type` | `VARCHAR(30) NOT NULL` | Source system: `bamboohr`, `zoom`, `cursor`, `claude_admin`, `gitlab`, etc. Tiny tier — connector keys are short, owned vocabulary (longest today is `claude_enterprise` = 17 chars) |
-| `insight_source_id` | `BINARY(16) NOT NULL` | Connector instance UUID (temporary: sipHash128 from Bronze string `source_id` until `sources` table exists — see REC-IR-04) |
-| `insight_tenant_id` | `BINARY(16) NOT NULL` | Tenant UUID (temporary: sipHash128 from Bronze string `tenant_id` until `tenants` table exists — see REC-IR-04) |
+| `insight_source_id` | `BINARY(16) NOT NULL` | Connector instance UUID (temporary: sipHash128 from Bronze string `insight_source_id` until `sources` table exists — see REC-IR-04) |
+| `insight_tenant_id` | `BINARY(16) NOT NULL` | Canonical tenant UUID, as Bronze `tenant_id` carries it — see REC-IR-04 |
 | `value_id` | `VARCHAR(320) COLLATE utf8mb4_unicode_ci NULL` | Value for `value_type IN ('id', 'email', 'username')`. Case-insensitive comparison (migration 004; see component ADR-0011); hot-path lookup target. Size 320 covers RFC 5321/5322 email maximum (64 local + `@` + 255 domain) |
 | `value_full_text` | `VARCHAR(512) COLLATE utf8mb4_unicode_ci NULL` | Value for `value_type='display_name'`. Case- and accent-insensitive collation for operator search; leaves room for future FULLTEXT index |
 | `value` | `TEXT NULL` | Catch-all value for any other `value_type` (e.g., `employee_id`, `platform_id`, `functional_team`, custom attributes). Not directly indexed |
@@ -758,9 +761,9 @@ Row 120 supersedes row 5 as the current `display_name` for person `p-1001` (late
 
 | Aspect | Value |
 |---|---|
-| Invocation | `identity-resolution seed` — one run (resolve + publish), then exit. Run by every connector ingestion pipeline and by the umbrella chart's 15-minute backstop CronJob; manually runnable for ad-hoc reseeds. `--busy-ok` / `--guard-ok` let the pipeline step and the backstop CronJob tolerate a held lock and an input-guard refusal; refusals surface in the operations journal |
+| Invocation | `identity-resolution seed` — one run (resolve + publish), then exit. Run by every connector ingestion pipeline and by the umbrella chart's 15-minute backstop CronJob; manually runnable for ad-hoc reseeds. `--busy-ok` / `--guard-ok` let the pipeline step and the backstop CronJob tolerate a held lock and an empty-input refusal; refusals surface in the operations journal. The tenant guard (`persons` already holds another tenant) is never tolerated: it exits 4 |
 | Concurrency | A run-lock guarantees a single active run; a concurrent invocation exits with a warning |
-| Guards | Suspicious inputs (empty `identity_inputs`, foreign-tenant universe) are refused unless the operator passes an explicit `--force`; the scheduled job itself never forces |
+| Guards | Suspicious inputs (no `identity_inputs` rows for the configured tenant) are refused unless the operator passes an explicit `--force`; the scheduled job itself never forces. A `persons` log that holds other tenants but none under the configured one is refused unless the operator passes `--force` (seeding a new tenant): a wrong configured tenant would write a parallel person set the append-only log could not undo. Other tenants beside the configured one are allowed |
 | Audit | Every run is journaled in `operations` (queued → running → completed/failed) with summary counters per mode, including `known_binding_conflicts` |
 | History | A one-shot Python seed performed the initial bootstrap and has since been removed; the Rust subcommand is the operative mechanism |
 
@@ -778,13 +781,19 @@ transactional apply is the tenant-scoped rebuild of the derived
 
 **Process** (data flow executed by each seed run):
 
-1. Read `identity.identity_inputs` (ClickHouse): UPSERT observation rows plus DELETE closure signals (never persisted). **Known gap**: DELETE rows carry an empty `value` by contract while the reader filters non-empty values only, so closure signals are currently dropped before the fold — the reader fix ships with the manual-resolution feature. **The full set each run** — no incremental watermark yet (REC-IR-02) — and currently without a tenant predicate (single-tenant deployments; multi-tenant prerequisite). Order by `_synced_at DESC` within each source-account so that the latest email observation is picked deterministically in step 5.
+1. Read `identity.identity_inputs` (ClickHouse): UPSERT observation rows plus DELETE closure signals (never persisted). **Known gap**: DELETE rows carry an empty `value` by contract while the reader filters non-empty values only, so closure signals are currently dropped before the fold — the reader fix ships with the manual-resolution feature. **The full set each run** — no incremental watermark yet (REC-IR-02) — and only for the configured tenant (`insight_tenant_id = toUUID(?)`). Order by `_synced_at DESC` within each source-account so that the latest email observation is picked deterministically in step 5.
 2. Group observations by `(insight_tenant_id, insight_source_type, insight_source_id, source_account_id)` — a "source account" = one user in one connector instance.
 3. Connect to MariaDB. Load known bindings: for each source-account key, find the latest `value_type='id'` observation in `persons` and capture its `person_id`. This becomes the **known-account** set.
 4. Load the current e-mail map: for each normalized e-mail (lowercased, not trimmed — ADR-0011), take the **latest** `value_type='email'` observation (`created_at DESC, id DESC`) and its `person_id`, producing `normalized_email → person_id`. Latest-wins over the append-only journal; the map is empty on the very first run (initial bootstrap) and non-empty afterwards — the same code path handles both, there is no mode flag. (Contested-claim detection on this map ships with the manual-resolution hardening; see §3.2.)
 5. Group accounts by normalized current e-mail; resolve each group in priority order (`domain/seed.rs::resolve_assignments`):
    - **Group with a bound account** (step 3 set): reuse that `person_id` for the whole group; no new binding decision. **Known gap**: if the group's accounts are bound to *different* persons, the group currently collapses onto the first binding (counted in `known_binding_conflicts`, logged) and can thereby silently re-derive a binding — the manual-resolution hardening replaces this with per-account binding respect and surfacing.
    - **Unbound group, e-mail present in step 4 set**: link the group to that person (`LinkedByEmail`) — the account joins an existing person automatically when the e-mail is unambiguous.
+   - **Unbound group, no e-mail match, a roster employee ID**: link the group to the person that its `employee_id` names (`LinkedByEmployeeId`). Rules:
+     - Only a configured roster source teaches IDs. Without a roster, this branch is off. An employee ID has meaning only in the system that issued it.
+     - The map comes from the latest roster `employee_id` of each person in `persons`, plus the roster groups of the same run. Roster groups resolve first.
+     - An ID that two persons hold links nobody. IDs of one group that name different persons link nobody.
+     - The e-mail wins: this branch applies only when the e-mail names no person.
+     - The reason on the new rows is `auto-seed-employee-id-link`.
    - **Unbound group, new e-mail, at least one active profile**: mint a new `person_id` (random UUIDv7); accounts sharing the new e-mail within the run share the person.
    - **No e-mail, or all profiles closed**: skip — no binding is created. Skipped active accounts are not hidden: the review queue surfaces them from `identity_inputs` as no-evidence items awaiting an operator bind. E-mail remains the sole automatic identity anchor for this seed.
 
@@ -913,7 +922,7 @@ The MatchingEngine (`cpt-insightspec-ir-component-matching-engine`) evaluates ru
 | Rule (`condition_type`) | Confidence | Description |
 |---|---|---|
 | `email_exact` | 1.0 | Identical email after normalization |
-| `hr_id_match` | 1.0 | Identical `employee_id` from same `insight_source_type` |
+| `hr_id_match` | 1.0 | Identical `employee_id` from same `insight_source_type`. The persons-seed already links a non-roster account by the roster `employee_id` (`LinkedByEmployeeId`, step 5). |
 | `username_same_sys` | 0.95 | Same username within same `insight_source_type` |
 
 **Phase B2 — Normalization & Cross-System (medium-confidence proposals)**:
@@ -979,13 +988,13 @@ Every correction is an **appended binding observation** in `persons`, authored b
 
 The implemented analytics integration has two moving parts:
 
-**Mirror**: persons-sync republishes the MariaDB `persons` journal into ClickHouse `identity.identity_persons` as an atomic snapshot swap (`EXCHANGE TABLES`) — readers never observe a partial mirror. The mirror is a plain copy; no resolution semantics are applied at sync time.
+**Mirror**: persons-sync republishes the MariaDB `persons` journal into ClickHouse `identity.identity_persons`, one atomic partition replace for each tenant. Readers never observe a partial mirror of a tenant. The mirror is a plain copy; no resolution semantics are applied at sync time.
 
 **Resolve macro**: the dbt macro `resolve_person_id` is **deliberately the only place resolution semantics live** for analytics. Every gold model that needs a `person_id` calls it against the mirror at build time.
 
 **v1 rule (implemented)**: the macro emits a current `(email → person_id)` map — the latest `value_type='email'` observation per normalized e-mail claims it (`LIMIT 1 BY email`, `created_at DESC, id DESC` tiebreak) — and gold models LEFT JOIN it on the fact's normalized e-mail (`resolved_person_id_join`). Unresolved facts yield an honest NULL (absent rather than guessed). Consequence: **only e-mail-keyed changes reach gold**; a correction expressed as a `value_type='id'` binding is invisible to this map.
 
-**Account-first upgrade (ships with manual resolution — required by ADR-0003)**: the macro additionally emits an account map keyed by the **source-instance-scoped account identity** — `(insight_source_type, insight_source_id, source_account_id)` — from the latest `value_type='id'` binding per account. Source type and instance are mandatory key parts because account ids are unique only within one source instance; a truncated key would cross-link identical ids from different connectors. **Tenant is deliberately not a join column between evidence and journal**: `identity_inputs` carries a producer-side *hashed* tenant id while the journal carries the caller's tenant (see the reader note in §3.2 PersonsSeed), so an `insight_tenant_id` equijoin across the two stores would match nothing. The key above is consistent across both stores because the journal's source ids originate from the evidence rows. Tenant scoping is applied within the journal/mirror side; cross-store tenant joins become possible only after tenant-id normalization (REC-IR-04 `tenants` table) — the already-noted multi-tenant prerequisite. Facts that carry a source account resolve **account-first** on this key — this explicitly covers the **reviewer namespace**: platforms report code-review identities as a login/account id rather than an e-mail, so review facts resolve through the id-binding map without any e-mail bridge. Facts without an account (e.g. git commits, which are e-mail-keyed by nature) fall back to the e-mail map. The e-mail fallback is **account-derived**, so it follows corrections without any extra writes: `identity_inputs` carries `source_account_id` on every row, so the macro maps each e-mail to the accounts currently observing it (latest evidence per account, joined on the same source-instance-scoped key) and resolves those accounts through the id-binding map. All observing accounts on one person → the e-mail resolves to that person; more than one person (a genuinely shared value) or none → **NULL** (contested evidence is excluded, not tie-broken); the excluded-person sentinel maps to NULL. Known limit: a fact keyed by an e-mail never observed in `identity_inputs` has nothing to follow and stays NULL. Consistency: a build reads one snapshot of the evidence and one atomically-swapped mirror snapshot. Future smarts — per-source maps, as-of resolution, matcher output — keep changing only the macro body.
+**Account-first upgrade (ships with manual resolution — required by ADR-0003)**: the macro additionally emits an account map keyed by the **source-instance-scoped account identity** — `(insight_source_type, insight_source_id, source_account_id)` — from the latest `value_type='id'` binding per account. Source type and instance are mandatory key parts because account ids are unique only within one source instance; a truncated key would cross-link identical ids from different connectors. **Tenant leads every join between evidence and journal**: both stores carry the canonical tenant UUID, so the maps are keyed `(tenant, source_type, source_id, account_id)` and `(tenant, email)`, and every consumer joins on the fact row's tenant. An address two tenants share is one claim per tenant, never a contest between them. The source key is consistent across both stores because the journal's source ids originate from the evidence rows. Facts that carry a source account resolve **account-first** on this key — this explicitly covers the **reviewer namespace**: platforms report code-review identities as a login/account id rather than an e-mail, so review facts resolve through the id-binding map without any e-mail bridge. Facts without an account (e.g. git commits, which are e-mail-keyed by nature) fall back to the e-mail map. The e-mail fallback is **account-derived**, so it follows corrections without any extra writes: `identity_inputs` carries `source_account_id` on every row, so the macro maps each e-mail to the accounts currently observing it (latest evidence per account, joined on the same source-instance-scoped key) and resolves those accounts through the id-binding map. All observing accounts on one person → the e-mail resolves to that person; more than one person (a genuinely shared value) or none → **NULL** (contested evidence is excluded, not tie-broken); the excluded-person sentinel maps to NULL. Known limit: a fact keyed by an e-mail never observed in `identity_inputs` has nothing to follow and stays NULL. Consistency: a build reads one snapshot of the evidence and one atomically-swapped mirror snapshot. Future smarts — per-source maps, as-of resolution, matcher output — keep changing only the macro body.
 
 Consequences of this shape:
 
@@ -1104,7 +1113,7 @@ This walkthrough demonstrates the min-propagation algorithm (§4.1) as a verific
 | `known_binding_conflicts` | Seed run summary in `operations` | Seed-authored binding divergence inside e-mail groups (operator-authored divergence excluded by classification) | > 0 new per run |
 | Pending-decision count + match rate | Review queue (planned, `/v1/resolution/attention`; derived from evidence + bindings) | Accounts pending a decision, contested-binding groups, no-evidence accounts; resolution-rate shares | Backlog growth week-over-week |
 | Seed run outcome | `operations` journal | Failed/refused runs (guard rejections) | Any failed run |
-| Mirror freshness | persons-sync | Time since last successful `identity.identity_persons` swap | > 1 sync interval |
+| Mirror freshness | persons-sync | Time since the last successful `identity.identity_persons` publish of a tenant | > 1 sync interval |
 | Person lookup latency | identity-resolution service | p99 of `/v1/profiles` | > 50 ms |
 
 **SLA targets**:
@@ -1141,28 +1150,16 @@ The persons-seed currently folds the **full** `identity_inputs` set on every run
 
 Reason: identical structure (both carry `insight_tenant_id`, `insight_source_id`, `insight_source_type`, `source_account_id`, `value_type`, `value`) and common data origin (`identity_inputs`). Differentiation by `value_type` values is sufficient — identity value types (`id`, `email`, `username`, `employee_id`, `platform_id`) vs person-attribute types (`display_name`, `role`, `location`, etc.). No separate `person_unmapped` table needed.
 
-### REC-IR-04: Temporary tenant and source ID derivation via sipHash128 (Phase 1)
+### REC-IR-04: Canonical tenant and hashed source ID (Phase 1)
 
-Phase 1 seed and connector models derive `insight_tenant_id` (UUID) and `insight_source_id` (UUID) from Bronze string `tenant_id` / `source_id` using `toUUID(UUIDNumToString(sipHash128(coalesce(<col>, ''))))`. This is a **temporary** deterministic hash that produces a stable UUID from the raw identifier.
+Bronze `tenant_id` is the canonical tenant UUID — the install's `authenticator.oidc.defaultTenantId`, the same value the session carries. Seed and connector models type it with the `tenant_uuid()` macro (`toUUID(coalesce(<col>, ''))`); a value that is not a UUID fails the build rather than resolving under a tenant nobody signs in to. `insight_tenant_id` is therefore joinable across `identity_inputs`, the journal and every gold relation.
 
-**Formula**: `toUUID(UUIDNumToString(sipHash128(coalesce(<col>, ''))))`
+`insight_source_id` is still derived from the Bronze string `insight_source_id` with `toUUID(UUIDNumToString(sipHash128(coalesce(<col>, ''))))`, a deterministic hash that stands in for a `sources` table:
 - `sipHash128(...)` — deterministic 128-bit hash (returns `FixedString(16)`)
 - `UUIDNumToString(...)` — formats the 16 bytes as a UUID-shaped string
 - `toUUID(...)` — parses the string into ClickHouse `UUID` type — **required**: without this outer cast the value is `String` and breaks `UNION ALL` in `identity.identity_inputs` view (error `NO_COMMON_TYPE: UUID, UUID, String, String`). Both the `identity_inputs_from_history` macro (connector models) and all seed models must emit UUID.
 
-**Why temporary**: The PR #55 convention requires `insight_tenant_id` / `insight_source_id` to be real UUIDv7 foreign keys referencing future `tenants` / `sources` tables. Until those exist, the deterministic hash ensures:
-- The same Bronze identifier always produces the same UUID across all models.
-- No collision risk within realistic tenant counts (sipHash128 is 128-bit).
-- `insight_source_id` is query-joinable across `persons` and `identity_inputs` — the journal inherits it from the evidence rows.
-- `insight_tenant_id` is **not** cross-store joinable: the evidence carries the producer-side hash while the journal carries the caller's tenant (see §3.2 PersonsSeed and §4.4). Tenant joins across stores become possible only once the `tenants` table replaces the hash.
-
-**Migration path**: When `tenants` / `sources` tables are created, replace every `toUUID(UUIDNumToString(sipHash128(...)))` call with a lookup join (e.g., `JOIN tenants t ON t.external_id = cm.tenant_id`). The authoritative search is the formula itself — `grep -rn "sipHash128" src/ingestion/` — not a marker comment: the convention of tagging call sites `-- TEMPORARY: sipHash128` was never applied consistently, so a marker search under-reports.
-
-**Where the hash is computed** (categories, since the file list moves with the connector set):
-- `dbt/macros/identity_inputs_from_history.sql` — the shared macro, and with it every connector model that goes through it
-- per-connector `*__identity_inputs.sql` models that compute it inline instead of via the macro
-- `dbt/identity/seed_identity_inputs_from_cursor.sql` — Cursor's contributor to the union
-- the gold `*_metric_evidence.sql` models, which re-derive the tenant hash on the serving side
+The same Bronze identifier always produces the same source UUID across all models, so `insight_source_id` is query-joinable across `persons` and `identity_inputs` — the journal inherits it from the evidence rows. When a `sources` table exists, replace every `sipHash128` source derivation with a lookup join; the authoritative search is the formula itself (`grep -rn "sipHash128" src/ingestion/`).
 
 ### REC-IR-05: Explicit canonical id emission per connector (Phase 2)
 

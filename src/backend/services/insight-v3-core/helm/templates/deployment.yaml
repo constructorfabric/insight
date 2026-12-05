@@ -15,7 +15,6 @@ spec:
         {{- include "insight-v3-core.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        # Platform CM arrives via envFrom; roll pods when its observability inputs change.
         checksum/observability: {{ default dict (default dict .Values.global).observability | toYaml | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -64,9 +63,6 @@ spec:
             - name: APP__gears__insight_v3_core__config__alerts__redis_url
               value: {{ printf "redis://%s:%v" $host $redis.port | quote }}
             {{- if $redis.passwordSecret }}
-            # SAFETY: the password travels as its own setting and the service joins it to
-            # the URL percent-encoded, so any character is fine and it is never copied
-            # into another Secret.
             - name: APP__gears__insight_v3_core__config__alerts__redis_password
               valueFrom:
                 secretKeyRef:
@@ -82,6 +78,8 @@ spec:
               value: "0.0.0.0:{{ .Values.mcp.port }}"
             - name: APP__gears__insight_v3_core__config__mcp__public_url
               value: {{ required "global.mcp.publicUrl is required when MCP is enabled" .Values.global.mcp.publicUrl | quote }}
+            - name: APP__gears__insight_v3_core__config__mcp__jwks_url
+              value: {{ tpl ((((.Values.global).mcp).jwksUrl) | default "") . | quote }}
             - name: APP__gears__insight_v3_core__config__mcp__allow_insecure_private_network
               value: {{ or (((.Values.global).mcp).allowInsecurePrivateNetwork) .Values.mcp.allowInsecurePrivateNetwork | quote }}
             {{- end }}
@@ -103,6 +101,11 @@ spec:
               mountPath: /app/data
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.serviceKey.secret }}
+            - name: service-key
+              mountPath: /keys
+              readOnly: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -126,3 +129,12 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.serviceKey.secret }}
+        - name: service-key
+          secret:
+            secretName: {{ .Values.serviceKey.secret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "serviceKey.key is required with serviceKey.secret" .Values.serviceKey.key | quote }}
+                path: insight-v3.key.pem
+        {{- end }}

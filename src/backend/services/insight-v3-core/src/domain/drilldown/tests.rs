@@ -6,15 +6,19 @@ use super::paged::wrap;
 use super::*;
 use crate::domain::query::metric_query::{
     ColumnKind, FilterBind, MetricQuery, People, RECORD_COLUMN, TWIN_COLUMN, TableEngine,
+    carried_column,
 };
-use crate::domain::query::time_window::Window;
+use crate::domain::query::time_window::{RequestedRange, Window};
 
 fn column(key: &str, kind: ColumnKind) -> Column {
     Column {
         key: key.to_owned(),
+        label: None,
         kind,
         percent: false,
         exact: false,
+        unit: None,
+        currency: None,
     }
 }
 
@@ -33,8 +37,6 @@ fn sort(key: &str, descending: bool) -> Sort {
     }
 }
 
-/// A key over `columns()` ordered by `day`: the flag, the day, then every
-/// column as text.
 fn a_key() -> CursorKey {
     CursorKey {
         flag: false,
@@ -77,9 +79,6 @@ fn the_key_leads_with_the_blank_flag_and_ends_with_every_column_as_text() {
     );
 }
 
-/// A blank cell sits past every filled one whichever way the column runs:
-/// the flag that leads the key is inverted under a downward order. For a
-/// number, a cell that is not a finite number is blank too.
 #[test]
 fn a_number_is_compared_as_a_number_and_a_downward_order_runs_every_element_down() {
     let order = OrderKey::build(&columns(), &sort("total", true), &[]);
@@ -163,8 +162,6 @@ fn a_downward_order_resumes_past_the_cursor_with_the_opposite_comparison() {
     );
 }
 
-/// A key the order did not issue would reach the warehouse as a comparison
-/// it refuses, and that refusal would read as ours. It is the caller's.
 #[test]
 fn a_key_that_does_not_fit_the_order_is_refused_before_it_is_bound() {
     let by_text = OrderKey::build(&columns(), &sort("day", false), &[]);
@@ -265,6 +262,19 @@ fn a_row_is_presented_without_the_working_cells_and_with_its_numbers_as_numbers(
 }
 
 #[test]
+fn a_whole_number_above_i64_keeps_every_digit_when_presented() {
+    let row = json!({ "day": "2026-09-01", "total": "18446744073709551615" });
+    let row = row.as_object().cloned().unwrap_or_default();
+
+    let shown = presented(row, &columns(), &[]);
+
+    assert_eq!(
+        shown.get("total"),
+        Some(&serde_json::Value::Number(u64::MAX.into()))
+    );
+}
+
+#[test]
 fn the_names_the_wrapper_writes_are_kept_from_a_metrics_columns() {
     for (name, reserved) in [
         ("__drilldown_flag", true),
@@ -298,7 +308,6 @@ fn a_cursor_survives_the_round_trip_and_refuses_what_it_did_not_issue() {
     assert!(matches!(decode(&other_version), Err(CursorError::Version)));
 }
 
-/// Everything one page is bound to, so a case can vary one input.
 struct Bound {
     name: &'static str,
     body: serde_json::Value,
@@ -311,7 +320,7 @@ struct Bound {
 
 impl Bound {
     fn digest(&self) -> String {
-        fingerprint(
+        fingerprint(&(
             self.name,
             &self.body,
             Some(self.range),
@@ -319,7 +328,7 @@ impl Bound {
             &self.window,
             &self.sort,
             &self.columns,
-        )
+        ))
     }
 }
 
@@ -340,10 +349,10 @@ fn the_fingerprint_moves_with_anything_a_page_is_bound_to() {
     let base = a_bound_page().digest();
     assert_eq!(base, a_bound_page().digest());
 
-    let unbounded = Window::Requested {
-        bounds: crate::domain::query::time_window::Bounds::Unbounded,
-        grain: None,
-    };
+    let unbounded = RequestedRange::AllTime
+        .resolve(chrono::DateTime::UNIX_EPOCH)
+        .unwrap_or_else(|error| panic!("an unbounded range resolves: {error}"))
+        .unbucketed();
     let cases = [
         (
             "the metric's name",
@@ -411,7 +420,25 @@ fn a_page_asked_for_in_no_order_takes_the_metrics_own_or_the_first_column() {
     assert_eq!(default_sort(Some(&gone), &columns()), sort("day", false));
 }
 
+#[test]
+fn a_record_page_runs_newest_first_else_in_the_drilldown_order() {
+    let mut clocked = columns();
+    clocked.insert(0, column("time", ColumnKind::Date));
+    let own = Some(("total", false));
+
+    assert_eq!(records::newest_first(own, &clocked), sort("time", true));
+    assert_eq!(records::newest_first(own, &columns()), sort("total", false));
+    assert_eq!(records::newest_first(None, &columns()), sort("day", false));
+}
+
 fn compiled(value: serde_json::Value) -> crate::domain::query::metric_query::CompiledQuery {
+    carrying(value, &[])
+}
+
+fn carrying(
+    value: serde_json::Value,
+    carried: &[&str],
+) -> crate::domain::query::metric_query::CompiledQuery {
     let metric: MetricQuery =
         serde_json::from_value(value).unwrap_or_else(|error| panic!("valid metric: {error}"));
 
@@ -421,6 +448,7 @@ fn compiled(value: serde_json::Value) -> crate::domain::query::metric_query::Com
             &Window::legacy(),
             TableEngine::Other,
             None,
+            carried,
         )
         .unwrap_or_else(|error| panic!("compiles: {error}"))
 }
@@ -442,7 +470,7 @@ fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
     let inner = grouped_over_a_table();
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, binds) = wrap(&inner, &order, None, 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], None, 2, &columns()[..2]);
 
     assert!(sql.starts_with("SELECT __m.*, "), "{sql}");
     assert!(sql.contains(" FROM (SELECT "), "{sql}");
@@ -457,8 +485,6 @@ fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
     assert!(matches!(binds.as_slice(), [FilterBind::Str(repo)] if repo == "app"));
 }
 
-/// The inner query binds first because it is written first: a cursor bound
-/// ahead of a filter would take the filter's value and shift the rest.
 #[test]
 fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
     let inner = grouped_over_a_table();
@@ -469,7 +495,7 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
         ties: vec!["2026-09-01".to_owned(), "2".to_owned()],
     };
 
-    let (sql, binds) = wrap(&inner, &order, Some(&key), 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], Some(&key), 2, &columns()[..2]);
 
     assert!(sql.contains(") AS __m WHERE tuple("), "{sql}");
     assert!(matches!(
@@ -479,9 +505,6 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
     ));
 }
 
-/// Rows a warehouse table cannot tell apart are counted off before the
-/// page is cut, so a hundred and fifty of one kind come back as a hundred
-/// and then fifty, not as a hundred and then nothing.
 #[test]
 fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     let inner = compiled(json!({
@@ -495,7 +518,7 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     assert_eq!(inner.hidden(), [TWIN_COLUMN]);
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(
@@ -513,4 +536,93 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     let grouped = grouped_over_a_table();
     assert!(!grouped.numbered());
     assert!(grouped.hidden().is_empty());
+}
+
+#[test]
+fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidden() {
+    let inner = carrying(
+        json!({
+            "table": "events",
+            "fields": [
+                { "column": "day", "type": "string", "as_name": "day" },
+                { "column": "lines", "type": "int", "as_name": "total" }
+            ]
+        }),
+        &["insight_source_id", "commit_hash"],
+    );
+    let source = carried_column("insight_source_id");
+    let hash = carried_column("commit_hash");
+    assert_eq!(
+        inner.hidden(),
+        [source.as_str(), hash.as_str(), TWIN_COLUMN]
+    );
+    assert!(
+        inner
+            .sql()
+            .contains(&format!("toString(`commit_hash`) AS `{hash}`")),
+        "{}",
+        inner.sql()
+    );
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+
+    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
+
+    assert!(
+        sql.contains(&format!(
+            "PARTITION BY __i.`day`, __i.`total`, __i.`{source}`, __i.`{hash}`)"
+        )),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(&format!(
+            "ifNull(toString(__m.`{hash}`), '') AS `__drilldown_tie3`"
+        )),
+        "{sql}"
+    );
+    assert!(is_reserved(&hash));
+}
+
+#[test]
+fn a_read_that_joins_a_person_carries_the_keys_of_its_own_table() {
+    let inner = carrying(
+        json!({
+            "table": "silver.class_git_commits",
+            "fields": [
+                { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+                { "column": "message", "type": "string", "as_name": "title" }
+            ]
+        }),
+        &["commit_hash"],
+    );
+
+    assert!(
+        inner.sql().contains(&format!(
+            "toString(`__f`.`commit_hash`) AS `{}`",
+            carried_column("commit_hash")
+        )),
+        "{}",
+        inner.sql()
+    );
+}
+
+#[test]
+fn a_grouped_read_carries_no_record_keys() {
+    let grouped = carrying(
+        json!({
+            "table": "events",
+            "fields": [
+                { "column": "day", "type": "string", "as_name": "day" },
+                { "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }
+            ],
+            "group_by": ["day"]
+        }),
+        &["insight_source_id"],
+    );
+
+    assert!(grouped.hidden().is_empty());
+    assert!(
+        !grouped.sql().contains(&carried_column("insight_source_id")),
+        "{}",
+        grouped.sql()
+    );
 }

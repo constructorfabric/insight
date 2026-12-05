@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::metric_definitions::MetricDefinition;
@@ -44,8 +45,6 @@ pub(crate) enum ReportQueryError {
     InvalidResultShape,
 }
 
-/// What one metric's query answered: its values, or that a relation it reads
-/// has not been built yet.
 #[derive(Debug)]
 pub(crate) enum ReportMetricRead {
     Values(ReportMetricValues),
@@ -59,11 +58,12 @@ pub(crate) trait ReportQueryRunner: Sync {
 
 pub(crate) struct ClickHouseReportQueryRunner<'a> {
     client: &'a insight_clickhouse::Client,
+    ctx: &'a SecurityContext,
 }
 
 impl<'a> ClickHouseReportQueryRunner<'a> {
-    pub(crate) fn new(client: &'a insight_clickhouse::Client) -> Self {
-        Self { client }
+    pub(crate) fn new(client: &'a insight_clickhouse::Client, ctx: &'a SecurityContext) -> Self {
+        Self { client, ctx }
     }
 }
 
@@ -73,6 +73,7 @@ impl ReportQueryRunner for ClickHouseReportQueryRunner<'_> {
         let log_comment = format!("report:timeseries:{}", query.metric_key);
         let rows = match fetch_json_rows::<TimeseriesQueryRow>(
             self.client,
+            self.ctx,
             &query.compiled.sql,
             &query.compiled.params,
             QueryKind::Report,
@@ -81,8 +82,6 @@ impl ReportQueryRunner for ClickHouseReportQueryRunner<'_> {
         .await
         {
             Ok(rows) => rows,
-            // The one classifier, shared with every other read, so a message
-            // can never map to two different classes.
             Err(error) if matches!(error.class(), ErrorClass::RelationMissing) => {
                 return Ok(ReportMetricRead::NotReady(
                     NotReadyReason::SourceRelationMissing,
@@ -127,19 +126,14 @@ impl ReportQueryRunner for ClickHouseReportQueryRunner<'_> {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "query scope is explicit at the compiler boundary"
-)]
 pub(crate) fn compile_report_metric_query(
     metric_index: usize,
     metric: &MetricDefinition,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     subject: &ReportQuerySubject,
     from: NaiveDate,
     to: NaiveDate,
     bucket: ReportBucket,
-    enforce_tenant_scope: bool,
 ) -> ReportMetricQuery {
     let entity = match &subject {
         ReportQuerySubject::People(ids) => ValidatedEntitySelection::Person { ids: ids.clone() },
@@ -156,15 +150,7 @@ pub(crate) fn compile_report_metric_query(
         ReportBucket::Quarter => QueryBucket::Quarter,
         ReportBucket::Year => QueryBucket::Year,
     };
-    let compiled = compile_report_timeseries_query(
-        metric,
-        tenant_id,
-        entity,
-        from,
-        to,
-        enforce_tenant_scope,
-        bucket,
-    );
+    let compiled = compile_report_timeseries_query(metric, ctx, entity, from, to, bucket);
 
     ReportMetricQuery {
         metric_index,
@@ -194,12 +180,11 @@ mod tests {
         let query = compile_report_metric_query(
             3,
             &metric(),
-            tenant_id,
+            &crate::domain::metric_results::test_ctx(tenant_id),
             &ReportQuerySubject::People(vec![person_id]),
             date("2026-01-10"),
             date("2026-06-20"),
             ReportBucket::Quarter,
-            true,
         );
 
         assert!(

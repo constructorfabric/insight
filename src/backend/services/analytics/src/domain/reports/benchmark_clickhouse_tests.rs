@@ -20,7 +20,6 @@ use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, CustomObservationSql, MetricFormat, MetricInput,
     MetricInputRole, ObservationSource, RatioDenominatorAggregation,
 };
-use crate::infra::query::fetch_json_rows;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
 const TENANT_ID: Uuid = Uuid::from_u128(9);
@@ -114,7 +113,7 @@ async fn clickhouse_report_generation_benchmark() -> anyhow::Result<()> {
     let peak_temp_bytes = temp.finish();
     let measurements = results.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
 
-    client.query("SYSTEM FLUSH LOGS").execute().await?;
+    client.system_query("SYSTEM FLUSH LOGS").execute().await?;
     let query_summary = query_summary(&client, &log_prefix).await?;
     let rows = measurements.iter().map(|value| value.rows).sum::<u64>();
     let cells = measurements.iter().map(|value| value.cells).sum::<u64>();
@@ -213,7 +212,8 @@ async fn run_case(
         telemetry,
         generation_permit,
     )?;
-    let runner = ClickHouseReportQueryRunner::new(client);
+    let ctx = crate::domain::metric_results::test_ctx(TENANT_ID);
+    let runner = ClickHouseReportQueryRunner::new(client, &ctx);
 
     let execution_started = Instant::now();
     execute_report(
@@ -221,8 +221,7 @@ async fn run_case(
         &plan,
         &profiles,
         ReportExecutionContext {
-            tenant_id: TENANT_ID,
-            enforce_tenant_scope: true,
+            ctx: crate::domain::metric_results::test_ctx(TENANT_ID),
         },
         &runner,
         sink,
@@ -262,7 +261,10 @@ fn apply_synthetic_observations(
         metric.base.format = MetricFormat::Decimal;
         let value = MetricInput {
             role: MetricInputRole::Value,
-            observation: ObservationSource::Custom(CustomObservationSql::new(sql.clone())),
+            observation: ObservationSource::Custom(
+                CustomObservationSql::new(sql.clone())
+                    .unwrap_or_else(|reason| panic!("fixture SQL must pass the gate: {reason}")),
+            ),
             source_key: "benchmark".to_owned(),
             measure_key: "value".to_owned(),
             alias_collapse: AliasCollapse::Sum,
@@ -288,7 +290,7 @@ fn synthetic_observation_sql(people: usize, periods: usize) -> String {
     let rows = people.saturating_mul(periods);
     format!(
         "SELECT \
-         '{TENANT_ID}' AS tenant_id, \
+         '{TENANT_ID}' AS insight_tenant_id, \
          'benchmark' AS source_key, \
          'person' AS entity_type, \
          concat('00000000-0000-0000-0000-', leftPad(toString(intDiv(number, {periods}) + 1), 12, '0')) AS entity_id, \
@@ -306,9 +308,9 @@ async fn query_summary(
     client: &insight_clickhouse::Client,
     log_prefix: &str,
 ) -> anyhow::Result<QueryLogSummary> {
-    let rows = fetch_json_rows::<QueryLogSummary>(
-        client,
-        "SELECT \
+    let bytes = client
+        .system_query(
+            "SELECT \
          count() AS queries, \
          sum(read_rows) AS read_rows, \
          sum(written_rows) AS written_rows, \
@@ -317,15 +319,17 @@ async fn query_summary(
          max(query_duration_ms) AS max_query_duration_ms \
          FROM system.query_log \
          WHERE type = 'QueryFinish' AND startsWith(log_comment, ?)",
-        &[log_prefix.to_owned()],
-        crate::infra::metrics::QueryKind::Report,
-        "benchmark:report-query-summary",
-    )
-    .await?;
+        )
+        .bind(log_prefix)
+        .fetch_bytes("JSONEachRow")?
+        .collect()
+        .await?;
 
-    rows.into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("ClickHouse query log summary was empty"))
+    let line = bytes
+        .split(|&byte| byte == b'\n')
+        .find(|line| !line.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("ClickHouse query log summary was empty"))?;
+    Ok(serde_json::from_slice(line)?)
 }
 
 fn client_or_skip() -> Option<insight_clickhouse::Client> {

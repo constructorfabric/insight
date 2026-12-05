@@ -1,30 +1,14 @@
-//! Depth-bounded org subchart reads (recursive CTEs over `org_chart`).
-//!
-//! (#348 / #344), plus the visibility predicate. Every query is a
-//! `WITH RECURSIVE` traversal, and the latest-observation pass uses
-//! `ROW_NUMBER()`; neither construct has a `toolkit-db` builder or raw-SQL path,
-//! so we run raw SQL on the self-managed pool (see `infra::db` module docs +
-//! constructorfabric/gears-rust#4239). The SQL uses named `@params` that
-//! repeat on every recursion level, expanded to positional `?` via
-//! [`super::sql_named::bind_named`]. Values are bound parameters (never
-//! interpolated) and the tenant is always pinned in the `WHERE`.
-//!
-//! Result rows are flat (`person_id`, `parent_person_id`, the four attribute
-//! fields); the tree is assembled in [`crate::domain::subchart`] — this layer
-//! returns a flat set, the domain builds the tree. Roots always surface with
-//! `parent_person_id IS NULL`.
-
 use sea_orm::prelude::DateTime;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::tenant_of;
 use crate::config::VisibilityPolicy;
 
-use super::sql_named::bind_named;
+use super::sql_named::{bind_named, named_list};
+use super::visible_set_sql::{AsOf, WildcardArm, in_force, visible_set_cte};
 
-/// One flat node of a subchart traversal. `parent_person_id` is `None` for a
-/// root (the anchor row / a forest top). The four attribute fields are the
-/// latest observation of that `value_type`, or `None` when none exists.
 #[derive(Debug, Clone)]
 pub struct SubchartFlatNode {
     pub person_id: Uuid,
@@ -48,71 +32,27 @@ fn row_to_flat(r: &sea_orm::QueryResult) -> anyhow::Result<SubchartFlatNode> {
     })
 }
 
-/// Predicate "can `viewer_person_id` see `target_person_id`?" as of `valid_at`
-/// (`None` = right now). A single recursive CTE that unions the viewer, their active grant targets, the target itself
-/// when a whole-tenant (wildcard) grant exists, and every `org_chart` descendant
-/// of anyone already visible. The final check is a `SELECT 1 … LIMIT 1`
-/// presence probe (truthiness = row present) rather than `SELECT EXISTS(…)`,
-/// matching the
-/// `roles_repo::has_active_role` convention so it maps cleanly through SeaORM
-/// regardless of how the driver types an `EXISTS` scalar.
-///
-/// # Errors
-///
-/// Returns an error if the query fails.
+/// A `LIMIT 1` probe, not `SELECT EXISTS`, for the decode reason `roles_repo::has_active_role` gives.
 pub async fn is_target_in_visible_set(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     target_person_id: Uuid,
     org_source_type: &str,
     valid_at: Option<DateTime>,
     policy: VisibilityPolicy,
 ) -> anyhow::Result<bool> {
-    const SQL: &str = r"
-        WITH RECURSIVE visible_set (person_id) AS (
-            SELECT @viewer_person_id
-            UNION
-            SELECT viewed_person_id
-            FROM visibility
-            WHERE insight_tenant_id = @tenant_id
-              AND viewer_person_id  = @viewer_person_id
-              AND viewed_person_id  IS NOT NULL
-              AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-            UNION
-            -- SAFETY: scoped to the tenant's persons, not to the id asked
-            -- about — an unscoped arm confirms any UUID a caller can type.
-            SELECT person_id
-            FROM persons
-            WHERE insight_tenant_id = @tenant_id
-              AND person_id         = @target_person_id
-              AND (@flat_tenant OR EXISTS (
-                  SELECT 1 FROM visibility
-                  WHERE insight_tenant_id = @tenant_id
-                    AND viewer_person_id  = @viewer_person_id
-                    AND viewed_person_id  IS NULL
-                    AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-                    AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-              ))
-            UNION
-            SELECT oc.child_person_id
-            FROM visible_set vs
-            JOIN org_chart oc
-              ON  oc.parent_person_id    = vs.person_id
-              AND oc.insight_tenant_id   = @tenant_id
-              AND oc.insight_source_type = @org_source_type
-              AND oc.valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (oc.valid_to IS NULL OR oc.valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-        )
-        SELECT 1 FROM visible_set WHERE person_id = @target_person_id LIMIT 1
-    ";
+    let sql = format!(
+        "WITH RECURSIVE {}\n        SELECT 1 FROM visible_set WHERE person_id = @target_person_id LIMIT 1",
+        visible_set_cte(AsOf::ValidAtOrNow, WildcardArm::OnlyTheTarget)
+    );
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
-        SQL,
+        &sql,
         &[
             ("viewer_person_id", bytes(viewer_person_id)),
-            ("tenant_id", bytes(tenant_id)),
+            ("tenant_id", tenant_id.into()),
             ("valid_at", valid_at.into()),
             ("target_person_id", bytes(target_person_id)),
             ("org_source_type", org_source_type.into()),
@@ -130,118 +70,61 @@ pub async fn is_target_in_visible_set(
     Ok(row.is_some())
 }
 
-/// True if `viewer_person_id` currently holds a whole-tenant (wildcard) grant,
-/// meaning the CTEs below would union the whole tenant and a caller may skip the
-/// traversal. Lives here because its validity window must stay identical to
-/// their wildcard arm; `visibility_repo`'s `valid_to IS NULL` would also accept
-/// a future-dated grant.
-///
-/// # Errors
-///
-/// Returns an error if the query fails.
 pub async fn has_wildcard_grant(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
 ) -> anyhow::Result<bool> {
-    const SQL: &str = r"
+    let sql = format!(
+        r"
         SELECT 1
         FROM visibility
         WHERE insight_tenant_id = ?
           AND viewer_person_id  = ?
           AND viewed_person_id  IS NULL
-          AND valid_from <= UTC_TIMESTAMP(6)
-          AND (valid_to IS NULL OR valid_to > UTC_TIMESTAMP(6))
+          AND {}
         LIMIT 1
-    ";
+    ",
+        in_force("", AsOf::Now)
+    );
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
-        SQL,
-        [bytes(tenant_id), bytes(viewer_person_id)],
+        &sql,
+        [tenant_id.into(), bytes(viewer_person_id)],
     );
 
     Ok(db.query_one_raw(stmt).await?.is_some())
 }
 
-/// Batch form of [`is_target_in_visible_set`]: the same union, computed once and
-/// joined against `candidates` instead of traversed per candidate. Authorization
-/// has no point-in-time lens, so `valid_at` is fixed at `UTC_TIMESTAMP(6)`.
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored `person_id` is not 16 bytes.
 pub async fn visible_targets(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     candidates: &[Uuid],
     org_source_type: &str,
     policy: VisibilityPolicy,
 ) -> anyhow::Result<Vec<Uuid>> {
-    const SQL: &str = r"
-        WITH RECURSIVE visible_set (person_id) AS (
-            SELECT @viewer_person_id
-            UNION
-            SELECT viewed_person_id
-            FROM visibility
-            WHERE insight_tenant_id = @tenant_id
-              AND viewer_person_id  = @viewer_person_id
-              AND viewed_person_id  IS NOT NULL
-              AND valid_from <= UTC_TIMESTAMP(6)
-              AND (valid_to IS NULL OR valid_to > UTC_TIMESTAMP(6))
-            UNION
-            SELECT DISTINCT person_id
-            FROM persons
-            WHERE insight_tenant_id = @tenant_id
-              AND (@flat_tenant OR EXISTS (
-                  SELECT 1 FROM visibility
-                  WHERE insight_tenant_id = @tenant_id
-                    AND viewer_person_id  = @viewer_person_id
-                    AND viewed_person_id  IS NULL
-                    AND valid_from <= UTC_TIMESTAMP(6)
-                    AND (valid_to IS NULL OR valid_to > UTC_TIMESTAMP(6))
-              ))
-            UNION
-            SELECT oc.child_person_id
-            FROM visible_set vs
-            JOIN org_chart oc
-              ON  oc.parent_person_id    = vs.person_id
-              AND oc.insight_tenant_id   = @tenant_id
-              AND oc.insight_source_type = @org_source_type
-              AND oc.valid_from <= UTC_TIMESTAMP(6)
-              AND (oc.valid_to IS NULL OR oc.valid_to > UTC_TIMESTAMP(6))
-        )
-        SELECT person_id FROM visible_set WHERE person_id IN (@candidates)
-    ";
+    let sql = format!(
+        "WITH RECURSIVE {}\n        SELECT person_id FROM visible_set WHERE person_id IN (@candidates)",
+        visible_set_cte(AsOf::Now, WildcardArm::EveryTenantPerson)
+    );
 
+    let tenant_id = tenant_of(ctx)?;
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
 
-    let names = (0..candidates.len())
-        .map(|i| format!("cand_{i}"))
-        .collect::<Vec<_>>();
-    let list = names
-        .iter()
-        .map(|name| format!("@{name}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let (list, mut params) = named_list("candidate", candidates.iter().copied().map(bytes));
+    params.extend([
+        ("viewer_person_id".to_owned(), bytes(viewer_person_id)),
+        ("tenant_id".to_owned(), tenant_id.into()),
+        ("org_source_type".to_owned(), org_source_type.into()),
+        ("flat_tenant".to_owned(), policy.is_flat().into()),
+    ]);
 
-    let mut params: Vec<(&str, Value)> = vec![
-        ("viewer_person_id", bytes(viewer_person_id)),
-        ("tenant_id", bytes(tenant_id)),
-        ("org_source_type", org_source_type.into()),
-        ("flat_tenant", policy.is_flat().into()),
-    ];
-    params.extend(
-        names
-            .iter()
-            .zip(candidates)
-            .map(|(name, id)| (name.as_str(), bytes(*id))),
-    );
-
-    let (sql, values) = bind_named(&SQL.replace("@candidates", &list), &params)?;
+    let (sql, values) = bind_named(&sql.replace("@candidates", &list), &params)?;
 
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
@@ -259,19 +142,10 @@ pub async fn visible_targets(
         .collect()
 }
 
-/// Depth-bounded subtree rooted at `root_person_id`: a recursive descent over
-/// `org_chart` (anchor = the root with a NULL parent) joined to a
-/// `ROW_NUMBER()` latest-observation
-/// pass. `max_depth = None` = unbounded (bounded by MariaDB's
-/// `cte_max_recursion_depth`). The caller gates visibility on the root before
-/// calling this (see [`is_target_in_visible_set`]).
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored id is not 16 bytes.
+/// `max_depth = None` is bounded only by MariaDB's `cte_max_recursion_depth`.
 pub async fn get_subchart_flat(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     root_person_id: Uuid,
     source_type: &str,
     max_depth: Option<i32>,
@@ -322,11 +196,12 @@ pub async fn get_subchart_flat(
         ORDER BY s.depth, s.person_id
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
         SQL,
         &[
             ("root_person_id", bytes(root_person_id)),
-            ("tenant_id", bytes(tenant_id)),
+            ("tenant_id", tenant_id.into()),
             ("source_type", source_type.into()),
             ("valid_at", valid_at.into()),
             ("max_depth", max_depth.into()),
@@ -343,59 +218,18 @@ pub async fn get_subchart_flat(
     rows.iter().map(row_to_flat).collect()
 }
 
-/// Forest variant: every root the `viewer_person_id` can see, one subtree per
-/// visible top of the source's org chart (`visible_set` → `in_source` →
-/// `roots` → `subtree` → `latest_obs`). Roots surface with `parent_person_id IS NULL` regardless of
-/// their stored row; singleton orphans (no children in the source) are dropped
-/// by the `roots` CTE's `EXISTS` guard.
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored id is not 16 bytes.
-#[expect(clippy::too_many_lines)] // one verbatim multi-CTE SQL const dominates
+#[expect(clippy::too_many_lines)] // one multi-CTE SQL statement dominates
 pub async fn get_forest_flat(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     viewer_person_id: Uuid,
     source_type: &str,
     max_depth: Option<i32>,
     valid_at: Option<DateTime>,
     policy: VisibilityPolicy,
 ) -> anyhow::Result<Vec<SubchartFlatNode>> {
-    const SQL: &str = r"
-        WITH RECURSIVE
-        visible_set (person_id) AS (
-            SELECT @viewer_person_id
-            UNION
-            SELECT viewed_person_id
-            FROM visibility
-            WHERE insight_tenant_id = @tenant_id
-              AND viewer_person_id  = @viewer_person_id
-              AND viewed_person_id  IS NOT NULL
-              AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-            UNION
-            SELECT DISTINCT person_id FROM persons
-            WHERE insight_tenant_id = @tenant_id
-              AND (@flat_tenant OR EXISTS (
-                  SELECT 1 FROM visibility
-                  WHERE insight_tenant_id = @tenant_id
-                    AND viewer_person_id  = @viewer_person_id
-                    AND viewed_person_id  IS NULL
-                    AND valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-                    AND (valid_to IS NULL OR valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-              ))
-            UNION
-            SELECT oc.child_person_id
-            FROM visible_set vs
-            JOIN org_chart oc
-              ON  oc.parent_person_id    = vs.person_id
-              AND oc.insight_tenant_id   = @tenant_id
-              AND oc.insight_source_type = @source_type
-              AND oc.valid_from <= COALESCE(@valid_at, UTC_TIMESTAMP(6))
-              AND (oc.valid_to IS NULL OR oc.valid_to > COALESCE(@valid_at, UTC_TIMESTAMP(6)))
-        ),
-        in_source AS (
+    let sql = format!(
+        "WITH RECURSIVE {},\n        in_source AS (
             SELECT DISTINCT vs.person_id
             FROM visible_set vs
             JOIN org_chart oc
@@ -469,15 +303,19 @@ pub async fn get_forest_flat(
           ON l.person_id = s.person_id AND l.rn = 1
         GROUP BY s.person_id, s.parent_person_id, s.depth
         ORDER BY s.depth, s.person_id
-    ";
+    ",
+        visible_set_cte(AsOf::ValidAtOrNow, WildcardArm::EveryTenantPerson)
+    );
 
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = bind_named(
-        SQL,
+        &sql,
         &[
             ("viewer_person_id", bytes(viewer_person_id)),
-            ("tenant_id", bytes(tenant_id)),
+            ("tenant_id", tenant_id.into()),
             ("valid_at", valid_at.into()),
             ("source_type", source_type.into()),
+            ("org_source_type", source_type.into()),
             ("max_depth", max_depth.into()),
             ("flat_tenant", policy.is_flat().into()),
         ],
@@ -493,7 +331,6 @@ pub async fn get_forest_flat(
     rows.iter().map(row_to_flat).collect()
 }
 
-/// UUID → big-endian `BINARY(16)` bound value.
 fn bytes(id: Uuid) -> Value {
     id.as_bytes().to_vec().into()
 }

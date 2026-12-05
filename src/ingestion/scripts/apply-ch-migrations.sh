@@ -111,6 +111,10 @@ for database in bronze_claude_admin bronze_figma bronze_github_copilot bronze_op
 done
 drop_retired_table_if_empty insight raw_data
 drop_retired_table_if_empty identity aliases
+# INVARIANT: bronze of zendesk connector 2.x, which 3.0.0 no longer writes; each drops only while empty.
+for table in support_tickets support_ticket_ids support_agents support_ticket_events zendesk_satisfaction_ratings; do
+  drop_retired_table_if_empty bronze_zendesk "${table}"
+done
 # INVARIANT: can fire at the floor: any dropped materialized view leaves its inner table behind.
 drop_orphaned_inner_tables insight
 
@@ -120,7 +124,7 @@ echo "=== Healing Jira bronze issue identity ==="
 # `id_readable`, the key at fetch time. The id is recovered from the two issue
 # streams, read WITHOUT FINAL: an issue's superseded rows may still map a key it
 # no longer answers to. The pairs are joined in a SELECT and the table is
-# rebuilt from the result, keyed by (tenant_id, source_id, id_readable) because
+# rebuilt from the result, keyed by (tenant, source, id_readable) because
 # one bronze holds every connector instance. Worklogs prefer Jira's own
 # `issueId`. Guarded on the rows it would change, so a converged warehouse pays
 # one SELECT per table and nothing else.
@@ -251,20 +255,20 @@ SQL
 # delivered stays NULL forever, and counting it would re-run the rebuild on
 # every deploy. Worklogs carry Jira's own issueId and count whenever it is set.
 _jira_rows_needing_issue_id() {
-  local table="$1" own="0"
+  local table="$1" own="0" t=insight_tenant_id ti=insight_tenant_id tk=insight_tenant_id
   [[ "${table}" == "jira_worklogs" ]] && own="issueId IS NOT NULL"
   ch_scalar "$(printf "SELECT count() FROM bronze_jira.%s
           WHERE jira_id IS NULL
             AND (%s
-                 OR (id_readable IS NOT NULL AND tenant_id IS NOT NULL AND source_id IS NOT NULL
-                     AND (assumeNotNull(tenant_id), assumeNotNull(source_id), assumeNotNull(id_readable)) IN (
-                   SELECT assumeNotNull(tenant_id), assumeNotNull(source_id), assumeNotNull(id_readable)
+                 OR (id_readable IS NOT NULL AND ${t} IS NOT NULL AND insight_source_id IS NOT NULL
+                     AND (assumeNotNull(${t}), assumeNotNull(insight_source_id), assumeNotNull(id_readable)) IN (
+                   SELECT assumeNotNull(${ti}), assumeNotNull(insight_source_id), assumeNotNull(id_readable)
                    FROM bronze_jira.jira_issue
-                   WHERE tenant_id IS NOT NULL AND source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL
+                   WHERE ${ti} IS NOT NULL AND insight_source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL
                    UNION ALL
-                   SELECT assumeNotNull(tenant_id), assumeNotNull(source_id), assumeNotNull(id_readable)
+                   SELECT assumeNotNull(${tk}), assumeNotNull(insight_source_id), assumeNotNull(id_readable)
                    FROM bronze_jira.jira_issue_keys
-                   WHERE tenant_id IS NOT NULL AND source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL)))" \
+                   WHERE ${tk} IS NOT NULL AND insight_source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL)))" \
     "${table}" "${own}")"
 }
 
@@ -272,21 +276,22 @@ _jira_rows_needing_issue_id() {
 # of its ids, and the aggregate is where that choice is made rather than
 # whichever row the join below met first.
 _jira_issue_id_pairs() {
+  local ti=insight_tenant_id tk=insight_tenant_id
   cat <<SQL
-    SELECT tenant_id, source_id, id_readable, any(jira_id) AS jira_id
+    SELECT insight_tenant_id, insight_source_id, id_readable, any(jira_id) AS jira_id
     FROM
     (
-        SELECT assumeNotNull(tenant_id) AS tenant_id, assumeNotNull(source_id) AS source_id,
+        SELECT assumeNotNull(${ti}) AS insight_tenant_id, assumeNotNull(insight_source_id) AS insight_source_id,
                assumeNotNull(id_readable) AS id_readable, assumeNotNull(jira_id) AS jira_id
         FROM bronze_jira.jira_issue
-        WHERE tenant_id IS NOT NULL AND source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL
+        WHERE ${ti} IS NOT NULL AND insight_source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL
         UNION ALL
-        SELECT assumeNotNull(tenant_id) AS tenant_id, assumeNotNull(source_id) AS source_id,
+        SELECT assumeNotNull(${tk}) AS insight_tenant_id, assumeNotNull(insight_source_id) AS insight_source_id,
                assumeNotNull(id_readable) AS id_readable, assumeNotNull(jira_id) AS jira_id
         FROM bronze_jira.jira_issue_keys
-        WHERE tenant_id IS NOT NULL AND source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL
+        WHERE ${tk} IS NOT NULL AND insight_source_id IS NOT NULL AND id_readable IS NOT NULL AND jira_id IS NOT NULL
     )
-    GROUP BY tenant_id, source_id, id_readable
+    GROUP BY insight_tenant_id, insight_source_id, id_readable
 SQL
 }
 
@@ -296,17 +301,18 @@ SQL
 # keeps it, which is what makes the rebuild re-runnable, and `ANY` takes at
 # most one match, so the rebuild is row for row whatever the pairs hold.
 _jira_substream_issue_id_select() {
-  local table="$1" own="s.jira_id"
+  local table="$1" own="s.jira_id" t=insight_tenant_id pairs
   [[ "${table}" == "jira_worklogs" ]] && own="COALESCE(s.jira_id, s.issueId)"
+  pairs="$(_jira_issue_id_pairs)" || return 1
   cat <<SQL
 SELECT s.* REPLACE (COALESCE(${own}, nullIf(pairs.jira_id, '')) AS jira_id)
 FROM bronze_jira.${table} AS s
 LEFT ANY JOIN
 (
-$(_jira_issue_id_pairs)
+${pairs}
 ) AS pairs
-ON (assumeNotNull(s.tenant_id), assumeNotNull(s.source_id), assumeNotNull(s.id_readable))
- = (pairs.tenant_id, pairs.source_id, pairs.id_readable)
+ON (assumeNotNull(s.${t}), assumeNotNull(s.insight_source_id), assumeNotNull(s.id_readable))
+ = (pairs.insight_tenant_id, pairs.insight_source_id, pairs.id_readable)
 SQL
 }
 
@@ -539,9 +545,50 @@ ALTER TABLE ${db}.${table} MODIFY COLUMN attended_meeting_keys Array(String) AFT
 SQL
 }
 
+# Same positional invariant: external_meeting_keys follows attended_meeting_keys.
+# INVARIANT: repairs releases without #4426 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
+heal_collab_meeting_external_keys() {
+  local db="$1" table="$2"
+  ch_table_exists "$db" "$table" || return 0
+  echo "  ${db}.${table}"
+  run_ch <<SQL
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS external_meeting_keys Array(String) AFTER attended_meeting_keys;
+ALTER TABLE ${db}.${table} MODIFY COLUMN external_meeting_keys Array(String) AFTER attended_meeting_keys;
+SQL
+}
+
 heal_collab_meeting_table staging m365__collab_meeting_activity
 heal_collab_meeting_table staging zoom__collab_meeting_activity
 heal_collab_meeting_table silver class_collab_meeting_activity
+heal_collab_meeting_external_keys staging m365__collab_meeting_activity
+heal_collab_meeting_external_keys staging zoom__collab_meeting_activity
+heal_collab_meeting_external_keys silver class_collab_meeting_activity
+
+echo "=== Healing collab-chat contract schema ==="
+# Same positional invariant: collab chat rows gained the account triple after
+# data_source (Slack rows keyed by the Slack account). A row written before the
+# columns existed is keyed by its email, which the default states, until the
+# Slack descriptor's major bump rebuilds the Slack rows.
+# INVARIANT: repairs releases without #4320 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
+heal_collab_chat_account_table() {
+  local db="$1" table="$2"
+  ch_table_exists "$db" "$table" || return 0
+  echo "  ${db}.${table}"
+  run_ch <<SQL
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS account_source_type String DEFAULT 'email' AFTER data_source;
+ALTER TABLE ${db}.${table} MODIFY COLUMN account_source_type String DEFAULT 'email' AFTER data_source;
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS account_source_id String AFTER account_source_type;
+ALTER TABLE ${db}.${table} MODIFY COLUMN account_source_id String AFTER account_source_type;
+ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS account_id String AFTER account_source_id;
+ALTER TABLE ${db}.${table} MODIFY COLUMN account_id String AFTER account_source_id;
+SQL
+}
+
+heal_collab_chat_account_table staging m365__collab_chat_activity
+heal_collab_chat_account_table staging slack__collab_chat_activity
+heal_collab_chat_account_table staging slack__collab_chat_activity_messages
+heal_collab_chat_account_table staging zulip_proxy__collab_chat_activity
+heal_collab_chat_account_table silver class_collab_chat_activity
 
 echo "=== Healing git pull-request reported close-time column ==="
 # Same positional invariant: every projection feeding class_git_pull_requests
@@ -619,16 +666,16 @@ _GIT_PR_REPORTED_CLOSE_TARGETS=(
 # the legacy one by DECLARATION, not by whichever happened to be extracted
 # later — a clock is not a contract.
 _git_pr_reported_close_branch() {
-  local relation="$1" stream_rank="$2"
+  local relation="$1" stream_rank="$2" tenant=insight_tenant_id
   cat <<SQL
-    SELECT assumeNotNull(tenant_id) AS tenant_id,
-           assumeNotNull(source_id) AS source_id,
+    SELECT assumeNotNull(${tenant}) AS insight_tenant_id,
+           assumeNotNull(insight_source_id) AS insight_source_id,
            assumeNotNull(unique_key) AS unique_key,
            COALESCE(nullIf(merged_at, ''), nullIf(closed_at, ''), '') AS reported_close,
            toUInt8(${stream_rank}) AS stream_rank,
            _airbyte_extracted_at AS extracted_at
     FROM ${relation}
-    WHERE tenant_id IS NOT NULL AND source_id IS NOT NULL AND unique_key IS NOT NULL
+    WHERE ${tenant} IS NOT NULL AND insight_source_id IS NOT NULL AND unique_key IS NOT NULL
 SQL
 }
 
@@ -639,7 +686,7 @@ SQL
 # it on every deploy. The count and the INSERT read this one expression, so the
 # rows written and the rows counted cannot drift apart.
 _git_pr_rows_needing_reported_close() {
-  local db="$1" table="$2" eligible="$3" lookup="$4"
+  local db="$1" table="$2" eligible="$3" lookup="$4" tenant=insight_tenant_id source=insight_source_id
   cat <<SQL
 FROM
 (
@@ -651,10 +698,10 @@ LEFT JOIN
 (
 ${lookup}
 ) AS src
-ON (assumeNotNull(t.tenant_id), assumeNotNull(t.source_id), assumeNotNull(t.unique_key))
- = (src.tenant_id, src.source_id, src.unique_key)
+ON (assumeNotNull(t.${tenant}), assumeNotNull(t.${source}), assumeNotNull(t.unique_key))
+ = (src.insight_tenant_id, src.insight_source_id, src.unique_key)
 WHERE t.closed_on_reported IS NULL
-  AND t.unique_key IS NOT NULL AND t.tenant_id IS NOT NULL AND t.source_id IS NOT NULL
+  AND t.unique_key IS NOT NULL AND t.${tenant} IS NOT NULL AND t.${source} IS NOT NULL
   AND (${eligible})
   AND (coalesce(src.reported_close, '') != '' OR (t.state = 'CLOSED' AND t.closed_on IS NOT NULL))
 SQL
@@ -684,12 +731,12 @@ backfill_git_pr_reported_close() {
   # remaining tie — so the answer is a function of the data alone, not of
   # which part a merge happened to leave behind.
   lookup="$(cat <<SQL
-    SELECT tenant_id, source_id, unique_key,
+    SELECT insight_tenant_id, insight_source_id, unique_key,
            argMax(reported_close, (stream_rank, extracted_at, reported_close)) AS reported_close
     FROM
     (
 ${branches})
-    GROUP BY tenant_id, source_id, unique_key
+    GROUP BY insight_tenant_id, insight_source_id, unique_key
 SQL
 )"
 
@@ -914,7 +961,8 @@ heal_collab_document_visited_page_count silver class_collab_document_activity
 # Nullable(String) and Int64. A ReplacingMergeTree version column cannot
 # change sign in place, so a placeholder-shaped class goes only while it is
 # empty, for the next sync to create as the model does; one holding rows
-# keeps them, with the identity columns widened.
+# keeps them, with the identity columns widened. The tenant is String in both
+# shapes (heal_tenant_not_nullable).
 # INVARIANT: repairs the placeholder shape #1597 retired (main before 0.3.2); delete once every CH_FLOOR_RELEASES release runs it.
 heal_ai_overage_placeholder_shape() {
   local column version
@@ -925,7 +973,7 @@ heal_ai_overage_placeholder_shape() {
     drop_retired_table_if_empty silver class_ai_overage
     ch_table_exists silver class_ai_overage || return 0
   fi
-  for column in insight_tenant_id source_id email account_id data_source; do
+  for column in insight_source_id source_id email account_id data_source; do
     retype_column silver class_ai_overage "${column}" 'Nullable(String)'
   done
 }
@@ -955,5 +1003,84 @@ SQL
 }
 
 heal_zoom_participant_device_columns
+
+echo "=== Aligning the Slack users snapshot with slack__users_latest ==="
+# The snapshot refuses to append when its columns differ from its source.
+# The old shape kept bots and guests. A kept version mints its member as an account,
+# so the heal removes the versions that slack__users_latest now drops, before the guest flag goes.
+# INVARIANT: repairs releases without #4328 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
+# Only a bronze table that carries every column the subquery reads is consulted: an old connector's
+# `users` (keyed by `slack_user_id`, no `user_id`) can stand beside the snapshot while it holds rows.
+_slack_bronze_reads() {  # table column...
+  local table="$1" column
+  ch_table_exists bronze_slack "${table}" || return 1
+  shift
+  for column in insight_tenant_id insight_source_id user_id "$@"; do
+    [[ -n "$(ch_column_type bronze_slack "${table}" "${column}")" ]] || return 1
+  done
+}
+
+heal_slack_users_snapshot_columns() {
+  local is_guest_type tenant=insight_tenant_id source=insight_source_id
+  local excluded="coalesce(is_guest, false) OR user_id = 'USLACKBOT'"
+  ch_table_exists staging slack__users_snapshot || return 0
+  is_guest_type="$(ch_column_type staging slack__users_snapshot is_guest)"
+  echo "  staging.slack__users_snapshot"
+  if [[ -n "${is_guest_type}" ]]; then
+    if _slack_bronze_reads users_details is_guest date; then
+      excluded+=" OR (${tenant}, ${source}, user_id) IN (SELECT insight_tenant_id, insight_source_id, user_id FROM bronze_slack.users_details FINAL GROUP BY insight_tenant_id, insight_source_id, user_id HAVING argMax(coalesce(is_guest, false), date))"
+    fi
+    if _slack_bronze_reads users is_bot is_restricted is_ultra_restricted; then
+      excluded+=" OR (${tenant}, ${source}, user_id) IN (SELECT insight_tenant_id, insight_source_id, user_id FROM bronze_slack.users FINAL WHERE coalesce(is_bot, false) OR coalesce(is_restricted, false) OR coalesce(is_ultra_restricted, false))"
+    fi
+    run_ch <<SQL
+ALTER TABLE staging.slack__users_snapshot DELETE WHERE ${excluded} SETTINGS mutations_sync = 2;
+SQL
+  fi
+  run_ch <<'SQL'
+ALTER TABLE staging.slack__users_snapshot ADD COLUMN IF NOT EXISTS display_name Nullable(String) AFTER email;
+ALTER TABLE staging.slack__users_snapshot MODIFY COLUMN display_name Nullable(String) AFTER email;
+ALTER TABLE staging.slack__users_snapshot DROP COLUMN IF EXISTS is_guest, DROP COLUMN IF EXISTS is_billable_seat;
+SQL
+}
+
+heal_slack_users_snapshot_columns
+
+echo "=== Making insight_tenant_id non-Nullable in staging and silver ==="
+# Staging reads the Bronze tenant through bronze_tenant(), a non-Nullable
+# String; a relation built before that (or a snapshot, which copied the Bronze
+# Nullable(String) through `SELECT *`) keeps Nullable(String) for good. Which
+# relations hold it differs per installation, so system.columns lists them.
+# A NULL tenant has no valid value to take, and a sort-key column cannot be
+# retyped in place: both stop the deploy, naming the relation. The one-shot
+# tenant cutover (#116) left neither behind.
+# INVARIANT: repairs releases without #267 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
+heal_tenant_not_nullable() {
+  local relations db table in_key pending
+  relations="$(ch_rows "SELECT c.database, c.table, c.is_in_sorting_key
+    FROM system.columns AS c
+    INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table
+    WHERE c.database IN ('staging', 'silver') AND c.name = 'insight_tenant_id'
+      AND c.type = 'Nullable(String)' AND t.engine LIKE '%MergeTree'
+      AND c.table NOT LIKE '%\\_\\_tenant\\_backup%'
+    ORDER BY c.database, c.table FORMAT TSV")"
+  while IFS=$'\t' read -r db table in_key; do
+    [[ -n "${db}" ]] || continue
+    # WORKAROUND: after a String -> Nullable(String) retype, ClickHouse 25.7 reads
+    # IS NULL from the `.null` subcolumn and counts every row; read the column.
+    pending="$(ch_scalar "SELECT count() FROM ${db}.${table} WHERE insight_tenant_id IS NULL
+      SETTINGS optimize_functions_to_subcolumns = 0")"
+    if [[ "${pending}" -gt 0 || "${in_key}" != 0 ]]; then
+      echo "ERROR: ${db}.${table}.insight_tenant_id cannot become String: ${pending} NULL row(s), sort key: ${in_key}. Every row must carry the installation's tenant UUID." >&2
+      exit 1
+    fi
+    echo "  ${db}.${table}.insight_tenant_id: Nullable(String) -> String"
+    run_ch <<SQL
+ALTER TABLE ${db}.${table} MODIFY COLUMN insight_tenant_id String SETTINGS mutations_sync = 2;
+SQL
+  done <<< "${relations}"
+}
+
+heal_tenant_not_nullable
 
 echo "=== ClickHouse migrations complete ==="

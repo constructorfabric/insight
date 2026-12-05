@@ -59,7 +59,6 @@ struct NameRequest {
 
 impl toolkit::api::api_dto::RequestApiDto for NameRequest {}
 
-/// A folder as a dashboard's reader is told it holds the dashboard.
 pub(crate) fn holding_json(folder: &Folder) -> Value {
     json!({
         "id": folder.id.to_string(),
@@ -131,7 +130,6 @@ fn path_param(name: &str, description: &str) -> ParamSpec {
     ParamSpec::path(name).description(description)
 }
 
-/// A folder id in a path; one that cannot be an id names nothing.
 fn folder_id(raw: &str) -> Result<FolderId, CanonicalError> {
     FolderId::parse(raw).map_err(|_| {
         FolderApiError::not_found(format!("no folder has the id `{raw}`"))
@@ -156,6 +154,7 @@ pub(crate) fn register_routes(
             StatusCode::OK,
             "The folders, and how many visible dashboards are in none of them",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -171,6 +170,7 @@ pub(crate) fn register_routes(
         .json_request::<NameRequest>(openapi, "The folder's name")
         .json_response(StatusCode::CREATED, "The folder, with its id")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_409(openapi)
         .error_500(openapi)
@@ -188,6 +188,7 @@ pub(crate) fn register_routes(
         .json_request::<NameRequest>(openapi, "The folder's new name")
         .json_response(StatusCode::OK, "The folder under its new name")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -203,6 +204,7 @@ pub(crate) fn register_routes(
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Folder removed")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -235,6 +237,7 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
             "Whether the entry carries the folder's audience to the dashboard",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -253,6 +256,7 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
         .param(dashboard())
         .no_content_response(StatusCode::NO_CONTENT, "Not in the folder")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)

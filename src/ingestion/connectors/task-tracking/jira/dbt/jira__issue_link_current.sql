@@ -5,37 +5,37 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'allow_nullable_key': 1},
-    query_settings={'join_use_nulls': 1},
+    query_settings={
+        'join_use_nulls': 1,
+        'query_plan_join_swap_table': 'false',
+    },
     tags=['staging', 'jira']
 ) }}
 
 -- MEMORY. Same two-pass read as `jira__issue_field_snapshot`: the dedup
 -- resolves a raw id per issue in an aggregation carrying only that String, and
--- the JSON is read after joining back, one row per issue.
+-- the JSON is read through an `IN` filter on it, one row per issue.
 
-WITH winner AS (
+WITH issues AS (
     SELECT
-        source_id,
-        jira_id,
-        argMax(_airbyte_raw_id, _airbyte_extracted_at) AS raw_id
-    FROM {{ source('bronze_jira', 'jira_issue') }}
-    GROUP BY source_id, jira_id
-),
-
-issues AS (
-    SELECT
-        CAST(i.source_id AS String)                                   AS insight_source_id,
+        {{ bronze_tenant('i.insight_tenant_id') }}                    AS insight_tenant_id,
+        CAST(i.insight_source_id AS String)                                   AS insight_source_id,
         CAST(i.jira_id AS String)                                     AS issue_id,
         COALESCE(toString(i.id_readable), '')                         AS id_readable,
         toDateTime64(i._airbyte_extracted_at, 3)                      AS extracted_at,
         JSONExtractArrayRaw(COALESCE(i.custom_fields_json, '{}'), 'issuelinks') AS link_objects,
         JSONExtractRaw(COALESCE(i.custom_fields_json, '{}'), 'parent')          AS parent_object
     FROM {{ source('bronze_jira', 'jira_issue') }} AS i
-    INNER JOIN winner AS w ON i._airbyte_raw_id = w.raw_id
+    WHERE i._airbyte_raw_id IN (
+        SELECT argMax(_airbyte_raw_id, _airbyte_extracted_at)
+        FROM {{ source('bronze_jira', 'jira_issue') }}
+        GROUP BY insight_tenant_id, insight_source_id, jira_id
+    )
 ),
 
 link_rows AS (
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         id_readable,
@@ -53,6 +53,7 @@ link_rows AS (
 -- outward relation ("blocks"); `inwardIssue`, its inward one ("is blocked by").
 parsed_links AS (
     SELECT
+        insight_tenant_id,
         insight_source_id,
         issue_id,
         id_readable,
@@ -72,7 +73,8 @@ parsed_links AS (
 )
 
 SELECT
-    CAST(concat(insight_source_id, '-', issue_id, '-', kind, '-', link_id, '-', target_id, '-', target_key) AS String) AS unique_key,
+    CAST(concat(insight_tenant_id, '-', insight_source_id, '-', issue_id, '-', kind, '-', link_id, '-', target_id, '-', target_key) AS String) AS unique_key,
+    insight_tenant_id,
     insight_source_id,
     issue_id,
     id_readable,

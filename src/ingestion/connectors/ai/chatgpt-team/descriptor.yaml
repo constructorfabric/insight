@@ -110,7 +110,26 @@ name: chatgpt-team
 #   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
 #   reconcile must republish this connector so the connection catalog is
 #   refreshed; nothing already stored changes meaning.
-version: "3.3.0"
+# 3.4.0: chatgpt_team_chat_activity pages user_list with `cursor` and
+#   `query_id` together. The endpoint ignores `after_cursor` and answers the
+#   first page again with a new next_cursor, so a day with more people than one
+#   page holds never ended. The walk also stops on a short page. A next_cursor
+#   without a query_id fails the sync instead of storing a partial day. A day is
+#   capped at a fixed number of records: at the cap the CDK reads the day again
+#   once, then fails the sync. MINOR per ADR-0015: the manifest has to reach
+#   Airbyte, and no stored row changes meaning.
+# 3.5.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
+# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
+# catalog.
+# 3.6.0: every stream stamps its source as `insight_source_id`, not `source_id`.
+# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
+# catalog.
+# 3.7.0: the chat activity walk reaches the end of a day again. The stop
+#   condition read a `page_size` variable that the CDK of the runtime image does
+#   not supply, and the query_id check rendered None, which that CDK reads as
+#   true. Each sync failed on the last page of a day. MINOR per ADR-0015: the
+#   manifest has to reach Airbyte, and no stored row changes meaning.
+version: "3.7.0"
 # Daily at 04:00 UTC — off-peak. The customer's proxy runs a single browser
 # instance, so we avoid scheduling chatgpt-team next to anything else that
 # may also hit it (same rationale as claude-team).

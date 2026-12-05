@@ -10,6 +10,7 @@ Prefixes come from `deploy/compose/gateway/routes.yaml`:
 
     /api/analytics  ->  http://analytics:8081   (strip_prefix: true)
     /api/identity   ->  http://identity-resolution:8082  (strip_prefix: true)
+    /api/v3         ->  http://insight-v3-core:8086  (strip_prefix: true)
 
 `strip_prefix` means the service sees its own `/v1/...`, so a caller writes the
 full gateway path (`/api/analytics/v1/metrics`) and the rewrite is the
@@ -63,12 +64,20 @@ type QueryValue = str | int | float | bool | None
 type QueryParams = Mapping[str, QueryValue | Sequence[QueryValue]]
 
 ANALYTICS_PREFIX = "/api/analytics"
+CONNECTORS_PREFIX = "/api/connectors"
 IDENTITY_PREFIX = "/api/identity"
-GATEWAY_API_PREFIXES: tuple[str, ...] = (ANALYTICS_PREFIX, IDENTITY_PREFIX)
+V3_PREFIX = "/api/v3"
+GATEWAY_API_PREFIXES: tuple[str, ...] = (
+    ANALYTICS_PREFIX,
+    CONNECTORS_PREFIX,
+    IDENTITY_PREFIX,
+    V3_PREFIX,
+)
 
-# Served by the edge itself rather than routed to a backend: the SPA at `/` and
-# the authenticator's browser endpoints under `/auth/`.
-EDGE_PATH_PREFIXES: tuple[str, ...] = ("/auth/",)
+# Served by the edge itself rather than routed to a backend: the SPA at `/`,
+# its FrontX widget parts under `/widgets/`, and the authenticator's browser
+# endpoints under `/auth/`.
+EDGE_PATH_PREFIXES: tuple[str, ...] = ("/auth/", "/widgets/")
 
 
 def analytics_path(suffix: str) -> str:
@@ -76,9 +85,18 @@ def analytics_path(suffix: str) -> str:
     return f"{ANALYTICS_PREFIX}/{suffix.lstrip('/')}"
 
 
+def connectors_path(suffix: str) -> str:
+    return f"{CONNECTORS_PREFIX}/{suffix.lstrip('/')}"
+
+
 def identity_path(suffix: str) -> str:
     """`identity_path("/v1/persons") -> "/api/identity/v1/persons"`."""
     return f"{IDENTITY_PREFIX}/{suffix.lstrip('/')}"
+
+
+def v3_path(suffix: str) -> str:
+    """`v3_path("/v1/dashboards") -> "/api/v3/v1/dashboards"`."""
+    return f"{V3_PREFIX}/{suffix.lstrip('/')}"
 
 
 @dataclass(frozen=True)
@@ -322,12 +340,16 @@ class ApiClient:
 
 __all__: Sequence[str] = (
     "ANALYTICS_PREFIX",
+    "CONNECTORS_PREFIX",
     "EDGE_PATH_PREFIXES",
     "GATEWAY_API_PREFIXES",
     "IDENTITY_PREFIX",
+    "V3_PREFIX",
     "ApiClient",
     "ApiResponse",
     "StandSession",
     "analytics_path",
+    "connectors_path",
     "identity_path",
+    "v3_path",
 )

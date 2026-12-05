@@ -262,10 +262,10 @@ The system **MUST NOT** extend the session on any other endpoint. A stale cookie
 
 The system **MUST**:
 
-1. **Persist sessions** -- record every active session server-side with all fields needed to validate, refresh, and revoke it (person, tenants, roles snapshot, IdP linkage, IdP refresh token and expiries, timestamps, hard cap, CSRF token). Key family `{asm}:session:{session_id}`.
-2. **Maintain the token-credential mapping** `{asm}:token:{token}` to `session_id`, TTL-bounded (see 5.2, 5.4).
-3. **Store the linked JWT** at `{asm}:jwt:{session_id}` (see 5.6).
-4. **Maintain a per-user session index** for "list my devices" and "log out everywhere" in sub-linear time. Key family `{asm}:user_sessions:{person_id}`.
+1. **Persist sessions** -- record every active session server-side with all fields needed to validate, refresh, and revoke it (person, tenants, roles snapshot, IdP linkage, IdP refresh token and expiries, timestamps, hard cap, CSRF token). Key family `{asm}:session:<session_id>`.
+2. **Maintain the token-credential mapping** `{asm}:token:<token>` to `session_id`, TTL-bounded (see 5.2, 5.4).
+3. **Store the linked JWT** at `{asm}:jwt:<session_id>` (see 5.6).
+4. **Maintain a per-user session index** for "list my devices" and "log out everywhere" in sub-linear time. Key family `{asm}:user_sessions:<tenant_id>:<person_id>`, so a revoke in one tenant never reaches another tenant.
 5. **Maintain an IdP-sid lookup** resolving `(iss, idp_sid)` from back-channel logout tokens to local sessions. Key family `{asm}:sid_index:*`.
 6. **Maintain the IdP refresh schedule** `{asm}:idp_refresh_due` so the background refresher can find sessions due for refresh without scanning (see 5.12).
 7. **Make create / refresh / revoke atomic** -- session record, token mapping, linked JWT, and all indexes change in one pipeline; a partial failure **MUST NOT** leave them out of sync. Revocation deletes session **and** linked JWT together.
@@ -313,7 +313,7 @@ Session revoke/logout **MUST** delete the session and the linked JWT in one pipe
 
 The system **MUST** expose `GET /internal/authz` on the main listener as the gateway's `auth_request` target:
 
-1. Read the `__Host-sid` cookie, resolve `{asm}:token:{token}` to `session_id`, load the session; on miss return **401**.
+1. Read the `__Host-sid` cookie, resolve `{asm}:token:<token>` to `session_id`, load the session; on miss return **401**.
 2. On hit, read the linked JWT; serve it as-is while fresh, reissue ahead of expiry per 5.6.
 3. Respond `200` with the JWT in the `X-Gateway-Jwt` response header (`Bearer <jwt>`).
 4. A `200` response **MUST** carry `Cache-Control: max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)` so the gateway-side exchange cache can never serve a JWT past its travel margin. Any non-200 response **MUST** carry `Cache-Control: no-store` -- a cached 401 would lock out a user who just logged in.
@@ -477,7 +477,7 @@ Compose/dev has no NetworkPolicies; acceptable -- layers 1 and 3 still hold ther
 
 The system **MUST** honor a `__override=<email>` query parameter on `GET /auth/login` (the historical portal name for the operator "view the dashboard as another user" facility) **only** when `authenticator.override_enabled` is set, and that flag **MUST** default to `false` at every layer (gear config, Helm values). With the flag off the parameter is inert: the login proceeds as the caller and the attempt is logged.
 
-When enabled, the target email is stored server-side with the transient login state and applied only on the callback, **after** the caller completed a full IdP authentication and resolved to a known person: the target is resolved through the same Identity lookup, and the session and its linked JWT are minted for the target `person_id`/email. Note the lookup is **email-only** — Identity carries no tenant memberships yet (#1687) — so a target from another tenant resolves too, paired with the *caller's* tenant claim; acceptable while the flag marks whole dev/demo environments, to be revisited when membership resolution exists. The session record **MUST** retain the real principal (impersonator person id + email), the session **MUST** be revocable through the real principal as well (indexed under both persons), the login audit event **MUST** attribute the real principal and name the override target (denials included), and `/auth/me` **MUST** surface the impersonator so the SPA can display a "viewing as" indicator. An override naming an unknown person **MUST** be denied (no fallback to the caller's own identity — a typo must not look like the feature regressed).
+When enabled, the target email is stored server-side with the transient login state and applied only on the callback, **after** the caller completed a full IdP authentication and resolved to a known person: the target is resolved through the same Identity lookup, and the session and its linked JWT are minted for the target `person_id`/email. The caller **MUST** hold the `admin` role, else the override is denied. Identity resolves the target only in the tenant of the caller's token. A person of another tenant does not resolve. The session record **MUST** retain the real principal (impersonator person id + email), the session **MUST** be revocable through the real principal as well (indexed under both persons), the login audit event **MUST** attribute the real principal and name the override target (denials included), and `/auth/me` **MUST** surface the impersonator so the SPA can display a "viewing as" indicator. An override naming an unknown person **MUST** be denied (no fallback to the caller's own identity — a typo must not look like the feature regressed).
 
 Viewer identity remains exclusively gateway-authored: no client-supplied header or parameter is ever trusted as identity, so this does not reopen the header-spoofing hole the gateway hardening closed.
 
@@ -784,4 +784,4 @@ All endpoints are registered through the toolkit operation builder and land in t
 | Bootstrap race on fresh install | First IdP-authenticated colleague wins universe admin | Empty-table-only window; loud audit; off switch; INSTALLER as production path |
 | Gateway exchange cache staleness | Revocation reaches the gateway up to `authz_cache_max_age` late | Default 30 s, well inside the 300 s acceptance bound; set 0 for per-request checks |
 | Registry misconfiguration | A service gets roles it should not have | Gitops review of every registry change; issuance audit trail |
-| `override_enabled` left on in a real environment | Any authenticated user can view the portal as any known person (the email-only Identity lookup spans tenants until #1687) | Default `false` at every layer; Helm value carries a dev/demo-only warning; every use and denial is audited with the real principal |
+| `override_enabled` left on in a real environment | Any admin can view the portal as any known person of their own tenant | Default `false` at every layer; Helm value carries a dev/demo-only warning; every use and denial is audited with the real principal |

@@ -29,7 +29,7 @@ pub(crate) async fn run(ch: &insight_clickhouse::Client) {
     loop {
         ticks.tick().await;
 
-        let read = ch.query(STAMP_SQL).fetch_one::<StampRow>().await;
+        let read = ch.system_query(STAMP_SQL).fetch_one::<StampRow>().await;
         last = Some(observe(last, &read));
     }
 }

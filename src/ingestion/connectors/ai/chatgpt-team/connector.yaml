@@ -57,10 +57,10 @@ definitions:
 
   standard_fields: &standard_fields
     - type: AddedFieldDefinition
-      path: [tenant_id]
+      path: [insight_tenant_id]
       value: "{{ config['insight_tenant_id'] }}"
     - type: AddedFieldDefinition
-      path: [source_id]
+      path: [insight_source_id]
       value: "{{ config['insight_source_id'] }}"
     - type: AddedFieldDefinition
       path: [collected_at]
@@ -149,10 +149,25 @@ definitions:
       - type: ConstantBackoffStrategy
         backoff_time_in_seconds: 60
     response_filters:
-      - type: HttpResponseFilter
+      - &session_retry_filter
+        type: HttpResponseFilter
         http_codes: [401, 403]
         action: RETRY
         error_message: "chatgpt-team-proxy returned 401/403 — the browser session may still be settling; retrying."
+
+  # A follow-up page of user_list needs the query_id of the answer. Without it
+  # the walk can only stop early and store a partial day, so the sync fails.
+  chat_activity_error_handler: &chat_activity_error_handler
+    <<: *session_error_handler
+    response_filters:
+      - type: HttpResponseFilter
+        # INVARIANT: the predicate renders a bool. CDK 7.27 treats a rendered None
+        # as true, so `next_cursor and ...` fails every last page of a day.
+        predicate: "{{ response.get('next_cursor') not in (none, '') and not response.get('query_id') }}"
+        action: FAIL
+        failure_type: system_error
+        error_message: "user_list returned a next_cursor without a query_id. The day cannot continue, so the sync stops."
+      - *session_retry_filter
 
 check:
   type: CheckStream
@@ -175,8 +190,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -253,7 +268,7 @@ streams:
   # ── Stream 2: chatgpt_team_chat_activity ────────────────────────────
   # Per-user per-day chat usage. Endpoint:
   #   GET /backend-api/accounts/{account_id}/analytics/user_list
-  # Response: {users: [...], next_cursor}. Cursor-paginated within a day;
+  # Response: {users: [...], next_cursor, query_id}. Cursor-paginated within a day;
   # DatetimeBasedCursor walks days. `date` injected from the cursor.
   - type: DeclarativeStream
     name: chatgpt_team_chat_activity
@@ -267,8 +282,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -288,25 +303,42 @@ streams:
         <<: *base_requester
         path: "/api/accounts/{{ config['chatgpt_account_id'] }}/analytics/user_list"
         request_parameters:
-          page_size: "100"
           order_by_field: "messages"
           order_by_direction: "DESC"
-        error_handler: *session_error_handler
+          # WORKAROUND: the CDK drops a parameter that renders empty, so the
+          # first request of a day carries neither value.
+          cursor: "{{ next_page_token['next_page_token']['cursor'] if next_page_token else '' }}"
+          query_id: "{{ next_page_token['next_page_token']['query_id'] if next_page_token else '' }}"
+        error_handler: *chat_activity_error_handler
       record_selector:
         type: RecordSelector
         extractor:
           type: DpathExtractor
           field_path: [users]
+      # INVARIANT: a follow-up page sends `cursor` and `query_id` together. The
+      # endpoint ignores an unknown parameter such as `after_cursor` and answers
+      # page one again with a new next_cursor, so the walk never ends.
       paginator:
         type: DefaultPaginator
         pagination_strategy:
           type: CursorPagination
-          cursor_value: "{{ response.get('next_cursor', '') }}"
-          stop_condition: "{{ not response.get('next_cursor') }}"
-        page_token_option:
+          page_size: 100
+          cursor_value: "{{ {'cursor': response.get('next_cursor'), 'query_id': response.get('query_id')} }}"
+          # INVARIANT: the literal equals page_size. CDK 7.27 gives the stop
+          # condition no `page_size` variable and fails the read on it.
+          stop_condition: "{{ not response.get('next_cursor') or last_page_size < 100 }}"
+        page_size_option:
           type: RequestOption
-          field_name: after_cursor
+          field_name: page_size
           inject_into: request_parameter
+      # SAFETY: no answer shows that the endpoint restarted the walk, so a day is
+      # capped. At the cap the CDK reads the day again once, then fails the sync.
+      pagination_reset:
+        type: PaginationReset
+        action: RESET
+        limits:
+          type: PaginationResetLimits
+          number_of_records: 20000
     incremental_sync: *day_cursor
     transformations:
       - type: AddFields
@@ -355,8 +387,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -453,8 +485,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -565,8 +597,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -670,8 +702,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -725,8 +757,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -789,8 +821,8 @@ streams:
         type: object
         additionalProperties: true
         properties:
-          tenant_id: { type: string }
-          source_id: { type: string }
+          insight_tenant_id: { type: string }
+          insight_source_id: { type: string }
           unique_key: { type: string }
           collected_at: { type: string }
           data_source: { type: string }
@@ -839,7 +871,7 @@ spec:
       insight_tenant_id:
         type: string
         title: Insight Tenant ID
-        description: Tenant isolation identifier, injected as `tenant_id` on every record.
+        description: Tenant isolation identifier, injected as `insight_tenant_id` on every record.
         order: 0
       chatgpt_account_id:
         type: string

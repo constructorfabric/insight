@@ -1,4 +1,5 @@
 -- depends_on: {{ ref('github__deployment_events') }}
+-- depends_on: {{ ref('bitbucket_cloud__deployment_events') }}
 -- depends_on: {{ ref('gitlab__deployment_events') }}
 {{ config(
     materialized='incremental',
@@ -18,4 +19,4 @@
 SELECT candidate.* FROM (
     {{ union_by_tag('silver:class_git_deployment_events') }}
 ) AS candidate
-{{ silver_incremental_watermark(['tenant_id', 'source_id', 'data_source']) }}
+{{ silver_incremental_watermark(['insight_tenant_id', 'insight_source_id', 'data_source']) }}

@@ -23,7 +23,14 @@ fn valid_config() -> GearConfig {
         chat_model: "claude-sonnet-5".to_owned(),
         database_url: "mysql://insight:secret@mariadb.example.test:3306/insight_v3".to_owned(),
         identity_url: "http://identity-resolution.example.test:8082".to_owned(),
+        analytics_url: "http://analytics.example.test:8081".to_owned(),
+        service_name: "insight-v3".to_owned(),
+        service_token_endpoint: String::new(),
+        service_private_key_path: String::new(),
+        tenant_id: String::new(),
         alerts: AlertsConfig::default(),
+        scoring_nightly: ScoringNightlyConfig::default(),
+        external_sources: Vec::new(),
     }
 }
 
@@ -338,8 +345,10 @@ fn a_second_redis_password_or_an_unusable_url_is_refused() {
 
         let refusal = config.validate().err();
         let refused_as_expected = match expected {
-            "credentials twice" => matches!(refusal, Some(ConfigError::AlertRedisCredentialsTwice)),
-            _ => matches!(refusal, Some(ConfigError::AlertRedisUrl)),
+            "credentials twice" => {
+                matches!(refusal, Some(ConfigError::RedisCredentialsTwice("alerts")))
+            }
+            _ => matches!(refusal, Some(ConfigError::RedisUrl("alerts"))),
         };
         assert!(
             refused_as_expected,
@@ -383,8 +392,6 @@ fn required_values_must_not_be_empty() {
     }
 }
 
-/// The datasets database is a name this service writes into SQL and the one
-/// place it creates and drops tables, so it is a plain identifier of its own.
 #[test]
 fn the_datasets_database_is_an_identifier_apart_from_the_warehouse() {
     let cases = [
@@ -764,4 +771,294 @@ fn a_slack_destination_needs_a_bot_token_and_a_channel() {
             "should refuse a blank {field}"
         );
     }
+}
+
+#[test]
+fn the_external_sources_are_read_into_the_registry_the_drilldown_links_through()
+-> Result<(), Box<dyn std::error::Error>> {
+    let config: GearConfig = serde_json::from_value(json!({
+        "external_sources": [{
+            "id": "source-a",
+            "provider": "github",
+            "web_base_url": "https://git.example.com"
+        }]
+    }))?;
+    let config = GearConfig {
+        external_sources: config.external_sources,
+        ..valid_config()
+    };
+
+    let validated = config.validate()?;
+
+    let links = validated.external_sources().evidence_links(
+        "github",
+        "source-a",
+        "commit",
+        Some("group/app"),
+        Some("a1b2c3"),
+    );
+    assert_eq!(
+        links.record.as_deref(),
+        Some("https://git.example.com/group/app/commit/a1b2c3")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unusable_external_source_stops_startup() {
+    for (id, web_base_url) in [
+        ("source-a", "https://git.example.com#fragment"),
+        ("source-a", "git.example.com"),
+        (" source-a", "https://git.example.com"),
+    ] {
+        let config = GearConfig {
+            external_sources: vec![ExternalSourceConfig {
+                id: id.to_owned(),
+                provider: insight_external_sources::ExternalSourceProvider::Github,
+                web_base_url: web_base_url.to_owned(),
+            }],
+            ..valid_config()
+        };
+
+        assert!(
+            matches!(config.validate(), Err(ConfigError::ExternalSources(_))),
+            "should refuse: {id:?} at {web_base_url}"
+        );
+    }
+}
+
+#[test]
+fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
+    let mut partial = valid_config();
+    partial.service_token_endpoint =
+        "http://authenticator.example.test:8093/internal/token".to_owned();
+    assert!(matches!(
+        partial.validate(),
+        Err(ConfigError::IncompleteServiceCredential)
+    ));
+
+    let mut complete = valid_config();
+    complete.service_token_endpoint =
+        "http://authenticator.example.test:8093/internal/token".to_owned();
+    complete.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
+    complete.tenant_id = "00000000-0000-4000-8000-000000000001".to_owned();
+    let Ok(validated) = complete.validate() else {
+        panic!("a complete credential validates");
+    };
+    let Some(credential) = validated.service_credential() else {
+        panic!("credential is present");
+    };
+    assert_eq!(credential.name, "insight-v3");
+    assert_eq!(credential.tenant_id, "00000000-0000-4000-8000-000000000001");
+    let Ok(absent) = valid_config().validate() else {
+        panic!("an empty credential validates");
+    };
+    assert!(absent.service_credential().is_none());
+}
+
+#[test]
+fn the_nightly_job_defaults_to_03_00_utc() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("the default config is valid: {error}"));
+
+    assert!(validated.scoring_nightly().enabled);
+    assert_eq!(validated.scoring_nightly().pattern, "0 3 * * *");
+}
+
+#[test]
+fn a_nightly_pattern_that_is_not_cron_is_refused() {
+    let mut config = valid_config();
+    config.scoring_nightly.pattern = "every night".to_owned();
+
+    let Err(error) = config.validate() else {
+        panic!("a pattern that is not cron should be refused");
+    };
+
+    assert!(
+        error.to_string().contains("scoring_nightly.pattern"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_nightly_job_with_zero_attempts_lock_or_backoff_is_refused() {
+    for (attempts, lock_secs, backoff_secs) in [(0, 1800, 600), (3, 0, 600), (3, 1800, 0)] {
+        let mut config = valid_config();
+        config.scoring_nightly.attempts = attempts;
+        config.scoring_nightly.lock_secs = lock_secs;
+        config.scoring_nightly.backoff_secs = backoff_secs;
+
+        let Err(error) = config.validate() else {
+            panic!(
+                "{attempts} attempts, {lock_secs}s lock, {backoff_secs}s backoff should be refused"
+            );
+        };
+
+        assert!(error.to_string().contains("scoring_nightly"), "{error}");
+    }
+}
+
+#[test]
+fn a_disabled_nightly_job_skips_the_pattern_check() {
+    let mut config = valid_config();
+    config.scoring_nightly.enabled = false;
+    config.scoring_nightly.pattern = "every night".to_owned();
+
+    assert!(config.validate().is_ok());
+}
+
+#[test]
+fn the_nightly_job_keeps_its_redis_with_alerts_off() {
+    let mut config = valid_config();
+    config.alerts.enabled = false;
+    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("a nightly Redis without alerts is valid: {error}"));
+
+    assert_eq!(
+        validated.scoring_nightly().redis_url,
+        "redis://redis.example.test:6379"
+    );
+}
+
+#[test]
+fn the_nightly_redis_url_is_redacted_from_debug_output() {
+    let mut config = valid_config();
+    config.scoring_nightly.redis_url = "redis://:nightly-secret@redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_password = Some(SecretString::from("nightly-password"));
+
+    assert!(!format!("{config:?}").contains("nightly-secret"));
+    assert!(!format!("{config:?}").contains("nightly-password"));
+
+    config.scoring_nightly.redis_password = None;
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("the config is valid: {error}"));
+
+    assert!(!format!("{validated:?}").contains("nightly-secret"));
+}
+
+#[test]
+fn a_nightly_redis_password_kept_apart_reaches_the_client_whatever_it_contains() {
+    use redis::IntoConnectionInfo as _;
+
+    let password = "p@ss/w:rd#?%25 x";
+    let mut config = valid_config();
+    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_password = Some(SecretString::from(password));
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("should accept {password:?}: {error}"));
+    let nightly = validated.scoring_nightly();
+    let info = nightly
+        .redis_url
+        .as_str()
+        .into_connection_info()
+        .unwrap_or_else(|error| panic!("the client should read the URL: {error}"));
+
+    assert_eq!(info.redis_settings().password(), Some(password));
+    assert!(nightly.redis_password.is_none());
+}
+
+#[test]
+fn a_nightly_redis_url_that_cannot_carry_the_password_is_refused() {
+    let mut twice = valid_config();
+    twice.scoring_nightly.redis_url = "redis://:embedded@redis.example.test:6379".to_owned();
+    twice.scoring_nightly.redis_password = Some(SecretString::from("apart"));
+
+    let refusal = twice.validate().err();
+    assert!(
+        matches!(
+            refusal,
+            Some(ConfigError::RedisCredentialsTwice("scoring_nightly"))
+        ),
+        "{refusal:?}"
+    );
+
+    let mut unusable = valid_config();
+    unusable.scoring_nightly.redis_url = "not a url".to_owned();
+    unusable.scoring_nightly.redis_password = Some(SecretString::from("apart"));
+
+    let Err(error) = unusable.validate() else {
+        panic!("a nightly Redis URL without a host should be refused");
+    };
+    assert!(
+        matches!(error, ConfigError::RedisUrl("scoring_nightly")),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("scoring_nightly.redis_url"),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_nightly_job_without_its_own_redis_uses_the_alerts_redis() {
+    let mut config = valid_config();
+    config.alerts = AlertsConfig {
+        redis_password: Some(SecretString::from("alert-redis-password")),
+        ..alerts_on()
+    };
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("the config is valid: {error}"));
+
+    assert!(!validated.alerts().redis_url.is_empty());
+    assert_eq!(
+        validated.scoring_nightly().redis_url,
+        validated.alerts().redis_url
+    );
+}
+
+#[test]
+fn the_nightly_job_prefers_its_own_redis_over_the_alerts_redis() {
+    let mut config = valid_config();
+    config.alerts = alerts_on();
+    config.scoring_nightly.redis_url = "redis://nightly.example.test:6379".to_owned();
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("the config is valid: {error}"));
+
+    assert_eq!(
+        validated.scoring_nightly().redis_url,
+        "redis://nightly.example.test:6379"
+    );
+}
+
+#[test]
+fn the_nightly_job_has_no_redis_when_alerts_are_off_and_none_is_set() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("the default config is valid: {error}"));
+
+    assert!(validated.scoring_nightly().redis_url.is_empty());
+}
+
+#[test]
+fn a_disabled_nightly_job_keeps_a_redis_it_can_remove_its_schedule_from() {
+    use redis::IntoConnectionInfo as _;
+
+    let mut config = valid_config();
+    config.scoring_nightly.enabled = false;
+    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_password = Some(SecretString::from("apart"));
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("the config is valid: {error}"));
+    let info = validated
+        .scoring_nightly()
+        .redis_url
+        .as_str()
+        .into_connection_info()
+        .unwrap_or_else(|error| panic!("the client should read the URL: {error}"));
+
+    assert_eq!(info.redis_settings().password(), Some("apart"));
 }

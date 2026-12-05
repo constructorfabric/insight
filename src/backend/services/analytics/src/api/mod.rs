@@ -1,10 +1,6 @@
-//! HTTP API layer — routes and handlers.
-
 pub(crate) mod ai;
-mod connector_health;
 pub(crate) mod error;
 mod feedback;
-mod ingestion;
 mod metric_definitions;
 mod metric_drilldown;
 mod metric_results;
@@ -12,7 +8,6 @@ mod metrics;
 mod person_names;
 mod reports;
 mod roster_names;
-mod saved_queries;
 mod sort_direction;
 pub(crate) mod usage;
 
@@ -22,6 +17,7 @@ mod http_live_tests;
 #[cfg(test)]
 mod openapi_tests;
 
+use authenticator_sdk::Bearer;
 use axum::http::StatusCode;
 use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
@@ -39,24 +35,23 @@ use utoipa::openapi::schema::{
 
 use tokio::sync::Semaphore;
 
+use insight_external_sources::ExternalSourceRegistry;
+
 use crate::config::GearConfig;
 use crate::domain::ai::dto as ai_dto;
-use crate::domain::connector_health as connector_health_domain;
-use crate::domain::external_links::ExternalSourceRegistry;
 use crate::domain::metric_crud;
 use crate::domain::metric_definitions::listing as metric_definitions_listing;
-use crate::domain::saved_query;
 use crate::infra::anthropic::AnthropicClient;
 use crate::infra::identity::IdentityClient;
 
-/// Shared application state.
+const API_CONTRACT_VERSION: &str = "1.0.0";
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: DatabaseConnection,
     pub ch: insight_clickhouse::Client,
     pub identity: IdentityClient,
     pub anthropic: AnthropicClient,
-    /// Caps explain calls in flight in this process.
     pub ai_calls: Arc<Semaphore>,
     pub report_generations: Arc<Semaphore>,
     pub report_artifacts: Arc<Semaphore>,
@@ -64,14 +59,6 @@ pub struct AppState {
     pub external_links: ExternalSourceRegistry,
 }
 
-pub(crate) fn forwarded_authorization(headers: &axum::http::HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-}
-
-// SAFETY: an identity that is absent or unreachable is a server error, never a
-// permit.
 pub(crate) async fn is_admin_caller(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -81,19 +68,14 @@ pub(crate) async fn is_admin_caller(
         return Err(CanonicalError::internal("failed to verify caller permissions").create());
     }
 
-    state
-        .identity
-        .is_admin(forwarded_authorization(headers))
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %error, "admin role check failed");
-            CanonicalError::internal("failed to verify caller permissions").create()
-        })
+    let bearer = Bearer::forwarded(headers)?;
+
+    state.identity.is_admin(&bearer).await.map_err(|error| {
+        tracing::error!(error = %error, "admin role check failed");
+        CanonicalError::internal("failed to verify caller permissions").create()
+    })
 }
 
-/// What a refused admin surface says. The builder is generic over its own
-/// resource, so each caller constructs the refusal in its namespace and this
-/// gate decides only whether to raise it.
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 
 pub(crate) async fn require_admin(
@@ -107,26 +89,10 @@ pub(crate) async fn require_admin(
     Err(denied())
 }
 
-/// Clips to a CHARACTER budget: a byte slice would split a multi-byte value.
 pub(crate) fn clip(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }
 
-/// Register all analytics routes onto the host's stateless router.
-///
-/// Builds the analytics endpoints on a fresh sub-router (via
-/// [`build_operations`]) so the tenant-override middleware + `AppState`
-/// extension scope to the analytics gear's routes only — not the host's `/health`,
-/// `/healthz`, `/openapi.json`, `/docs` — then merges it into the host router.
-///
-/// The shared `Arc<AppState>` is attached via `router.layer(Extension(state))`.
-/// Gateway-JWT identity is enforced entirely by the host authn pipeline: the
-/// `oidc-authn-plugin` verifies the ES256 gateway JWT (signature / `iss` /
-/// `aud` / `exp`) against the authenticator's JWKS and maps its claims to the
-/// request `SecurityContext` via configured `claim_mapping` (`sub` →
-/// `subject_id`, `tenant_id` → `subject_tenant_id`, `roles` → `token_scopes`;
-/// `subject_tenant_id` is required). No bespoke mapping layer here
-/// (`NGINX_BFF` R1 / G2).
 pub fn register_routes(
     host_router: Router,
     openapi: &dyn OpenApiRegistry,
@@ -145,19 +111,13 @@ mod log_context_tests;
 #[cfg(test)]
 mod log_leak_tests;
 
-/// `OpenAPI` document metadata — the stable API-contract identity baked into
-/// the committed `docs/components/backend/analytics/openapi.json` and the
-/// spec the offline `analytics openapi` subcommand emits. `version` is the
-/// API-contract version (deliberately not `CARGO_PKG_VERSION`), so the drift
-/// gate fires only on real route/schema changes, not release bumps.
 fn openapi_info() -> OpenApiInfo {
     OpenApiInfo {
         title: "Analytics API".to_owned(),
-        version: "1.0.0".to_owned(),
+        version: API_CONTRACT_VERSION.to_owned(),
         description: Some(
             "Read-only query service over ClickHouse. Serves declarative metric \
-             definitions, computed metric results and their evidence, plus \
-             tenant-authored saved queries. The API Gateway mounts this service \
+             definitions, computed metric results and their evidence. The API Gateway mounts this service \
              at /api/analytics."
                 .to_owned(),
         ),
@@ -165,25 +125,11 @@ fn openapi_info() -> OpenApiInfo {
     }
 }
 
-/// Declare every analytics operation on a **stateless** router.
-///
-/// Routes are declared through the toolkit's [`OperationBuilder`], so each
-/// endpoint records an `OpenAPI` `OperationSpec` plus auth/license metadata in
-/// the host-provided `openapi` registry (the gears-rust idiom). Handlers take
-/// `Extension<Arc<AppState>>` (state supplied by the caller's layer), so this
-/// registers routes without touching any backend — which also makes the full
-/// route table unit-testable without constructing an `AppState`/DB.
-///
-/// `OperationBuilder::register` merges method routers per path, so endpoints
-/// sharing a path across methods are registered as independent operations.
-// One `OperationBuilder` chain per endpoint makes this a long-but-flat route
-// table; splitting it further would only obscure the 1:1 route↔handler map.
+// One `OperationBuilder` chain per endpoint makes this a long-but-flat route table.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let mut router: Router = router;
 
-    // Usage monitoring (#2573). Ingest is open to any signed-in caller — it is
-    // the SPA's beacon; the read model is admin-gated inside the handler.
     router = OperationBuilder::post("/v1/usage/events")
         .operation_id("analytics_api.usage.ingest")
         .summary("Record usage events")
@@ -291,86 +237,6 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
         .handler(usage::get_usage_actions)
         .register(router, openapi);
 
-    // Connector health: the operator's view of what the mover reports about
-    // every connector's syncs. Admin-gated inside the handler, like every other
-    // instance-wide read here.
-    router = OperationBuilder::get("/v1/connector-health")
-        .operation_id("analytics_api.connector_health.summary")
-        .summary("Recorded sync state of every connector")
-        .authenticated()
-        .no_license_required()
-        .json_response_with_schema::<connector_health_domain::ConnectorHealthResponse>(
-            openapi,
-            StatusCode::OK,
-            "One row per connector, ordered by what needs acting on",
-        )
-        .standard_errors(openapi)
-        .handler(connector_health::get_connector_health)
-        .register(router, openapi);
-
-    router = OperationBuilder::get("/v1/connector-health/{connector}/syncs")
-        .operation_id("analytics_api.connector_health.syncs")
-        .summary("Recent syncs of one connector, newest first")
-        .authenticated()
-        .no_license_required()
-        .path_param("connector", "Connector name, as the descriptors spell it")
-        .query_param_typed(
-            "tenant_id",
-            false,
-            "Tenant of one installation of the connector. Required alongside \
-             source_id; omit both to span every installation",
-            "string",
-        )
-        .query_param_typed(
-            "source_id",
-            false,
-            "Source id of one installation, as its Secret annotates it. \
-             Required alongside tenant_id",
-            "string",
-        )
-        .json_response_with_schema::<connector_health_domain::SyncHistoryResponse>(
-            openapi,
-            StatusCode::OK,
-            "A bounded window of recorded syncs",
-        )
-        .standard_errors(openapi)
-        .handler(connector_health::get_connector_syncs)
-        .register(router, openapi);
-
-    // Ingestion intensity (ops). Admin-gated inside the handler, like the usage
-    // read model: bronze rows carry no tenant, so this surface is
-    // infrastructure-wide and cannot be scoped by the caller's tenant.
-    router = OperationBuilder::get("/v1/ingestion/intensity")
-        .operation_id("analytics_api.ingestion.intensity")
-        .summary("Bronze extraction intensity per bucket")
-        .authenticated()
-        .no_license_required()
-        .query_param_typed("grain", false, "Bucket width: 15m or 1s", "string")
-        .query_param_typed(
-            "scope",
-            false,
-            "Bronze database to scope to, e.g. bronze_bamboohr",
-            "string",
-        )
-        .query_param_typed(
-            "series",
-            false,
-            "What one band counts: connector, stream or total",
-            "string",
-        )
-        .query_param_typed("from", false, "Inclusive lower bound, RFC 3339", "string")
-        .query_param_typed("to", false, "Exclusive upper bound, RFC 3339", "string")
-        .json_response_with_schema::<ingestion::IngestionIntensityResponse>(
-            openapi,
-            StatusCode::OK,
-            "Extraction intensity buckets",
-        )
-        .standard_errors(openapi)
-        .handler(ingestion::get_ingestion_intensity)
-        .register(router, openapi);
-
-    // Sending is open to any signed-in caller; the listing is admin-gated
-    // inside the handler, not here.
     router = OperationBuilder::post("/v1/feedback")
         .operation_id("analytics_api.feedback.submit")
         .summary("Send product feedback")
@@ -378,8 +244,6 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
         .no_license_required()
         .json_request::<feedback::FeedbackRequest>(openapi, "A feedback submission")
         .no_content_response(StatusCode::NO_CONTENT, "Recorded")
-        // Only what a submission can actually answer: it addresses no resource,
-        // so the standard bundle's 404/409/429 would promise cases with no path.
         .error_400(openapi)
         .error_401(openapi)
         .error_415(openapi)
@@ -407,8 +271,6 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
         .handler(feedback::list_feedback)
         .register(router, openapi);
 
-    // AI assist. `config` answers on every stand — "off" is the answer the SPA
-    // needs; the rest 404 while the stand switch is off.
     router = OperationBuilder::get("/v1/ai/config")
         .operation_id("analytics_api.ai.config")
         .summary("Whether this instance explains metrics with AI")
@@ -636,98 +498,6 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
         .handler(reports::export_report)
         .register(router, openapi);
 
-    // Saved-query CRUD + run (#1965) — the presentation-layer "Data Analytics"
-    // surface. CRUD is service-DB metadata; only `/run` reaches ClickHouse.
-    router = OperationBuilder::get("/v1/queries")
-        .operation_id("analytics_api.queries.list")
-        .summary("List saved queries")
-        .authenticated()
-        .no_license_required()
-        .json_response_with_schema::<saved_query::SavedQueryListResponse>(
-            openapi,
-            StatusCode::OK,
-            "List of saved queries",
-        )
-        .standard_errors(openapi)
-        .handler(saved_queries::list_saved_queries)
-        .register(router, openapi);
-
-    router = OperationBuilder::post("/v1/queries")
-        .operation_id("analytics_api.queries.create")
-        .summary("Create a saved query")
-        .authenticated()
-        .no_license_required()
-        .json_request::<saved_query::CreateSavedQueryRequest>(openapi, "Saved query to create")
-        .json_response_with_schema::<saved_query::SavedQuery>(
-            openapi,
-            StatusCode::CREATED,
-            "Created saved query",
-        )
-        .standard_errors(openapi)
-        .handler(saved_queries::create_saved_query)
-        .register(router, openapi);
-
-    router = OperationBuilder::get("/v1/queries/{id}")
-        .operation_id("analytics_api.queries.get")
-        .summary("Get a saved query by id")
-        .authenticated()
-        .no_license_required()
-        .json_response_with_schema::<saved_query::SavedQuery>(
-            openapi,
-            StatusCode::OK,
-            "Saved query",
-        )
-        .standard_errors(openapi)
-        .handler(saved_queries::get_saved_query)
-        .register(router, openapi);
-
-    router = OperationBuilder::put("/v1/queries/{id}")
-        .operation_id("analytics_api.queries.update")
-        .summary("Update a saved query")
-        .authenticated()
-        .no_license_required()
-        .json_request::<saved_query::UpdateSavedQueryRequest>(
-            openapi,
-            "Saved query fields to update",
-        )
-        .json_response_with_schema::<saved_query::SavedQuery>(
-            openapi,
-            StatusCode::OK,
-            "Updated saved query",
-        )
-        .standard_errors(openapi)
-        .handler(saved_queries::update_saved_query)
-        .register(router, openapi);
-
-    router = OperationBuilder::delete("/v1/queries/{id}")
-        .operation_id("analytics_api.queries.delete")
-        .summary("Delete a saved query")
-        .authenticated()
-        .no_license_required()
-        .no_content_response(StatusCode::NO_CONTENT, "Saved query deleted")
-        .standard_errors(openapi)
-        .handler(saved_queries::delete_saved_query)
-        .register(router, openapi);
-
-    router = OperationBuilder::post("/v1/queries/{id}/run")
-        .operation_id("analytics_api.queries.run")
-        .summary("Run a saved query")
-        .authenticated()
-        .no_license_required()
-        .json_request::<saved_query::RunSavedQueryRequest>(
-            openapi,
-            "Optional named parameters (`period`); `tenant` is always injected from context",
-        )
-        .request_optional()
-        .json_response_with_schema::<saved_query::RunResponse>(
-            openapi,
-            StatusCode::OK,
-            "Query result rows",
-        )
-        .standard_errors(openapi)
-        .handler(saved_queries::run_saved_query)
-        .register(router, openapi);
-
     router = OperationBuilder::post("/v1/metric-drilldown")
         .operation_id("analytics_api.metric_drilldown.create")
         .summary("List metric evidence")
@@ -771,9 +541,6 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
         .handler(metric_drilldown::export_metric_drilldown)
         .register(router, openapi);
 
-    // Unified metric definitions listing — display fields only, tenant
-    // scope resolved server-side from the session. GET is safe here: no
-    // request-context fields exist to leak into access logs.
     router = OperationBuilder::get("/v1/metric-definitions")
         .operation_id("analytics_api.metric_definitions.list")
         .summary("List unified metric definitions")
@@ -789,9 +556,6 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
         .handler(metric_definitions::list_metric_definitions)
         .register(router, openapi);
 
-    // Custom-metric CRUD + export/import — the `origin='custom'` authoring
-    // surface. Every route is tenant-scoped and touches custom rows only, so a
-    // builtin key is read-only through this API.
     router = OperationBuilder::get("/v1/metrics")
         .operation_id("analytics_api.metrics.list")
         .summary("List custom metrics")
@@ -894,15 +658,10 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
 
     // `/health` + `/healthz` are provided by the api-gateway host gear (its
     // `rest_prepare`), so we must NOT register them here — doing so panics with
-    // "Overlapping method route". State + the (stateless `from_fn`) tenant
-    // middleware are layered by `register_routes`, not here.
+    // "Overlapping method route".
     router
 }
 
-/// Build the analytics `OpenAPI` document **offline** — no `AppState`, DB,
-/// or HTTP listener. Backs the `analytics openapi` subcommand (committed-doc
-/// regeneration + drift gate), reusing the exact `build_operations` route table
-/// the live gear serves, so the two can never diverge.
 pub fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
     let openapi = OpenApiRegistryImpl::new();
     let _ = build_operations(Router::new(), &openapi);
@@ -958,10 +717,6 @@ mod tests {
     use super::*;
     use toolkit::api::OpenApiRegistryImpl;
 
-    /// Exercises the full route table + `OpenAPI` registration with no `AppState`
-    /// or DB: handlers are only *registered* (via `Extension` extractors), never
-    /// invoked. Guards against overlapping-route panics / bad `OperationBuilder`
-    /// state, and records every `OperationSpec` in the registry.
     #[test]
     fn build_operations_registers_the_full_table_without_state() {
         let openapi = OpenApiRegistryImpl::new();

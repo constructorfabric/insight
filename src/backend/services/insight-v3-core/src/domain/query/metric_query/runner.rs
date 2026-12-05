@@ -1,41 +1,98 @@
-//! Running a compiled query, and what comes back.
-
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use clickhouse::sql::Identifier;
+
+use super::compiler::CUT_COLUMN;
 use super::engine::TableEngine;
-use super::field::coerce_value;
+use super::field::{Unit, coerce_value};
 use super::filter::FilterBind;
 use super::people::People;
 use super::{CompiledQuery, UndatedQuery};
+use crate::domain::access::PersonId;
+use crate::domain::query::time_window::Period;
 use crate::domain::query::undated::UndatedCount;
 
 const READ_ENGINE: &str = "SELECT engine FROM system.tables
 WHERE database = if(empty(?), currentDatabase(), ?) AND name = ?";
 const READ_UUID: &str = "SELECT toString(uuid) AS uuid FROM system.tables
 WHERE database = if(empty(?), currentDatabase(), ?) AND name = ?";
+const COUNT_PERSON: &str = "SELECT count() FROM ?.? WHERE person_id = toUUID(?)";
 const FETCH_TIMEOUT_SECS: u64 = 30;
 const MAX_RESULT_BYTES: usize = 5 * 1024 * 1024;
 
-/// The result of running a [`CompiledQuery`] against `ClickHouse`.
 #[derive(Debug, Serialize)]
 pub(crate) struct RunResult {
     pub(crate) columns: Vec<String>,
     pub(crate) rows: Vec<Vec<serde_json::Value>>,
-    /// Which of those columns are percentages. `83.9` and `83.9%` are the
-    /// same number until something says which one it is.
     pub(crate) percents: Vec<String>,
-    /// How many rows the window left out because they carry no clock. Only
-    /// a run that asked for a window leaves any out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) units: BTreeMap<String, Unit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) undated: Option<u64>,
-    /// The field this run windowed by, and who decided it. Absent where
-    /// nothing windowed the run at all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<crate::domain::kinds::metric::answerable::EffectiveClock>,
+    #[serde(flatten)]
+    pub(crate) periods: Option<RunPeriods>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) reached_limit: bool,
+}
+
+// INVARIANT: a client that reads `row` as the value of its period never meets a period of many rows.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum RunPeriods {
+    OneRowEach { periods: Vec<PeriodRow> },
+    ManyRowsEach { period_rows: Vec<PeriodRows> },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PeriodRow {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    complete: bool,
+    row: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PeriodRows {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    complete: bool,
+    rows: Vec<usize>,
+}
+
+impl RunPeriods {
+    pub(crate) fn of(periods: Vec<Period>, one_row_per_period: bool) -> Self {
+        if one_row_per_period {
+            let periods = periods
+                .into_iter()
+                .map(|period| PeriodRow {
+                    row: period.row(),
+                    start: period.start,
+                    end: period.end,
+                    complete: period.complete,
+                })
+                .collect();
+            return Self::OneRowEach { periods };
+        }
+
+        let period_rows = periods
+            .into_iter()
+            .map(|period| PeriodRows {
+                start: period.start,
+                end: period.end,
+                complete: period.complete,
+                rows: period.rows,
+            })
+            .collect();
+        Self::ManyRowsEach { period_rows }
+    }
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -74,13 +131,26 @@ impl MetricRunner {
         }
     }
 
-    /// Where the queries this runs resolve a person's name from.
     pub(crate) fn people(&self) -> &People {
         &self.people
     }
 
-    /// The engine holding a table, and `Other` for one the warehouse does not
-    /// list. Without a database, the connection's own is meant.
+    pub(crate) async fn holds_person(&self, person: PersonId) -> Result<bool, MetricRunError> {
+        let (database, table) = self.people.persons();
+        let counted = self
+            .client
+            .system_query(COUNT_PERSON)
+            .bind(Identifier(database))
+            .bind(Identifier(table))
+            .bind(person.to_string())
+            .fetch_all::<u64>();
+        let found = tokio::time::timeout(self.fetch_timeout, counted)
+            .await
+            .map_err(|_| MetricRunError::Timeout)??;
+
+        Ok(found.first().is_some_and(|count| *count > 0))
+    }
+
     pub(crate) async fn engine_of(
         &self,
         database: Option<&str>,
@@ -104,9 +174,6 @@ impl MetricRunner {
             .map_or(TableEngine::Other, |row| TableEngine::parse(&row.engine)))
     }
 
-    /// The identity the warehouse holds a table under now. A rebuild leaves
-    /// a different one under the same name, which is what a reader paging
-    /// through the table needs to notice.
     pub(crate) async fn table_uuid(
         &self,
         database: Option<&str>,
@@ -115,7 +182,7 @@ impl MetricRunner {
         let database = database.unwrap_or_default();
         let rows = self
             .client
-            .query(READ_UUID)
+            .system_query(READ_UUID)
             .bind(database)
             .bind(database)
             .bind(table)
@@ -127,8 +194,6 @@ impl MetricRunner {
         Ok(found.into_iter().next().map(|row| row.uuid))
     }
 
-    /// The rows of a query as the warehouse named them, for a reader that
-    /// shapes them itself.
     pub(crate) async fn page(
         &self,
         sql: &str,
@@ -153,11 +218,18 @@ impl MetricRunner {
         let bytes = self.fetch(&compiled.sql, &compiled.binds).await?;
 
         let parsed: ClickHouseJsonResult = serde_json::from_slice(&bytes)?;
-        let columns: Vec<String> = parsed.meta.into_iter().map(|column| column.name).collect();
+        let columns: Vec<String> = parsed
+            .meta
+            .into_iter()
+            .map(|column| column.name)
+            .filter(|name| name != CUT_COLUMN)
+            .collect();
+        let mut reached_limit = compiled.unfilled;
         let rows = parsed
             .data
             .into_iter()
             .map(|mut row| {
+                reached_limit |= row.remove(CUT_COLUMN).is_some_and(|cut| cut == 1);
                 columns
                     .iter()
                     .map(|name| {
@@ -175,13 +247,20 @@ impl MetricRunner {
             columns,
             rows,
             percents: compiled.percents.clone(),
+            units: compiled.units.clone(),
             undated: None,
             clock: None,
+            periods: None,
+            reached_limit,
         })
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        let mut query = self.client.query(sql);
+        // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
+        let mut query = self
+            .client
+            .system_query(sql)
+            .with_setting("use_with_fill_by_sorting_prefix", "1");
         for bind in binds {
             query = bind.bind_onto(query);
         }

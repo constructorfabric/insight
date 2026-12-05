@@ -54,10 +54,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [unique_key]
@@ -85,8 +85,8 @@ streams:
           shortName: {type: [string, "null"]}
           description: {type: [string, "null"]}
           archived: {type: [boolean, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           project_json: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
@@ -132,10 +132,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [unique_key]
@@ -164,8 +164,8 @@ streams:
           email: {type: [string, "null"]}
           banned: {type: [boolean, "null"]}
           isAnonymized: {type: [boolean, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           user_json: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
@@ -211,10 +211,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [field_type_id]
@@ -242,8 +242,8 @@ streams:
           id: {type: [string, "null"]}
           name: {type: [string, "null"]}
           field_type_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           metadata_json: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
@@ -337,10 +337,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [project_id]
@@ -374,8 +374,8 @@ streams:
           $type: {type: [string, "null"]}
           project_id: {type: [string, "null"]}
           field_type_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           metadata_json: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
@@ -641,10 +641,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [project_id]
@@ -703,8 +703,8 @@ streams:
           field_id: {type: [string, "null"]}
           field_type_id: {type: [string, "null"]}
           bundle_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           bundle_json: {type: [string, "null"]}
           values_json: {type: [string, "null"]}
@@ -751,10 +751,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [unique_key]
@@ -790,8 +790,8 @@ streams:
         properties:
           id: {type: [string, "null"]}
           name: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           agile_json: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
@@ -885,10 +885,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [agile_id]
@@ -918,8 +918,8 @@ streams:
           finish: {type: [number, "null"]}
           archived: {type: [boolean, "null"]}
           agile_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           sprint_json: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
@@ -984,10 +984,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [unique_key]
@@ -1001,8 +1001,8 @@ streams:
           id: {type: [string, "null"]}
           idReadable: {type: [string, "null"]}
           updated: {type: [number, string]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
         required: [unique_key, updated]
         additionalProperties: true
@@ -1065,10 +1065,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [project_id]
@@ -1131,8 +1131,8 @@ streams:
           project_id: {type: [string, "null"]}
           reporter_id: {type: [string, "null"]}
           updater_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           custom_fields_json: {type: [string, "null"]}
           issue_json: {type: [string, "null"]}
@@ -1239,7 +1239,9 @@ streams:
                       field_path: [activities]
                     record_filter:
                       type: RecordFilter
-                      condition: "{{ (record.get('target') or {}).get('$type') == 'Issue' and (record.get('target') or {}).get('idReadable') }}"
+                      # INVARIANT: the condition renders a bool. CDK 7.27 reads a rendered None as
+                      # true, so a target without idReadable reached the issue search.
+                      condition: "{{ (record.get('target') or {}).get('$type') == 'Issue' and (record.get('target') or {}).get('idReadable') not in (none, '') }}"
                 incremental_sync:
                   type: DatetimeBasedCursor
                   cursor_field: timestamp
@@ -1299,10 +1301,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [project_id]
@@ -1365,8 +1367,8 @@ streams:
           project_id: {type: [string, "null"]}
           reporter_id: {type: [string, "null"]}
           updater_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           custom_fields_json: {type: [string, "null"]}
           issue_json: {type: [string, "null"]}
@@ -1446,10 +1448,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [author_id]
@@ -1494,8 +1496,8 @@ streams:
           timestamp: {type: [number, string]}
           targetMember: {type: [string, "null"]}
           author_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           category_json: {type: [string, "null"]}
           field_json: {type: [string, "null"]}
@@ -1545,10 +1547,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [issue_id]
@@ -1582,8 +1584,8 @@ streams:
           updated: {type: [number, string, "null"]}
           issue_id: {type: [string, "null"]}
           author_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           work_item_json: {type: [string, "null"]}
         required: [unique_key]
@@ -1710,10 +1712,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [issue_id]
@@ -1755,8 +1757,8 @@ streams:
           issue_id_readable: {type: [string, "null"]}
           issue_updated: {type: [number, string]}
           author_id: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           comment_json: {type: [string, "null"]}
         required: [unique_key, issue_updated]
@@ -1883,10 +1885,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [issue_id]
@@ -1922,8 +1924,8 @@ streams:
           issue_id: {type: [string, "null"]}
           issue_id_readable: {type: [string, "null"]}
           issue_updated: {type: [number, string]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           linked_issues_json: {type: [string, "null"]}
           link_json: {type: [string, "null"]}
@@ -2157,10 +2159,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [issue_id]
@@ -2202,8 +2204,8 @@ streams:
           issue_id: {type: [string, "null"]}
           issue_id_readable: {type: [string, "null"]}
           issue_updated: {type: [number, string]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
           sprint_json: {type: [string, "null"]}
         required: [unique_key]
@@ -2248,10 +2250,10 @@ streams:
       - type: AddFields
         fields:
           - type: AddedFieldDefinition
-            path: [tenant_id]
+            path: [insight_tenant_id]
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
-            path: [source_id]
+            path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path: [project_id]
@@ -2278,8 +2280,8 @@ streams:
           resolved: {type: [number, "null"]}
           project_id: {type: [string, "null"]}
           observed_at: {type: [string, "null"]}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           unique_key: {type: string}
         required: [unique_key]
         additionalProperties: true

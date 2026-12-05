@@ -1,20 +1,14 @@
-//! A condition judged over what a metric answered.
-//!
-//! Each test on a row is true, false, or unknown; groups combine those the
-//! way Kleene logic does, so an unknown cell decides nothing it cannot. The
-//! quantifier then folds the rows' verdicts into the check's outcome.
-
 use std::cmp::Ordering;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::witness::{MAX_WITNESS_ROWS, Witness, kept};
 use super::{Comparison, Condition, DateTest, Leaf, Node, NumberTest, Quantifier, Test, TextTest};
 use crate::domain::alerts::scalar::{Number, Outcome, UnknownReason};
 use crate::domain::query::metric_query::RunResult;
+use crate::domain::query::time_window::moment;
 
-/// What one test, group or row came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     True,
@@ -28,7 +22,6 @@ impl Verdict {
     }
 }
 
-/// The columns a condition reads, by their place in the result.
 struct Positions<'a> {
     names: Vec<&'a str>,
     at: Vec<usize>,
@@ -44,13 +37,6 @@ impl Positions<'_> {
     }
 }
 
-/// The outcome of a condition over a run's rows, checked at `evaluated_at`.
-///
-/// `groups` are the metric's `group_by` columns and `context` the columns
-/// the rule asks to carry, both shown in the witness beside the columns the
-/// condition reads. `imposed_limit` is where the run stops without the
-/// metric having asked to: a run that reached it may have left rows out, and
-/// each of those counts as unknown.
 pub(crate) fn evaluate(
     result: &RunResult,
     condition: &Condition,
@@ -75,7 +61,7 @@ pub(crate) fn evaluate(
         .map(|row| judge(&condition.test, row, &positions, evaluated_at))
         .collect();
 
-    let cut = imposed_limit.is_some_and(|limit| result.rows.len() >= limit);
+    let cut = result.reached_limit || imposed_limit.is_some_and(|limit| result.rows.len() >= limit);
     let breached = match fold(condition.rows, &verdicts, cut) {
         Ok(breached) => breached,
         Err(reason) => return Outcome::Unknown(reason),
@@ -92,8 +78,6 @@ pub(crate) fn evaluate(
     Outcome::Valid { breached, witness }
 }
 
-/// Whether the rows' verdicts breach the quantifier, or why that cannot be
-/// told. `cut` says rows past these may exist, each of them unknown.
 fn fold(quantifier: Quantifier, verdicts: &[Verdict], cut: bool) -> Result<bool, UnknownReason> {
     let passed = verdicts
         .iter()
@@ -281,22 +265,6 @@ fn date(test: DateTest, cell: &Value, at: DateTime<Utc>) -> Verdict {
     };
 
     holds.map_or(Verdict::Unknown(UnknownReason::Incomparable), Verdict::of)
-}
-
-/// A timestamp as the warehouse writes one, read as UTC: RFC 3339, or
-/// `YYYY-MM-DD HH:MM:SS[.fff]`, or a bare date at midnight.
-fn moment(text: &str) -> Option<DateTime<Utc>> {
-    if let Ok(moment) = DateTime::parse_from_rfc3339(text) {
-        return Some(moment.to_utc());
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f") {
-        return Some(naive.and_utc());
-    }
-
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
-        .ok()
-        .and_then(|day| day.and_hms_opt(0, 0, 0))
-        .map(|midnight| midnight.and_utc())
 }
 
 fn witness(

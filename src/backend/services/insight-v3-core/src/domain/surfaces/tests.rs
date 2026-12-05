@@ -6,11 +6,11 @@ use super::*;
 use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::definitions::memory::MemoryDefinitions;
 
+mod composite;
+
 type R = Result<(), Box<dyn Error>>;
 
 impl Surfaces<'_> {
-    /// Stores a body under an id the test chooses, checked as a create checks
-    /// it, so the other bodies of a case can name it.
     async fn stored_as(
         &self,
         kind: DefinitionKind,
@@ -33,8 +33,6 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// A stand whose datasets stand ready, since every stored metric reads
-    /// one and is checked against what it declares.
     async fn new() -> Self {
         let client = || {
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(
@@ -49,12 +47,7 @@ impl Fixture {
             datasets: crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now()),
         };
 
-        for (named, declaration) in [
-            // Marks no main date, so a metric naming no clock of its own has
-            // none at all.
-            ("commits", commits()),
-            ("pull_requests", pull_requests()),
-        ] {
+        for (named, declaration) in [("commits", commits()), ("pull_requests", pull_requests())] {
             fixture
                 .a_ready_dataset(named, &declaration)
                 .await
@@ -64,7 +57,6 @@ impl Fixture {
         fixture
     }
 
-    /// Declares a dataset that stands, ready to be read.
     async fn a_ready_dataset(&self, named: &str, declaration: &serde_json::Value) -> R {
         let name = name(named);
         let attempt = self
@@ -106,7 +98,6 @@ impl Fixture {
     }
 }
 
-/// Who a case acts as unless it says otherwise.
 fn me() -> PersonId {
     PersonId::new(uuid::Uuid::from_u128(1))
 }
@@ -162,11 +153,9 @@ fn metric_body() -> serde_json::Value {
     })
 }
 
-/// The one field `commits` declares, and what a metric may ask of it.
 mod what_the_dataset_answers {
     use super::*;
 
-    /// Every violation a refusal carried, so a test can name the one it means.
     fn refused(error: &CustomError) -> Vec<(String, String)> {
         let CustomError::Unanswerable(violations) = error else {
             panic!("should be refused as unanswerable: {error:?}");
@@ -242,8 +231,6 @@ mod what_the_dataset_answers {
         assert_eq!(refused(&error)[0].0, "time.field");
     }
 
-    /// One answer carries every refusal, so an editor marks them all at once
-    /// rather than one round trip per mistake.
     #[tokio::test]
     async fn a_metric_wrong_in_several_places_is_refused_once_with_all_of_them() {
         let error = refusal_of(&json!({
@@ -265,8 +252,6 @@ mod what_the_dataset_answers {
         );
     }
 
-    /// Where a value sits, and whether it holds a person, are the
-    /// declaration's to answer.
     #[tokio::test]
     async fn a_metric_reaching_into_the_record_itself_is_refused_on_write() {
         let cases = [
@@ -333,8 +318,6 @@ mod what_the_dataset_answers {
         }
     }
 
-    /// Everything the compiler refuses, the write refuses too: a body stored
-    /// here and refused at every run is a definition nobody can act on.
     #[tokio::test]
     async fn a_metric_the_compiler_would_refuse_is_refused_on_write() {
         let cases = [
@@ -385,8 +368,6 @@ mod what_the_dataset_answers {
         }
     }
 
-    /// A trend metric names the bucket its windowed run injects; the same
-    /// metric answers an unwindowed run, which has no bucket to group by.
     #[tokio::test]
     async fn a_metric_may_group_by_the_bucket_a_window_injects() -> R {
         let fixture = Fixture::new().await;
@@ -1060,7 +1041,6 @@ mod duplicating_a_dashboard {
         Caller::administrator(person)
     }
 
-    /// A board of mine, in a folder of mine, tagged and pinned.
     async fn filed_tagged_and_pinned(
         fixture: &Fixture,
     ) -> Result<(DefinitionId, FolderName), Box<dyn Error>> {
@@ -1294,7 +1274,6 @@ mod duplicating_a_dashboard {
     }
 }
 
-/// A metric reading a dataset this stand never declared.
 fn over_a_dataset() -> serde_json::Value {
     json!({
         "dataset": "deploys",
@@ -1353,4 +1332,421 @@ async fn running_a_metric_over_a_dataset_still_being_made_says_so() -> R {
     );
 
     Ok(())
+}
+
+mod personal_settings {
+    use super::*;
+    use crate::chat::Proposed;
+    use crate::domain::personal::{
+        Direction, MetricFormat, PersonalSettings, PersonalSettingsStore as _, SettingsError,
+    };
+
+    fn label() -> DefinitionLabel {
+        DefinitionLabel::parse("Comments").unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn reviews() -> serde_json::Value {
+        json!({
+            "title": "Reviews",
+            "fields": [
+                { "name": "reviewer", "path": "reviewer", "type": "string", "person": "email" },
+                { "name": "repository", "path": "repository", "type": "string" },
+                { "name": "comments", "path": "comments", "type": "int" },
+                { "name": "reviewed_at", "path": "reviewed_at", "type": "datetime" }
+            ]
+        })
+    }
+
+    fn per_reviewer() -> serde_json::Value {
+        json!({
+            "dataset": "reviews",
+            "time": { "field": "reviewed_at" },
+            "fields": [
+                { "field": "reviewer", "type": "string", "as_name": "reviewer" },
+                { "field": "comments", "type": "int", "agg": "sum", "as_name": "comments" }
+            ],
+            "group_by": ["reviewer"]
+        })
+    }
+
+    fn per_repository() -> serde_json::Value {
+        json!({
+            "dataset": "reviews",
+            "fields": [
+                { "field": "repository", "type": "string", "as_name": "repository" },
+                { "field": "comments", "type": "int", "agg": "sum", "as_name": "comments" }
+            ],
+            "group_by": ["repository"]
+        })
+    }
+
+    fn the_settings() -> PersonalSettings {
+        PersonalSettings {
+            person_field: "reviewer".to_owned(),
+            value_field: "comments".to_owned(),
+            unit: None,
+            format: MetricFormat::Number,
+            direction: Direction::HigherIsBetter,
+            description: "Review comments left in the period".to_owned(),
+        }
+    }
+
+    async fn personal_metric(fixture: &Fixture) -> Result<DefinitionId, Box<dyn Error>> {
+        fixture.a_ready_dataset("reviews", &reviews()).await?;
+        let id = fixture
+            .surfaces()
+            .create(DefinitionKind::Metric, &label(), &per_reviewer())
+            .await?;
+        assert!(
+            fixture
+                .definitions
+                .set_personal(&id, Some(&the_settings()))
+                .await?
+        );
+
+        Ok(id)
+    }
+
+    async fn untouched(fixture: &Fixture, id: &DefinitionId) -> R {
+        let stored = fixture.surfaces().read(DefinitionKind::Metric, id).await?;
+        assert_eq!(stored.body, per_reviewer());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_replace_that_drops_the_person_field_is_refused() -> R {
+        let fixture = Fixture::new().await;
+        let id = personal_metric(&fixture).await?;
+
+        let refused = fixture
+            .surfaces()
+            .replace(DefinitionKind::Metric, &id, &label(), &per_repository())
+            .await;
+
+        let Err(error) = refused else {
+            panic!("a replace that drops the person field must be refused");
+        };
+        assert!(
+            matches!(&error, CustomError::Personal(SettingsError::NoPersonField(field)) if field == "reviewer"),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            SettingsError::NoPersonField("reviewer".to_owned()).to_string()
+        );
+        assert!(error.is_about_the_caller());
+        untouched(&fixture, &id).await
+    }
+
+    #[tokio::test]
+    async fn a_replace_that_removes_the_time_source_is_refused() -> R {
+        let fixture = Fixture::new().await;
+        let id = personal_metric(&fixture).await?;
+        let mut clockless = per_reviewer();
+        if let Some(body) = clockless.as_object_mut() {
+            body.remove("time");
+        }
+
+        let refused = fixture
+            .surfaces()
+            .replace(DefinitionKind::Metric, &id, &label(), &clockless)
+            .await;
+
+        let Err(error) = refused else {
+            panic!("a replace that leaves a personal metric without a time source must be refused");
+        };
+        assert!(matches!(&error, CustomError::Personal(_)), "{error:?}");
+        assert!(error.to_string().contains("no time source"), "{error}");
+        assert!(error.is_about_the_caller());
+        untouched(&fixture, &id).await
+    }
+
+    #[tokio::test]
+    async fn a_replace_keeps_the_personal_settings() -> R {
+        let fixture = Fixture::new().await;
+        let id = personal_metric(&fixture).await?;
+        let wider = json!({
+            "dataset": "reviews",
+            "time": { "field": "reviewed_at" },
+            "fields": [
+                { "field": "reviewer", "type": "string", "as_name": "reviewer" },
+                { "field": "comments", "type": "int", "agg": "avg", "as_name": "comments" },
+                { "type": "int", "agg": "count", "as_name": "reviews" }
+            ],
+            "group_by": ["reviewer"]
+        });
+
+        fixture
+            .surfaces()
+            .replace(DefinitionKind::Metric, &id, &label(), &wider)
+            .await?;
+
+        let stored = fixture.surfaces().read(DefinitionKind::Metric, &id).await?;
+        assert_eq!(stored.body, wider);
+        assert_eq!(
+            fixture.definitions.personal_of(&id).await?,
+            Some(the_settings())
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_proposal_that_drops_the_person_field_is_refused() -> R {
+        let fixture = Fixture::new().await;
+        let id = personal_metric(&fixture).await?;
+
+        let refused = fixture
+            .surfaces()
+            .store_proposal(
+                Some(Proposed {
+                    id: Some(id.as_str().to_owned()),
+                    name: "Comments".to_owned(),
+                    body: per_repository(),
+                }),
+                Vec::new(),
+                None,
+            )
+            .await;
+
+        assert!(
+            matches!(
+                &refused,
+                Err(ProposalError::Refused(CustomError::Personal(SettingsError::NoPersonField(field))))
+                    if field == "reviewer"
+            ),
+            "{refused:?}"
+        );
+        untouched(&fixture, &id).await
+    }
+}
+
+#[tokio::test]
+async fn a_widget_is_stored_with_its_description_trimmed() -> R {
+    use crate::domain::definition::Definitions as _;
+
+    let fixture = Fixture::new().await;
+    let surfaces = fixture.surfaces();
+    let label = DefinitionLabel::parse("Commits")?;
+    let metric = surfaces
+        .create(DefinitionKind::Metric, &label, &metric_body())
+        .await?;
+    let widget = |description: &str| {
+        json!({
+            "type": "stat", "metric": metric.as_str(), "value": "total",
+            "description": description
+        })
+    };
+    let description_of = |stored: Option<crate::domain::definition::StoredDefinition>| {
+        stored.and_then(|stored| stored.body.get("description").cloned())
+    };
+
+    let id = surfaces
+        .create(
+            DefinitionKind::Widget,
+            &label,
+            &widget("  Merge commits excluded "),
+        )
+        .await?;
+    let created = description_of(
+        fixture
+            .definitions
+            .read(DefinitionKind::Widget, &id)
+            .await?,
+    );
+    surfaces
+        .replace(
+            DefinitionKind::Widget,
+            &id,
+            &label,
+            &widget(" Bots excluded  "),
+        )
+        .await?;
+    let replaced = description_of(
+        fixture
+            .definitions
+            .read(DefinitionKind::Widget, &id)
+            .await?,
+    );
+
+    assert_eq!(created, Some(json!("Merge commits excluded")));
+    assert_eq!(replaced, Some(json!("Bots excluded")));
+
+    Ok(())
+}
+
+mod replacing_a_drawn_metric {
+    use super::*;
+    use crate::domain::kinds::widget::WidgetError;
+
+    const METRIC: &str = "opened";
+    const CHART: &str = "opened-compared";
+
+    fn opened(fields: &serde_json::Value, group_by: &[&str]) -> serde_json::Value {
+        json!({
+            "dataset": "pull_requests",
+            "time": {"field": "opened_at"},
+            "fields": fields,
+            "group_by": group_by
+        })
+    }
+
+    fn per_period() -> serde_json::Value {
+        opened(
+            &json!([{"field": "pull_request", "type": "int", "agg": "count", "as_name": "opened"}]),
+            &[],
+        )
+    }
+
+    fn per_pull_request() -> serde_json::Value {
+        opened(
+            &json!([
+                {"field": "pull_request", "type": "int", "as_name": "pull_request"},
+                {"field": "pull_request", "type": "int", "agg": "count", "as_name": "opened"}
+            ]),
+            &["pull_request"],
+        )
+    }
+
+    fn compared() -> serde_json::Value {
+        json!({"type": "line", "metric": METRIC, "x": "bucket", "y": "opened", "compare": true})
+    }
+
+    async fn replaced(fixture: &Fixture, body: &serde_json::Value) -> Result<(), CustomError> {
+        fixture
+            .surfaces()
+            .replace(
+                DefinitionKind::Metric,
+                &name(METRIC),
+                &DefinitionLabel::of_id(&name(METRIC)),
+                body,
+            )
+            .await
+    }
+
+    async fn stored_body(fixture: &Fixture) -> Result<serde_json::Value, Box<dyn Error>> {
+        Ok(fixture
+            .surfaces()
+            .read(DefinitionKind::Metric, &name(METRIC))
+            .await?
+            .body)
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_a_widget_drawing_the_metric_is_refused_and_names_the_widget() -> R
+    {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_period())
+            .await?;
+        surfaces
+            .stored_as(DefinitionKind::Widget, &name(CHART), &compared())
+            .await?;
+
+        let refused = replaced(&fixture, &per_pull_request()).await;
+
+        let Err(error) = refused else {
+            panic!("a group_by under a compared chart must be refused");
+        };
+        assert!(
+            matches!(
+                &error,
+                CustomError::BreaksWidget { widget, rule: WidgetError::CompareOfManyRows(_) }
+                    if widget == CHART
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains(CHART), "{error}");
+        assert!(error.is_about_the_caller());
+        assert_eq!(stored_body(&fixture).await?, per_period());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_the_detail_of_a_widget_is_refused() -> R {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(
+                DefinitionKind::Metric,
+                &name("by-pull-request"),
+                &per_pull_request(),
+            )
+            .await?;
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_pull_request())
+            .await?;
+        surfaces
+            .stored_as(
+                DefinitionKind::Widget,
+                &name("drilled"),
+                &json!({
+                    "type": "bar", "metric": "by-pull-request", "x": "pull_request",
+                    "y": "opened", "detail": METRIC
+                }),
+            )
+            .await?;
+
+        let refused = replaced(&fixture, &per_period()).await;
+
+        assert!(
+            matches!(
+                &refused,
+                Err(CustomError::BreaksWidget { widget, rule: WidgetError::DetailLacksColumn { .. } })
+                    if widget == "drilled"
+            ),
+            "{refused:?}"
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_keeps_the_rules_of_every_widget_is_stored() -> R {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_period())
+            .await?;
+        surfaces
+            .stored_as(DefinitionKind::Widget, &name(CHART), &compared())
+            .await?;
+        let labelled = opened(
+            &json!([{
+                "field": "pull_request", "type": "int", "agg": "count", "as_name": "opened",
+                "label": "Opened"
+            }]),
+            &[],
+        );
+
+        replaced(&fixture, &labelled).await?;
+
+        assert_eq!(stored_body(&fixture).await?, labelled);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_widget_broken_before_the_edit_does_not_block_it() -> R {
+        let fixture = Fixture::new().await;
+        let surfaces = fixture.surfaces();
+        surfaces
+            .stored_as(DefinitionKind::Metric, &name(METRIC), &per_pull_request())
+            .await?;
+        fixture
+            .definitions
+            .seed(DefinitionKind::Widget, &name(CHART), &compared())
+            .await?;
+        let mut renamed = per_pull_request();
+        renamed["fields"][0]["label"] = json!("Pull request");
+
+        replaced(&fixture, &renamed).await?;
+
+        assert_eq!(stored_body(&fixture).await?, renamed);
+
+        Ok(())
+    }
 }

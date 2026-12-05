@@ -26,9 +26,10 @@ models:
   - name: m365__collab_chat_activity
     description: "M365 Teams chat activity → staging, feeds class_collab_chat_activity"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         tests:
           - not_null
@@ -42,13 +43,20 @@ models:
       - name: date
         tests:
           - not_null
+      - name: account_source_type
+        description: "Always 'email': person_key is the address and the account columns are empty"
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['email']
 
   - name: m365__collab_meeting_activity
     description: "M365 Teams meeting activity → staging, feeds class_collab_meeting_activity"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         tests:
           - not_null
@@ -68,9 +76,10 @@ models:
   - name: m365__collab_email_activity
     description: "M365 Outlook email activity → staging, feeds class_collab_email_activity"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         tests:
           - not_null
@@ -88,9 +97,10 @@ models:
   - name: m365__collab_document_activity_onedrive
     description: "M365 OneDrive document activity → staging, unioned into class_collab_document_activity"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         tests:
           - not_null
@@ -113,9 +123,10 @@ models:
   - name: m365__collab_document_activity_sharepoint
     description: "M365 SharePoint document activity → staging, unioned into class_collab_document_activity"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         tests:
           - not_null

@@ -13,12 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 REASON = "example renderer refused the schedule"
 
 STUBS = """
+reconcile_resolve_deployment_schedule() { printf 'default\n0 0 * * *'; }
 disc_instances_of() { printf 'main\texample-secret\thash\n'; }
 valsec_check_secret() { return 0; }
 reconcile_definitions() { printf 'noop\tnone\texample-definition\n'; }
 reconcile_sources() { printf 'noop\texample-source\n'; }
-reconcile_connections() { printf 'noop\texample-connection\n'; }
-reconcile_rename_former_tenant() { return 0; }
+reconcile_connections() { printf 'noop\texample-connection\tcatalog:example\n'; }
+reconcile_catalog_tag() { printf 'catalog:example'; }
 reconcile_compute_connection_name() { printf 'example-connection'; }
 reconcile_compute_tenant() { printf 'example-tenant'; }
 reconcile_resolve_schedule() { printf 'default\n0 0 * * *'; }
@@ -66,7 +67,10 @@ def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.C
     """
     return subprocess.run(
         ["bash", "-c", script],
-        env={**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"},
+        env={
+            **{key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -94,7 +98,6 @@ def test_apply_status_keeps_its_meaning_and_stdout_is_discarded(caller: str, app
       printf '  example apply reason\n  ' >&2
       return {apply_rc}
     }}
-    argo_delete_former_tenant_cronworkflows() {{ return 0; }}
     """
     result = run_caller(caller, tmp_path, overrides)
 
@@ -111,3 +114,80 @@ def test_apply_status_keeps_its_meaning_and_stdout_is_discarded(caller: str, app
         assert "failed to create/update Argo CronWorkflow" in errors[0]
     else:
         assert "failed to remove legacy CronWorkflow" in errors[0]
+
+
+@pytest.mark.parametrize("caller", ["reconcile", "adopt"])
+def test_successful_apply_logs_a_release_failure_without_failing(caller: str, tmp_path: Path) -> None:
+    helper = tmp_path / "apply_connector_schedule.py"
+    helper.write_text(
+        "import sys\n"
+        "sys.stdin.read()\n"
+        "print('example apply stdout that is not JSON')\n"
+        "print('schedule lock release failed: ScheduleReadError', file=sys.stderr)\n"
+    )
+    (tmp_path / "connector_suspension.py").write_text("")
+    overrides = f"""
+    export CONNECTOR_SCHEDULES_DB_NAME=example
+    ARGO_PY_DIR={shlex.quote(str(tmp_path))}
+    argo_render_cronworkflow() {{ printf 'example rendered workflow'; }}
+    _argo_delete_cronworkflow_named() {{ return 0; }}
+    """
+    result = run_caller(caller, tmp_path, overrides)
+    assert result.returncode == 0, result.stdout + result.stderr
+    logs = [json.loads(line) for line in result.stdout.splitlines()]
+    warnings = [entry["msg"] for entry in logs if entry["level"] == "warn"]
+    assert warnings == ["example-connector: schedule lock release failed: ScheduleReadError"]
+    assert not any(entry["level"] == "error" for entry in logs)
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_options", "manifest"),
+    [
+        (
+            "argo_submit_sync_trigger example-connector example-connection example-tenant main example-model",
+            ["--create", "--connector", "example-connector", "--source-id", "main"],
+            "kind: Workflow",
+        ),
+        (
+            "argo_apply_cronworkflow example-connector example-connection '0 0 * * *' example-tenant "
+            "main example-model default $'default\\n0 0 * * *' 11111111-1111-1111-1111-111111111111",
+            [
+                "--connector",
+                "example-connector",
+                "--source-id",
+                "main",
+                "--connection-id",
+                "11111111-1111-1111-1111-111111111111",
+            ],
+            "kind: CronWorkflow",
+        ),
+    ],
+    ids=["one-shot-create", "managed-connection"],
+)
+def test_argo_passes_the_manifest_and_options_to_the_schedule_helper(
+    action: str, expected_options: list[str], manifest: str
+) -> None:
+    script = f"""
+    set -euo pipefail
+    export INSIGHT_NAMESPACE=example-namespace CONNECTOR_SCHEDULES_DB_NAME=example ARGO_SERVICE_ACCOUNT=example-account
+    source "{ROOT}/lib/argo.sh"
+    python3() {{
+      if [[ "$1" == "${{ARGO_PY_DIR}}/apply_connector_schedule.py" ]]; then
+        shift
+        printf '%s\\n' "$@"
+        printf '\\n'
+        cat
+      else
+        command python3 "$@"
+      fi
+    }}
+    _argo_delete_cronworkflow_named() {{ return 0; }}
+    {action}
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    options, _, rendered = result.stdout.partition("\n\n")
+    assert options.splitlines() == expected_options
+    assert manifest in rendered.splitlines()

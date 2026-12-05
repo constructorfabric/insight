@@ -2,6 +2,8 @@ use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
+use insight_clickhouse::{Error, ScopedQuery};
+
 use super::ADMIN_ONLY;
 use super::error::UsageError;
 use crate::domain::date_window::{self, Window, WindowError};
@@ -19,8 +21,6 @@ pub use breakdowns::{
 pub use ingest::{UsageIngestRequest, ingest_usage_events};
 pub use summary::{UsageConfigResponse, UsageSummaryResponse, get_usage_config, get_usage_summary};
 
-/// DDL owned by `scripts/migrations/20260816000000_usage-events.sql`; the
-/// service holds INSERT and SELECT here, never CREATE.
 const TABLE: &str = "product_usage.usage_events";
 
 const PAGE_VIEW: &str = "page_view";
@@ -29,12 +29,9 @@ const SESSION_START: &str = "session_start";
 
 const NIL_UUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// Every read is bounded by the tenant and a pair of whole UTC days.
 const WINDOW: &str =
     "tenant_id = toUUID(?) AND toDate(ts) >= toDate(?) AND toDate(ts) <= toDate(?)";
 
-/// A record carrying no session id stores `''`, and every such row across every
-/// person and day is that same value — one phantom visit if counted naively.
 const VISITS: &str = "uniqExactIf(session_id, session_id != '')";
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -66,26 +63,30 @@ fn visitors() -> String {
 }
 
 #[derive(Debug)]
-struct WindowBinds {
+struct WindowBinds<'a> {
+    ctx: &'a SecurityContext,
     tenant: String,
     since: String,
     until: String,
 }
 
-impl WindowBinds {
-    fn new(ctx: &SecurityContext, window: &Window) -> Self {
+impl<'a> WindowBinds<'a> {
+    fn new(ctx: &'a SecurityContext, window: &Window) -> Self {
         Self {
+            ctx,
             tenant: ctx.subject_tenant_id().to_string(),
             since: window.since.to_string(),
             until: window.until.to_string(),
         }
     }
 
-    fn query(&self, ch: &insight_clickhouse::Client, sql: &str) -> clickhouse::query::Query {
-        ch.query(sql)
+    fn query(&self, ch: &insight_clickhouse::Client, sql: &str) -> Result<ScopedQuery, Error> {
+        Ok(ch
+            .scoped(self.ctx)?
+            .query(sql)?
             .bind(self.tenant.as_str())
             .bind(self.since.as_str())
-            .bind(self.until.as_str())
+            .bind(self.until.as_str()))
     }
 }
 
@@ -95,8 +96,7 @@ fn admin_only() -> CanonicalError {
         .create()
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
-fn read_error(error: clickhouse::error::Error) -> CanonicalError {
+fn read_error(error: impl std::fmt::Display) -> CanonicalError {
     tracing::error!(error = %error, "usage summary query failed");
     CanonicalError::internal("failed to read usage").create()
 }

@@ -1,27 +1,16 @@
-//! Custom-metric CRUD + export/import handlers — `/v1/metrics*`.
-//!
-//! Every request is tenant-scoped from the session `SecurityContext` and only
-//! ever touches `origin='custom'` rows, so a builtin (`registry.yaml`-owned) key
-//! is invisible here and can never be mutated. The observation SQL is validated
-//! two ways on write: the single-SELECT gate (pure) and a `LIMIT 0` column
-//! probe against ClickHouse that fails the write if the SQL does not emit the
-//! observation contract. Export strips tenant/origin; import re-homes each graph
-//! to the caller's tenant, keys on `metric_key`, and skips one that already
-//! exists (idempotent).
-
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Extension, Path};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use sea_orm::DbErr;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
-use super::AppState;
 use super::error::CustomMetricError;
+use super::{ADMIN_ONLY, AppState, require_admin};
 use crate::domain::metric_crud::{
     CustomMetric, CustomMetricListResponse, ExportCustomMetricsResponse, GraphViolation,
     ImportCustomMetricsRequest, ImportCustomMetricsResponse, MAX_IMPORT_METRICS, ReplaceOutcome,
@@ -29,15 +18,12 @@ use crate::domain::metric_crud::{
     fetch_custom_metric, import_custom_metrics, list_custom_metrics as list_custom_metrics_repo,
     normalize_observation_sql, replace_custom_metric, validate_graph,
 };
+use crate::domain::metric_definitions::definition::CustomObservationSql;
 
-/// The observation-contract columns a custom source's SQL must emit. Probed as
-/// a `LIMIT 0` projection so a malformed source fails on write, not at render.
-const OBSERVATION_CONTRACT_COLUMNS: &str = "tenant_id, source_key, entity_type, entity_id, \
+const OBSERVATION_CONTRACT_COLUMNS: &str = "insight_tenant_id, source_key, entity_type, entity_id, \
     metric_date, measure_key, observed_at, value, subject_key, dimensions";
 
-/// ClickHouse-side execution cap for the observation probe (seconds).
 const PROBE_MAX_EXECUTION_SECS: u32 = 5;
-/// Outer wall-clock deadline for the observation probe.
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
 pub async fn list_custom_metrics(
@@ -65,13 +51,15 @@ pub async fn get_custom_metric(
 pub async fn create_custom_metric_handler(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    headers: HeaderMap,
     Json(mut graph): Json<CustomMetric>,
 ) -> Result<impl IntoResponse, CanonicalError> {
+    require_admin(&state, &headers, admin_only).await?;
     let tenant_id = ctx.subject_tenant_id();
     graph.origin = None;
     graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
     validate_graph(&graph).map_err(invalid_graph)?;
-    probe_observation_sql(&state.ch, &graph.observation_sql).await?;
+    probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
 
     match create_custom_metric(&state.db, tenant_id, &graph)
         .await
@@ -89,16 +77,16 @@ pub async fn update_custom_metric_handler(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Path(metric_key): Path<String>,
+    headers: HeaderMap,
     Json(mut graph): Json<CustomMetric>,
 ) -> Result<impl IntoResponse, CanonicalError> {
+    require_admin(&state, &headers, admin_only).await?;
     let tenant_id = ctx.subject_tenant_id();
-    // The path key is authoritative — a custom metric's identity never changes
-    // under an update.
     graph.metric_key = metric_key.clone();
     graph.origin = None;
     graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
     validate_graph(&graph).map_err(invalid_graph)?;
-    probe_observation_sql(&state.ch, &graph.observation_sql).await?;
+    probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
 
     match replace_custom_metric(&state.db, tenant_id, &metric_key, &graph)
         .await
@@ -140,8 +128,10 @@ pub async fn export_custom_metrics_handler(
 pub async fn import_custom_metrics_handler(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    headers: HeaderMap,
     Json(req): Json<ImportCustomMetricsRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
+    require_admin(&state, &headers, admin_only).await?;
     if req.metrics.len() > MAX_IMPORT_METRICS {
         return Err(invalid_graph(GraphViolation {
             field: "metrics",
@@ -149,15 +139,13 @@ pub async fn import_custom_metrics_handler(
         }));
     }
 
-    // Validate and probe the whole batch before writing any row, so a malformed
-    // metric fails the import cleanly instead of after earlier ones have landed.
     let tenant_id = ctx.subject_tenant_id();
     let mut graphs = req.metrics;
     for graph in &mut graphs {
         graph.origin = None;
         graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
         validate_graph(graph).map_err(invalid_graph)?;
-        probe_observation_sql(&state.ch, &graph.observation_sql).await?;
+        probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
     }
 
     let skipped = import_custom_metrics(&state.db, tenant_id, &graphs)
@@ -168,35 +156,37 @@ pub async fn import_custom_metrics_handler(
     Ok(Json(ImportCustomMetricsResponse { imported, skipped }))
 }
 
-// ── Helpers ─────────────────────────────────────────────────
-
-/// Author-time observation-contract probe: wrap the (already single-SELECT
-/// gated) SQL exactly as the compiler does and project the contract columns
-/// with `LIMIT 0`, so a source that omits a column or does not parse fails the
-/// write. The raw engine message is logged, never returned, so ClickHouse
-/// internals do not leak to the client.
 async fn probe_observation_sql(
     ch: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     sql: &str,
 ) -> Result<(), CanonicalError> {
-    // The probe runs author-supplied SQL, so it is bounded twice: ClickHouse
-    // `SETTINGS` cap the work the engine will do, and an outer wall-clock
-    // deadline caps a stalled connection — neither the engine nor the request
-    // thread can be held open by an expensive source.
-    //
+    let source = CustomObservationSql::new(sql.to_owned()).map_err(|reason| {
+        invalid_graph(GraphViolation {
+            field: "observation_sql",
+            reason,
+        })
+    })?;
     // INVARIANT: no `max_rows_to_read` here — ClickHouse enforces it against
     // the planner's storage-scan estimate before `LIMIT 0` applies, so any cap
     // rejects every real (multi-row) source while `LIMIT 0` already keeps the
     // read at zero rows.
-    let probe = format!(
-        "SELECT {OBSERVATION_CONTRACT_COLUMNS} FROM ({sql}) LIMIT 0 \
-         SETTINGS max_execution_time = {PROBE_MAX_EXECUTION_SECS}, max_result_rows = 0, \
-         timeout_overflow_mode = 'throw'"
-    );
+    let from = source.render();
+    let probe = format!("SELECT {OBSERVATION_CONTRACT_COLUMNS} FROM {from} LIMIT 0");
 
     let run = async {
-        let mut cursor = ch.query(&probe).fetch_bytes("JSONEachRow")?;
-        cursor.collect().await.map(|_| ())
+        let mut cursor = ch
+            .scoped(ctx)?
+            .query(&probe)?
+            .with_setting("max_execution_time", PROBE_MAX_EXECUTION_SECS.to_string())?
+            .with_setting("max_result_rows", "0")?
+            .with_setting("timeout_overflow_mode", "throw")?
+            .fetch_bytes("JSONEachRow")?;
+        cursor
+            .collect()
+            .await
+            .map(|_| ())
+            .map_err(insight_clickhouse::Error::from)
     };
 
     let outcome = match tokio::time::timeout(PROBE_DEADLINE, run).await {
@@ -240,6 +230,12 @@ fn invalid_observation() -> CanonicalError {
         .create()
 }
 
+fn admin_only() -> CanonicalError {
+    CustomMetricError::permission_denied()
+        .with_reason(ADMIN_ONLY)
+        .create()
+}
+
 fn not_found(metric_key: &str) -> CanonicalError {
     CustomMetricError::not_found("custom metric not found")
         .with_resource(metric_key.to_owned())
@@ -267,10 +263,6 @@ fn db_error(error: DbErr) -> CanonicalError {
     CanonicalError::internal("custom metric operation failed").create()
 }
 
-/// Live ClickHouse tests for the observation probe. `#[ignore]`d and skip
-/// silently when `INTEGRATION_TESTS_CLICKHOUSE_URL` is unset (same convention
-/// as the MariaDB `live_tests`); optional auth via
-/// `INTEGRATION_TESTS_CLICKHOUSE_USER` / `INTEGRATION_TESTS_CLICKHOUSE_PASSWORD`.
 #[cfg(test)]
 mod probe_live_tests {
     use uuid::Uuid;
@@ -279,8 +271,6 @@ mod probe_live_tests {
 
     const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
 
-    // Empty counts as unset: the CI matrix passes '' to entries without a
-    // provisioned ClickHouse, and set-but-empty must skip exactly like absent.
     fn client_or_skip() -> Option<insight_clickhouse::Client> {
         let url = std::env::var(URL_VAR).unwrap_or_default();
         if url.is_empty() {
@@ -298,21 +288,23 @@ mod probe_live_tests {
         Some(insight_clickhouse::Client::new(config))
     }
 
+    const PROBE_TENANT: Uuid = Uuid::from_u128(0x2337);
+
     async fn create_contract_table(
         ch: &insight_clickhouse::Client,
         rows: u32,
     ) -> Result<String, insight_clickhouse::Error> {
         let table = format!("probe_live_{}", Uuid::now_v7().simple());
-        ch.query(&format!(
-            "CREATE TABLE {table} (tenant_id UUID, source_key String, entity_type String, \
+        ch.system_query(&format!(
+            "CREATE TABLE {table} (insight_tenant_id UUID, source_key String, entity_type String, \
              entity_id UUID, metric_date Date, measure_key String, observed_at DateTime64(3), \
              value Float64, subject_key Nullable(String), \
              dimensions Array(Tuple(key String, value String, label Nullable(String)))) \
-             ENGINE = MergeTree ORDER BY (tenant_id, metric_date)"
+             ENGINE = MergeTree ORDER BY (insight_tenant_id, metric_date)"
         ))
         .execute()
         .await?;
-        ch.query(&format!(
+        ch.system_query(&format!(
             "INSERT INTO {table} SELECT generateUUIDv4(), 'probe', 'person', generateUUIDv4(), \
              toDate('2026-01-01') + number, 'measure', now64(3), number, NULL, [] \
              FROM numbers({rows})"
@@ -324,7 +316,7 @@ mod probe_live_tests {
 
     async fn drop_table(ch: &insight_clickhouse::Client, table: &str) {
         let _ = ch
-            .query(&format!("DROP TABLE IF EXISTS {table}"))
+            .system_query(&format!("DROP TABLE IF EXISTS {table}"))
             .execute()
             .await;
     }
@@ -337,7 +329,12 @@ mod probe_live_tests {
         };
         let table = create_contract_table(&ch, 1000).await?;
 
-        let result = probe_observation_sql(&ch, &format!("SELECT * FROM {table}")).await;
+        let result = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(PROBE_TENANT),
+            &format!("SELECT * FROM {table}"),
+        )
+        .await;
 
         drop_table(&ch, &table).await;
         anyhow::ensure!(
@@ -349,12 +346,48 @@ mod probe_live_tests {
 
     #[tokio::test]
     #[ignore = "requires live ClickHouse; set INTEGRATION_TESTS_CLICKHOUSE_URL to enable"]
+    async fn probe_rejects_a_source_over_a_table_without_a_tenant() -> anyhow::Result<()> {
+        let Some(ch) = client_or_skip() else {
+            return Ok(());
+        };
+        let table = format!("probe_live_{}", Uuid::now_v7().simple());
+        ch.system_query(&format!(
+            "CREATE TABLE {table} (value Float64) ENGINE = MergeTree ORDER BY tuple()"
+        ))
+        .execute()
+        .await?;
+
+        let result = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(PROBE_TENANT),
+            &format!(
+                "SELECT toUUID('{}') AS insight_tenant_id, * FROM {table}",
+                Uuid::nil()
+            ),
+        )
+        .await;
+
+        drop_table(&ch, &table).await;
+        anyhow::ensure!(
+            result.is_err(),
+            "a table without insight_tenant_id cannot be bound to the tenant"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live ClickHouse; set INTEGRATION_TESTS_CLICKHOUSE_URL to enable"]
     async fn probe_rejects_a_source_missing_contract_columns() -> anyhow::Result<()> {
         let Some(ch) = client_or_skip() else {
             return Ok(());
         };
 
-        let result = probe_observation_sql(&ch, "SELECT 1 AS tenant_id").await;
+        let result = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(PROBE_TENANT),
+            "SELECT 1 AS insight_tenant_id",
+        )
+        .await;
 
         anyhow::ensure!(
             result.is_err(),

@@ -135,7 +135,7 @@ A dashboard or folder the caller may not see gets the same error, timing path an
 
 - [ ] `p1` - **ID**: `cpt-insightspec-v3-sharing-constraint-admin-gate`
 
-The gateway already admits any browser session to `/api/v3`; the service decides. Every route resolves the caller through identity `GET /v1/me` into `Caller { person_id, role }`, `role` being `Administrator` or `Member`. Library reads and writes, creation of definitions, dependents, direct metric runs, drilldowns of either kind, datasets, tables, chat, alerts, every grant route, the orphaned listings and transfer keep `require_admin`, checked before any lookup, so a member's refusal there says only that the role is required. Dashboard reads, dashboard-scoped widget reads and runs, pins, folders, folder entries and tag listings take any caller. MCP keeps its own gate, reading the role and subject off the token: an MCP access token lives at most `access_token_ttl_seconds` (600 by default) and a refresh re-reads the person's active roles, so a withdrawn role outlives its last token by at most that long. The window is accepted; MCP tokens cannot be forwarded to identity.
+The gateway already admits any browser session to `/api/v3`; the service decides. Every route resolves the caller through identity `GET /v1/me` into `Caller { person_id, role }`, `role` being `Administrator` or `Member`. Library reads and writes, creation of definitions, dependents, direct metric runs and drilldowns, datasets, tables, chat, alerts, every grant route, the orphaned listings and transfer keep `require_admin`, checked before any lookup, so a member's refusal there says only that the role is required. Dashboard reads, dashboard-scoped widget reads, runs and drilldowns, pins, folders, folder entries and tag listings take any caller. MCP keeps its own gate, reading the role and subject off the token: an MCP access token lives at most `access_token_ttl_seconds` (600 by default) and a refresh re-reads the person's active roles, so a withdrawn role outlives its last token by at most that long. The window is accepted; MCP tokens cannot be forwarded to identity.
 
 #### No Identity Writes
 
@@ -181,7 +181,7 @@ A placer qualifies to carry an owned dashboard while they own it or hold an `edi
 | Dashboard operation | `Owner` | `Editor` | `Viewer` | `Ownerless` |
 |---------------------|---------|----------|----------|-------------|
 | Open, draw its widgets, pin | yes | yes | yes | yes |
-| Drilldown | yes | yes | administrators only | yes |
+| Drilldown | yes | yes | yes | yes |
 | Edit body, rename, arrange, set tags, duplicate | yes | yes | refused | yes |
 | List, add, change and withdraw grants | yes | yes | refused | refused |
 | Delete | yes | refused | refused | yes |
@@ -300,9 +300,9 @@ The contract is the service's drift-checked OpenAPI document. `{kind}` is `metri
 | `PUT /v1/{kind}/{id}` | `{name, body}` | No content | Administrators; dashboards also `Owner`, `Editor` or `Ownerless` |
 | `DELETE /v1/{kind}/{id}` | — | No content; refused while referenced, naming visible holders, counting the rest | Administrators; dashboards also `Owner` or `Ownerless` |
 | `GET /v1/{kind}/{id}/dependents` | — | `{holders: [{kind, id, name}], hidden}`, `hidden` counting dashboards the caller cannot see | Administrators who can see it |
-| `GET /v1/dashboards/{id}/widgets` | — | `{items: [{id, name, body, clock}]}`: the widgets the dashboard holds, in its order; one it names that is missing is left out | Any who can see it |
+| `GET /v1/dashboards/{id}/widgets` | — | `{items: [{id, name, body, clock, detail_windowed, records, percents, units, labels, currencies, top, orders_by_measure, groups, series_names}]}`: the widgets the dashboard holds, in its order; one it names that is missing is left out. `detail_windowed` shows if the `detail` metric reads a time window. `records` shows if the drilldown can read records: the metric that the drilldown reads exists and is not a composite. `percents`, `units`, `labels` and `currencies` describe the columns of the drawn metric, and the response leaves out each one that is empty. `top` names the column that the metric ranks, the measure that ranks it and the name of its folded group, if the metric has a top. `orders_by_measure` is present and true when an aggregate or a ratio sorts the rows of the metric. `groups` lists the group columns of the metric, without the bucket, and the response leaves it out when it is empty. `series_names` gives the names of the series of a chart, if the chart has them | Any who can see it |
 | `POST /v1/dashboards/{id}/widgets/{widget_id}/run` | as `POST /v1/metrics/{id}/run` | The widget's metric result, as that route answers it; `resource_exhausted` when every run slot stays busy | Any who can see it; the widget is one the dashboard holds; runs share a bounded number of slots |
-| `POST /v1/dashboards/{id}/widgets/{widget_id}/drilldown` | as `POST /v1/metrics/{id}/drilldown` | The rows of the widget's `detail` metric, or its `metric` when it has none, as that route answers them | Administrators who can see it; the widget is one the dashboard holds |
+| `POST /v1/dashboards/{id}/widgets/{widget_id}/drilldown` | as `POST /v1/metrics/{id}/drilldown`, plus an optional `point` of role values | The rows of the widget's `detail` metric, or its `metric` when it has none, as that route answers them; `selection.point` names the roles of the `point` that narrowed them; a refusal of what the request asks keeps its detail, and any other failure reaches a member as a generic message | Any who can see it; the widget is one the dashboard holds |
 | `POST /v1/dashboards/{id}/duplicate` | `{name}` | `{id}` of the copy | Administrators; `Owner`, `Editor` or `Ownerless` |
 | `PUT /v1/dashboards/{id}/tags` | `{tags}`: names | No content | Administrators; `Owner`, `Editor` or `Ownerless`; names resolve in the owner's scope |
 | `GET /v1/dashboards/{id}/grants`, `GET /v1/folders/{id}/grants` | — | `{items: [{grantee, level, granted_by, created_at}]}` | Administrators; `Owner`, or on a dashboard an `Editor` by a grant to them or to everyone, on a folder any `Editor` |
@@ -370,14 +370,14 @@ A proposal replaces a definition by naming its id and creates one by carrying no
 
 | Page | Route | Change |
 |------|-------|--------|
-| Custom zone | `/portal/custom` | Open to every signed-in person; the library, editors, chat, alerts, datasets, sharing and orphaned entries shown to administrators only |
-| Dashboards | `/portal/custom` | Owner per row; `Owned by me` and `Shared with me` filters; a folder pane of the caller-visible folders, own, shared and, for an administrator, ownerless, each with its visible count, plus unfiled; creating a folder for everyone; a member sees their visible dashboards, pins and folders |
-| Dashboard | `/portal/custom/$name`, the segment holding the id | Widgets drawn through the dashboard-scoped routes; actions as the matrix allows; the folders holding it, with add and remove where the caller can edit the folder; owner named where the caller can resolve the person; drilldown for administrators |
+| Custom zone | `/dashboards` | Open to every signed-in person; the library, editors, chat, alerts, datasets, sharing and orphaned entries shown to administrators only |
+| Dashboards | `/dashboards` | Owner per row; `Owned by me` and `Shared with me` filters; a folder pane of the caller-visible folders, own, shared and, for an administrator, ownerless, each with its visible count, plus unfiled; creating a folder for everyone; a member sees their visible dashboards, pins and folders |
+| Dashboard | `/dashboards/$name`, the segment holding the id | Widgets drawn through the dashboard-scoped routes; actions as the matrix allows; the folders holding it, with add and remove where the caller can edit the folder; owner named where the caller can resolve the person; drilldown for any who can see it |
 | Folder | folder pane | Its visible dashboards; rename and remove entries for its owner and editors; delete for its owner; share for administrators who own or edit it |
 | Share | dialog on a dashboard or folder | Grants with level and remove; a picker over every person identity knows except the owner, with a level; a separate `Everyone` choice, off until picked |
 | Who gains access | notice before an entry goes into a folder with grants while the dashboard's `carries` is true, or before a grant is added to a folder holding carrying entries | The folder's people who will see the dashboard, or the dashboards they will see; confirm or cancel |
 | Orphaned | the unfiltered dashboard list and the folder pane, administrators only | An `Orphaned` group after the dashboards, each with owner and last change; orphaned folders after the folders, marked `Orphaned`; neither opens; transfer with an administrator picker |
-| Editors | `/portal/custom/edit/$kind/$name`, `/portal/custom/new/$kind`, metric and widget pages, the `$name` segment holding the id | Free-text names; body pickers store ids, show names |
+| Editors | `/dashboards/edit/$kind/$name`, `/dashboards/new/$kind`, metric and widget pages, the `$name` segment holding the id | Free-text names; body pickers store ids, show names |
 
 The picker searches `GET /v1/persons?q=` and offers every person it returns except the owner; the server rechecks that the target exists. For an administrator, owner names come from `GET /v1/persons?q=<person id>`, one read per distinct owner on the page, cached. A member reads `GET /v1/people/{person_id}`, which answers only people their org-chart visibility reaches; an owner it refuses is shown as no owner. `POST /v1/profiles/batch` is not used: it is limited to the caller's org-chart visibility.
 
@@ -393,7 +393,7 @@ The picker searches `GET /v1/persons?q=` and offers every person it returns exce
 | [In-use refusal](../../../../../src/backend/services/insight-v3-core/src/domain/surfaces.rs) | `CustomError::InUse` | Holder names filtered to visible ones |
 | [Definition store](../../../../../src/backend/services/insight-v3-core/src/store/definitions/sql/) | Migration ledger and scripts | New columns and tables |
 | [Alerts](../alerts/DESIGN.md) | `alert_rules.metric`, `alert_notifications.metric` and `metric_name` | `metric` holds the metric id; a notification also records the metric's name |
-| [Usage telemetry](../../../../../src/frontend/src/telemetry.ts) | `screenPath` masks the segment after `/portal/custom` | An older dashboard's id is its former name, so masking UUIDs alone would let it reach usage |
+| [Usage telemetry](../../../../../src/frontend/src/telemetry.ts) | `screenPath` masks the segment after `/dashboards` | An older dashboard's id is its former name, so masking UUIDs alone would let it reach usage |
 
 ### 3.5 External Dependencies
 
@@ -452,6 +452,18 @@ The service reads the folder with `folder_access` and requires `Owner`, `Editor`
 **ID**: `cpt-insightspec-v3-sharing-seq-render`
 
 The portal asks `GET /v1/dashboards/{id}/widgets`; the service resolves the caller and role, reads the dashboard with the caller's access, loads the widgets its body names and answers them in the dashboard's order. For each, `POST /v1/dashboards/{id}/widgets/{widget_id}/run` reads the dashboard with access again, refuses a widget the body does not name as missing, and runs the widget's metric as `/v1/metrics/{id}/run` would. Runs share a bounded set of slots, configured beside the drilldown's, so members opening dashboards cannot flood the warehouse; a run that finds none free answers busy and the portal offers to try again. A failure reaches a member as a generic message that names no library id and is logged with its cause; an administrator gets the metric route's own detail.
+
+A click on a chart mark sends the widget drilldown with a `point`. A point holds the value of the mark for each role of the widget: `x`, `y`, `label`, `group` or `series`. The service finds the column of each role in the stored widget body. It never reads a column name from the request. Only the widget drilldown route takes a `point`, and the metric route refuses each role.
+
+When the read has a grain, a role on the `bucket` column narrows the time window to that one bucket, inside the board's range. `max_range` applies to the narrowed window, on the first page and on each page that a cursor continues. Each other role becomes an equality filter on its column of the rows that the read returns. The filter compares values as the warehouse returns them, so a number or a boolean matches a text column by its text. A field declared as a whole number also matches a number with a fraction.
+
+A role whose column the read does not return has no effect. `selection.point` names only the roles that narrowed the rows. The cursor fingerprint includes the point, so a cursor from a narrowed read refuses a wider request.
+
+The service refuses these points with `invalid_argument`:
+
+- A point with a role that the widget does not have.
+- A point with a value that does not match the type of its column.
+- A point with a bucket value that is not the start of a bucket in the board's range.
 
 #### Transfer an Orphaned Dashboard or Folder
 
@@ -549,7 +561,7 @@ The later retirement step counts dashboards, folders and tags with a null owner,
 - Withdrawal: a withdrawn person's pins and entries disappear from every listing and reappear when access returns; a pin or filing entry raced against a withdrawal is not stored.
 - Entry demotion: withdrawing or lowering a placer's `editor` grant, withdrawing or lowering `everyone`, or transferring the dashboard turns that placer's carrying entries into filing ones in the same transaction, so neither they nor the folder's audience keep access through them; an editor whose `Editor` comes only through a folder adds filing entries; `carries` on the dashboard read matches what an add then answers.
 - A surface walk as an administrator and as a member who is neither owner nor grantee: every route, tool and chat answer that can mention a dashboard or folder finds nothing of a private one, counts, caps and the in-use refusal included, with errors identical to a missing id's.
-- A member walk: every administrator route, the dashboard-scoped drilldown included, answers `permission_denied`; a visible dashboard's widgets draw through the dashboard routes; a widget the dashboard does not hold is `not_found`; a failing widget's message names no warehouse table or column, or dataset; a former administrator who still owns a dashboard neither sees nor changes it unless a grant or folder gives access.
+- A member walk: every administrator route answers `permission_denied`; a visible dashboard's widgets draw and drill through the dashboard routes; a widget the dashboard does not hold is `not_found`; a failing widget's message names no warehouse table or column, or dataset; a former administrator who still owns a dashboard neither sees nor changes it unless a grant or folder gives access.
 - Chat: a proposal creating a metric, widgets and a dashboard linked by local keys lands with ids and the caller as owner; replacing a dashboard the caller may not change is refused.
 - Handlers: grant, repeated grant at another level, withdraw, entry add as carrying and as filing, transfer races for dashboards and folders, identity unreachable as `internal`.
 - Portal components: owner column and filters, folder pane, share dialog with level and `Everyone`, the who-gains-access notice, orphaned dashboards and folders, access-hidden actions, the member navigation.

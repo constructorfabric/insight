@@ -18,6 +18,9 @@ invisible here and reads back 404. Creating one requires observation SQL that
 passes the single-SELECT gate AND emits the observation contract columns under a
 ClickHouse LIMIT-0 probe — `scratch.SCRATCH_OBSERVATION_SQL` is one that does.
 
+Creating, updating and importing one needs the admin role, so this module runs
+as an admin; the refusal of an ordinary persona is its own case.
+
 The 401 half is in `test_gateway.py`, swept over every operation at once.
 """
 
@@ -26,7 +29,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from insight_stand import ApiClient, analytics_path
+from insight_stand import ApiClient, PersonaSession, analytics_path
 
 from ..schemas import (
     CustomMetric,
@@ -51,6 +54,28 @@ EXPORT = analytics_path("/v1/metrics/export")
 IMPORT = analytics_path("/v1/metrics/import")
 
 
+@pytest.fixture
+def api(admin_operator_session: PersonaSession) -> ApiClient:
+    """An admin: custom-metric writes are admin-only (constructorfabric/insight#4414)."""
+    return admin_operator_session.client
+
+
+def test_custom_metric_writes_403_without_the_admin_role(lead_session: PersonaSession) -> None:
+    """A lead may not create, update or import custom metric SQL."""
+    lead = lead_session.client
+    metric_key, source_key = scratch_metric_identity("lead")
+    body = custom_metric_body(metric_key, source_key)
+    for method, path, payload in [
+        ("POST", METRICS, body),
+        ("PUT", _metric_path(metric_key), body),
+        ("POST", IMPORT, {"metrics": [body]}),
+    ]:
+        response = lead.request(method, path, json_body=payload)
+        assert response.status_code == 403, (
+            f"{method} {path} as a lead: {response.status_code} {response.text[:300]}"
+        )
+
+
 def _metric_path(metric_key: str) -> str:
     return analytics_path(f"/v1/metrics/{metric_key}")
 
@@ -69,10 +94,9 @@ def test_list_metrics_200(api: ApiClient, scratch_custom_metric: CustomMetric) -
 def test_custom_metric_create_get_update_delete_round_trip(api: ApiClient) -> None:
     """One cycle: create → read → update → delete → gone.
 
-    Asserted as a cycle rather than as separate cases for the same reason the
-    saved-query round trip is: a create that leaks its row and a delete that runs
-    against a row it did not make are the two ways this coverage rots, and a
-    single cycle can do neither.
+    Asserted as a cycle rather than as separate cases: a create that leaks its
+    row and a delete that runs against a row it did not make are the two ways
+    this coverage rots, and a single cycle can do neither.
     """
     created = create_custom_metric(api, "roundtrip")
     metric_key = created.metric_key

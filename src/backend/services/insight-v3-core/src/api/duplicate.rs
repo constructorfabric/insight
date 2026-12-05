@@ -48,6 +48,7 @@ pub(crate) fn register_routes(
         .json_request::<DuplicateRequest>(openapi, "The copy's name")
         .json_response(StatusCode::CREATED, "The copy's id")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)

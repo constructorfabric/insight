@@ -17,19 +17,17 @@ use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
+mod drilldowns;
 mod folders;
 mod members;
+mod metrics;
 mod visibility;
 
 pub(super) const OWNER: &str = "0192a1b2-0000-7000-8000-00000000000a";
 pub(super) const VIEWER: &str = "0192a1b2-0000-7000-8000-00000000000b";
-/// An administrator who neither owns nor was shared anything.
 pub(super) const STRANGER: &str = "0192a1b2-0000-7000-8000-00000000000c";
-/// Someone who no longer holds the administrator role.
 pub(super) const FORMER: &str = "0192a1b2-0000-7000-8000-00000000000d";
-/// A signed-in person without the administrator role.
 pub(super) const MEMBER: &str = "0192a1b2-0000-7000-8000-00000000000e";
-/// A person identity does not know.
 pub(super) const UNKNOWN: &str = "0192a1b2-0000-7000-8000-00000000000f";
 
 pub(super) fn person(raw: &str) -> PersonId {
@@ -43,10 +41,45 @@ fn administrators() -> Vec<Uuid> {
         .collect()
 }
 
+pub(super) async fn drawn_board(harness: &Harness, owner: &str) -> (String, String) {
+    let metric = harness
+        .made(
+            owner,
+            "metrics",
+            "Commit count",
+            json!({
+                "dataset": "commits",
+                "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
+            }),
+        )
+        .await;
+    let widget = harness
+        .made(
+            owner,
+            "widgets",
+            "Commits",
+            json!({ "type": "table", "metric": metric, "columns": ["total"] }),
+        )
+        .await;
+    let board = harness
+        .made(
+            owner,
+            "dashboards",
+            "Board",
+            json!({ "title": "Board", "items": [{ "heading": "Top" }, { "widget": widget }] }),
+        )
+        .await;
+
+    (board, widget)
+}
+
 fn commits() -> Value {
     json!({
         "title": "Commits",
-        "fields": [{ "name": "day", "path": "day", "type": "string" }]
+        "fields": [
+            { "name": "day", "path": "day", "type": "string" },
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
+        ]
     })
 }
 
@@ -65,20 +98,33 @@ pub(super) struct Answer {
 
 impl Harness {
     pub(super) fn new() -> Self {
-        Self::build(IdentityClient::fixed(true).with_administrators(&administrators()))
+        Self::build(
+            IdentityClient::fixed(true).with_administrators(&administrators()),
+            None,
+        )
+    }
+
+    pub(super) fn reading_from(warehouse: &str) -> Self {
+        Self::build(
+            IdentityClient::fixed(true).with_administrators(&administrators()),
+            Some(warehouse),
+        )
     }
 
     fn with_roster_cut_short() -> Self {
-        Self::build(IdentityClient::fixed(true).with_administrators_cut_short(&administrators()))
+        Self::build(
+            IdentityClient::fixed(true).with_administrators_cut_short(&administrators()),
+            None,
+        )
     }
 
-    fn build(identity: IdentityClient) -> Self {
+    fn build(identity: IdentityClient, warehouse: Option<&str>) -> Self {
         let identity = identity
             .with_members(&[person(MEMBER).uuid(), person(FORMER).uuid()])
             .with_strangers(&[person(UNKNOWN).uuid()]);
         let mut mock = Mock::new();
         mock.non_exhaustive();
-        let url = mock.url();
+        let url = warehouse.unwrap_or(mock.url());
         let openapi = OpenApiRegistryImpl::new();
         let definitions = Arc::new(MemoryDefinitions::new());
         let state = Arc::new(AppState::new(
@@ -109,7 +155,6 @@ impl Harness {
         }
     }
 
-    /// The next warehouse read fails, as a warehouse that is down does.
     pub(super) fn failing_read(&self) {
         self.clickhouse.add(clickhouse::test::handlers::failure(
             clickhouse::test::status::INTERNAL_SERVER_ERROR,
@@ -155,7 +200,6 @@ impl Harness {
         Answer { status, body }
     }
 
-    /// A dashboard `owner` makes through the route, by its new id.
     pub(super) async fn dashboard_of(&self, owner: &str, name: &str) -> String {
         self.made(
             owner,
@@ -183,7 +227,6 @@ impl Harness {
             .to_owned()
     }
 
-    /// A dashboard stored before ownership, under an id the case chooses.
     pub(super) async fn ownerless(&self, id: &str) {
         let parsed = DefinitionId::parse(id).unwrap_or_else(|error| panic!("{error}"));
         self.definitions
@@ -196,8 +239,6 @@ impl Harness {
             .unwrap_or_else(|error| panic!("{error}"));
     }
 
-    /// A dashboard held by `owner` without going through a route, for an
-    /// owner who can no longer reach one.
     pub(super) async fn held_by(&self, owner: &str, id: &str) {
         let parsed = DefinitionId::parse(id).unwrap_or_else(|error| panic!("{error}"));
         self.definitions
@@ -210,13 +251,11 @@ impl Harness {
             .unwrap_or_else(|error| panic!("{error}"));
     }
 
-    /// Grants a dashboard to `with` as a viewer.
     pub(super) async fn share(&self, caller: &str, dashboard: &str, with: &str) -> Answer {
         self.grant(caller, "dashboards", dashboard, with, "viewer")
             .await
     }
 
-    /// Grants a dashboard or a folder, by its segment, at `level`.
     pub(super) async fn grant(
         &self,
         caller: &str,
@@ -254,7 +293,6 @@ impl Harness {
         .await
     }
 
-    /// A folder `owner` makes through the route, by its new id.
     pub(super) async fn folder_of(&self, owner: &str, name: &str) -> String {
         let made = self
             .send(owner, "POST", "/v1/folders", Some(json!({ "name": name })))
@@ -267,7 +305,6 @@ impl Harness {
             .to_owned()
     }
 
-    /// Puts the dashboard in the folder as `caller`.
     pub(super) async fn add(&self, caller: &str, folder: &str, dashboard: &str) -> Answer {
         self.send(
             caller,
@@ -678,7 +715,7 @@ async fn withdrawing_a_grant_the_owner_never_held_changes_nothing_and_keeps_thei
 
 #[tokio::test]
 async fn an_administrator_listing_that_leaves_out_the_caller_is_refused_not_read() {
-    let harness = Harness::build(IdentityClient::fixed(true).with_administrators(&[]));
+    let harness = Harness::build(IdentityClient::fixed(true).with_administrators(&[]), None);
     harness.held_by(FORMER, "left_behind").await;
 
     let refused = harness.orphaned(STRANGER).await;
@@ -693,7 +730,10 @@ async fn an_administrator_listing_that_leaves_out_the_caller_is_refused_not_read
 
 #[tokio::test]
 async fn an_unreachable_identity_refuses_a_share_a_seen_transfer_and_the_orphaned_listing() {
-    let harness = Harness::build(IdentityClient::fixed(true).with_administrators_unreachable());
+    let harness = Harness::build(
+        IdentityClient::fixed(true).with_administrators_unreachable(),
+        None,
+    );
     let board = harness.dashboard_of(OWNER, "Board").await;
     harness.held_by(FORMER, "left_behind").await;
     let parsed = DefinitionId::parse("left_behind").unwrap_or_else(|error| panic!("{error}"));
@@ -724,7 +764,10 @@ async fn an_unreachable_identity_refuses_a_share_a_seen_transfer_and_the_orphane
 
 #[tokio::test]
 async fn an_unreachable_identity_answers_a_transfer_of_an_unseen_dashboard_as_missing() {
-    let harness = Harness::build(IdentityClient::fixed(true).with_administrators_unreachable());
+    let harness = Harness::build(
+        IdentityClient::fixed(true).with_administrators_unreachable(),
+        None,
+    );
     harness.held_by(FORMER, "left_behind").await;
 
     let unseen = harness.transfer(STRANGER, "left_behind", VIEWER).await;

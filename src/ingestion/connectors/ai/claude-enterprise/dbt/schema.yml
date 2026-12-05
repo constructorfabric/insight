@@ -41,7 +41,10 @@ models:
       - name: insight_tenant_id
         tests:
           - not_null
-      - name: source_id
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite dedup key: tenant-source-user-day"
         tests:
@@ -124,7 +127,10 @@ models:
       - name: insight_tenant_id
         tests:
           - not_null
-      - name: source_id
+          - not_empty
+      - name: insight_source_id
+        tests:
+          - not_null
       - name: unique_key
         description: "Composite dedup key: tenant-source-email-day-surface"
         tests:

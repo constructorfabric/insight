@@ -13,7 +13,8 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::access::PersonId;
-use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem};
+use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem, WidgetSize};
+use crate::domain::personal::{Direction, MetricFormat, PersonalSettings};
 use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::catalog::{Catalog, Column, Layer, TableSchema};
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -21,8 +22,6 @@ use crate::store::identity::IdentityClient;
 
 type R = Result<(), Box<dyn Error>>;
 
-/// A stand whose one dataset stands ready, since every stored metric reads
-/// one.
 fn surfaces() -> CustomSurfaces {
     surfaces_over("http://offline.invalid")
 }
@@ -30,24 +29,21 @@ fn surfaces() -> CustomSurfaces {
 fn surfaces_over(url: &str) -> CustomSurfaces {
     built_over(
         Catalog::fixed(Vec::new()),
-        crate::api::Datasets::holding(
-            url,
-            &[(
-                "commits",
-                json!({
-                    "title": "Commits",
-                    "fields": [
-                        { "name": "actor", "path": "actor", "type": "string" },
-                        { "name": "lines_added", "path": "lines_added", "type": "int" },
-                        { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
-                    ]
-                }),
-            )],
-        ),
+        crate::api::Datasets::holding(url, &[("commits", commits())]),
     )
 }
 
-/// A stand where nobody has declared anything.
+fn commits() -> Value {
+    json!({
+        "title": "Commits",
+        "fields": [
+            { "name": "actor", "path": "actor", "type": "string" },
+            { "name": "lines_added", "path": "lines_added", "type": "int" },
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
+        ]
+    })
+}
+
 fn surfaces_without_a_dataset() -> CustomSurfaces {
     built_over(
         Catalog::fixed(Vec::new()),
@@ -55,7 +51,6 @@ fn surfaces_without_a_dataset() -> CustomSurfaces {
     )
 }
 
-/// A stand whose warehouse holds two tables and no dataset.
 fn surfaces_over_a_warehouse() -> CustomSurfaces {
     built_over(
         Catalog::fixed(vec![
@@ -88,16 +83,32 @@ fn table(database: &str, table: &str, layer: Layer, columns: &[(&str, &str)]) ->
 }
 
 fn built_over(catalog: Catalog, datasets: crate::api::Datasets) -> CustomSurfaces {
-    let client = || {
-        insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-            "http://clickhouse.invalid",
-            "insight",
-        ))
-    };
+    built_reading(catalog, datasets, "http://clickhouse.invalid")
+}
 
-    let Ok(identity) = IdentityClient::new("http://identity.invalid") else {
-        panic!("a plain http base URL builds an identity client");
-    };
+fn built_reading(
+    catalog: Catalog,
+    datasets: crate::api::Datasets,
+    warehouse: &str,
+) -> CustomSurfaces {
+    built_with(catalog, datasets, warehouse, None)
+}
+
+fn built_with(
+    catalog: Catalog,
+    datasets: crate::api::Datasets,
+    warehouse: &str,
+    identity: Option<IdentityClient>,
+) -> CustomSurfaces {
+    let client =
+        || insight_clickhouse::Client::new(insight_clickhouse::Config::new(warehouse, "insight"));
+
+    let identity = identity.unwrap_or_else(|| {
+        let Ok(identity) = IdentityClient::new("http://identity.invalid") else {
+            panic!("a plain http base URL builds an identity client");
+        };
+        identity
+    });
 
     let state = Arc::new(AppState::new(
         MetricRunner::new(client(), People::new("identity")),
@@ -145,7 +156,6 @@ fn declaring(name: &str, body: Value) -> Parameters<PutRequest> {
     })
 }
 
-/// The id an accepted write answers.
 fn created(result: &CallToolResult) -> String {
     let written = assert_accepted(result);
 
@@ -155,7 +165,6 @@ fn created(result: &CallToolResult) -> String {
         .to_owned()
 }
 
-/// The names a listing answers, in its order.
 fn names(listed: &Value) -> Vec<String> {
     listed["items"]
         .as_array()
@@ -184,7 +193,6 @@ fn parts(caller: Option<&str>) -> Extension<Parts> {
     Extension(parts)
 }
 
-/// The administrator every case acts as unless it says otherwise.
 const ADMIN: &str = "0192a1b2-0000-7000-8000-000000000001";
 
 fn administrator() -> Extension<Parts> {
@@ -307,7 +315,7 @@ fn every_tool_describes_itself_so_a_client_knows_when_to_reach_for_it() {
 }
 
 #[test]
-fn put_widget_tells_a_client_how_to_stack_a_bar_and_label_its_totals() {
+fn put_widget_tells_a_client_how_to_stack_a_bar_and_turn_off_its_labels() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
         panic!("put_widget is a tool");
@@ -315,7 +323,172 @@ fn put_widget_tells_a_client_how_to_stack_a_bar_and_label_its_totals() {
     let description = put_widget.description.as_deref().unwrap_or_default();
 
     assert!(description.contains("\"series\""), "{description}");
-    assert!(description.contains("\"labels\": true"), "{description}");
+    assert!(description.contains("\"labels\": false"), "{description}");
+    assert!(description.contains("\"colors\""), "{description}");
+}
+
+#[test]
+fn put_widget_tells_a_client_the_options_of_a_chart_and_a_stat() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    for option in [
+        "`horizontal: true`",
+        "`stack: \"percent\"`",
+        "\"target\": {\"value\": 60",
+        "\"compare\": {\"better\": \"lower\"}",
+    ] {
+        assert!(description.contains(option), "{option}: {description}");
+    }
+}
+
+#[test]
+fn put_widget_tells_a_client_every_kind_of_widget() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    for kind in ["heatmap", "funnel", "treemap", "scatter"] {
+        assert!(
+            description.contains(&format!("{{\"type\": \"{kind}\"")),
+            "{kind}: {description}"
+        );
+    }
+}
+
+#[test]
+fn put_widget_tells_a_client_how_to_describe_a_widget() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"description\": \"Merge commits excluded\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 160 characters"), "{description}");
+}
+
+#[test]
+fn put_widget_tells_a_client_how_to_draw_several_columns_and_the_period_before() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    for option in [
+        "\"y\": [\"commits\", \"reviews\"]",
+        "\"compare\": true",
+        "cannot have a `series` column",
+    ] {
+        assert!(description.contains(option), "{option}: {description}");
+    }
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_read_a_duration() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(description.contains("\"unit\": \"s\""), "{description}");
+    assert!(description.contains("ms, s, min, h or d"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_label_a_column() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"label\": \"Code sessions\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 64 characters"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_declare_money_and_cents() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"money\": {\"currency\": \"USD\"}"),
+        "{description}"
+    );
+    assert!(description.contains("`\"cents\": true`"), "{description}");
+    assert!(
+        description.contains("1250 cents read as 12.5 in a run, on a board and in an alert"),
+        "{description}"
+    );
+}
+
+#[test]
+fn put_widget_tells_a_client_that_a_target_on_money_is_in_whole_units() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("on money, 15 is 15 whole units of its currency"),
+        "{description}"
+    );
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_combine_metrics() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(description.contains("\"combine\""), "{description}");
+    assert!(
+        description.contains("\"field\": \"incidents.count\""),
+        "{description}"
+    );
+    assert!(
+        description.contains("\"add\": [\"a_members\", \"b_members\"]"),
+        "{description}"
+    );
+    assert!(description.contains("\"when\": [{"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_fold_the_groups_after_the_top() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("{\"top\": {\"by\": \"sessions\", \"n\": 10, \"other\": true}}"),
+        "{description}"
+    );
+    assert!(
+        description.contains("an avg, a count_distinct or a percentile is refused"),
+        "{description}"
+    );
 }
 
 #[test]
@@ -590,6 +763,76 @@ async fn a_range_the_server_does_not_know_is_refused_by_the_tool() {
     assert_refused(&result, "P14D");
 }
 
+async fn bucketing_upstream() -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the upstream must bind: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the upstream must have an address: {error}"));
+    let upstream = axum::Router::new().route(
+        "/",
+        axum::routing::post(|sql: String| async move {
+            if sql.contains("countIf(isNull(") {
+                return axum::Json(json!({
+                    "meta": [],
+                    "data": [{"newest": "1757516400000", "undated": "0"}]
+                }));
+            }
+
+            axum::Json(json!({
+                "meta": [{"name": "bucket", "type": "DateTime"}, {"name": "total", "type": "UInt64"}],
+                "data": [{"bucket": "2026-09-10 00:00:00", "total": "2"}]
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream).await;
+    });
+
+    (format!("http://{address}"), server)
+}
+
+#[tokio::test]
+async fn a_bucketed_run_answers_its_rows_without_the_periods_the_portal_reads() {
+    let (url, server) = bucketing_upstream().await;
+    let surfaces = built_reading(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding(&url, &[("commits", commits())]),
+        &url,
+    );
+    let metric = created(
+        &surfaces
+            .put_metric(
+                administrator(),
+                put(
+                    "Commits per day",
+                    json!({
+                        "dataset": "commits",
+                        "time": {"field": "occurred_at"},
+                        "fields": [{"agg": "count", "type": "int", "as_name": "total"}]
+                    }),
+                ),
+            )
+            .await,
+    );
+
+    let answer = assert_accepted(
+        &surfaces
+            .run_metric(Parameters(RunRequest {
+                id: metric,
+                range: Some("2026-09-09/2026-09-12".to_owned()),
+                bucket: None,
+            }))
+            .await,
+    );
+
+    assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
+    assert_eq!(answer.get("periods"), None);
+    assert_eq!(answer.get("period_rows"), None);
+    server.abort();
+}
+
 #[tokio::test]
 async fn a_metric_over_any_warehouse_table_is_stored() {
     let result = surfaces_without_a_dataset()
@@ -691,8 +934,6 @@ async fn with_nothing_declared_the_listing_says_who_declares_a_dataset() {
 
 #[tokio::test]
 async fn search_definitions_matches_a_name_and_a_body() {
-    // "Which metrics read this table" is the question a catalogue is asked,
-    // and a name cannot answer it.
     let surfaces = surfaces();
     assert_accepted(
         &surfaces
@@ -895,12 +1136,14 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
                         }),
                         Item::Widget(WidgetItem {
                             widget: widgets[1].clone(),
+                            size: None,
                         }),
                         Item::Text(TextItem {
                             text: "Bots excluded.".to_owned(),
                         }),
                         Item::Widget(WidgetItem {
                             widget: widgets[0].clone(),
+                            size: Some(WidgetSize::Large),
                         }),
                     ],
                 }),
@@ -908,8 +1151,6 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
             .await,
     );
 
-    // The title survives, the shorthand does not, and the order is the one
-    // that was asked for.
     assert_eq!(
         arranged,
         json!({
@@ -918,7 +1159,7 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
                 { "heading": "Per person" },
                 { "widget": widgets[1] },
                 { "text": "Bots excluded." },
-                { "widget": widgets[0] }
+                { "widget": widgets[0], "size": "large" }
             ]
         })
     );
@@ -928,6 +1169,78 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
             .await,
     );
     assert_eq!(read["name"], "Board", "laying a board out keeps its name");
+}
+
+#[tokio::test]
+async fn arranging_a_board_keeps_the_ranges_a_reader_picks_from() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Per actor", metric_body()))
+            .await,
+    );
+    let widget = created(
+        &surfaces
+            .put_widget(
+                administrator(),
+                put(
+                    "Actors",
+                    json!({"type": "table", "metric": metric, "columns": ["actor"]}),
+                ),
+            )
+            .await,
+    );
+    let board = created(
+        &surfaces
+            .put_dashboard(
+                administrator(),
+                put(
+                    "Board",
+                    json!({
+                        "title": "Example board",
+                        "items": [{ "widget": widget }],
+                        "time_ranges": ["P7D", "PMC", "PQC"],
+                        "default_range": "PMC"
+                    }),
+                ),
+            )
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .arrange_dashboard(
+                administrator(),
+                Parameters(ArrangeRequest {
+                    id: board.clone(),
+                    items: vec![
+                        Item::Heading(HeadingItem {
+                            heading: "Per person".to_owned(),
+                        }),
+                        Item::Widget(WidgetItem {
+                            widget: widget.clone(),
+                            size: None,
+                        }),
+                    ],
+                }),
+            )
+            .await,
+    );
+
+    let read = assert_accepted(
+        &surfaces
+            .get_definition(administrator(), named(DefinitionKind::Dashboard, &board))
+            .await,
+    );
+    assert_eq!(
+        read["body"],
+        json!({
+            "title": "Example board",
+            "items": [{ "heading": "Per person" }, { "widget": widget }],
+            "time_ranges": ["P7D", "PMC", "PQC"],
+            "default_range": "PMC"
+        })
+    );
 }
 
 #[tokio::test]
@@ -950,6 +1263,7 @@ async fn arranging_a_board_around_a_widget_that_is_not_there_is_refused() {
                     id: board,
                     items: vec![Item::Widget(WidgetItem {
                         widget: "absent".to_owned(),
+                        size: None,
                     })],
                 }),
             )
@@ -973,6 +1287,24 @@ async fn arranging_a_board_that_is_not_there_is_refused() {
             )
             .await,
         "dashboard `absent` was not found",
+    );
+}
+
+#[tokio::test]
+async fn a_board_whose_widget_asks_for_a_size_that_is_not_a_class_is_refused() {
+    let surfaces = surfaces();
+
+    assert_refused(
+        &surfaces
+            .put_dashboard(
+                administrator(),
+                put(
+                    "Board",
+                    json!({"title": "Example board", "items": [{"widget": "w", "size": "huge"}]}),
+                ),
+            )
+            .await,
+        "items[0]",
     );
 }
 
@@ -1220,8 +1552,6 @@ fn person(raw: &str) -> PersonId {
     PersonId::parse(raw).unwrap_or_else(|| panic!("`{raw}` is a person id"))
 }
 
-/// A dashboard of the case's administrator, stored under an id the case
-/// chooses, so the folder and tag cases can name it.
 async fn board(surfaces: &CustomSurfaces, id: &str) {
     board_of(surfaces, id, ADMIN).await;
 }
@@ -1248,7 +1578,6 @@ async fn board_of(surfaces: &CustomSurfaces, id: &str, owner: &str) {
         .unwrap_or_else(|error| panic!("`{id}` must store: {error}"));
 }
 
-/// The dashboard's body written again through the tool, under its id.
 async fn rewrite(surfaces: &CustomSurfaces, id: &str) {
     assert_accepted(
         &surfaces
@@ -1911,4 +2240,470 @@ async fn a_viewer_reads_a_shared_dashboard_but_may_not_change_it() {
         "only the owner or an editor can change this dashboard",
     );
     assert_refused(&removed, "only the owner can delete this dashboard");
+}
+
+const ALICE: &str = "0192a1b2-0000-7000-8000-0000000000c1";
+const STRANGER: &str = "0192a1b2-0000-7000-8000-0000000000d1";
+
+fn people_commits() -> Value {
+    json!({
+        "title": "Commits",
+        "fields": [
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime", "default_clock": true },
+            { "name": "author", "path": "author", "type": "string", "person": "email" },
+            { "name": "lines", "path": "lines", "type": "int" }
+        ]
+    })
+}
+
+fn lines_metric() -> Value {
+    json!({
+        "dataset": "commits",
+        "fields": [
+            { "field": "author", "type": "string", "as_name": "author" },
+            { "field": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+        ],
+        "group_by": ["author"]
+    })
+}
+
+fn lines_settings() -> PersonalSettings {
+    PersonalSettings {
+        person_field: "author".to_owned(),
+        value_field: "lines".to_owned(),
+        unit: Some("lines".to_owned()),
+        format: MetricFormat::Number,
+        direction: Direction::HigherIsBetter,
+        description: "Lines merged in the period".to_owned(),
+    }
+}
+
+fn personal_request(metric: &str, settings: PersonalSettings) -> Parameters<PersonalRequest> {
+    Parameters(PersonalRequest {
+        metric: metric.to_owned(),
+        settings,
+    })
+}
+
+fn for_metric(metric: &str) -> Parameters<MetricRequest> {
+    Parameters(MetricRequest {
+        metric: metric.to_owned(),
+    })
+}
+
+fn to_grantee(metric: &str, grantee: &str) -> Parameters<GranteeRequest> {
+    Parameters(GranteeRequest {
+        metric: metric.to_owned(),
+        grantee: grantee.to_owned(),
+    })
+}
+
+async fn warehouse(failing: bool) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the upstream must bind: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the upstream must have an address: {error}"));
+    let answering = axum::Router::new().route(
+        "/",
+        axum::routing::post(move |sql: String| async move {
+            if failing {
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({ "exception": "synthetic failure" })),
+                );
+            }
+            if sql.contains("AS undated") {
+                return (
+                    axum::http::StatusCode::OK,
+                    axum::Json(json!({
+                        "meta": [{ "name": "undated", "type": "UInt64" }],
+                        "data": [{ "undated": "0" }]
+                    })),
+                );
+            }
+
+            (
+                axum::http::StatusCode::OK,
+                axum::Json(json!({
+                    "meta": [
+                        { "name": "author", "type": "String" },
+                        { "name": "lines", "type": "Nullable(Int64)" }
+                    ],
+                    "data": [
+                        { "author": "alice@example.com", "lines": "15" },
+                        { "author": "bob@example.com", "lines": "7" },
+                        { "author": "carol@example.com", "lines": null }
+                    ]
+                })),
+            )
+        }),
+    );
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, answering).await;
+    });
+
+    (format!("http://{address}"), server)
+}
+
+async fn personal_surfaces(failing: bool) -> (CustomSurfaces, tokio::task::JoinHandle<()>) {
+    let (url, server) = warehouse(failing).await;
+    let surfaces = built_reading(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding(&url, &[("commits", people_commits())]),
+        &url,
+    );
+
+    (surfaces, server)
+}
+
+async fn personal_of(surfaces: &CustomSurfaces, metric: &str) -> Option<PersonalSettings> {
+    let id = DefinitionId::parse(metric).unwrap_or_else(|error| panic!("an id: {error}"));
+
+    surfaces
+        .state()
+        .store()
+        .personal_of(&id)
+        .await
+        .unwrap_or_else(|error| panic!("the settings are read: {error}"))
+}
+
+#[tokio::test]
+async fn make_personal_answers_people_with_values() -> R {
+    let (surfaces, server) = personal_surfaces(false).await;
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", lines_metric()))
+            .await,
+    );
+
+    let answer = assert_accepted(
+        &surfaces
+            .make_metric_personal(administrator(), personal_request(&metric, lines_settings()))
+            .await,
+    );
+
+    assert_eq!(answer["calculation"], "sum");
+    assert_eq!(answer["people_with_values"], 2);
+    assert_eq!(
+        personal_of(&surfaces, &metric).await,
+        Some(lines_settings())
+    );
+    server.abort();
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn make_personal_refuses_a_metric_without_a_person_field() {
+    let (surfaces, server) = personal_surfaces(false).await;
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", lines_metric()))
+            .await,
+    );
+    let settings = PersonalSettings {
+        person_field: "nobody".to_owned(),
+        ..lines_settings()
+    };
+
+    let result = surfaces
+        .make_metric_personal(administrator(), personal_request(&metric, settings))
+        .await;
+
+    assert_refused(&result, "person field `nobody`");
+    assert_eq!(personal_of(&surfaces, &metric).await, None);
+    server.abort();
+}
+
+#[tokio::test]
+async fn make_personal_refuses_a_metric_with_no_time_source() {
+    let (url, server) = warehouse(false).await;
+    let surfaces = built_reading(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding(
+            &url,
+            &[(
+                "commits",
+                json!({
+                    "title": "Commits",
+                    "fields": [
+                        { "name": "author", "path": "author", "type": "string", "person": "email" },
+                        { "name": "lines", "path": "lines", "type": "int" }
+                    ]
+                }),
+            )],
+        ),
+        &url,
+    );
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", lines_metric()))
+            .await,
+    );
+
+    let result = surfaces
+        .make_metric_personal(administrator(), personal_request(&metric, lines_settings()))
+        .await;
+
+    assert_refused(&result, "no time source");
+    assert_eq!(personal_of(&surfaces, &metric).await, None);
+    server.abort();
+}
+
+#[tokio::test]
+async fn make_personal_refuses_a_metric_that_was_never_stored() {
+    let (surfaces, server) = personal_surfaces(false).await;
+
+    let result = surfaces
+        .make_metric_personal(
+            administrator(),
+            personal_request("absent", lines_settings()),
+        )
+        .await;
+
+    assert_refused(&result, "was not found");
+    server.abort();
+}
+
+#[tokio::test]
+async fn make_personal_keeps_the_settings_and_says_why_the_preview_run_failed() {
+    let (surfaces, server) = personal_surfaces(true).await;
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", lines_metric()))
+            .await,
+    );
+
+    let answer = assert_accepted(
+        &surfaces
+            .make_metric_personal(administrator(), personal_request(&metric, lines_settings()))
+            .await,
+    );
+
+    assert_eq!(answer["calculation"], "sum");
+    assert!(answer["run_error"].is_string(), "{answer}");
+    assert!(answer.get("people_with_values").is_none(), "{answer}");
+    assert_eq!(
+        personal_of(&surfaces, &metric).await,
+        Some(lines_settings())
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn make_not_personal_removes_the_settings_and_keeps_the_grants() {
+    let (surfaces, server) = personal_surfaces(false).await;
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", lines_metric()))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .make_metric_personal(administrator(), personal_request(&metric, lines_settings()))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .share_metric(administrator(), to_grantee(&metric, "everyone"))
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .make_metric_not_personal(administrator(), for_metric(&metric))
+            .await,
+    );
+
+    assert_eq!(personal_of(&surfaces, &metric).await, None);
+    let listed = assert_accepted(
+        &surfaces
+            .list_metric_grants(administrator(), for_metric(&metric))
+            .await,
+    );
+    assert_eq!(listed["grants"].as_array().map(Vec::len), Some(1));
+    server.abort();
+}
+
+#[tokio::test]
+async fn make_not_personal_refuses_a_metric_that_was_never_stored() {
+    let result = surfaces()
+        .make_metric_not_personal(administrator(), for_metric("absent"))
+        .await;
+
+    assert_refused(&result, "was not found");
+}
+
+#[tokio::test]
+async fn share_then_list_shows_the_grant() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", metric_body()))
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .share_metric(administrator(), to_grantee(&metric, "everyone"))
+            .await,
+    );
+
+    let listed = assert_accepted(
+        &surfaces
+            .list_metric_grants(administrator(), for_metric(&metric))
+            .await,
+    );
+    let grants = listed["grants"]
+        .as_array()
+        .unwrap_or_else(|| panic!("grants are listed: {listed}"));
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0]["grantee"], "everyone");
+    assert_eq!(grants[0]["granted_by"], ADMIN);
+    assert!(grants[0]["created_at"].is_string(), "{listed}");
+}
+
+#[tokio::test]
+async fn unshare_withdraws_the_grant() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", metric_body()))
+            .await,
+    );
+    assert_accepted(
+        &surfaces
+            .share_metric(administrator(), to_grantee(&metric, "everyone"))
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .unshare_metric(administrator(), to_grantee(&metric, "everyone"))
+            .await,
+    );
+
+    let listed = assert_accepted(
+        &surfaces
+            .list_metric_grants(administrator(), for_metric(&metric))
+            .await,
+    );
+    assert_eq!(listed["grants"], json!([]));
+}
+
+#[tokio::test]
+async fn share_finds_a_person_in_the_warehouse_and_refuses_a_stranger() {
+    let mock = Mock::new();
+    mock.add(handlers::provide(vec![1_u64]));
+    mock.add(handlers::provide(vec![0_u64]));
+    let surfaces = sharing_over(mock.url());
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", lines_metric()))
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .share_metric(administrator(), to_grantee(&metric, ALICE))
+            .await,
+    );
+    let refused = surfaces
+        .share_metric(administrator(), to_grantee(&metric, STRANGER))
+        .await;
+
+    assert_refused(&refused, STRANGER);
+    let listed = assert_accepted(
+        &surfaces
+            .list_metric_grants(administrator(), for_metric(&metric))
+            .await,
+    );
+    assert_eq!(listed["grants"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["grants"][0]["grantee"], ALICE);
+}
+
+fn sharing_over(warehouse: &str) -> CustomSurfaces {
+    built_with(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding("http://offline.invalid", &[("commits", people_commits())]),
+        warehouse,
+        None,
+    )
+}
+
+#[tokio::test]
+async fn share_refuses_a_grantee_that_is_neither_a_person_nor_everyone() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", metric_body()))
+            .await,
+    );
+
+    let result = surfaces
+        .share_metric(administrator(), to_grantee(&metric, "the-team"))
+        .await;
+
+    assert_refused(&result, "person id or `everyone`");
+}
+
+#[tokio::test]
+async fn sharing_a_metric_that_was_never_stored_says_so() {
+    let result = surfaces()
+        .share_metric(administrator(), to_grantee("absent", "everyone"))
+        .await;
+
+    assert_refused(&result, "was not found");
+}
+
+#[tokio::test]
+async fn every_personal_tool_refuses_a_call_without_a_caller() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", metric_body()))
+            .await,
+    );
+
+    let refused = [
+        surfaces
+            .make_metric_personal(parts(None), personal_request(&metric, lines_settings()))
+            .await,
+        surfaces
+            .make_metric_not_personal(parts(None), for_metric(&metric))
+            .await,
+        surfaces
+            .share_metric(parts(None), to_grantee(&metric, "everyone"))
+            .await,
+        surfaces
+            .unshare_metric(parts(None), to_grantee(&metric, "everyone"))
+            .await,
+        surfaces
+            .list_metric_grants(parts(None), for_metric(&metric))
+            .await,
+    ];
+
+    for result in &refused {
+        assert_refused(result, "only an administrator");
+    }
+}
+
+#[test]
+fn a_config_save_keeps_expected_version_beside_the_config() {
+    let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+        panic!("the default config encodes");
+    };
+    body["expected_version"] = json!(2);
+    let Ok(saved) = serde_json::from_value::<super::SaveScoringConfig>(body) else {
+        panic!("expected_version sits beside the config");
+    };
+    assert_eq!(saved.expected_version, Some(2));
+
+    let Ok(mut extra) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+        panic!("the default config encodes");
+    };
+    extra["not_a_field"] = json!(true);
+    assert!(serde_json::from_value::<super::SaveScoringConfig>(extra).is_err());
 }

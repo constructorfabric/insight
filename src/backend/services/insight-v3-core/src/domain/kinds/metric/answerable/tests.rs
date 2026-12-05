@@ -20,7 +20,6 @@ fn metric(value: serde_json::Value) -> MetricQuery {
         .unwrap_or_else(|error| panic!("the fixture metric parses: {error}"))
 }
 
-/// A metric the fixture dataset answers, as a base for the cases below.
 fn sound() -> serde_json::Value {
     json!({
         "dataset": "commits",
@@ -73,8 +72,26 @@ fn only_a_number_is_summed_or_averaged() {
 }
 
 #[test]
+fn only_a_number_takes_a_percentile() {
+    let mut body = sound();
+    body["fields"][1]["agg"] = json!("percentile");
+    body["fields"][1]["p"] = json!(0.85);
+    assert_eq!(check(&metric(body.clone()), &declaration()), Vec::new());
+
+    body["fields"][1]["field"] = json!("author");
+    let violations = check(&metric(body), &declaration());
+
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.reason == Reason::NotAdmissible),
+        "should refuse a percentile over a string: {violations:?}"
+    );
+}
+
+#[test]
 fn counting_and_the_extremes_are_open_to_every_type() {
-    for aggregate in ["count", "min", "max"] {
+    for aggregate in ["count", "count_distinct", "min", "max"] {
         let mut body = sound();
         body["fields"][1]["field"] = json!("author");
         body["fields"][1]["agg"] = json!(aggregate);

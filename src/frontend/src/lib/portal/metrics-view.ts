@@ -1,16 +1,18 @@
 import type { MetricDefinition } from "@/api/metric-definitions-client";
-import type { MetricDirection, MetricFormat } from "@/api/metric-results-client";
-import { metricDisplayUnit } from "@/lib/format";
+import type { MetricDirection } from "@/api/metric-results-client";
+import { isClockDuration } from "@/lib/format";
 import {
   personDisplayName,
   type PersonNaming,
 } from "@/lib/identities/person-display";
 import {
-  forEntity,
+  finiteValue,
   type NormalizedMetricResult,
 } from "@/lib/metrics/collection";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { byFamily, familyName, familyOf } from "@/lib/reports/families";
+import { combinedColumn, LINES_KEY } from "@/lib/portal/metrics-view-combined";
+import { runtimeConfig } from "@/lib/runtime-config";
 import type { IdentityPerson } from "@/types/insight";
 
 export interface MetricsRow {
@@ -28,6 +30,52 @@ export interface MetricGroup {
 }
 
 export type SortDirection = "ascending" | "descending";
+
+export const DEFAULT_METRIC_KEYS: readonly string[] = [
+  LINES_KEY,
+  "git.pr_size",
+  "git.default_branch_prs_merged",
+  "git.default_branch_merge_rate",
+  "git.pr_cycle_time_h",
+  "git.reviews_performed",
+  "git.pr_comments_on_others",
+  "ai.active_days",
+  "tasks.closed",
+];
+
+function standMetricKeys(): readonly string[] {
+  return runtimeConfig().metricsView?.defaultMetrics ?? [];
+}
+
+export function defaultMetricOrder(
+  standKeys: readonly string[] = standMetricKeys(),
+): readonly string[] {
+  return standKeys.length > 0 ? standKeys : DEFAULT_METRIC_KEYS;
+}
+
+export function defaultMetricKeys(
+  catalogKeys: readonly string[],
+  standKeys: readonly string[] = standMetricKeys(),
+): string[] {
+  const defaults = new Set(defaultMetricOrder(standKeys));
+  return catalogKeys.filter((key) => defaults.has(key));
+}
+
+export function orderMetricKeys(
+  keys: readonly string[],
+  order: readonly string[],
+): string[] {
+  const rank = new Map(order.map((key, index) => [key, index]));
+  const first = keys
+    .filter((key) => rank.has(key))
+    .sort((a, b) => rank.get(a)! - rank.get(b)!);
+  const byFamily = new Map<string, string[]>();
+  for (const key of [...first, ...keys.filter((key) => !rank.has(key))]) {
+    const family = familyOf(key);
+    byFamily.set(family, [...(byFamily.get(family) ?? []), key]);
+  }
+  return [...byFamily.values()].flat();
+}
 
 function servesData(metric: MetricDefinition): boolean {
   if (metric.schema_status === "error") return false;
@@ -57,22 +105,17 @@ export function chunkKeys(keys: readonly string[], size: number): string[][] {
   return chunks;
 }
 
-export function finiteValue(
-  result: NormalizedMetricResult,
-  entityId: string,
-): number | null {
-  const { value } = forEntity(result, entityId);
-  return value != null && Number.isFinite(value) ? value : null;
-}
-
 export function keysWithData(
   keys: readonly string[],
   byKey: ReadonlyMap<string, NormalizedMetricResult>,
   entityIds: readonly string[],
 ): string[] {
   return keys.filter((key) => {
-    const result = byKey.get(key);
-    return result != null && entityIds.some((id) => finiteValue(result, id) != null);
+    const sources = combinedColumn(key)?.parts.map((part) => part.metricKey) ?? [key];
+    return sources.some((source) => {
+      const result = byKey.get(source);
+      return result != null && entityIds.some((id) => finiteValue(result, id) != null);
+    });
   });
 }
 
@@ -177,44 +220,22 @@ export function compareTeams(root: IdentityPerson | null): CompareTeam[] {
   ];
 }
 
-export interface CompareCell {
-  best: boolean;
-  gap: number | null;
+export interface PersonTeam {
+  id: string;
+  name: string;
 }
 
-export function compareGaps(
-  values: ReadonlyArray<number | null>,
-  direction: MetricDirection,
-): CompareCell[] {
-  const present = values.filter((value): value is number => value != null);
-  const best = direction === "lower_is_better" ? Math.min(...present) : Math.max(...present);
-  const ranked =
-    direction !== "neutral" && present.length >= 2 && present.some((value) => value !== best);
-
-  return values.map((value) => {
-    if (!ranked || value == null) return { best: false, gap: null };
-    if (value === best) return { best: true, gap: null };
-    return {
-      best: false,
-      gap: best === 0 ? null : Math.round(((value - best) / Math.abs(best)) * 100),
-    };
-  });
-}
-
-export function formatGap(gap: number | null): string {
-  if (gap == null) return "";
-  if (gap === 0) return "≈";
-  return `${gap > 0 ? "+" : "−"}${Math.abs(gap)}%`;
-}
-
-export function headerUnit(
-  label: string,
-  format: MetricFormat,
-  unit: string | null,
-): string | null {
-  const shown = metricDisplayUnit(format, unit);
-  if (!shown) return null;
-  return label.toLocaleLowerCase().includes(shown.toLocaleLowerCase()) ? null : shown;
+export function teamsById(root: IdentityPerson | null): Map<string, PersonTeam> {
+  const teams = new Map<string, PersonTeam>();
+  const walk = (node: IdentityPerson) => {
+    const team = { id: normalizePersonId(node.person_id), name: personDisplayName(node) };
+    for (const report of node.subordinates) {
+      teams.set(normalizePersonId(report.person_id), team);
+      walk(report);
+    }
+  };
+  if (root) walk(root);
+  return teams;
 }
 
 export function rolesById(root: IdentityPerson | null): Map<string, string> {
@@ -226,4 +247,59 @@ export function rolesById(root: IdentityPerson | null): Map<string, string> {
   };
   if (root) walk(root);
   return roles;
+}
+
+const COMPUTATION_LABEL: Record<NormalizedMetricResult["computation"], string> = {
+  sum: "Total",
+  ratio: "Ratio",
+  median: "Median",
+  percentile: "Percentile",
+  stddev: "Std dev",
+  distinct_count: "Total",
+};
+
+export function computationWord(
+  result: Pick<NormalizedMetricResult, "computation">,
+): string {
+  return COMPUTATION_LABEL[result.computation];
+}
+
+export function formulaUnit(result: Pick<NormalizedMetricResult, "format" | "unit">): string | null {
+  if (isClockDuration(result.format, result.unit)) return "h min";
+  if (result.format === "percent") return "%";
+  if (result.format === "currency") return "USD";
+  return result.unit;
+}
+
+export function columnFormula(
+  result: Pick<NormalizedMetricResult, "computation" | "format" | "unit">,
+): string {
+  const unit = formulaUnit(result);
+  const word = COMPUTATION_LABEL[result.computation];
+  if (unit != null) return `${word} · ${unit}`;
+
+  return result.computation === "sum" || result.computation === "distinct_count"
+    ? `${word} · count`
+    : word;
+}
+
+const DIRECTION_LABEL: Record<MetricDirection, string> = {
+  higher_is_better: "Higher is better",
+  lower_is_better: "Lower is better",
+  neutral: "Neutral",
+};
+
+const DIRECTION_PREFIXED: ReadonlySet<NormalizedMetricResult["computation"]> = new Set([
+  "median",
+  "percentile",
+  "stddev",
+]);
+
+export function directionNote(
+  result: Pick<NormalizedMetricResult, "computation" | "direction">,
+): string {
+  const direction = DIRECTION_LABEL[result.direction];
+  return DIRECTION_PREFIXED.has(result.computation)
+    ? `${COMPUTATION_LABEL[result.computation]} · ${direction}`
+    : direction;
 }

@@ -1,18 +1,114 @@
-//! What a widget draws, and whether its metric can supply it.
-//!
-//! A widget names columns by the `as_name` its metric gives them, so a name
-//! the metric never produces is a broken definition, not missing data.
+mod chart;
+mod description;
+mod table;
 
-use serde::Deserialize;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
+use utoipa::ToSchema;
 
 use super::{KindError, Reference};
 use crate::domain::datasets::Datasets;
 use crate::domain::definition::{DefinitionId, DefinitionKind, Lookup};
-use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
+use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::metric::answerable::effective_clock;
-use crate::domain::query::metric_query::MetricQuery;
+use crate::domain::kinds::metric::composite;
+use crate::domain::query::metric::Metric;
+use crate::domain::query::metric_query::{ColumnKind, FieldLabel, MetricQuery};
+
+pub(crate) use chart::SeriesNames;
+use chart::{Chart, Values};
+use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
+use table::TableColumn;
+
+const FEWEST_STAGES: usize = 2;
+const MOST_STAGES: usize = 12;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "parsed only to refuse a comparison the renderer cannot draw"
+)]
+struct Compare {
+    #[serde(default)]
+    better: Better,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Better {
+    #[default]
+    Higher,
+    Lower,
+    Neutral,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ValueOf {
+    #[default]
+    Range,
+    LastPeriod,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Stack {
+    Percent,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "parsed only to refuse a target that is not a number"
+)]
+struct Target {
+    value: f64,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Tone {
+    Success,
+    Danger,
+    Warning,
+    Info,
+    Neutral,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Role {
+    X,
+    Y,
+    Label,
+    Group,
+    Series,
+}
+
+impl Role {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Label => "label",
+            Self::Group => "group",
+            Self::Series => "series",
+        }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -20,23 +116,101 @@ enum Widget {
     Table {
         metric: String,
         #[serde(default)]
-        columns: Vec<String>,
+        columns: Vec<TableColumn>,
         #[serde(default)]
         detail: Option<String>,
     },
     Line {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
+        #[serde(default)]
+        series: Option<String>,
+        #[serde(default)]
+        compare: bool,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
+        #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
+        target: Option<Target>,
         #[serde(default)]
         detail: Option<String>,
     },
     Bar {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `horizontal` that is not a flag"
+        )]
+        horizontal: bool,
+        #[serde(default)]
+        stack: Option<Stack>,
+        #[serde(default)]
+        #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
+        target: Option<Target>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a colour that is not a named tone"
+        )]
+        colors: BTreeMap<String, Tone>,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Area {
+        metric: String,
+        x: String,
+        y: Values,
+        #[serde(default)]
+        series: Option<String>,
+        #[serde(default)]
+        compare: bool,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
+        #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
+        target: Option<Target>,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Stat {
+        metric: String,
+        value: String,
+        #[serde(default)]
+        value_of: ValueOf,
+        #[serde(default)]
+        #[expect(dead_code, reason = "parsed only to refuse a malformed comparison")]
+        compare: Option<Compare>,
+        #[serde(default)]
+        sparkline: bool,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Pie {
+        metric: String,
+        label: String,
+        value: String,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -46,31 +220,58 @@ enum Widget {
         #[serde(default)]
         detail: Option<String>,
     },
-    Area {
+    Heatmap {
+        metric: String,
+        x: String,
+        #[serde(default)]
+        y: Option<String>,
+        value: String,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Funnel {
+        metric: String,
+        stages: Vec<String>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Treemap {
+        metric: String,
+        label: String,
+        value: String,
+        #[serde(default)]
+        group: Option<String>,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Scatter {
         metric: String,
         x: String,
         y: String,
         #[serde(default)]
-        detail: Option<String>,
-    },
-    /// One number, which is what most questions actually answer with.
-    Stat {
-        metric: String,
-        value: String,
+        size: Option<String>,
         #[serde(default)]
-        detail: Option<String>,
-    },
-    Pie {
-        metric: String,
-        label: String,
-        value: String,
+        series: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
         #[serde(default)]
         detail: Option<String>,
     },
 }
 
 impl Widget {
-    /// The metric this widget draws.
     fn metric(&self) -> &str {
         match self {
             Self::Table { metric, .. }
@@ -78,12 +279,14 @@ impl Widget {
             | Self::Bar { metric, .. }
             | Self::Area { metric, .. }
             | Self::Stat { metric, .. }
-            | Self::Pie { metric, .. } => metric,
+            | Self::Pie { metric, .. }
+            | Self::Heatmap { metric, .. }
+            | Self::Funnel { metric, .. }
+            | Self::Treemap { metric, .. }
+            | Self::Scatter { metric, .. } => metric,
         }
     }
 
-    /// The metric a reader drills into, when the author named one: the facts
-    /// that went into the figure rather than the figure itself.
     fn detail(&self) -> Option<&str> {
         match self {
             Self::Table { detail, .. }
@@ -91,45 +294,176 @@ impl Widget {
             | Self::Bar { detail, .. }
             | Self::Area { detail, .. }
             | Self::Stat { detail, .. }
-            | Self::Pie { detail, .. } => detail.as_deref(),
+            | Self::Pie { detail, .. }
+            | Self::Heatmap { detail, .. }
+            | Self::Funnel { detail, .. }
+            | Self::Treemap { detail, .. }
+            | Self::Scatter { detail, .. } => detail.as_deref(),
         }
     }
 
-    /// The columns a reader narrows the detail by: the group a bar, a slice
-    /// or a row stands for. A table row stands for the groups its metric
-    /// makes, where the table draws them; a stat stands for no group.
-    fn narrowing_columns<'w>(&'w self, drawn: &'w MetricQuery) -> Vec<&'w str> {
+    fn roles(&self) -> Vec<(Role, &str)> {
         match self {
-            Self::Line { x, .. } | Self::Bar { x, .. } | Self::Area { x, .. } => vec![x.as_str()],
-            Self::Pie { label, .. } => vec![label.as_str()],
-            Self::Table { columns, .. } => columns
-                .iter()
-                .map(String::as_str)
-                .filter(|column| {
-                    *column == BUCKET_COLUMN || drawn.groups().contains(&(*column).to_owned())
-                })
-                .collect(),
-            Self::Stat { .. } => Vec::new(),
+            Self::Line { x, series, .. }
+            | Self::Bar { x, series, .. }
+            | Self::Area { x, series, .. } => {
+                cast([(Role::X, Some(x)), (Role::Series, series.as_ref())])
+            }
+            Self::Heatmap { x, y, .. } => cast([(Role::X, Some(x)), (Role::Y, y.as_ref())]),
+            Self::Pie { label, .. } => vec![(Role::Label, label.as_str())],
+            Self::Treemap { label, group, .. } => {
+                cast([(Role::Label, Some(label)), (Role::Group, group.as_ref())])
+            }
+            Self::Scatter {
+                x,
+                y,
+                label,
+                series,
+                ..
+            } => cast([
+                (Role::X, Some(x)),
+                (Role::Y, Some(y)),
+                (Role::Label, label.as_ref()),
+                (Role::Series, series.as_ref()),
+            ]),
+            Self::Table { .. } | Self::Stat { .. } | Self::Funnel { .. } => Vec::new(),
         }
     }
 
-    /// The columns it reads out of that metric's result.
     fn columns(&self) -> Vec<&str> {
         match self {
-            Self::Table { columns, .. } => columns.iter().map(String::as_str).collect(),
-            Self::Line { x, y, .. } | Self::Area { x, y, .. } => vec![x.as_str(), y.as_str()],
-            Self::Bar { x, y, series, .. } => [Some(x), Some(y), series.as_ref()]
-                .into_iter()
-                .flatten()
-                .map(String::as_str)
-                .collect(),
+            Self::Table { columns, .. } => columns.iter().flat_map(TableColumn::names).collect(),
+            Self::Line { x, y, series, .. }
+            | Self::Bar { x, y, series, .. }
+            | Self::Area { x, y, series, .. } => {
+                let mut drawn = vec![x.as_str()];
+                drawn.extend(y.columns());
+                drawn.extend(series.as_deref());
+                drawn
+            }
             Self::Stat { value, .. } => vec![value.as_str()],
             Self::Pie { label, value, .. } => vec![label.as_str(), value.as_str()],
+            Self::Heatmap { x, y, value, .. } => present([Some(x), y.as_ref(), Some(value)]),
+            Self::Funnel { stages, .. } => stages.iter().map(String::as_str).collect(),
+            Self::Treemap {
+                label,
+                value,
+                group,
+                ..
+            } => present([Some(label), Some(value), group.as_ref()]),
+            Self::Scatter {
+                x,
+                y,
+                size,
+                series,
+                label,
+                ..
+            } => present([
+                Some(x),
+                Some(y),
+                size.as_ref(),
+                series.as_ref(),
+                label.as_ref(),
+            ]),
         }
     }
 
-    /// Refuses a widget whose metric cannot supply what it draws.
-    fn check_against(&self, metric: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
+    fn chart(&self) -> Option<Chart<'_>> {
+        match self {
+            Self::Line {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            }
+            | Self::Bar {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            }
+            | Self::Area {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            } => Some(Chart {
+                x,
+                y,
+                series: series.as_deref(),
+                compare: *compare,
+            }),
+            Self::Table { .. }
+            | Self::Stat { .. }
+            | Self::Pie { .. }
+            | Self::Heatmap { .. }
+            | Self::Funnel { .. }
+            | Self::Treemap { .. }
+            | Self::Scatter { .. } => None,
+        }
+    }
+
+    fn check_shape(&self) -> Result<(), WidgetError> {
+        if let Some(chart) = self.chart() {
+            chart.check_shape()?;
+        }
+        if let Self::Bar {
+            stack: Some(Stack::Percent),
+            series: None,
+            ..
+        } = self
+        {
+            return Err(WidgetError::StackWithoutSeries);
+        }
+        if let Self::Heatmap { x, y: None, .. } = self
+            && x != BUCKET_COLUMN
+        {
+            return Err(WidgetError::CalendarNotByBucket(x.clone()));
+        }
+        if let Self::Funnel { stages, .. } = self {
+            check_stages(stages)?;
+        }
+        if let Self::Table { columns, .. } = self {
+            table::check_shape(columns)?;
+        }
+
+        Ok(())
+    }
+
+    fn check_against(&self, metric: &Metric, clocked: bool) -> Result<(), WidgetError> {
+        self.check_shape()?;
+        if let Self::Stat {
+            value_of: ValueOf::LastPeriod,
+            ..
+        } = self
+        {
+            if !clocked {
+                return Err(WidgetError::PeriodsWithoutClock(self.metric().to_owned()));
+            }
+            if !metric.answers_one_row_per_bucket() {
+                return Err(WidgetError::PeriodsOfManyRows(self.metric().to_owned()));
+            }
+        }
+        if let Self::Stat {
+            sparkline: true, ..
+        } = self
+        {
+            if !clocked {
+                return Err(WidgetError::SparklineWithoutClock(self.metric().to_owned()));
+            }
+            if !metric.answers_one_row_per_bucket() {
+                return Err(WidgetError::StatSparklineOfManyRows(
+                    self.metric().to_owned(),
+                ));
+            }
+        }
+        if self.chart().is_some_and(|chart| chart.compare) && !metric.answers_one_row_per_bucket() {
+            return Err(WidgetError::CompareOfManyRows(self.metric().to_owned()));
+        }
+
         let available = metric.column_names(clocked);
 
         if self.columns().is_empty() {
@@ -145,22 +479,67 @@ impl Widget {
                 });
             }
         }
+        if let Self::Table { columns, .. } = self {
+            table::check_against(columns, self.metric(), metric, clocked)?;
+        }
+        if let Some(chart) = self.chart() {
+            chart.check_names(&metric.labels())?;
+        }
 
         Ok(())
     }
 
-    /// Refuses a detail metric that cannot be narrowed to what the widget
-    /// draws: a reader who clicks one bar is shown that bar's rows, which
-    /// takes the bar's column in the detail as well.
-    fn check_detail_against(
-        &self,
-        drawn: &MetricQuery,
-        detail: &MetricQuery,
-        clocked: bool,
-    ) -> Result<(), WidgetError> {
+    fn check_kinds(&self, kinds: &[(String, ColumnKind)]) -> Result<(), WidgetError> {
+        if let Self::Table { columns, .. } = self {
+            return table::check_kinds(columns, self.metric(), kinds);
+        }
+
+        if let Some(chart) = self.chart() {
+            return chart.check_kinds(kinds, self.metric());
+        }
+
+        let Self::Stat { metric, value, .. } = self else {
+            return Ok(());
+        };
+        let Some((_, kind)) = kinds.iter().find(|(name, _)| name == value) else {
+            return Ok(());
+        };
+
+        let kind = match kind {
+            ColumnKind::Number => return Ok(()),
+            ColumnKind::Text => "text",
+            ColumnKind::Date => "a date",
+        };
+
+        Err(WidgetError::StatNotANumber {
+            column: value.clone(),
+            metric: metric.clone(),
+            kind,
+        })
+    }
+
+    // INVARIANT: a scatter with a `label` or a `series` points at a mark by those, as markPoint in
+    // mark-point.ts does, so its detail needs no column for the measures on its axes.
+    fn pointed_roles(&self) -> Vec<(Role, &str)> {
+        let named = matches!(
+            self,
+            Self::Scatter { label, series, .. } if label.is_some() || series.is_some()
+        );
+        let roles = self.roles();
+        if !named {
+            return roles;
+        }
+
+        roles
+            .into_iter()
+            .filter(|(role, _)| matches!(role, Role::Label | Role::Series))
+            .collect()
+    }
+
+    fn check_detail_against(&self, detail: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
         let available = detail.column_names(clocked);
 
-        for column in self.narrowing_columns(drawn) {
+        for (_, column) in self.pointed_roles() {
             if !available.iter().any(|name| name == column) {
                 return Err(WidgetError::DetailLacksColumn {
                     column: column.to_owned(),
@@ -174,25 +553,164 @@ impl Widget {
     }
 }
 
+fn present<const N: usize>(named: [Option<&String>; N]) -> Vec<&str> {
+    named.into_iter().flatten().map(String::as_str).collect()
+}
+
+fn cast<const N: usize>(named: [(Role, Option<&String>); N]) -> Vec<(Role, &str)> {
+    named
+        .into_iter()
+        .filter_map(|(role, column)| Some((role, column?.as_str())))
+        .collect()
+}
+
+fn check_stages(stages: &[String]) -> Result<(), WidgetError> {
+    if !(FEWEST_STAGES..=MOST_STAGES).contains(&stages.len()) {
+        return Err(WidgetError::FunnelStages(stages.len()));
+    }
+
+    for (index, stage) in stages.iter().enumerate() {
+        if stages[..index].contains(stage) {
+            return Err(WidgetError::RepeatedStage(stage.clone()));
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Debug, Error)]
 pub(crate) enum WidgetError {
     #[error("a table names the columns it draws; this one names none")]
     NoColumns,
     #[error(
-        "a widget needs a metric, a type of `table`, `line`, `bar`, `area`, `stat` or `pie`, \
-         and the columns that type draws: columns for a table, x and y for a line, bar or \
-         area, value for a stat, label and value for a pie; a bar may add a `series` column \
-         to stack by and `labels: true` to print each bar's total"
+        "a widget needs a metric, a type of `table`, `line`, `bar`, `area`, `stat`, `pie`, \
+         `heatmap`, `funnel`, `treemap` or `scatter`, and the columns that type draws: columns \
+         for a table, x and y for a line, bar, area or scatter, value for a stat, label and \
+         value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
+         table column is a column name, {{\"column\": <name>, \"show\": \"sparkline\"}} or \
+         {{\"column\": <name>, \"show\": \"progress\", \"of\": <column or number>}}; a \
+         heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
+         `series` and `label` columns; a bar may add a `series` column \
+         to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
+         and `labels: false` turns them off; a line or an area may add a \
+         `series` column to draw one line per value; a line, bar or area may add a `target` \
+         of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
+         `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \
+         `danger`, `warning`, `info` or `neutral`; a line, bar or area may name a list of 2 to 8 \
+         number columns as `y`, one series each, in place of one column; a line, bar or area \
+         with `x` of `bucket`, one `y` column and no `series` may add `compare: true` to draw \
+         the period before as a dashed line; a stat may add `compare` with `better` of `higher`, `lower` \
+         or `neutral`, `value_of` of `range` or `last_period`, and `sparkline: true`"
     )]
     Shape(#[from] serde_json::Error),
+    #[error(
+        "a widget `description` is 1 to {MAX_DESCRIPTION_CHARS} characters of text on one line"
+    )]
+    Description,
+    #[error(
+        "a stat with `value_of: \"last_period\"` reads its metric period by period, so the metric \
+         needs a time source; `{0}` has none"
+    )]
+    PeriodsWithoutClock(String),
+    #[error(
+        "a stat with `value_of: \"last_period\"` reads one row for each period, so its metric \
+         must aggregate its fields with no `group_by` other than `bucket` and no `limit`; `{0}` \
+         does not"
+    )]
+    PeriodsOfManyRows(String),
+    #[error(
+        "a stat with `sparkline: true` draws one value for each period, so its metric must \
+         aggregate its fields with no `group_by` other than `bucket` and no `limit`; `{0}` does \
+         not"
+    )]
+    StatSparklineOfManyRows(String),
+    #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
+    StackWithoutSeries,
+    #[error(
+        "a line, bar or area draws a list of `y` columns, one series each, or one `y` column \
+         split by `series`; this one names a list and a `series`"
+    )]
+    ValuesWithSeries,
+    #[error("a list of `y` columns names 2 to 8 columns; this one names {0}")]
+    ValueCount(usize),
+    #[error("`{0}` is in the list of `y` columns twice; each column is one series, named once")]
+    RepeatedValue(String),
+    #[error(
+        "a chart with `compare` draws the period before at the same bucket of its range, so its \
+         `x` is `bucket`; this one names `{0}`"
+    )]
+    CompareNotByBucket(String),
+    #[error(
+        "a chart with `compare` draws one `y` column and no `series`, and the period before as \
+         one more series"
+    )]
+    CompareSplit,
+    #[error(
+        "a chart with `compare` matches each period to the period before by one row each, so its \
+         metric must aggregate its fields with no `group_by` other than `bucket` and no `limit`; \
+         `{0}` does not"
+    )]
+    CompareOfManyRows(String),
+    #[error(
+        "the legend names each series of a chart once, and `{0}` names two; give one `y` column \
+         another `label` in its metric"
+    )]
+    RepeatedSeriesName(String),
+    #[error("a heatmap without `y` is a calendar, so its `x` is `bucket`; this one names `{0}`")]
+    CalendarNotByBucket(String),
+    #[error("a funnel draws 2 to 12 stages; this one names {0}")]
+    FunnelStages(usize),
+    #[error("`{0}` is a stage of this funnel twice; each stage is one column, named once")]
+    RepeatedStage(String),
+    #[error(
+        "a sparkline draws its column bucket by bucket, so the metric needs a time source; \
+         `{0}` has none"
+    )]
+    SparklineWithoutClock(String),
+    #[error(
+        "a sparkline reads every bucket of each row, and a `limit` cuts those rows, so its \
+         metric names no `limit`; `{0}` does"
+    )]
+    SparklineOfLimitedRows(String),
+    #[error(
+        "a sparkline draws one value of each row for each bucket, so its column is an aggregated \
+         field of a metric that groups its rows; `{column}` of metric `{metric}` is not"
+    )]
+    SparklineNotAggregated { column: String, metric: String },
+    #[error(
+        "a table with a sparkline draws one row for all the buckets of its range, so `bucket` \
+         is not one of its columns"
+    )]
+    SparklineBesideBucket,
+    #[error("a progress column draws its value against an `of` above 0")]
+    ProgressMaximum,
+    #[error(
+        "`{column}` of metric `{metric}` is not a number, so a list of `y` columns, a sparkline \
+         or a progress column cannot draw it"
+    )]
+    NotANumber { column: String, metric: String },
     #[error("`{column}` is not a column of metric `{metric}`; its columns are: {available}")]
     UnknownColumn {
         column: String,
         metric: String,
         available: String,
     },
+    #[error(
+        "a stat draws one number, and `{column}` of metric `{metric}` is {kind}; name a column \
+         that is a number, or draw this column in a table"
+    )]
+    StatNotANumber {
+        column: String,
+        metric: String,
+        kind: &'static str,
+    },
     #[error("there is no metric named `{0}`")]
     NoMetric(String),
+    #[error(
+        "`{0}` combines other metrics and has no records of its own, so it cannot be a \
+         widget's detail; name one of the metrics it combines"
+    )]
+    CompositeDetail(String),
     #[error(
         "`{column}` is not a column of the detail metric `{detail}`, so its rows could not be \
          narrowed to what this widget draws; the detail's columns are: {available}"
@@ -204,10 +722,10 @@ pub(crate) enum WidgetError {
     },
 }
 
-/// Checks a widget against the metric it draws.
-///
-/// The metric is read because a widget names the columns that metric produces,
-/// and naming one it does not is the mistake this catches.
+pub(crate) fn stored(body: &Value) -> Value {
+    description::trimmed(body.clone())
+}
+
 pub(crate) async fn check(
     body: &Value,
     definitions: &dyn Lookup,
@@ -215,37 +733,46 @@ pub(crate) async fn check(
 ) -> Result<(), KindError> {
     let widget: Widget =
         serde_json::from_value(body.clone()).map_err(|error| KindError::Widget(error.into()))?;
+    WidgetDescription::of(body).map_err(KindError::Widget)?;
 
-    let metric_name = DefinitionId::parse(widget.metric())
-        .map_err(|_| KindError::Widget(WidgetError::NoMetric(widget.metric().to_owned())))?;
-
-    let stored = definitions
-        .get(DefinitionKind::Metric, &metric_name)
-        .await
-        .map_err(KindError::Store)?
-        .ok_or_else(|| KindError::Widget(WidgetError::NoMetric(widget.metric().to_owned())))?;
-
-    let metric: MetricQuery =
-        serde_json::from_value(stored).map_err(|error| KindError::Widget(error.into()))?;
-    let dated = clocked(&metric, datasets).await;
+    let metric = stored_metric(widget.metric(), definitions).await?;
+    let (dated, kinds) = match &metric {
+        Metric::Query(query) => {
+            let source = source_of(query, datasets).await?;
+            let dated = source.clocked(query);
+            (dated, source.kinds(query, dated))
+        }
+        Metric::Composite(combined) => {
+            let children = composite::children(combined, definitions, datasets).await?;
+            let dated = children.dated();
+            (dated, Some(children.column_kinds(dated)))
+        }
+    };
 
     widget
         .check_against(&metric, dated)
         .map_err(KindError::Widget)?;
 
+    if let Some(kinds) = kinds {
+        widget.check_kinds(&kinds).map_err(KindError::Widget)?;
+    }
+
     let Some(named) = widget.detail() else {
         return Ok(());
     };
-    let detail = stored_metric(named, definitions).await?;
-    let dated = clocked(&detail, datasets).await;
+    let Metric::Query(detail) = stored_metric(named, definitions).await? else {
+        return Err(KindError::Widget(WidgetError::CompositeDetail(
+            named.to_owned(),
+        )));
+    };
+    let dated = source_of(&detail, datasets).await?.clocked(&detail);
 
     widget
-        .check_detail_against(&metric, &detail, dated)
+        .check_detail_against(&detail, dated)
         .map_err(KindError::Widget)
 }
 
-/// A stored metric, read as one, or the refusal that there is none.
-async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<MetricQuery, KindError> {
+async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<Metric, KindError> {
     let name = DefinitionId::parse(named)
         .map_err(|_| KindError::Widget(WidgetError::NoMetric(named.to_owned())))?;
 
@@ -255,43 +782,91 @@ async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<MetricQu
         .map_err(KindError::Store)?
         .ok_or_else(|| KindError::Widget(WidgetError::NoMetric(named.to_owned())))?;
 
-    serde_json::from_value(stored).map_err(|error| KindError::Widget(error.into()))
+    Metric::parse(stored).map_err(|error| KindError::Widget(error.into()))
 }
 
-/// Whether a windowed run of this metric has a date to bucket by, and so
-/// whether it produces a `bucket` column at all.
-///
-/// A metric over a dataset may name no date and inherit the dataset's, so the
-/// metric body alone cannot answer it.
-async fn clocked(metric: &MetricQuery, datasets: &dyn Datasets) -> bool {
+#[derive(Debug)]
+enum Source {
+    Table,
+    Dataset(Declaration),
+    UnreadyDataset,
+}
+
+async fn source_of(metric: &MetricQuery, datasets: &dyn Datasets) -> Result<Source, KindError> {
     let Some(named) = metric.dataset() else {
-        return metric.has_clock().unwrap_or(false);
-    };
-    let held = crate::domain::datasets::ready(datasets, named).await;
-    let Ok(Some(ready)) = held else {
-        return false;
+        return Ok(Source::Table);
     };
 
-    effective_clock(metric, &ready.declaration).is_some()
+    let ready = crate::domain::datasets::ready(datasets, named)
+        .await
+        .map_err(KindError::Datasets)?;
+
+    Ok(ready.map_or(Source::UnreadyDataset, |ready| {
+        Source::Dataset(ready.declaration)
+    }))
+}
+
+impl Source {
+    fn clocked(&self, metric: &MetricQuery) -> bool {
+        match self {
+            Self::Table => metric.has_clock().unwrap_or(false),
+            Self::Dataset(declaration) => effective_clock(metric, declaration).is_some(),
+            Self::UnreadyDataset => false,
+        }
+    }
+
+    fn kinds(&self, metric: &MetricQuery, clocked: bool) -> Option<Vec<(String, ColumnKind)>> {
+        match self {
+            Self::Table => Some(metric.column_kinds(None, clocked)),
+            Self::Dataset(declaration) => Some(metric.column_kinds(Some(declaration), clocked)),
+            Self::UnreadyDataset => None,
+        }
+    }
 }
 
 const METRIC_KEYS: [&str; 2] = ["metric", "detail"];
 
-/// The metric a widget draws, when its body names one readably.
 pub(crate) fn drawn_metric(body: &Value) -> Option<&str> {
     body.get("metric")?.as_str()
 }
 
-/// The metric a reader drills into: the widget's detail, else the metric it
-/// draws.
-pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {
-    body.get("detail")
-        .and_then(Value::as_str)
-        .or_else(|| drawn_metric(body))
+pub(crate) fn detail_metric(body: &Value) -> Option<&str> {
+    body.get("detail")?.as_str()
 }
 
-/// The metrics a widget draws and drills into, when its body names them
-/// readably. One metric named twice is one reference.
+pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
+    let Ok(widget) = Widget::deserialize(body) else {
+        return Vec::new();
+    };
+
+    widget
+        .roles()
+        .into_iter()
+        .map(|(role, column)| (role, column.to_owned()))
+        .collect()
+}
+
+pub(crate) fn series_names(
+    body: &Value,
+    labels: &BTreeMap<String, FieldLabel>,
+) -> Option<SeriesNames> {
+    let widget = Widget::deserialize(body).ok()?;
+
+    widget.chart()?.names(labels)
+}
+
+pub(crate) fn draws_trends(body: &Value) -> bool {
+    let Ok(Widget::Table { columns, .. }) = Widget::deserialize(body) else {
+        return false;
+    };
+
+    columns.iter().any(TableColumn::draws_a_sparkline)
+}
+
+pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {
+    detail_metric(body).or_else(|| drawn_metric(body))
+}
+
 pub(crate) fn refers_to(body: &Value) -> Vec<Reference> {
     let mut named = Vec::new();
 
@@ -308,7 +883,6 @@ pub(crate) fn refers_to(body: &Value) -> Vec<Reference> {
     named
 }
 
-/// The same widget, drawing and drilling into `to` where it named `from`.
 pub(crate) fn rename_reference(mut body: Value, from: &str, to: &str) -> Value {
     for key in METRIC_KEYS {
         if body.get(key).and_then(Value::as_str) == Some(from) {

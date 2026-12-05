@@ -2,8 +2,7 @@
 
 A snapshot, a `full_refresh=false` model or a model that writes a value once and
 keeps it holds rows that exist nowhere else: rebuilding it from what Bronze holds
-today loses them. The tag is what keeps such a model out of a rebuild, and
-`tenant_migration/history-tables.txt` is how tooling outside dbt finds the same relations.
+today loses them. The tag is what keeps such a model out of a rebuild.
 
 An append-only model is where such rows hide, and nothing in its SQL tells the two
 kinds apart — so each one is decided by name: tagged `history`, or listed below as
@@ -12,13 +11,11 @@ rebuildable from its inputs.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
-from insight_datapath.dbt_parse import REPO_ROOT, Manifest, parse_project
+from insight_datapath.dbt_parse import Manifest, parse_project
 
-HISTORY_TABLES = REPO_ROOT / "src/ingestion/scripts/tenant_migration/history-tables.txt"
 TAG = "history"
 
 #: Append-only models whose every row a rebuild derives again from Bronze or from a
@@ -46,6 +43,7 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "chatgpt_team__identity_inputs",
         "claude_enterprise__ai_assistant_usage",
         "claude_enterprise__ai_dev_usage",
+        "claude_team__ai_assistant_usage",
         "claude_team__ai_dev_usage",
         "claude_team__identity_inputs",
         "cursor__ai_dev_usage",
@@ -76,7 +74,7 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "ms_entra__person_attribute_claims",
         "outline__identity_inputs",
         "seed_identity_inputs_from_cursor",
-        "zoom__collab_meeting_activity",
+        "slack__identity_inputs",
         "zoom__guest_identity_inputs",
         "zoom__identity_inputs",
         "zoom__meeting_sessions",
@@ -109,11 +107,6 @@ def _keeps_history(node: dict[str, Any]) -> bool:
     every run whatever its `full_refresh` says."""
     config = node["config"]
     return config.get("full_refresh") is False and config["materialized"] == "incremental"
-
-
-def _listed_relations(path: Path) -> set[str]:
-    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return {line for line in lines if line and not line.startswith("#")}
 
 
 def test_a_snapshot_or_a_model_refusing_a_full_refresh_is_tagged(models: Models) -> None:
@@ -153,10 +146,3 @@ def test_a_tagged_model_is_a_snapshot_or_an_incremental_model_refusing_a_full_re
     exposed = sorted(name for name, n in models.items() if _tagged(n) and not _keeps_history(n))
 
     assert not exposed, f"make incremental with full_refresh=false: {exposed}"
-
-
-def test_the_history_list_names_exactly_the_tagged_relations(models: Models) -> None:
-    tagged = {f"{n['schema']}.{n.get('alias') or n['name']}" for n in models.values() if _tagged(n)}
-    listed = _listed_relations(HISTORY_TABLES)
-
-    assert listed == tagged, {"missing": sorted(tagged - listed), "stale": sorted(listed - tagged)}

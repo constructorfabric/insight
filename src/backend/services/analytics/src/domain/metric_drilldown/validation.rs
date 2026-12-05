@@ -1,5 +1,6 @@
 use sea_orm::{DatabaseConnection, FromQueryResult, Statement, Value};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::api::error::MetricError;
@@ -12,8 +13,8 @@ use crate::domain::metric_results::{normalize_key, normalize_metric_key};
 use super::capability::EvidenceInputRow;
 use super::capability::healthy_evidence;
 use super::cursor::{
-    EvidenceSnapshot, decode_cursor, evidence_snapshot_id, selection_fingerprint,
-    verify_evidence_snapshot,
+    EvidenceSnapshot, decode_cursor, ensure_same_snapshot, evidence_snapshot_id,
+    selection_fingerprint,
 };
 use super::dto::{
     DEFAULT_PAGE_LIMIT, EvidenceInput, EvidencePlan, MAX_DISPLAY_DIMENSIONS, MAX_ENTITY_PERSONS,
@@ -47,13 +48,13 @@ use super::error::{
 pub async fn validate_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: MetricDrilldownRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
         db,
         ch,
-        tenant_id,
+        ctx,
         CommonRequest {
             metric_key: req.metric_key,
             entity: req.entity,
@@ -73,14 +74,14 @@ pub async fn validate_request(
 pub async fn validate_export_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: &MetricDrilldownExportRequest,
     limit: usize,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
         db,
         ch,
-        tenant_id,
+        ctx,
         CommonRequest {
             metric_key: req.metric_key.clone(),
             entity: req.entity.clone(),
@@ -97,12 +98,6 @@ pub async fn validate_export_request(
     .await
 }
 
-// Canonical person id, like every other person-keyed route since the identity
-// cutover; the pre-cutover email shape (and the nil UUID, which parses but is
-// never a person) is a loud 400.
-//
-// INVARIANT: this runs before the visibility gate on both drilldown handlers,
-// so it must not reach any backend — an unauthorized caller gets no further.
 pub(crate) fn parse_person_entity(
     entity: &MetricDrilldownEntity,
 ) -> Result<(String, Uuid), CanonicalError> {
@@ -118,11 +113,6 @@ pub(crate) fn parse_person_entity(
     Ok(("person".to_owned(), person_id))
 }
 
-/// Every person a selection reads, canonical and deduplicated.
-///
-/// INVARIANT: like `parse_person_entity`, this runs BEFORE the visibility gate
-/// on both handlers, so it reaches no backend — an unauthorized caller gets no
-/// further than the shape of their own request.
 pub(crate) fn parse_person_ids(
     entity: &MetricDrilldownEntity,
 ) -> Result<Vec<Uuid>, CanonicalError> {
@@ -145,16 +135,11 @@ pub(crate) fn parse_person_ids(
                 .ok_or_else(|| invalid_error("entity.ids", "entity.ids must be person UUIDs"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // Sorted and deduplicated so one set of people is one selection: the
-    // cursor fingerprint is taken over the selection, and the same roster in
-    // another order would otherwise reject its own next page.
     parsed.sort_unstable();
     parsed.dedup();
     Ok(parsed)
 }
 
-/// The entity in its canonical form: person ids parsed and re-rendered, a
-/// roster sorted and deduplicated, an unsupported shape refused.
 fn normalize_entity(
     entity: MetricDrilldownEntity,
 ) -> Result<MetricDrilldownEntity, CanonicalError> {
@@ -179,9 +164,10 @@ fn normalize_entity(
 async fn validate_common(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     request: CommonRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
+    let tenant_id = ctx.subject_tenant_id();
     let CommonRequest {
         metric_key,
         entity,
@@ -224,9 +210,6 @@ async fn validate_common(
     let filters = normalize_filters(&definition, filters)?;
     let display_dimensions = normalize_display_dimensions(&definition, display_dimensions)?;
     let plan = load_evidence_plan(db, definition_id, definition).await?;
-    // One column set answers three questions — what may be sorted, what the
-    // cursor is bound to, and what the compiler reads — so they cannot drift
-    // apart between here and the query.
     let columns = presentation_columns(&plan, &filters, &display_dimensions, &entity);
     let shape = RowShape::of(&plan);
     let sort = normalize_sort(&columns, sort)?;
@@ -243,7 +226,7 @@ async fn validate_common(
         sort,
         search,
     };
-    let snapshot_id = match evidence_snapshot_id(ch, &plan.relation).await? {
+    let snapshot_id = match evidence_snapshot_id(ch, ctx, &plan.relation).await? {
         EvidenceSnapshot::Pinned(snapshot_id) => snapshot_id,
         EvidenceSnapshot::NotReady(reason) => {
             return Ok(ValidatedDrilldown::NotReady(Box::new(NotReadyDrilldown {
@@ -256,27 +239,21 @@ async fn validate_common(
     };
     let fingerprint = selection_fingerprint(tenant_id, &selection, &columns)?;
     let cursor = resume_from(
-        ch,
         cursor,
-        &plan,
+        &snapshot_id,
         &fingerprint,
         &columns,
         &selection.sort,
         shape,
-    )
-    .await?;
+    )?;
     Ok(ValidatedDrilldown::Ready(Box::new(
         ValidatedMetricDrilldown {
             selection,
             tenant_id,
-            // The handler overwrites this from config; false is the runtime-wide
-            // default (#1967) so tests compile queries in the degraded form.
-            enforce_tenant_scope: false,
             from,
             to,
             limit,
             cursor,
-            // Filled by the handler, which is where the names are resolved.
             search_person_ids: Vec::new(),
             plan,
             snapshot_id,
@@ -285,12 +262,9 @@ async fn validate_common(
     )))
 }
 
-/// The page a cursor addresses, or nothing where the caller asked for the
-/// first one.
-async fn resume_from(
-    ch: &insight_clickhouse::Client,
+fn resume_from(
     cursor: Option<String>,
-    plan: &EvidencePlan,
+    snapshot_id: &str,
     fingerprint: &str,
     columns: &[MetricDrilldownColumn],
     sort: &MetricDrilldownSort,
@@ -300,15 +274,11 @@ async fn resume_from(
         return Ok(None);
     };
     let envelope = decode_cursor(&value)?;
-    verify_evidence_snapshot(ch, &plan.relation, &envelope.snapshot_id).await?;
+    ensure_same_snapshot(snapshot_id, &envelope.snapshot_id)?;
     if envelope.fingerprint != fingerprint {
         return invalid("cursor", "cursor does not match the metric selection");
     }
 
-    // A cursor is bytes the caller holds. Its key is replayed through the
-    // sorted column's own cast, and ClickHouse answers a value that will not
-    // cast by refusing the QUERY — so it is refused here, as the malformed
-    // cursor it is.
     let fits = column_sql(&sort.key, sort_column_type(columns, &sort.key), shape)
         .is_some_and(|sql| sql.accepts_cursor_key(&envelope.key.sort_value));
     if !fits {
@@ -325,9 +295,6 @@ fn sort_column_type(columns: &[MetricDrilldownColumn], key: &str) -> MetricDrill
         .map_or(MetricDrilldownColumnType::String, |column| column.r#type)
 }
 
-/// A sort the query cannot compile is refused rather than silently ignored: a
-/// client that believes it asked for one order and is served another has no way
-/// to tell.
 fn normalize_sort(
     columns: &[MetricDrilldownColumn],
     sort: Option<MetricDrilldownSort>,
@@ -628,9 +595,6 @@ mod tests {
         })
         .unwrap_or_else(|error| panic!("roster must parse: {error}"));
 
-        // One set of people is one selection: the cursor fingerprint is taken
-        // over the selection, so the same roster in another order must not
-        // reject its own next page.
         assert_eq!(parsed, [first, second]);
     }
 

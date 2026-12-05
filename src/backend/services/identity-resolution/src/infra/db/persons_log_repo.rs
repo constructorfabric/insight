@@ -1,20 +1,12 @@
-//! Full-log read of `persons` for the ClickHouse `identity_persons` sync.
-//!
-//! Unlike the resolver queries in [`persons_repo`], this needs no windowing —
-//! the ClickHouse copy carries the raw log verbatim and all "which observation wins"
-//! logic lives on the ClickHouse side (the dbt resolve macro). Plain
-//! entity scan, ordered by `id` so the snapshot is deterministic.
-//!
-//! [`persons_repo`]: super::persons_repo
-
 use async_trait::async_trait;
-use sea_orm::{DatabaseConnection, EntityTrait, QueryOrder};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::entities::persons;
+use super::tenant_scope::tenant_of;
 use crate::domain::sync_service::{PersonsLogReader, PersonsLogRow};
 
-/// [`PersonsLogReader`] over the service's MariaDB pool.
 pub struct MariaDbPersonsLogReader<'a> {
     db: &'a DatabaseConnection,
 }
@@ -28,6 +20,24 @@ impl<'a> MariaDbPersonsLogReader<'a> {
 
 #[async_trait]
 impl PersonsLogReader for MariaDbPersonsLogReader<'_> {
+    async fn tenants(&self) -> anyhow::Result<Vec<Uuid>> {
+        let tenants: Vec<Vec<u8>> = persons::Entity::find()
+            .select_only()
+            .column(persons::Column::InsightTenantId)
+            .distinct()
+            .order_by_asc(persons::Column::InsightTenantId)
+            .into_tuple()
+            .all(self.db)
+            .await?;
+        tenants
+            .iter()
+            .map(|bytes| {
+                Uuid::from_slice(bytes)
+                    .map_err(|e| anyhow::anyhow!("persons.insight_tenant_id is not a UUID: {e}"))
+            })
+            .collect()
+    }
+
     async fn read_all(&self) -> anyhow::Result<Vec<PersonsLogRow>> {
         let models = persons::Entity::find()
             .order_by_asc(persons::Column::Id)
@@ -36,8 +46,20 @@ impl PersonsLogReader for MariaDbPersonsLogReader<'_> {
         models.into_iter().map(map_row).collect()
     }
 
-    async fn latest_id(&self) -> anyhow::Result<Option<u64>> {
+    async fn read_tenant(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<PersonsLogRow>> {
+        let tenant = tenant_of(ctx)?;
+        let models = persons::Entity::find()
+            .filter(persons::Column::InsightTenantId.eq(tenant.as_bytes().to_vec()))
+            .order_by_asc(persons::Column::Id)
+            .all(self.db)
+            .await?;
+        models.into_iter().map(map_row).collect()
+    }
+
+    async fn latest_id(&self, ctx: &SecurityContext) -> anyhow::Result<Option<u64>> {
+        let tenant = tenant_of(ctx)?;
         let latest = persons::Entity::find()
+            .filter(persons::Column::InsightTenantId.eq(tenant.as_bytes().to_vec()))
             .order_by_desc(persons::Column::Id)
             .one(self.db)
             .await?;
@@ -58,15 +80,11 @@ fn map_row(m: persons::Model) -> anyhow::Result<PersonsLogRow> {
         value_effective: m.value_effective,
         person_id: uuid16(&m.person_id, "person_id", m.id)?,
         author_person_id: uuid16(&m.author_person_id, "author_person_id", m.id)?,
-        // Nullable since migration 009 — copied verbatim, NULL stays NULL.
         reason: m.reason,
         created_at: m.created_at,
     })
 }
 
-/// BINARY(16) → `Uuid` (canonical big-endian, as written by `Uuid::as_bytes`).
-/// A wrong-length value means a corrupt row — fail the sync loudly rather than
-/// copy garbage.
 fn uuid16(bytes: &[u8], column: &str, row_id: u64) -> anyhow::Result<Uuid> {
     Uuid::from_slice(bytes)
         .map_err(|e| anyhow::anyhow!("persons.{column} of row id={row_id} is not a UUID: {e}"))

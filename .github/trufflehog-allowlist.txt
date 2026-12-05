@@ -9,6 +9,9 @@ b92efd223e8930c0  CloudflareApiToken STORAGE_TECHNOLOGY_EVALUATION.md  # prose f
 cf6ede857587d567  Gitlab             .github/workflows/ghcr-cleanup.yml  # GHCR image name, not a token
 c33b583e8c9da202  Gitlab             src/backend/services/analytics/src/domain/external_links.rs  # external source provider type, not a token
 ef9a241f59d1ac1e  Gitlab             src/backend/services/analytics/src/domain/external_links.rs  # external source provider identifier, not a token
+39892f6bed26751a  Gitlab             src/backend/libs/insight-external-sources/src/lib.rs  # external source provider type, not a token
+24746d7444c0de94  Gitlab             src/backend/libs/insight-external-sources/src/tests.rs  # external source config type in a test, not a token
+3b0188d531a838b8  Gitlab             src/backend/libs/insight-external-sources/src/tests.rs  # external source provider type in a test, not a token
 1c236cb81bf7da61  Gitlab             docs/CONNECTORS_REFERENCE.md  # code identifier / constant name
 bd0c5f545b463920  Gitlab             docs/components/deployment/gitops/SPEC.md  # code identifier / constant name
 bd093b6d7b23051a  Gitlab             docs/components/deployment/specs/PRD.md  # code identifier / constant name
@@ -54,6 +57,7 @@ ffa3052a64e250a1  URI                src/backend/infra/local-dev.sh  # local dev
 523b1ceec0ec4385  URI                src/backend/services/identity/tests/Insight.Identity.Tests.Unit/ClickHouseConnectionFactoryTests.cs  # local dev connection string, no live credential
 a80cb0d9ce8131da  URI                src/backend/services/identity/tests/Insight.Identity.Tests.Unit/ClickHouseConnectionFactoryTests.cs  # local dev connection string, no live credential
 da8ef1e259b19b30  URI                src/backend/services/insight-v3-core/src/mcp/auth/tests.rs  # test literal asserting a userinfo public URL is rejected
+000a48af6fc6a167  URI                src/ingestion/reconcile-connectors/tests/test_schedule_kubectl.py  # synthetic credential URL in a redaction test
 260f1be2d35046b4  Wit                src/backend/services/analytics-api/src/migration/m20260529_000001_metric_query_catalog_link.rs  # zero-padded id constant in a migration
 009efa5af4e23dd0  JiraToken          tests/datapath/metrics/tasks/tasks_bugs.test.yaml  # synthetic e2e metric fixture value
 94d8a6f64b975efa  JiraToken          tests/datapath/metrics/tasks/tasks_bugs.test.yaml  # synthetic e2e metric fixture value

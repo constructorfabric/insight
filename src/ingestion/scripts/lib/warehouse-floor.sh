@@ -21,9 +21,9 @@
 [[ -n "${__WAREHOUSE_FLOOR_SH:-}" ]] && return 0
 __WAREHOUSE_FLOOR_SH=1
 
-# Releases whose deploy hook carries every retired heal and converges an older
-# warehouse in one run.
-CH_FLOOR_RELEASES="umbrella 0.7.66 (main) or 0.6.126 (release-2026.09)"
+# The release whose deploy hook carries every retired heal and the tenant
+# cutover, and converges an older warehouse in one run.
+CH_FLOOR_RELEASES="umbrella 0.7.232"
 
 CH_FLOOR_FACTS=()
 
@@ -70,7 +70,8 @@ _floor_facts() {
   _floor_fact_each staging direct_and_group_messages present \
     m365__collab_chat_activity slack__collab_chat_activity zulip_proxy__collab_chat_activity
   _floor_fact silver class_collab_chat_activity direct_and_group_messages present
-  _floor_fact silver class_task_users tenant_id present
+  _floor_fact silver class_task_users insight_tenant_id present
+  _floor_fact staging jira__issue_link_snapshot insight_tenant_id present
 
   _floor_fact_each bronze_github pre_image_oid present file_changes
   _floor_fact_each bronze_github post_image_oid present file_changes
@@ -103,24 +104,34 @@ _floor_violations_sql() {
   facts="$(printf '%s,' "${CH_FLOOR_FACTS[@]}")"
   facts="${facts%,}"
   cat <<SQL
-SELECT concat(f.database, '.', f.table, '.', f.column, ': ', multiIf(
-    f.expectation = 'absent', 'left the contract, still stands',
-    f.expectation = 'present', 'missing',
-    concat(c.type, ', expected ', if(f.expectation = 'string', 'a String', 'Nullable'))))
-FROM values('database String, table String, column String, expectation String', ${facts}) AS f
-INNER JOIN system.tables AS t ON t.database = f.database AND t.name = f.table
-LEFT JOIN
+SELECT violation FROM
 (
-    SELECT database, table, name, type FROM system.columns
-    WHERE database IN ('staging', 'silver', 'bronze_github', 'bronze_jira')
-) AS c ON c.database = f.database AND c.table = f.table AND c.name = f.column
-WHERE multiIf(
-    f.expectation = 'absent', ifNull(c.name, '') != '',
-    f.expectation = 'present', ifNull(c.name, '') = '',
-    f.expectation = 'string', ifNull(c.name, '') != '' AND position(c.type, 'String') = 0,
-    f.expectation = 'nullable', ifNull(c.name, '') != '' AND NOT startsWith(c.type, 'Nullable('),
-    1)
-ORDER BY 1
+    SELECT concat(f.database, '.', f.table, '.', f.column, ': ', multiIf(
+        f.expectation = 'absent', 'left the contract, still stands',
+        f.expectation = 'present', 'missing',
+        concat(c.type, ', expected ', if(f.expectation = 'string', 'a String', 'Nullable')))) AS violation
+    FROM values('database String, table String, column String, expectation String', ${facts}) AS f
+    INNER JOIN system.tables AS t ON t.database = f.database AND t.name = f.table
+    LEFT JOIN
+    (
+        SELECT database, table, name, type FROM system.columns
+        WHERE database IN ('staging', 'silver', 'bronze_github', 'bronze_jira')
+    ) AS c ON c.database = f.database AND c.table = f.table AND c.name = f.column
+    WHERE multiIf(
+        f.expectation = 'absent', ifNull(c.name, '') != '',
+        f.expectation = 'present', ifNull(c.name, '') = '',
+        f.expectation = 'string', ifNull(c.name, '') != '' AND position(c.type, 'String') = 0,
+        f.expectation = 'nullable', ifNull(c.name, '') != '' AND NOT startsWith(c.type, 'Nullable('),
+        1)
+    UNION ALL
+    SELECT concat(database, '.', table, '.', name, ': the name before the tenant cutover')
+    FROM system.columns
+    WHERE name IN ('tenant_id', 'source_id')
+      AND (database LIKE 'bronze\\\\_%' OR database IN ('config', 'staging', 'silver', 'insight'))
+      AND table NOT LIKE '%\\\\_\\\\_tenant\\\\_%'
+      AND NOT startsWith(table, '.inner')
+)
+ORDER BY violation
 FORMAT TSV
 SQL
 }

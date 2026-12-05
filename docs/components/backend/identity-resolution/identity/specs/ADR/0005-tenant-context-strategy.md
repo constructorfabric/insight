@@ -21,7 +21,13 @@
 
 <!-- /toc -->
 
-**Status:** Accepted
+**Status:** Superseded by ADR-0016 (2026-12-01).
+
+> **Superseded.** The service did not implement this chain. The tenant
+> comes only from the verified gateway JWT. The service reads no tenant
+> header and uses no config fallback on requests. See
+> [ADR-0016](0016-tenant-from-gateway-jwt.md). This file stays for
+> historical context only.
 
 ## Context and Problem Statement
 
@@ -119,4 +125,4 @@ all-null path.
 ## Traceability
 
 - [`cpt-insightspec-fr-identity-lookup-400-tenant`](../PRD.md#missing-tenant-returns-rfc-7807)
-- [`cpt-insightspec-principle-identity-tenant-composite`](../DESIGN.md#composite-tenant-resolver-header-first)
+- [`cpt-insightspec-adr-0016-tenant-from-gateway-jwt`](0016-tenant-from-gateway-jwt.md) (supersedes this ADR)

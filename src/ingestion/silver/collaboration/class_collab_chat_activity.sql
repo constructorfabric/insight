@@ -1,5 +1,6 @@
 -- depends_on: {{ ref('m365__collab_chat_activity') }}
 -- depends_on: {{ ref('slack__collab_chat_activity') }}
+-- depends_on: {{ ref('slack__collab_chat_activity_messages') }}
 -- depends_on: {{ ref('zulip_proxy__collab_chat_activity') }}
 {{ config(
     materialized='incremental',
@@ -15,4 +16,4 @@
 SELECT candidate.* FROM (
     {{ union_by_tag('silver:class_collab_chat_activity') }}
 ) AS candidate
-{{ silver_incremental_watermark(['tenant_id', 'insight_source_id', 'data_source']) }}
+{{ silver_incremental_watermark(['insight_tenant_id', 'insight_source_id', 'data_source']) }}

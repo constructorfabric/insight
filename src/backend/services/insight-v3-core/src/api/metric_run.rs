@@ -1,5 +1,3 @@
-//! Compile-and-run endpoint for stored metric definitions.
-
 use std::sync::Arc;
 
 use axum::extract::{Extension, Path};
@@ -59,6 +57,7 @@ pub(crate) fn register_routes(
         .param(id_param)
         .json_response(StatusCode::OK, "Query result")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -70,8 +69,6 @@ pub(crate) fn register_routes(
     router.merge(run)
 }
 
-/// What a caller may ask a run for. An absent body asks for none of it:
-/// unbounded, unbucketed and UTC.
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunBody {
@@ -79,6 +76,8 @@ struct RunBody {
     range: Option<String>,
     #[serde(default)]
     bucket: Option<bool>,
+    #[serde(default)]
+    previous: bool,
 }
 
 async fn run_metric(
@@ -107,7 +106,6 @@ async fn run_metric(
     Ok(Json(result).into_response())
 }
 
-/// The window a run body asks for; an absent body asks for none.
 pub(super) fn window(
     body: Option<Json<serde_json::Value>>,
 ) -> Result<WindowRequest, CanonicalError> {
@@ -118,11 +116,17 @@ pub(super) fn window(
         None => RunBody::default(),
     };
 
-    WindowRequest::parse(asked.range.as_deref(), asked.bucket)
+    let requested = WindowRequest::parse(asked.range.as_deref(), asked.bucket)
+        .map_err(|error| MetricRunApiError::window_error(&error))?;
+    if !asked.previous {
+        return Ok(requested);
+    }
+
+    requested
+        .previous()
         .map_err(|error| MetricRunApiError::window_error(&error))
 }
 
-/// A run's failure as an administrator reads it, the cause and all.
 pub(super) fn run_error(error: crate::domain::surfaces::CustomError) -> CanonicalError {
     MetricRunApiError::custom_error(error)
 }

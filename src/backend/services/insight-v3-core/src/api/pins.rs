@@ -88,6 +88,7 @@ pub(crate) fn register_routes(
             StatusCode::OK,
             "The caller's pinned dashboards by id and name, oldest pin first",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -103,6 +104,7 @@ pub(crate) fn register_routes(
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Pinned")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -120,6 +122,7 @@ pub(crate) fn register_routes(
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Not pinned")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)

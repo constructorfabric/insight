@@ -72,12 +72,6 @@ name = "ADR-0003: Keycloak as the Identity Broker (Configured as Code)"
 
 [[systems.artifacts]]
 kind = "PRD"
-path = "docs/components/backend/previews/specs/PRD.md"
-name = "Previews Service PRD"
-traceability = "DOCS-ONLY"
-
-[[systems.artifacts]]
-kind = "PRD"
 path = "docs/domain/insight-v3/specs/PRD.md"
 name = "Insight v3 Core PRD"
 traceability = "DOCS-ONLY"
@@ -209,13 +203,13 @@ traceability = "DOCS-ONLY"
 
 [[systems.artifacts]]
 kind = "PRD"
-path = "docs/components/backend/analytics/specs/connector-health/PRD.md"
+path = "docs/components/backend/connectors/specs/connector-health/PRD.md"
 name = "Connector Health PRD"
 traceability = "DOCS-ONLY"
 
 [[systems.artifacts]]
 kind = "DESIGN"
-path = "docs/components/backend/analytics/specs/connector-health/DESIGN.md"
+path = "docs/components/backend/connectors/specs/connector-health/DESIGN.md"
 name = "Connector Health Design"
 traceability = "DOCS-ONLY"
 
@@ -302,6 +296,11 @@ name = "ADR-0013: roles Table Hard DELETE Guarded by Active-Assignment Count"
 kind = "ADR"
 path = "docs/components/backend/identity-resolution/identity/specs/ADR/0014-last-admin-protection.md"
 name = "ADR-0014: Last-Admin Protection on person_roles Revoke"
+
+[[systems.artifacts]]
+kind = "ADR"
+path = "docs/components/backend/identity-resolution/identity/specs/ADR/0016-tenant-from-gateway-jwt.md"
+name = "ADR-0016: Tenant Only From the Verified Gateway JWT"
 
 [[systems]]
 name = "Identity Resolution"

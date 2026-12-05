@@ -13,19 +13,11 @@ from __future__ import annotations
 
 import re
 
+import yaml
 from conftest import TENANT, UMBRELLA, UMBRELLA_BASE, render
 
-GEARS_SERVICES = {
-    "analytics",
-    "authenticator",
-    "gitCliProxy",
-    "identityResolution",
-    "insightV3Core",
-    "previews",
-}
+GEARS_SERVICES = {"analytics", "connectors", "authenticator", "gitCliProxy", "identityResolution", "insightV3Core"}
 
-# Minimum count of platform-ConfigMap-sourced INSIGHT_LOG_LEVEL env entries per
-# ingestion template; airbyte-sync carries one in each of its two step scripts.
 INGESTION_TEMPLATES = {
     "insight/templates/ingestion/reconcile-cron.yaml": 1,
     "insight/templates/ingestion/dbt-run.yaml": 1,
@@ -40,8 +32,6 @@ INGESTION_ENABLED = [
     "ingestion.toolboxImage=ghcr.io/example/insight-toolbox:0.0.0-test",
 ]
 
-# `render` templates the release as "contract-test", so the platform ConfigMap
-# the env entries must reference is contract-test-platform.
 PLATFORM_KEY_REF = re.compile(
     r"- name: INSIGHT_LOG_LEVEL\s*\n"
     r"\s*valueFrom:\s*\n"
@@ -59,6 +49,8 @@ def rendered_per_service(stdout: str, key: str) -> dict[str, list[str]]:
         values = re.findall(rf"{key}:\s*(\S+)", doc)
         if source and values:
             per_service.setdefault(source.group(1), []).extend(values)
+        if "# Source: insight/templates/connectors.yaml" in doc and "kind: ConfigMap" in doc and values:
+            per_service.setdefault("connectors", []).extend(values)
     return per_service
 
 
@@ -69,6 +61,27 @@ def assert_every_service_renders_exactly(stdout: str, key: str, expected: str) -
     )
     for service, values in per_service.items():
         assert values == [expected], f"{service} rendered {key}: {values}, expected [{expected!r}]"
+
+
+def rendered_default_log_sections(stdout: str) -> dict[str, dict]:
+    """Map each gears service to the `logging.default` section of its config."""
+    sections: dict[str, dict] = {}
+    for doc in stdout.split("\n---\n"):
+        source = re.search(r"# Source: insight/charts/([^/]+)/templates/configmap\.yaml", doc)
+        if source:
+            service = source.group(1)
+        elif "# Source: insight/templates/connectors.yaml" in doc:
+            service = "connectors"
+        else:
+            continue
+        manifest = yaml.safe_load(doc)
+        if not manifest or manifest.get("kind") != "ConfigMap":
+            continue
+        for body in (manifest.get("data") or {}).values():
+            config = yaml.safe_load(body)
+            if isinstance(config, dict) and "logging" in config:
+                sections[service] = config["logging"]["default"]
+    return sections
 
 
 def rendered_platform_level(stdout: str) -> str:
@@ -88,7 +101,7 @@ def test_the_one_knob_reaches_every_service_config(umbrella_deps) -> None:
         UMBRELLA,
         *UMBRELLA_BASE,
         "--set",
-        f"global.tenantDefaultId={TENANT}",
+        f"authenticator.oidc.defaultTenantId={TENANT}",
         "--set",
         "global.observability.logs.level=debug",
     )
@@ -107,7 +120,7 @@ def test_every_ingestion_workflow_step_reads_the_platform_knob(umbrella_deps) ->
         *UMBRELLA_BASE,
         *INGESTION_ENABLED,
         "--set",
-        f"global.tenantDefaultId={TENANT}",
+        f"authenticator.oidc.defaultTenantId={TENANT}",
         "--set",
         "global.observability.logs.level=debug",
     )
@@ -126,7 +139,7 @@ def test_every_ingestion_workflow_step_reads_the_platform_knob(umbrella_deps) ->
 
 
 def test_the_default_is_info_on_both_surfaces(umbrella_deps) -> None:
-    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"global.tenantDefaultId={TENANT}")
+    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"authenticator.oidc.defaultTenantId={TENANT}")
     assert code == 0, err
 
     assert_every_service_renders_exactly(out, "console_level", "info")
@@ -138,7 +151,7 @@ def test_the_one_format_reaches_every_service_config(umbrella_deps) -> None:
         UMBRELLA,
         *UMBRELLA_BASE,
         "--set",
-        f"global.tenantDefaultId={TENANT}",
+        f"authenticator.oidc.defaultTenantId={TENANT}",
         "--set",
         "global.observability.logs.format=text",
     )
@@ -149,7 +162,7 @@ def test_the_one_format_reaches_every_service_config(umbrella_deps) -> None:
 
 
 def test_the_default_format_is_json_on_both_surfaces(umbrella_deps) -> None:
-    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"global.tenantDefaultId={TENANT}")
+    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"authenticator.oidc.defaultTenantId={TENANT}")
     assert code == 0, err
 
     assert_every_service_renders_exactly(out, "console_format", "json")
@@ -160,9 +173,26 @@ def test_a_legacy_top_level_format_override_cannot_split_the_surfaces(umbrella_d
     """The gears subcharts never see the top-level observability block, so the
     platform ConfigMap must not honour it for the format either."""
     code, out, err = render(
-        UMBRELLA, *UMBRELLA_BASE, "--set", f"global.tenantDefaultId={TENANT}", "--set", "observability.logs.format=text"
+        UMBRELLA,
+        *UMBRELLA_BASE,
+        "--set",
+        f"authenticator.oidc.defaultTenantId={TENANT}",
+        "--set",
+        "observability.logs.format=text",
     )
     assert code == 0, err
 
     assert_every_service_renders_exactly(out, "console_format", "json")
     assert rendered_platform_format(out) == "json"
+
+
+def test_no_service_writes_a_log_file(umbrella_deps) -> None:
+    """The toolkit default adds a DEBUG file sink under home_dir, a size-limited
+    emptyDir. It fills the volume and the pod is evicted. Logs go to stdout only."""
+    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"authenticator.oidc.defaultTenantId={TENANT}")
+    assert code == 0, err
+
+    sections = rendered_default_log_sections(out)
+    assert set(sections) == GEARS_SERVICES, f"services with a logging section: {sorted(sections)}"
+    for service, section in sections.items():
+        assert section.get("file") == "", f"{service} keeps the toolkit file sink: {section}"

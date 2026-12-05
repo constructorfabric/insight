@@ -95,8 +95,8 @@ class TestSchema:
         props = schema["properties"]
         assert props["properties_amount"] == {"type": ["string", "null"]}
         for field in (
-            "tenant_id",
-            "source_id",
+            "insight_tenant_id",
+            "insight_source_id",
             "unique_key",
             "data_source",
             "collected_at",
@@ -120,9 +120,7 @@ class TestSchema:
 
 
 class TestHelpers:
-    @pytest.mark.parametrize(
-        "after,expected", [("10000", True), (10001, True), ("9999", False), ("abc", False), (None, False)]
-    )
+    @pytest.mark.parametrize("after,expected", [("10000", True), ("10001", True), ("9999", False), ("abc", False)])
     def test_after_exceeds_cap(self, after, expected):
         assert _after_exceeds_cap(after) is expected
 

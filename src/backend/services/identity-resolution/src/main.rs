@@ -1,13 +1,3 @@
-//! Insight Identity Resolution service (epic #1602).
-//!
-//! Boots as a gears-rust host on [`toolkit::bootstrap::run_server`] — same host
-//! pattern as `services/analytics`. Auth is ENABLED (`NGINX_BFF` R1): the
-//! `oidc-authn-plugin` verifies the gateway JWT and maps its claims into the
-//! request `SecurityContext`. Implements the full ported surface: `POST
-//! /v1/profiles`, persons-seed, roles / person-roles / visibility, org subchart,
-//! and the internal service-only resolve lookup (email or source-scoped
-//! external id).
-
 mod api;
 mod config;
 mod domain;
@@ -64,22 +54,25 @@ enum Commands {
     /// ClickHouse as its final step. Run by the Helm `CronJob`, by the
     /// ingestion pipeline, and manually via `kubectl create job
     /// --from=cronjob/...`. Exit codes: 0 ok / 1 failed (seed or publish) /
-    /// 2 another run holds the lock / 3 refused by an input guard.
+    /// 2 another run holds the lock / 3 refused by an input guard / 4 refused by
+    /// the tenant guard (`persons` holds another tenant).
     Seed {
         /// Seed mode; only `link-by-email` is implemented.
         #[arg(long, default_value = seed_runner::LINK_BY_EMAIL_MODE)]
         mode: String,
-        /// Override the input guards (empty `identity_inputs` / wrong-tenant).
+        /// Override the input guard (no `identity_inputs` rows for the tenant)
+        /// and the tenant guard (seeding a new tenant beside others).
         #[arg(long)]
         force: bool,
         /// Exit 0 when another run holds the lock: connectors finishing
         /// together race their seed steps over the same inputs.
         #[arg(long)]
         busy_ok: bool,
-        /// Exit 0 when an input guard refuses the run: an empty
+        /// Exit 0 when the input guard refuses the run: an empty
         /// `identity_inputs` is legitimate where no connector emits identity
         /// claims. Refusals still surface as failed rows in the operations
-        /// journal (GET /v1/persons-seed?status=failed).
+        /// journal (GET /v1/persons-seed?status=failed). The tenant guard
+        /// always exits 4: a wrong tenant is never legitimate.
         #[arg(long)]
         guard_ok: bool,
     },
@@ -100,22 +93,16 @@ enum Commands {
     },
 }
 
-/// Exit codes of the `seed` / `sync` subcommands (one shared scheme),
-/// mirrored in the Job monitoring docs.
 const EXIT_SEED_FAILED: i32 = 1;
 const EXIT_SEED_LOCK_BUSY: i32 = 2;
 const EXIT_SEED_GUARD: i32 = 3;
+const EXIT_SEED_WRONG_TENANT: i32 = 4;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut cli = Cli::parse();
     let command = cli.command.take().unwrap_or(Commands::Run);
 
-    // Layered config: defaults -> YAML -> env (APP__*). Loaded per command
-    // rather than up front, so the offline `openapi` emit cannot fail on a
-    // config file it never reads. Logging/OTel are initialized by the bootstrap
-    // runtime for the server path; subcommands run outside it and install their
-    // own plain subscriber.
     let load_config = || AppConfig::load_or_default(cli.config.as_ref());
 
     match command {
@@ -159,6 +146,10 @@ async fn main() -> Result<()> {
                     tracing::error!(%msg, "persons-seed refused by input guard");
                     std::process::exit(EXIT_SEED_GUARD);
                 }
+                Err(seed_runner::SeedRunError::WrongTenant(msg)) => {
+                    tracing::error!(%msg, "persons-seed refused by tenant guard");
+                    std::process::exit(EXIT_SEED_WRONG_TENANT);
+                }
                 Err(seed_runner::SeedRunError::Failed(e)) => {
                     tracing::error!(error = %format!("{e:#}"), "persons-seed failed");
                     std::process::exit(EXIT_SEED_FAILED);
@@ -187,9 +178,6 @@ async fn main() -> Result<()> {
     }
 }
 
-/// Print the `OpenAPI` document in canonical JSON. Offline — see
-/// [`api::openapi_document`]. No logging subscriber is installed on this path,
-/// so stdout stays pure JSON for the drift gate to consume.
 fn print_openapi() -> Result<()> {
     let doc = api::openapi_document()?;
     print!("{}", insight_openapi::canonical_json(&doc)?);

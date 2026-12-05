@@ -1,6 +1,6 @@
 """The day cursor must never ask for more than one calendar day at a time.
 
-Both code-metrics streams stamp `metric_date` from the request window's start,
+Every daily stream stamps `metric_date` from the request window's start,
 because the vendor returns no date inside the per-user object. A window covering
 two days therefore files the second day's rows under the first, and nothing
 downstream can tell them apart.
@@ -18,7 +18,12 @@ from freezegun import freeze_time
 from connector_tests import get_source
 
 _CONNECTOR = "ai/claude-team"
-_DAY_CURSOR_STREAMS = ["claude_team_code_metrics", "claude_team_code_metrics_org"]
+_DAY_CURSOR_STREAMS = [
+    "claude_team_code_metrics",
+    "claude_team_code_metrics_org",
+    "claude_team_member_activity",
+    "claude_team_member_activity_org",
+]
 
 
 def _config(start_date: str | None = None) -> dict[str, str]:
@@ -75,14 +80,18 @@ def test_every_request_window_stays_inside_one_day(stream_name, now, start_date)
     )
 
 
-@pytest.mark.parametrize("stream_name", _DAY_CURSOR_STREAMS)
-def test_the_window_walk_is_contiguous_and_reaches_today(stream_name):
+@pytest.mark.parametrize(
+    ("stream_name", "last_day"),
+    [
+        ("claude_team_code_metrics", "2026-08-19"),
+        ("claude_team_code_metrics_org", "2026-08-19"),
+        ("claude_team_member_activity", "2026-08-18"),
+        ("claude_team_member_activity_org", "2026-08-18"),
+    ],
+)
+def test_the_window_walk_is_contiguous_and_reaches_the_newest_served_day(stream_name, last_day):
+    """Claude Code metrics serve today; member activity serves through yesterday (UTC)."""
     windows = _windows(stream_name, "2026-08-19T11:30:00Z", "2026-08-15")
 
-    assert [a for a, _ in windows] == [
-        "2026-08-15",
-        "2026-08-16",
-        "2026-08-17",
-        "2026-08-18",
-        "2026-08-19",
-    ]
+    days = ["2026-08-15", "2026-08-16", "2026-08-17", "2026-08-18", "2026-08-19"]
+    assert [a for a, _ in windows] == days[: days.index(last_day) + 1]

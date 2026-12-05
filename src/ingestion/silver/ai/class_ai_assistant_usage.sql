@@ -12,8 +12,9 @@
 
 -- depends_on: {{ ref('claude_enterprise__ai_assistant_usage') }}
 -- depends_on: {{ ref('chatgpt_team__ai_assistant_usage') }}
+-- depends_on: {{ ref('claude_team__ai_assistant_usage') }}
 
 SELECT candidate.* FROM (
     {{ union_by_tag('silver:class_ai_assistant_usage') }}
 ) AS candidate
-{{ silver_incremental_watermark(['insight_tenant_id', 'source_id']) }}
+{{ silver_incremental_watermark(['insight_tenant_id', 'insight_source_id']) }}

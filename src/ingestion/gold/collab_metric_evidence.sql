@@ -1,23 +1,25 @@
 {{ metric_evidence_table() }}
 
+{% set row_account_keys = ['row_account_source_type', 'row_account_source_id', 'row_account_id'] %}
+
 -- Keyed by the source identity, not by person: the analytics runtime resolves
 -- through `identity.account_assignment` first and `identity.person_map` second
 -- while it serves. An unresolvable row stays and starts counting the moment it
 -- resolves. Every row is keyed by one `entity_id`: the normalized email where
--- the source reported one, else an opaque key naming the source account (a Zoom
--- guest known by display name only). The outer SELECT restores the account
--- triple beside that key; no email map carries the key, so the account path
--- decides.
+-- the source reported one, else an opaque key naming the source account (a
+-- Slack member or a Zoom guest without an email). A Slack chat row carries its
+-- own account triple, so the account decides and the email is the fallback. A
+-- meeting row gets its triple back from `account_keys` by its opaque key.
 WITH account_keys AS (
     SELECT DISTINCT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
         account_source_type,
         account_source_id,
         account_id
     FROM (
         SELECT
-            tenant_id,
+            insight_tenant_id,
             {{ account_entity_key('account_source_type', 'account_source_id', 'account_id') }} AS entity_id,
             account_source_type,
             account_source_id,
@@ -27,14 +29,18 @@ WITH account_keys AS (
     )
 )
 SELECT
-    src.tenant_id,
+    src.insight_tenant_id,
     src.source_key,
     src.entity_type,
-    if(coalesce(acc.account_id, '') != '', src.entity_id, {{ normalized_email('src.entity_id') }}) AS entity_id,
+    if(
+        src.account_id != '' OR coalesce(acc.account_id, '') != '',
+        src.entity_id,
+        {{ normalized_email('src.entity_id') }}
+    ) AS entity_id,
     -- '' on an email-keyed row leaves the account join unmatched.
-    coalesce(acc.account_source_type, '') AS account_source_type,
-    coalesce(acc.account_source_id, '') AS account_source_id,
-    coalesce(acc.account_id, '') AS account_id,
+    if(src.account_id != '', src.account_source_type, coalesce(acc.account_source_type, '')) AS account_source_type,
+    if(src.account_id != '', src.account_source_id, coalesce(acc.account_source_id, '')) AS account_source_id,
+    if(src.account_id != '', src.account_id, coalesce(acc.account_id, '')) AS account_id,
     src.metric_date,
     src.observed_at,
     src.measure_key,
@@ -51,9 +57,18 @@ FROM (
 
 WITH
 chat_source AS (
+    -- INVARIANT: a chat row with an email keeps the email as entity_id, so its
+    -- days still meet the meeting days of that address in the derived measures.
     SELECT
-        tenant_id,
-        {{ normalized_email('person_key') }} AS entity_id,
+        insight_tenant_id,
+        if(
+            person_key LIKE '%@%',
+            {{ normalized_email('person_key') }},
+            {{ account_entity_key('account_source_type', 'account_source_id', 'account_id') }}
+        ) AS entity_id,
+        if(account_source_type = 'email', '', account_source_type) AS row_account_source_type,
+        if(account_source_type = 'email', '', account_source_id) AS row_account_source_id,
+        if(account_source_type = 'email', '', account_id) AS row_account_id,
         date AS metric_date,
         total_chat_messages,
         channel_posts,
@@ -66,12 +81,12 @@ chat_source AS (
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS tool_dimensions
     FROM {{ ref('class_collab_chat_activity') }} FINAL
-    WHERE person_key LIKE '%@%'
+    WHERE (account_source_type != 'email' OR person_key LIKE '%@%')
       AND date IS NOT NULL
 ),
 meeting_source AS (
     SELECT
-        tenant_id,
+        insight_tenant_id,
         if(
             account_source_type = 'email',
             {{ normalized_email('person_key') }},
@@ -81,6 +96,7 @@ meeting_source AS (
         date AS metric_date,
         meetings_attended + ifNull(calls_count, 0) AS meetings_and_calls_attended,
         attended_meeting_keys,
+        external_meeting_keys,
         meetings_organized,
         -- INVARIANT: the Teams kinds add up to meetings_attended exactly: the
         -- splits are capped by the total, and whatever the total holds beyond
@@ -105,6 +121,10 @@ meeting_source AS (
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS tool_kind_dimensions,
         CAST(
+            [tuple('tool', tool_value, tool_label), tuple('kind', 'zoom_external', 'Zoom external')]
+            AS Array(Tuple(key String, value String, label Nullable(String)))
+        ) AS external_kind_dimensions,
+        CAST(
             [tuple('tool', tool_value, tool_label), tuple('kind', 'teams_scheduled', 'Teams scheduled')]
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS teams_scheduled_dimensions,
@@ -126,7 +146,7 @@ meeting_source AS (
 ),
 email_source AS (
     SELECT
-        tenant_id,
+        insight_tenant_id,
         {{ normalized_email('person_key') }} AS entity_id,
         date AS metric_date,
         sent_count,
@@ -144,7 +164,7 @@ email_source AS (
 ),
 document_source AS (
     SELECT
-        tenant_id,
+        insight_tenant_id,
         {{ normalized_email('person_key') }} AS entity_id,
         date AS metric_date,
         viewed_or_edited_count,
@@ -170,17 +190,20 @@ document_source AS (
 ),
 working_hours_source AS (
     SELECT
-        insight_tenant_id AS tenant_id,
+        insight_tenant_id,
         {{ normalized_email('email') }} AS entity_id,
         max(working_hours_per_day) AS working_hours_per_day
     FROM {{ ref('class_hr_working_hours') }} FINAL
     WHERE email LIKE '%@%'
-    GROUP BY tenant_id, entity_id
+    GROUP BY insight_tenant_id, entity_id
 ),
 deliberate_activity AS (
     SELECT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
+        row_account_source_type,
+        row_account_source_id,
+        row_account_id,
         metric_date,
         tool_value,
         CAST(
@@ -188,23 +211,23 @@ deliberate_activity AS (
             AS Array(Tuple(key String, value String, label Nullable(String)))
         ) AS tool_dimensions
     FROM (
-        SELECT DISTINCT tenant_id, entity_id, metric_date, tool_value
+        SELECT DISTINCT insight_tenant_id, entity_id, row_account_source_type, row_account_source_id, row_account_id, metric_date, tool_value
         FROM (
-            SELECT tenant_id, entity_id, metric_date, tool_value
+            SELECT insight_tenant_id, entity_id, row_account_source_type, row_account_source_id, row_account_id, metric_date, tool_value
             FROM chat_source
             WHERE total_chat_messages > 0
             UNION ALL
-            SELECT tenant_id, entity_id, metric_date, tool_value
+            SELECT insight_tenant_id, entity_id, '' AS row_account_source_type, '' AS row_account_source_id, '' AS row_account_id, metric_date, tool_value
             FROM email_source
             WHERE sent_count > 0
             UNION ALL
-            SELECT tenant_id, entity_id, metric_date, tool_value
+            SELECT insight_tenant_id, entity_id, '' AS row_account_source_type, '' AS row_account_source_id, '' AS row_account_id, metric_date, tool_value
             FROM document_source
             WHERE viewed_or_edited_count > 0
                OR shared_internally_count > 0
                OR shared_externally_count > 0
             UNION ALL
-            SELECT tenant_id, entity_id, metric_date, tool_value
+            SELECT insight_tenant_id, entity_id, '' AS row_account_source_type, '' AS row_account_source_id, '' AS row_account_id, metric_date, tool_value
             FROM meeting_source
             WHERE meetings_and_calls_attended > 0
         )
@@ -214,25 +237,25 @@ meeting_covered_days AS (
     -- INVARIANT: an address no meeting source ever reported has unknown meeting time,
     -- so its days are neither meeting-free nor focus days.
     SELECT DISTINCT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
         metric_date
     FROM deliberate_activity
-    WHERE (tenant_id, entity_id) IN (
-        SELECT DISTINCT tenant_id, entity_id
+    WHERE (insight_tenant_id, entity_id) IN (
+        SELECT DISTINCT insight_tenant_id, entity_id
         FROM meeting_source
     )
 ),
 meeting_free_source AS (
     SELECT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
         metric_date,
         if(sum(meeting_seconds) = 0, 1, 0) AS meeting_free_flag,
         CAST([] AS Array(Tuple(key String, value String, label Nullable(String)))) AS no_dimensions
     FROM (
         SELECT
-            tenant_id,
+            insight_tenant_id,
             entity_id,
             metric_date,
             0 AS meeting_seconds,
@@ -240,7 +263,7 @@ meeting_free_source AS (
         FROM meeting_covered_days
         UNION ALL
         SELECT
-            tenant_id,
+            insight_tenant_id,
             entity_id,
             metric_date,
             ifNull(audio_duration_seconds, 0)
@@ -249,12 +272,12 @@ meeting_free_source AS (
             0 AS is_active
         FROM meeting_source
     )
-    GROUP BY tenant_id, entity_id, metric_date
+    GROUP BY insight_tenant_id, entity_id, metric_date
     HAVING max(is_active) = 1
 ),
 workday_source AS (
     SELECT
-        active_days.tenant_id AS tenant_id,
+        active_days.insight_tenant_id AS insight_tenant_id,
         active_days.entity_id AS entity_id,
         active_days.metric_date AS metric_date,
         -- WORKAROUND: under join_use_nulls=0 an unmatched LEFT JOIN yields 0, not NULL.
@@ -264,7 +287,7 @@ workday_source AS (
     FROM meeting_covered_days AS active_days
     LEFT JOIN (
         SELECT
-            tenant_id,
+            insight_tenant_id,
             entity_id,
             metric_date,
             sum(greatest(
@@ -273,34 +296,33 @@ workday_source AS (
                 ifNull(screen_share_duration_seconds, 0)
             )) / 3600.0 AS meeting_hours
         FROM meeting_source
-        GROUP BY tenant_id, entity_id, metric_date
+        GROUP BY insight_tenant_id, entity_id, metric_date
     ) AS meetings
-        ON meetings.tenant_id = active_days.tenant_id
+        ON meetings.insight_tenant_id = active_days.insight_tenant_id
        AND meetings.entity_id = active_days.entity_id
        AND meetings.metric_date = active_days.metric_date
     LEFT JOIN working_hours_source AS hours
-        ON hours.tenant_id = active_days.tenant_id
+        ON hours.insight_tenant_id = active_days.insight_tenant_id
        AND hours.entity_id = active_days.entity_id
 ),
-value_measures AS (
-    {{ sum_measure('total_chat_messages', 'chat_source', 'total_chat_messages', 'tool_dimensions') }}
+chat_value_measures AS (
+    {{ sum_measure('total_chat_messages', 'chat_source', 'total_chat_messages', 'tool_dimensions', keys=row_account_keys) }}
 
     UNION ALL
 
-    {{ sum_measure('channel_posts', 'chat_source', 'channel_posts + ifNull(channel_replies, 0)', 'tool_dimensions') }}
+    {{ sum_measure('channel_posts', 'chat_source', 'channel_posts + ifNull(channel_replies, 0)', 'tool_dimensions', keys=row_account_keys) }}
 
     UNION ALL
 
-    {{ sum_measure('direct_and_group_messages', 'chat_source', 'direct_and_group_messages', 'tool_dimensions') }}
+    {{ sum_measure('direct_and_group_messages', 'chat_source', 'direct_and_group_messages', 'tool_dimensions', keys=row_account_keys) }}
 
     UNION ALL
 
     -- INVARIANT: only tools that tell direct from channel messages apart feed this,
     -- so a total without that split never dilutes the direct share.
-    {{ sum_measure('split_chat_messages', 'chat_source', 'if(direct_and_group_messages IS NULL, NULL, total_chat_messages)', 'tool_dimensions') }}
-
-    UNION ALL
-
+    {{ sum_measure('split_chat_messages', 'chat_source', 'if(direct_and_group_messages IS NULL, NULL, total_chat_messages)', 'tool_dimensions', keys=row_account_keys) }}
+),
+value_measures AS (
     {{ sum_measure('emails_sent', 'email_source', 'sent_count', 'tool_dimensions') }}
 
     UNION ALL
@@ -353,16 +375,22 @@ value_measures AS (
 ),
 active_day_grain AS (
     SELECT DISTINCT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
+        row_account_source_type,
+        row_account_source_id,
+        row_account_id,
         metric_date,
         tool_dimensions
     FROM deliberate_activity
 ),
 chat_active_day_grain AS (
     SELECT DISTINCT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
+        row_account_source_type,
+        row_account_source_id,
+        row_account_id,
         metric_date,
         tool_dimensions
     FROM chat_source
@@ -399,13 +427,13 @@ attendance_measures AS (
     -- addresses per subject (`alias_collapse: max` on meetings_attended), so a
     -- shared meeting folds to one and distinct subjects still add up.
     SELECT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
         metric_date,
         'meetings_attended' AS measure_key,
         toNullable(toFloat64(1)) AS value,
         toNullable(concat(insight_source_id, ':', meeting_key)) AS subject_key,
-        tool_kind_dimensions AS dimensions,
+        if(has(external_meeting_keys, meeting_key), external_kind_dimensions, tool_kind_dimensions) AS dimensions,
         'source_summary' AS granularity,
         'meeting' AS record_label,
         map('meeting', meeting_key) AS details
@@ -415,7 +443,7 @@ attendance_measures AS (
     UNION ALL
 
     SELECT
-        tenant_id,
+        insight_tenant_id,
         entity_id,
         metric_date,
         measure_key,
@@ -428,17 +456,20 @@ attendance_measures AS (
     FROM meeting_summary_measures
 ),
 subject_measures AS (
-    {{ distinct_measure('active_day', 'active_day_grain', 'metric_date', 'tool_dimensions') }}
+    {{ distinct_measure('active_day', 'active_day_grain', 'metric_date', 'tool_dimensions', keys=row_account_keys) }}
 
     UNION ALL
 
-    {{ distinct_measure('chat_active_day', 'chat_active_day_grain', 'metric_date', 'tool_dimensions') }}
+    {{ distinct_measure('chat_active_day', 'chat_active_day_grain', 'metric_date', 'tool_dimensions', keys=row_account_keys) }}
 )
 SELECT
-    assumeNotNull(tenant_id) AS tenant_id,
+    assumeNotNull(insight_tenant_id) AS insight_tenant_id,
     'collab' AS source_key,
     'person' AS entity_type,
     assumeNotNull(entity_id) AS entity_id,
+    '' AS account_source_type,
+    '' AS account_source_id,
+    '' AS account_id,
     assumeNotNull(metric_date) AS metric_date,
     CAST(NULL AS Nullable(DateTime64(3))) AS observed_at,
     measure_key,
@@ -461,17 +492,19 @@ SELECT
     dimensions,
     CAST(map() AS Map(String, String)) AS details
 FROM value_measures
-WHERE tenant_id IS NOT NULL
-  AND entity_id IS NOT NULL
+WHERE entity_id IS NOT NULL
   AND metric_date IS NOT NULL
 
 UNION ALL
 
 SELECT
-    assumeNotNull(tenant_id) AS tenant_id,
+    assumeNotNull(insight_tenant_id) AS insight_tenant_id,
     'collab' AS source_key,
     'person' AS entity_type,
     assumeNotNull(entity_id) AS entity_id,
+    row_account_source_type AS account_source_type,
+    row_account_source_id AS account_source_id,
+    row_account_id AS account_id,
     assumeNotNull(metric_date) AS metric_date,
     CAST(NULL AS Nullable(DateTime64(3))) AS observed_at,
     measure_key,
@@ -480,7 +513,42 @@ SELECT
         ':',
         measure_key,
         ':',
-        hex(sipHash128(toString(tuple(arrayMap(d -> tuple(d.1, d.2), dimensions), subject_key))))
+        -- INVARIANT: the account is part of the key. Two accounts on one
+        -- email would otherwise share a record_id.
+        hex(sipHash128(toString(arrayMap(d -> tuple(d.1, d.2), dimensions)), account_source_type, account_source_id, account_id))
+    ) AS record_id,
+    measure_key AS record_kind,
+    'source_summary' AS granularity,
+    replaceAll(measure_key, '_', ' ') AS record_label,
+    value AS contribution,
+    CAST(NULL AS Nullable(String)) AS subject_key,
+    dimensions,
+    CAST(map() AS Map(String, String)) AS details
+FROM chat_value_measures
+WHERE entity_id IS NOT NULL
+  AND metric_date IS NOT NULL
+
+UNION ALL
+
+SELECT
+    assumeNotNull(insight_tenant_id) AS insight_tenant_id,
+    'collab' AS source_key,
+    'person' AS entity_type,
+    assumeNotNull(entity_id) AS entity_id,
+    row_account_source_type AS account_source_type,
+    row_account_source_id AS account_source_id,
+    row_account_id AS account_id,
+    assumeNotNull(metric_date) AS metric_date,
+    CAST(NULL AS Nullable(DateTime64(3))) AS observed_at,
+    measure_key,
+    concat(
+        toString(metric_date),
+        ':',
+        measure_key,
+        ':',
+        -- INVARIANT: the account is part of the key. Two accounts on one
+        -- email would otherwise share a record_id.
+        hex(sipHash128(toString(tuple(arrayMap(d -> tuple(d.1, d.2), dimensions), subject_key)), account_source_type, account_source_id, account_id))
     ) AS record_id,
     measure_key AS record_kind,
     'derived_population' AS granularity,
@@ -490,17 +558,19 @@ SELECT
     dimensions,
     CAST(map() AS Map(String, String)) AS details
 FROM subject_measures
-WHERE tenant_id IS NOT NULL
-  AND entity_id IS NOT NULL
+WHERE entity_id IS NOT NULL
   AND metric_date IS NOT NULL
 
 UNION ALL
 
 SELECT
-    assumeNotNull(tenant_id) AS tenant_id,
+    assumeNotNull(insight_tenant_id) AS insight_tenant_id,
     'collab' AS source_key,
     'person' AS entity_type,
     assumeNotNull(entity_id) AS entity_id,
+    '' AS account_source_type,
+    '' AS account_source_id,
+    '' AS account_id,
     assumeNotNull(metric_date) AS metric_date,
     CAST(NULL AS Nullable(DateTime64(3))) AS observed_at,
     measure_key,
@@ -519,10 +589,9 @@ SELECT
     dimensions,
     details
 FROM attendance_measures
-WHERE tenant_id IS NOT NULL
-  AND entity_id IS NOT NULL
+WHERE entity_id IS NOT NULL
   AND metric_date IS NOT NULL
 ) AS src
 LEFT JOIN account_keys AS acc
-    ON acc.tenant_id = src.tenant_id
+    ON acc.insight_tenant_id = src.insight_tenant_id
    AND acc.entity_id = src.entity_id

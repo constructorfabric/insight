@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::{Extension, Query};
 use axum::http::{HeaderMap, StatusCode};
@@ -16,14 +17,11 @@ use super::error::FeedbackError;
 use super::person_names::{self, PersonName};
 use super::roster_names::{self, Naming, Roster};
 use super::sort_direction::SortDirection;
-use super::{ADMIN_ONLY, AppState, clip, forwarded_authorization, require_admin};
+use super::{ADMIN_ONLY, AppState, clip, require_admin};
 use crate::domain::date_window::{self, Window, WindowError};
 use crate::infra::db::entities::feedback;
 use crate::migration::feedback_schema;
 
-/// The first submissions in the requested order. A window holding more is cut
-/// without saying so — narrowing the period is the only way to reach what falls
-/// past it.
 const LIST_LIMIT: u64 = 200;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -113,9 +111,9 @@ pub async fn list_feedback(
         .map_err(read_error)?;
 
     let senders = senders(&rows);
-    let names = person_names::lookup(&state.ch, tenant, &senders).await;
-    let roster =
-        roster_names::roster(&state.identity, &senders, forwarded_authorization(&headers)).await;
+    let names = person_names::lookup(&state.ch, &ctx, &senders).await;
+    let bearer = Bearer::forwarded(&headers)?;
+    let roster = roster_names::roster(&state.identity, &senders, &bearer).await;
 
     Ok(Json(FeedbackListResponse {
         since: window.since.to_string(),
@@ -171,8 +169,6 @@ fn to_row(
     })
 }
 
-/// Who to ask the identity mirror about: one id per person on the page, not
-/// one per row.
 fn senders(rows: &[feedback::Model]) -> Vec<Uuid> {
     rows.iter()
         .map(|row| row.person_id)
@@ -208,8 +204,6 @@ fn day_start(day: NaiveDate) -> DateTime<Utc> {
     Utc.from_utc_datetime(&day.and_time(NaiveTime::MIN))
 }
 
-/// The window names whole UTC days, so the upper bound is the midnight AFTER
-/// `until` — anything narrower drops part of that day.
 fn day_after(day: NaiveDate) -> DateTime<Utc> {
     day_start(day) + Duration::days(1)
 }

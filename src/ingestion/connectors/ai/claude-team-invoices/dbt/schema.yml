@@ -30,7 +30,8 @@ models:
       - name: insight_tenant_id
         tests:
           - not_null
-      - name: source_id
+          - not_empty
+      - name: insight_source_id
         tests:
           - not_null
       - name: unique_key
@@ -110,7 +111,7 @@ models:
           NULL on every line row. Summing it over a tenant-month is therefore the
           invoice-level spend with no dedup needed.
       - name: invoice_metrics_json
-        description: "Raw vendor extras: product_name, description, num_seats, invoice_total, period_end_ts, price_id. The invoice-level ones are empty on a line row."
+        description: "Raw vendor extras: product_name, description, num_seats, invoice_total, period_start_ts, period_end_ts, price_id. The invoice-level ones are empty on a line row."
       - name: source
         description: "Always 'claude_team'"
         tests:

@@ -20,20 +20,20 @@
 
 WITH ranked AS (
     SELECT
-        tenant_id,
-        source_id,
+        insight_tenant_id,
+        insight_source_id,
         account_id,
         email,
         observed_at
     FROM {{ ref('github__account_emails') }}
     ORDER BY observed_at ASC, email ASC
-    LIMIT 1 BY tenant_id, source_id, account_id
+    LIMIT 1 BY insight_tenant_id, insight_source_id, account_id
 )
 
 SELECT
-    CAST(concat(tenant_id, ':', source_id, ':github:user:', account_id) AS Nullable(String)) AS unique_key,
-    CAST(tenant_id AS Nullable(String))                     AS tenant_id,
-    CAST(source_id AS Nullable(String))                     AS insight_source_id,
+    CAST(concat(ifNull(insight_tenant_id, ''), ':', insight_source_id, ':github:user:', account_id) AS Nullable(String)) AS unique_key,
+    CAST(insight_tenant_id AS String)                               AS insight_tenant_id,
+    CAST(insight_source_id AS Nullable(String))                     AS insight_source_id,
     CAST('github' AS String)                                AS data_source,
     CAST(account_id AS Nullable(String))                    AS user_id,
     CAST(lower(email) AS Nullable(String))                  AS email,

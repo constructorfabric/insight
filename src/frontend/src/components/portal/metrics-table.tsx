@@ -1,21 +1,43 @@
-import type { ReactElement } from "react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, ArrowUpRight, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, ChevronRight, Info } from "lucide-react";
 
+import type { DateRange } from "@/api/period-to-date-range";
 import { evidenceSelection } from "@/api/metric-drilldown-client";
 import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@gears-frontx/ui-kit";
-import { metricHelp, type MetricHelpText } from "@/lib/insight/metric-help";
-import { formatRange } from "@/lib/date-range-label";
-import { formatMetricFigure, formatMetricValue } from "@/lib/format";
-import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import {
-  finiteValue,
-  headerUnit,
+  PersonalRecordsDialog,
+  type PersonalRecordsTarget,
+} from "@/components/portal/personal-records-dialog";
+import { useOpenRecords } from "@/components/portal/use-open-records";
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@gears-frontx/ui-kit";
+import { formatRange } from "@/lib/date-range-label";
+import { formatMetricFigure, formatMetricValue, formatUtcInstant } from "@/lib/format";
+import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
+import {
+  combinedColumn,
+  combinedParts,
+  type CombinedColumn,
+} from "@/lib/portal/metrics-view-combined";
+import {
+  columnFormula,
+  formulaUnit,
   type MetricGroup,
   type MetricsRow,
   type SortDirection,
 } from "@/lib/portal/metrics-view";
+import {
+  calculationLabel,
+  type PersonalMetricDefinition,
+} from "@/lib/portal/personal-metrics";
+import { TEXT_BODY, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 export interface MetricsSort {
@@ -27,35 +49,45 @@ const GROUP_ROW_HEIGHT = "h-7";
 const BELOW_GROUP_ROW = "top-7";
 const HEADER_CELL = "sticky z-20 border-b bg-card px-2 text-start";
 const NAME_CELL = "sticky start-0 z-10 bg-card";
+const NO_PERSONAL: ReadonlyMap<string, PersonalMetricDefinition> = new Map();
+const NO_KEYS: ReadonlySet<string> = new Set();
 
 export function MetricsTable({
   rows,
   groups,
   byKey,
-  helpByKey,
+  personal = NO_PERSONAL,
+  failed = NO_KEYS,
+  pending = NO_KEYS,
   roles,
   sort,
   onSort,
+  range,
   onToggle,
   onScope,
 }: {
   rows: readonly MetricsRow[];
   groups: readonly MetricGroup[];
   byKey: ReadonlyMap<string, NormalizedMetricResult>;
-  helpByKey: ReadonlyMap<string, MetricHelpText>;
+  personal?: ReadonlyMap<string, PersonalMetricDefinition>;
+  failed?: ReadonlySet<string>;
+  pending?: ReadonlySet<string>;
   roles: ReadonlyMap<string, string>;
   sort: MetricsSort | null;
   onSort: (metricKey: string) => void;
+  range?: DateRange;
   onToggle: (entityId: string) => void;
   onScope: (entityId: string) => void;
 }) {
+  const { t } = useTranslation();
+  const [records, setRecords] = useState<PersonalRecordsTarget | null>(null);
   const keys = groups.flatMap((group) => group.keys);
   const groupStarts = new Set(groups.slice(1).map((group) => group.keys[0]));
 
   return (
     <div className="max-h-[calc(100svh-13rem)] overflow-auto rounded-lg border bg-card">
       <table className="w-full border-separate border-spacing-0 text-sm">
-        <caption className="sr-only">People × metrics</caption>
+        <caption className="sr-only">{t("metrics_view.people_caption")}</caption>
         <thead>
           <tr className={GROUP_ROW_HEIGHT}>
             <th
@@ -86,14 +118,15 @@ export function MetricsTable({
           <tr>
             {keys.map((key) => {
               const result = byKey.get(key);
-              const label = result?.label ?? key;
-              const help = helpByKey.get(key) ?? (result ? metricHelp(result) : null);
+              const definition = personal.get(key);
+              const label = definition?.label ?? result?.label ?? key;
               const direction = sort?.key === key ? sort.direction : undefined;
               return (
                 <th
                   key={key}
                   scope="col"
                   aria-sort={direction}
+                  aria-busy={pending.has(key) || undefined}
                   className={cn(
                     HEADER_CELL,
                     BELOW_GROUP_ROW,
@@ -101,16 +134,33 @@ export function MetricsTable({
                     groupStarts.has(key) && "border-s",
                   )}
                 >
-                  <MetricHelpTooltip label={label} help={help}>
+                  <div className="flex items-end justify-end gap-1">
                     <button
                       type="button"
                       aria-label={`Sort by ${label}`}
                       onClick={() => onSort(key)}
-                      className="flex w-full cursor-pointer items-end justify-end gap-1 text-end text-xs leading-tight font-semibold hover:text-primary"
+                      className="flex min-w-0 flex-1 cursor-pointer items-end justify-end gap-1 text-end text-xs leading-tight font-semibold hover:text-primary"
                     >
                       <span className="whitespace-normal">
                         {label}
-                        <UnitNote result={result} className="block" />
+                        {definition ? (
+                          <span className="block font-normal text-muted-foreground">
+                            {personalFormula(definition)}
+                          </span>
+                        ) : result ? (
+                          <span className="block font-normal text-muted-foreground">
+                            {columnFormula(result)}
+                          </span>
+                        ) : null}
+                        {failed.has(key) ? (
+                          <span className="block font-normal text-destructive">
+                            {t("metrics_view.not_loaded")}
+                          </span>
+                        ) : pending.has(key) ? (
+                          <span className="block font-normal text-muted-foreground">
+                            {t("metrics_view.loading")}
+                          </span>
+                        ) : null}
                       </span>
                       {direction === "descending" ? (
                         <ArrowDown className="size-3 shrink-0" aria-hidden />
@@ -118,7 +168,8 @@ export function MetricsTable({
                         <ArrowUp className="size-3 shrink-0" aria-hidden />
                       ) : null}
                     </button>
-                  </MetricHelpTooltip>
+                    {definition ? <PersonalInfo definition={definition} /> : null}
+                  </div>
                 </th>
               );
             })}
@@ -168,7 +219,7 @@ export function MetricsTable({
                     </span>
                   ) : null}
                   <Link
-                    to="/ic/$person/personal"
+                    to="/people/$person"
                     params={{ person: row.entityId }}
                     aria-label={`Open ${row.displayName}`}
                     className="ms-auto shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
@@ -185,41 +236,44 @@ export function MetricsTable({
                     groupStarts.has(key) && "border-s",
                   )}
                 >
-                  <MetricValue
-                    result={byKey.get(key)}
-                    entityId={row.entityId}
-                    personName={row.displayName}
-                  />
+                  {pending.has(key) ? (
+                    <span
+                      aria-hidden
+                      className="inline-block h-3 w-10 animate-pulse rounded bg-muted align-middle"
+                    />
+                  ) : (
+                    <MetricCell
+                      metricKey={key}
+                      byKey={byKey}
+                      entityId={row.entityId}
+                      personName={row.displayName}
+                      onOpen={
+                        personal.get(key) && range
+                          ? (value) =>
+                              setRecords({
+                                metric: personal.get(key)!,
+                                personId: row.entityId,
+                                personName: row.displayName,
+                                value,
+                              })
+                          : undefined
+                      }
+                    />
+                  )}
                 </td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
+      {range ? (
+        <PersonalRecordsDialog
+          target={records}
+          range={range}
+          onClose={() => setRecords(null)}
+        />
+      ) : null}
     </div>
-  );
-}
-
-export function MetricHelpTooltip({
-  label,
-  help,
-  children,
-}: {
-  label: string;
-  help: MetricHelpText | null;
-  children: ReactElement;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={children} />
-      <TooltipContent side="top" className="max-w-72">
-        <span className="flex flex-col gap-1 leading-snug">
-          <span className="font-medium">{label}</span>
-          {help?.description ? <span>{help.description}</span> : null}
-          {help?.explanation ? <span className="opacity-80">{help.explanation}</span> : null}
-        </span>
-      </TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -227,39 +281,31 @@ export function MetricValue({
   result,
   entityId,
   personName,
+  withUnit = false,
+  onOpen,
 }: {
   result: NormalizedMetricResult | undefined;
   entityId: string;
   personName: string;
+  withUnit?: boolean;
+  onOpen?: (shown: string) => void;
 }) {
-  const evidence = useMetricEvidenceOptional();
+  const evidenceRecords = useOpenRecords(result, entityId, personName);
   const value = result ? finiteValue(result, entityId) : null;
   if (!result || value == null) {
     return <span className="text-muted-foreground">—</span>;
   }
 
-  const text = formatMetricFigure(value, result.format, result.unit);
   const fullText = formatMetricValue(value, result.format, result.unit);
-  const selection = result.drilldown
-    ? evidenceSelection(result.selection, entityId)
-    : null;
-  if (!selection || !evidence) return <span>{text}</span>;
+  const text = withUnit ? fullText : formatMetricFigure(value, result.format, result.unit);
+  const openRecords = onOpen ? () => onOpen(text) : evidenceRecords;
+  if (!openRecords) return <span>{text}</span>;
 
   return (
     <button
       type="button"
       aria-label={`${personName} — ${result.label}: ${fullText}`}
-      onClick={() =>
-        evidence.openEvidenceTargets([{ selection, label: result.label }], {
-          activeMetricKey: selection.metric_key,
-          title: [
-            result.label,
-            personName,
-            fullText,
-            formatRange(selection.period.from, selection.period.to),
-          ].join(" · "),
-        })
-      }
+      onClick={openRecords}
       className="cursor-pointer hover:text-primary hover:underline"
     >
       {text}
@@ -267,14 +313,135 @@ export function MetricValue({
   );
 }
 
-export function UnitNote({
-  result,
-  className,
+function personalFormula(definition: PersonalMetricDefinition): string {
+  const word = calculationLabel(definition);
+  const unit = formulaUnit(definition);
+  return unit == null ? word : `${word} · ${unit}`;
+}
+
+function PersonalInfo({ definition }: { definition: PersonalMetricDefinition }) {
+  const { t } = useTranslation();
+  const description = definition.description?.trim();
+  const shared = definition.shared_by;
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("metrics_view.about_metric", { label: definition.label })}
+            className="shrink-0 cursor-pointer rounded-full text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 gap-2 p-3">
+        <PopoverTitle className={TEXT_NAME}>{definition.label}</PopoverTitle>
+        {description ? (
+          <PopoverDescription className={TEXT_BODY}>{description}</PopoverDescription>
+        ) : null}
+        <p className={cn(TEXT_BODY, "text-muted-foreground")}>
+          {t(`metrics_view.direction.${definition.direction}`)}
+        </p>
+        {shared ? (
+          <p className={cn(TEXT_BODY, "text-muted-foreground")}>
+            {t("metrics_view.shared_by", {
+              name: shared.name ?? shared.person_id,
+              date: formatUtcInstant(shared.at, "d MMM yyyy"),
+            })}
+          </p>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function MetricCell({
+  metricKey,
+  byKey,
+  entityId,
+  personName,
+  withUnit = false,
+  onOpen,
 }: {
-  result: NormalizedMetricResult | undefined;
-  className: string;
+  metricKey: string;
+  byKey: ReadonlyMap<string, NormalizedMetricResult>;
+  entityId: string;
+  personName: string;
+  withUnit?: boolean;
+  onOpen?: (shown: string) => void;
 }) {
-  const unit = result ? headerUnit(result.label, result.format, result.unit) : null;
-  if (!unit) return null;
-  return <span className={cn("font-normal text-muted-foreground", className)}>{unit}</span>;
+  const column = combinedColumn(metricKey);
+  if (column) {
+    return (
+      <CombinedValue
+        column={column}
+        byKey={byKey}
+        entityId={entityId}
+        personName={personName}
+        withUnit={withUnit}
+      />
+    );
+  }
+  return (
+    <MetricValue
+      result={byKey.get(metricKey)}
+      entityId={entityId}
+      personName={personName}
+      withUnit={withUnit}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function CombinedValue({
+  column,
+  byKey,
+  entityId,
+  personName,
+  withUnit,
+}: {
+  column: CombinedColumn;
+  byKey: ReadonlyMap<string, NormalizedMetricResult>;
+  entityId: string;
+  personName: string;
+  withUnit: boolean;
+}) {
+  const evidence = useMetricEvidenceOptional();
+  const parts = combinedParts(column, byKey, entityId);
+  if (!parts) return <span className="text-muted-foreground">—</span>;
+
+  const text = parts.map((part) => part.text).join(" / ");
+  const figure = `${text} ${column.unit}`;
+  const shown = withUnit ? figure : text;
+  const targets = parts.flatMap(({ result }) => {
+    const selection = result?.drilldown
+      ? evidenceSelection(result.selection, entityId)
+      : null;
+    return result && selection ? [{ selection, label: result.label }] : [];
+  });
+  const [first] = targets;
+  if (!evidence || !first) return <span>{shown}</span>;
+
+  return (
+    <button
+      type="button"
+      aria-label={`${personName} — ${column.label}: ${figure}`}
+      onClick={() =>
+        evidence.openEvidenceTargets(targets, {
+          title: [
+            column.label,
+            personName,
+            figure,
+            formatRange(first.selection.period.from, first.selection.period.to),
+          ].join(" · "),
+        })
+      }
+      className="-mx-1 cursor-pointer rounded-sm px-1 hover:bg-primary/10 hover:text-primary"
+    >
+      {shown}
+    </button>
+  );
 }

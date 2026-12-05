@@ -23,12 +23,29 @@ export default meta;
 
 type Story = StoryObj<typeof RangePicker>;
 
+const WCAG_NON_TEXT_CONTRAST = 3;
+
 function paintedBackground(element: Element | null): string {
   for (let node = element; node; node = node.parentElement) {
     const color = getComputedStyle(node).backgroundColor;
     if (color !== "rgba(0, 0, 0, 0)") return color;
   }
   return "rgba(0, 0, 0, 0)";
+}
+
+function luminance(rgb: string): number {
+  const [r, g, b] = (rgb.match(/\d+(\.\d+)?/g) ?? []).map((value) => {
+    const channel = Number(value) / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
 }
 
 export const Default: Story = {};
@@ -42,17 +59,13 @@ export const TestSelectedRangeStandsOut: Story = {
     const selected = items.filter(
       (item) => item.getAttribute("aria-pressed") === "true"
     );
-    const surface = paintedBackground(
-      canvasElement.querySelector("[data-slot=toggle-group]")?.parentElement ??
-        null
-    );
 
     await expect(selected).toHaveLength(1);
-    await expect(paintedBackground(selected[0]!)).not.toBe(surface);
+    const fill = paintedBackground(selected[0]!);
     for (const item of items.filter((i) => i !== selected[0])) {
-      await expect(paintedBackground(item)).not.toBe(
-        paintedBackground(selected[0]!)
-      );
+      await expect(
+        contrast(fill, paintedBackground(item))
+      ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_CONTRAST);
     }
   },
 };

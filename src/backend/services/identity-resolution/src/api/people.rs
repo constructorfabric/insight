@@ -13,23 +13,21 @@ use uuid::Uuid;
 use super::AppState;
 use super::error::PersonSearchError;
 use super::gate::{holds_admin, require_caller};
-use super::listing::{self, CursorRejected};
+use super::listing::{self, CursorKind, CursorRejected, PageLimit};
 use crate::infra::db::people_listing::{
     self, After, ListQuery, PeopleListingError, PersonListRow, Restrict, VisibleTo,
 };
 
 const DEFAULT_LIMIT: u64 = 50;
 const MAX_LIMIT: u64 = 500;
-/// The most people one `ids` lookup names.
 const MAX_IDS: usize = 200;
 
 #[derive(Debug, Deserialize)]
 pub struct PeopleParams {
     pub visibility: Option<String>,
     pub q: Option<String>,
-    /// Comma-separated person ids, any one of whom a row may be.
     pub ids: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -56,6 +54,12 @@ impl PeopleVisibility {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RosterView {
+    Directory,
+    Full,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct PageKey {
     order_key: String,
@@ -63,7 +67,7 @@ struct PageKey {
 }
 
 impl listing::PagePosition for PageKey {
-    const KIND: &'static str = "people";
+    const KIND: CursorKind = CursorKind::People;
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -125,16 +129,17 @@ pub async fn list_people(
     let tenant = ctx.subject_tenant_id();
     let visibility = PeopleVisibility::parse(params.visibility.as_deref())?;
 
-    // INVARIANT: outside an administrator's view the tenant roster is a
-    // directory — names and contact, not attributes or reporting lines,
-    // which the caller's own visibility still governs.
-    let directory_only =
-        visibility == PeopleVisibility::Tenant && !holds_admin(&state.db, &ctx, caller).await?;
+    let roster_view =
+        if visibility == PeopleVisibility::Tenant && !holds_admin(&state.db, &ctx, caller).await? {
+            RosterView::Directory
+        } else {
+            RosterView::Full
+        };
 
     let terms = search_terms(params.q.as_deref())?;
     let any_of = person_ids(params.ids.as_deref())?;
     let (named, values) = listing::partition_person_terms(&terms);
-    let limit = listing::clamp_limit(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    let limit = params.limit.clamp(DEFAULT_LIMIT, MAX_LIMIT);
     let query = cursor_query(visibility, caller, &cursor_terms(&terms, &any_of));
     let resume = resume_from(params.cursor.as_deref(), tenant, &query)?;
     let restrict = if visibility == PeopleVisibility::Caller {
@@ -148,7 +153,7 @@ pub async fn list_people(
     } else {
         people_listing::list_persons(
             &state.db,
-            tenant,
+            &ctx,
             ListQuery {
                 org_chart_source_type: &state.config.org_chart_source_type,
                 terms: &values,
@@ -179,12 +184,9 @@ pub async fn list_people(
     let items = rows
         .into_iter()
         .map(PeopleListItemResponse::from)
-        .map(|item| {
-            if directory_only {
-                item.directory_entry()
-            } else {
-                item
-            }
+        .map(|item| match roster_view {
+            RosterView::Directory => item.directory_entry(),
+            RosterView::Full => item,
         })
         .collect();
     Ok(Json(PeopleListResponse { items, next_cursor }))
@@ -196,11 +198,10 @@ pub async fn get_person(
     Path(person_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let caller = require_caller(&ctx)?;
-    let tenant = ctx.subject_tenant_id();
     let person_ids = [person_id];
     let rows = people_listing::list_persons(
         &state.db,
-        tenant,
+        &ctx,
         ListQuery {
             org_chart_source_type: &state.config.org_chart_source_type,
             terms: &[],

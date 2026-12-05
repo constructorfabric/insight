@@ -119,7 +119,10 @@ def test_tasks_census_keys_keep_the_derived_source_formula() -> None:
     )
     case = namespace(original, key="tasks/example", caller_email="lead@example.com")
     for row in case.seeded.bronze["bronze_jira.jira_issue_census"]:
-        assert row["unique_key"] == f"{row['tenant_id']}-{row['source_id']}-{row['jira_id']}"
+        assert (
+            row["unique_key"]
+            == f"{row['insight_tenant_id']}-{row['insight_source_id']}-{row['jira_id']}"
+        )
     for table, rows in case.seeded.bronze.items():
         if table.startswith("config."):
             assert all(row["insight_source_id"].startswith(case.prefix) for row in rows)
@@ -136,3 +139,21 @@ def test_configuration_cannot_escape_the_scenarios_sources() -> None:
     )
     with pytest.raises(ValueError, match="seeded source"):
         namespace(original, key="tasks/example", caller_email="lead@example.com")
+
+
+def test_each_case_gets_its_own_bronze_source() -> None:
+    original = replace(
+        fixture(),
+        bronze={
+            "bronze_example.rows": [{"insight_source_id": "example-source", "unique_key": "k"}]
+        },
+    )
+
+    first = namespace(original, key="a", caller_email="lead@example.com")
+    second = namespace(original, key="b", caller_email="lead@example.com")
+
+    sources = {
+        case.seeded.bronze["bronze_example.rows"][0]["insight_source_id"]
+        for case in (first, second)
+    }
+    assert len(sources) == 2, f"should namespace insight_source_id: {sources}"

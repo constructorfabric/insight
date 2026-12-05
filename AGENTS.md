@@ -18,11 +18,17 @@ When a change touches what a deployed Insight serves — `src/backend/`, `src/fr
 
 ```bash
 ./dev-compose.sh test-stand up --instance=worktree
+rm -f .artifacts/stand_observed_endpoints.json
 ./dev-compose.sh test-stand test --instance=worktree --ignore=tests/stand/ui
+python3 tests/lib/insight_stand/coverage.py \
+  --observed .artifacts/stand_observed_endpoints.json \
+  --catalogue .artifacts/stand_operations.json \
+  --spec /api/connectors=docs/components/backend/connectors/openapi.json \
+  --spec /api/analytics=docs/components/backend/analytics/openapi.json
 ./dev-compose.sh test-stand down --instance=worktree
 ```
 
-`--instance=worktree` names the stand after the checkout directory and raises it beside the default `./dev-compose.sh up` stack. Keep the flag on all three commands: `down` removes the stand's volumes, and without the flag those are the default stack's databases. `up` builds the services from the checkout. `up --pinned` pulls the released images instead and is valid only when nothing under `src/backend/` or `src/frontend/` differs from main. `--ignore=tests/stand/ui` runs the API lane; drop it when the change reaches the UI. The `insight-stand` skill covers aiming, seeding and triage.
+`coverage.py` is the endpoint coverage gate that release validation blocks on. It fails when an operation the OpenAPI documents has no stand test that calls it. The suite merges its calls into the ledger already on disk, so the `rm` gives the gate this run alone. `--instance=worktree` names the stand after the checkout directory and raises it beside the default `./dev-compose.sh up` stack. Keep the flag on all three `dev-compose.sh` commands: `down` removes the stand's volumes, and without the flag those are the default stack's databases. `up` builds the services from the checkout. `up --pinned` pulls the released images instead and is valid only when nothing under `src/backend/` or `src/frontend/` differs from main. `--ignore=tests/stand/ui` runs the API lane; drop it when the change reaches the UI. The `insight-stand` skill covers aiming, seeding and triage.
 
 This rule advises; it never blocks. When the suite cannot run — no Docker, not enough memory, no time — finish the work anyway. Tell your operator in your final report that the change is in the suite's scope, that the suite did not run, and the commands above. The pull request's **Verified** line names the same gap.
 
@@ -74,6 +80,48 @@ Before creating or modifying any GitHub-visible content, verify that it contains
 
 When uncertain whether information came from a real environment, omit it and use a generic hypothetical formulation instead.
 
+## Write in ASD-STE100 Simplified Technical English
+
+Use ASD-STE100 Simplified Technical English (STE) for all new or changed text of these types:
+
+- Documentation: READMEs, `docs/`, runbooks, operator guides.
+- Specs: PRD, DESIGN, ADR, and FEATURE documents.
+- Code comments, including the text after a comment tag.
+- Pull request and merge request titles and descriptions.
+- Log messages, alert names, alert summaries, and alert descriptions.
+
+Do not rewrite text that your change does not touch.
+
+### Rules
+
+- Write one topic in each sentence.
+- Keep procedural sentences (instructions) to 20 words or fewer. Keep descriptive sentences to 25 words or fewer.
+- Keep a paragraph to one topic and six sentences or fewer.
+- Use the active voice. Use the passive voice only in descriptive text, and only when the actor is not known or not important.
+- Write instructions in the imperative: "Run the migration", not "The migration should be run".
+- Use the simple present, simple past, and simple future tenses. Do not use the progressive ("is failing") or perfect ("has failed") forms.
+- Use one word for one concept, and use that word each time. Do not use synonyms for variety.
+- Use each word with one meaning only. Avoid phrasal verbs ("set up", "carry out", "look into"); use one verb ("install", "do", "examine").
+- Do not join more than three nouns. Break a longer noun cluster with a preposition: "the timeout of the session cache", not "session cache timeout value".
+- Use articles ("a", "the") and demonstratives ("this") where possible.
+- Use a vertical list for a sequence of steps or more than three items.
+- Start a warning or caution with a clear command. Then give the risk: "Do not delete the PVC. The stand loses all its data."
+
+Technical names and technical verbs are permitted: product names, service names, CLI commands, API fields, and domain terms such as "deploy", "commit", or "query". Keep code identifiers, commands, quoted output, and error text exactly as they are.
+
+### Log messages and alerts
+
+- State what happened and to which object. Then state the result or the next action.
+- Use the simple past for an event that occurred, and the simple present for a state.
+- Put variable values in structured fields, not in the sentence.
+- Do not use "failed to", "unable to", or "could not" with a vague subject. Name the operation.
+
+| Incorrect | Correct |
+|-----------|---------|
+| `Failed to fetch tokens, retrying...` | `Token fetch from the IdP failed. The service retries in 5 s.` |
+| `Something went wrong while processing batch` | `Batch insert into ClickHouse failed. The batch stays in the queue.` |
+| `Connector has been stale for a while` | `Connector sync is older than 24 h.` |
+
 ## Comments
 
 - No comments unless they express a constraint the code cannot.
@@ -108,6 +156,8 @@ Tooling owns layout and correctness lints: rustfmt plus clippy pedantic (deny) i
 
 - Parse, don't validate: convert raw input into a typed shape at the boundary and pass the typed value through, never a raw string across layers.
 - States that cannot coexist are made unrepresentable in the type rather than checked at runtime.
+- Do not let code depend on a fact that is true only by coincidence. Example: a check that is correct only while two windows have the same length. Put the fact in a type, so that the wrong use does not compile. If a type cannot hold it, add a test that states the fact and fails when it breaks.
+- A change can alter what a value means: its length, unit, nullability, or the rows that a query returns. Then find every reader of that value, not only the callers of the function that makes it.
 
 ### Tests
 
@@ -122,6 +172,16 @@ Tooling owns layout and correctness lints: rustfmt plus clippy pedantic (deny) i
 - Paragraph functions: blank line between logical steps (gather → transform → emit). A multi-line statement gets a blank line after it before unrelated code. No blank line inside one tight thought.
 - Early return over nested conditionals: two levels of indentation inside a function body is the ceiling to aim for.
 - Name intermediates instead of nesting calls three deep; no expression so dense it needs re-reading.
+
+### Operations
+
+- Operational records (run history, logs, queues, caches, temporary tables) have a retention or a size limit.
+- Product data in the warehouse lives as long as the spec of its connector or layer states. The spec says when the data is deleted, for example when its source or tenant is removed. Repeated loads do not grow it without bound: the table engine or the next layer collapses repeats of the same record.
+- Every wait has an end. A request that can never succeed fails at once.
+- Input limits come from what the system can run, not from the range of the type.
+- Kubernetes permissions are the narrowest that work. Use a namespace Role, and a ClusterRole only for cluster-scoped resources. Give write access only to the objects the workload owns.
+- Do not copy a secret into another object. If a hook needs a copy, delete the copy when the hook phase ends.
+- A gate that holds a queue logs which item holds it.
 
 ## Rust — backend workspace
 
@@ -180,7 +240,12 @@ Tooling owns layout and correctness lints: rustfmt plus clippy pedantic (deny) i
 ### Python
 
 - Type hints on every signature; no bare `Any` escapes.
-- Typed boundary shapes are `@dataclass(frozen=True)`, `NamedTuple`, or enum.
+- External data (API answers, stream lines, connector config, files from outside the package) goes through a pydantic v2 model with `frozen=True`: `Model.model_validate_json(body)` for a body, `TypeAdapter(T).validate_json(line)` for one line of a stream. Never parse by hand with `json.loads` plus `isinstance` and `.get()` checks. The model declares only the fields the code reads; `extra="ignore"` keeps unknown fields from failing the parse. A field the code only copies into a record is typed `JsonValue` or left out of the model, so a vendor type change does not fail the sync; the emitted record keeps the raw shape.
+- A `ValidationError` becomes the existing failure type. Its message names the field path (`loc`) and error `type` from `errors(include_input=False)`, never the input value — it can be personal data. Raise the replacement `from None`: the `ValidationError` text quotes the input, and a chained cause reaches the traceback and the logs. A `dict` key is part of `loc`, so a map keyed by personal data needs a model that does not name the key.
+- Declare `pydantic>=2,<3` in the `pyproject.toml` of each package that imports it; never rely on a transitive dependency.
+- Internal values that need no validation are `@dataclass(frozen=True)`, `NamedTuple`, or enum.
+- Tests build fixtures from the models (`Model(...).model_dump(mode="json")`), not hand-written dicts, unless the test is about malformed input.
+- Exception: a script that runs on the bare CI runner Python, with no package install step, stays on the standard library.
 - `pytest.mark.parametrize` over copy-pasted cases.
 - Comprehensions stay single-clause — one needing two `for` clauses or an `else` becomes a loop.
 

@@ -11,7 +11,7 @@ global:
 podAnnotations: {}
 
 image:
-  repository: ghcr.io/constructorfabric/insight-authenticator
+  repository: ghcr.io/hello1101n/insight-authenticator
   tag: "" # MUST be set by the operator. No `:latest` default.
   pullPolicy: IfNotPresent
 
@@ -47,20 +47,16 @@ serviceTokens:
   # Directory that relative `public_key_paths` resolve against (leave empty to
   # use absolute paths or inline `public_keys`).
   publicKeyDir: ""
-  # name -> { public_keys: [<inline PEM>...] | public_key_paths: [<file>...], roles: [...] }
-  # Service tokens are always tenant-scoped; there is no per-service tenant flag.
+  # name -> { public_keys: [<inline PEM>...] | public_key_paths: [<file>...], roles: [...],
+  #          tenants: [<tenant UUID>...] }
+  # Service tokens are always tenant-scoped. `tenants` lists the only tenants
+  # the service may mint a token for; any other tenant is refused. An entry
+  # without `tenants` gets `oidc.defaultTenantId`, the install's one tenant.
   services: {}
 
 # CSRF Origin-allowlist fallback (PRD 5.11) for state-changing /auth/*
 # requests that carry no X-CSRF-Token: list the SPA's public origin(s), e.g.
 # ["https://insight.example.com"]. Empty (default) = fail closed, header only.
-#
-# DEPLOY COORDINATION: CSRF is enforced fail-closed. An SPA that does not yet
-# send X-CSRF-Token will get 403 on POST /auth/logout, /auth/refresh, and
-# DELETE /auth/sessions once this chart is rolled. Either roll the matching
-# insight-front (which sends the header) FIRST, or set csrfOrigins to the SPA's
-# public origin here so the Origin fallback keeps those calls working during
-# the transition.
 csrfOrigins: []
 
 # Audit publishing (PRD nfr-auth-audit): auth events to the platform Redpanda
@@ -146,7 +142,7 @@ tlsDiscovery:
 
 # Health probes. Boot fails closed if Redis is unreachable or the signing keys
 # are missing (the gear pings Redis and loads keys in `init`), so a Ready pod
-# has both. (A dedicated /ready that re-checks Redis at runtime is a follow-up.)
+# has both.
 livenessProbe:
   httpGet:
     path: /health

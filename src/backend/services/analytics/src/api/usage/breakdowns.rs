@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::{Extension, Query};
 use axum::http::HeaderMap;
@@ -9,9 +10,11 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use insight_clickhouse::{Error, ScopedQuery};
+
 use super::super::person_names::named_persons;
 use super::super::roster_names::{self, Naming, Roster};
-use super::super::{AppState, forwarded_authorization, require_admin};
+use super::super::{AppState, require_admin};
 use super::search::PersonSearch;
 use super::sort::{ActionsSort, Order, PagesSort, PeopleSort, SortKey};
 use super::{
@@ -37,15 +40,13 @@ struct PeopleSearch<'a> {
     rostered: &'a [Uuid],
 }
 
-// INVARIANT: binds follow the placeholders — the window, then a search's
-// tenant, needle twice and roster hits, then the identity join's tenant.
 fn people_query(
     ch: &insight_clickhouse::Client,
     binds: &WindowBinds,
     order: Order<PeopleSort>,
     search: Option<&PeopleSearch<'_>>,
-) -> clickhouse::query::Query {
-    let mut query = binds.query(ch, &people_sql(order, search));
+) -> Result<ScopedQuery, Error> {
+    let mut query = binds.query(ch, &people_sql(order, search))?;
     if let Some(search) = search {
         query = query
             .bind(binds.tenant.as_str())
@@ -54,7 +55,7 @@ fn people_query(
             .bind(search.rostered);
     }
 
-    query.bind(binds.tenant.as_str())
+    Ok(query.bind(binds.tenant.as_str()))
 }
 
 fn people_sql(order: Order<PeopleSort>, search: Option<&PeopleSearch<'_>>) -> String {
@@ -86,7 +87,6 @@ fn people_sql(order: Order<PeopleSort>, search: Option<&PeopleSearch<'_>>) -> St
     )
 }
 
-/// Excludes the two events already counted as visits.
 fn actions_sql(visitors: &str, order: Order<ActionsSort>) -> String {
     let order = order.clause("");
     format!(
@@ -227,12 +227,10 @@ pub async fn get_usage_people(
 
     let (window, order, needle) = query.plan()?;
     let binds = WindowBinds::new(&ctx, &window);
-    let authorization = forwarded_authorization(&headers);
+    let bearer = Bearer::forwarded(&headers)?;
 
     let rostered = match &needle {
-        Some(needle) => {
-            roster_names::matching(&state.identity, needle.as_str(), authorization).await
-        }
+        Some(needle) => roster_names::matching(&state.identity, needle.as_str(), &bearer).await,
         None => Vec::new(),
     };
     let search = needle.as_ref().map(|needle| PeopleSearch {
@@ -240,11 +238,12 @@ pub async fn get_usage_people(
         rostered: &rostered,
     });
     let rows = people_query(&state.ch, &binds, order, search.as_ref())
+        .map_err(read_error)?
         .fetch_all::<UsagePersonRow>()
         .await
         .map_err(read_error)?;
 
-    let roster = roster_names::roster(&state.identity, &visitor_ids(&rows), authorization).await;
+    let roster = roster_names::roster(&state.identity, &visitor_ids(&rows), &bearer).await;
     let items = rows.into_iter().map(|row| named(row, &roster)).collect();
 
     Ok(Json(UsagePeopleResponse {
@@ -267,6 +266,7 @@ pub async fn get_usage_pages(
 
     let items = binds
         .query(&state.ch, &by_page_sql(&visitors(), order))
+        .map_err(read_error)?
         .fetch_all::<UsagePage>()
         .await
         .map_err(read_error)?;
@@ -291,6 +291,7 @@ pub async fn get_usage_actions(
 
     let items = binds
         .query(&state.ch, &actions_sql(&visitors(), order))
+        .map_err(read_error)?
         .fetch_all::<UsageEvent>()
         .await
         .map_err(read_error)?;

@@ -1,5 +1,3 @@
-//! Rules and computation: everything decidable without reaching another system.
-
 pub(crate) mod access;
 pub(crate) mod alerts;
 pub(crate) mod assistant;
@@ -13,8 +11,12 @@ pub(crate) mod drilldown;
 pub(crate) mod folders;
 pub(crate) mod kinds;
 pub(crate) mod metric_run;
+pub(crate) mod one_line;
+pub(crate) mod personal;
 pub(crate) mod pins;
 pub(crate) mod query;
+pub(crate) mod record_link;
+pub(crate) mod scoring;
 pub(crate) mod sharing;
 pub(crate) mod surfaces;
 pub(crate) mod tags;

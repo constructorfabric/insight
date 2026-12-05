@@ -32,8 +32,11 @@ on:
       - "src/ingestion/tests/connectors/**"
       # insight-seed component root.
       - "src/ingestion/tools/seed/**"
+      - "src/ingestion/tools/mock-source/**"
+      - "src/ingestion/tools/mock-airbyte-api/**"
       # The guards job runs the reconcile renderer's contract tests.
       - "src/ingestion/reconcile-connectors/**"
+      - "tests/fixtures/connector-resource-parameters.json"
   push:
     branches: [main]
     paths:
@@ -49,7 +52,10 @@ on:
       - "src/ingestion/silver/_shared/**"
       - "src/ingestion/tests/connectors/**"
       - "src/ingestion/tools/seed/**"
+      - "src/ingestion/tools/mock-source/**"
+      - "src/ingestion/tools/mock-airbyte-api/**"
       - "src/ingestion/reconcile-connectors/**"
+      - "tests/fixtures/connector-resource-parameters.json"
   workflow_dispatch:
     inputs:
       full:
@@ -145,11 +151,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: "1.98.1"
+          components: rustfmt, clippy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install PyYAML and pytest
-        run: python3 -m pip install --quiet pyyaml pytest
+      - name: Install Python test dependencies
+        run: python3 -m pip install --quiet pyyaml pytest "pydantic>=2,<3"
 
       # The jsonwebtoken crypto-provider invariant: >1 backend active makes
       # verify() panic on every call (#1725, #1727). cargo tree only reads the
@@ -176,9 +183,56 @@ jobs:
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
+      - name: Install pinned PyMySQL
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          . src/ingestion/scripts/bootstrap-db/pins.env
+          printf 'PyMySQL==%s --hash=sha256:%s\n' "$PYMYSQL_VERSION" "$PYMYSQL_WHEEL_SHA256" > "$RUNNER_TEMP/schedule-requirements.txt"
+          python3 -m pip install --quiet --require-hashes --only-binary :all: --no-deps -r "$RUNNER_TEMP/schedule-requirements.txt"
+      - name: Start MariaDB for schedule grants
+        if: ${{ !cancelled() }}
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$MARIADB_ROOT_PASSWORD" > "$RUNNER_TEMP/schedule-grants-root-password"
+          docker run -d --name insight-schedule-maria \
+            -e MARIADB_ROOT_PASSWORD \
+            -p 127.0.0.1:3306:3306 mariadb:11.4
+          for i in $(seq 1 60); do
+            if docker exec insight-schedule-maria healthcheck.sh --connect --innodb_initialized 2>/dev/null; then
+              echo "MariaDB ready"
+              break
+            fi
+            if [ "$i" = "60" ]; then
+              echo "MariaDB never became healthy"
+              docker logs insight-schedule-maria
+              exit 1
+            fi
+            sleep 2
+          done
       - name: Reconcile renderer contract
         if: ${{ !cancelled() }}
-        run: python3 -m pytest src/ingestion/reconcile-connectors/tests -q
+        env:
+          SCHEDULE_GRANTS_LIVE: "1"
+          CONNECTOR_SCHEDULES_DB_HOST: 127.0.0.1
+          CONNECTOR_SCHEDULES_DB_PORT: "3306"
+          CONNECTOR_SCHEDULES_DB_USER: root
+          CONNECTOR_SCHEDULES_DB_PASSWORD_FILE: ${{ runner.temp }}/schedule-grants-root-password
+          CONNECTOR_SCHEDULES_DB_NAME: mysql
+        run: |
+          set -euo pipefail
+          python3 -m pytest src/ingestion/reconcile-connectors/tests -q -rs | tee "$RUNNER_TEMP/schedule-grants-pytest.log"
+          if grep -E 'SKIPPED.*test_schedule_account[.]py' "$RUNNER_TEMP/schedule-grants-pytest.log"; then
+            echo "Schedule account grant test must run in CI"
+            exit 1
+          fi
+
+      - name: Scheduling harness tools
+        if: ${{ !cancelled() }}
+        run: python3 -m pytest src/ingestion/tools/mock-source/tests src/ingestion/tools/mock-airbyte-api/tests -q
 
       # A table-wide max(_version) boundary lets one producer's newest row hide
       # another producer's rows from a silver class for good (#2927).
@@ -368,8 +422,8 @@ jobs:
       # run plain `cargo test`: a failure fails this job; only the Cobertura
       # collection and the coverage gates are skipped. Lint-only fanout entries
       # (test=false) skip this too — coverage/tests stay per-changed-crate.
-      # include_ignored entries (insight-v3-core) keep their live MariaDB and
-      # Redis suites #[ignore]d so a plain local `cargo test` stays offline; the
+      # include_ignored entries (insight-v3-core, connectors) keep their live
+      # database suites #[ignore]d so a plain local `cargo test` stays offline; the
       # containers are up and the URLs exported here, so they run.
       - name: Test (${{ matrix.entry.name }}, no coverage)
         if: ${{ matrix.entry.test && !matrix.entry.cover }}
@@ -433,7 +487,8 @@ jobs:
     name: Python coverage — ${{ matrix.entry.name }}
     needs: changes
     if: ${{ needs.changes.outputs.python != '[]' }}
-    # Each entry names its runner size (scripts/ci/changed.py, `runner`).
+    # Each entry names its runner size (scripts/ci/changed.py, `runner`); a
+    # live_ch entry starts a ClickHouse container, so it names a Docker one.
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || format('insight-{0}', matrix.entry.runner) }}
     strategy:
       fail-fast: false
@@ -456,15 +511,35 @@ jobs:
           cache-suffix: ${{ matrix.entry.name }}
           save-cache: ${{ github.event_name == 'push' }}
 
+      - name: Start ClickHouse (${{ matrix.entry.name }})
+        if: ${{ matrix.entry.live_ch }}
+        env:
+          CLICKHOUSE_USER: insight
+          CLICKHOUSE_PASSWORD: insight
+          CLICKHOUSE_DATABASE: insight
+        run: |
+          set -euo pipefail
+          . src/ingestion/scripts/bootstrap-db/pins.env
+          export CLICKHOUSE_SERVER_IMAGE
+          .github/workflows/scripts/start-clickhouse.sh insight-clickhouse
+
       - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
         working-directory: ${{ matrix.entry.root }}
+        env:
+          INGESTION_SCRIPTS_TEST_CH_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
+          INGESTION_SCRIPTS_TEST_CH_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          INGESTION_SCRIPTS_TEST_CH_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
         run: |
           set -uo pipefail
           mkdir -p "$GITHUB_WORKSPACE/coverage"
           uv venv --allow-existing .venv-cov
           PY=".venv-cov/bin/python"
           export VIRTUAL_ENV="$PWD/.venv-cov"
-          if ! uv pip install --python "$PY" -e ".[dev]" pytest-cov; then
+          # INVARIANT: a committed lock is what the image installs; --locked fails on a stale lock.
+          if [ -f uv.lock ]; then
+            UV_PROJECT_ENVIRONMENT="$VIRTUAL_ENV" uv sync --locked --extra dev
+            uv pip install --python "$PY" pytest-cov
+          elif ! uv pip install --python "$PY" -e ".[dev]" pytest-cov; then
             echo "::notice::[dev] extra unavailable — installing base deps + pytest"
             uv pip install --python "$PY" -e . pytest pytest-cov
           fi
@@ -494,6 +569,10 @@ jobs:
           path: coverage/*.xml
           # A connector with no tests legitimately produces no report (exit 5).
           if-no-files-found: ignore
+
+      - name: Remove the ClickHouse container
+        if: ${{ always() && matrix.entry.live_ch }}
+        run: docker rm -f insight-clickhouse >/dev/null 2>&1 || true
 
   # One producer job per changed JS/TS component. Lint, typecheck and the two
   # vitest projects run as steps of a single job rather than as siblings (as the

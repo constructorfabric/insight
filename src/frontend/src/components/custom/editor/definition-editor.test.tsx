@@ -24,7 +24,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
-import { datasetNames } from "@/test/catalogue";
+import { datasetNames, widgetListed } from "@/test/catalogue";
 
 import { mockCatalogues, wrapper, writeText } from "./editor-test-helpers";
 import { DefinitionEditor } from "./definition-editor";
@@ -222,7 +222,7 @@ describe("<DefinitionEditor> holding one document", () => {
     );
     expect(screen.getByRole("link", { name: "Open it" })).toHaveAttribute(
       "href",
-      "/portal/custom/edit/datasets/commits"
+      "/dashboards/edit/datasets/commits"
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
@@ -281,5 +281,173 @@ describe("<DefinitionEditor> holding one document", () => {
         { dataset: "commits" }
       )
     );
+  });
+});
+
+describe("<DefinitionEditor> describing a widget", () => {
+  const STAT = { type: "stat", metric: "m", value: "rate" };
+
+  it("sends the description written for a widget, and leaves it out once emptied", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <DefinitionEditor
+        kind="widgets"
+        id="w1"
+        name="Rate"
+        document={{ ...STAT, description: "Old caveat" }}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    const description = screen.getByRole("textbox", { name: "Description" });
+    expect(description).toHaveValue("Old caveat");
+    expect(description).toHaveAttribute("maxLength", "160");
+    await user.clear(description);
+    await user.type(description, "Merge commits excluded");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(customClient.putDefinition).toHaveBeenLastCalledWith(
+        "widgets",
+        "w1",
+        "Rate",
+        { ...STAT, description: "Merge commits excluded" }
+      )
+    );
+
+    await user.clear(description);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(customClient.putDefinition).toHaveBeenLastCalledWith(
+        "widgets",
+        "w1",
+        "Rate",
+        STAT
+      )
+    );
+  });
+
+  it("keeps the description still while the text does not parse, so the text is not lost", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <DefinitionEditor
+        kind="widgets"
+        id="w1"
+        name="Rate"
+        document={STAT}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    await writeText(user, "{not json");
+
+    expect(screen.getByRole("textbox", { name: "Description" })).toBeDisabled();
+    expect(screen.getByLabelText(/as text/i)).toHaveValue("{not json");
+  });
+
+  it("offers a description only for a widget", () => {
+    render(<DefinitionEditor kind="metrics" onStored={vi.fn()} />, { wrapper });
+
+    expect(
+      screen.queryByRole("textbox", { name: "Description" })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("<DefinitionEditor> sizing a dashboard's widgets", () => {
+  const BOARD = {
+    title: "Board",
+    items: [
+      { heading: "Delivery" },
+      { widget: "w1" },
+      { widget: "w2", size: "large" },
+    ],
+    time_ranges: ["P7D"],
+  };
+
+  function editing(document: Record<string, unknown>) {
+    vi.mocked(customClient.fetchWidgets).mockResolvedValue({
+      items: [widgetListed("w1", "Deploys"), widgetListed("w2", "Lead time")],
+      total: 2,
+    });
+    render(
+      <DefinitionEditor
+        kind="dashboards"
+        id="d1"
+        name="Board"
+        document={document}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+  }
+
+  it("offers each widget item a size named after its widget, and saves the chosen size with the rest of the body", async () => {
+    const user = userEvent.setup();
+    editing(BOARD);
+
+    const deploys = await screen.findByRole("combobox", {
+      name: "Size of Deploys",
+    });
+    expect(deploys).toHaveTextContent("Medium");
+    expect(
+      screen.getByRole("combobox", { name: "Size of Lead time" })
+    ).toHaveTextContent("Full width");
+
+    await user.click(deploys);
+    await user.click(await screen.findByRole("option", { name: "Small" }));
+    expect(
+      (screen.getByLabelText(/as text/i) as HTMLTextAreaElement).value
+    ).toContain('"size": "small"');
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(customClient.putDefinition).toHaveBeenCalledWith(
+        "dashboards",
+        "d1",
+        "Board",
+        {
+          title: "Board",
+          items: [
+            { heading: "Delivery" },
+            { widget: "w1", size: "small" },
+            { widget: "w2", size: "large" },
+          ],
+          time_ranges: ["P7D"],
+        }
+      )
+    );
+  });
+
+  it("follows the text, so a widget written into it gets a size too", async () => {
+    const user = userEvent.setup();
+    editing({ title: "Board", items: [] });
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+
+    await writeText(user, '{"title": "Board", "widgets": ["w9"]}');
+
+    expect(
+      await screen.findByRole("combobox", { name: "Size of w9" })
+    ).toHaveTextContent("Medium");
+  });
+
+  it("offers no size on a widget", () => {
+    render(
+      <DefinitionEditor
+        kind="widgets"
+        id="w1"
+        name="Deploys"
+        document={{ widget: "w1", type: "stat" }}
+        onStored={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 });

@@ -121,7 +121,7 @@ impl QueryExecutor {
     }
 
     async fn execute_admitted(&self, sql: &str) -> Result<QuerySqlResult, QueryFailure> {
-        let mut query = self.client.query(sql).fetch_bytes("JSON")?;
+        let mut query = self.client.system_query(sql).fetch_bytes("JSON")?;
 
         let fetch = async {
             let mut bytes = Vec::new();

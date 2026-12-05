@@ -10,7 +10,11 @@ from airbyte_cdk.models import FailureType
 from airbyte_cdk.utils import AirbyteTracedException
 from source_hubspot.api import Hubspot, _TimeoutSession
 from source_hubspot.constants import ALLOWED_PROPERTIES_BY_OBJECT, BASE_URL
-from tests.conftest import FakeHttpClient, FakeResponse
+from source_hubspot.models import PropertiesPage, PropertyDescriptor
+from source_hubspot.selection import ObjectDecisions, PropertySelection
+from tests.conftest import FakeHttpClient, FakeResponse, assert_no_leak
+
+PERSONAL = "person@example.com"
 
 
 def make_client(responses=()):
@@ -19,8 +23,8 @@ def make_client(responses=()):
     return hs
 
 
-def prop(name, hubspot_defined=True, type_="string"):
-    return {"name": name, "hubspotDefined": hubspot_defined, "type": type_}
+def properties_page(*names):
+    return FakeResponse(PropertiesPage(results=[PropertyDescriptor(name=n) for n in names]).model_dump(mode="json"))
 
 
 class TestTimeoutSession:
@@ -79,20 +83,20 @@ class TestCheckConnection:
 
 class TestPropertiesFor:
     def test_v3_results_wrapper(self):
-        hs = make_client([FakeResponse({"results": [prop("email")]})])
+        hs = make_client([properties_page("email")])
         props = hs.properties_for("contacts")
-        assert props == (prop("email"),)
+        assert props == (PropertyDescriptor(name="email"),)
         assert hs._http_client.calls[0]["url"] == f"{BASE_URL}/crm/v3/properties/contacts"
 
     def test_cached_per_object(self):
-        hs = make_client([FakeResponse({"results": [prop("email")]})])
+        hs = make_client([properties_page("email")])
         hs.properties_for("contacts")
         hs.properties_for("contacts")  # second call must not hit HTTP
         assert len(hs._http_client.calls) == 1
 
     def test_v2_bare_list_accepted(self):
-        hs = make_client([FakeResponse([prop("email")])])
-        assert hs.properties_for("contacts") == (prop("email"),)
+        hs = make_client([FakeResponse([PropertyDescriptor(name="email").model_dump(mode="json")])])
+        assert hs.properties_for("contacts") == (PropertyDescriptor(name="email"),)
 
     def test_http_error_is_config_error(self):
         hs = make_client([FakeResponse(status_code=403, text="forbidden")])
@@ -102,34 +106,92 @@ class TestPropertiesFor:
         assert "crm.objects" in exc_info.value.message
 
     def test_non_json_body_is_system_error(self):
-        hs = make_client([FakeResponse(ValueError("not json"), text="<html>")])
+        hs = make_client([FakeResponse(text="<html>")])
         with pytest.raises(AirbyteTracedException) as exc_info:
             hs.properties_for("deals")
         assert exc_info.value.failure_type == FailureType.system_error
-        assert "non-JSON" in exc_info.value.message
+        assert "json_invalid" in exc_info.value.message
 
-    def test_unexpected_shape_is_system_error(self):
-        hs = make_client([FakeResponse("just a string")])
+    @pytest.mark.parametrize(
+        "payload", [PERSONAL, {"results": PERSONAL}, {"results": [{"name": {"email": PERSONAL}}]}, [[PERSONAL]]]
+    )
+    def test_unexpected_shape_is_system_error_without_input(self, payload):
+        hs = make_client([FakeResponse(payload)])
         with pytest.raises(AirbyteTracedException) as exc_info:
             hs.properties_for("deals")
-        assert "Unexpected HubSpot properties payload shape" in exc_info.value.message
+        error = exc_info.value
+        assert error.failure_type == FailureType.system_error, f"should reject: {payload!r}"
+        assert "Unexpected HubSpot properties payload shape" in error.message
+        assert_no_leak(error, PERSONAL)
+
+
+def described(name, **flags):
+    return PropertyDescriptor(name=name, **flags)
+
+
+def descriptors_page(*descriptors):
+    return FakeResponse(PropertiesPage(results=list(descriptors)).model_dump(mode="json"))
+
+
+def selecting(object_type="deals", collect=(), ignore=()):
+    return PropertySelection(
+        objects={object_type: ObjectDecisions(collect=frozenset(collect), ignore=frozenset(ignore))}
+    )
 
 
 class TestPropertySelection:
-    DESCRIPTORS = [
-        prop("amount"),  # allowlisted standard
-        prop("uncurated_std"),  # standard outside the allowlist
-        prop("my_custom", hubspot_defined=False),
-        {"hubspotDefined": True},  # nameless → dropped
-    ]
+    def test_curated_and_collect_properties_are_requested(self):
+        hs = make_client([properties_page("dealname", "uncurated_std", "my_custom", None)])
+        hs.selection = selecting(collect={"my_custom"})
+        assert hs.property_names("deals") == ("dealname", "my_custom")
 
-    def test_every_named_portal_property_is_requested(self):
-        hs = make_client([FakeResponse({"results": self.DESCRIPTORS})])
-        assert hs.property_names("deals") == ("amount", "uncurated_std", "my_custom")
+    def test_property_without_a_decision_is_not_requested(self):
+        hs = make_client([properties_page("dealname", "new_field")])
+        hs.selection = selecting()
+        assert hs.property_names("deals") == ("dealname",)
 
-    def test_property_names_independent_of_allowlist(self):
-        hs = make_client([FakeResponse({"results": [prop("anything")]})])
-        assert hs.property_names("unknown_object") == ("anything",)
+    def test_instance_without_decisions_requests_every_non_money_property(self):
+        hs = make_client([descriptors_page(described("dealname"), described("my_custom"), described("amount"))])
+        assert hs.property_names("deals") == ("dealname", "my_custom")
+
+    def test_ignored_property_is_not_requested(self):
+        hs = make_client([properties_page("dealname", "notes_field")])
+        hs.selection = selecting(ignore={"notes_field"})
+        assert hs.property_names("deals") == ("dealname",)
+
+    @pytest.mark.parametrize(
+        "money",
+        [
+            described("amount"),
+            described("deal_currency_code"),
+            described("hs_exchange_rate"),
+            described("my_invoice_total", showCurrencySymbol=True),
+            described("my_plan_value", numberDisplayHint="currency"),
+        ],
+    )
+    def test_money_property_is_never_requested_even_when_collected(self, money):
+        hs = make_client([descriptors_page(described("dealname"), money)])
+        hs.selection = selecting(collect={money.name})
+        assert hs.property_names("deals") == ("dealname",), f"should not request: {money!r}"
+
+    def test_collected_property_without_a_currency_flag_is_requested(self):
+        plain = described("seats", showCurrencySymbol=False, numberDisplayHint="unformatted")
+        hs = make_client([descriptors_page(plain)])
+        hs.selection = selecting(collect={"seats"})
+        assert hs.property_names("deals") == ("seats",)
+
+    def test_money_names_cover_standard_and_portal_flagged_properties(self):
+        hs = make_client(
+            [descriptors_page(described("my_invoice_total", showCurrencySymbol=True), described("dealname"))]
+        )
+        money = hs.money_property_names("deals")
+        assert {"amount", "annualrevenue", "my_invoice_total"} <= money
+        assert "dealname" not in money
+
+    def test_property_a_dbt_model_reads_is_requested_without_a_decision(self):
+        hs = make_client([properties_page("subject", "hs_merged_object_ids", "other")])
+        hs.selection = selecting(object_type="tickets")
+        assert hs.property_names("tickets") == ("subject", "hs_merged_object_ids")
 
 
 class TestGenerateSchema:

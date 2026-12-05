@@ -1,60 +1,26 @@
-//! Shared `ClickHouse` client for Insight backend services.
-//!
-//! Provides:
-//! - [`Client`] — configured `ClickHouse` connection with tenant-scoped queries
-//! - [`QueryBuilder`] — parameterized query builder (no string interpolation)
-//! - [`Config`] — connection configuration
-//! - [`Topology`] — whether the tables a service creates replicate
-//! - [`DDL_TASK_TIMEOUT`] — how long a coordinated statement waits for the replicas
-//! - [`Unfinished`] — the one reading of "the warehouse stopped waiting on a statement"
-//! - [`Ddl`] / [`TableSpec`] — the one place data-layer statements are written
-//! - [`MissingRelation`] — the one reading of "the warehouse has no such relation"
-//! - [`Error`] — error types
-//!
-//! # Usage
-//!
-//! ```rust,ignore
-//! use insight_clickhouse::{Client, Config};
-//! use uuid::Uuid;
-//!
-//! let config = Config::new("http://localhost:8123", "insight");
-//! let client = Client::new(config);
-//!
-//! let tenant_id = Uuid::now_v7();
-//! let rows = client
-//!     .query("SELECT ?fields FROM gold.pr_cycle_time WHERE tenant_id = ?")
-//!     .bind(tenant_id)
-//!     .fetch_all::<PrCycleTime>()
-//!     .await?;
-//! ```
-
 pub mod config;
 mod consistency;
 mod coordination;
 pub mod ddl;
 pub mod error;
 pub mod missing_relation;
-pub mod query;
+pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod topology;
 
 pub use config::Config;
-pub use coordination::{DDL_TASK_TIMEOUT, Unfinished};
+pub use consistency::ReplicaNotInQuorum;
+pub use coordination::{DDL_TASK_TIMEOUT, InactiveReplicasPending, Unfinished};
 pub use ddl::{Ddl, TableSpec};
 pub use error::Error;
 pub use missing_relation::MissingRelation;
-pub use query::QueryBuilder;
+pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
 
 use clickhouse::Client as ChClient;
+use toolkit_security::SecurityContext;
 
-/// `ClickHouse` client wrapper with Insight-specific defaults.
-///
-/// Wraps the `clickhouse` crate client with:
-/// - Preconfigured database and URL from [`Config`]
-/// - Query timeout enforcement
-/// - Tenant-scoped query builder via [`tenant_query`]
 #[derive(Clone)]
 pub struct Client {
     inner: ChClient,
@@ -62,7 +28,6 @@ pub struct Client {
 }
 
 impl Client {
-    /// Creates a new client from configuration.
     #[must_use]
     pub fn new(config: Config) -> Self {
         let mut inner = ChClient::default()
@@ -79,15 +44,29 @@ impl Client {
         Self { inner, config }
     }
 
-    /// Returns a raw query handle for the given SQL.
-    ///
-    /// Use bind parameters (`?`) for all user-supplied values.
-    /// **Never** interpolate values into the SQL string.
+    #[must_use]
+    pub fn with_log_comment(mut self, comment: String) -> Self {
+        self.inner = self.inner.with_setting("log_comment", comment);
+        self
+    }
+
+    /// Returns this connection bound to the tenant of `ctx`. Every read of a
+    /// service on behalf of a tenant goes through it.
     ///
     /// # Errors
     ///
-    /// Returns [`Error`] if the query fails.
-    pub fn query(&self, sql: &str) -> clickhouse::query::Query {
+    /// Returns [`Error::InvalidQuery`] if `ctx` carries no tenant.
+    pub fn scoped(&self, ctx: &SecurityContext) -> Result<Scoped<'_>, Error> {
+        Scoped::new(self, ctx)
+    }
+
+    /// Returns a statement that no tenant bounds: a write, DDL, a metadata
+    /// probe, or a batch job over every tenant. A read on behalf of one
+    /// tenant uses [`scoped`](Self::scoped) instead.
+    ///
+    /// Use bind parameters (`?`) for all user-supplied values.
+    /// **Never** interpolate values into the SQL string.
+    pub fn system_query(&self, sql: &str) -> clickhouse::query::Query {
         self.bounded(self.inner.query(sql))
     }
 
@@ -104,21 +83,22 @@ impl Client {
         q
     }
 
-    /// Returns a query whose answer includes every row a
+    /// Returns an unscoped query whose answer includes every row a
     /// [`consistent_insert`](Self::consistent_insert) on this warehouse has
     /// confirmed — the read half of a sequence whose next decision depends on
     /// this caller's own write.
     ///
-    /// Identical to [`query`](Self::query) on a standalone warehouse.
-    pub fn consistent_query(&self, sql: &str) -> clickhouse::query::Query {
-        let mut query = self.query(sql);
+    /// Identical to [`system_query`](Self::system_query) on a standalone
+    /// warehouse, and bound to no tenant like it.
+    pub fn system_consistent_query(&self, sql: &str) -> clickhouse::query::Query {
+        let mut query = self.system_query(sql);
         for (name, value) in consistency::read_settings(self.config.topology) {
             query = query.with_setting(*name, *value);
         }
         query
     }
 
-    /// Returns an insert a following [`consistent_query`](Self::consistent_query)
+    /// Returns an insert a following [`system_consistent_query`](Self::system_consistent_query)
     /// is guaranteed to see.
     ///
     /// # Errors
@@ -131,6 +111,36 @@ impl Client {
         let mut insert = self.inner.insert::<T>(table).await?;
         for (name, value) in consistency::write_settings(self.config.topology) {
             insert = insert.with_setting(*name, *value);
+        }
+        Ok(insert)
+    }
+
+    /// Returns an insert that every active replica confirms, so a
+    /// [`Ddl::ReplacePartition`] finds the rows on any replica.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if `table` is not a replicated table of this database,
+    /// or if the insert handle cannot be opened.
+    pub async fn insert_on_every_active_replica<T: clickhouse::Row>(
+        &self,
+        table: &str,
+    ) -> Result<clickhouse::insert::Insert<T>, Error> {
+        if !self.config.topology.is_replicated() {
+            return self.consistent_insert(table).await;
+        }
+
+        let active_replicas: u32 = self
+            .system_query(
+                "SELECT active_replicas FROM system.replicas WHERE database = ? AND table = ?",
+            )
+            .bind(&self.config.database)
+            .bind(table)
+            .fetch_one()
+            .await?;
+        let mut insert = self.inner.insert::<T>(table).await?;
+        for (name, value) in consistency::every_active_replica_settings(active_replicas) {
+            insert = insert.with_setting(name, value);
         }
         Ok(insert)
     }
@@ -162,12 +172,6 @@ impl Client {
 
     /// Refuses to work against `database` unless it stands with an engine
     /// that agrees with this connection's topology.
-    ///
-    /// Nothing in a service creates a database: `create-databases.sh` is the
-    /// one site, so a missing one is reported with that remedy. A plain
-    /// database under a replicated topology would hold every table on one
-    /// replica; a `Replicated` one under a standalone topology would take
-    /// engines that disagree table by table.
     ///
     /// # Errors
     ///
@@ -224,7 +228,7 @@ impl Client {
     pub async fn execute_ddl(&self, ddl: &Ddl) -> Result<(), Error> {
         let sql = self.ddl_sql(ddl)?;
         tracing::debug!(sql = %sql, "running data-layer DDL");
-        let mut query = self.query(&sql);
+        let mut query = self.system_query(&sql);
         for (name, value) in coordination::settings(self.config.topology) {
             query = query.with_setting(name, value);
         }
@@ -232,25 +236,11 @@ impl Client {
         Ok(())
     }
 
-    /// Returns a [`QueryBuilder`] scoped to the given tenant.
-    ///
-    /// The builder automatically adds `WHERE insight_tenant_id = ?` and binds the
-    /// tenant ID. All subsequent filters are appended with `AND`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidQuery`] if the table name contains unsafe characters.
-    pub fn tenant_query(&self, table: &str, tenant_id: uuid::Uuid) -> Result<QueryBuilder, Error> {
-        QueryBuilder::new(self.clone(), table, tenant_id)
-    }
-
-    /// Returns the underlying `clickhouse` crate client for advanced usage.
     #[must_use]
     pub fn inner(&self) -> &ChClient {
         &self.inner
     }
 
-    /// Returns the current configuration.
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
@@ -261,16 +251,9 @@ impl Client {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use uuid::Uuid;
-
-    // All tests here are connection-free: `Client::new` and `query` only
-    // configure the underlying handle / build a lazy query — nothing opens a
-    // socket. The execution paths (`fetch_all`) require a live ClickHouse and
-    // are exercised elsewhere.
 
     #[test]
     fn new_applies_auth_credentials() {
-        // Covers the `user` + `password` branches in `Client::new`.
         let client = Client::new(
             Config::new("http://localhost:8123", "insight").with_auth("admin", "s3cr3t"),
         );
@@ -289,18 +272,15 @@ mod tests {
 
     #[test]
     fn query_with_timeout_builds_a_handle() {
-        // Default config carries a 30s timeout, so the `max_execution_time`
-        // option branch runs.
         let client = Client::new(Config::new("http://localhost:8123", "insight"));
-        let _q = client.query("SELECT 1");
+        let _q = client.system_query("SELECT 1");
     }
 
     #[test]
     fn query_without_timeout_skips_the_option() {
-        // `without_query_timeout` -> the `None` branch in `query`.
         let client =
             Client::new(Config::new("http://localhost:8123", "insight").without_query_timeout());
-        let _q = client.query("SELECT 1");
+        let _q = client.system_query("SELECT 1");
     }
 
     #[test]
@@ -309,41 +289,23 @@ mod tests {
             Config::new("http://localhost:8123", "insight")
                 .with_query_timeout(Duration::from_secs(5)),
         );
-        let _q = client.query("SELECT 1");
+        let _q = client.system_query("SELECT 1");
     }
 
     #[test]
     fn query_applies_thread_and_memory_bounds() {
-        // Both `Some` branches in `query` run.
         let client = Client::new(
             Config::new("http://localhost:8123", "insight")
                 .with_query_max_threads(4)
                 .with_query_max_memory_bytes(1_610_612_736),
         );
-        let _q = client.query("SELECT 1");
+        let _q = client.system_query("SELECT 1");
     }
 
     #[test]
     fn inner_exposes_the_raw_handle() {
         let client = Client::new(Config::new("http://localhost:8123", "insight"));
         let _raw = client.inner();
-    }
-
-    #[test]
-    fn tenant_query_scopes_to_the_table() -> Result<(), Error> {
-        let client = Client::new(Config::new("http://localhost:8123", "insight"));
-        let sql = client
-            .tenant_query("gold.pr_cycle_time", Uuid::nil())?
-            .to_sql();
-        assert!(sql.contains("insight_tenant_id"));
-        Ok(())
-    }
-
-    #[test]
-    fn tenant_query_rejects_an_unsafe_table_name() {
-        let client = Client::new(Config::new("http://localhost:8123", "insight"));
-        let err = client.tenant_query("gold.pr; DROP TABLE x", Uuid::nil());
-        assert!(matches!(err, Err(Error::InvalidQuery(_))));
     }
 
     fn create_in(database: &str) -> Ddl {
@@ -435,7 +397,6 @@ mod tests {
         Ok(())
     }
 
-    /// `create-databases.sh` is the one creation site, so the remedy names it.
     #[tokio::test]
     async fn a_missing_database_is_reported_with_its_creation_site() {
         let mock = clickhouse::test::Mock::new();
@@ -487,7 +448,8 @@ mod tests {
         for topology in [Topology::Standalone, Topology::new(true, "insight_cluster")] {
             let client =
                 Client::new(Config::new("http://ch:8123", "identity").with_topology(topology));
-            let _q = client.consistent_query("SELECT count() FROM identity.identity_persons");
+            let _q =
+                client.system_consistent_query("SELECT count() FROM identity.identity_persons");
         }
     }
 
@@ -496,7 +458,26 @@ mod tests {
         id: u64,
     }
 
-    /// Every call below, against a warehouse that records what it was asked.
+    #[tokio::test]
+    async fn with_log_comment_tags_every_query() -> Result<(), Box<dyn std::error::Error>> {
+        let capture = test_support::Capture::start().await?;
+        let client = Client::new(Config::new(capture.url(), "identity"))
+            .with_log_comment("insight:sync=example:stage=example".to_owned());
+
+        client
+            .system_query("SELECT id FROM t")
+            .fetch_all::<IdRow>()
+            .await?;
+
+        let received = capture.received();
+        assert_eq!(received.len(), 1);
+        assert_eq!(
+            received[0].pair("log_comment"),
+            Some("insight:sync=example:stage=example")
+        );
+        Ok(())
+    }
+
     async fn recorded(
         topology: Topology,
     ) -> Result<Vec<test_support::Received>, Box<dyn std::error::Error>> {
@@ -504,14 +485,14 @@ mod tests {
         let client = Client::new(Config::new(capture.url(), "identity").with_topology(topology));
 
         client
-            .query("SELECT id FROM t")
+            .system_query("SELECT id FROM t")
             .fetch_all::<IdRow>()
             .await?;
         let mut plain = client.inner().insert::<IdRow>("t").await?;
         plain.write(&IdRow { id: 1 }).await?;
         plain.end().await?;
         client
-            .consistent_query("SELECT id FROM t")
+            .system_consistent_query("SELECT id FROM t")
             .fetch_all::<IdRow>()
             .await?;
         let mut confirmed = client.consistent_insert::<IdRow>("t").await?;
@@ -538,9 +519,6 @@ mod tests {
         names.iter().any(|name| received.pair(name).is_some())
     }
 
-    /// Only the `consistent_*` pair opts a call into the quorum settings, and
-    /// only a statement waits on the replicas: a plain read or write carries
-    /// neither, whatever the topology.
     #[tokio::test]
     async fn only_the_consistent_pair_and_a_statement_carry_cluster_settings()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -568,6 +546,45 @@ mod tests {
             assert!(!carries(other, &DDL_WAIT), "{other:?}");
         }
 
+        Ok(())
+    }
+
+    const THREE_ACTIVE_REPLICAS: [u8; 4] = 3_u32.to_le_bytes();
+
+    async fn every_active_replica_insert(
+        topology: Topology,
+    ) -> Result<Vec<test_support::Received>, Box<dyn std::error::Error>> {
+        let capture = test_support::Capture::answering(&THREE_ACTIVE_REPLICAS).await?;
+        let client = Client::new(Config::new(capture.url(), "identity").with_topology(topology));
+
+        let mut insert = client.insert_on_every_active_replica::<IdRow>("t").await?;
+        insert.write(&IdRow { id: 1 }).await?;
+        insert.end().await?;
+
+        Ok(capture.received())
+    }
+
+    #[tokio::test]
+    async fn a_replicated_insert_waits_for_every_active_replica()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let received = every_active_replica_insert(Topology::new(true, "insight_cluster")).await?;
+        let Ok([probe, write]) = <[test_support::Received; 2]>::try_from(received) else {
+            panic!("the replica count is read, then the rows are sent");
+        };
+
+        assert!(!carries(&probe, &QUORUM_PAIR), "{probe:?}");
+        assert_eq!(write.pair("insert_quorum"), Some("3"));
+        assert_eq!(write.pair("insert_quorum_parallel"), Some("0"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_single_node_insert_on_every_active_replica_is_a_plain_insert()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let received = every_active_replica_insert(Topology::Standalone).await?;
+
+        assert_eq!(received.len(), 1, "no replica count is read: {received:?}");
+        assert!(!carries(&received[0], &QUORUM_PAIR), "{received:?}");
         Ok(())
     }
 

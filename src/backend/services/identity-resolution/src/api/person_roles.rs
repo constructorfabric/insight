@@ -1,10 +1,3 @@
-//! Person-roles junction HTTP surface — grant / list / revoke role assignments.
-//!
-//! Admin-gated (ADR-0014). Revoke refuses to remove the tenant's LAST active
-//! `admin` assignment (lockout protection). As in the roles domain, the
-//! refusal is surfaced as `aborted` (409) — the same mapping the other
-//! data-invariant guards use (contract-suite pinned).
-
 use std::sync::Arc;
 
 use axum::Json;
@@ -22,13 +15,14 @@ use uuid::Uuid;
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
-use super::gate::require_admin;
+use super::gate::Operator;
+use super::listing::PageLimit;
 use crate::infra::db::person_roles_repo::{self, PersonRole};
 use crate::infra::db::roles_repo::ADMIN_ROLE_ID;
 
 const LIST_DEFAULT_LIMIT: u64 = 50;
 const LIST_MAX_LIMIT: u64 = 500;
-const MAX_REASON_LEN: usize = 500; // VARCHAR(500)
+const MAX_REASON_LEN: usize = 500;
 
 /// Body of `POST /v1/person-roles` — grant a role to a person.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -98,22 +92,15 @@ pub struct ListParams {
     pub person: Option<Uuid>,
     pub role: Option<Uuid>,
     pub active: Option<bool>,
-    // Signed so a negative `?limit=` clamps to 1 rather than failing query
-    // deserialization.
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
-/// `POST /v1/person-roles` — grant a role (admin only).
 pub async fn create_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(author): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreatePersonRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
-    let author = require_admin(&state.db, &ctx).await?;
-
-    // Per-field validation: `invalid_person_id` / `invalid_role_id` /
-    // `invalid_reason`.
     if req.person_id.is_nil() {
         return Err(invalid_field(
             "person_id",
@@ -136,11 +123,11 @@ pub async fn create_person_role(
     person_roles_repo::insert(
         &state.db,
         person_role_id,
-        tenant,
+        &ctx,
         req.person_id,
         req.role_id,
         req.valid_from,
-        author,
+        author.person_id(),
         req.reason.as_deref(),
     )
     .await
@@ -148,10 +135,9 @@ pub async fn create_person_role(
         tracing::error!(error = %e, "insert person_role failed");
         CanonicalError::internal("failed to create assignment").create()
     })?;
-    tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author, "person_roles.create");
+    tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
 
-    // Read back the inserted row (its DB-assigned valid_from / created_at).
-    let created = person_roles_repo::get_by_id(&state.db, tenant, person_role_id)
+    let created = person_roles_repo::get_by_id(&state.db, &ctx, person_role_id)
         .await
         .map_err(read_err)?
         .ok_or_else(|| CanonicalError::internal("assignment vanished after insert").create())?;
@@ -164,20 +150,16 @@ pub async fn create_person_role(
     ))
 }
 
-/// `GET /v1/person-roles` — list assignments (admin only). Filters: `?person=`,
-/// `?role=`, `?active=` (default false = all), `?limit=` (default 50, cap 500).
 pub async fn list_person_roles(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
-    require_admin(&state.db, &ctx).await?;
-
-    let limit = super::listing::clamp_limit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = person_roles_repo::list(
         &state.db,
-        tenant,
+        &ctx,
         params.person,
         params.role,
         params.active.unwrap_or(false),
@@ -192,23 +174,19 @@ pub async fn list_person_roles(
     }))
 }
 
-/// `DELETE /v1/person-roles/{id}` — revoke an assignment (admin only); refuses
-/// to remove the tenant's last active admin.
 pub async fn delete_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(author): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
-    let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());
     }
 
-    // Pre-fetch for audit + initial 404. A revoked row (valid_to set) is 404.
-    let existing = match person_roles_repo::get_by_id(&state.db, tenant, id)
+    let existing = match person_roles_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(read_err)?
     {
@@ -216,31 +194,28 @@ pub async fn delete_person_role(
         _ => return Err(not_found(id)),
     };
 
-    // The last-admin guard only matters when revoking an `admin` assignment; for
-    // any other role it is a no-op, so skip the tenant-wide FOR UPDATE lock and
-    // do a plain soft-delete (avoids contention with concurrent admin changes).
     let revoked = if existing.role_id == ADMIN_ROLE_ID {
         person_roles_repo::try_soft_delete_protecting_last_admin(
             &state.db,
+            &ctx,
             id,
             ADMIN_ROLE_ID,
             reason.as_deref(),
         )
         .await
     } else {
-        person_roles_repo::soft_delete(&state.db, tenant, id, reason.as_deref()).await
+        person_roles_repo::soft_delete(&state.db, &ctx, id, reason.as_deref()).await
     }
     .map_err(|e| {
         tracing::error!(error = %e, "revoke person_role failed");
         CanonicalError::internal("failed to revoke assignment").create()
     })?;
     if revoked == 1 {
-        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author, "person_roles.revoke");
+        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
         return Ok(StatusCode::NO_CONTENT);
     }
 
-    // 0 rows: revoked concurrently (404) or the last-admin guard fired.
-    let refetched = person_roles_repo::get_by_id(&state.db, tenant, id)
+    let refetched = person_roles_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(read_err)?;
     if refetched.is_none_or(|pr| pr.valid_to.is_some()) {
@@ -266,12 +241,10 @@ fn read_err(e: anyhow::Error) -> CanonicalError {
     CanonicalError::internal("failed to read assignments").create()
 }
 
-/// `reason`, when present, must be at most 500 chars.
 fn reason_valid(reason: Option<&str>) -> bool {
     reason.is_none_or(|r| r.chars().count() <= MAX_REASON_LEN)
 }
 
-/// Build a 400 field-violation error (`invalid_argument`).
 fn invalid_field(field: &str, message: &str, code: &str) -> CanonicalError {
     PersonRoleError::invalid_argument()
         .with_field_violation(field, message, code)
@@ -304,25 +277,25 @@ mod tests {
     #[test]
     fn limit_clamping() {
         assert_eq!(
-            crate::api::listing::clamp_limit(None, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(None).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_DEFAULT_LIMIT
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(10), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(10)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             10
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(0), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(0)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "zero → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(-5), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(-5)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "negative → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(9999), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(9999)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_MAX_LIMIT,
             "over cap → 500"
         );

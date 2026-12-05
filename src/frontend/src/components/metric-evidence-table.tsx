@@ -24,6 +24,7 @@ import type {
 import { CopyValueButton } from "@/components/copy-value-button";
 import { RecordLink } from "@/components/record-link";
 import {
+  Badge,
   Button,
   Tooltip,
   TooltipContent,
@@ -54,8 +55,6 @@ function columnLayout(column: MetricEvidenceColumn) {
   if (column.key === "type") return { basisRem: 8, grow: 0 };
   if (column.key === "repository") return { basisRem: 12, grow: 0.5 };
   if (column.key === "author") return { basisRem: 10, grow: 0.25 };
-  // A branch name is unbounded (`release/1.4`, `feature/long-description`), so
-  // it grows like a title rather than sitting at the generic basis.
   if (column.key === "destination_branch") return { basisRem: 11, grow: 1 };
   if (column.key === "branch_scope") return { basisRem: 9, grow: 0.25 };
   if (column.key === "date") return { basisRem: 8, grow: 0 };
@@ -64,14 +63,12 @@ function columnLayout(column: MetricEvidenceColumn) {
 }
 
 const CELL_PADDING_PX = 24;
-/** offsetWidth rounds down, so a measured text can come up a pixel short. */
+// WORKAROUND: offsetWidth rounds down, so a measured text can come up a pixel short.
 const ROUNDING_PX = 2;
 const SORT_ICON_PX = 18;
-/** The copy button beside a ref, and the gap before it. */
 const COPY_BUTTON_PX = 42;
-/** The widest a column grows to show its values; past it, a value is cut. */
+const BADGE_PX = 20;
 const CAP_CHARACTERS = 40;
-/** The first page: widths settle on it and do not shift as more rows load. */
 const MEASURED_ROWS = 100;
 
 const EXPANDER_REM = 2.25;
@@ -79,12 +76,13 @@ const NUMBER_REM = 3.5;
 const LEADING_REM: readonly number[] = [EXPANDER_REM];
 const NUMBERED_LEADING_REM: readonly number[] = [NUMBER_REM, EXPANDER_REM];
 
-/**
- * Columns whose link belongs to the summary line only. The full record shows a
- * value entire, and a commit message carries its trailers — one link wrapped
- * around all of that is a paragraph-sized target, not something to click.
- */
 const SUMMARY_ONLY_LINKS: ReadonlySet<string> = new Set(["title"]);
+
+export interface EvidenceBadge {
+  row: number;
+  column: string;
+  label: string;
+}
 
 function valueText(
   row: MetricEvidenceRow,
@@ -98,7 +96,6 @@ function valueText(
   );
 }
 
-/** The text a cell shows on its one line. */
 function cellLine(
   row: MetricEvidenceRow,
   column: MetricEvidenceColumn,
@@ -106,19 +103,12 @@ function cellLine(
   metric: MetricValueFormat | null
 ): { full: string; line: string } {
   const full = summaryLine(valueText(row, column, metric));
-  // The ref column shows the issue number alone; the tooltip keeps the
-  // repository, which is the only place a row states it when the metric
-  // declares no `source` to link from.
   const line =
     column.key === "ref" ? evidenceRefText(metricKey ?? "", full) : full;
   return { full, line };
 }
 
-/**
- * Lays every text out once, hidden, inside the table, so each takes the cells'
- * own font, digits and spacing; a canvas measures neither tabular digits nor
- * letter-spacing.
- */
+// WORKAROUND: a canvas measures neither tabular digits nor letter-spacing.
 function measureTexts(
   element: HTMLElement,
   texts: readonly { text: string; header: boolean }[]
@@ -136,7 +126,7 @@ function measureTexts(
     probe.append(span);
   }
   element.append(probe);
-  // offsetWidth, not getBoundingClientRect: the dialog may still be scaling in.
+  // WORKAROUND: offsetWidth ignores the transform of a dialog still scaling in.
   const widths = [...probe.children].map(
     (child) => (child as HTMLElement).offsetWidth
   );
@@ -144,15 +134,30 @@ function measureTexts(
   return widths;
 }
 
-/** What each column needs to show its header and its longest value, up to the cap. */
+function badgeLine(
+  columns: readonly MetricEvidenceColumn[],
+  rows: readonly MetricEvidenceRow[],
+  badge: EvidenceBadge | undefined,
+  metricKey: string | null,
+  metric: MetricValueFormat | null
+): string | null {
+  const row = badge ? rows[badge.row] : undefined;
+  const column = columns.find((candidate) => candidate.key === badge?.column);
+  if (!row || !column) return null;
+
+  return cellLine(row, column, metricKey, metric).line;
+}
+
 function columnNeeds(
   element: HTMLElement,
   columns: readonly MetricEvidenceColumn[],
   rows: readonly MetricEvidenceRow[],
   metricKey: string | null,
-  metric: MetricValueFormat | null
+  metric: MetricValueFormat | null,
+  badge: EvidenceBadge | undefined
 ): ColumnNeed[] | null {
   const sample = rows.slice(0, MEASURED_ROWS);
+  const badgeText = badgeLine(columns, rows, badge, metricKey, metric);
   const texts = [
     { text: "0".repeat(CAP_CHARACTERS), header: false },
     ...columns.flatMap((column) => [
@@ -162,11 +167,25 @@ function columnNeeds(
         header: false,
       })),
     ]),
+    ...(badgeText != null && badge
+      ? [
+          { text: badgeText, header: false },
+          { text: badge.label, header: true },
+        ]
+      : []),
   ];
   const widths = measureTexts(element, texts);
   if (widths.every((width) => width === 0)) return null;
   const cap = widths[0]!;
   const perColumn = sample.length + 1;
+  const badgeNeed =
+    badgeText != null
+      ? Math.min(widths.at(-2)!, cap) +
+        widths.at(-1)! +
+        BADGE_PX +
+        CELL_PADDING_PX +
+        ROUNDING_PX
+      : 0;
 
   return columns.map((column, index) => {
     const start = 1 + index * perColumn;
@@ -181,17 +200,14 @@ function columnNeeds(
       CELL_PADDING_PX +
       ROUNDING_PX +
       (column.key === "ref" ? COPY_BUTTON_PX : 0);
+    const badgeValue = column.key === badge?.column ? badgeNeed : 0;
     return {
-      natural: Math.max(header, value),
+      natural: Math.max(header, value, badgeValue),
       stretches: column.type === "string",
     };
   });
 }
 
-/**
- * A value on one line, cut with an ellipsis when its column is narrower; the
- * whole value then shows in a tooltip, as it does when the line abbreviates it.
- */
 function CutText({
   full,
   className,
@@ -248,6 +264,7 @@ export function MetricEvidenceTable({
   nextPageError,
   pageLimitReached,
   numbered = false,
+  badge,
 }: {
   metricKey: string | null;
   rows: MetricEvidenceRow[];
@@ -257,15 +274,11 @@ export function MetricEvidenceTable({
   fetchNextPage: () => Promise<unknown>;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
-  /**
-   * A read is replacing these rows wholesale. The header keeps announcing the
-   * order the rows are actually in, so this is the only acknowledgement a
-   * click on a column gets until the new rows land.
-   */
   reordering?: boolean;
   nextPageError: boolean;
   pageLimitReached: boolean;
   numbered?: boolean;
+  badge?: EvidenceBadge;
 }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -277,8 +290,6 @@ export function MetricEvidenceTable({
     getScrollElement: () => viewport,
     estimateSize: () => 44,
     overscan: 8,
-    // INVARIANT: must match the row's React key — the measured height of an
-    // expanded row is cached under it.
     getItemKey: useCallback(
       (index: number) => rowKeys[index] ?? index,
       [rowKeys]
@@ -299,11 +310,16 @@ export function MetricEvidenceTable({
     return () => observer.disconnect();
   }, [viewport]);
 
-  // Widths come from the values themselves, measured on the page's own font;
-  // until a viewport has a width to share, the type-based layout stands in.
   const measured = useMemo(() => {
     if (!viewport || viewportWidth === 0) return null;
-    const needs = columnNeeds(viewport, columns, rows, metricKey, metric);
+    const needs = columnNeeds(
+      viewport,
+      columns,
+      rows,
+      metricKey,
+      metric,
+      badge
+    );
     if (!needs) return null;
     const remPx =
       parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -315,6 +331,7 @@ export function MetricEvidenceTable({
     rows,
     metricKey,
     metric,
+    badge,
     leadingTotalRem,
   ]);
 
@@ -324,10 +341,6 @@ export function MetricEvidenceTable({
         (total, column) => total + columnLayout(column).basisRem,
         leadingTotalRem
       )}rem`;
-  // INVARIANT: the header and every body row lay out on THIS template. Two
-  // rows sizing themselves independently drift apart as soon as one of them
-  // has different free space to grow into, and a value under the wrong
-  // heading is worse than no value.
   const gridTemplate = useMemo(() => {
     const tracks = measured
       ? measured.map((px) => `${px.toFixed(1)}px`)
@@ -372,9 +385,7 @@ export function MetricEvidenceTable({
       <Table
         role="table"
         aria-busy={reordering ? true : undefined}
-        // Counting the header row, which is row 1: `aria-rowindex` below starts
-        // the data at 2, so a total of `rows.length` would make the last row
-        // "n+1 of n".
+        // INVARIANT: ARIA counts the header as row 1, so the data starts at 2.
         aria-rowcount={rows.length + 1}
         containerRef={setViewport}
         containerClassName="h-full overflow-auto"
@@ -387,24 +398,24 @@ export function MetricEvidenceTable({
       >
         <TableHeader
           role="rowgroup"
-          className="sticky top-0 z-20 grid bg-card shadow-[inset_0_-1px_0_0_var(--border)] [&_tr]:border-b-0"
+          className="sticky top-0 z-20 grid bg-card"
         >
           <TableRow
             role="row"
-            className="grid w-full border-b-0 hover:bg-transparent"
+            className="grid w-full"
             style={{ gridTemplateColumns: gridTemplate }}
           >
             {numbered ? (
               <TableHead
                 role="columnheader"
-                className="flex h-10 items-center justify-end px-2 py-0 text-muted-foreground"
+                className="flex items-center justify-end"
               >
                 #
               </TableHead>
             ) : null}
             <TableHead
               role="columnheader"
-              className="flex h-10 items-center p-0"
+              className="flex items-center"
             >
               <span className="sr-only">Expand record</span>
             </TableHead>
@@ -430,14 +441,12 @@ export function MetricEvidenceTable({
                         : "none"
                   }
                   className={cn(
-                    "flex h-10 min-w-0 items-center px-3 py-0",
+                    "flex min-w-0 items-center",
                     numeric
                       ? "justify-end text-right"
                       : "justify-start text-left"
                   )}
                 >
-                  {/* A header the server cannot order by is a label, not a
-                    control that does nothing when clicked. */}
                   {column.sortable ? (
                     <button
                       type="button"
@@ -479,7 +488,7 @@ export function MetricEvidenceTable({
                 aria-rowindex={virtualRow.index + 2}
                 aria-expanded={isOpen}
                 onClick={() => toggleRow(key)}
-                className="absolute top-0 left-0 grid w-full cursor-pointer hover:bg-muted/20"
+                className="absolute top-0 left-0 grid w-full cursor-pointer"
                 style={{
                   gridTemplateColumns: gridTemplate,
                   transform: `translateY(${virtualRow.start}px)`,
@@ -488,14 +497,14 @@ export function MetricEvidenceTable({
                 {numbered ? (
                   <TableCell
                     role="cell"
-                    className="flex h-11 items-center justify-end px-2 py-0 text-muted-foreground tabular-nums"
+                    className="flex items-center justify-end tabular-nums"
                   >
                     {virtualRow.index + 1}
                   </TableCell>
                 ) : null}
                 <TableCell
                   role="cell"
-                  className="flex h-11 items-center justify-center p-0"
+                  className="flex items-center justify-center"
                 >
                   <Button
                     type="button"
@@ -505,7 +514,6 @@ export function MetricEvidenceTable({
                     aria-label={
                       isOpen ? "Hide full record" : "Show full record"
                     }
-                    className="text-muted-foreground"
                     onClick={(event) => {
                       event.stopPropagation();
                       toggleRow(key);
@@ -521,12 +529,15 @@ export function MetricEvidenceTable({
                     metricKey,
                     metric
                   );
+                  const badged =
+                    badge?.row === virtualRow.index &&
+                    badge.column === column.key;
                   return (
                     <TableCell
                       role="cell"
                       key={column.key}
                       className={cn(
-                        "flex h-11 min-w-0 items-center px-3 py-0 tabular-nums",
+                        "flex min-w-0 items-center tabular-nums",
                         column.type === "number" && "justify-end text-right"
                       )}
                     >
@@ -542,6 +553,24 @@ export function MetricEvidenceTable({
                             title="Copy ref"
                             errorMessage="Unable to copy ref"
                           />
+                        </div>
+                      ) : badged ? (
+                        <div
+                          className={cn(
+                            "flex min-w-0 items-center gap-1.5",
+                            column.type === "number" && "flex-row-reverse"
+                          )}
+                        >
+                          <CutText full={full}>
+                            <strong className="font-semibold">
+                              <RecordLink href={links[column.key]}>
+                                {line}
+                              </RecordLink>
+                            </strong>
+                          </CutText>
+                          <Badge variant="secondary" size="xs">
+                            {badge.label}
+                          </Badge>
                         </div>
                       ) : (
                         <CutText full={full}>
@@ -560,9 +589,7 @@ export function MetricEvidenceTable({
                     // INVARIANT: selecting text here must not reach the row's
                     // expand toggle.
                     onClick={(event) => event.stopPropagation()}
-                    className="h-auto cursor-auto border-t bg-muted/40 px-3 py-3"
-                    // The record entire, under the row it belongs to: a track
-                    // of its own across every column.
+                    className="h-auto cursor-auto"
                     style={{ gridColumn: "1 / -1" }}
                   >
                     {/* INVARIANT: a fixed cap, not a vh — the window can

@@ -1,6 +1,3 @@
-//! A dashboard's widgets, drawn through the dashboard: whoever sees the
-//! dashboard reads and runs them without reaching the library.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,10 +16,10 @@ use super::errors::ApiErrors;
 use super::{metric_drilldown, metric_run};
 use crate::domain::access::Caller;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
-use crate::domain::surfaces::{CustomError, DrawnWidget, Reading};
+use crate::domain::surfaces::{CustomError, Reading};
 
 pub(crate) const MAX_CONCURRENT_WIDGET_RUNS: usize = 32;
-const WIDGET_RUN_ACQUIRE_TIMEOUT_SECS: u64 = 2;
+pub(crate) const WIDGET_RUN_ACQUIRE_TIMEOUT_SECS: u64 = 2;
 const WIDGET_RUNS_BUSY: &str = "every widget run slot is taken; try again shortly";
 
 #[resource_error("gts.cf.insight.insight_v3_core.dashboard_widgets.v1~")]
@@ -56,7 +53,6 @@ impl ApiErrors for DashboardWidgetApiError {
     }
 }
 
-/// What a member is told when a widget cannot be drawn; the cause is logged.
 const NOT_DRAWN: &str = "this widget could not be drawn";
 
 const NOT_ON_DASHBOARD: &str = "this widget is not on the dashboard";
@@ -100,16 +96,21 @@ fn readying_error(
     not_drawn()
 }
 
-async fn widget_run_slot(
-    state: &AppState,
-) -> Result<tokio::sync::OwnedSemaphorePermit, CanonicalError> {
+pub(crate) async fn run_slot(state: &AppState) -> Option<tokio::sync::OwnedSemaphorePermit> {
     let slots = state.widget_run_slots();
     let waited = tokio::time::timeout(
         Duration::from_secs(WIDGET_RUN_ACQUIRE_TIMEOUT_SECS),
         Arc::clone(slots).acquire_owned(),
     )
     .await;
-    if let Ok(Ok(permit)) = waited {
+
+    waited.ok()?.ok()
+}
+
+async fn widget_run_slot(
+    state: &AppState,
+) -> Result<tokio::sync::OwnedSemaphorePermit, CanonicalError> {
+    if let Some(permit) = run_slot(state).await {
         return Ok(permit);
     }
 
@@ -131,12 +132,6 @@ fn unidentified() -> CanonicalError {
         .create()
 }
 
-fn denied() -> CanonicalError {
-    DashboardWidgetApiError::permission_denied()
-        .with_reason(crate::api::ADMIN_ONLY)
-        .create()
-}
-
 fn ids(dashboard: &str, widget: &str) -> Result<(DefinitionId, DefinitionId), CanonicalError> {
     let dashboard = DefinitionId::parse(dashboard)
         .map_err(|_| DashboardWidgetApiError::malformed_id(DefinitionKind::Dashboard, dashboard))?;
@@ -144,15 +139,6 @@ fn ids(dashboard: &str, widget: &str) -> Result<(DefinitionId, DefinitionId), Ca
         .map_err(|_| DashboardWidgetApiError::malformed_id(DefinitionKind::Widget, widget))?;
 
     Ok((dashboard, widget))
-}
-
-fn widget_json(drawn: &DrawnWidget) -> Value {
-    json!({
-        "id": drawn.id,
-        "name": drawn.name,
-        "body": drawn.body,
-        "clock": drawn.clock,
-    })
 }
 
 pub(crate) fn register_routes(
@@ -171,8 +157,9 @@ pub(crate) fn register_routes(
         .param(dashboard())
         .json_response(
             StatusCode::OK,
-            "Each widget's id, name, body and the clock of the metric it draws",
+            "Each widget's id, name and body, the clock, percent columns, duration units, column labels, the currency of each money column, the grain, the `top` and whether a measure orders the rows of the metric it draws, the clock of its detail metric, and whether its drilldown has records to show",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -190,6 +177,7 @@ pub(crate) fn register_routes(
         .param(widget())
         .json_response(StatusCode::OK, "Query result")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -206,11 +194,16 @@ pub(crate) fn register_routes(
         .exposed()
         .param(dashboard())
         .param(widget())
+        .json_request::<metric_drilldown::DrilldownBody>(
+            openapi,
+            "How the page is ordered, cut and continued, and the clicked mark it narrows to",
+        )
         .json_response(
             StatusCode::OK,
-            "One page of rows, and the cursor to the next",
+            "One page of rows, the cursor to the next, and the roles of the mark that narrowed it",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -238,8 +231,7 @@ async fn list_widgets(
         .await
         .map_err(custom_error)?;
 
-    let items: Vec<Value> = drawn.iter().map(widget_json).collect();
-    Ok(Json(json!({ "items": items })).into_response())
+    Ok(Json(json!({ "items": drawn })).into_response())
 }
 
 async fn run_widget(
@@ -252,7 +244,7 @@ async fn run_widget(
 
     let (dashboard, widget) = ids(&id, &widget)?;
     let requested = metric_run::window(body)?;
-    let metric = state
+    let drawn = state
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget, Reading::Drawn)
         .await
@@ -261,7 +253,11 @@ async fn run_widget(
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent widget runs at MAX_CONCURRENT_WIDGET_RUNS.
     let _permit = widget_run_slot(&state).await?;
-    match state.metric_runs().run(&metric, &requested).await {
+    let run = state
+        .metric_runs()
+        .run_within(&drawn.metric, &requested, drawn.rows)
+        .await;
+    match run {
         Ok(result) => Ok(Json(result).into_response()),
         Err(error) if caller.is_administrator() => Err(metric_run::run_error(error)),
         Err(error) => {
@@ -282,16 +278,27 @@ async fn drill_widget(
     headers: axum::http::HeaderMap,
     body: Result<Option<Json<Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::caller(&state, &headers, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
-    let metric = state
-        .surfaces(caller)
+    let surfaces = state.surfaces(caller);
+    let readying = |error| readying_error(caller, &dashboard, &widget, error);
+    let drawn = surfaces
         .drawn_metric(&dashboard, &widget, Reading::Drilled)
         .await
-        .map_err(custom_error)?;
+        .map_err(&readying)?;
+    // INVARIANT: a point names a bucket of the metric the widget draws, so the grain of that metric reads it.
+    let shown = surfaces
+        .drawn_metric(&dashboard, &widget, Reading::Drawn)
+        .await
+        .map_err(&readying)?;
+    let grain = state
+        .metric_runs()
+        .grain_of(&shown.metric)
+        .await
+        .map_err(&readying)?;
 
-    metric_drilldown::read_page(&state, &metric, body).await
+    metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles, grain).await
 }
 
 #[cfg(test)]

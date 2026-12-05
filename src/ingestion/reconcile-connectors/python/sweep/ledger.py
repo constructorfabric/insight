@@ -65,6 +65,8 @@ _MUTATION_WAIT_CLUSTER = "2"
 #: A replica that cannot answer the catalogue read is left out of it: the rows
 #: are on every replica, and any one that answers says whether they exist.
 _SKIP_UNAVAILABLE_REPLICAS = "SETTINGS skip_unavailable_shards = 1"
+# The tenant cutover's backup and working copies of a Bronze table.
+_NOT_CUTOVER_TABLE = "AND position(name, '__tenant_') = 0"
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
@@ -105,8 +107,8 @@ class Ledger:
             for name in (
                 "RECONCILE_DEST_CLICKHOUSE_HOST",
                 "RECONCILE_DEST_CLICKHOUSE_PORT",
-                "RECONCILE_DEST_CLICKHOUSE_USERNAME",
-                "RECONCILE_DEST_CLICKHOUSE_PASSWORD",
+                "RECONCILE_SWEEP_CLICKHOUSE_USERNAME",
+                "RECONCILE_SWEEP_CLICKHOUSE_PASSWORD",
             )
             if not source.get(name)
         ]
@@ -124,8 +126,8 @@ class Ledger:
         port = source["RECONCILE_DEST_CLICKHOUSE_PORT"]
         return cls(
             f"{protocol}://{host}:{port}",
-            source["RECONCILE_DEST_CLICKHOUSE_USERNAME"],
-            source["RECONCILE_DEST_CLICKHOUSE_PASSWORD"],
+            source["RECONCILE_SWEEP_CLICKHOUSE_USERNAME"],
+            source["RECONCILE_SWEEP_CLICKHOUSE_PASSWORD"],
             cluster=_cluster_from_env(source),
         )
 
@@ -271,6 +273,9 @@ class Ledger:
         its Secret is gone. Read from the relation the descriptor names, never
         from a name derived off the connector's slug.
 
+        The tenant cutover's `<table>__tenant_backup` / `__tenant_copy` tables
+        still carry the old column names, so they are never the one read.
+
         None when nothing can be read straight: no relation, no rows, or more
         than one identity in them. More than one is not a majority to take — it
         would mean the era this recovers from was not single-instance after all.
@@ -280,7 +285,7 @@ class Ledger:
         if self._cluster is None:
             tables = self._select(
                 "SELECT name FROM system.tables "
-                f"WHERE database = {_quote(namespace)} AND total_rows > 0 "
+                f"WHERE database = {_quote(namespace)} AND total_rows > 0 {_NOT_CUTOVER_TABLE} "
                 "ORDER BY total_rows DESC LIMIT 1"
             )
         else:
@@ -289,7 +294,7 @@ class Ledger:
             # has the rows say so.
             tables = self._select(
                 f"SELECT name FROM clusterAllReplicas({_quote(self._cluster)}, system.tables) "
-                f"WHERE database = {_quote(namespace)} AND total_rows > 0 "
+                f"WHERE database = {_quote(namespace)} AND total_rows > 0 {_NOT_CUTOVER_TABLE} "
                 f"GROUP BY name ORDER BY max(total_rows) DESC LIMIT 1 {_SKIP_UNAVAILABLE_REPLICAS}"
             )
         if not tables:
@@ -302,10 +307,14 @@ class Ledger:
         # written without a quorum, so on a cluster the rows are read from every
         # replica too: one still fetching could answer with half of them.
         if self._cluster is None:
-            found = self._select(f"SELECT DISTINCT tenant_id, source_id FROM {namespace}.{table} LIMIT 2")
+            found = self._select(
+                "SELECT DISTINCT insight_tenant_id AS tenant_id, insight_source_id AS source_id "
+                f"FROM {namespace}.{table} LIMIT 2"
+            )
         else:
             found = self._select(
-                f"SELECT tenant_id, source_id FROM clusterAllReplicas({_quote(self._cluster)}, {namespace}.{table}) "
+                f"SELECT insight_tenant_id AS tenant_id, insight_source_id AS source_id "
+                f"FROM clusterAllReplicas({_quote(self._cluster)}, {namespace}.{table}) "
                 f"GROUP BY tenant_id, source_id LIMIT 2 {_SKIP_UNAVAILABLE_REPLICAS}"
             )
         if len(found) != 1:

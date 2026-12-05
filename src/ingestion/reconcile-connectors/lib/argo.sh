@@ -153,9 +153,14 @@ _argo_delete_cronworkflow_named() {
 
 # @cpt-begin:cpt-insightspec-algo-reconcile-render-cron-workflow:p1
 argo_render_cronworkflow() {
-  local schedule_origin="${7:?schedule origin must be supplied as argument 7 (annotation, descriptor or default)}"
+  local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"
   local insight_source_id="$5" dbt_select="$6"
+  local deployment_origin="$schedule_origin" deployment_schedule="$schedule"
+  if [[ "$#" -ge 8 && -n "$8" ]]; then
+    deployment_origin="${8%%$'\n'*}"
+    deployment_schedule="${8#*$'\n'}"
+  fi
   local cron_name
   cron_name="$(argo_cron_workflow_name "$connector" "$tenant" "$insight_source_id")" || return 1
   python3 "${ARGO_PY_DIR}/render_cronworkflow.py" \
@@ -163,6 +168,8 @@ argo_render_cronworkflow() {
     --connection-name "$connection_name" \
     --schedule "$schedule" \
     --schedule-origin "$schedule_origin" \
+    --deployment-schedule "$deployment_schedule" \
+    --deployment-schedule-origin "$deployment_origin" \
     --tenant "$tenant" \
     --cron-name "$cron_name" \
     --insight-source-id "$insight_source_id" \
@@ -175,8 +182,21 @@ argo_error_reason() {
   printf '%s' "$1" | awk 'BEGIN { RS = "[[:space:]]+" } NF { printf "%s%s", separator, $0; separator = " " }'
 }
 
+argo_log_schedule_release_failure() {
+  local connector="$1" apply_rc="$2" reason="$3"
+  if [[ "${apply_rc}" -eq 0 && "${reason}" == *"schedule lock release failed:"* ]]; then
+    log_line WARN "${connector}: ${reason}"
+  fi
+}
+
+argo_cutover_generation() {
+  if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]]; then
+    python3 "${ARGO_PY_DIR}/connector_suspension.py" generation
+  fi
+}
+
 argo_apply_cronworkflow() {
-  local schedule_origin="${7:?schedule origin must be supplied as argument 7 (annotation, descriptor or default)}"
+  local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"
   local insight_source_id="$5" dbt_select="$6"
 
@@ -188,15 +208,36 @@ argo_apply_cronworkflow() {
   current_name="$(argo_cron_workflow_name "$connector" "$tenant" "$insight_source_id")" || return 1
 
   local rendered apply_out
+  if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]]; then
+    schedule_origin="${8%%$'\n'*}"
+    schedule="${8#*$'\n'}"
+  fi
   rendered="$(argo_render_cronworkflow "$connector" "$connection_name" \
                 "$schedule" "$tenant" "$insight_source_id" \
-                "$dbt_select" "$schedule_origin")" || return 1
-  if ! apply_out="$(printf '%s' "$rendered" | kubectl apply -f - 2>&1)"; then
+                "$dbt_select" "$schedule_origin" "${@:8:1}")" || return 1
+  local apply_command=(kubectl apply -f -)
+  local managed_connection=""
+  if [[ "${9:-}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+    managed_connection="$9"
+  fi
+  if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}${CONNECTOR_RESOURCE_DEFAULTS:-}" || -n "$managed_connection" ]]; then
+    apply_command=(python3 "${ARGO_PY_DIR}/apply_connector_schedule.py" --connector "$connector" --source-id "$insight_source_id")
+    if [[ -n "$managed_connection" ]]; then
+      apply_command+=(--connection-id "$managed_connection")
+    fi
+    if [[ -n "${10:-}" ]]; then
+      apply_command+=(--catalog-generation "${10}")
+    fi
+  fi
+  if ! apply_out="$(printf '%s' "$rendered" | "${apply_command[@]}" 2>&1)"; then
     printf '%s: kubectl apply failed: %s\n' \
       "$connector" "$apply_out" >&2
     return 1
   fi
   printf '%s\n' "$apply_out"
+  if [[ "$apply_out" == *"schedule lock release failed:"* ]]; then
+    printf '%s\n' "$apply_out" | awk '/schedule lock release failed:/' >&2
+  fi
 
   # INVARIANT: exit 2 means the apply succeeded but a superseded CronWorkflow
   # was not removed — both schedule the sync until it is gone.
@@ -225,31 +266,35 @@ argo_delete_cronworkflow() {
   return "$rc"
 }
 
-# Every schedule this instance holds under a tenant other than `tenant`, found
-# by the connector and tenant labels the render stamps on it rather than by any
-# record of a rename — so a pass cut off before removing one leaves it to the
-# next. Only names this instance (or a shape naming no instance) would carry
-# under that tenant are removed; a sibling instance's schedule never matches.
-argo_delete_former_tenant_cronworkflows() {
-  local connector="$1" tenant="$2" source_id="$3"
-  local listed name other candidate rc=0
+# Logs a WARN for each connector CronWorkflow of a tenant other than `tenant`.
+# A tenant change is not supported: reconcile never changes these objects.
+argo_warn_foreign_tenant_cronworkflows() {
+  local tenant="$1" listed name other
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
-        -l "insight.cyberfabric.com/connector=${connector}" \
+        -l app.kubernetes.io/component=connector-sync \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\n"}{end}' 2>&1)"; then
-    printf '%s: kubectl get cronworkflows failed: %s\n' "$connector" "$listed" >&2
+    log_line WARN "CronWorkflow listing for the tenant check failed: ${listed}"
+    return 0
+  fi
+  while IFS=$'\t' read -r name other; do
+    [[ -n "${name}" && "${other}" != "${tenant}" ]] || continue
+    log_line WARN "CronWorkflow ${name} has tenant '${other}', not ${tenant}. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
+  done <<<"${listed}"
+}
+
+# Unsuspends this instance's schedule. A merge patch, so the apply's
+# last-applied configuration never carries `suspend` and a later apply keeps
+# whatever an operator sets.
+argo_resume_cronworkflow() {
+  local connector="$1" tenant="$2" source_id="$3"
+  local name out
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
+  if ! out="$(kubectl -n "${INSIGHT_NAMESPACE}" patch cronworkflow.argoproj.io/"${name}" \
+        --type merge -p '{"spec":{"suspend":false}}' 2>&1)"; then
+    printf '%s: kubectl patch failed: %s\n' "$name" "$out" >&2
     return 1
   fi
-
-  while IFS=$'\t' read -r name other; do
-    [[ -n "${name}" && -n "${other}" && "${other}" != "${tenant}" ]] || continue
-    while IFS= read -r candidate; do
-      [[ "${candidate}" == "${name}" ]] || continue
-      _argo_delete_cronworkflow_named "${name}" || rc=1
-      break
-    done < <(argo_cron_workflow_name "$connector" "$other" "$source_id" 2>/dev/null; printf '\n'
-             _argo_superseded_names "$connector" "$other" "")
-  done <<<"${listed}"
-  return "$rc"
+  printf '%s\n' "$out"
 }
 
 # Only this instance's own schedule. Its siblings keep theirs, and the shapes
@@ -280,7 +325,7 @@ argo_submit_sync_trigger() {
   local connector="$1" connection_name="$2" tenant="$3"
   local insight_source_id="$4" dbt_select="$5"
   local bump_kind="${6:-none}"
-  local rendered create_out
+  local rendered create_out create_rc=0
   rendered="$(python3 "${ARGO_PY_DIR}/render_sync_trigger.py" \
     --connector "$connector" \
     --connection-name "$connection_name" \
@@ -289,9 +334,16 @@ argo_submit_sync_trigger() {
     --dbt-select "$dbt_select" \
     --bump-kind "$bump_kind" \
     --tpl "${ARGO_TPL_DIR}/sync-trigger.yaml.tpl")" || return 1
-  if ! create_out="$(printf '%s' "$rendered" | kubectl create -f - 2>&1)"; then
-    printf '%s: kubectl create failed: %s\n' \
-      "$connector" "$create_out" >&2
+  local create_command=(kubectl create -f -)
+  if [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}${CONNECTOR_RESOURCE_DEFAULTS:-}" ]]; then
+    create_command=(python3 "${ARGO_PY_DIR}/apply_connector_schedule.py" --create --connector "$connector" --source-id "$insight_source_id")
+  fi
+  create_out="$(printf '%s' "$rendered" | "${create_command[@]}" 2>&1)" || create_rc=$?
+  if [[ "$create_rc" -ne 0 ]]; then
+    if [[ "$create_rc" -eq 3 && "${create_command[0]}" == python3 ]]; then
+      return 3
+    fi
+    printf '%s: kubectl create failed: %s\n' "$connector" "$create_out" >&2
     return 1
   fi
   printf '%s\n' "$create_out"

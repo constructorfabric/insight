@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream;
-use uuid::Uuid;
+use toolkit_security::SecurityContext;
 
 use crate::domain::not_ready::NotReadyReason;
 use crate::infra::identity::IdentityProfile;
@@ -18,10 +18,9 @@ use super::validation::ValidatedReportRecipe;
 
 const REPORT_QUERY_CONCURRENCY: usize = 4;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ReportExecutionContext {
-    pub(crate) tenant_id: Uuid,
-    pub(crate) enforce_tenant_scope: bool,
+    pub(crate) ctx: SecurityContext,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,10 +53,6 @@ pub(crate) enum ReportExecutionError {
     Sink(#[source] ReportSinkError),
 }
 
-/// A finished report, and whether the warehouse could answer all of it.
-///
-/// A relation nothing has built yet stops the rows there: the output carries
-/// what was written before it, and `not_ready` says why there is no more.
 #[derive(Debug)]
 pub(crate) struct ReportExecution<T> {
     pub(crate) output: T,
@@ -98,7 +93,7 @@ where
                     recipe,
                     plan,
                     &plan.periods,
-                    context,
+                    &context,
                     ReportQuerySubject::People(batch_ids.to_vec()),
                     runner,
                 )
@@ -120,7 +115,7 @@ where
             }
         }
         PlannedReportSubject::Tenant { id, batches } => {
-            if !profiles.is_empty() || *id != context.tenant_id {
+            if !profiles.is_empty() || *id != context.ctx.subject_tenant_id() {
                 return Err(ReportExecutionError::PlanMismatch);
             }
             for batch in batches {
@@ -132,7 +127,7 @@ where
                     recipe,
                     plan,
                     periods,
-                    context,
+                    &context,
                     ReportQuerySubject::Tenant(*id),
                     runner,
                 )
@@ -159,7 +154,6 @@ where
     Ok(ReportExecution { output, not_ready })
 }
 
-/// One batch's metric reads, or the reason the batch has none.
 enum MetricQueryBatch {
     Values(Vec<ReportMetricValues>),
     NotReady(NotReadyReason),
@@ -169,7 +163,7 @@ async fn execute_metric_queries<R: ReportQueryRunner>(
     recipe: &ValidatedReportRecipe,
     plan: &ReportPlan,
     periods: &[super::period::PlannedPeriod],
-    context: ReportExecutionContext,
+    context: &ReportExecutionContext,
     subject: ReportQuerySubject,
     runner: &R,
 ) -> Result<MetricQueryBatch, ReportExecutionError> {
@@ -186,12 +180,11 @@ async fn execute_metric_queries<R: ReportQueryRunner>(
             compile_report_metric_query(
                 metric_index,
                 metric,
-                context.tenant_id,
+                &context.ctx,
                 &subject,
                 from,
                 to,
                 plan.bucket,
-                context.enforce_tenant_scope,
             )
         })
         .collect::<Vec<ReportMetricQuery>>();
@@ -204,9 +197,6 @@ async fn execute_metric_queries<R: ReportQueryRunner>(
     while let Some(result) = results.next().await {
         let values = match result.map_err(ReportExecutionError::Query)? {
             ReportMetricRead::Values(values) => values,
-            // One metric reading a relation nothing has built makes the whole
-            // report not-ready: a table with that column silently blank would
-            // read as "measured, and empty".
             ReportMetricRead::NotReady(reason) => return Ok(MetricQueryBatch::NotReady(reason)),
         };
         let Some(slot) = ordered.get_mut(values.metric_index) else {

@@ -10,48 +10,27 @@ use crate::engine::page::PageToken;
 use crate::engine::runner::GitCredentials;
 use crate::engine::url::{CloneUrl, CloneUrlError, CloneUrlPolicy};
 
+use super::auth::TokenScope;
 use super::error::ApiError;
 
-pub const TENANT_HEADER: &str = "x-tenant-id";
-pub const SOURCE_HEADER: &str = "x-source-id";
 pub const GIT_USER_HEADER: &str = "x-git-username";
 pub const GIT_TOKEN_HEADER: &str = "x-git-token";
 pub const STALENESS_HEADER: &str = "x-max-staleness";
-/// Optional: the repository's size in bytes as its host reports it. A cold
-/// clone reserves cache headroom from it instead of the per-repository cap.
 pub const SIZE_HINT_HEADER: &str = "x-repo-size-hint";
 
-/// Ceiling and default are the same on purpose. Every memory bound on the
-/// request path scales linearly with the page, so headroom above the default
-/// is pure exposure: `page_size` is a
-/// service-to-connector knob rather than tenant configuration, and the row
-/// caps cut an oversized page at emit time anyway — after the memory was
-/// already spent reading it. Smaller pages remain available for debugging.
 const MAX_PAGE_SIZE: usize = 1_000;
-const DEFAULT_PAGE_SIZE: usize = 1_000;
 const MAX_PATCH_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_PATCH_BYTES: usize = 1024 * 1024;
 
 const MIN_SHA_PREFIX: usize = 7;
-/// A full object id: 40 hex characters under SHA-1, 64 under SHA-256. Anything
-/// longer is not a prefix of any object id and can only ever select nothing.
 const MAX_SHA_PREFIX: usize = 64;
 
-/// Explicit commit selection: full ids or hex prefixes of at least
-/// [`MIN_SHA_PREFIX`] characters, comma separated. A prefix selects
-/// every commit it matches — it is not required to be unique, and the service
-/// does not resolve it against the repository. A debugging and incident-review
-/// affordance; the sync path pages by cursor instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaFilter {
     prefixes: Vec<String>,
 }
 
 impl ShaFilter {
-    /// # Errors
-    ///
-    /// [`BadRequest`] when an entry is not hex or is too short to identify a
-    /// commit.
     pub fn parse(raw: &str) -> Result<Self, BadRequest> {
         let prefixes: Vec<String> = raw
             .split(',')
@@ -79,19 +58,12 @@ impl ShaFilter {
         self.prefixes.iter().any(|prefix| sha.starts_with(prefix))
     }
 
-    /// The lowercase prefixes, for the index reader, whose query type cannot
-    /// carry a borrow into `spawn_blocking`.
     #[must_use]
     pub fn prefixes(&self) -> Vec<String> {
         self.prefixes.clone()
     }
 }
 
-/// Parse the optional `sha` query parameter.
-///
-/// # Errors
-///
-/// [`BadRequest`] when the value is present but malformed.
 pub fn parse_sha_filter(raw: Option<&str>) -> Result<Option<ShaFilter>, BadRequest> {
     match raw.filter(|value| !value.trim().is_empty()) {
         Some(value) => ShaFilter::parse(value).map(Some),
@@ -119,12 +91,9 @@ pub enum BadRequest {
     MalformedInstant(&'static str),
 }
 
-/// `Query<T>`, but a rejection leaves through [`ApiError`] like every other
-/// failure this API has.
-///
-/// Axum's own rejection is `text/plain` and escapes the RFC 9457 envelope the
-/// contract promises — and it happens BEFORE the handler runs, so nothing
-/// downstream can repair it.
+// Axum's own rejection is `text/plain` and escapes the RFC 9457 envelope the
+// contract promises — and it happens BEFORE the handler runs, so nothing
+// downstream can repair it.
 pub struct ValidatedQuery<T>(pub T);
 
 impl<T, S> FromRequestParts<S> for ValidatedQuery<T>
@@ -135,8 +104,6 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        // The rejection's own message is not forwarded: it quotes the caller's
-        // query string back at them, and this envelope is not the place for it.
         Query::<T>::from_request_parts(parts, state)
             .await
             .map(|Query(value)| Self(value))
@@ -144,11 +111,6 @@ where
     }
 }
 
-/// A query parameter the route cannot proceed without.
-///
-/// # Errors
-///
-/// [`BadRequest::MissingParam`] naming `name` when it is absent or blank.
 pub fn required_param<'a>(
     value: Option<&'a str>,
     name: &'static str,
@@ -159,8 +121,6 @@ pub fn required_param<'a>(
         .ok_or(BadRequest::MissingParam(name))
 }
 
-/// Everything a data request carries besides its own filters: who is asking,
-/// which repository, and how fresh the snapshot must be.
 #[derive(Debug)]
 pub struct RequestContext {
     pub key: CacheKey,
@@ -170,17 +130,14 @@ pub struct RequestContext {
 }
 
 impl RequestContext {
-    /// # Errors
-    ///
-    /// [`BadRequest`] when an identity/credential header is absent or empty, or
-    /// when `repo` is not an origin this service will clone from.
     pub fn from_parts(
+        scope: &TokenScope,
         headers: &HeaderMap,
         clone_url: &str,
         policy: CloneUrlPolicy,
     ) -> Result<Self, BadRequest> {
-        let tenant_id = required_header(headers, TENANT_HEADER)?;
-        let source_id = required_header(headers, SOURCE_HEADER)?;
+        let tenant_id = scope.security.subject_tenant_id().to_string();
+        let source_id = scope.source_id.clone();
         let username = required_header(headers, GIT_USER_HEADER)?;
         let token = required_header(headers, GIT_TOKEN_HEADER)?;
 
@@ -197,8 +154,6 @@ impl RequestContext {
     }
 }
 
-/// Who is asking, for a route that spans every repository of a source rather
-/// than naming one.
 #[derive(Debug)]
 pub struct Caller {
     pub tenant_id: String,
@@ -207,14 +162,10 @@ pub struct Caller {
 }
 
 impl Caller {
-    /// # Errors
-    ///
-    /// [`BadRequest::MissingHeader`] when an identity or credential header is
-    /// absent or empty.
-    pub fn from_headers(headers: &HeaderMap) -> Result<Self, BadRequest> {
+    pub fn from_headers(scope: &TokenScope, headers: &HeaderMap) -> Result<Self, BadRequest> {
         Ok(Self {
-            tenant_id: required_header(headers, TENANT_HEADER)?,
-            source_id: required_header(headers, SOURCE_HEADER)?,
+            tenant_id: scope.security.subject_tenant_id().to_string(),
+            source_id: scope.source_id.clone(),
             creds: GitCredentials {
                 username: required_header(headers, GIT_USER_HEADER)?,
                 token: required_header(headers, GIT_TOKEN_HEADER)?,
@@ -223,7 +174,6 @@ impl Caller {
     }
 }
 
-/// Paging inputs shared by the cursor-paginated endpoints.
 #[derive(Debug)]
 pub struct Paging {
     pub token: Option<PageToken>,
@@ -231,9 +181,6 @@ pub struct Paging {
 }
 
 impl Paging {
-    /// # Errors
-    ///
-    /// [`BadRequest`] when the token is not one this service issued.
     pub fn parse(page_token: Option<&str>, page_size: Option<u32>) -> Result<Self, BadRequest> {
         let token = match page_token.filter(|raw| !raw.is_empty()) {
             Some(raw) => Some(PageToken::decode(raw).map_err(|_| BadRequest::MalformedToken)?),
@@ -249,7 +196,7 @@ impl Paging {
 #[must_use]
 pub fn clamp_page_size(requested: Option<u32>) -> usize {
     match requested {
-        Some(0) | None => DEFAULT_PAGE_SIZE,
+        Some(0) | None => MAX_PAGE_SIZE,
         Some(value) => (value as usize).min(MAX_PAGE_SIZE),
     }
 }
@@ -278,8 +225,6 @@ fn staleness(headers: &HeaderMap) -> Result<Option<Duration>, BadRequest> {
     Ok(optional_u64(headers, STALENESS_HEADER)?.map(Duration::from_secs))
 }
 
-/// An optional numeric header: absent or blank is `None`, anything else must
-/// parse as an unsigned integer.
 fn optional_u64(headers: &HeaderMap, name: &'static str) -> Result<Option<u64>, BadRequest> {
     let Some(raw) = headers
         .get(name)
@@ -301,23 +246,39 @@ mod tests {
 
     fn full_headers() -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.insert(TENANT_HEADER, HeaderValue::from_static("tenant-1"));
-        headers.insert(SOURCE_HEADER, HeaderValue::from_static("source-1"));
         headers.insert(GIT_USER_HEADER, HeaderValue::from_static("oauth2"));
         headers.insert(GIT_TOKEN_HEADER, HeaderValue::from_static("pat"));
         headers
     }
 
     const HTTP_ONLY: CloneUrlPolicy = CloneUrlPolicy::http_only();
+    const TENANT: uuid::Uuid = uuid::Uuid::from_u128(1);
+
+    fn scope() -> TokenScope {
+        let Ok(security) = toolkit_security::SecurityContext::builder()
+            .subject_id(uuid::Uuid::nil())
+            .subject_tenant_id(TENANT)
+            .build()
+        else {
+            panic!("test context must build")
+        };
+        TokenScope {
+            security,
+            source_id: "source-1".to_owned(),
+        }
+    }
 
     #[test]
     fn builds_a_context_from_complete_headers() {
-        let Ok(context) =
-            RequestContext::from_parts(&full_headers(), "https://example.com/a.git", HTTP_ONLY)
-        else {
+        let Ok(context) = RequestContext::from_parts(
+            &scope(),
+            &full_headers(),
+            "https://example.com/a.git",
+            HTTP_ONLY,
+        ) else {
             panic!("complete headers must parse")
         };
-        assert_eq!(context.key.tenant_id, "tenant-1");
+        assert_eq!(context.key.tenant_id, TENANT.to_string());
         assert_eq!(context.key.source_id, "source-1");
         assert_eq!(context.key.clone_url.as_str(), "https://example.com/a.git");
         assert_eq!(context.creds.username, "oauth2");
@@ -329,16 +290,15 @@ mod tests {
 
     #[test]
     fn each_missing_identity_header_is_rejected() {
-        for name in [
-            TENANT_HEADER,
-            SOURCE_HEADER,
-            GIT_USER_HEADER,
-            GIT_TOKEN_HEADER,
-        ] {
+        for name in [GIT_USER_HEADER, GIT_TOKEN_HEADER] {
             let mut headers = full_headers();
             headers.remove(name);
-            let outcome =
-                RequestContext::from_parts(&headers, "https://example.com/a.git", HTTP_ONLY);
+            let outcome = RequestContext::from_parts(
+                &scope(),
+                &headers,
+                "https://example.com/a.git",
+                HTTP_ONLY,
+            );
             match outcome {
                 Err(BadRequest::MissingHeader(missing)) => assert_eq!(missing, name),
                 Err(e) => panic!("wrong error for {name}: {e}"),
@@ -350,16 +310,17 @@ mod tests {
     #[test]
     fn blank_headers_count_as_missing() {
         let mut headers = full_headers();
-        headers.insert(TENANT_HEADER, HeaderValue::from_static("   "));
+        headers.insert(GIT_USER_HEADER, HeaderValue::from_static("   "));
         assert!(
-            RequestContext::from_parts(&headers, "https://example.com/a.git", HTTP_ONLY).is_err(),
+            RequestContext::from_parts(&scope(), &headers, "https://example.com/a.git", HTTP_ONLY)
+                .is_err(),
             "whitespace is not an identity"
         );
     }
 
     #[test]
     fn empty_repo_parameter_is_rejected() {
-        let outcome = RequestContext::from_parts(&full_headers(), "  ", HTTP_ONLY);
+        let outcome = RequestContext::from_parts(&scope(), &full_headers(), "  ", HTTP_ONLY);
         match outcome {
             Err(BadRequest::BadRepoUrl(CloneUrlError::Empty)) => {}
             Err(e) => panic!("wrong error: {e}"),
@@ -370,7 +331,7 @@ mod tests {
     #[test]
     fn a_non_http_repo_never_reaches_the_cache_key() {
         for raw in ["ext::sh -c id", "file:///tmp/x", "/etc/passwd", "-u/tmp/x"] {
-            let outcome = RequestContext::from_parts(&full_headers(), raw, HTTP_ONLY);
+            let outcome = RequestContext::from_parts(&scope(), &full_headers(), raw, HTTP_ONLY);
             assert!(
                 matches!(outcome, Err(BadRequest::BadRepoUrl(_))),
                 "should reject: {raw:?}"
@@ -381,26 +342,27 @@ mod tests {
     #[test]
     fn size_hint_header_is_optional_and_must_be_a_number() {
         let repo = "https://example.com/a.git";
-        let Ok(without) = RequestContext::from_parts(&full_headers(), repo, HTTP_ONLY) else {
+        let Ok(without) = RequestContext::from_parts(&scope(), &full_headers(), repo, HTTP_ONLY)
+        else {
             panic!("complete headers must build a context")
         };
         assert_eq!(without.size_hint, None, "absent means no hint");
 
         let mut headers = full_headers();
         headers.insert(SIZE_HINT_HEADER, HeaderValue::from_static("  "));
-        let Ok(blank) = RequestContext::from_parts(&headers, repo, HTTP_ONLY) else {
+        let Ok(blank) = RequestContext::from_parts(&scope(), &headers, repo, HTTP_ONLY) else {
             panic!("a blank hint must read as absent")
         };
         assert_eq!(blank.size_hint, None);
 
         headers.insert(SIZE_HINT_HEADER, HeaderValue::from_static("734003200"));
-        let Ok(hinted) = RequestContext::from_parts(&headers, repo, HTTP_ONLY) else {
+        let Ok(hinted) = RequestContext::from_parts(&scope(), &headers, repo, HTTP_ONLY) else {
             panic!("a numeric hint must build a context")
         };
         assert_eq!(hinted.size_hint, Some(734_003_200));
 
         headers.insert(SIZE_HINT_HEADER, HeaderValue::from_static("big"));
-        match RequestContext::from_parts(&headers, repo, HTTP_ONLY) {
+        match RequestContext::from_parts(&scope(), &headers, repo, HTTP_ONLY) {
             Err(BadRequest::NotANumber(name)) => assert_eq!(name, SIZE_HINT_HEADER),
             other => panic!("a non-numeric hint must be refused, got {other:?}"),
         }
@@ -411,13 +373,13 @@ mod tests {
         let mut headers = full_headers();
         headers.insert(STALENESS_HEADER, HeaderValue::from_static("120"));
         let repo = "https://example.com/a.git";
-        let Ok(context) = RequestContext::from_parts(&headers, repo, HTTP_ONLY) else {
+        let Ok(context) = RequestContext::from_parts(&scope(), &headers, repo, HTTP_ONLY) else {
             panic!("numeric staleness must parse")
         };
         assert_eq!(context.max_staleness, Some(Duration::from_mins(2)));
 
         headers.insert(STALENESS_HEADER, HeaderValue::from_static("soon"));
-        match RequestContext::from_parts(&headers, repo, HTTP_ONLY) {
+        match RequestContext::from_parts(&scope(), &headers, repo, HTTP_ONLY) {
             Err(BadRequest::NotANumber(name)) => assert_eq!(name, STALENESS_HEADER),
             Err(e) => panic!("wrong error: {e}"),
             Ok(_) => panic!("non-numeric staleness must be rejected"),
@@ -446,8 +408,6 @@ mod tests {
             ("not hex", "zzzzzzzz"),
             ("only separators", ",,"),
             ("empty", ""),
-            // Longer than any object id: it can never prefix-match, so
-            // accepting it would silently return no rows.
             ("longer than an object id", long.as_str()),
         ];
         for (name, raw) in cases {
@@ -471,8 +431,8 @@ mod tests {
     #[test]
     fn page_size_is_clamped_to_the_documented_bounds() {
         let cases = vec![
-            ("absent", None, DEFAULT_PAGE_SIZE),
-            ("zero", Some(0), DEFAULT_PAGE_SIZE),
+            ("absent", None, MAX_PAGE_SIZE),
+            ("zero", Some(0), MAX_PAGE_SIZE),
             ("in range", Some(250), 250),
             ("above max", Some(50_000), MAX_PAGE_SIZE),
         ];

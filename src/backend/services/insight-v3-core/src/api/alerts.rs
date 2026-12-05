@@ -1,6 +1,3 @@
-//! Alert rule endpoints: what an administrator writes, reads and turns on
-//! or off, and the notifications a rule's checks have owed.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,8 +19,6 @@ use crate::domain::alerts::rules::{AlertsError, PreviewDraft};
 use crate::domain::alerts::{Outcome, RuleDraft, RuleError, UnknownReason};
 use crate::domain::definition::{MAX_PAGE_LIMIT, Page};
 
-/// How many previews may run the warehouse at once, and how long one waits
-/// for its turn before it is refused.
 pub(crate) const MAX_CONCURRENT_PREVIEWS: usize = 4;
 const PREVIEW_ACQUIRE_TIMEOUT_SECS: u64 = 2;
 pub(crate) const PREVIEWS_BUSY: &str = "every preview slot is taken; try again shortly";
@@ -59,8 +54,6 @@ impl ApiErrors for AlertApiError {
     }
 }
 
-/// The query string on a list: what to look for, in a name or a metric, and
-/// which page to answer with.
 #[derive(Debug, Default, Deserialize)]
 struct Search {
     #[serde(default)]
@@ -280,7 +273,6 @@ pub(crate) fn summary_response(summary: &AlertSummary) -> SummaryResponse {
     }
 }
 
-/// An id as every surface shows it and every path takes it.
 pub(crate) fn shown(id: uuid::Uuid) -> String {
     id.simple().to_string()
 }
@@ -369,6 +361,7 @@ fn list_route(openapi: &dyn OpenApiRegistry) -> Router {
             "One page of alerts, and how many match",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -389,6 +382,7 @@ fn create_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The rule as stored, with its id",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_409(openapi)
         .error_500(openapi)
@@ -407,6 +401,7 @@ fn put_route(openapi: &dyn OpenApiRegistry) -> Router {
         .json_request::<RuleDraft>(openapi, "The rule")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -429,6 +424,7 @@ fn get_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The rule and its state",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -446,6 +442,7 @@ fn delete_route(openapi: &dyn OpenApiRegistry) -> Router {
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Alert removed")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -464,6 +461,7 @@ fn enable_route(openapi: &dyn OpenApiRegistry) -> Router {
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -483,6 +481,7 @@ fn disable_route(openapi: &dyn OpenApiRegistry) -> Router {
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -509,6 +508,7 @@ fn notifications_route(openapi: &dyn OpenApiRegistry) -> Router {
             "One page of notifications",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -528,6 +528,7 @@ fn destinations_route(openapi: &dyn OpenApiRegistry) -> Router {
             StatusCode::OK,
             "Every configured destination, by name",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .handler(list_destinations)
@@ -547,6 +548,7 @@ fn preview_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The outcome and the rows judged; nothing is recorded",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_429(openapi)
         .error_500(openapi)
@@ -561,7 +563,6 @@ fn denied() -> CanonicalError {
         .create()
 }
 
-/// The alerts of this installation, or the refusal that it has none.
 fn alerts(
     state: &AppState,
 ) -> Result<crate::domain::alerts::rules::AlertRules<'_>, CanonicalError> {
@@ -643,8 +644,6 @@ fn page_error(error: crate::domain::definition::PageError) -> CanonicalError {
     AlertApiError::invalid_field("limit", error.to_string())
 }
 
-/// An id as a path carries it. Anything else is a missing alert, not a
-/// malformed request: the caller named something that does not exist.
 fn parse_id(raw: &str) -> Result<uuid::Uuid, CanonicalError> {
     uuid::Uuid::parse_str(raw)
         .map_err(|_| AlertApiError::missing(raw, format!("alert {raw} was not found")))
@@ -736,8 +735,6 @@ async fn preview_alert(
     Ok(Json(preview_response(&outcome)).into_response())
 }
 
-/// A turn to run a preview, waiting a bounded time for one; none when
-/// every slot stayed taken. API and MCP previews share the slots.
 pub(crate) async fn preview_turn(state: &AppState) -> Option<tokio::sync::OwnedSemaphorePermit> {
     let slots = state.preview_slots();
     let waited = tokio::time::timeout(

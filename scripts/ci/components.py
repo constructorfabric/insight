@@ -29,6 +29,9 @@ ROOT = Path(__file__).parent.parent.parent.absolute()
 # Base branch for the diff-cover patch gate and the changed-component matrix.
 COMPARE_BRANCH = "origin/main"
 
+CONNECTOR_RESOURCE_FIXTURE = "tests/fixtures/connector-resource-parameters.json"
+RECONCILE_GUARD_PATHS = ("src/ingestion/reconcile-connectors", CONNECTOR_RESOURCE_FIXTURE)
+
 COMPONENTS = [
     # Rust: `cargo llvm-cov --package <package>` run in <root>. Each --package
     # report includes cross-crate files and the gate merges all reports (max
@@ -39,6 +42,9 @@ COMPONENTS = [
         "lang": "rust",
         "root": "src/backend",
         "package": "insight-clickhouse",
+        # live_ch: the two-tenant scope test reads a real ClickHouse
+        # (INTEGRATION_TESTS_CLICKHOUSE_URL) and skips without one.
+        "live_ch": True,
         "paths": ["src/backend/libs/insight-clickhouse"],
     },
     # cover=False (mirrors identity-resolution): the crate is an I/O shell over
@@ -55,6 +61,13 @@ COMPONENTS = [
         "package": "insight-migration",
         "cover": False,
         "paths": ["src/backend/libs/insight-migration"],
+    },
+    {
+        "name": "insight-external-sources",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-external-sources",
+        "paths": ["src/backend/libs/insight-external-sources"],
     },
     {
         "name": "insight-openapi",
@@ -105,7 +118,13 @@ COMPONENTS = [
         # plain `cargo test` would never run them.
         "include_ignored": True,
         "live_test": "services/insight-v3-core/tests/ci.sh",
-        "paths": ["src/backend/services/insight-v3-core", "docs/components/backend/insight-v3-core/openapi.json"],
+        # INVARIANT: a test in this crate compares range-grains.json with the bucket grains of
+        # the service. This entry runs that test when a change edits only the JSON file.
+        "paths": [
+            "src/backend/services/insight-v3-core",
+            "docs/components/backend/insight-v3-core/openapi.json",
+            "src/frontend/src/lib/custom/range-grains.json",
+        ],
         "drift_test": True,
         "triggered_by": ["insight-clickhouse"],
     },
@@ -126,6 +145,7 @@ COMPONENTS = [
         # migrator to prove idempotency and skip cleanly when unset).
         "live_db": True,
         "live_db_name": "identity",
+        "live_ch": True,
         "cover_ignore_regex": "src/backend/libs/",
         "paths": [
             "src/backend/services/identity-resolution",
@@ -138,19 +158,24 @@ COMPONENTS = [
         # own component); `triggered_by` is the registry's co-trigger for this.
         "triggered_by": ["insight-clickhouse", "insight-migration"],
     },
-    # cover=False (mirrors identity-resolution): the crate is a thin HTTP
-    # shell over the Kubernetes API — the pure domain (object builders,
-    # slug/tag validation, TTL/status rules) is unit-tested, but the kube I/O
-    # and host wiring need a cluster, so coverage would gate far below the 80%
-    # line. fmt + clippy + tests still run and gate the pipeline.
     {
-        "name": "previews",
+        "name": "connectors",
         "lang": "rust",
         "root": "src/backend",
-        "package": "previews",
+        "package": "connectors",
+        "live_db": True,
+        "live_db_name": "connectors",
+        "live_ch": True,
+        "include_ignored": True,
         "cover": False,
-        "paths": ["src/backend/services/previews", "docs/components/backend/previews/openapi.json"],
         "drift_test": True,
+        "paths": [
+            "src/backend/services/connectors",
+            "docs/components/backend/connectors/openapi.json",
+            "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
+            CONNECTOR_RESOURCE_FIXTURE,
+        ],
+        "triggered_by": ["insight-clickhouse", "insight-migration"],
     },
     # git-cli-proxy shells out to the git CLI; its integration tests build
     # fixture repos with `git init` + file:// origins in tempdirs (hermetic —
@@ -250,6 +275,11 @@ COMPONENTS = [
         "lang": "python",
         "root": "src/ingestion/scripts",
         "cov_package": "load_field_value_map",
+        # The live field-value-map tests run against a real ClickHouse
+        # (INGESTION_SCRIPTS_TEST_CH_URL) and skip without one.
+        "live_ch": True,
+        # The ClickHouse is a container, and the small runner has no Docker.
+        "runner": "large",
         "paths": ["src/ingestion/scripts"],
     },
     # Mock-server test rig for NOCODE connectors (feature-connector-mock-tests),
@@ -303,6 +333,7 @@ COMPONENTS = [
             "src/ingestion/connectors/dev-portal/compass",
             "src/ingestion/connectors/quality/allure",
             "src/ingestion/connectors/support/zendesk",
+            "src/ingestion/connectors/testing/mock",
         ],
     },
     # The sample-data seeder. Its pytest suite otherwise runs only inside the

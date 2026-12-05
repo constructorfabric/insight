@@ -4,8 +4,6 @@ sources:
       kind: managed_observation
       source_ref: ai_metric_observations
       evidence_ref: ai_metric_evidence
-      # Longest lookback_window among the connectors feeding this source:
-      # claude-enterprise re-reads 3 days, claude-team and chatgpt-team 2.
       revision: !rolling_days 3
     measures:
       - key: accepted_lines
@@ -165,8 +163,6 @@ sources:
         evidence_presentation: *pull_request_measured
       - key: review_submitted
         evidence_granularity: event
-        # A review is not classified by where the request landed, so these rows
-        # carry the branch they targeted but no branch scope of their own.
         evidence_presentation: &review_row
           show_value: false
           detail_columns:
@@ -176,6 +172,9 @@ sources:
             - { key: author, label: Author }
             - { key: destination_branch, label: Target branch }
       - key: pr_comment
+        evidence_granularity: event
+        evidence_presentation: *review_row
+      - key: pr_comment_on_others
         evidence_granularity: event
         evidence_presentation: *review_row
       - key: default_commit_count
@@ -393,9 +392,6 @@ sources:
       kind: managed_observation
       source_ref: ai_cost_metric_observations
       evidence_ref: ai_cost_metric_evidence
-      # Every correction in ai_cost_metric_evidence is partitioned by
-      # period_month, so a reading can only rewrite days of the month it
-      # reports and the whole month settles when it closes.
       revision: billing_month
     measures:
       - key: extra_usage_usd
@@ -412,17 +408,6 @@ sources:
         evidence_granularity: source_summary
         evidence_presentation: *seat_month_row
       - key: daily_extra_usage_usd
-        # Describes the supplier's NORMAL revision behaviour, not a guarantee.
-        # A day's step is the difference between two readings, and the ordinary
-        # case — a later cumulative reading at or above the one before it —
-        # closes that step: it is reported as settled from then on. That is
-        # unlike the month-to-date figures above, which every reading rewrites
-        # until the month closes.
-        #
-        # The rarer case is a later reading that comes in LOWER. The suffix
-        # minimum in ai_cost_metric_evidence then corrects earlier steps of the
-        # same month after they were already reported settled. Declaring 0 says
-        # that case is rare enough to report against, not that it cannot happen.
         revision: !rolling_days 0
         evidence_granularity: source_summary
         evidence_presentation:
@@ -2091,6 +2076,28 @@ metrics:
       - project
       - repository
       - source
+  - metric_key: git.pr_comments_on_others
+    source_key: git
+    subject: pull_requests
+    tags:
+      - review
+    label: PR comments on others' PRs
+    short_label: Comments on others
+    description: Comments written on other people's pull requests
+    explanation: Comments the person wrote on pull requests that other people opened — conversation and inline review comments alike — dated by posting. A comment whose request author cannot be determined counts here, so the value equals the others half of PR comments.
+    unit: comments
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: sum
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
+        measure_key: pr_comment_on_others
+    dimensions:
+      - project
+      - repository
+      - source
   - metric_key: collab.messages_sent
     source_key: collab
     subject: messaging
@@ -2170,6 +2177,24 @@ metrics:
       - input_role: numerator
         measure_key: total_chat_messages
       - input_role: denominator
+        measure_key: chat_active_day
+    dimensions:
+      - tool
+  - metric_key: collab.chat_active_days
+    source_key: collab
+    subject: messaging
+    label: Chat active days
+    short_label: Chat days
+    description: Days with chat messages
+    explanation: Distinct days on which a person sent at least one chat message in any tool, so a day spent in two tools counts once. Email, meetings and files do not count; Active days counts those too.
+    unit: days
+    format: integer
+    direction: neutral
+    entity_type: person
+    computation: distinct_count
+    peer_cohort_key: org_unit
+    inputs:
+      - input_role: value
         measure_key: chat_active_day
     dimensions:
       - tool

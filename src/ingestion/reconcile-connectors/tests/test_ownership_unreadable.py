@@ -16,11 +16,12 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import Definition, Source, listing, plan_row
+from reconcile_inputs import Definition, Source, listing, plan_row, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +31,7 @@ TENANT = "example-tenant"
 #: A source this connector owns by definition, whose instance the plan below no
 #: longer carries — so both passes have every reason to delete it, and only the
 #: listing decides whether they may.
-DOOMED = Source(f"{CONNECTOR}-{CONNECTOR}-gone-{TENANT}", "src-gone", "def-team")
+DOOMED = Source(f"{CONNECTOR}-{CONNECTOR}-gone-{TENANT}", "src-gone", "def-team", tenant=TENANT)
 PUBLISHED = [Definition(CONNECTOR, "def-team")]
 
 #: The ways the listing can answer. The first three are the same answer: this
@@ -81,7 +82,13 @@ def _run(call: str, definitions: str, tmp_path: Path) -> tuple[int, list[str], s
     ab_list_sources() {{ printf '%s' {json.dumps(listing([DOOMED]))}; }}
     {call}
     """
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
     return result.returncode, recorded, result.stderr
 
@@ -172,9 +179,16 @@ class TestTheRestOfTheTick:
         ab_list_definitions() {{ return 1; }}
         ab_list_sources() {{ printf '%s' {json.dumps(listing([DOOMED]))}; }}
         disc_load_instances() {{ printf '%b\\n' '{plan}'; }}
+        {sync_user(tmp_path / "sync-user")}
         reconcile_run 0 1 0 "" ""
         """
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            ["bash", "-c", script],
+            env={key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
 
         assert "RECONCILE gitlab gitlab-main" in recorded, result.stderr

@@ -1,43 +1,67 @@
-//! Running a stored metric over a window the reader picked.
+use std::collections::BTreeMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 use super::datasets::{self, Datasets};
 use super::definition::{DefinitionId, DefinitionKind, Definitions, StoredDefinition};
-use super::kinds::dataset::declaration::Declaration;
+use super::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use super::kinds::metric::answerable::{self, EffectiveClock};
+use super::kinds::metric::composite::{self, Children};
+use super::query::composite::{Composite, CompositeError};
+use super::query::metric::Metric;
 use super::query::metric_query::over::Over;
-use super::query::metric_query::{ColumnKind, CompiledQuery, MetricQuery, MetricRunner, RunResult};
-use super::query::time_window::{Window, WindowRequest};
+use super::query::metric_query::{
+    ColumnKind, CompiledQuery, FieldLabel, MetricQuery, MetricQueryError, MetricRunner, People,
+    RunPeriods, RunResult, rows_each_period,
+};
+use super::query::time_window::{Grain, Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
+use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 use crate::domain::query::metric_query::TableEngine;
 
-/// A metric compiled for a reader that orders and pages it: the query with
-/// nothing cut off it, what each column holds, and where the rows come from.
+const DATE_CHARS: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowCap {
+    Default,
+    EachPeriod,
+}
+
+impl RowCap {
+    fn over(
+        self,
+        request: &WindowRequest,
+        now: DateTime<Utc>,
+        pinned: Option<Grain>,
+    ) -> Result<Option<u32>, CustomError> {
+        match self {
+            Self::Default => Ok(None),
+            Self::EachPeriod => Ok(rows_each_period(
+                &MetricRuns::resolve(request, now)?.grained(pinned),
+            )),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub(crate) compiled: CompiledQuery,
     pub(crate) kinds: Vec<(String, ColumnKind)>,
-    /// The order the metric asks for itself, if it asks for one.
+    pub(crate) labels: BTreeMap<String, FieldLabel>,
     pub(crate) own_order: Option<(String, bool)>,
     pub(crate) source: Source,
-    /// The body as stored, which is what a page has to be bound to.
     pub(crate) body: serde_json::Value,
+    pub(crate) relation: Option<RecordRelation>,
 }
 
-/// What a stored metric's rows hold, read from its definition alone: each
-/// result column and its kind, and the columns the rows are grouped by.
 #[derive(Debug)]
 pub(crate) struct Columns {
     pub(crate) kinds: Vec<(String, ColumnKind)>,
     pub(crate) groups: Vec<String>,
-    /// Where a run of it stops without the metric having asked to.
     pub(crate) imposed_limit: Option<usize>,
 }
 
-/// A stored metric's rows, the columns of the definition they came from,
-/// and what that definition is called.
 #[derive(Debug)]
 pub(crate) struct NamedRun {
     pub(crate) result: RunResult,
@@ -45,8 +69,6 @@ pub(crate) struct NamedRun {
     pub(crate) name: String,
 }
 
-/// Where a metric's rows come from, as far as a reader paging through them
-/// needs to know.
 #[derive(Debug)]
 pub(crate) enum Source {
     Table {
@@ -54,19 +76,39 @@ pub(crate) enum Source {
         table: String,
     },
     Dataset {
-        /// The table the records are in, named for the attempt that made it.
         table: String,
     },
 }
 
-/// Everything a metric needs to answer: the definition it is stored as, the
-/// dataset it reads, and the warehouse the records are kept in.
+#[derive(Debug)]
+pub(crate) struct Reading {
+    engine: TableEngine,
+    dataset: Option<(Declaration, String)>,
+}
+
+impl Reading {
+    pub(crate) fn declaration(&self) -> Option<&Declaration> {
+        self.dataset.as_ref().map(|(declaration, _)| declaration)
+    }
+
+    pub(crate) fn source(&self, metric: &MetricQuery) -> Source {
+        match &self.dataset {
+            Some((_, table)) => Source::Dataset {
+                table: table.clone(),
+            },
+            None => Source::Table {
+                database: metric.database().map(str::to_owned),
+                table: metric.table_name().to_owned(),
+            },
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct MetricRuns<'a> {
     definitions: &'a dyn Definitions,
     metrics: &'a MetricRunner,
     datasets: &'a dyn Datasets,
-    /// The database every dataset's records are kept in.
     datasets_database: &'a str,
 }
 
@@ -85,15 +127,15 @@ impl<'a> MetricRuns<'a> {
         }
     }
 
-    /// The window as of now: a named range means the period it is named
-    /// after whether or not the data reaches that far.
-    pub(crate) fn resolve(request: &WindowRequest) -> Result<Window, CustomError> {
+    pub(crate) fn resolve(
+        request: &WindowRequest,
+        now: DateTime<Utc>,
+    ) -> Result<Window, CustomError> {
         request
-            .resolve(Utc::now())
+            .resolve(now)
             .map_err(|error| CustomError::Compile(error.into()))
     }
 
-    /// A dataset's records as a metric is compiled against them.
     fn over_of<'d>(&'d self, declaration: &'d Declaration, table: &'d str) -> Over<'d> {
         Over {
             declaration,
@@ -102,7 +144,6 @@ impl<'a> MetricRuns<'a> {
         }
     }
 
-    /// The stored body of a metric, or the refusal that there is none.
     async fn body_of(&self, id: &DefinitionId) -> Result<serde_json::Value, CustomError> {
         self.definitions
             .get(DefinitionKind::Metric, id)
@@ -111,8 +152,23 @@ impl<'a> MetricRuns<'a> {
             .ok_or_else(|| missing_metric(id))
     }
 
-    /// The stored metric with what it is called, or the refusal that there
-    /// is none.
+    pub(crate) async fn grain_of(&self, id: &DefinitionId) -> Result<Option<Grain>, CustomError> {
+        Ok(match self.metric_of(id).await? {
+            Metric::Query(query) => query.pinned_grain(),
+            Metric::Composite(composite) => self.children_of(&composite).await?.grain(),
+        })
+    }
+
+    async fn metric_of(&self, id: &DefinitionId) -> Result<Metric, CustomError> {
+        Metric::parse(self.body_of(id).await?).map_err(CustomError::Body)
+    }
+
+    async fn children_of(&self, composite: &Composite) -> Result<Children, CustomError> {
+        composite::children(composite, self.definitions, self.datasets)
+            .await
+            .map_err(CustomError::from)
+    }
+
     async fn stored_of(&self, id: &DefinitionId) -> Result<StoredDefinition, CustomError> {
         self.definitions
             .read(DefinitionKind::Metric, id)
@@ -121,81 +177,126 @@ impl<'a> MetricRuns<'a> {
             .ok_or_else(|| missing_metric(id))
     }
 
-    /// The columns a stored metric answers, from its definition and its
-    /// dataset's declaration. Nothing is run.
     pub(crate) async fn columns(&self, name: &DefinitionId) -> Result<Columns, CustomError> {
-        let body = self.body_of(name).await?;
-        let metric: MetricQuery = serde_json::from_value(body).map_err(CustomError::Body)?;
+        let metric = self.metric_of(name).await?;
 
-        let Some(named) = metric.dataset() else {
-            metric.check_table().map_err(CustomError::Compile)?;
-            return Ok(columns_of(&metric, None));
+        let kinds = match &metric {
+            Metric::Query(query) => self.query_kinds(query).await?,
+            Metric::Composite(composite) => self.children_of(composite).await?.column_kinds(false),
+        };
+
+        Ok(columns_of(&metric, kinds))
+    }
+
+    async fn query_kinds(
+        &self,
+        query: &MetricQuery,
+    ) -> Result<Vec<(String, ColumnKind)>, CustomError> {
+        let Some(named) = query.dataset() else {
+            query.check_table().map_err(CustomError::Compile)?;
+            return Ok(query.column_kinds(None, false));
         };
         let (declaration, _) = self.ready_dataset(named).await?;
 
-        Ok(columns_of(&metric, Some(&declaration)))
+        Ok(query.column_kinds(Some(&declaration), false))
     }
 
-    /// Runs a stored metric as [`MetricRuns::run`] does, and answers the
-    /// columns and the name of the same definition the rows came from.
     pub(crate) async fn run_named(
         &self,
         id: &DefinitionId,
         request: &WindowRequest,
     ) -> Result<NamedRun, CustomError> {
         let stored = self.stored_of(id).await?;
-        let metric: MetricQuery = serde_json::from_value(stored.body).map_err(CustomError::Body)?;
+        let metric = Metric::parse(stored.body).map_err(CustomError::Body)?;
 
-        let Some(named) = metric.dataset() else {
-            let result = self.run_over_table(&metric, request).await?;
-            return Ok(NamedRun {
-                result,
-                columns: columns_of(&metric, None),
-                name: stored.name,
-            });
+        let (result, kinds) = match &metric {
+            Metric::Query(query) => self.run_query_named(query, request).await?,
+            Metric::Composite(composite) => {
+                let children = self.children_of(composite).await?;
+                let kinds = children.column_kinds(false);
+                (
+                    self.run_composite(composite, children, request, Utc::now())
+                        .await?,
+                    kinds,
+                )
+            }
         };
-        let (declaration, table) = self.ready_dataset(named).await?;
-        let result = self
-            .run_over_ready_dataset(&metric, &declaration, &table, request)
-            .await?;
 
         Ok(NamedRun {
             result,
-            columns: columns_of(&metric, Some(&declaration)),
+            columns: columns_of(&metric, kinds),
             name: stored.name,
         })
     }
 
-    /// Runs a stored metric over the window the caller asked for, resolved
-    /// against the wall clock, so a named range means the period it is named
-    /// after whether or not the data reaches that far.
+    async fn run_query_named(
+        &self,
+        query: &MetricQuery,
+        request: &WindowRequest,
+    ) -> Result<(RunResult, Vec<(String, ColumnKind)>), CustomError> {
+        let Some(named) = query.dataset() else {
+            let result = self.run_over_table(query, request, Utc::now()).await?;
+            return Ok((result, query.column_kinds(None, false)));
+        };
+        let (declaration, table) = self.ready_dataset(named).await?;
+        let result = self
+            .run_over_ready_dataset(query, &declaration, &table, request, Utc::now())
+            .await?;
+
+        Ok((result, query.column_kinds(Some(&declaration), false)))
+    }
+
     pub(crate) async fn run(
         &self,
         name: &DefinitionId,
         request: &WindowRequest,
     ) -> Result<RunResult, CustomError> {
-        let body = self.body_of(name).await?;
-
-        let metric: MetricQuery = serde_json::from_value(body).map_err(CustomError::Body)?;
-
-        let Some(named) = metric.dataset() else {
-            return self.run_over_table(&metric, request).await;
-        };
-
-        self.run_over_dataset(&metric, named, request).await
+        self.run_within(name, request, RowCap::Default).await
     }
 
-    /// Compiles a stored metric for a reader that orders and pages it, over
-    /// a window already resolved - the same one for every page of a walk.
-    /// Nothing is run.
+    pub(crate) async fn run_within(
+        &self,
+        name: &DefinitionId,
+        request: &WindowRequest,
+        rows: RowCap,
+    ) -> Result<RunResult, CustomError> {
+        let now = Utc::now();
+        let metric = self.metric_of(name).await?;
+
+        let mut metric = match metric {
+            Metric::Query(query) => query,
+            Metric::Composite(mut composite) => {
+                let children = self.children_of(&composite).await?;
+                let cap = rows.over(request, now, children.grain())?;
+                if let Some(cap) = cap.filter(|_| !composite.names_a_limit()) {
+                    composite.read_up_to(cap);
+                }
+                return self.run_composite(&composite, children, request, now).await;
+            }
+        };
+        let cap = rows.over(request, now, metric.pinned_grain())?;
+        if let Some(cap) = cap.filter(|_| !metric.names_a_limit()) {
+            metric.read_up_to(cap);
+        }
+
+        let Some(named) = metric.dataset() else {
+            return self.run_over_table(&metric, request, now).await;
+        };
+
+        self.run_over_dataset(&metric, named, request, now).await
+    }
+
     pub(crate) async fn prepare(
         &self,
         name: &DefinitionId,
         window: &Window,
+        links: &RecordLinks,
     ) -> Result<Prepared, CustomError> {
         let body = self.body_of(name).await?;
-        let metric: MetricQuery =
-            serde_json::from_value(body.clone()).map_err(CustomError::Body)?;
+        let metric = match Metric::parse(body.clone()).map_err(CustomError::Body)? {
+            Metric::Query(query) => query,
+            Metric::Composite(_) => return Err(CustomError::Composite(CompositeError::NoRecords)),
+        };
         let own_order = metric
             .own_order()
             .map(|(field, descending)| (field.to_owned(), descending));
@@ -207,13 +308,18 @@ impl<'a> MetricRuns<'a> {
                 .engine_of(metric.database(), metric.table_name())
                 .await
                 .map_err(CustomError::Run)?;
+            let relation = links
+                .relation_of(metric.database(), metric.table_name())
+                .filter(|_| !metric.groups_its_rows());
+            let carried = relation.map(RecordRelation::keys).unwrap_or_default();
             let compiled = metric
-                .compile_paged(self.metrics.people(), window, engine, None)
+                .compile_paged(self.metrics.people(), window, engine, None, &carried)
                 .map_err(CustomError::Compile)?;
             let bucketed = window.grain().is_some() && metric.has_clock().unwrap_or(false);
 
             return Ok(Prepared {
                 kinds: metric.column_kinds(None, bucketed),
+                labels: metric.labels(),
                 compiled,
                 own_order,
                 source: Source::Table {
@@ -221,6 +327,7 @@ impl<'a> MetricRuns<'a> {
                     table: metric.table_name().to_owned(),
                 },
                 body,
+                relation,
             });
         };
 
@@ -232,6 +339,7 @@ impl<'a> MetricRuns<'a> {
                 window,
                 TableEngine::Other,
                 Some(over),
+                &[],
             )
             .map_err(CustomError::Compile)?;
         let bucketed = window.grain().is_some()
@@ -239,18 +347,58 @@ impl<'a> MetricRuns<'a> {
 
         Ok(Prepared {
             kinds: metric.column_kinds(Some(&declaration), bucketed),
+            labels: metric.labels(),
             compiled,
             own_order,
             source: Source::Dataset { table },
             body,
+            relation: None,
         })
     }
 
-    /// Runs a metric over the warehouse table it names, as the table is.
+    async fn run_composite(
+        &self,
+        composite: &Composite,
+        mut children: Children,
+        request: &WindowRequest,
+        now: DateTime<Utc>,
+    ) -> Result<RunResult, CustomError> {
+        let window = Self::resolve(request, now)?.grained(children.grain());
+        children
+            .read_engines(self.metrics)
+            .await
+            .map_err(CustomError::Run)?;
+        let compiled = children
+            .compile(
+                composite,
+                self.metrics.people(),
+                &window,
+                self.datasets_database,
+            )
+            .map_err(CustomError::Composite)?;
+
+        let mut result = self
+            .metrics
+            .run(&compiled)
+            .await
+            .map_err(CustomError::Run)?;
+        result.clock = children.clock();
+        result.reached_limit |= reached(composite.imposed_limit(), &result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            composite.answers_one_row_per_bucket(),
+        );
+
+        Ok(result)
+    }
+
     async fn run_over_table(
         &self,
         metric: &MetricQuery,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
         metric.check_table().map_err(CustomError::Compile)?;
 
@@ -259,7 +407,7 @@ impl<'a> MetricRuns<'a> {
             .engine_of(metric.database(), metric.table_name())
             .await
             .map_err(CustomError::Run)?;
-        let window = Self::resolve(request)?;
+        let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_window(self.metrics.people(), &window, engine, None)
             .map_err(CustomError::Compile)?;
@@ -268,12 +416,17 @@ impl<'a> MetricRuns<'a> {
             .counted(metric, &compiled, request.is_ranged(), engine, None)
             .await?;
         result.clock = EffectiveClock::of_table(metric);
+        result.reached_limit |= reached(metric.imposed_limit(), &result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            metric.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
 
-    /// The rows of a compiled run, and beside them, for a ranged one, how many
-    /// rows the window left out. The two reads are independent.
     async fn counted(
         &self,
         metric: &MetricQuery,
@@ -293,20 +446,16 @@ impl<'a> MetricRuns<'a> {
         Ok(result)
     }
 
-    /// Runs a metric over the dataset it reads.
-    ///
-    /// The relation, where each value sits and which records count as one all
-    /// come from the declaration, so the metric contributes the question and
-    /// the dataset contributes everything about the records.
     async fn run_over_dataset(
         &self,
         metric: &MetricQuery,
         named: &str,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
         let (declaration, table) = self.ready_dataset(named).await?;
 
-        self.run_over_ready_dataset(metric, &declaration, &table, request)
+        self.run_over_ready_dataset(metric, &declaration, &table, request, now)
             .await
     }
 
@@ -316,10 +465,11 @@ impl<'a> MetricRuns<'a> {
         declaration: &Declaration,
         table: &str,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
         let over = self.over_of(declaration, table);
 
-        let window = Self::resolve(request)?;
+        let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_over(self.metrics.people(), &window, over)
             .map_err(CustomError::Compile)?;
@@ -334,24 +484,26 @@ impl<'a> MetricRuns<'a> {
             )
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
+        result.reached_limit |= reached(metric.imposed_limit(), &result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            metric.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
 
-    /// Runs a metric nobody stored: the assistant's own, written to answer one
-    /// question and kept nowhere.
     pub(crate) async fn answer(&self, metric: &MetricQuery) -> Result<RunResult, CustomError> {
         let Some(named) = metric.dataset() else {
             let unranged = WindowRequest::parse(None, None)
                 .map_err(|error| CustomError::Compile(error.into()))?;
 
-            return self.run_over_table(metric, &unranged).await;
+            return self.run_over_table(metric, &unranged, Utc::now()).await;
         };
         let (declaration, table) = self.ready_dataset(named).await?;
 
-        // Nobody stored this one, so nothing has checked it against the
-        // dataset yet. A query the declaration cannot answer is refused here
-        // rather than sent to the warehouse to fail there.
         let violations = answerable::check(metric, &declaration);
         if !violations.is_empty() {
             return Err(CustomError::Unanswerable(violations));
@@ -373,11 +525,71 @@ impl<'a> MetricRuns<'a> {
         Ok(result)
     }
 
-    /// The declaration and the table of a dataset that is ready to be read.
-    ///
-    /// A dataset that is absent, still being made or being removed answers
-    /// nothing: a run over it would read a table that is not there yet or is
-    /// about to go.
+    pub(crate) async fn declaration_of(
+        &self,
+        metric: &MetricQuery,
+    ) -> Result<Option<Declaration>, CustomError> {
+        let Some(named) = metric.dataset() else {
+            return Ok(None);
+        };
+        let (declaration, _) = self.ready_dataset(named).await?;
+
+        Ok(Some(declaration))
+    }
+
+    pub(crate) async fn reading(&self, metric: &MetricQuery) -> Result<Reading, CustomError> {
+        let Some(named) = metric.dataset() else {
+            metric.check_table().map_err(CustomError::Compile)?;
+            let engine = self
+                .metrics
+                .engine_of(metric.database(), metric.table_name())
+                .await
+                .map_err(CustomError::Run)?;
+
+            return Ok(Reading {
+                engine,
+                dataset: None,
+            });
+        };
+        let dataset = self.ready_dataset(named).await?;
+
+        Ok(Reading {
+            engine: TableEngine::Other,
+            dataset: Some(dataset),
+        })
+    }
+
+    pub(crate) async fn run_read(
+        &self,
+        reading: &Reading,
+        compile: impl FnOnce(
+            &People,
+            TableEngine,
+            Option<Over<'_>>,
+        ) -> Result<CompiledQuery, MetricQueryError>,
+    ) -> Result<RunResult, CustomError> {
+        let compiled = self.compile_read(reading, compile)?;
+
+        self.metrics.run(&compiled).await.map_err(CustomError::Run)
+    }
+
+    pub(crate) fn compile_read(
+        &self,
+        reading: &Reading,
+        compile: impl FnOnce(
+            &People,
+            TableEngine,
+            Option<Over<'_>>,
+        ) -> Result<CompiledQuery, MetricQueryError>,
+    ) -> Result<CompiledQuery, CustomError> {
+        let over = reading
+            .dataset
+            .as_ref()
+            .map(|(declaration, table)| self.over_of(declaration, table));
+
+        compile(self.metrics.people(), reading.engine, over).map_err(CustomError::Compile)
+    }
+
     async fn ready_dataset(&self, named: &str) -> Result<(Declaration, String), CustomError> {
         let ready = datasets::ready(self.datasets, named)
             .await
@@ -411,14 +623,71 @@ fn missing_metric(id: &DefinitionId) -> CustomError {
     }
 }
 
-/// What a definition says its rows hold, given the declaration of the
-/// dataset it reads, when it reads one.
-fn columns_of(metric: &MetricQuery, declaration: Option<&Declaration>) -> Columns {
+// INVARIANT: periods find their rows by the bucket each row holds, so they read the buckets before the opening one takes its label.
+fn bucketed(window: &Window, now: DateTime<Utc>, result: &mut RunResult, one_row_per_period: bool) {
+    result.periods = periods_of(window, now, result, one_row_per_period);
+    label_opening_bucket(window, result);
+}
+
+fn periods_of(
+    window: &Window,
+    now: DateTime<Utc>,
+    result: &RunResult,
+    one_row_per_period: bool,
+) -> Option<RunPeriods> {
+    let at = result
+        .columns
+        .iter()
+        .position(|column| column == BUCKET_COLUMN)?;
+    let buckets: Vec<Option<DateTime<Utc>>> = result
+        .rows
+        .iter()
+        .map(|row| row.get(at)?.as_str().and_then(moment))
+        .collect();
+
+    let periods = window.periods(now, &buckets)?;
+
+    Some(RunPeriods::of(periods, one_row_per_period))
+}
+
+fn label_opening_bucket(window: &Window, result: &mut RunResult) {
+    let Some(at) = result
+        .columns
+        .iter()
+        .position(|column| column == BUCKET_COLUMN)
+    else {
+        return;
+    };
+
+    for row in &mut result.rows {
+        let Some(serde_json::Value::String(text)) = row.get_mut(at) else {
+            continue;
+        };
+        let Some(bucket) = moment(text) else {
+            continue;
+        };
+        let label = window.label_of(bucket);
+        if label != bucket && text.is_char_boundary(DATE_CHARS) {
+            text.replace_range(..DATE_CHARS, &label.format("%Y-%m-%d").to_string());
+        }
+    }
+}
+
+fn reached(imposed_limit: Option<u32>, result: &RunResult) -> bool {
+    imposed_limit
+        .and_then(|limit| usize::try_from(limit).ok())
+        .is_some_and(|limit| result.rows.len() >= limit)
+}
+
+fn columns_of(metric: &Metric, kinds: Vec<(String, ColumnKind)>) -> Columns {
     Columns {
-        kinds: metric.column_kinds(declaration, false),
+        kinds,
         groups: metric.groups().to_vec(),
         imposed_limit: metric
             .imposed_limit()
             .and_then(|limit| usize::try_from(limit).ok()),
     }
 }
+
+#[cfg(test)]
+mod tests;

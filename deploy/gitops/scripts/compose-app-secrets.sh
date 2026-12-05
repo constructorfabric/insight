@@ -13,8 +13,8 @@
 #
 # Rather than seal them as static manifests (which would need re-sealing
 # every password rotation), we compose them at deploy time from the
-# already-sealed `insight-db-creds`. Idempotent — `kubectl apply`
-# overwrites on each run.
+# already-sealed `insight-db-creds`. Idempotent — each run replaces the
+# whole Secret (see put_secret).
 #
 # Inputs (env vars):
 #   ENV           required — selects environments/$ENV/values.yaml
@@ -28,11 +28,10 @@
 #   .identityResolution.databaseName (defaults to "identity")
 #   .insightV3Core.existingSecret (optional; when set, compose that Secret and
 #                                  require insight-v3-core-token to exist)
-#   .global.tenantDefaultId      (optional; empty disables the resolver
-#                                 on both identity-resolution and
-#                                 analytics. Single source of truth for
-#                                 the single-tenant UUID — matches the
-#                                 chart's `global.tenantDefaultId` knob.)
+#   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
+#                                 a lowercase UUID — the chart's single tenant
+#                                 source. The keys that used to copy it are
+#                                 refused.)
 #   .identityUrl                 (optional; the identity URL ANALYTICS calls.
 #                                 Empty = the default
 #                                 `http://<release>-identity-resolution:8082`.
@@ -86,9 +85,20 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
 CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
-TENANT_DEFAULT=$(yq -r '.global.tenantDefaultId          // ""' "$VALUES")
+TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
+for removed in .global.tenantDefaultId .ingestion.reconcile.tenantId .identityResolution.seed.tenantDefaultId; do
+  if [ -n "$(yq -r "${removed} // \"\"" "$VALUES")" ]; then
+    echo "ERROR: ${removed#.} is removed in $VALUES — the tenant is set once, in authenticator.oidc.defaultTenantId, as a lowercase UUID" >&2
+    exit 1
+  fi
+done
+if ! [[ "$TENANT_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  echo "ERROR: authenticator.oidc.defaultTenantId in $VALUES must be the install's tenant as a lowercase UUID (got '$TENANT_ID')" >&2
+  exit 1
+fi
 IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN=$(yq -r '.identityResolution.bootstrapAdminPersonId // ""' "$VALUES")
 IDENTITY_RESOLUTION_DB=$(yq -r '.identityResolution.databaseName // "identity"' "$VALUES")
 CORE_DB=$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")
@@ -98,6 +108,7 @@ CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_r
 # see AUTHENTICATOR_IDENTITY_URL below.
 IDENTITY_URL=$(yq -r '.identityUrl // ""' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
+ANALYTICS_URL="http://${RELEASE}-analytics:8081"
 
 # The authenticator's login-bootstrap resolve
 # (GET /internal/persons/by-external-id / by-email-override) only exists on
@@ -150,11 +161,6 @@ AUTH_REDIRECT_URI=$(render_tpl "$(yq -r '.authenticator.oidc.redirectUri // ""' 
 # splits it back into a list). Default matches the config default; an IdP that
 # only issues a refresh token WITH offline_access (e.g. Entra) adds it here.
 AUTH_SCOPES=$(yq -r '(.authenticator.oidc.scopes // ["openid","email","profile"]) | join(" ")' "$VALUES")
-# Tenant sourcing: the id_token claim naming the single tenant (`tenant_id` on
-# Keycloak, `tid` on Entra) and the fallback for a claim-less IdP
-# (e.g. Okta). Empty fallback = fail closed downstream.
-AUTH_TENANT_CLAIM=$(     yq -r '.authenticator.oidc.tenantClaim     // "tenant_id"' "$VALUES")
-AUTH_DEFAULT_TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
 # Which question the login bootstrap asks to find the person: `external_id`
 # (default) resolves by the IdP's own stable user id under source_type;
 # `email` resolves by the token's `email` claim against the ROSTER's addresses
@@ -179,7 +185,6 @@ AUTH_EXTERNAL_ID_CLAIM=$(yq -r '.authenticator.oidc.externalIdClaim // "sub"' "$
 AUTH_PROVISION_ON_LOGIN=$(yq -r '.authenticator.oidc.provisionOnLogin // false' "$VALUES")
 # `__override` view-as login (insight#1941/#1944) — dev/demo stands ONLY.
 AUTH_OVERRIDE_ENABLED=$(yq -r '.authenticator.overrideEnabled // false' "$VALUES")
-AUTH_EXPERIMENTS_ENABLED=$(yq -r '.authenticator.experimentsEnabled // false' "$VALUES")
 # The authn-tls discovery FQDN — the minted token `iss` and downstream issuer.
 GATEWAY_ISSUER="https://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8443"
 GATEWAY_JWKS_URL="http://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8083/.well-known/jwks.json"
@@ -308,7 +313,20 @@ else
 fi
 
 # ── Compose + apply ──
-# kubectl apply -f - reads stdin; the YAML never lands on disk.
+# put_secret <name> reads the manifest from stdin; the YAML never lands on disk.
+# It replaces the whole object instead of `kubectl apply`: apply does not delete
+# a key dropped from stringData, so a removed config field stays in the live
+# Secret and a deny_unknown_fields gear refuses to start.
+put_secret() {
+  local manifest
+  manifest=$(cat)
+  if kubectl -n "$NS_APP" get secret "$1" >/dev/null 2>&1; then
+    printf '%s\n' "$manifest" | kubectl -n "$NS_APP" replace -f - >/dev/null
+  else
+    printf '%s\n' "$manifest" | kubectl -n "$NS_APP" create -f - >/dev/null
+  fi
+}
+
 {
   cat <<EOF
 apiVersion: v1
@@ -340,9 +358,11 @@ stringData:
   APP__gears__analytics__config__identity_url: "${IDENTITY_URL}"
   APP__gears__analytics__config__redis_url: "${REDIS_URL}"
 EOF
-} | kubectl -n "$NS_APP" apply -f - >/dev/null
+} | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
+# The scoring credential is set only with insightV3Core.serviceKey.secret: a
+# token endpoint without the mounted key stops the pod at start.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \
@@ -353,12 +373,17 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_name="${CH_CLUSTER_NAME}" \
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
     --from-literal=APP__gears__insight_v3_core__config__identity_url="${IDENTITY_URL}" \
+    --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
+    --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
+    ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
     --dry-run=client -o yaml \
-    | kubectl -n "$NS_APP" apply -f - >/dev/null
-  kubectl -n "$NS_APP" annotate secret "$CORE_CONFIG_SECRET" \
-    helm.sh/resource-policy=keep --overwrite >/dev/null
+    | kubectl annotate --local -f - helm.sh/resource-policy=keep -o yaml \
+    | put_secret "$CORE_CONFIG_SECRET"
   echo "composed → $NS_APP/$CORE_CONFIG_SECRET"
 fi
 
@@ -384,8 +409,6 @@ stringData:
   APP__gears__authenticator__config__idp__issuer_url: "${AUTH_IDP_ISSUER}"
   APP__gears__authenticator__config__idp__client_id: "${AUTH_CLIENT_ID}"
   APP__gears__authenticator__config__idp__client_secret: "${AUTH_CLIENT_SECRET}"
-  APP__gears__authenticator__config__idp__tenant_claim: "${AUTH_TENANT_CLAIM}"
-  APP__gears__authenticator__config__idp__default_tenant_id: "${AUTH_DEFAULT_TENANT_ID}"
   APP__gears__authenticator__config__idp__source_type: "${AUTH_SOURCE_TYPE}"
   APP__gears__authenticator__config__idp__external_id_claim: "${AUTH_EXTERNAL_ID_CLAIM}"
   APP__gears__authenticator__config__idp__provision_on_login: "${AUTH_PROVISION_ON_LOGIN}"
@@ -393,7 +416,6 @@ stringData:
   APP__gears__authenticator__config__oidc_scopes: "${AUTH_SCOPES}"
   APP__gears__authenticator__config__service_tokens__audience: "${AUTH_TOKEN_AUD}"
   APP__gears__authenticator__config__override_enabled: "${AUTH_OVERRIDE_ENABLED}"
-  APP__gears__authenticator__config__experiments_enabled: "${AUTH_EXPERIMENTS_ENABLED}"
 EOF
   # The resolution mode, emitted ONLY when it is not the gear's own default.
   #
@@ -409,7 +431,7 @@ EOF
   if [ "$AUTH_RESOLVE_BY" = "email" ]; then
     echo "  APP__gears__authenticator__config__idp__resolve_by: \"email\""
   fi
-} | kubectl -n "$NS_APP" apply -f - >/dev/null
+} | put_secret insight-authenticator-config
 echo "composed → $NS_APP/insight-authenticator-config"
 
 # `insight-identity-resolution-config` carries the identity-resolution
@@ -438,13 +460,11 @@ stringData:
 EOF
   # First-admin bootstrap inputs (migrate hook Job): mirror the
   # chart-side block in charts/insight/templates/secrets.yaml.
-  if [ -n "$TENANT_DEFAULT" ] && [ "$TENANT_DEFAULT" != "null" ]; then
-    echo "  APP__gears__identity_resolution__config__tenant_default_id: \"${TENANT_DEFAULT}\""
-  fi
+  echo "  APP__gears__identity_resolution__config__tenant_default_id: \"${TENANT_ID}\""
   if [ -n "$IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN" ] && [ "$IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN" != "null" ]; then
     echo "  APP__gears__identity_resolution__config__bootstrap_admin_person_id: \"${IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN}\""
   fi
-} | kubectl -n "$NS_APP" apply -f - >/dev/null
+} | put_secret insight-identity-resolution-config
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
 # Don't echo any of the passwords; clear the shell env explicitly.

@@ -1,13 +1,50 @@
-use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Utc};
+mod grain;
+mod periods;
+
+use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) enum Grain {
-    Hour,
-    Day,
-    Week,
-    Month,
+pub(crate) use grain::Grain;
+pub(crate) use periods::Period;
+
+const NAIVE_INSTANTS: [&str; 2] = ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"];
+
+const PRESETS: [(&str, RequestedRange); 7] = [
+    ("PDC", RequestedRange::PreviousDay),
+    (
+        "P7D",
+        RequestedRange::RollingDays {
+            days: 7,
+            grain: Grain::Day,
+        },
+    ),
+    (
+        "P30D",
+        RequestedRange::RollingDays {
+            days: 30,
+            grain: Grain::Day,
+        },
+    ),
+    ("PMC", RequestedRange::PreviousMonth),
+    ("PQC", RequestedRange::PreviousQuarter),
+    (
+        "P1Y",
+        RequestedRange::RollingDays {
+            days: 365,
+            grain: Grain::Month,
+        },
+    ),
+    ("inf", RequestedRange::AllTime),
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Grid {
+    pub(crate) from: DateTime<Utc>,
+    pub(crate) to: DateTime<Utc>,
+    pub(crate) grain: Grain,
+    pub(crate) buckets: u32,
+    pub(crate) rows_per_series: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -19,13 +56,23 @@ pub(crate) enum Bounds {
     },
 }
 
-/// The window a run reads over.
-///
-/// A caller who named no range gets [`Window::Unwindowed`], which is not the
-/// same as an unbounded one they did name: `inf` buckets its rows and leaves
-/// out the undated, and a maximum range refuses it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct AskedRange(Bounds);
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(from = "DecodedWindow")]
 pub(crate) enum Window {
+    Unwindowed,
+    Requested {
+        bounds: Bounds,
+        grain: Option<Grain>,
+        #[serde(skip_serializing)]
+        asked: AskedRange,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+enum DecodedWindow {
     Unwindowed,
     Requested {
         bounds: Bounds,
@@ -33,7 +80,33 @@ pub(crate) enum Window {
     },
 }
 
+impl From<DecodedWindow> for Window {
+    fn from(decoded: DecodedWindow) -> Self {
+        match decoded {
+            DecodedWindow::Unwindowed => Self::Unwindowed,
+            // SAFETY: a drilldown cursor holds a window from the client. The maximum
+            // of a decoded window applies to the bounds that it reads.
+            DecodedWindow::Requested { bounds, grain } => Self::Requested {
+                bounds,
+                grain,
+                asked: AskedRange(bounds),
+            },
+        }
+    }
+}
+
+const EPOCH_INSTANT: Bounds = Bounds::Finite {
+    from: DateTime::UNIX_EPOCH,
+    to: DateTime::UNIX_EPOCH,
+};
+
 impl Window {
+    pub(crate) const EMPTY: Self = Self::Requested {
+        bounds: EPOCH_INSTANT,
+        grain: Some(Grain::Day),
+        asked: AskedRange(EPOCH_INSTANT),
+    };
+
     pub(crate) fn legacy() -> Self {
         Self::Unwindowed
     }
@@ -41,10 +114,29 @@ impl Window {
     pub(crate) fn unbucketed(self) -> Self {
         match self {
             Self::Unwindowed => Self::Unwindowed,
-            Self::Requested { bounds, .. } => Self::Requested {
+            Self::Requested { bounds, asked, .. } => Self::Requested {
                 bounds,
                 grain: None,
+                asked,
             },
+        }
+    }
+
+    pub(crate) fn grained(self, pin: Option<Grain>) -> Self {
+        match (self, pin) {
+            (
+                Self::Requested {
+                    bounds,
+                    grain: Some(_),
+                    asked,
+                },
+                Some(pin),
+            ) => Self::Requested {
+                bounds,
+                grain: Some(pin),
+                asked,
+            },
+            (window, _) => window,
         }
     }
 
@@ -53,6 +145,78 @@ impl Window {
             Self::Unwindowed => None,
             Self::Requested { grain, .. } => *grain,
         }
+    }
+
+    pub(crate) fn grid(&self) -> Result<Option<Grid>, WindowError> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, to },
+            grain: Some(grain),
+            ..
+        } = *self
+        else {
+            return Ok(None);
+        };
+
+        let start = grain.start_of(from).ok_or(WindowError::Overflow)?;
+        let partial = start != from;
+        let first = if partial {
+            grain.end(start).ok_or(WindowError::Overflow)?
+        } else {
+            from
+        };
+        let last_instant = DateTime::from_timestamp_millis(to.timestamp_millis().saturating_sub(1))
+            .ok_or(WindowError::Overflow)?;
+        let last = grain.start_of(last_instant).ok_or(WindowError::Overflow)?;
+        let buckets = if last < first {
+            0
+        } else {
+            u32::try_from(grain.steps(first, last).saturating_add(1))
+                .map_err(|_| WindowError::Overflow)?
+        };
+
+        Ok(Some(Grid {
+            from: first,
+            to,
+            grain,
+            buckets,
+            rows_per_series: buckets.saturating_add(u32::from(partial)),
+        }))
+    }
+
+    pub(crate) fn label_of(&self, bucket: DateTime<Utc>) -> DateTime<Utc> {
+        self.opening_day().map_or(bucket, |day| bucket.max(day))
+    }
+
+    fn opening_day(&self) -> Option<DateTime<Utc>> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, .. },
+            grain: Some(_),
+            ..
+        } = *self
+        else {
+            return None;
+        };
+
+        Grain::Day.start_of(from)
+    }
+
+    pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {
+        let Self::Requested { bounds, grain, .. } = self else {
+            return Some(self);
+        };
+        let (from, to) = match bounds {
+            Bounds::Unbounded => (start, end),
+            Bounds::Finite { from, to } => (from.max(start), to.min(end)),
+        };
+
+        let narrowed = Bounds::Finite { from, to };
+
+        // INVARIANT: the maximum applies to the bounds a narrowed window reads, as for a window that a cursor carries.
+        (from < to).then_some(Self::Requested {
+            bounds: narrowed,
+            grain,
+            asked: AskedRange(narrowed),
+        })
     }
 }
 
@@ -68,24 +232,9 @@ pub(crate) enum RequestedRange {
 
 impl RequestedRange {
     pub(crate) fn parse(value: &str) -> Result<Self, WindowError> {
-        match value {
-            "PDC" => Ok(Self::PreviousDay),
-            "P7D" => Ok(Self::RollingDays {
-                days: 7,
-                grain: Grain::Day,
-            }),
-            "P30D" => Ok(Self::RollingDays {
-                days: 30,
-                grain: Grain::Day,
-            }),
-            "PMC" => Ok(Self::PreviousMonth),
-            "PQC" => Ok(Self::PreviousQuarter),
-            "P1Y" => Ok(Self::RollingDays {
-                days: 365,
-                grain: Grain::Month,
-            }),
-            "inf" => Ok(Self::AllTime),
-            _ => Self::parse_interval(value),
+        match PRESETS.iter().find(|(token, _)| *token == value) {
+            Some((_, preset)) => Ok(*preset),
+            None => Self::parse_interval(value),
         }
     }
 
@@ -107,9 +256,37 @@ impl RequestedRange {
     }
 
     pub(crate) fn resolve(&self, now: DateTime<Utc>) -> Result<Window, WindowError> {
+        let bounds = self.bounds(now)?;
+
         Ok(Window::Requested {
-            bounds: self.bounds(now)?,
+            bounds,
             grain: Some(self.grain()),
+            asked: AskedRange(bounds),
+        })
+    }
+
+    fn resolve_previous(self, now: DateTime<Utc>) -> Result<Window, WindowError> {
+        let asked = self.bounds(now)?;
+        let Bounds::Finite { from, to } = asked else {
+            return Err(WindowError::NoPreviousPeriod);
+        };
+        let earlier = match self {
+            Self::PreviousMonth => from.checked_sub_months(Months::new(1)),
+            Self::PreviousQuarter => from.checked_sub_months(Months::new(3)),
+            Self::PreviousDay
+            | Self::RollingDays { .. }
+            | Self::AllTime
+            | Self::Interval { .. } => from.checked_sub_signed(to.signed_duration_since(from)),
+        }
+        .ok_or(WindowError::Overflow)?;
+
+        Ok(Window::Requested {
+            bounds: Bounds::Finite {
+                from: earlier,
+                to: from,
+            },
+            grain: Some(self.grain()),
+            asked: AskedRange(asked),
         })
     }
 
@@ -157,7 +334,6 @@ impl RequestedRange {
                     .ok_or(WindowError::Overflow)?;
                 (midnight(previous)?, midnight(this_quarter)?)
             }
-            // Both answered above, before the clock was needed.
             Self::AllTime | Self::Interval { .. } => return Ok(Bounds::Unbounded),
         };
 
@@ -176,12 +352,29 @@ impl RequestedRange {
     }
 }
 
-fn canonical_date(value: &str) -> Option<NaiveDate> {
+pub(crate) fn canonical_date(value: &str) -> Option<NaiveDate> {
     if value.len() != 10 {
         return None;
     }
     let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
     (parsed.format("%Y-%m-%d").to_string() == value).then_some(parsed)
+}
+
+pub(crate) fn moment(text: &str) -> Option<DateTime<Utc>> {
+    if let Ok(moment) = DateTime::parse_from_rfc3339(text) {
+        return Some(moment.to_utc());
+    }
+    if let Some(naive) = NAIVE_INSTANTS
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
+    {
+        return Some(naive.and_utc());
+    }
+
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .and_then(|day| day.and_hms_opt(0, 0, 0))
+        .map(|midnight| midnight.and_utc())
 }
 
 fn grain_for_days(days: i64) -> Grain {
@@ -200,12 +393,11 @@ fn midnight(date: NaiveDate) -> Result<DateTime<Utc>, WindowError> {
         .and_utc())
 }
 
-/// What a caller asked a run for, before any data is read. Naming no
-/// range asks for the legacy window: unbounded, unbucketed and UTC.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WindowRequest {
     range: Option<RequestedRange>,
     bucketed: bool,
+    previous: bool,
 }
 
 impl WindowRequest {
@@ -213,7 +405,18 @@ impl WindowRequest {
         Ok(Self {
             range: range.map(RequestedRange::parse).transpose()?,
             bucketed: bucketed.unwrap_or(true),
+            previous: false,
         })
+    }
+
+    pub(crate) fn previous(self) -> Result<Self, WindowError> {
+        match self.range {
+            None | Some(RequestedRange::AllTime) => Err(WindowError::NoPreviousPeriod),
+            Some(_) => Ok(Self {
+                previous: true,
+                ..self
+            }),
+        }
     }
 
     pub(crate) fn is_ranged(&self) -> bool {
@@ -225,7 +428,11 @@ impl WindowRequest {
             return Ok(Window::legacy());
         };
 
-        let window = range.resolve(now)?;
+        let window = if self.previous {
+            range.resolve_previous(now)?
+        } else {
+            range.resolve(now)?
+        };
 
         Ok(if self.bucketed {
             window
@@ -264,15 +471,9 @@ impl MaximumRange {
         }
     }
 
-    /// Whether this cap admits the window. A run that named no range is
-    /// not capped.
-    pub(crate) fn allows(self, window: &Window) -> bool {
-        let Window::Requested { bounds, .. } = window else {
-            return true;
-        };
-        let (from, to) = match *bounds {
-            Bounds::Unbounded => return false,
-            Bounds::Finite { from, to } => (from, to),
+    pub(crate) fn allows(self, asked: AskedRange) -> bool {
+        let AskedRange(Bounds::Finite { from, to }) = asked else {
+            return false;
         };
 
         let from = from.date_naive();
@@ -297,6 +498,10 @@ pub(crate) enum WindowError {
     Maximum(String),
     #[error("time range arithmetic overflowed")]
     Overflow,
+    #[error(
+        "a previous period needs a bounded range; this run names no range, or the unbounded `inf`"
+    )]
+    NoPreviousPeriod,
 }
 
 #[cfg(test)]

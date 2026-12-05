@@ -1,16 +1,11 @@
-//! Naming a person from the mirrored identity rows.
-//!
-//! Two shapes over one aggregate: [`named_persons`] for a read model that joins
-//! names onto rows it already reads out of ClickHouse, and [`lookup`] for one
-//! that holds its rows elsewhere and needs names for a page of ids.
-
 use std::collections::HashMap;
 
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
-/// A `person_id → display_name / username` relation for one tenant, taking one
-/// bound tenant parameter.
+use insight_clickhouse::{Error, ScopedQuery};
+
 pub(crate) fn named_persons() -> String {
     format!("({})", aggregate(""))
 }
@@ -23,38 +18,35 @@ pub(crate) struct PersonName {
     pub(crate) username: String,
 }
 
-/// Names for exactly these people.
-///
-/// A failed lookup names nobody rather than failing the caller's read: the rows
-/// being named are the thing on screen.
 pub(crate) async fn lookup(
     ch: &insight_clickhouse::Client,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     ids: &[Uuid],
 ) -> HashMap<Uuid, PersonName> {
-    lookup_bounded(ch, tenant, ids, |query| query).await
+    lookup_bounded(ch, ctx, ids, Ok).await
 }
 
-/// The same lookup under the caller's own resource limits.
-///
-/// A read that names rows on a bounded surface has to be bounded too: the
-/// aggregate scans the identity journal, which carries no index on the tenant.
 pub(crate) async fn lookup_bounded(
     ch: &insight_clickhouse::Client,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     ids: &[Uuid],
-    bound: impl FnOnce(clickhouse::query::Query) -> clickhouse::query::Query,
+    bound: impl FnOnce(ScopedQuery) -> Result<ScopedQuery, Error>,
 ) -> HashMap<Uuid, PersonName> {
     if ids.is_empty() {
         return HashMap::new();
     }
 
-    match bound(ch.query(&aggregate(" AND person_id IN ?")))
-        .bind(tenant.to_string())
-        .bind(ids)
-        .fetch_all::<PersonName>()
-        .await
-    {
+    let names = async {
+        ch.scoped(ctx)?
+            .query(&aggregate(" AND person_id IN ?"))
+            .and_then(bound)?
+            .bind(ctx.subject_tenant_id().to_string())
+            .bind(ids)
+            .fetch_all::<PersonName>()
+            .await
+            .map_err(Error::from)
+    };
+    match names.await {
         Ok(found) => by_person(found),
         Err(error) => {
             tracing::warn!(error = %error, "naming people from the identity rows failed");
@@ -65,7 +57,6 @@ pub(crate) async fn lookup_bounded(
 
 #[cfg(test)]
 impl PersonName {
-    /// The id is the map key, so a name a caller stands up carries none.
     pub(crate) fn named(display_name: &str, username: &str) -> Self {
         Self {
             person_id: Uuid::nil(),
@@ -85,11 +76,6 @@ fn by_person(found: Vec<PersonName>) -> HashMap<Uuid, PersonName> {
 /// INVARIANT: every selected name coalesces to `''`. A `nullIf` left uncovered
 /// makes the column `Nullable(String)`, which the row type refuses to decode —
 /// and the refusal surfaces only against a real server.
-///
-/// INVARIANT: `person` narrows the rows the aggregate runs over, so it belongs
-/// before the `GROUP BY` — after it, the argMax state is built for the whole
-/// tenant and then discarded. The identity log carries no index on the tenant,
-/// which makes that the difference between a scan and a seek.
 fn aggregate(person: &str) -> String {
     format!(
         "SELECT person_id, \
@@ -129,9 +115,8 @@ mod tests {
 
     #[tokio::test]
     async fn nobody_to_name_asks_the_server_nothing() {
-        // The client points at a closed port: reaching the network here would
-        // fail rather than return empty.
-        let names = lookup(&offline_client(), Uuid::now_v7(), &[]).await;
+        let ctx = crate::domain::metric_results::test_ctx(Uuid::now_v7());
+        let names = lookup(&offline_client(), &ctx, &[]).await;
 
         assert!(names.is_empty());
     }
@@ -169,9 +154,6 @@ mod tests {
         assert_eq!(aggregate(" AND person_id IN ?").matches('?').count(), 2);
     }
 
-    /// A `nullIf` the outer `coalesce` does not cover leaves the column
-    /// `Nullable(String)`, and the row type decodes it as `String` — a mismatch
-    /// no offline test sees, because it is raised by the server.
     #[test]
     fn every_name_the_aggregate_selects_is_never_null() {
         let sql: String = named_persons()

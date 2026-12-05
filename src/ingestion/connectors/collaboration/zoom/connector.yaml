@@ -39,7 +39,7 @@ definitions:
                   response.get('error_description') or response.get('error') }}
                   (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                   and its account id, client id and client secret.
-        expiration_duration: PT1H
+        expiration_duration: PT50M
         session_token_path:
           - access_token
         request_authentication:
@@ -137,7 +137,7 @@ streams:
                     response.get('error_description') or response.get('error') }}
                     (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                     and its account id, client id and client secret.
-          expiration_duration: PT1H
+          expiration_duration: PT50M
           session_token_path:
             - access_token
           request_authentication:
@@ -298,11 +298,11 @@ streams:
             type:
               - string
               - "null"
-          tenant_id:
+          insight_tenant_id:
             type:
               - string
               - "null"
-          source_id:
+          insight_source_id:
             type:
               - string
               - "null"
@@ -324,11 +324,11 @@ streams:
         fields:
           - type: AddedFieldDefinition
             path:
-              - tenant_id
+              - insight_tenant_id
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
             path:
-              - source_id
+              - insight_source_id
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path:
@@ -372,7 +372,7 @@ streams:
                     response.get('error_description') or response.get('error') }}
                     (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                     and its account id, client id and client secret.
-          expiration_duration: PT1H
+          expiration_duration: PT50M
           session_token_path:
             - access_token
           request_authentication:
@@ -578,11 +578,11 @@ streams:
             type:
               - number
               - "null"
-          tenant_id:
+          insight_tenant_id:
             type:
               - string
               - "null"
-          source_id:
+          insight_source_id:
             type:
               - string
               - "null"
@@ -605,11 +605,11 @@ streams:
         fields:
           - type: AddedFieldDefinition
             path:
-              - tenant_id
+              - insight_tenant_id
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
             path:
-              - source_id
+              - insight_source_id
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path:
@@ -676,7 +676,7 @@ streams:
                               response.get('error_description') or response.get('error') }}
                               (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                               and its account id, client id and client secret.
-                    expiration_duration: PT1H
+                    expiration_duration: PT50M
                     session_token_path:
                       - access_token
                     request_authentication:
@@ -811,7 +811,7 @@ streams:
                     response.get('error_description') or response.get('error') }}
                     (error={{ response.get('error') }}). Check the Server-to-Server OAuth app
                     and its account id, client id and client secret.
-          expiration_duration: PT1H
+          expiration_duration: PT50M
           session_token_path:
             - access_token
           request_authentication:
@@ -1096,11 +1096,11 @@ streams:
             type:
               - boolean
               - "null"
-          tenant_id:
+          insight_tenant_id:
             type:
               - string
               - "null"
-          source_id:
+          insight_source_id:
             type:
               - string
               - "null"
@@ -1131,11 +1131,11 @@ streams:
         fields:
           - type: AddedFieldDefinition
             path:
-              - tenant_id
+              - insight_tenant_id
             value: "{{ config['insight_tenant_id'] }}"
           - type: AddedFieldDefinition
             path:
-              - source_id
+              - insight_source_id
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
             path:

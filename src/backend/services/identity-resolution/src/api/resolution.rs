@@ -1,16 +1,10 @@
-//! Operator identity corrections — write surface.
-//!
-//! Four verbs over the account-to-person binding: bind (single or bulk), merge,
-//! detach, exclude. Each appends binding observations to `persons` under the
-//! calling operator and journals the call in `operations`; nothing is updated or
-//! deleted. Admin-gated like the rest of the operator surface.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::Extension;
 use axum::response::IntoResponse;
+use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -21,32 +15,25 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::comma_list::{self, CommaListError, ListSpec};
 use super::error::CorrectionError;
-use super::gate::require_admin;
-use super::listing;
+use super::gate::Operator;
+use super::listing::{self, CursorKind, PageLimit};
 use super::source_set::SourceSet;
 use crate::domain::person_card::{self, PersonCard};
-use crate::domain::resolution::{self, EXCLUDED_PERSON, Target, Verb};
+use crate::domain::resolution::{self, BindTarget, EXCLUDED_PERSON, Target, Verb};
 use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, Review};
-use crate::domain::seed::{KnownBinding, SourceAccountKey};
+use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo, seed_repo};
 use crate::infra::identity_evidence::{
-    AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
+    self, AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
 };
 
 const DEFAULT_ACCOUNT_SEARCH_LIMIT: u64 = 20;
 const MAX_ACCOUNT_SEARCH_LIMIT: u64 = 100;
 
-/// A trail is read, not paged: enough calls to cover any account's history
-/// without letting one response grow without bound.
 const MAX_ACCOUNT_OPERATIONS: u64 = 50;
 
-/// How many accounts one bulk call may carry — a prepared matching table is
-/// pasted by a human, not streamed.
 pub(super) const MAX_BULK_ITEMS: usize = 1_000;
 
-/// The ceiling `reason` carries on the grant routes, applied to the other
-/// free-text field an operator writes. Not a column limit: `request_json` is
-/// JSON, and the journal takes whatever it is given.
 const MAX_COMMENT_LEN: usize = 500;
 
 /// A source-native account, as named by the caller.
@@ -141,17 +128,12 @@ pub struct CorrectionResponse {
 }
 impl toolkit::api::api_dto::ResponseApiDto for CorrectionResponse {}
 
-/// `POST /v1/resolution/bind` — attach accounts to persons (also the confirm
-/// act: binding an account to the person automation already gave it records the
-/// operator's decision and clears it from review).
 pub async fn bind(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
     reject_long_comment(&req.comment)?;
     reject_empty(req.bindings.is_empty(), "bindings")?;
     reject_oversized(req.bindings.len())?;
@@ -161,8 +143,6 @@ pub async fn bind(
     for item in &req.bindings {
         let account = SourceAccountKey::from(&item.account);
 
-        // One call naming an account twice has no answer: which person wins is
-        // the caller's contradiction to resolve, not ours to guess.
         if !seen.insert(account.clone()) {
             return Err(invalid(
                 "bindings",
@@ -173,22 +153,18 @@ pub async fn bind(
             ));
         }
 
-        reject_excluded_person(item.person_id, "person_id")?;
-        require_known_person(&state.db, tenant, item.person_id).await?;
-        targets.push(Target {
-            account,
-            person_id: item.person_id,
-        });
+        let person = bind_target(item.person_id, "person_id")?;
+        require_known_person(&state.db, &ctx, item.person_id).await?;
+        targets.push(Target { account, person });
     }
 
     let response = apply_correction(
         &state,
-        tenant,
-        operator,
+        &ctx,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Bind,
-            // Heterogeneous bulk detail is in the per-account list either way.
             target_person_id: req.bindings[0].person_id,
             comment: &req.comment,
         },
@@ -198,16 +174,12 @@ pub async fn bind(
     Ok(Json(response))
 }
 
-/// `POST /v1/resolution/merge` — declare two persons one human; every account of
-/// the absorbed person is rebound to the survivor.
 pub async fn merge(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
     reject_long_comment(&req.comment)?;
     if req.source_person_id == req.target_person_id {
         return Err(invalid(
@@ -215,26 +187,26 @@ pub async fn merge(
             "source and target are the same person",
         ));
     }
-    reject_excluded_person(req.source_person_id, "source_person_id")?;
-    reject_excluded_person(req.target_person_id, "target_person_id")?;
-    require_known_person(&state.db, tenant, req.source_person_id).await?;
-    require_known_person(&state.db, tenant, req.target_person_id).await?;
+    bind_target(req.source_person_id, "source_person_id")?;
+    let target = bind_target(req.target_person_id, "target_person_id")?;
+    require_known_person(&state.db, &ctx, req.source_person_id).await?;
+    require_known_person(&state.db, &ctx, req.target_person_id).await?;
 
-    let accounts = resolution_repo::accounts_of_person(&state.db, tenant, req.source_person_id)
+    let accounts = resolution_repo::accounts_of_person(&state.db, &ctx, req.source_person_id)
         .await
         .map_err(|e| internal(&e, "failed to read the person's accounts"))?;
     let targets = accounts
         .into_iter()
         .map(|account| Target {
             account,
-            person_id: req.target_person_id,
+            person: target,
         })
         .collect();
 
     let outcome = apply_correction(
         &state,
-        tenant,
-        operator,
+        &ctx,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Merge,
@@ -247,30 +219,26 @@ pub async fn merge(
     Ok(Json(outcome))
 }
 
-/// `POST /v1/resolution/detach` — declare that an account belongs to a different
-/// human; the account moves to a freshly minted person.
 pub async fn detach(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
-    require_known_account(&state, tenant, &account).await?;
+    require_known_account(&state, &ctx, &account).await?;
 
     let new_person_id = Uuid::now_v7();
     let targets = vec![Target {
         account,
-        person_id: new_person_id,
+        person: BindTarget::Person(new_person_id),
     }];
 
     let mut outcome = apply_correction(
         &state,
-        tenant,
-        operator,
+        &ctx,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Detach,
@@ -280,9 +248,6 @@ pub async fn detach(
     )
     .await?;
 
-    // Only name the person when the account actually reached it: a refused
-    // write leaves the account where it was, and an id no binding points at
-    // would read as a person that exists.
     if outcome.applied > 0 {
         outcome.new_person_id = Some(new_person_id);
     }
@@ -290,33 +255,30 @@ pub async fn detach(
     Ok(Json(outcome))
 }
 
-/// `POST /v1/resolution/exclude` — mark an account as not a human (bot, CI,
-/// service account). It binds to the reserved excluded person.
 pub async fn exclude(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
-    require_known_account(&state, tenant, &account).await?;
+    require_known_account(&state, &ctx, &account).await?;
 
+    let excluded = BindTarget::Excluded;
     let targets = vec![Target {
         account,
-        person_id: EXCLUDED_PERSON,
+        person: excluded,
     }];
 
     let outcome = apply_correction(
         &state,
-        tenant,
-        operator,
+        &ctx,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Exclude,
-            target_person_id: EXCLUDED_PERSON,
+            target_person_id: excluded.person_id(),
             comment: &req.comment,
         },
     )
@@ -325,25 +287,15 @@ pub async fn exclude(
     Ok(Json(outcome))
 }
 
-/// What the operator asked for, as the operations journal will record it.
-/// Grouped so the two person ids in play — the author and the verb's target —
-/// cannot be swapped at a call site without the compiler noticing.
 struct Decision<'a> {
     verb: Verb,
-    /// The verb-level person the journal names: the survivor for a merge, the
-    /// minted person for a detach, the sentinel for an exclude. Named by the
-    /// caller, never derived from the targets — a merge of a person with no
-    /// accounts has an empty target list but still a real survivor.
     target_person_id: Uuid,
     comment: &'a str,
 }
 
-/// Read the targets' current bindings, build the rows the correction appends,
-/// write them once, and journal the call — one write per operation, however
-/// many accounts it names.
 async fn apply_correction(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     operator: Uuid,
     targets: Vec<Target>,
     decision: Decision<'_>,
@@ -355,7 +307,7 @@ async fn apply_correction(
     } = decision;
 
     let accounts: Vec<SourceAccountKey> = targets.iter().map(|t| t.account.clone()).collect();
-    let current = resolution_repo::current_bindings(&state.db, tenant, &accounts)
+    let current = resolution_repo::current_bindings(&state.db, ctx, &accounts)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
@@ -365,19 +317,16 @@ async fn apply_correction(
         .collect();
     let rows = resolution::build_rows(pairs, operator, verb, chrono::Utc::now().naive_utc());
 
-    // Row i belongs to the target at `written[i]`: outcomes are reported by
-    // position, never by account, so one call naming an account twice cannot
-    // have its results collapse into one.
     let written: Vec<usize> = targets
         .iter()
         .enumerate()
         .filter(|(_, t)| {
             rows.iter()
-                .any(|r| r.account == t.account && r.person_id == t.person_id)
+                .any(|r| r.account == t.account && r.person_id == t.person.person_id())
         })
         .map(|(index, _)| index)
         .collect();
-    let landed = write_rows(state, tenant, rows).await?;
+    let landed = write_rows(state, ctx, rows).await?;
 
     let mut outcomes = vec![OUTCOME_ALREADY_DECIDED; targets.len()];
     for (slot, index) in written.iter().enumerate() {
@@ -401,7 +350,7 @@ async fn apply_correction(
 
     journal(
         state,
-        tenant,
+        ctx,
         operator,
         verb,
         target_person_id,
@@ -412,8 +361,6 @@ async fn apply_correction(
 
     let applied = count_items(&items, OUTCOME_APPLIED);
     if applied > 0 {
-        // Spawned: the correction is already durable in `persons`, so the
-        // response must not wait on ClickHouse.
         let config = state.config.clone();
         tokio::spawn(async move { publish_correction(&config).await });
     }
@@ -426,10 +373,6 @@ async fn apply_correction(
     })
 }
 
-/// Publish the corrected log into the snapshot the metrics resolver reads.
-/// Never fails the verb: the runner waits for a busy lock, the lock holder's
-/// quiescence re-check covers rows it raced with, and the next publish is
-/// the catch-up path for everything else.
 async fn publish_correction(config: &crate::config::GearConfig) {
     use crate::sync_runner::{self, SyncRunError};
     match sync_runner::run(config, false).await {
@@ -452,33 +395,21 @@ fn count_items(items: &[ItemResult], wanted: &str) -> usize {
     items.iter().filter(|i| i.outcome == wanted).count()
 }
 
-/// Append the rows, then recover only those the database refused.
-///
-/// The natural key has no account discriminator, so a concurrent operation can
-/// have claimed the same microsecond and `INSERT IGNORE` silently drops the
-/// loser. A short write is diagnosed by asking which of these exact rows the
-/// journal now holds — author and instant included, because a confirmation
-/// writes an operator row over an automatic binding to the same person and
-/// "the account points at this person" cannot tell those two apart. Only the
-/// rows that are missing are re-stamped and retried; the ones that landed must
-/// not be sent again or the history gains duplicates.
-///
-/// Returns, per input row, whether its observation is in the journal.
 async fn write_rows(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: Vec<resolution::BindingRow>,
 ) -> Result<Vec<bool>, CanonicalError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
 
-    let appended = append(state, tenant, &rows).await?;
+    let appended = append(state, ctx, &rows).await?;
     if appended == rows.len() as u64 {
         return Ok(vec![true; rows.len()]);
     }
 
-    let mut present = present_rows(state, tenant, &rows).await?;
+    let mut present = present_rows(state, ctx, &rows).await?;
 
     let missing = resolution::missing(&rows, &present);
     if missing.is_empty() {
@@ -486,9 +417,9 @@ async fn write_rows(
     }
 
     let retry = resolution::restamp(&missing, chrono::Utc::now().naive_utc());
-    append(state, tenant, &retry).await?;
+    append(state, ctx, &retry).await?;
 
-    let recovered = present_rows(state, tenant, &retry).await?;
+    let recovered = present_rows(state, ctx, &retry).await?;
     resolution::apply_recovery(&mut present, &recovered);
 
     let refused = present.iter().filter(|landed| !**landed).count();
@@ -503,29 +434,27 @@ async fn write_rows(
 
 async fn append(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: &[resolution::BindingRow],
 ) -> Result<u64, CanonicalError> {
-    resolution_repo::append_bindings(&state.db, tenant, rows)
+    resolution_repo::append_bindings(&state.db, ctx, rows)
         .await
         .map_err(|e| internal(&e, "failed to append the correction"))
 }
 
 async fn present_rows(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: &[resolution::BindingRow],
 ) -> Result<Vec<bool>, CanonicalError> {
-    resolution_repo::present_rows(&state.db, tenant, rows)
+    resolution_repo::present_rows(&state.db, ctx, rows)
         .await
         .map_err(|e| internal(&e, "failed to verify the correction"))
 }
 
-/// Record the call in the operations journal. Journalling must never fail the
-/// correction — the binding is already committed and is the source of truth.
 async fn journal(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     operator: Uuid,
     verb: Verb,
     target_person_id: Uuid,
@@ -555,7 +484,7 @@ async fn journal(
             &state.db,
             operation_id,
             RESOLUTION_OP,
-            tenant,
+            ctx,
             operator,
             Some(&request.to_string()),
         )
@@ -570,32 +499,25 @@ async fn journal(
     }
 }
 
-/// `operations.operation_type` for operator corrections.
 pub const RESOLUTION_OP: &str = "identity-correction";
 
-/// Per-item outcome vocabulary.
 const OUTCOME_APPLIED: &str = "applied";
 const OUTCOME_ALREADY_DECIDED: &str = "already_decided";
 const OUTCOME_REFUSED: &str = "refused";
 
-/// Detaching or excluding presupposes an account that exists: it must already
-/// have a binding, or a connector must have observed it. (Binding an account
-/// ahead of its first sync is deliberate — pre-registration — but minting a
-/// person for an account nobody has seen is a typo, not a decision.)
 async fn require_known_account(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     account: &SourceAccountKey,
 ) -> Result<(), CanonicalError> {
-    let bindings =
-        resolution_repo::current_bindings(&state.db, tenant, std::slice::from_ref(account))
-            .await
-            .map_err(|e| internal(&e, "failed to read current bindings"))?;
+    let bindings = resolution_repo::current_bindings(&state.db, ctx, std::slice::from_ref(account))
+        .await
+        .map_err(|e| internal(&e, "failed to read current bindings"))?;
     if !bindings.is_empty() {
         return Ok(());
     }
 
-    let reader = evidence_reader(state);
+    let reader = evidence_reader(state, ctx);
     let observed = reader
         .has_account(account)
         .await
@@ -614,10 +536,10 @@ async fn require_known_account(
 
 async fn require_known_person(
     db: &sea_orm::DatabaseConnection,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> Result<(), CanonicalError> {
-    let known = resolution_repo::person_exists(db, tenant, person_id)
+    let known = resolution_repo::person_exists(db, ctx, person_id)
         .await
         .map_err(|e| internal(&e, "failed to check the person"))?;
     if known {
@@ -628,23 +550,16 @@ async fn require_known_person(
         .create())
 }
 
-/// The excluded person is a sentinel, not a person: its first exclusion writes
-/// it into the journal, after which `person_exists` would vouch for it. As a
-/// bind target it becomes an exclude that skips `require_known_account`; as a
-/// merge side it moves every excluded account of the tenant in one call. Only
-/// the exclude verb may name it.
-fn reject_excluded_person(person_id: Uuid, field: &str) -> Result<(), CanonicalError> {
+fn bind_target(person_id: Uuid, field: &str) -> Result<BindTarget, CanonicalError> {
     if person_id == EXCLUDED_PERSON {
         return Err(invalid(
             field,
             "the reserved excluded person cannot take part in a correction; use the exclude verb",
         ));
     }
-    Ok(())
+    Ok(BindTarget::Person(person_id))
 }
 
-/// The needle is bound in length only, not in term count: unlike the person
-/// listings this one never splits `q`, so there is no fan-out to cap.
 fn reject_long_query(needle: &str) -> Result<(), CanonicalError> {
     if needle.chars().count() > listing::MAX_QUERY_CHARS {
         return Err(invalid(
@@ -696,10 +611,6 @@ fn internal(error: &anyhow::Error, message: &str) -> CanonicalError {
     CanonicalError::internal(message).create()
 }
 
-/// The queue cannot be derived: the binding read stopped at its ceiling, so
-/// whether a given account is bound is unknown rather than false. Refusing is
-/// the safe answer — the alternative is a queue of accounts that look unbound
-/// and are not.
 fn bindings_beyond_ceiling() -> CanonicalError {
     tracing::error!(
         cap = resolution_repo::MAX_TENANT_BINDINGS,
@@ -710,13 +621,11 @@ fn bindings_beyond_ceiling() -> CanonicalError {
         .create()
 }
 
-/// Query knobs for the review queue.
 #[derive(Debug, Deserialize)]
 pub struct AttentionParams {
     pub source: Option<String>,
     pub kind: Option<String>,
-    /// Cap on returned items (rates always cover every observed account).
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -781,21 +690,13 @@ impl From<PersonCard> for PersonSummaryResponse {
     }
 }
 
-/// Mark the cards the journal holds nothing but a login-mint for.
-///
-/// A separate read rather than a card attribute: the mark is a fact about the
-/// person's bindings, and the card is assembled from observed values.
-///
-/// # Errors
-///
-/// Returns an error if the read fails.
 pub async fn mark_provisional(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     people: &mut [PersonSummaryResponse],
 ) -> Result<(), CanonicalError> {
     let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
-    let provisional = persons_repo::provisional_persons(&state.db, tenant, &ids)
+    let provisional = persons_repo::provisional_persons(&state.db, ctx, &ids)
         .await
         .map_err(|e| internal(&e, "failed to read which persons are provisional"))?;
 
@@ -837,37 +738,28 @@ pub struct AttentionResponse {
 }
 impl toolkit::api::api_dto::ResponseApiDto for AttentionResponse {}
 
-/// `GET /v1/resolution/attention` — what needs an operator decision, derived
-/// from the evidence fold joined with current bindings, plus the match rate.
 pub async fn attention(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Query(params): axum::extract::Query<AttentionParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
     let sources = parse_sources(params.source.as_deref())?;
     let kinds = parse_kinds(params.kind.as_deref())?;
-    let (review, truncated) = build_review(&state, tenant).await?;
+    let (review, truncated) = build_review(&state, &ctx).await?;
 
-    let limit = params.limit.map_or(DEFAULT_QUEUE_LIMIT, |l| {
-        usize::try_from(l).unwrap_or(1).clamp(1, MAX_QUEUE_LIMIT)
-    });
+    let limit = usize::try_from(params.limit.clamp(DEFAULT_QUEUE_LIMIT, MAX_QUEUE_LIMIT))
+        .unwrap_or(usize::MAX);
     let (page, items_truncated) = queue_page(review.items, &sources, &kinds, limit);
 
-    let cards = candidate_cards(state.as_ref(), tenant, &page).await?;
-    // Over the candidate ids, NOT the hydrated cards' keys: a login-minted
-    // person has no card attributes at all (their journal holds only the
-    // binding row), so the card set misses exactly the persons this flag
-    // exists to mark.
+    let cards = candidate_cards(state.as_ref(), &ctx, &page).await?;
     let candidate_ids: Vec<Uuid> = page
         .iter()
         .flat_map(|i| i.candidates.iter().copied())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let provisional = persons_repo::provisional_persons(&state.db, tenant, &candidate_ids)
+    let provisional = persons_repo::provisional_persons(&state.db, &ctx, &candidate_ids)
         .await
         .map_err(|e| internal(&e, "failed to read which persons are provisional"))?;
 
@@ -1003,11 +895,10 @@ impl toolkit::api::api_dto::ResponseApiDto for AccountSearchResponse {}
 pub struct AccountSearchParams {
     pub q: Option<String>,
     pub source: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
-/// Where the next page of accounts resumes. Opaque on the wire.
 #[derive(Debug, Serialize, Deserialize)]
 struct AccountPageKey {
     order_label: String,
@@ -1016,37 +907,28 @@ struct AccountPageKey {
     account_id: String,
 }
 
-impl super::listing::PagePosition for AccountPageKey {
-    const KIND: &'static str = "observed-accounts";
+impl listing::PagePosition for AccountPageKey {
+    const KIND: CursorKind = CursorKind::ObservedAccounts;
 }
 
-/// `GET /v1/resolution/accounts` — list the observed accounts and say whose
-/// each one is; `?q=` narrows the same list.
-///
-/// The person listing answers "which person is this"; this answers the question
-/// an operator arrives with when they hold an account instead: a git handle
-/// from a review, an address from a ticket. Browsing it is bounded by the page,
-/// so an operator can also just look at what the connectors reported.
 pub async fn search_accounts(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Query(params): axum::extract::Query<AccountSearchParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let tenant = ctx.subject_tenant_id();
 
     let needle = params.q.unwrap_or_default().trim().to_owned();
     reject_long_query(&needle)?;
     let sources = parse_sources(params.source.as_deref())?;
     let scope = account_cursor_scope(&needle, &sources);
-    let limit = super::listing::clamp_limit(
-        params.limit,
-        DEFAULT_ACCOUNT_SEARCH_LIMIT,
-        MAX_ACCOUNT_SEARCH_LIMIT,
-    );
+    let limit = params
+        .limit
+        .clamp(DEFAULT_ACCOUNT_SEARCH_LIMIT, MAX_ACCOUNT_SEARCH_LIMIT);
     let resume = account_resume_from(params.cursor.as_deref(), tenant, &scope)?;
 
-    let reader = evidence_reader(&state);
+    let reader = evidence_reader(&state, &ctx);
     let page = reader
         .list(
             (!needle.is_empty()).then_some(needle.as_str()),
@@ -1070,11 +952,11 @@ pub async fn search_accounts(
 
     let found: Vec<AccountEvidence> = page.accounts.into_iter().map(|row| row.evidence).collect();
     let keys: Vec<SourceAccountKey> = found.iter().map(|e| e.account.clone()).collect();
-    let bindings = resolution_repo::current_bindings(&state.db, tenant, &keys)
+    let bindings = resolution_repo::current_bindings(&state.db, &ctx, &keys)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
-    let claimed = seed_repo::latest_email_to_person(&state.db, tenant)
+    let claimed = seed_repo::latest_email_to_person(&state.db, &ctx)
         .await
         .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
     let holders: HashMap<SourceAccountKey, Uuid> = found
@@ -1097,10 +979,10 @@ pub async fn search_accounts(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &person_ids)
+    let cards = persons_repo::person_cards(&state.db, &ctx, &person_ids)
         .await
         .map_err(|e| internal(&e, "failed to hydrate the holders"))?;
-    let provisional = persons_repo::provisional_persons(&state.db, tenant, &person_ids)
+    let provisional = persons_repo::provisional_persons(&state.db, &ctx, &person_ids)
         .await
         .map_err(|e| internal(&e, "failed to read which persons are provisional"))?;
 
@@ -1116,9 +998,6 @@ pub async fn search_accounts(
                 email: account.email,
                 username: account.username,
                 display_name: account.description.display_name,
-                // A holder with no card attributes (a login-minted stub) is
-                // still a holder: back-fill an id-only card rather than
-                // presenting a bound account as unbound.
                 person: binding
                     .filter(|b| b.person_id != EXCLUDED_PERSON)
                     .map(|b| person_summary(b.person_id, &cards, &provisional)),
@@ -1141,10 +1020,9 @@ impl toolkit::api::api_dto::ResponseApiDto for SourcesResponse {}
 pub async fn sources(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
-    let items = evidence_reader(&state)
+    let items = evidence_reader(&state, &ctx)
         .sources()
         .await
         .map_err(|e| internal(&e, "failed to read the sources"))?;
@@ -1215,7 +1093,6 @@ fn account_resume_from(
         .map_err(|rejected| invalid("cursor", rejected.message()))
 }
 
-/// The cursor that resumes after the last row served.
 fn next_account_cursor(
     last: Option<&ListedAccount>,
     tenant: Uuid,
@@ -1240,33 +1117,28 @@ fn next_account_cursor(
     })
 }
 
-/// `GET /v1/resolution/accounts/{source}/{source_id}/{account_id}` — why this
-/// account belongs to this person: the binding in force and every decision
-/// behind it.
 pub async fn account_binding(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Path((source, source_id, account_id)): axum::extract::Path<(
         String,
         Uuid,
         String,
     )>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
     let account = SourceAccountKey {
         source_type: source.clone(),
         source_id,
         account_id: account_id.clone(),
     };
-    let history = resolution_repo::binding_history(&state.db, tenant, &account)
+    let history = resolution_repo::binding_history(&state.db, &ctx, &account)
         .await
         .map_err(|e| internal(&e, "failed to read the binding history"))?;
 
     let operations = ops_repo::corrections_for_account(
         &state.db,
-        tenant,
+        &ctx,
         RESOLUTION_OP,
         &source,
         source_id,
@@ -1276,8 +1148,6 @@ pub async fn account_binding(
     .await
     .map_err(|e| internal(&e, "failed to read the account's operations"))?;
 
-    // One hydration for every person the trail names — the people it points at
-    // and the operators who decided — so no consumer is left resolving ids.
     let named: Vec<Uuid> = history
         .iter()
         .flat_map(|h| [h.person_id, h.author_person_id])
@@ -1286,7 +1156,7 @@ pub async fn account_binding(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &named)
+    let cards = persons_repo::person_cards(&state.db, &ctx, &named)
         .await
         .map_err(|e| internal(&e, "failed to read the persons named in the trail"))?;
     let card_of = |id: Uuid| cards.get(&id).cloned().map(PersonSummaryResponse::from);
@@ -1298,7 +1168,7 @@ pub async fn account_binding(
             person: card_of(h.person_id),
             author_person_id: h.author_person_id,
             author: card_of(h.author_person_id),
-            by_operator: !h.author_person_id.is_nil(),
+            by_operator: matches!(Author::from_wire(h.author_person_id), Author::Operator(_)),
             reason: h.reason.clone(),
             recorded_at: super::datetime::fmt_ts(h.created_at),
         })
@@ -1319,7 +1189,6 @@ pub async fn account_binding(
     }))
 }
 
-/// Read one correction call as the trail shows it, from the payload it stored.
 fn account_operation(
     op: &ops_repo::Operation,
     account: &SourceAccountKey,
@@ -1386,23 +1255,19 @@ pub struct PersonAccountsResponse {
 }
 impl toolkit::api::api_dto::ResponseApiDto for PersonAccountsResponse {}
 
-/// `GET /v1/resolution/persons/{person_id}/accounts` — the matching table for
-/// one person: every account bound to them, with the values behind each link.
 pub async fn person_accounts(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Path(person_id): axum::extract::Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-    let tenant = ctx.subject_tenant_id();
-
-    let accounts = resolution_repo::accounts_of_person(&state.db, tenant, person_id)
+    let accounts = resolution_repo::accounts_of_person(&state.db, &ctx, person_id)
         .await
         .map_err(|e| internal(&e, "failed to read the person's accounts"))?;
-    let bindings = resolution_repo::current_bindings(&state.db, tenant, &accounts)
+    let bindings = resolution_repo::current_bindings(&state.db, &ctx, &accounts)
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
-    let evidence = read_evidence(&state).await?;
+    let evidence = read_evidence(&state, &ctx).await?;
     let by_account: HashMap<&SourceAccountKey, &AccountEvidence> =
         evidence.accounts.iter().map(|e| (&e.account, e)).collect();
 
@@ -1429,8 +1294,8 @@ pub async fn person_accounts(
     }))
 }
 
-const DEFAULT_QUEUE_LIMIT: usize = 100;
-const MAX_QUEUE_LIMIT: usize = 1_000;
+const DEFAULT_QUEUE_LIMIT: u64 = 100;
+const MAX_QUEUE_LIMIT: u64 = 1_000;
 
 const KIND_SPEC: ListSpec = ListSpec {
     field: "kind",
@@ -1438,27 +1303,18 @@ const KIND_SPEC: ListSpec = ListSpec {
     max_chars: 40,
 };
 
-/// Join folded evidence with current bindings into the review, keeping the
-/// read's own honesty flag: `truncated` means the rates cover a prefix of the
-/// tenant, not all of it.
-async fn build_review(state: &AppState, tenant: Uuid) -> Result<(Review, bool), CanonicalError> {
-    let evidence = read_evidence(state).await?;
-    // The whole tenant rather than the observed accounts by name: this asks
-    // about all of them, and a statement's cost grows faster than the number it
-    // names. Bindings for accounts no connector reports any more come back too;
-    // the review only ever looks up the keys it was given.
+async fn build_review(
+    state: &AppState,
+    ctx: &SecurityContext,
+) -> Result<(Review, bool), CanonicalError> {
+    let evidence = read_evidence(state, ctx).await?;
     let bindings = resolution_repo::current_bindings_in_tenant(
         &state.db,
-        tenant,
+        ctx,
         resolution_repo::Ceiling::Bounded(resolution_repo::MAX_TENANT_BINDINGS),
     )
     .await
     .map_err(|e| internal(&e, "failed to read current bindings"))?;
-    // A prefix of the bindings is not a partial answer, it is a wrong one: an
-    // account whose binding sits past the ceiling reads as unbound, and the queue
-    // would offer an operator a correction that overwrites a binding nobody saw.
-    // The evidence half can be a prefix honestly — it decides which accounts are
-    // examined, not what is true of them.
     if bindings.truncated {
         return Err(bindings_beyond_ceiling());
     }
@@ -1477,10 +1333,7 @@ async fn build_review(state: &AppState, tenant: Uuid) -> Result<(Review, bool), 
         })
         .collect();
 
-    // The seed's own map, not one derived from the evidence: an address stays
-    // claimed after the account that carried it closes, and the seed still
-    // attaches new accounts to that person. See `review_queue::build`.
-    let claimed_addresses = seed_repo::latest_email_to_person(&state.db, tenant)
+    let claimed_addresses = seed_repo::latest_email_to_person(&state.db, ctx)
         .await
         .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
 
@@ -1490,11 +1343,9 @@ async fn build_review(state: &AppState, tenant: Uuid) -> Result<(Review, bool), 
     ))
 }
 
-/// One hydration read for a queue page: every distinct candidate id, fetched
-/// and collapsed into cards.
 async fn candidate_cards(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     page: &[review_queue::QueueItem],
 ) -> Result<HashMap<Uuid, PersonCard>, CanonicalError> {
     let ids: Vec<Uuid> = page
@@ -1504,22 +1355,29 @@ async fn candidate_cards(
         .into_iter()
         .collect();
 
-    persons_repo::person_cards(&state.db, tenant, &ids)
+    persons_repo::person_cards(&state.db, ctx, &ids)
         .await
         .map_err(|e| internal(&e, "failed to read candidate cards"))
 }
 
-pub(super) fn evidence_reader(state: &AppState) -> ClickHouseEvidenceReader {
-    ClickHouseEvidenceReader::connect(
+pub(super) fn evidence_client(state: &AppState) -> insight_clickhouse::Client {
+    identity_evidence::evidence_client(
         &state.config.clickhouse_url,
         &state.config.clickhouse_database,
         &state.config.clickhouse_user,
-        &state.config.clickhouse_password,
+        state.config.clickhouse_password.expose_secret(),
     )
 }
 
-async fn read_evidence(state: &AppState) -> Result<EvidenceSnapshot, CanonicalError> {
-    evidence_reader(state)
+fn evidence_reader(state: &AppState, ctx: &SecurityContext) -> ClickHouseEvidenceReader {
+    ClickHouseEvidenceReader::new(evidence_client(state), ctx)
+}
+
+async fn read_evidence(
+    state: &AppState,
+    ctx: &SecurityContext,
+) -> Result<EvidenceSnapshot, CanonicalError> {
+    evidence_reader(state, ctx)
         .accounts()
         .await
         .map_err(|e| internal(&e, "failed to read connector evidence"))

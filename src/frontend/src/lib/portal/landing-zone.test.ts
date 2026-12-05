@@ -1,8 +1,3 @@
-/**
- * The landing rules, as a table. The case that motivated the module: an
- * admin who manages nobody must keep `?zone=manage`, and must not be reset
- * while the role check is still in flight.
- */
 import { describe, expect, it } from "vitest";
 
 import { landingDecision, type LandingDecision } from "./landing-zone";
@@ -71,6 +66,16 @@ describe("landingDecision", () => {
       "manager keeps whatever zone they picked",
       { zone: "directions", ...resolved, canSeeOthers: true, isAdmin: false },
       "keep",
+    ],
+    [
+      "an IC keeps their own people page",
+      { zone: "people", ...resolved, canSeeOthers: false, isAdmin: false, ownPage: true },
+      "keep",
+    ],
+    [
+      "an IC on someone else's people page is reset",
+      { zone: "people", ...resolved, canSeeOthers: false, isAdmin: false, ownPage: false },
+      "reset",
     ],
     [
       "an IC on an org zone is reset",

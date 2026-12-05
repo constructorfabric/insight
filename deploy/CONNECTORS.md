@@ -15,6 +15,7 @@ Connectors pull data from your tools — Jira issues, Slack messages, GitHub pul
 - [Prerequisites](#prerequisites)
 - [Contents](#contents)
 - [Anatomy of a connector Secret](#anatomy-of-a-connector-secret)
+- [When a connector syncs](#when-a-connector-syncs)
 - [The available connectors](#the-available-connectors)
 - [Example Secret for every connector](#example-secret-for-every-connector)
   - [AI & coding assistants](#ai--coding-assistants)
@@ -51,6 +52,25 @@ stringData:
   jira_instance_url: "https://your-org.atlassian.net"
   jira_email:        "svc@your-org.com"
   jira_api_token:    "ATATT-CHANGE_ME"
+```
+
+## When a connector syncs
+
+Each connector instance syncs on its own CronWorkflow, in UTC. Its schedule comes from the first of these that sets one:
+
+1. a schedule an admin saved for the instance on the Connector health page;
+2. the Secret annotation `insight.cyberfabric.com/schedule`: one cron expression, or several on separate lines;
+3. the `schedule` in the connector's `descriptor.yaml`;
+4. `0 0 * * *`, midnight UTC.
+
+The instance is the pair of the Secret's `connector` and `source-id` annotations; the Secret's own name plays no part. An admin's saved schedule belongs to that pair, so changing `source-id` makes a new instance with no saved schedule. Resetting the schedule on the page returns the instance to the annotation, the descriptor or the default, in that order. The connectors service applies a saved schedule immediately when the CronWorkflow carries its deployment schedule; otherwise it waits for the next reconcile pass. Reconcile runs with `ingestion.templates.enabled: true`, reads the saved schedules from the service's database and preserves them on later passes. Each rendered CronWorkflow records the annotation, descriptor or default fallback in `insight.cyberfabric.com/deployment-schedule`, so clearing a saved request restores that schedule.
+
+```yaml
+metadata:
+  annotations:
+    insight.cyberfabric.com/connector: jira
+    insight.cyberfabric.com/source-id: jira-main
+    insight.cyberfabric.com/schedule: "0 */4 * * *"
 ```
 
 ## The available connectors
@@ -280,7 +300,7 @@ metadata:
   annotations: { insight.cyberfabric.com/connector: slack, insight.cyberfabric.com/source-id: slack-main }
 type: Opaque
 stringData:
-  slack_bot_token:  "xoxb-CHANGE_ME"
+  slack_user_token: "xoxp-CHANGE_ME"   # user token, not a bot token (xoxb-)
   slack_start_date: "2026-01-01"
 ```
 
@@ -298,6 +318,8 @@ stringData:
   zoom_client_id:    "CHANGE_ME"
   zoom_client_secret: "CHANGE_ME"
 ```
+
+The `zoom` Secret also runs the `zoom-joined` connector (external meetings, hourly). It needs no Secret of its own.
 
 ```yaml
 apiVersion: v1
@@ -387,9 +409,10 @@ metadata:
 type: Opaque
 stringData:
   zendesk_subdomain: "your-subdomain"        # <subdomain>.zendesk.com
-  zendesk_email:     "agent@your-org.com"
-  zendesk_api_token: "CHANGE_ME"
-  # start_date:      "2026-01-01"            # optional
+  zendesk_client_id: "CHANGE_ME"             # confidential OAuth client, read scope
+  zendesk_secret:    "CHANGE_ME"
+  # zendesk_start_date: "2026-01-01"         # optional; empty reads the whole account
+  # zendesk_jira_external_id: "CHANGE_ME"    # optional; only for the Jira integration V2
 ```
 
 ### Quality & testing

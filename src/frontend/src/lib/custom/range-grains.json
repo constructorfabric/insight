@@ -1,0 +1,19 @@
+{
+  "presets": {
+    "PDC": "hour",
+    "P7D": "day",
+    "P30D": "day",
+    "PMC": "day",
+    "PQC": "week",
+    "P1Y": "month",
+    "inf": "month"
+  },
+  "interval_days": [
+    { "days": 1, "grain": "hour" },
+    { "days": 2, "grain": "day" },
+    { "days": 31, "grain": "day" },
+    { "days": 32, "grain": "week" },
+    { "days": 92, "grain": "week" },
+    { "days": 93, "grain": "month" }
+  ]
+}

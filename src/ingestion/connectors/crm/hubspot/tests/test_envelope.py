@@ -5,10 +5,16 @@ from __future__ import annotations
 import json
 import logging
 
+import pytest
+from airbyte_cdk.models import FailureType
+from airbyte_cdk.utils import AirbyteTracedException
 from source_hubspot import envelope as envelope_mod
 from source_hubspot.api import Hubspot
 from source_hubspot.constants import ALLOWED_PROPERTIES_BY_OBJECT
 from source_hubspot.envelope import _truncate, envelope, inject_envelope_properties
+from tests.conftest import assert_no_leak
+
+PERSONAL = "person@example.com"
 
 
 def wrap(record, allowed=frozenset({"amount"}), seen=None):
@@ -21,8 +27,8 @@ class TestEnvelope:
         assert out["id"] == "1"
         assert out["properties_amount"] == "10"
         assert "properties" not in out
-        assert out["tenant_id"] == "T"
-        assert out["source_id"] == "S"
+        assert out["insight_tenant_id"] == "T"
+        assert out["insight_source_id"] == "S"
         assert out["unique_key"] == "T-S-1"
         assert out["data_source"] == "hubspot"
         # collected_at is a UTC second-precision ISO timestamp.
@@ -36,6 +42,20 @@ class TestEnvelope:
         raw_properties = json.loads(out["raw_data"])["properties"]
         assert raw_properties["my_custom"] == "x"
         assert raw_properties["uncurated_std"] == "y"
+
+    def test_excluded_property_reaches_neither_a_column_nor_raw_data(self):
+        record = {"id": "1", "properties": {"amount": "10", "my_invoice_total": "7", "dealname": "Example deal"}}
+        out = envelope(
+            record,
+            tenant_id="T",
+            source_id="S",
+            allowed_property_names=frozenset({"amount", "dealname"}),
+            excluded_property_names=frozenset({"amount", "my_invoice_total"}),
+        )
+        assert "properties_amount" not in out
+        assert out["properties_dealname"] == "Example deal"
+        assert json.loads(out["raw_data"])["properties"] == {"dealname": "Example deal"}
+        assert record["properties"]["amount"] == "10", "the caller's record must stay unchanged"
 
     def test_allowlisted_property_keeps_its_column_when_empty(self):
         out = wrap(
@@ -62,15 +82,30 @@ class TestEnvelope:
         out = wrap({"id": "1"})
         assert out["unique_key"] == "T-S-1"
 
+    def test_null_properties_tolerated(self):
+        out = wrap({"id": "1", "properties": None})
+        assert out["unique_key"] == "T-S-1"
+        assert not [k for k in out if k.startswith("properties_")]
+
+    @pytest.mark.parametrize(
+        "record", [{"id": [PERSONAL]}, {"id": {"email": PERSONAL}}, {"id": "1", "properties": PERSONAL}]
+    )
+    def test_malformed_record_is_system_error_without_input(self, record):
+        with pytest.raises(AirbyteTracedException) as exc_info:
+            wrap(record)
+        error = exc_info.value
+        assert error.failure_type == FailureType.system_error, f"should reject: {record!r}"
+        assert_no_leak(error, PERSONAL)
+
 
 class TestReservedNameCollision:
     def test_colliding_field_dropped_and_warned_once(self, caplog):
         seen: set = set()
         with caplog.at_level(logging.WARNING, logger="airbyte"):
-            out1 = wrap({"id": "1", "tenant_id": "EVIL"}, seen=seen)
-            out2 = wrap({"id": "2", "tenant_id": "EVIL"}, seen=seen)
-        assert out1["tenant_id"] == "T"  # envelope value wins
-        assert out2["tenant_id"] == "T"
+            out1 = wrap({"id": "1", "insight_tenant_id": "EVIL"}, seen=seen)
+            out2 = wrap({"id": "2", "insight_tenant_id": "EVIL"}, seen=seen)
+        assert out1["insight_tenant_id"] == "T"  # envelope value wins
+        assert out2["insight_tenant_id"] == "T"
         assert caplog.text.count("collides with Insight envelope field") == 1
 
     def test_warns_every_time_without_seen_set(self, caplog):
@@ -177,7 +212,14 @@ class TestInjectEnvelopeProperties:
         schema = {"type": "object", "properties": {"id": {"type": "string"}}}
         out = inject_envelope_properties(schema)
         assert out is schema  # mutates and returns the same mapping
-        for field in ("tenant_id", "source_id", "unique_key", "data_source", "collected_at", "raw_data"):
+        for field in (
+            "insight_tenant_id",
+            "insight_source_id",
+            "unique_key",
+            "data_source",
+            "collected_at",
+            "raw_data",
+        ):
             assert field in schema["properties"], f"missing envelope field: {field}"
         assert "custom_fields" not in schema["properties"]
         assert schema["properties"]["id"] == {"type": "string"}

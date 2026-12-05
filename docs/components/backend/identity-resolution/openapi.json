@@ -1921,7 +1921,7 @@
             }
           },
           {
-            "description": "Search display name, first name, last name, username, or email; every whitespace-separated term must match",
+            "description": "Search display name, first name, last name, username, or email; every whitespace-separated term must match the start of one of them or of a word after a space",
             "in": "query",
             "name": "q",
             "required": false,
@@ -2496,7 +2496,7 @@
         "operationId": "identity_resolution.persons.search",
         "parameters": [
           {
-            "description": "Search terms, at most 8 (200 characters total); every whitespace-separated term must match one of the person's current identity values — email, username or display/first/last name (case-insensitive substring), the same five the row's own label is built from. Titles, statuses and the HR employee id are served on the profile but not searched. A term that parses as a UUID names a person id instead. Absent or blank lists every person of the tenant.",
+            "description": "Search terms, at most 8 (200 characters total); every whitespace-separated term must match one of the person's current identity values — email, username or display/first/last name (case-insensitive, from the start of the value or of a word after a space), the same five the row's own label is built from. Titles, statuses and the HR employee id are served on the profile but not searched. A term that parses as a UUID names a person id instead. Absent or blank lists every person of the tenant.",
             "in": "query",
             "name": "q",
             "required": false,

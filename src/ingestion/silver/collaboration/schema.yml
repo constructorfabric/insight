@@ -60,10 +60,11 @@ models:
       status filter. Guest or offboarded activity belongs in a separate
       model over bronze.
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         description: "Source instance identifier"
         tests:
@@ -74,7 +75,10 @@ models:
           - not_null
           - unique
       - name: person_key
-        description: "lower(email) with lower(user_name) fallback — cross-source identity join key"
+        description: >
+          lower(email) — the cross-source identity join key. A Slack row
+          resolves by its account first (see account_id); its person_key is
+          lower(user_id) for a member without an email.
         tests:
           - not_null
       - name: date
@@ -82,7 +86,25 @@ models:
         tests:
           - not_null
       - name: data_source
-        description: "Source discriminator: insight_m365 | insight_slack"
+        description: "Source discriminator: insight_m365 | insight_slack | insight_zulip_proxy"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: >
+          How the row resolves: 'email' (by person_key only, the other two
+          columns are empty) or the identity source type of the account that
+          resolves it first ('slack')
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['email', 'slack']
+      - name: account_source_id
+        description: "Raw connector source id of that account; '' on an email-keyed row"
+        tests:
+          - not_null
+      - name: account_id
+        description: "The account's id as the source states it (the Slack user_id); '' on an email-keyed row"
         tests:
           - not_null
       - name: direct_messages
@@ -155,10 +177,11 @@ models:
   - name: class_collab_meeting_activity
     description: "Unified daily meeting activity per user from all collaboration sources (M365 Teams, Zoom)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         description: "Source instance identifier"
         tests:
@@ -206,6 +229,8 @@ models:
           uuid until the meeting is stitched). Empty when the source reports
           only a daily count (M365). Gold emits one meetings_attended row per
           key, so a person who joined a meeting from two addresses counts it once.
+      - name: external_meeting_keys
+        description: "External meetings from attended_meeting_keys (Zoom only). Empty on M365 rows."
       - name: audio_duration_seconds
         description: >
           Seconds the participant spent with audio active.
@@ -249,10 +274,11 @@ models:
   - name: class_collab_email_activity
     description: "Unified daily email activity per user (M365 Outlook)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         description: "Source instance identifier"
         tests:
@@ -278,10 +304,11 @@ models:
   - name: class_collab_document_activity
     description: "Unified daily document activity per user (M365 OneDrive + SharePoint)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         description: "Source instance identifier"
         tests:

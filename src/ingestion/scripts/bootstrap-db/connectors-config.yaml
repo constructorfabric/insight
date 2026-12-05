@@ -76,12 +76,25 @@ connectors:
         value: fake
       insight_tenant_id:
         value: fake
-      slack_bot_token:
-        value: fake
       slack_start_date:
         value: "2020-01-01"
+      slack_user_token:
+        value: fake
   zoom:
     path: collaboration/zoom
+    config:
+      insight_source_id:
+        value: fake
+      insight_tenant_id:
+        value: fake
+      zoom_account_id:
+        value: fake
+      zoom_client_id:
+        value: fake
+      zoom_client_secret:
+        value: fake
+  zoom-joined:
+    path: collaboration/zoom-joined
     config:
       insight_source_id:
         value: fake
@@ -253,9 +266,9 @@ connectors:
         value: ""
       insight_tenant_id:
         value: fake
-      zendesk_api_token:
+      zendesk_client_id:
         value: fake
-      zendesk_email:
+      zendesk_secret:
         value: fake
       zendesk_subdomain:
         value: fake
@@ -285,6 +298,17 @@ connectors:
         value: perm:synthetic-token
       youtrack_base_url:
         value: https://example.youtrack.cloud
+  mock:
+    path: testing/mock
+    config:
+      api_token:
+        value: fake
+      base_url:
+        value: fake
+      insight_source_id:
+        value: fake
+      insight_tenant_id:
+        value: fake
   confluence:
     path: wiki/confluence
     config:

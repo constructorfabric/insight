@@ -11,6 +11,10 @@ global:
   mcp:
     enabled: false
     publicUrl: ""
+    jwksUrl: ""
+  # The source systems that drilldown rows link to: `id`, `provider` and
+  # `webBaseUrl` for each. The umbrella sets the same list for analytics.
+  externalSources: []
 
 # The custom-surface MCP server's own listener. Enabled by global.mcp.
 mcp:
@@ -21,7 +25,7 @@ mcp:
 podAnnotations: {}
 
 image:
-  repository: ghcr.io/constructorfabric/insight-v3-core
+  repository: ghcr.io/hello1101n/insight-v3-core
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -33,6 +37,12 @@ service:
 ingest:
   tokenSecret: insight-v3-core-token
   tokenKey: token
+
+# Secret with the private key of the `insight-v3` service principal. Empty
+# mounts nothing: keep `service_token_endpoint` unset then, or the pod stops.
+serviceKey:
+  secret: ""
+  key: key.pem
 
 # Pre-created Secret carrying these gears-rust leaf overrides:
 #   APP__gears__insight_v3_core__config__clickhouse_url

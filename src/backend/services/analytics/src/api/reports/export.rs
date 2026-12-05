@@ -93,23 +93,18 @@ async fn export_report_inner(
         generation,
     )
     .map_err(map_export_error)?;
-    let runner = ClickHouseReportQueryRunner::new(&state.ch);
+    let runner = ClickHouseReportQueryRunner::new(&state.ch, ctx);
     let execution = execute_report(
         &recipe,
         &plan,
         &profiles,
-        ReportExecutionContext {
-            tenant_id: ctx.subject_tenant_id(),
-            enforce_tenant_scope: state.config.metric_catalog.enforce_tenant_scope,
-        },
+        ReportExecutionContext { ctx: ctx.clone() },
         &runner,
         sink,
     );
 
     let query_started = std::time::Instant::now();
     match tokio::time::timeout_at(deadline, execution).await {
-        // A relation nothing has built yet downloads as the file it will be:
-        // the headers the plan declares, and no records.
         Ok(Ok(_)) => {}
         Ok(Err(error)) => {
             return Err(map_execution_failure(error, writer, deadline).await);

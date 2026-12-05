@@ -68,6 +68,7 @@ fn router(is_admin: bool) -> Router {
 
 async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
     let request = Request::builder()
+        .header("authorization", "Bearer synthetic-token")
         .method("GET")
         .uri(path)
         .body(Body::empty())
@@ -150,4 +151,19 @@ async fn the_catalogue_is_for_administrators_only() {
 
         assert_eq!(status, StatusCode::FORBIDDEN, "at {path}");
     }
+}
+
+#[tokio::test]
+async fn a_request_without_a_token_is_unauthenticated() {
+    let request = Request::builder()
+        .uri("/v1/tables")
+        .body(Body::empty())
+        .unwrap_or_else(|error| panic!("test request must be valid: {error}"));
+
+    let response = router(true)
+        .oneshot(request)
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

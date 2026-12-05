@@ -23,7 +23,6 @@ describe("chart-format", () => {
   it("signs a rate as one, and rounds off the float's tail", () => {
     expect(groupedNumber(83.91167192429022, "%")).toBe("83.9%");
     expect(compactNumber(83.91167192429022, "%")).toBe("83.9%");
-    // Nothing to sign is nothing added — an em dash stays an em dash.
     expect(groupedNumber(null, "%")).toBe("—");
   });
 
@@ -34,9 +33,32 @@ describe("chart-format", () => {
   });
 
   it("takes the unit from the metric, which is the only thing that knows", () => {
-    expect(unitFor(["pass_rate"], "pass_rate")).toBe("%");
-    expect(unitFor(["pass_rate"], "runs")).toBe("");
-    expect(unitFor(undefined, "pass_rate")).toBe("");
+    expect(unitFor({ percents: ["pass_rate"] }, "pass_rate")).toBe("%");
+    expect(unitFor({ percents: ["pass_rate"] }, "runs")).toBe("");
+    expect(unitFor({}, "pass_rate")).toBe("");
+    expect(unitFor({ units: { lead: "h" } }, "lead")).toBe("h");
+    expect(unitFor({ units: { lead: "h" } }, "runs")).toBe("");
+  });
+
+  it("writes a duration column as at most two parts, compact or grouped", () => {
+    expect(compactNumber(200, "min")).toBe("3h 20m");
+    expect(groupedNumber("45", "s")).toBe("45s");
+    expect(groupedNumber(null, "ms")).toBe("—");
+  });
+
+  it.each(["ms", "s", "min", "h", "d"] as const)(
+    "writes the zero tick of a duration axis in %s as a bare 0, which has no unit",
+    (unit) => {
+      expect(compactNumber(0, unit)).toBe("0");
+      expect(compactNumber(-0, unit)).toBe("0");
+      expect(compactNumber(90, unit)).not.toBe("90");
+    }
+  );
+
+  it("writes a duration column in hours at most, as a FrontX board writes it, compact or grouped", () => {
+    expect(groupedNumber(16_078.517, "h")).toBe("16,078h 31m");
+    expect(compactNumber(52, "h")).toBe("52h");
+    expect(groupedNumber(86_400, "s")).toBe("24h");
   });
 
   it("leaves a missing number as a dash rather than printing null", () => {
@@ -52,9 +74,12 @@ describe("chart-format", () => {
     ["2024-11-23", "Nov 23"],
     ["2024-11-23 00:00:00", "Nov 23"],
     ["2024-11-23 00:00:00.000", "Nov 23"],
-  ])("reads %s as a date, whatever time the column carries", (value, expected) => {
-    expect(shortDate(value)).toBe(expected);
-  });
+  ])(
+    "reads %s as a date, whatever time the column carries",
+    (value, expected) => {
+      expect(shortDate(value)).toBe(expected);
+    }
+  );
 
   it("adds the year when the data spans more than one", () => {
     expect(shortDate("2024-11-23", true)).toBe("Nov 23, 2024");
@@ -63,8 +88,9 @@ describe("chart-format", () => {
   });
 
   it("cuts a category that would crowd the axis", () => {
-    // A commit sha is 40 characters; a whole axis of them is a smear.
-    expect(categoryTick("51e8cfdcfa77d673719845850706f2ab")).toBe("51e8cfdcfa77d…");
+    expect(categoryTick("51e8cfdcfa77d673719845850706f2ab")).toBe(
+      "51e8cfdcfa77d…"
+    );
     expect(categoryTick("insight/insight")).toBe("insight/insig…");
     expect(categoryTick("chatgpt")).toBe("chatgpt");
   });

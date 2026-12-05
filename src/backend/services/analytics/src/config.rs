@@ -1,18 +1,11 @@
-//! Gear configuration.
-//!
-//! Loaded via `GearCtx::config::<GearConfig>()` (toolkit serde path), which
-//! deserializes the YAML under `gears.analytics.config`. The figment
-//! loader was removed in the gears-rust migration — the toolkit host owns
-//! config layering (defaults -> YAML -> env -> CLI). Env overrides are
-//! `APP__gears__analytics__config__<field>` (the prefix changed from the
-//! old `ANALYTICS__*`).
-
 use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use secrecy::SecretString;
 use serde::Deserialize;
+
+use insight_external_sources::ExternalSourceConfig;
 
 const REDACTED_SECRET: &str = "<redacted>";
 
@@ -32,23 +25,6 @@ pub(crate) fn redacted_yaml(config: &toolkit::bootstrap::AppConfig) -> anyhow::R
     redacted.to_yaml()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExternalSourceProvider {
-    Github,
-    Gitlab,
-    BitbucketCloud,
-    Jira,
-    Youtrack,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ExternalSourceConfig {
-    pub id: String,
-    pub provider: ExternalSourceProvider,
-    pub web_base_url: String,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibilityPolicy {
@@ -63,6 +39,7 @@ pub struct McpConfig {
     pub enabled: bool,
     pub bind_addr: String,
     pub public_url: String,
+    pub jwks_url: String,
     pub allow_insecure_private_network: bool,
     pub max_concurrent_queries: usize,
     pub clickhouse_user: String,
@@ -82,6 +59,7 @@ impl Default for McpConfig {
             enabled: false,
             bind_addr: "0.0.0.0:8086".to_owned(),
             public_url: String::new(),
+            jwks_url: String::new(),
             allow_insecure_private_network: false,
             max_concurrent_queries: 16,
             clickhouse_user: "insight_mcp".to_owned(),
@@ -90,55 +68,31 @@ impl Default for McpConfig {
     }
 }
 
-/// Configuration consumed by the analytics gear. Deserialized from
-/// `gears.analytics.config`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct GearConfig {
-    /// HTTP bind address. Retained for compatibility/diagnostics — the
-    /// `api-gateway` system gear owns the actual listener bind, so this is
-    /// no longer consumed by the gear at runtime.
-    pub bind_addr: String,
-
-    /// `MariaDB` connection URL.
-    /// Example: `mysql://insight:password@localhost:3306/analytics`
     pub database_url: String,
 
-    /// `ClickHouse` HTTP URL (e.g., `http://localhost:8123`).
     pub clickhouse_url: String,
 
-    /// `ClickHouse` database name (e.g., `insight`).
     pub clickhouse_database: String,
 
-    /// `ClickHouse` username. Optional — omit for no-auth deployments.
     pub clickhouse_user: Option<String>,
 
-    /// `ClickHouse` password.
     pub clickhouse_password: Option<String>,
 
-    /// Identity service base URL (e.g., `http://insight-identity-resolution:8082`).
-    /// Optional — when empty, `person_ids` from `$filter` are used directly against
-    /// `ClickHouse` without alias resolution (MVP mode).
     pub identity_url: String,
 
-    /// Deployment-wide person visibility and peer-population policy.
     pub visibility_policy: VisibilityPolicy,
 
-    /// Redis URL (e.g., `redis://localhost:6379`). Empty disables every
-    /// Redis-backed path; multi-replica deploys configure it so a cache added
-    /// here is coordinated across replicas rather than per-process.
     pub redis_url: String,
 
-    /// Metric read configuration.
     pub metric_catalog: MetricCatalogConfig,
 
-    /// Usage-monitoring configuration.
     pub usage: UsageConfig,
 
-    /// AI-assist configuration.
     pub ai_assist: AiAssistConfig,
 
-    /// Synchronous report generation configuration.
     pub reports: ReportsConfig,
 
     pub mcp: McpConfig,
@@ -150,7 +104,6 @@ pub struct GearConfig {
 impl Default for GearConfig {
     fn default() -> Self {
         Self {
-            bind_addr: default_bind_addr(),
             database_url: String::new(),
             clickhouse_url: String::new(),
             clickhouse_database: default_clickhouse_database(),
@@ -170,24 +123,10 @@ impl Default for GearConfig {
     }
 }
 
-/// Per-environment knobs for the metric read path.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct MetricCatalogConfig {
-    /// Permit authenticated callers to read tenant-level metric definitions,
-    /// results, evidence, and exports.
-    ///
-    /// Env: `APP__gears__analytics__config__metric_catalog__tenant_metrics_enabled`.
     pub tenant_metrics_enabled: bool,
-
-    /// Enforce the per-tenant observation filter (#1967) on metric reads.
-    /// Defaults to `false`: the ingested `tenant_id` in the bronze/silver/gold
-    /// pipeline is not yet aligned to the JWT tenant, so an exact
-    /// `tenant_id = <session>` match would silently empty every metric read.
-    /// Flip to `true` per environment once the ingest tenant is aligned (#1829).
-    ///
-    /// Env: `APP__gears__analytics__config__metric_catalog__enforce_tenant_scope`.
-    pub enforce_tenant_scope: bool,
 
     /// Revalidate managed metric definitions every five minutes after the startup pass.
     ///
@@ -199,7 +138,6 @@ impl Default for MetricCatalogConfig {
     fn default() -> Self {
         Self {
             tenant_metrics_enabled: false,
-            enforce_tenant_scope: false,
             periodic_validation_enabled: true,
         }
     }
@@ -237,14 +175,9 @@ impl Default for ReportsConfig {
     }
 }
 
-/// Whether this instance records how the product is used.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct UsageConfig {
-    /// Off means the SPA never starts its telemetry SDK and the ingest
-    /// endpoint drops what reaches it anyway.
-    ///
-    /// Env: `APP__gears__analytics__config__usage__enabled`.
     pub enabled: bool,
 }
 
@@ -254,59 +187,35 @@ impl Default for UsageConfig {
     }
 }
 
-/// Whether this instance can explain a metric with an LLM, and how.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct AiAssistConfig {
-    /// Off means the SPA renders nothing for the feature and every `/v1/ai/*`
-    /// route answers "not found".
-    ///
-    /// Env: `APP__gears__analytics__config__ai_assist__enabled`.
     pub enabled: bool,
 
-    /// Base64 of the 32 bytes that seal stored Anthropic tokens.
-    ///
-    /// Env: `APP__gears__analytics__config__ai_assist__token_encryption_key`.
     pub token_encryption_key: String,
 
-    /// One Anthropic key for the whole stand. Set means nobody stores their
-    /// own — every explanation is paid for by this key.
-    ///
-    /// Env: `APP__gears__analytics__config__ai_assist__api_key`.
     pub api_key: String,
 
-    /// Restrict asking for an explanation to admins. On by default: the
-    /// common setup is a stand key, and then every call spends the
-    /// deployment's own money.
-    ///
-    /// Env: `APP__gears__analytics__config__ai_assist__admin_only`.
     pub admin_only: bool,
 
-    /// Anthropic model the explain route asks for.
     pub model: String,
 
-    /// Anthropic API base URL.
     pub api_base: String,
 
-    /// Upper bound on one answer, in tokens.
     pub max_output_tokens: u32,
 
-    /// How long one explain call may take before it is abandoned.
     pub request_timeout_secs: u64,
 
-    /// How many explain calls may be in flight in this process at once.
     pub max_concurrent: usize,
 }
 
 impl AiAssistConfig {
-    /// Whether the stand pays for explanations itself.
     #[must_use]
     pub fn has_stand_key(&self) -> bool {
         !self.api_key.trim().is_empty()
     }
 }
 
-/// Key length AES-256-GCM takes.
 pub const KEY_BYTES: usize = 32;
 
 impl Default for AiAssistConfig {
@@ -326,7 +235,6 @@ impl Default for AiAssistConfig {
 }
 
 impl AiAssistConfig {
-    /// The sealing key as raw bytes, or why it cannot be used.
     pub fn encryption_key(&self) -> anyhow::Result<[u8; KEY_BYTES]> {
         let raw = BASE64
             .decode(self.token_encryption_key.trim())
@@ -347,16 +255,14 @@ fn default_anthropic_api_base() -> String {
     "https://api.anthropic.com".to_owned()
 }
 
-fn default_bind_addr() -> String {
-    "0.0.0.0:8081".to_owned()
-}
-
 fn default_clickhouse_database() -> String {
     "insight".to_owned()
 }
 
 #[cfg(test)]
 mod tests {
+    use insight_external_sources::ExternalSourceProvider;
+
     use super::*;
 
     #[test]
@@ -392,12 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_tenant_scope_key_is_ignored() -> anyhow::Result<()> {
+        let config: GearConfig = serde_json::from_value(serde_json::json!({
+            "metric_catalog": { "enforce_tenant_scope": false }
+        }))?;
+        assert!(config.metric_catalog.periodic_validation_enabled);
+        Ok(())
+    }
+
+    #[test]
     fn metric_validation_repeats_unless_disabled() -> anyhow::Result<()> {
         let omitted: GearConfig = serde_json::from_value(serde_json::json!({
-            "metric_catalog": {
-                "tenant_metrics_enabled": false,
-                "enforce_tenant_scope": false
-            }
+            "metric_catalog": { "tenant_metrics_enabled": false }
         }))?;
         assert!(omitted.metric_catalog.periodic_validation_enabled);
 

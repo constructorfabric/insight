@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 
 use super::metrics::{self, ErrorClass, QueryKind, QueryOutcome};
@@ -32,6 +33,7 @@ impl QueryFetchError {
 
 pub(crate) async fn fetch_json_rows<T>(
     client: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     sql: &str,
     params: &[String],
     kind: QueryKind,
@@ -41,7 +43,7 @@ where
     T: DeserializeOwned,
 {
     let started = Instant::now();
-    let result = fetch_json_rows_inner(client, sql, params, log_comment).await;
+    let result = fetch_json_rows_inner(client, ctx, sql, params, log_comment).await;
 
     match &result {
         Ok(_) => metrics::record_query(kind, QueryOutcome::Success, started.elapsed()),
@@ -55,6 +57,7 @@ where
 
 async fn fetch_json_rows_inner<T>(
     client: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
     sql: &str,
     params: &[String],
     log_comment: &str,
@@ -62,7 +65,19 @@ async fn fetch_json_rows_inner<T>(
 where
     T: DeserializeOwned,
 {
-    let mut query = client.query(sql).with_setting("log_comment", log_comment);
+    let mut query = client
+        .scoped(ctx)
+        .and_then(|scoped| scoped.query(sql))
+        .and_then(|query| query.with_setting("log_comment", log_comment))
+        .map_err(|error| {
+            log_query_failure(
+                &error.to_string(),
+                log_comment,
+                sql,
+                "Tenant scope refused the ClickHouse query",
+            );
+            QueryFetchError::Submit(error.to_string())
+        })?;
     for param in params {
         query = query.bind(param.as_str());
     }
@@ -116,16 +131,6 @@ where
         })
 }
 
-/// One failure line per stage. The SQL never reaches the line — a drilldown or
-/// saved-query predicate can embed a person's name or address (insight#2488
-/// AC-4) — so the line carries its SHA-256 instead, joinable against the
-/// ClickHouse query log via `log_comment`. The server echoes the query into
-/// exception text too (syntax and analyzer errors quote it), so the error is
-/// scrubbed of any echo before it is logged.
-///
-/// A relation the warehouse has not built yet is not a failure: it reports
-/// through the throttled not-ready line instead, which a cold dashboard cannot
-/// turn into a flood.
 pub(crate) fn log_query_failure(error: &str, log_comment: &str, sql: &str, message: &str) {
     if matches!(ErrorClass::classify(error), ErrorClass::RelationMissing) {
         not_ready::warn_throttled(error, log_comment);
@@ -145,8 +150,6 @@ pub(crate) fn log_query_failure(error: &str, log_comment: &str, sql: &str, messa
 fn scrub_query_echo<'a>(error: &'a str, sql: &str) -> std::borrow::Cow<'a, str> {
     const ECHO_MARKERS: [&str; 3] = ["failed at position", "while processing query", "in query:"];
 
-    // SAFETY: byte-offset search; a match starts with an ASCII byte, so
-    // slicing `error` at the returned index stays on a char boundary.
     let find_ascii_ci = |haystack: &str, needle: &str| {
         haystack
             .as_bytes()
@@ -169,6 +172,6 @@ fn scrub_query_echo<'a>(error: &'a str, sql: &str) -> std::borrow::Cow<'a, str> 
     if cut == error.len() {
         return std::borrow::Cow::Borrowed(error);
     }
-    let kept = error[..cut].trim_end();
+    let kept = error.get(..cut).unwrap_or_default().trim_end();
     std::borrow::Cow::Owned(format!("{kept} <query echo scrubbed>"))
 }

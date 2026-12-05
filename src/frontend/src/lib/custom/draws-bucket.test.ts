@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { drawsBucket } from "./draws-bucket";
+import type { Widget } from "@/api/custom-client";
+
+import { drawnColumns, drawsBucket } from "./draws-bucket";
 
 describe("drawsBucket", () => {
   it("is true for a series drawing the injected column on either axis", () => {
@@ -40,8 +42,6 @@ describe("drawsBucket", () => {
   });
 
   it("is false for a categorical widget that never reads it", () => {
-    // A bucketed run would hand a pie one slice per time bucket, so the same
-    // category appears many times and the total is wrong.
     expect(
       drawsBucket({ type: "pie", metric: "m", label: "repo", value: "n" }),
     ).toBe(false);
@@ -52,5 +52,81 @@ describe("drawsBucket", () => {
       drawsBucket({ type: "table", metric: "m", columns: ["author", "n"] }),
     ).toBe(false);
     expect(drawsBucket({ type: "stat", metric: "m", value: "n" })).toBe(false);
+  });
+});
+
+describe("drawsBucket for the newer widget types", () => {
+  it.each<[string, Widget, boolean]>([
+    [
+      "a line by the bucket series",
+      { type: "line", metric: "m", x: "team", y: "n", series: "bucket" },
+      true,
+    ],
+    [
+      "a calendar heatmap",
+      { type: "heatmap", metric: "m", x: "bucket", value: "n" },
+      true,
+    ],
+    [
+      "a heatmap over two categories",
+      { type: "heatmap", metric: "m", x: "team", y: "repo", value: "n" },
+      false,
+    ],
+    [
+      "a funnel with the bucket among its stages",
+      { type: "funnel", metric: "m", stages: ["opened", "bucket"] },
+      true,
+    ],
+    [
+      "a funnel of counts",
+      { type: "funnel", metric: "m", stages: ["opened", "merged"] },
+      false,
+    ],
+    [
+      "a treemap grouped by the bucket",
+      {
+        type: "treemap",
+        metric: "m",
+        label: "repo",
+        value: "n",
+        group: "bucket",
+      },
+      true,
+    ],
+    [
+      "a scatter named by the bucket",
+      {
+        type: "scatter",
+        metric: "m",
+        x: "size",
+        y: "hours",
+        label: "bucket",
+      },
+      true,
+    ],
+    [
+      "a scatter of two measures",
+      { type: "scatter", metric: "m", x: "size", y: "hours" },
+      false,
+    ],
+  ])("answers for %s", (_, widget, expected) => {
+    expect(drawsBucket(widget)).toBe(expected);
+  });
+});
+
+describe("drawnColumns", () => {
+  it("names each column a table reads, the ones it shows as a sparkline or a progress bar included", () => {
+    expect(
+      drawnColumns({
+        type: "table",
+        metric: "m",
+        columns: [
+          "team",
+          { column: "commits", show: "sparkline" },
+          { column: "used", show: "progress", of: "bought" },
+          { column: "share", show: "progress", of: 100 },
+        ],
+      })
+    ).toEqual(["team", "commits", "used", "bought", "share"]);
   });
 });

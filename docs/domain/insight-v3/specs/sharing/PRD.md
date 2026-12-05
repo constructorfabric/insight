@@ -151,7 +151,6 @@ One installation holds one tenant's definitions. People and the administrator ro
 
 - Authoring, editing, sharing, the library, chat, MCP, alerts, orphaned and ownerless dashboards for members; member authoring over the shared library is the next step (D1).
 - Per-viewer data scoping: a viewer sees what the dashboard's metrics return (D10).
-- Drilldown for members (D11).
 - Owners for metrics, widgets and datasets.
 - Links, and sharing with a group, role, organisation unit or attribute.
 - Folders inside folders.
@@ -222,7 +221,7 @@ On a folder, its owner and editors rename it and add and remove its entries, tho
 
 - [ ] `p1` - **ID**: `cpt-insightspec-v3-sharing-fr-render`
 
-Anyone who sees a dashboard **MUST** read its widgets and run their metrics through that dashboard, and only for widgets it holds; a widget it does not hold answers as missing. They may ask the widget's metric for any time window, as the page itself does. A member gets no drilldown. A widget that fails answers a member with a generic message, the cause going to the log.
+Anyone who sees a dashboard **MUST** read its widgets and run their metrics through that dashboard, and only for widgets it holds; a widget it does not hold answers as missing. They may ask the widget's metric for any time window, as the page itself does. They may also read the rows behind each widget the dashboard holds (D21). A widget that fails answers a member with a generic message, the cause going to the log.
 
 **Actors**: `cpt-insightspec-v3-sharing-actor-viewer`, `cpt-insightspec-v3-sharing-actor-admin`
 
@@ -364,7 +363,7 @@ Nothing about an invisible dashboard or folder (existence, name, owner, tags, fo
 
 A member **MUST** reach nothing in the Custom zone but the dashboards they see, what those dashboards draw, their pins, their own folders and the folders shared with them.
 
-**Threshold**: every library, definition-creation, direct metric-run, drilldown, chat, MCP, orphaned, transfer, sharing, alert, dataset and ownerless surface refuses a member as not permitted, whatever level they were granted; a widget drawn through a dashboard, the one way a member runs a metric, is one that dashboard holds; no message to a member names a warehouse table or column, or a dataset. A member does read the widgets a visible dashboard holds, which name their metric and detail metric and the result columns they draw.
+**Threshold**: every library, definition-creation, direct metric-run, direct metric-drilldown, chat, MCP, orphaned, transfer, sharing, alert, dataset and ownerless surface refuses a member as not permitted, whatever level they were granted; a widget drawn or drilled through a dashboard, the one way a member reads a metric, is one that dashboard holds; no message to a member names a warehouse table or column, or a dataset. A member does read the widgets a visible dashboard holds, which name their metric and detail metric and the result columns they draw.
 
 **Rationale**: A shared page is a window onto chosen data, not a key to the warehouse.
 
@@ -532,7 +531,7 @@ Decisions taken by the product owner:
 - **D8.** Share targets are any person identity knows, or everyone (D15); the sharer is always an administrator.
 - **D9.** No sharing, withdrawal or transfer through the chat or MCP.
 - **D10.** A viewer sees what the dashboard's metrics return, over any time window the page can ask for, with no per-viewer scoping; a grant is its owner or editor vouching for that person, or for everyone.
-- **D11.** Members get no drilldown: a detail metric returns rows the dashboard does not show.
+- **D11.** Superseded by D21.
 - **D12.** A member's errors are generic; the cause goes to the log.
 - **D13.** A grant is at the viewer or the editor level; an editor changes everything about a dashboard but deleting it.
 - **D14.** Editors share onward: managing grants is not reserved to the owner, but needs an editor grant to the person or to everyone, the same standing that lets an entry carry (D20).
@@ -542,6 +541,7 @@ Decisions taken by the product owner:
 - **D18.** Withdrawing a grant keeps the person's pins and entries, hidden until access returns.
 - **D19.** The editor level applies only to administrators; members are capped at viewing.
 - **D20.** An entry carries only while its placer owns the dashboard or holds an editor grant on it, directly or through everyone, so withdrawing a grant or transferring a dashboard ends what that person's entries gave; editing through a folder never carries onward.
+- **D21.** Anyone who sees a dashboard reads the rows behind its widgets, members included. A detail metric can return per-record rows that the dashboard does not draw. Owners and editors choose who sees the dashboard, as D10 states. A personal metric is no exception: a dashboard shows its rows to everyone who sees the dashboard.
 
 ## 12. Risks
 

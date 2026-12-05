@@ -17,11 +17,16 @@ def rendered_per_service(stdout: str, template: str, pattern: re.Pattern) -> dic
         source = re.search(rf"# Source: insight/charts/([^/]+)/templates/{template}", doc)
         if source:
             per_service.setdefault(source.group(1), []).extend(pattern.findall(doc))
+        if "# Source: insight/templates/connectors.yaml" in doc and (
+            (template == r"deployment\.yaml" and "kind: Deployment" in doc)
+            or (template == r"configmap\.yaml" and "kind: ConfigMap" in doc)
+        ):
+            per_service.setdefault("connectors", []).extend(pattern.findall(doc))
     return per_service
 
 
 def test_every_gears_configmap_pins_the_image_tag_as_service_version(umbrella_deps) -> None:
-    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"global.tenantDefaultId={TENANT}")
+    code, out, err = render(UMBRELLA, *UMBRELLA_BASE, "--set", f"authenticator.oidc.defaultTenantId={TENANT}")
     assert code == 0, err
 
     versions = rendered_per_service(out, r"configmap\.yaml", VERSION_ATTR)

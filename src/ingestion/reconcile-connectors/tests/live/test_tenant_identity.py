@@ -1,19 +1,16 @@
-"""Which tenant reconcile writes into Airbyte and Argo, on a fresh and a warm install.
+"""Which tenant reconcile writes into Airbyte and Argo.
 
-A fresh install names everything by the tenant UUID. A warm install already holds
-sources, connections, sync state and schedules named by the tenant it ran under
-before; moving to the UUID renames them in place, so every id and every byte of
-sync state is kept and no schedule is left behind under the old name.
+Reconcile names everything by the tenant UUID. A neighbour tenant with the same
+connectors and source ids in the same Airbyte workspace gets its own sources,
+connections and schedules. The objects of the first tenant do not change.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from conftest import CONNECTORS, Snapshot, Stand
 
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
-FORMER_TENANT = "example-legacy"
+NEIGHBOUR = "7a1e9d4c-3b2f-4c6a-8e5d-1f0a9b8c7d6e"
 TENANT_LABEL = "insight.cyberfabric.com/tenant"
 
 
@@ -42,10 +39,6 @@ def _ids(snapshot: Snapshot) -> tuple[set[str], set[str]]:
     )
 
 
-def _states_by_connection(snapshot: Snapshot) -> dict[str, dict]:
-    return {snapshot.connections[name]["connectionId"]: state for name, state in snapshot.states.items()}
-
-
 def test_a_fresh_install_names_everything_by_the_tenant(stand: Stand) -> None:
     stand.apply_connector_secrets()
     stand.reconcile(INSIGHT_TENANT_ID=TENANT)
@@ -63,22 +56,26 @@ def test_a_fresh_install_names_everything_by_the_tenant(stand: Stand) -> None:
     assert set(second.cronworkflows) == set(first.cronworkflows)
 
 
-def test_a_warm_install_is_renamed_keeping_its_ids_and_sync_state(stand: Stand, baseline_main: Path) -> None:
+def test_a_neighbour_tenant_gets_its_own_objects_and_leaves_ours_alone(stand: Stand) -> None:
     stand.apply_connector_secrets()
-    stand.reconcile(baseline_main, INSIGHT_TENANT_ID=FORMER_TENANT)
+    stand.reconcile(INSIGHT_TENANT_ID=TENANT)
     for connection in stand.snapshot().connections.values():
         stand.airbyte.set_state(connection["connectionId"], _synthetic_state(stand, connection))
-    warm = stand.snapshot()
-    assert set(warm.sources) == {f"{c}-main-{FORMER_TENANT}" for c in CONNECTORS}, sorted(warm.sources)
+    ours = stand.snapshot()
 
-    stand.reconcile(INSIGHT_TENANT_ID=TENANT)
-    upgraded = stand.snapshot()
+    stand.reconcile(INSIGHT_TENANT_ID=NEIGHBOUR)
+    both = stand.snapshot()
 
-    assert set(upgraded.sources) == {f"{c}-main-{TENANT}" for c in CONNECTORS}, sorted(upgraded.sources)
-    assert set(upgraded.connections) == {f"{c}-main-{TENANT}-conn" for c in CONNECTORS}, sorted(upgraded.connections)
-    assert _ids(upgraded) == _ids(warm), "renamed in place, never recreated"
-    assert _states_by_connection(upgraded) == _states_by_connection(warm)
-    for source in upgraded.sources.values():
-        assert source["connectionConfiguration"]["insight_tenant_id"] == TENANT
-    assert len(upgraded.cronworkflows) == len(CONNECTORS), sorted(upgraded.cronworkflows)
-    assert {cw["metadata"]["labels"][TENANT_LABEL] for cw in upgraded.cronworkflows.values()} == {TENANT}
+    neighbour_sources = {f"{c}-main-{NEIGHBOUR}" for c in CONNECTORS}
+    assert set(both.sources) == set(ours.sources) | neighbour_sources, sorted(both.sources)
+    for name, source in ours.sources.items():
+        assert both.sources[name]["sourceId"] == source["sourceId"]
+        assert both.sources[name]["connectionConfiguration"]["insight_tenant_id"] == TENANT
+    for name in neighbour_sources:
+        assert both.sources[name]["connectionConfiguration"]["insight_tenant_id"] == NEIGHBOUR
+    for name, connection in ours.connections.items():
+        assert both.connections[name]["connectionId"] == connection["connectionId"]
+        assert both.states[name] == ours.states[name], f"the neighbour changed the sync state of {name}"
+    assert set(ours.cronworkflows) <= set(both.cronworkflows), "the neighbour removed a schedule of ours"
+    labels = [cw["metadata"]["labels"][TENANT_LABEL] for cw in both.cronworkflows.values()]
+    assert sorted(labels) == sorted([TENANT, NEIGHBOUR] * len(CONNECTORS))

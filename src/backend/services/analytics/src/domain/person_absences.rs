@@ -26,6 +26,7 @@ pub(crate) async fn load(
 
     let context = fetch_json_rows(
         client,
+        &request.ctx,
         &query.sql,
         &query.params,
         QueryKind::AbsenceContext,
@@ -69,12 +70,7 @@ fn compile(request: &ValidatedMetricResultsRequest) -> Option<CompiledQuery> {
         .compare_to
         .map_or(request.to, |window| request.to.max(window.to));
     params.extend([latest.to_string(), earliest.to_string()]);
-    let tenant_filter = if request.enforce_tenant_scope {
-        params.push(request.tenant_id.to_string());
-        "AND a.insight_tenant_id = ?"
-    } else {
-        ""
-    };
+    params.push(request.tenant_id().to_string());
     let source_id = account_source_uuid_expr("a");
     let account_id = account_id_expr("a");
     let sql = format!(
@@ -83,12 +79,13 @@ fn compile(request: &ValidatedMetricResultsRequest) -> Option<CompiledQuery> {
             {comparison} AS compare_to_overlap
          FROM silver.class_person_absences AS a FINAL
          INNER JOIN identity.account_assignment AS binding
-             ON binding.source_type = a.account_source_type
-            AND binding.source_id = {source_id}
+             ON binding.insight_tenant_id = a.insight_tenant_id
+            AND binding.source_type = a.account_source_type
+            AND binding.insight_source_id = {source_id}
             AND binding.account_id = {account_id}
          WHERE toString(binding.person_id) IN splitByChar(',', ?)
            AND a.start_date <= toDate(?) AND a.end_date >= toDate(?)
-           {tenant_filter}
+           AND a.insight_tenant_id = ?
          GROUP BY binding.person_id
          HAVING period_overlap OR coalesce(compare_to_overlap, false)
          ORDER BY person_id
@@ -107,12 +104,11 @@ mod tests {
     use super::{PersonAbsenceContext, compile};
     use crate::domain::metric_results::ValidatedEntitySelection;
     use crate::domain::metric_results::ValidatedMetricResultsRequest;
+    use crate::domain::metric_results::compiler::values_bound_by;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
     const CLICKHOUSE_URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
-    /// The shape dbt gives `silver.class_person_absences` (#3853 retired the
-    /// migration that used to create it; the model is the only creator).
     const ABSENCE_TABLE: &str = "CREATE TABLE IF NOT EXISTS silver.class_person_absences
          (insight_tenant_id String, unique_key String, account_source_type String,
           account_source_id String, account_id String, start_date Date, end_date Date)
@@ -142,19 +138,19 @@ mod tests {
             "CREATE DATABASE IF NOT EXISTS identity",
             "CREATE DATABASE IF NOT EXISTS silver",
             "CREATE TABLE IF NOT EXISTS identity.account_assignment
-             (source_type String, source_id UUID, account_id String, person_id UUID,
-              created_at DateTime64(6))
-             ENGINE = MergeTree ORDER BY (source_type, source_id, account_id)",
+             (insight_tenant_id String, source_type String, insight_source_id UUID, account_id String,
+              person_id UUID, created_at DateTime64(6))
+             ENGINE = MergeTree ORDER BY (source_type, insight_source_id, account_id)",
             ABSENCE_TABLE,
         ] {
-            client.query(statement).execute().await?;
+            client.system_query(statement).execute().await?;
         }
         Ok(())
     }
 
     fn request() -> Result<ValidatedMetricResultsRequest, Box<dyn std::error::Error>> {
         Ok(ValidatedMetricResultsRequest {
-            tenant_id: Uuid::from_u128(1),
+            ctx: crate::domain::metric_results::test_ctx(Uuid::from_u128(1)),
             entity: ValidatedEntitySelection::Person {
                 ids: vec![Uuid::from_u128(2)],
             },
@@ -162,7 +158,6 @@ mod tests {
             to: NaiveDate::parse_from_str("2025-05-31", "%Y-%m-%d")?,
             compare_to: None,
             metrics: Vec::new(),
-            enforce_tenant_scope: true,
         })
     }
 
@@ -170,7 +165,10 @@ mod tests {
     fn only_authorized_person_ids_and_bound_dates_enter_the_query() -> R {
         let query = compile(&request()?).ok_or("missing query")?;
         assert!(query.sql.contains("FINAL"));
-        assert!(query.sql.contains("a.insight_tenant_id = ?"));
+        assert_eq!(
+            values_bound_by(&query.sql, &query.params, "a.insight_tenant_id = ?"),
+            [Uuid::from_u128(1).to_string()]
+        );
         assert!(query.sql.contains("CAST(NULL AS Nullable(Bool))"));
         assert_eq!(query.sql.matches('?').count(), query.params.len());
         assert_eq!(query.params[0], "2025-05-31");
@@ -195,7 +193,7 @@ mod tests {
     fn tenant_requests_do_not_load_person_context() -> R {
         let mut request = request()?;
         request.entity = ValidatedEntitySelection::Tenant {
-            id: request.tenant_id,
+            id: request.tenant_id(),
         };
         assert!(compile(&request).is_none());
         Ok(())
@@ -243,17 +241,18 @@ mod tests {
         prepare_warehouse(&client).await?;
 
         let mut request = request()?;
-        request.tenant_id = Uuid::new_v4();
+        request.ctx = crate::domain::metric_results::test_ctx(Uuid::new_v4());
         let person = Uuid::new_v4();
         request.entity = ValidatedEntitySelection::Person { ids: vec![person] };
         let source = Uuid::new_v4().to_string();
         client
-            .query(
+            .system_query(
                 "INSERT INTO identity.account_assignment
-             (source_type, source_id, account_id, person_id, created_at)
-             SELECT 'bamboohr', toUUID(UUIDNumToString(sipHash128(?))),
+             (insight_tenant_id, source_type, insight_source_id, account_id, person_id, created_at)
+             SELECT ?, 'bamboohr', toUUID(UUIDNumToString(sipHash128(?))),
                     'account-example', toUUID(?), now64(6)",
             )
+            .bind(request.tenant_id().to_string())
             .bind(source.as_str())
             .bind(person.to_string())
             .execute()
@@ -261,21 +260,21 @@ mod tests {
 
         for (tenant, account_source, account, from, to) in [
             (
-                request.tenant_id,
+                request.tenant_id(),
                 source.as_str(),
                 " ACCOUNT-EXAMPLE ",
                 "2025-05-31",
                 "2025-06-02",
             ),
             (
-                request.tenant_id,
+                request.tenant_id(),
                 "other-source",
                 "account-example",
                 "2025-04-01",
                 "2025-04-30",
             ),
             (
-                request.tenant_id,
+                request.tenant_id(),
                 source.as_str(),
                 "unmapped-account",
                 "2025-04-01",
@@ -290,7 +289,7 @@ mod tests {
             ),
         ] {
             client
-                .query(
+                .system_query(
                     "INSERT INTO silver.class_person_absences
                  SELECT ?, ?, 'bamboohr', ?, ?, toDate(?), toDate(?)",
                 )

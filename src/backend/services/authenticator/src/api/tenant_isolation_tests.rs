@@ -1,0 +1,115 @@
+use std::error::Error;
+
+use axum::Extension;
+use axum::body::to_bytes;
+use axum::extract::Path;
+use axum::http::{HeaderMap, StatusCode};
+use toolkit_security::SecurityContext;
+use uuid::Uuid;
+
+use super::{admin_revoke_user_sessions, revoke_by_sub_fallback};
+use crate::api::test_support::{seed_session, state};
+use crate::config::AuthenticatorConfig;
+
+type R = Result<(), Box<dyn Error>>;
+
+const ISSUER_A: &str = "https://idp.example/realms/tenant-a";
+const ISSUER_B: &str = "https://idp.example/realms/tenant-b";
+
+fn admin_of(tenant_id: Uuid) -> Result<SecurityContext, Box<dyn Error>> {
+    Ok(SecurityContext::builder()
+        .subject_id(Uuid::now_v7())
+        .subject_type("user")
+        .subject_tenant_id(tenant_id)
+        .token_scopes(vec!["session_admin".to_owned()])
+        .build()?)
+}
+
+#[tokio::test]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+async fn admin_in_one_tenant_cannot_revoke_another_tenants_sessions() -> R {
+    let state = state(AuthenticatorConfig::default()).await?;
+    let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let in_a = seed_session(&state.sessions, tenant_a, person, ISSUER_A, "sub-a").await?;
+    let in_b = seed_session(&state.sessions, tenant_b, person, ISSUER_B, "sub-b").await?;
+
+    let resp = admin_revoke_user_sessions(
+        Extension(state.clone()),
+        Extension(admin_of(tenant_a)?),
+        HeaderMap::new(),
+        Path(person),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_slice(&to_bytes(resp.into_body(), 4096).await?)?;
+    assert_eq!(body["revoked"], 1);
+
+    assert!(state.sessions.load_session(&in_a).await?.is_none());
+    assert!(
+        state.sessions.load_session(&in_b).await?.is_some(),
+        "tenant A's admin must not revoke tenant B's session"
+    );
+
+    let unrelated = admin_revoke_user_sessions(
+        Extension(state.clone()),
+        Extension(admin_of(Uuid::now_v7())?),
+        HeaderMap::new(),
+        Path(person),
+    )
+    .await;
+    assert_eq!(unrelated.status(), StatusCode::OK);
+    assert!(
+        state.sessions.load_session(&in_b).await?.is_some(),
+        "an admin of an unrelated tenant must not reach tenant B either"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+async fn back_channel_logout_in_one_tenant_leaves_another_tenants_sessions_alone() -> R {
+    let state = state(AuthenticatorConfig::default()).await?;
+    let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let sub = Uuid::now_v7().to_string();
+    let in_a = seed_session(&state.sessions, tenant_a, person, ISSUER_A, &sub).await?;
+    let in_b = seed_session(&state.sessions, tenant_b, person, ISSUER_B, &sub).await?;
+
+    let revoked = revoke_by_sub_fallback(&state, ISSUER_A, &sub).await?;
+
+    assert_eq!(revoked, 1);
+    assert!(state.sessions.load_session(&in_a).await?.is_none());
+    assert!(
+        state.sessions.load_session(&in_b).await?.is_some(),
+        "a logout from tenant A's IdP must not end the tenant B session"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+async fn logout_everywhere_in_one_tenant_leaves_another_tenants_sessions_alone() -> R {
+    let state = state(AuthenticatorConfig::default()).await?;
+    let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let in_a = seed_session(&state.sessions, tenant_a, person, ISSUER_A, "sub-a").await?;
+    let in_b = seed_session(&state.sessions, tenant_b, person, ISSUER_B, "sub-b").await?;
+    let now = u64::try_from(chrono::Utc::now().timestamp())?;
+
+    let listed = state
+        .sessions
+        .list_user_sessions(&tenant_a.to_string(), &person.to_string(), now)
+        .await?;
+    assert_eq!(
+        listed.iter().map(|(sid, _)| sid).collect::<Vec<_>>(),
+        vec![&in_a],
+        "the session list stays inside the caller's tenant"
+    );
+
+    let revoked = state
+        .sessions
+        .revoke_user_sessions(&tenant_a.to_string(), &person.to_string())
+        .await?;
+    assert_eq!(revoked, 1);
+    assert!(state.sessions.load_session(&in_a).await?.is_none());
+    assert!(state.sessions.load_session(&in_b).await?.is_some());
+    Ok(())
+}

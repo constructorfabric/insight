@@ -1,68 +1,74 @@
-//! The rows behind a widget: a stored metric, ordered and paged by the
-//! reader rather than cut by the metric's own limit.
-//!
-//! The metric's compiler knows nothing of this. Its query becomes a subquery,
-//! and the order, the page and the cursor sit outside it, so the same
-//! wrapper serves a grouped metric and a plain one, a dataset and a table.
-
 mod cursor;
 mod order;
 mod paged;
+mod point;
+mod records;
 
+use std::collections::BTreeMap;
+
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::definition::DefinitionId;
+use super::kinds::widget::Role;
 use super::metric_run::{MetricRuns, Source};
-use super::query::metric_query::{ColumnKind, MetricRunner};
-use super::query::time_window::WindowRequest;
+use super::query::metric_query::{
+    ColumnKind, CompiledQuery, Currency, FieldLabel, MetricRunner, Unit,
+};
+use super::query::time_window::{Grain, Window, WindowRequest};
+use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 
 pub(crate) use cursor::CursorError;
+pub(crate) use point::{Point, PointError};
+pub(crate) use records::Records;
 
 pub(crate) const DEFAULT_PAGE_ROWS: usize = 100;
 pub(crate) const MAX_PAGE_ROWS: usize = 250;
 
-/// What a reader asked one page for.
 #[derive(Debug)]
 pub(crate) struct Asked {
     pub(crate) window: WindowRequest,
-    /// The window as it was written. A cursor is bound to the words, so a
-    /// page asked for over another window is refused rather than served.
+    pub(crate) grain: Option<Grain>,
     pub(crate) range: Option<String>,
     pub(crate) bucket: Option<bool>,
     pub(crate) sort: Option<Sort>,
     pub(crate) limit: usize,
     pub(crate) cursor: Option<String>,
+    pub(crate) point: Point,
 }
 
-/// The column a page is ordered by, and which way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Sort {
     pub(crate) key: String,
     pub(crate) descending: bool,
 }
 
-/// One column of the page, as far as a reader ordering by or showing it
-/// needs to know.
 #[derive(Debug, Serialize)]
 pub(crate) struct Column {
     pub(crate) key: String,
+    pub(crate) label: Option<FieldLabel>,
     pub(crate) kind: ColumnKind,
-    /// Whether its numbers are percentages, which the metric says.
     pub(crate) percent: bool,
     pub(crate) exact: bool,
+    pub(crate) unit: Option<Unit>,
+    pub(crate) currency: Option<Currency>,
 }
 
-/// One page of a metric's rows, and how to ask for the next.
+#[derive(Debug)]
+pub(crate) struct Row {
+    pub(crate) values: serde_json::Map<String, serde_json::Value>,
+    pub(crate) link: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Page {
     pub(crate) columns: Vec<Column>,
-    pub(crate) rows: Vec<serde_json::Map<String, serde_json::Value>>,
-    /// The order the page is in - always, so a reader that asked for none
-    /// is told what it got.
+    pub(crate) rows: Vec<Row>,
     pub(crate) sort: Sort,
     pub(crate) next_cursor: Option<String>,
+    pub(crate) point: BTreeMap<Role, serde_json::Value>,
 }
 
 #[derive(Debug, Error)]
@@ -79,71 +85,60 @@ pub(crate) enum DrilldownError {
     Rebuilt,
     #[error("`{0}` is a name this read keeps for itself; give that column another `as_name`")]
     Reserved(String),
+    #[error(transparent)]
+    Point(#[from] PointError),
 }
 
-/// The rows behind a metric, one page at a time.
 #[derive(Debug)]
 pub(crate) struct Drilldowns<'a> {
     runs: MetricRuns<'a>,
     runner: &'a MetricRunner,
+    links: &'a RecordLinks,
 }
 
 impl<'a> Drilldowns<'a> {
-    pub(crate) fn new(runs: MetricRuns<'a>, runner: &'a MetricRunner) -> Self {
-        Self { runs, runner }
+    pub(crate) fn new(
+        runs: MetricRuns<'a>,
+        runner: &'a MetricRunner,
+        links: &'a RecordLinks,
+    ) -> Self {
+        Self {
+            runs,
+            runner,
+            links,
+        }
     }
 
-    /// One page of the metric's rows, in the order asked for, over the
-    /// window asked for; and the cursor that continues it, when there is
-    /// more.
     pub(crate) async fn page(
         &self,
         name: &DefinitionId,
         asked: &Asked,
     ) -> Result<Page, DrilldownError> {
-        if asked.limit == 0 || asked.limit > MAX_PAGE_ROWS {
-            return Err(DrilldownError::PageSize);
-        }
+        page_size(asked.limit)?;
 
-        // A continued walk reads the window its first page resolved, not
-        // the one the same words would resolve to now.
         let resume = asked.cursor.as_deref().map(cursor::decode).transpose()?;
         let window = match &resume {
             Some(envelope) => envelope.window.clone(),
-            None => MetricRuns::resolve(&asked.window).map_err(DrilldownError::Custom)?,
+            None => {
+                MetricRuns::resolve(&asked.window, Utc::now()).map_err(DrilldownError::Custom)?
+            }
         };
+        let window = asked.point.window(window.grained(asked.grain))?;
         let prepared = self
             .runs
-            .prepare(name, &window)
+            .prepare(name, &window, self.links)
             .await
             .map_err(DrilldownError::Custom)?;
-        let columns: Vec<Column> = prepared
-            .kinds
-            .iter()
-            .map(|(key, kind)| Column {
-                key: key.clone(),
-                kind: *kind,
-                percent: prepared.compiled.percents().contains(key),
-                exact: prepared.compiled.exacts().contains(key),
-            })
-            .collect();
-        if let Some(taken) = columns
-            .iter()
-            .find(|column| order::is_reserved(&column.key))
-        {
-            return Err(DrilldownError::Reserved(taken.key.clone()));
-        }
+        let columns = columns_of(&prepared.kinds, &prepared.labels, &prepared.compiled);
+        let narrowing = asked
+            .point
+            .narrowing(&columns, &prepared.compiled, &window)?;
 
         let sort = match &asked.sort {
             Some(sort) => sort.clone(),
             None => default_sort(prepared.own_order.as_ref(), &columns),
         };
-        if !columns.iter().any(|column| column.key == sort.key) {
-            return Err(DrilldownError::Sort(sort.key));
-        }
-
-        let snapshot = self.snapshot_of(&prepared.source).await?;
-        let fingerprint = cursor::fingerprint(
+        let fingerprint = cursor::fingerprint(&(
             name.as_str(),
             &prepared.body,
             asked.range.as_deref(),
@@ -151,18 +146,75 @@ impl<'a> Drilldowns<'a> {
             &window,
             &sort,
             &columns,
-        );
-        let order = order::OrderKey::build(&columns, &sort, prepared.compiled.hidden());
+            &asked.point,
+        ));
+
+        self.ordered(Ordered {
+            compiled: &prepared.compiled,
+            columns,
+            sort,
+            source: &prepared.source,
+            window: &window,
+            fingerprint,
+            resume,
+            limit: asked.limit,
+            relation: prepared.relation,
+            narrowing,
+        })
+        .await
+    }
+}
+
+struct Ordered<'o> {
+    compiled: &'o CompiledQuery,
+    columns: Vec<Column>,
+    sort: Sort,
+    source: &'o Source,
+    window: &'o Window,
+    fingerprint: String,
+    resume: Option<cursor::Envelope>,
+    limit: usize,
+    relation: Option<RecordRelation>,
+    narrowing: point::Narrowing,
+}
+
+impl Drilldowns<'_> {
+    async fn ordered(&self, read: Ordered<'_>) -> Result<Page, DrilldownError> {
+        let Ordered {
+            compiled,
+            columns,
+            sort,
+            source,
+            window,
+            fingerprint,
+            resume,
+            limit,
+            relation,
+            narrowing,
+        } = read;
+        if let Some(taken) = columns
+            .iter()
+            .find(|column| order::is_reserved(&column.key))
+        {
+            return Err(DrilldownError::Reserved(taken.key.clone()));
+        }
+        if !columns.iter().any(|column| column.key == sort.key) {
+            return Err(DrilldownError::Sort(sort.key));
+        }
+
+        let snapshot = self.snapshot_of(source).await?;
+        let order = order::OrderKey::build(&columns, &sort, compiled.hidden());
 
         let resume = resume
             .map(|envelope| resumed(envelope, &fingerprint, &snapshot, &order))
             .transpose()?;
 
         let (sql, binds) = paged::wrap(
-            &prepared.compiled,
+            compiled,
             &order,
+            &narrowing.equalities,
             resume.as_ref(),
-            asked.limit,
+            limit,
             &columns,
         );
         let mut rows = self
@@ -171,13 +223,13 @@ impl<'a> Drilldowns<'a> {
             .await
             .map_err(|error| DrilldownError::Custom(CustomError::Run(error)))?;
 
-        let next_cursor = if rows.len() > asked.limit {
-            rows.truncate(asked.limit);
+        let next_cursor = if rows.len() > limit {
+            rows.truncate(limit);
             match rows.last() {
                 Some(last) => Some(cursor::encode(
                     &fingerprint,
                     &snapshot,
-                    &window,
+                    window,
                     order.key_of(last)?,
                 )),
                 None => None,
@@ -187,7 +239,10 @@ impl<'a> Drilldowns<'a> {
         };
         let rows = rows
             .into_iter()
-            .map(|row| order::presented(row, &columns, prepared.compiled.hidden()))
+            .map(|row| Row {
+                link: relation.and_then(|relation| self.links.link(relation, &row)),
+                values: order::presented(row, &columns, compiled.hidden()),
+            })
             .collect();
 
         Ok(Page {
@@ -195,15 +250,10 @@ impl<'a> Drilldowns<'a> {
             rows,
             sort,
             next_cursor,
+            point: narrowing.applied,
         })
     }
-}
 
-impl Drilldowns<'_> {
-    /// What a cursor is bound to beside the selection: the table it was read
-    /// from. A warehouse table rebuilt under the same name, or a dataset made
-    /// again, is another table, and a position in the old one means nothing
-    /// in the new.
     async fn snapshot_of(&self, source: &Source) -> Result<String, DrilldownError> {
         match source {
             Source::Table { database, table } => Ok(self
@@ -217,8 +267,6 @@ impl Drilldowns<'_> {
     }
 }
 
-/// The key a cursor holds, once the cursor has proved it was issued over
-/// this very read.
 fn resumed(
     envelope: cursor::Envelope,
     fingerprint: &str,
@@ -236,8 +284,33 @@ fn resumed(
     Ok(envelope.key)
 }
 
-/// The order a page comes in when the reader named none: the metric's own
-/// where it names a column, the first column upward otherwise.
+fn page_size(limit: usize) -> Result<(), DrilldownError> {
+    if limit == 0 || limit > MAX_PAGE_ROWS {
+        return Err(DrilldownError::PageSize);
+    }
+
+    Ok(())
+}
+
+fn columns_of(
+    kinds: &[(String, ColumnKind)],
+    labels: &BTreeMap<String, FieldLabel>,
+    compiled: &CompiledQuery,
+) -> Vec<Column> {
+    kinds
+        .iter()
+        .map(|(key, kind)| Column {
+            key: key.clone(),
+            label: labels.get(key).cloned(),
+            kind: *kind,
+            percent: compiled.percents().contains(key),
+            exact: compiled.exacts().contains(key),
+            unit: compiled.unit_of(key),
+            currency: compiled.currencies().get(key).cloned(),
+        })
+        .collect()
+}
+
 fn default_sort(own: Option<&(String, bool)>, columns: &[Column]) -> Sort {
     if let Some((key, descending)) = own
         && columns.iter().any(|column| &column.key == key)
@@ -256,6 +329,9 @@ fn default_sort(own: Option<&(String, bool)>, columns: &[Column]) -> Sort {
         descending: false,
     }
 }
+
+#[cfg(test)]
+mod point_live_tests;
 
 #[cfg(test)]
 mod tests;

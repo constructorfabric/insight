@@ -103,12 +103,14 @@ edges from a UNION of two queries:
    live so the rebuild becomes useful for downstream callers as soon
    as the reconciliation service ships.
 
-2. **Source 2 — `parent_email` observations resolved by JOIN.** For
-   every `parent_email` row, find the person within the same tenant
-   whose latest `email` observation matches (lowercase, trimmed). The
-   JOIN's right side picks one `person_id` per (tenant, email) via
-   `ROW_NUMBER() OVER (...) WHERE rn=1` ordered by `created_at DESC`
-   so pending-iresolution accumulation cannot break the UNIQUE key on
+2. **Source 2 — `parent_email` observations resolved by lookup.**
+   For every `parent_email` row, find the person within the same
+   tenant whose latest `email` observation matches. The match is
+   case-insensitive (the `utf8mb4_unicode_ci` collation of
+   `value_id`). The lookup picks one `person_id` per (tenant, email):
+   the latest `email` observation by `created_at DESC, id DESC`. An
+   indexed subquery on `persons` does this lookup. Thus
+   pending-iresolution accumulation cannot break the UNIQUE key on
    `org_chart`. Source 1 takes precedence when both sources
    have a row for the same partition (NOT EXISTS guard in Source 2).
 

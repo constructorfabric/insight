@@ -1,5 +1,3 @@
-//! Storing, reading and removing definitions, whatever kind they are.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -11,7 +9,7 @@ use crate::domain::datasets::{self, Datasets};
 use crate::domain::definition::arriving::Arriving;
 use crate::domain::definition::{
     Change, Definition, DefinitionId, DefinitionKind, DefinitionLabel, DefinitionStoreError,
-    LibraryEntry, LibraryKind, LibraryPage, ListedPage, Page, StoredDefinition,
+    LibraryEntry, LibraryKind, LibraryPage, ListedPage, Lookup as _, Page, StoredDefinition,
 };
 use crate::domain::folders::DefinitionStore;
 use crate::domain::kinds::dashboard::Item;
@@ -19,6 +17,9 @@ use crate::domain::kinds::metric::CompileAgainst;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::kinds::widget::WidgetError;
 use crate::domain::kinds::{self, KindError};
+use crate::domain::personal::SettingsError;
+use crate::domain::query::composite::{Composite, CompositeError};
+use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::{MetricQuery, MetricQueryError, MetricRunError, People};
 use crate::domain::query::time_window::WindowError;
 use crate::domain::violation::Violation;
@@ -29,7 +30,7 @@ mod proposal;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use drawn::{DrawnWidget, Reading};
+pub(crate) use drawn::Reading;
 pub(crate) use proposal::{Arrival, ProposalError, StoredItem};
 
 #[derive(Debug, Error)]
@@ -42,12 +43,16 @@ pub(crate) enum CustomError {
     NotOwner,
     #[error("{}", in_use(.used_by, *.hidden))]
     InUse { used_by: Vec<String>, hidden: u64 },
+    #[error("widget `{widget}` draws this metric, and this change breaks it: {rule}")]
+    BreaksWidget { widget: String, rule: WidgetError },
     #[error(transparent)]
     Widget(WidgetError),
     #[error("definition body is not valid: {0}")]
     Body(serde_json::Error),
     #[error(transparent)]
     Compile(MetricQueryError),
+    #[error(transparent)]
+    Composite(CompositeError),
     #[error(transparent)]
     Run(MetricRunError),
     #[error(transparent)]
@@ -60,6 +65,8 @@ pub(crate) enum CustomError {
     Datasets(crate::domain::datasets::DatasetStoreError),
     #[error("this dataset cannot answer that metric - {}", crate::domain::violation::said(.0))]
     Unanswerable(Vec<Violation>),
+    #[error(transparent)]
+    Personal(SettingsError),
 }
 
 impl From<KindError> for CustomError {
@@ -68,6 +75,7 @@ impl From<KindError> for CustomError {
             KindError::Widget(source) => Self::Widget(source),
             KindError::Body(source) => Self::Body(source),
             KindError::Compile(source) => Self::Compile(source),
+            KindError::Composite(source) => Self::Composite(source),
             KindError::Range(source) => Self::Range(source),
             KindError::Store(source) => Self::Store(source),
             KindError::DatasetNotReady(named) => Self::DatasetNotReady(named),
@@ -78,31 +86,30 @@ impl From<KindError> for CustomError {
 }
 
 impl CustomError {
-    /// Whether the caller can act on this, which decides whether it is worth
-    /// logging: a refusal the caller caused is answered, not recorded.
     pub(crate) fn is_about_the_caller(&self) -> bool {
         match self {
             Self::NotFound { .. }
             | Self::NotEditor
             | Self::NotOwner
             | Self::InUse { .. }
+            | Self::BreaksWidget { .. }
             | Self::Widget(_)
             | Self::Body(_)
             | Self::Range(_)
             | Self::DatasetNotReady(_)
             | Self::Unanswerable(_)
-            | Self::Compile(_) => true,
+            | Self::Personal(_)
+            | Self::Compile(_)
+            | Self::Composite(_) => true,
             Self::Run(_) | Self::Store(_) | Self::Datasets(_) => false,
         }
     }
 }
 
-/// The definitions as one caller reaches them.
 #[derive(Debug)]
 pub(crate) struct Surfaces<'a> {
     definitions: &'a dyn DefinitionStore,
     datasets: &'a dyn Datasets,
-    /// What a metric is compiled against before it is stored.
     over: CompileAgainst<'a>,
     caller: Caller,
 }
@@ -130,9 +137,6 @@ impl<'a> Surfaces<'a> {
         self.caller
     }
 
-    /// One page of the metrics or widgets matching `needle`, or of all of
-    /// them when it is blank — a search box that is empty is not a search
-    /// for nothing.
     pub(crate) async fn page(
         &self,
         kind: LibraryKind,
@@ -145,8 +149,6 @@ impl<'a> Surfaces<'a> {
             .map_err(CustomError::Store)
     }
 
-    /// The same page as [`Surfaces::page`], each definition with its body and
-    /// when it last changed.
     pub(crate) async fn page_entries(
         &self,
         kind: LibraryKind,
@@ -159,8 +161,6 @@ impl<'a> Surfaces<'a> {
             .map_err(CustomError::Store)
     }
 
-    /// The name of each metric these widgets draw that still exists, by id,
-    /// read in one go for the whole page.
     pub(crate) async fn drawn_metric_names(
         &self,
         widgets: &[LibraryEntry],
@@ -178,7 +178,6 @@ impl<'a> Surfaces<'a> {
             .map_err(CustomError::Store)
     }
 
-    /// One page of the dashboards the caller sees that match `query`.
     pub(crate) async fn page_dashboards(
         &self,
         query: &DashboardQuery,
@@ -197,7 +196,6 @@ impl<'a> Surfaces<'a> {
             .map_err(CustomError::Store)
     }
 
-    /// Who beyond its owner sees a dashboard the caller has already been shown.
     pub(crate) async fn visibility(&self, id: &DefinitionId) -> Result<Visibility, CustomError> {
         self.definitions
             .visibility(id)
@@ -206,7 +204,6 @@ impl<'a> Surfaces<'a> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, id))
     }
 
-    /// How the caller sees a dashboard; one they cannot see is not found.
     pub(crate) async fn seen(&self, id: &DefinitionId) -> Result<Seen, CustomError> {
         sight(self.definitions, id, self.caller)
             .await
@@ -214,7 +211,6 @@ impl<'a> Surfaces<'a> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, id))
     }
 
-    /// A dashboard the caller may change, or why they may not.
     pub(crate) async fn changeable(&self, id: &DefinitionId) -> Result<Seen, CustomError> {
         let seen = self.seen(id).await?;
         seen.access.change().map_err(refusal)?;
@@ -222,12 +218,10 @@ impl<'a> Surfaces<'a> {
         Ok(seen)
     }
 
-    /// A dashboard the caller may delete, or why they may not.
     async fn deletable(&self, id: &DefinitionId) -> Result<(), CustomError> {
         self.seen(id).await?.access.delete().map_err(refusal)
     }
 
-    /// Whether this kind's `id` is one the caller may read at all.
     async fn sighted(&self, kind: DefinitionKind, id: &DefinitionId) -> Result<(), CustomError> {
         match kind {
             DefinitionKind::Metric | DefinitionKind::Widget => Ok(()),
@@ -235,7 +229,6 @@ impl<'a> Surfaces<'a> {
         }
     }
 
-    /// Whether this kind's `id` is one the caller may change.
     async fn writable(&self, kind: DefinitionKind, id: &DefinitionId) -> Result<(), CustomError> {
         match kind {
             DefinitionKind::Metric | DefinitionKind::Widget => Ok(()),
@@ -271,11 +264,6 @@ impl<'a> Surfaces<'a> {
             .ok_or_else(|| not_found(kind, id))
     }
 
-    /// Replaces what a dashboard draws, keeping its title and its name.
-    ///
-    /// The order of the widgets, and the headings and prose between them, are
-    /// one list - so laying a board out is sending that list, not editing a
-    /// body around it.
     pub(crate) async fn arrange(
         &self,
         id: &DefinitionId,
@@ -301,7 +289,7 @@ impl<'a> Surfaces<'a> {
             }
         }
 
-        let body = kinds::dashboard::laid_out(&previous.body, items).map_err(CustomError::Body)?;
+        let body = kinds::dashboard::laid_out(previous.body, items).map_err(CustomError::Body)?;
         let label =
             DefinitionLabel::parse(&previous.name).unwrap_or_else(|_| DefinitionLabel::of_id(id));
         self.store_replacing(DefinitionKind::Dashboard, id, &label, &body)
@@ -310,14 +298,13 @@ impl<'a> Surfaces<'a> {
         Ok(body)
     }
 
-    /// Stores a new definition under a fresh id, after checking its body. A
-    /// dashboard is the caller's.
     pub(crate) async fn create(
         &self,
         kind: DefinitionKind,
         name: &DefinitionLabel,
         body: &Value,
     ) -> Result<DefinitionId, CustomError> {
+        let body = &kinds::stored(kind, body);
         kinds::check(kind, body, self.definitions, self.datasets, self.over).await?;
 
         let id = DefinitionId::generate();
@@ -330,8 +317,6 @@ impl<'a> Surfaces<'a> {
         Ok(id)
     }
 
-    /// Replaces what an existing definition is called and holds, after
-    /// checking its body.
     pub(crate) async fn replace(
         &self,
         kind: DefinitionKind,
@@ -340,9 +325,113 @@ impl<'a> Surfaces<'a> {
         body: &Value,
     ) -> Result<(), CustomError> {
         self.writable(kind, id).await?;
+        let body = &kinds::stored(kind, body);
         kinds::check(kind, body, self.definitions, self.datasets, self.over).await?;
+        self.keeps_its_personal_settings(kind, id, body).await?;
+        let replaced = [Definition::new(kind, id.clone(), body.clone())];
+        self.keeps_its_widgets(&replaced).await?;
 
         self.store_replacing(kind, id, name, body).await
+    }
+
+    pub(super) async fn keeps_its_widgets(&self, batch: &[Definition]) -> Result<(), CustomError> {
+        let arriving = Arriving::new(self.definitions, batch);
+        let metrics = batch
+            .iter()
+            .filter(|arriving| arriving.kind == DefinitionKind::Metric);
+
+        for metric in metrics {
+            let drawing = self
+                .holders_among(DefinitionKind::Widget, DefinitionKind::Metric, &metric.id)
+                .await?;
+            for widget in drawing {
+                self.still_drawn(&arriving, widget).await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn still_drawn(
+        &self,
+        arriving: &Arriving<'_>,
+        widget: Holder,
+    ) -> Result<(), CustomError> {
+        let Ok(id) = DefinitionId::parse(&widget.id) else {
+            return Ok(());
+        };
+        let Some(body) = arriving
+            .get(DefinitionKind::Widget, &id)
+            .await
+            .map_err(CustomError::Store)?
+        else {
+            return Ok(());
+        };
+
+        let after = kinds::check(
+            DefinitionKind::Widget,
+            &body,
+            arriving,
+            self.datasets,
+            self.over,
+        )
+        .await;
+        let rule = match after {
+            Ok(()) => return Ok(()),
+            Err(KindError::Widget(rule)) => rule,
+            Err(other) => return Err(other.into()),
+        };
+
+        let before = kinds::check(
+            DefinitionKind::Widget,
+            &body,
+            self.definitions,
+            self.datasets,
+            self.over,
+        )
+        .await;
+        match before {
+            Ok(()) => Err(CustomError::BreaksWidget {
+                widget: widget.name,
+                rule,
+            }),
+            Err(KindError::Widget(_)) => Ok(()),
+            Err(other) => Err(other.into()),
+        }
+    }
+
+    async fn keeps_its_personal_settings(
+        &self,
+        kind: DefinitionKind,
+        id: &DefinitionId,
+        body: &Value,
+    ) -> Result<(), CustomError> {
+        if kind != DefinitionKind::Metric {
+            return Ok(());
+        }
+        let Some(settings) = self
+            .definitions
+            .personal_of(id)
+            .await
+            .map_err(CustomError::Store)?
+        else {
+            return Ok(());
+        };
+
+        let metric: MetricQuery =
+            serde_json::from_value(body.clone()).map_err(CustomError::Body)?;
+        let declaration = match metric.dataset() {
+            Some(named) => datasets::ready(self.datasets, named)
+                .await
+                .map_err(CustomError::Datasets)?
+                .map(|ready| ready.declaration),
+            None => None,
+        };
+        settings
+            .check_timed(&metric, declaration.as_ref())
+            .map_err(CustomError::Personal)?;
+
+        Ok(())
     }
 
     async fn store_replacing(
@@ -365,11 +454,6 @@ impl<'a> Surfaces<'a> {
         Err(not_found(kind, id))
     }
 
-    /// The clock a window over this definition selects by, when it has one.
-    ///
-    /// Only a metric does, and a metric over a dataset may inherit it, so its
-    /// stored body is not enough to tell a reader whether a card drawn from it
-    /// follows the board's window.
     pub(crate) async fn clock_of(
         &self,
         kind: DefinitionKind,
@@ -380,7 +464,10 @@ impl<'a> Surfaces<'a> {
             DefinitionKind::Widget | DefinitionKind::Dashboard => return None,
         }
 
-        let metric: MetricQuery = serde_json::from_value(body.clone()).ok()?;
+        let metric = match Metric::parse(body.clone()).ok()? {
+            Metric::Query(query) => query,
+            Metric::Composite(composite) => return self.composite_clock(&composite).await,
+        };
         let Some(named) = metric.dataset() else {
             return EffectiveClock::of_table(&metric);
         };
@@ -394,6 +481,20 @@ impl<'a> Surfaces<'a> {
         };
 
         EffectiveClock::of(&metric, &ready.declaration)
+    }
+
+    async fn composite_clock(&self, composite: &Composite) -> Option<EffectiveClock> {
+        let read =
+            kinds::metric::composite::children(composite, self.definitions, self.datasets).await;
+        let error = match read {
+            Ok(children) => return children.clock(),
+            Err(error) => CustomError::from(error),
+        };
+
+        if !error.is_about_the_caller() {
+            tracing::error!(error = ?error, "could not read the metrics a composite combines");
+        }
+        None
     }
 
     pub(crate) async fn delete(
@@ -430,11 +531,6 @@ impl<'a> Surfaces<'a> {
         Err(not_found(kind, id))
     }
 
-    /// Whether every body in a batch can be stored, before any of it is.
-    ///
-    /// Each is checked against the store as the batch will leave it, so a
-    /// widget may draw a metric the same batch writes — and so one refusal
-    /// stores none of it.
     pub(crate) async fn check_batch(&self, batch: &[Definition]) -> Result<(), CustomError> {
         let arriving = Arriving::new(self.definitions, batch);
 
@@ -452,8 +548,6 @@ impl<'a> Surfaces<'a> {
         Ok(())
     }
 
-    /// Every stored definition that names this one: what a removal would
-    /// break. A dashboard the caller cannot see is counted, never named.
     pub(crate) async fn dependents_of(
         &self,
         kind: DefinitionKind,
@@ -474,7 +568,6 @@ impl<'a> Surfaces<'a> {
         Ok(dependents)
     }
 
-    /// Whether the caller may be told this holder exists.
     async fn shows(&self, holder: &Holder) -> Result<bool, CustomError> {
         match holder.kind {
             DefinitionKind::Metric | DefinitionKind::Widget => Ok(true),
@@ -491,7 +584,6 @@ impl<'a> Surfaces<'a> {
         }
     }
 
-    /// The definitions of one kind that name `id`.
     async fn holders_among(
         &self,
         holder: DefinitionKind,
@@ -526,8 +618,6 @@ impl<'a> Surfaces<'a> {
     }
 }
 
-/// What names a definition: the holders the caller may see, and how many
-/// more they may not.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Dependents {
     pub(crate) holders: Vec<Holder>,
@@ -540,7 +630,6 @@ impl Dependents {
     }
 }
 
-/// The writes that create a definition; a dashboard is created owned.
 pub(crate) fn creating(
     kind: DefinitionKind,
     id: &DefinitionId,
@@ -562,8 +651,6 @@ pub(crate) fn creating(
     }
 }
 
-/// The refusal of a removal, naming the holders the caller may see and
-/// counting the rest.
 fn in_use(used_by: &[String], hidden: u64) -> String {
     let unseen = match hidden {
         0 => None,
@@ -578,7 +665,6 @@ fn in_use(used_by: &[String], hidden: u64) -> String {
     }
 }
 
-/// A stored definition that names another.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Holder {
     pub(crate) kind: DefinitionKind,
@@ -600,7 +686,6 @@ fn not_found(kind: DefinitionKind, id: &DefinitionId) -> CustomError {
     }
 }
 
-/// Whether this body names that definition.
 fn names(holder: DefinitionKind, body: &Value, kind: DefinitionKind, id: &DefinitionId) -> bool {
     kinds::refers_to(holder, body)
         .into_iter()

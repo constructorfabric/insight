@@ -4,8 +4,13 @@ models:
   - name: class_git_item_events
     description: "Unified pull-request lifecycle events from all sources (GitHub today). Issue events belong to the task class."
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -29,8 +34,13 @@ models:
   - name: class_git_repositories
     description: "Unified git repositories from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -47,8 +57,8 @@ models:
 
   - name: class_git_ci_runs
     description: >
-      Vendor-neutral CI pipeline runs (GitHub Actions today; GitLab and
-      Bitbucket pipelines are not collected yet). One row per run attempt.
+      Vendor-neutral CI pipeline runs (GitHub Actions, GitLab pipelines and
+      Bitbucket Pipelines). One row per run attempt.
       The ONLY archive of CI history — source APIs retain a bounded window
       (GitHub ~90 days), so a --full-refresh irreversibly destroys older
       history. Gate semantics: is_gate = commit-triggered AND decided outcome
@@ -61,10 +71,11 @@ models:
       trigger_category='other' and is_gate=0. A different gate is a
       different class, not a flag here.
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: unique_key
         description: "Composite deduplication key (one per run attempt)"
         tests:
@@ -73,7 +84,8 @@ models:
       - name: pipeline_key
         description: >
           Stable pipeline identity — the workflow file path, not its editable
-          display name.
+          display name (GitLab: the project path; Bitbucket: the selector,
+          such as branches:main).
       - name: trigger_category
         description: "Class trigger vocabulary: push | pull_request | merge_queue | schedule | manual | other"
       - name: outcome
@@ -92,8 +104,10 @@ models:
         description: >
           First-attempt creation time. On a retry, started_at moves to the
           last attempt while this stays put — duration must never mix the two.
-      - name: source_id
+      - name: insight_source_id
         description: "Connector source instance id"
+        tests:
+          - not_null
       - name: repo_full_name
         description: "Repository the run belongs to, vendor-native full name"
       - name: pipeline_name
@@ -121,26 +135,29 @@ models:
       - name: finished_at
         description: "Last attempt's finish (the vendor's updated_at)"
       - name: data_source
-        description: "Owning connector (insight_github today)"
+        description: "Owning connector (insight_github, insight_gitlab, insight_bitbucket_cloud)"
 
   - name: class_git_deployments
     description: >
-      Vendor-neutral deployments (GitHub today). Carries NO outcome: fold the
+      Vendor-neutral deployments (GitHub, GitLab, Bitbucket). Carries NO outcome: fold the
       latest class_git_deployment_events row per deployment_id in; a deployment
       without an event is pending and stays visible. Accumulates past the
       source API retention window — never --full-refresh.
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: unique_key
         description: "Composite deduplication key"
         tests:
           - not_null
           - unique
-      - name: source_id
+      - name: insight_source_id
         description: "Connector source instance id"
+        tests:
+          - not_null
       - name: repo_full_name
         description: "Repository the deployment belongs to"
       - name: deployment_id
@@ -162,26 +179,29 @@ models:
       - name: created_at
         description: "Deployment creation time; the metric date"
       - name: data_source
-        description: "Owning connector (insight_github today)"
+        description: "Owning connector (insight_github, insight_gitlab, insight_bitbucket_cloud)"
 
   - name: class_git_deployment_events
     description: >
-      Deployment status event log (GitHub today). Latest event per
+      Deployment status event log (GitHub, GitLab, Bitbucket). Latest event per
       deployment_id is the deployment's outcome; kept as events because a
       status can land syncs after its deployment. Accumulates past the source
       API retention window — never --full-refresh.
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: unique_key
         description: "Composite deduplication key"
         tests:
           - not_null
           - unique
-      - name: source_id
+      - name: insight_source_id
         description: "Connector source instance id"
+        tests:
+          - not_null
       - name: repo_full_name
         description: "Repository the deployment belongs to"
       - name: deployment_id
@@ -204,13 +224,18 @@ models:
       - name: created_at
         description: "Event time; the fold takes the latest per deployment_id"
       - name: data_source
-        description: "Owning connector (insight_github today)"
+        description: "Owning connector (insight_github, insight_gitlab, insight_bitbucket_cloud)"
 
   - name: class_git_repository_branches
     description: "Unified git repository branches from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -222,8 +247,13 @@ models:
   - name: class_git_commits
     description: "Unified git commits from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -263,8 +293,13 @@ models:
   - name: class_git_file_changes
     description: "Unified git file changes from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -286,8 +321,13 @@ models:
   - name: class_git_pull_requests
     description: "Unified git pull requests from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -325,8 +365,13 @@ models:
   - name: class_git_pull_requests_reviewers
     description: "Unified git pull request reviewers from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -338,8 +383,13 @@ models:
   - name: class_git_pull_requests_comments
     description: "Unified git pull request comments from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -351,8 +401,13 @@ models:
   - name: class_git_pull_requests_commits
     description: "Unified git pull request commits from all sources (GitHub, Bitbucket, GitLab)"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
           - not_null
       - name: unique_key
@@ -364,17 +419,20 @@ models:
   - name: class_git_pr_review_events
     description: "Unified pull-request review activity from GitHub and Bitbucket Cloud: one row per review verdict or pull-request comment. Comment and review bodies stay in bronze — silver keeps the event, not the text."
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         description: "Tenant isolation field"
         tests:
           - not_null
+          - not_empty
       - name: unique_key
         description: "Composite deduplication key"
         tests:
           - not_null
           - unique
-      - name: source_id
+      - name: insight_source_id
         description: "The connector instance the event was collected through"
+        tests:
+          - not_null
       - name: project_key
         description: "Repository owner or Bitbucket workspace"
       - name: repo_slug
@@ -415,8 +473,12 @@ models:
   - name: fct_git_pr
     description: "PR-row facts: adds person_key, state_norm, cycle_time_h"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -426,8 +488,12 @@ models:
   - name: fct_git_commit
     description: "Commit-row facts: adds person_key, week"
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -437,8 +503,12 @@ models:
   - name: fct_git_file_change
     description: "File-change-row facts: adds person_key (via commit), week, file_category. Inner-joined to fct_git_commit on commit_hash — orphan file changes excluded."
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -450,8 +520,12 @@ models:
   - name: fct_git_review
     description: "Review-row facts: adds reviewer person_key (reviewer-login namespace, not unified with email-based person_key)."
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests: [not_null]
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests: [not_null, unique]
       - name: person_key
@@ -459,27 +533,27 @@ models:
         tests: [not_null]
 
   - name: mtr_git_person_totals
-    description: "Per-person git totals: prs, commits, loc, clean_loc, avg cycle time. Grain: (tenant_id, person_key)."
+    description: "Per-person git totals: prs, commits, loc, clean_loc, avg cycle time. Grain: (insight_tenant_id, person_key)."
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests: [not_null]
       - name: person_key
         tests: [not_null]
       - name: unique_key
-        description: "concat(tenant_id, '|', person_key) — enforces one row per person per tenant"
+        description: "concat(insight_tenant_id, '|', person_key) — enforces one row per person per tenant"
         tests: [not_null, unique]
 
   - name: mtr_git_person_weekly
-    description: "Per-person per-week git trend: commits, prs_merged, code_loc, spec_lines, config_loc. Grain: (tenant_id, person_key, week)."
+    description: "Per-person per-week git trend: commits, prs_merged, code_loc, spec_lines, config_loc. Grain: (insight_tenant_id, person_key, week)."
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests: [not_null]
       - name: person_key
         tests: [not_null]
       - name: week
         tests: [not_null]
       - name: unique_key
-        description: "concat(tenant_id, '|', person_key, '|', week) — enforces one row per person per tenant per week"
+        description: "concat(insight_tenant_id, '|', person_key, '|', week) — enforces one row per person per tenant per week"
         tests: [not_null, unique]
       - name: code_loc
         description: "Lines added in code-category files (file_category='code'). Excludes vendored/generated files (file_category='vendored')."

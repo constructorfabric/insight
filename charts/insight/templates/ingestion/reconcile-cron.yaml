@@ -57,6 +57,11 @@ spec:
             - "-c"
             - "bash /ingestion/reconcile-connectors/main.sh"
           env:
+            {{- with .Values.ingestion.syncResourceDefaults }}
+            - name: CONNECTOR_RESOURCE_DEFAULTS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- include "insight.connectorSchedulesEnv" . | nindent 12 }}
             # Correlation id stamped on every JSON log line (lib/log.sh):
             # one tick's lines group in Loki via `| json | run_id="..."`.
             - name: RECONCILE_RUN_ID
@@ -73,6 +78,8 @@ spec:
               value: {{ include "insight.airbyte.url" . | quote }}
             - name: INSIGHT_NAMESPACE
               value: {{ .Release.Namespace | quote }}
+            - name: RECONCILE_STATE_BACKUP_SECRET
+              value: {{ printf "%s-reconcile-state" (include "insight.fullname" .) | quote }}
             # Airbyte's auth Secret lives in Airbyte's namespace, which may
             # differ from the app's (issue #1885). lib/airbyte.sh reads it
             # from there via the K8s API; RBAC comes from
@@ -119,14 +126,23 @@ spec:
             - name: RECONCILE_DEST_CLICKHOUSE_PROTOCOL
               value: {{ include "insight.clickhouse.protocol" . | quote }}
             - name: RECONCILE_DEST_CLICKHOUSE_DATABASE
-              value: {{ include "insight.clickhouse.database" . | quote }}
+              value: {{ include "insight.clickhouse.destinationDatabase" . | quote }}
             - name: RECONCILE_DEST_CLICKHOUSE_USERNAME
+              value: {{ include "insight.clickhouse.syncUser" . | quote }}
+            {{- $passwordRef := (include "insight.clickhouse.syncPasswordRef" . | fromYaml).valueFrom.secretKeyRef }}
+            - name: RECONCILE_SYNC_PASSWORD_SECRET
+              value: {{ $passwordRef.name | quote }}
+            - name: RECONCILE_SYNC_PASSWORD_KEY
+              value: {{ $passwordRef.key | quote }}
+            - name: RECONCILE_DESTINATION_STATE
+              value: {{ include "insight.fullname" . }}-reconcile-destinations
+            - name: RECONCILE_SWEEP_CLICKHOUSE_USERNAME
               value: {{ required "clickhouse.username is required" .Values.clickhouse.username | quote }}
-            - name: RECONCILE_DEST_CLICKHOUSE_PASSWORD
+            - name: RECONCILE_SWEEP_CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ required "clickhouse.passwordSecret.name is required" .Values.clickhouse.passwordSecret.name | quote }}
-                  key:  {{ required "clickhouse.passwordSecret.key is required"  .Values.clickhouse.passwordSecret.key  | quote }}
+                  key: {{ required "clickhouse.passwordSecret.key is required" .Values.clickhouse.passwordSecret.key | quote }}
             # Topology of the target ClickHouse (epic #2010). The Bronze
             # destination is the only creator of bronze tables, so it has to
             # know whether to emit `Replicated*` engines and `ON CLUSTER`.
@@ -138,7 +154,7 @@ spec:
             - name: RECONCILE_DEST_CLICKHOUSE_CLUSTER_NAME
               value: {{ include "insight.clickhouse.clusterName" . | quote }}
             - name: INSIGHT_TENANT_ID
-              value: {{ required "ingestion.reconcile.tenantId is required (the Insight tenant slug; used in source/connection names per ADR-0005)" .Values.ingestion.reconcile.tenantId | quote }}
+              value: {{ include "insight.tenantId" . | quote }}
             # ARGO_INSTANCE_ID — set only when the cluster's Argo workflow
             # controller runs with `instanceID:` configured. Empty value
             # leaves the controller-instanceid label off the rendered
@@ -149,9 +165,9 @@ spec:
               value: {{ printf "%s-reconcile" (include "insight.fullname" .) | quote }}
             {{- if .Values.gitCliProxy.deploy }}
             # Injected into the source config of every connector whose
-            # descriptor sets platform_config.git_proxy — the chart owns the
-            # address and the token, so no connector Secret carries either and
-            # a port change cannot desync them.
+            # descriptor sets platform_config.git_proxy. The chart owns the
+            # address and the HMAC key. Reconcile signs a source token with the
+            # key, so no connector Secret carries the address or a token.
             #
             # Namespace-qualified: the connector pods that resolve this run in
             # the Airbyte namespace, not this release's, where the bare service

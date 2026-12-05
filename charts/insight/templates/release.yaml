@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-release
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+data:
+  release.json: {{ dict "version" .Chart.Version "build" .Chart.AppVersion | toJson | quote }}

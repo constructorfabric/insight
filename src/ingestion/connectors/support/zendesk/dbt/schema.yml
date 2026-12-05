@@ -3,95 +3,215 @@ version: 2
 sources:
   - name: bronze_zendesk
     schema: bronze_zendesk
-    description: Raw Zendesk records landed by the declarative connector (ReplacingMergeTree ORDER BY unique_key, created by the destination in append_dedup mode).
     tables:
-      - name: support_tickets
-        description: Ticket snapshot (current state). Context only — not for activity attribution.
-      - name: support_agents
-        description: Internal agents/admins. Carries the email used as the person FK.
-      - name: support_ticket_ids
-        description: >
-          Slim id-only mirror of support_tickets — the substream parent for the
-          audit fan-out. Nothing reads it downstream; the destination keys it on
-          unique_key (append_dedup), so the nightly lookback re-delivery
-          collapses instead of accumulating.
-      - name: zendesk_satisfaction_ratings
-        description: CSAT ratings. Attributed to the ticket assignee (CSAT exception, PRD §4).
-      - name: support_ticket_events
-        description: >
-          Ticket Audits stream (actor-attributed). One row per audit with
-          author_id (the actor) + the nested events[] array as JSON;
-          zendesk__support_event explodes + classifies it.
+      - name: zendesk_tickets
+      - name: zendesk_ticket_events
+      - name: zendesk_ticket_metric_events
+      - name: zendesk_users
+      - name: zendesk_organizations
+      - name: zendesk_csat_ratings
+      - name: zendesk_survey_responses
+      - name: zendesk_groups
+      - name: zendesk_group_memberships
+      - name: zendesk_ticket_fields
+      - name: zendesk_sla_policies
+      - name: zendesk_schedules
+      - name: zendesk_deleted_tickets
+      - name: zendesk_kb_articles
+      - name: zendesk_merge_audits
+      - name: zendesk_jira_links
+      - name: zendesk_jira_links_v2
 
 models:
-  - name: zendesk__support_agent
-    description: Zendesk slice of the cross-vendor support-agent dimension (agent → person via lower(email)). Tagged silver:dim_support_agent.
+  - name: zendesk__support_agents
+    description: "Per-source staging projection of Zendesk agents. Unioned into silver.class_support_agents."
     columns:
-      - name: unique_key
-        tests: [unique, not_null]
-      - name: person_key
-        description: lower(email). Never blank (blank-email agents are filtered).
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
         tests:
           - not_null
-      - name: data_source
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
-          - accepted_values: { values: ['zendesk'] }
-
-  - name: zendesk__support_ticket
-    description: Zendesk slice of the cross-vendor ticket dimension. CONTEXT ONLY — assignee_person_key is a snapshot, not for attribution. Tagged silver:dim_support_ticket.
+          - not_null
+  - name: zendesk__support_customers
+    description: "Per-source staging projection of Zendesk customers. Unioned into silver.class_support_customers."
     columns:
-      - name: unique_key
-        tests: [unique, not_null]
-      - name: data_source
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
         tests:
-          - accepted_values: { values: ['zendesk'] }
-
-  - name: zendesk__support_activity
-    description: >
-      Person × date support-activity rollup — the signal that sits next to
-      Collaboration metrics. updates/public/private/solved counted from the
-      audit events (actor-attributed) + CSAT (assignee-attributed); only
-      kb_articles_created is honest NULL (no Guide stream yet). Tagged
-      silver:class_support_activity.
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_field_definitions
+    description: "Per-source staging projection of Zendesk ticket field definitions. Unioned into silver.class_support_field_definitions."
     columns:
-      - name: unique_key
-        tests: [unique, not_null]
-      - name: person_key
-        tests: [not_null]
-      - name: date
-        tests: [not_null]
-      - name: data_source
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
         tests:
-          - accepted_values: { values: ['zendesk'] }
-
-  - name: zendesk__support_event
-    description: >
-      EVENT-GRAIN actor-attributed audit fact — one row per classified Ticket
-      Audit event (public_comment / private_comment / solved / update),
-      exploded from support_ticket_events.events[]. Source of the activity
-      counts in zendesk__support_activity. Materialises in `staging` — it is an
-      intermediate of this connector, not a class-contract contributor, so it
-      carries no `silver:` tag and contributes to no class.
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_group_memberships
+    description: "Per-source staging projection of Zendesk group memberships. Unioned into silver.class_support_group_memberships."
     columns:
-      - name: unique_key
-        description: MD5(tenant_id, insight_source_id, audit_id, event_id) — instance-scoped, so audit ids cannot collide across sources.
-        tests: [unique, not_null]
-      - name: source_audit_id
-        description: >
-          Native Zendesk audit id. The grain of a ticket UPDATE — one audit can
-          carry many field changes, so update counts are distinct audits, not
-          distinct events.
-        tests: [not_null]
-      - name: ticket_key
-        description: MD5(tenant_id, insight_source_id, ticket_id) — same formula as zendesk__support_ticket.unique_key, so the two join.
-      - name: metric_date
-        tests: [not_null]
-      - name: actor_person_key
-        description: lower(email) of the audit author (the actor).
-        tests: [not_null]
-      - name: event_type
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
         tests:
-          - accepted_values: { values: ['public_comment', 'private_comment', 'solved', 'update'] }
-      - name: data_source
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
         tests:
-          - accepted_values: { values: ['zendesk'] }
+          - not_null
+  - name: zendesk__support_groups
+    description: "Per-source staging projection of Zendesk groups. Unioned into silver.class_support_groups."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_interactions
+    description: "Per-source staging projection of Zendesk interactions. Unioned into silver.class_support_interactions."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_kb_articles
+    description: "Per-source staging projection of Zendesk knowledge-base article events. Unioned into silver.class_support_kb_articles."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_satisfaction
+    description: "Per-source staging projection of Zendesk satisfaction ratings. Unioned into silver.class_support_satisfaction."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_schedules
+    description: "Per-source staging projection of Zendesk schedules. Unioned into silver.class_support_schedules."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_sla_events
+    description: "Per-source staging projection of Zendesk SLA events. Unioned into silver.class_support_sla_events."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_sla_policies
+    description: "Per-source staging projection of Zendesk SLA policies. Unioned into silver.class_support_sla_policies."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_ticket_field_history
+    description: "Per-source staging projection of Zendesk ticket field history. Unioned into silver.class_support_ticket_field_history."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_ticket_issue_links
+    description: "Ticket links to Jira issues from both Zendesk Jira integration versions; one row per ticket, issue and integration version."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__support_tickets
+    description: "Per-source staging projection of Zendesk tickets. Unioned into silver.class_support_tickets."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__ticket_event_items
+    description: "One row per field a ticket update set, or per comment it added; parsed from the bulk ticket-event export."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+  - name: zendesk__user_kinds
+    description: "Each Zendesk user's author kind: agent, end_user or system."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

@@ -1,15 +1,12 @@
-//! The timestamp a metric windows and buckets by.
-
 use serde::Deserialize;
 
 use super::MetricQueryError;
 use super::field::{FieldType, Source};
 use super::filter::FilterBind;
-use crate::domain::query::time_window::{Bounds, Grain, Window};
+use crate::domain::query::time_window::{Bounds, Grain, Grid, Window};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct TimeField {
-    /// The declared field of the dataset the window selects by.
     #[serde(default, rename = "field")]
     pub(super) declared: Option<String>,
     #[serde(default)]
@@ -25,13 +22,10 @@ fn datetime_type() -> String {
 }
 
 impl TimeField {
-    /// The declared field this windows by, when it names one.
     pub(super) fn reads(&self) -> Option<&str> {
         self.declared.as_deref()
     }
 
-    /// Where the clock addresses a record itself rather than naming a
-    /// declared field.
     pub(super) fn physical_keys(&self, at: &str, into: &mut Vec<(String, &'static str)>) {
         if self.json.is_some() {
             into.push((format!("{at}.json"), "json"));
@@ -50,8 +44,6 @@ impl TimeField {
     }
 }
 
-/// How a clock is read out of a row. A payload key that is absent or
-/// unparseable reads as no clock, not as a failed query.
 pub(super) fn clock_expression(
     source: Source<'_>,
     qualifier: Option<&str>,
@@ -75,6 +67,25 @@ pub(super) fn bucket_expression(grain: Grain, clock: &str) -> String {
         Grain::Week => format!("toStartOfWeek({instant}, 1, 'UTC')"),
         Grain::Month => format!("toStartOfMonth({instant}, 'UTC')"),
     }
+}
+
+pub(super) fn fill_clause(grid: Grid, binds: &mut Vec<FilterBind>) -> String {
+    let unit = match grid.grain {
+        Grain::Hour => "HOUR",
+        Grain::Day => "DAY",
+        Grain::Week => "WEEK",
+        Grain::Month => "MONTH",
+    };
+    let step = format!("INTERVAL 1 {unit}");
+
+    // INVARIANT: `TO` is exclusive, so it is one step after the bucket of the last millisecond.
+    let bucketed = bucket_expression(grid.grain, "fromUnixTimestamp64Milli(?, 'UTC')");
+    binds.push(FilterBind::Int(grid.from.timestamp_millis()));
+    binds.push(FilterBind::Int(
+        grid.to.timestamp_millis().saturating_sub(1),
+    ));
+
+    format!(" WITH FILL FROM {bucketed} TO {bucketed} + {step} STEP {step}")
 }
 
 pub(super) fn add_window_predicates(

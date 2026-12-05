@@ -1,30 +1,27 @@
 // @vitest-environment jsdom
-/**
- * What the control says when there is nothing to choose.
- *
- * Slices are discovered by enumerating people and grouping them by one of
- * their attributes, and identity serves a viewer only their own subtree — so a
- * viewer with no reports has a roster of one person and no attribute with a
- * second value. Comparisons still happen (the peer view compares within the
- * organization unit, server-side); the choice is what is missing, and a
- * control offering exactly one option claims the reader chose it.
- */
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const nav = vi.hoisted(() => ({ slice: "", setSlice: vi.fn() }));
 
 vi.mock("@/lib/portal/portal-nav", () => ({
-  usePortalNavActions: () => ({ setSlice: vi.fn() }),
-  usePortalSlice: () => "",
+  usePortalNavActions: () => ({ setSlice: nav.setSlice }),
+  usePortalSlice: () => nav.slice,
 }));
 
 import { SliceSelect } from "./slice-select";
+
+beforeEach(() => {
+  nav.slice = "";
+  nav.setSlice.mockReset();
+});
 
 describe("SliceSelect", () => {
   it("does not offer a choice when the roster supports none", () => {
     render(<SliceSelect dims={[]} />);
     const trigger = screen.getByLabelText("Cohort");
     expect(trigger).toBeDisabled();
-    // And says why, rather than leaving a dead control.
     expect(trigger).toHaveAttribute(
       "title",
       expect.stringContaining("organization unit"),
@@ -37,4 +34,23 @@ describe("SliceSelect", () => {
     expect(trigger).not.toBeDisabled();
     expect(trigger).not.toHaveAttribute("title");
   });
+
+  it.each(["team", "whole-team"])(
+    "keeps a roster attribute keyed %s apart from the whole team",
+    async (key) => {
+      const dims = [{ key, label: "Team" }];
+      const { unmount } = render(<SliceSelect dims={dims} />);
+
+      await userEvent.click(screen.getByRole("combobox", { name: "Cohort" }));
+      await userEvent.click(await screen.findByRole("option", { name: "Team" }));
+      expect(nav.setSlice).toHaveBeenLastCalledWith(key);
+
+      unmount();
+      nav.slice = key;
+      render(<SliceSelect dims={dims} />);
+      const trigger = screen.getByRole("combobox", { name: "Cohort" });
+      expect(trigger).toHaveTextContent("Team");
+      expect(trigger).not.toHaveTextContent("Team (all)");
+    },
+  );
 });

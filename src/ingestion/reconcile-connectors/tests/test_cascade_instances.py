@@ -27,7 +27,6 @@ STUBS = """
 log_line()          { printf '%s\\n' "$*" >&2; }
 log_event()         { :; }
 reconcile__log()    { printf '%s\\n' "$*" >&2; }
-reconcile_compute_tenant() { printf 'example-tenant'; }
 ab_workspace_id()     { printf 'workspace-1'; }
 ab_list_connections() { printf '[]'; }
 ab_delete_source()    { printf 'DELETE-SOURCE %s\\n' "$1" >> "$CALLS"; }
@@ -56,6 +55,7 @@ def cascade(
     tmp_path: Path,
     connector: str = CONNECTOR,
     definitions: list[Definition] = NOTHING_OF_OURS,
+    tenant: str = TENANT,
 ) -> tuple[int, list[str], str]:
     calls = tmp_path / "calls"
     script = f"""
@@ -63,7 +63,7 @@ def cascade(
     export INSIGHT_NAMESPACE=insight
     export CONNECTORS_DIR="{ROOT}/../connectors"
     export AIRBYTE_URL=http://127.0.0.1:1
-    export INSIGHT_TENANT_ID={TENANT}
+    export INSIGHT_TENANT_ID="{tenant}"
     export CALLS="{calls}"
     export DEFINITIONS={json.dumps(listing(definitions))}
     source "{ROOT}/lib/reconcile.sh"
@@ -71,20 +71,14 @@ def cascade(
     ab_list_sources() {{ printf '%s' {json.dumps(listing(sources))}; }}
     reconcile_cascade_delete "{connector}"
     """
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
     recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
     return result.returncode, recorded, result.stderr
 
 
 class TestASourceThatNamesNoInstance:
-    def test_its_source_goes_and_no_instance_schedule_is_guessed(
-        self, tmp_path: Path
-    ) -> None:
-        code, calls, stderr = cascade(
-            [Source(f"{CONNECTOR}-legacy", "src-legacy")], tmp_path
-        )
+    def test_its_source_goes_and_no_instance_schedule_is_guessed(self, tmp_path: Path) -> None:
+        code, calls, stderr = cascade([Source(f"{CONNECTOR}-legacy", "src-legacy", tenant=TENANT)], tmp_path)
 
         assert code == 0, stderr
         assert "DELETE-SOURCE src-legacy" in calls
@@ -97,12 +91,29 @@ class TestASourceThatNamesNoInstance:
         assert "names no instance" in stderr, "and the operator is told which one"
 
 
+class TestASourceWithNoTenant:
+    def test_the_cascade_stops_and_deletes_nothing(self, tmp_path: Path) -> None:
+        """Every connector spec requires `insight_tenant_id`. A source without it
+        has an unknown tenant, so it can be a neighbour's."""
+        code, calls, stderr = cascade(
+            [
+                Source(f"{CONNECTOR}-main-{TENANT}", "src-ours", tenant=TENANT),
+                Source(f"{CONNECTOR}-main-{TENANT}", "src-untenanted"),
+            ],
+            tmp_path,
+        )
+
+        assert code != 0
+        assert calls == [], "the cascade deleted a source while one of unknown tenant exists"
+        assert "src-untenanted have no insight_tenant_id" in stderr
+
+
 class TestASourceThatNamesOne:
     def test_both_the_source_and_its_schedule_go(self, tmp_path: Path) -> None:
         """The other half: reading the instance out of the name is what the
         cascade does, and it must keep doing it."""
         code, calls, stderr = cascade(
-            [Source(f"{CONNECTOR}-{CONNECTOR}-main-{TENANT}", "src-main")], tmp_path
+            [Source(f"{CONNECTOR}-{CONNECTOR}-main-{TENANT}", "src-main", tenant=TENANT)], tmp_path
         )
 
         assert code == 0, stderr
@@ -111,28 +122,22 @@ class TestASourceThatNamesOne:
 
 
 class TestASiblingConnectorSharingTheNamePrefix:
-    def test_its_sources_are_not_this_connectors_to_delete(
-        self, tmp_path: Path
-    ) -> None:
+    def test_its_sources_are_not_this_connectors_to_delete(self, tmp_path: Path) -> None:
         """`claude-team` prefixes `claude-team-invoices`, and a source of the
         longer one begins with the shorter one's name plus a separator. Removing
         the shorter one's Secret must not take the longer one's data with it —
         the two are separate installations of separate connectors."""
         code, calls, stderr = cascade(
             [
-                Source(f"{CONNECTOR}-{CONNECTOR}-main-{TENANT}", "src-main"),
-                Source(
-                    f"{CONNECTOR}-invoices-{CONNECTOR}-invoices-main-{TENANT}", "src-inv"
-                ),
+                Source(f"{CONNECTOR}-{CONNECTOR}-main-{TENANT}", "src-main", tenant=TENANT),
+                Source(f"{CONNECTOR}-invoices-{CONNECTOR}-invoices-main-{TENANT}", "src-inv", tenant=TENANT),
             ],
             tmp_path,
         )
 
         assert code == 0, stderr
         assert "DELETE-SOURCE src-main" in calls
-        assert "DELETE-SOURCE src-inv" not in calls, (
-            "the cascade deleted a source belonging to another connector"
-        )
+        assert "DELETE-SOURCE src-inv" not in calls, "the cascade deleted a source belonging to another connector"
         assert not any("invoices" in line for line in calls if "CRONWORKFLOW" in line)
 
 
@@ -141,17 +146,12 @@ class TestASiblingConnectorSharingTheNamePrefix:
 #: `python/airbyte_sources.py`. Both live, each with the definition this loop
 #: published for its connector.
 BOTH_LIVE = [
-    Source(f"{CONNECTOR}-invoices-main-{TENANT}", "src-team-owned", "def-team"),
+    Source(f"{CONNECTOR}-invoices-main-{TENANT}", "src-team-owned", "def-team", tenant=TENANT),
     Source(
-        f"{CONNECTOR}-invoices-{CONNECTOR}-invoices-main-{TENANT}",
-        "src-invoices-owned",
-        "def-invoices",
+        f"{CONNECTOR}-invoices-{CONNECTOR}-invoices-main-{TENANT}", "src-invoices-owned", "def-invoices", tenant=TENANT
     ),
 ]
-BOTH_PUBLISHED = [
-    Definition(CONNECTOR, "def-team"),
-    Definition(f"{CONNECTOR}-invoices", "def-invoices"),
-]
+BOTH_PUBLISHED = [Definition(CONNECTOR, "def-team"), Definition(f"{CONNECTOR}-invoices", "def-invoices")]
 
 
 class TestANameTwoConnectorsCanSpell:
@@ -160,17 +160,13 @@ class TestANameTwoConnectorsCanSpell:
         not take a live source of `claude-team` with it, however the name
         reads."""
         code, calls, stderr = cascade(
-            BOTH_LIVE,
-            tmp_path,
-            connector=f"{CONNECTOR}-invoices",
-            definitions=BOTH_PUBLISHED,
+            BOTH_LIVE, tmp_path, connector=f"{CONNECTOR}-invoices", definitions=BOTH_PUBLISHED
         )
 
         assert code == 0, stderr
         assert "DELETE-SOURCE src-invoices-owned" in calls
         assert "DELETE-SOURCE src-team-owned" not in calls, (
-            "the cascade deleted a live source of the connector whose name this "
-            "one merely prefixes"
+            "the cascade deleted a live source of the connector whose name this one merely prefixes"
         )
 
     def test_its_own_cascade_takes_it(self, tmp_path: Path) -> None:
@@ -184,9 +180,7 @@ class TestANameTwoConnectorsCanSpell:
         assert "DELETE-SOURCE src-invoices-owned" not in calls
         assert f"DELETE-CRONWORKFLOW {CONNECTOR} invoices-main" in calls
 
-    def test_a_source_outside_the_listing_is_claimed_by_neither(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_source_outside_the_listing_is_claimed_by_neither(self, tmp_path: Path) -> None:
         """Fail closed per source: the listing reads, but this source's
         definition is not in it — deleted, or never published as ours. The name
         is then all there is, two connectors can spell it, and so neither may
@@ -196,3 +190,33 @@ class TestANameTwoConnectorsCanSpell:
 
         assert code == 0, stderr
         assert "DELETE-SOURCE src-team-owned" not in calls
+
+
+NEIGHBOUR = "example-neighbour"
+
+
+class TestANeighbourTenantInTheSameWorkspace:
+    def test_only_this_tenants_sources_go(self, tmp_path: Path) -> None:
+        """Two tenants can hold the same connector and source id in one Airbyte
+        workspace. The cascade of one tenant must not delete the other's source."""
+        code, calls, stderr = cascade(
+            [
+                Source(f"{CONNECTOR}-main-{TENANT}", "src-ours", "def-team", TENANT),
+                Source(f"{CONNECTOR}-main-{NEIGHBOUR}", "src-neighbour", "def-team", NEIGHBOUR),
+            ],
+            tmp_path,
+            definitions=[Definition(CONNECTOR, "def-team")],
+        )
+
+        assert code == 0, stderr
+        assert "DELETE-SOURCE src-ours" in calls
+        assert "DELETE-SOURCE src-neighbour" not in calls, "the cascade deleted a source of another tenant"
+        assert f"DELETE-CRONWORKFLOW {CONNECTOR} main" in calls
+        assert sum(line.startswith("DELETE-CRONWORKFLOW") for line in calls) == 1
+
+    def test_an_empty_tenant_removes_nothing(self, tmp_path: Path) -> None:
+        sources = [Source(f"{CONNECTOR}-main-{TENANT}", "src-ours", "def-team", TENANT)]
+        code, calls, _ = cascade(sources, tmp_path, definitions=[Definition(CONNECTOR, "def-team")], tenant="")
+
+        assert code != 0
+        assert calls == []

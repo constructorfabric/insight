@@ -15,24 +15,29 @@ use crate::api::AppState;
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
 use crate::api::tags::{names_json, tags_json};
-use crate::domain::access::{Caller, FolderAccess, PersonId};
+use crate::domain::access::{Caller, FolderAccess, Grantee, Level, PersonId};
 use crate::domain::dashboards::DashboardQuery;
 use crate::domain::dataset_lifecycle::DatasetChangeError;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel, Page};
 use crate::domain::folders::{self, FolderError, FolderId, FolderName, SeenFolder};
 use crate::domain::kinds::dashboard::Item;
 use crate::domain::metric_run::MetricRuns;
+use crate::domain::personal::PersonalSettings;
+use crate::domain::query::metric_query::{MetricQuery, MetricRunner, RunResult};
 use crate::domain::query::time_window::WindowRequest;
+use crate::domain::sharing::{
+    AdministratorsError, Directory, Grant, Shared, Sharing, SharingError,
+};
 use crate::domain::surfaces::{CustomError, Surfaces};
 use crate::domain::tags::{self, TagError, TagSet};
 use crate::domain::violation::said;
 use crate::store::catalog::{CatalogError, TableSchema};
 
 #[cfg(test)]
+mod share_live_tests;
+#[cfg(test)]
 mod tests;
 
-/// How many tables one description spells out. Columns run long, and an
-/// agent that wants more asks again.
 const DESCRIBE_LIMIT: usize = 20;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -97,13 +102,35 @@ pub(crate) struct RunRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct PersonalRequest {
+    /// The stored metric's id, as `list_definitions` answers it.
+    pub(crate) metric: String,
+    /// How the metric reads as a personal metric.
+    pub(crate) settings: PersonalSettings,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct MetricRequest {
+    /// The stored metric's id, as `list_definitions` answers it.
+    pub(crate) metric: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct GranteeRequest {
+    /// The stored metric's id, as `list_definitions` answers it.
+    pub(crate) metric: String,
+    /// A person id (a UUID), or `everyone` for every person.
+    pub(crate) grantee: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct ArrangeRequest {
     /// The id of the dashboard to lay out. It must already exist.
     pub(crate) id: String,
     /// Everything the dashboard draws, top to bottom. Each entry names
     /// exactly one of `widget` (a stored widget's id), `heading` (a section title
     /// over the widgets that follow) or `text` (a line of prose between
-    /// them).
+    /// them). A widget entry may add `size`: `small`, `medium` or `large`.
     pub(crate) items: Vec<Item>,
 }
 
@@ -180,7 +207,10 @@ impl CustomSurfaces {
     pub(crate) fn new(state: Arc<AppState>) -> Self {
         Self {
             state,
-            tool_router: Self::tool_router() + Self::alert_tool_router(),
+            tool_router: Self::tool_router()
+                + Self::alert_tool_router()
+                + Self::personal_tool_router()
+                + Self::scoring_tool_router(),
         }
     }
 
@@ -196,7 +226,6 @@ impl CustomSurfaces {
         self.state.metric_runs()
     }
 
-    /// One page of ids and names, with how many there are to page through.
     async fn read_page(
         &self,
         caller: Caller,
@@ -274,8 +303,6 @@ impl CustomSurfaces {
         }
     }
 
-    /// A dashboard as `get_definition` answers it, with how the caller sees
-    /// it, the folders they see holding it and its tags.
     async fn read_dashboard(&self, caller: Caller, id: &DefinitionId) -> CallToolResult {
         let surfaces = self.surfaces(caller);
         let stored = match surfaces.read(DefinitionKind::Dashboard, id).await {
@@ -307,7 +334,6 @@ impl CustomSurfaces {
     }
 }
 
-/// What one listing asked for.
 #[derive(Debug, Clone, Copy)]
 struct Asked<'a> {
     needle: &'a str,
@@ -373,7 +399,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "arrange_dashboard",
-        description = "Lays out a dashboard that already exists, named by its `id`: the order its widgets are drawn in, and the headings and lines of prose between them. Send the whole list top to bottom — it replaces the previous one, and the title and name are kept. Every widget it names, by id, must already exist."
+        description = "Lays out a dashboard that already exists, named by its `id`: the order its widgets are drawn in, and the headings and lines of prose between them. Send the whole list top to bottom — it replaces the previous one. The name and the rest of the body, such as the title, `time_ranges` and `default_range`, are kept. Every widget it names, by id, must already exist. A widget item may add `size`: `small` (a quarter of the row), `medium` (half of the row) or `large` (the full row). An item without a size is drawn `medium`, so send each size again with the list."
     )]
     async fn arrange_dashboard(
         &self,
@@ -428,7 +454,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_metric",
-        description = "Creates a metric, or replaces one: pass `name`, the label people read, and `body`; without `id` a new metric is created and its `id` answered, with the `id` of a stored metric that metric is replaced. A metric is a declarative query over one warehouse table or one dataset. Over a table, the body names it as `database.table` - any database, bronze, silver or gold - and reads its columns; a `column` holding JSON is read into with `json`, a dot-separated key path: {\"table\": \"silver.class_ai_assistant_usage\", \"time\": {\"column\": \"day\"}, \"fields\": [{\"column\": \"tool\", \"type\": \"string\", \"as_name\": \"tool\"}, {\"column\": \"surface_metrics_json\", \"json\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"sessions\"}], \"group_by\": [\"tool\"]}. A replacing table is read through FINAL, so a row is counted once. Over a dataset, the body names the dataset and the fields to read, for example {\"dataset\": \"commits\", \"fields\": [{\"field\": \"author\", \"type\": \"string\", \"as_name\": \"author\"}, {\"field\": \"lines\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"total\"}], \"group_by\": [\"author\"]}. Every `field` names a field the dataset declares; `group_by` and `order_by` name what this metric produces - an `as_name`, or `bucket` for a windowed run. `agg` is count, sum, avg, min or max, and only a number is summed or averaged. `count` alone counts the rows and names no field. Add `time` to window by a field other than the dataset's own main date: {\"time\": {\"field\": \"merged\"}}. `max_range` caps the widest window it will answer, as an ISO duration such as \"P1Y\". Optional `filters`, `order_by` and `limit`. Call list_tables and describe_tables first so the table and its columns exist, or list_datasets so the dataset and its fields do."
+        description = "Creates a metric, or replaces one: pass `name`, the label people read, and `body`; without `id` a new metric is created and its `id` answered, with the `id` of a stored metric that metric is replaced. A metric is a declarative query over one warehouse table or one dataset. Over a table, the body names it as `database.table` - any database, bronze, silver or gold - and reads its columns; a `column` holding JSON is read into with `json`, a dot-separated key path: {\"table\": \"silver.class_ai_assistant_usage\", \"time\": {\"column\": \"day\"}, \"fields\": [{\"column\": \"tool\", \"type\": \"string\", \"as_name\": \"tool\"}, {\"column\": \"surface_metrics_json\", \"json\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"sessions\"}], \"group_by\": [\"tool\"]}. A replacing table is read through FINAL, so a row is counted once. Over a dataset, the body names the dataset and the fields to read, for example {\"dataset\": \"commits\", \"fields\": [{\"field\": \"author\", \"type\": \"string\", \"as_name\": \"author\"}, {\"field\": \"lines\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"total\"}], \"group_by\": [\"author\"]}. Every `field` names a field the dataset declares; `group_by` and `order_by` name what this metric produces - an `as_name`, or `bucket` for a windowed run. An `as_name` never starts with `__`. `agg` is count, count_distinct, sum, avg, min, max, last or percentile, and only a number is summed, averaged or read as a percentile. `last` reads the value of the latest row by the metric's time, so a snapshot column such as a month-to-date total reads its latest snapshot in each bucket; it needs a time source. Rows that share the latest time give any one of their values, so group by the entity that each snapshot describes, such as the account, to keep one latest row in each group: {\"fields\": [{\"column\": \"account\", \"type\": \"string\", \"as_name\": \"account\"}, {\"column\": \"used_to_date\", \"type\": \"int\", \"agg\": \"last\", \"as_name\": \"used\"}], \"group_by\": [\"account\"]}. `count` alone counts the rows and names no field. `count_distinct` counts the different values of the field it reads, and a person field counts each person once, so over rows kept one per person per day it gives the people active in each bucket: {\"field\": \"person\", \"type\": \"string\", \"agg\": \"count_distinct\", \"as_name\": \"active_people\"}. A percentile names its level `p`, more than 0 and less than 1, and interpolates between the two nearest values in the unit of its field, so p50 is the median: {\"column\": \"cycle_hours\", \"type\": \"float\", \"agg\": \"percentile\", \"p\": 0.85, \"as_name\": \"cycle_p85\", \"unit\": \"h\"}. A group with no row for a percentile reads null. Add `time` to window by a field other than the dataset's own main date: {\"time\": {\"field\": \"merged\"}}. A windowed run that aggregates over a bounded range answers a row for every `bucket` from the first bucket the range holds whole to the end of the range, for each `group_by` series, once the range holds any row: in a bucket with no row a count, a count_distinct or a sum reads 0, and avg, min, max, last, a percentile and a divide read null. A count, a count_distinct or a sum with `\"zero_fill\": false` reads null there too, for a measure whose missing day is unknown rather than zero. A metric over a snapshot source, whose days after the last sync are unknown, adds `\"fill_to\": \"data\"`, and its run then answers no bucket after the last bucket that holds a row; an event metric, such as a count of deploys, keeps the default `\"window\"` so that a day with no event reads 0. A bucket that the range starts part way through answers only when it holds a row, and its value counts the part of the bucket inside the range, so the buckets total what the whole range totals; a week or a month bucket of that kind takes the day the range starts as its `bucket`. Each series stays whole: when the series times the buckets pass the `limit`, the run keeps the series that rank first and fit, and the answer says `reached_limit: true`. The series rank by the value that `order_by` names: a count or a sum by its total over the window, any other value by its highest, or its lowest when `order_by` is ascending. With no such `order_by`, they rank in the order of their keys. A range whose buckets do not fit the `limit` answers only the buckets that hold a row, and the answer says `reached_limit: true`. Over the unbounded range `inf`, a run answers only the buckets that hold a row. `max_range` caps the range a reader picks, as an ISO duration such as \"P1Y\". `grain`, one of hour, day, week or month, fixes the bucket of a windowed run whatever the range, so {\"grain\": \"month\"} keeps a monthly chart monthly on a quarter range; a composite buckets by the grain its metrics fix, and two metrics that fix different grains do not combine. The previous period of a calendar range is the calendar month or quarter before, and it can be one or two days longer. A numeric field whose values are durations names their unit, one of ms, s, min, h or d: {\"column\": \"duration_s\", \"type\": \"int\", \"agg\": \"avg\", \"as_name\": \"average_duration\", \"unit\": \"s\"}; a field that is not a number takes no unit. A numeric field whose values are amounts of money names their currency as an ISO 4217 code: {\"column\": \"cost\", \"type\": \"float\", \"agg\": \"sum\", \"as_name\": \"spend\", \"money\": {\"currency\": \"USD\"}}; a column that holds cents adds `\"cents\": true`, and the metric then answers whole units: 1250 cents read as 12.5 in a run, on a board and in an alert condition. Money takes no `unit` and no `percent`. A `divide` of a money field names no other currency and takes no `cents`, since that field is already in whole units; a divide of money by a value that is not money answers in that currency with no `money` of its own, and money divided by money is a plain ratio. A field takes an optional `label`, 1 to 64 characters on one line, that a board shows for its column in place of the `as_name`: {\"column\": \"session_count\", \"type\": \"int\", \"agg\": \"sum\", \"as_name\": \"code_sessions\", \"label\": \"Code sessions\"}; without a label, a board writes the `as_name` with spaces, so code_sessions shows as Code sessions. Optional `filters`, `order_by` and `limit`; a filter's `op` is eq, ne, gt, gte, lt, lte or in, and `in` takes a list of 1 to 1000 values of a string, an int or a float field, compared in the type of the filter, so a text list matches an enum column: {\"column\": \"author\", \"type\": \"string\", \"op\": \"in\", \"value\": [\"ci-bot\", \"release-bot\"]}; a filter may read the time column too, such as a first day that narrows every range: {\"column\": \"day\", \"type\": \"string\", \"op\": \"gte\", \"value\": \"2026-09-01\"}. A field with `agg` takes `when`, conditions shaped like `filters` that apply to that field alone, so one metric can count each stage of a funnel: {\"agg\": \"count\", \"type\": \"int\", \"as_name\": \"joined\", \"when\": [{\"field\": \"stage\", \"type\": \"string\", \"op\": \"eq\", \"value\": \"joined\"}]}. `top` keeps the groups with the highest totals and folds the rest: {\"top\": {\"by\": \"sessions\", \"n\": 10, \"other\": true}} ranks the first `group_by` entry other than `bucket` by its total of `by`, a count or a sum but not a count_distinct, over the whole window and every series, so each bucket and each series keeps the same groups; a tie goes to the name that sorts first. `other: true` adds the rest as one group named Other, a string gives that group a different name, and false or null, the default, leaves the rest out. A group with the same name as the folded group keeps its own row, so two rows can show that name; give `other` a name that no group has. To fold the rest, the ranked group must be text and every value must fold: a count or a sum adds up, a min or a max keeps the lowest or the highest, and a divide is calculated again from its folded parts; an avg, a count_distinct or a percentile is refused. `limit` still cuts the rows after `top`, and a bucketed run over a bounded range keeps whole groups in the order of their rank. Call list_tables and describe_tables first so the table and its columns exist, or list_datasets so the dataset and its fields do. A composite combines 2 to 4 stored metrics, each over its own table or dataset, on the keys they all group by: {\"combine\": {\"incidents\": \"<metric id>\", \"deploys\": \"<metric id>\"}, \"group_by\": [\"team\"], \"fields\": [{\"as_name\": \"incidents\", \"field\": \"incidents.count\"}, {\"as_name\": \"deploys\", \"field\": \"deploys.count\"}, {\"as_name\": \"incidents_per_deploy\", \"divide\": [\"incidents\", \"deploys\"]}]}. A field reads one combined metric's value column as `<alias>.<as_name>`, divides two earlier fields, with `percent: true` for a percentage, or adds two or more different earlier number fields of one unit and one currency, to total one measure over several sources: {\"as_name\": \"members\", \"add\": [\"a_members\", \"b_members\"]}, or subtracts the second of two earlier number fields of one unit and one currency from the first: {\"as_name\": \"idle_seats\", \"subtract\": [\"seats\", \"active_seats\"]}; a later `divide` or `order_by` can name that result. A field takes a `unit`, `money` and a `label` like a plain field; a field that reads a column keeps that column's unit and money but not its label, an `add` or a `subtract` keeps the unit and the currency of the fields it reads, unless the field names its own unit, and a `divide` of money by a value that is not money keeps that currency; a field over money (the column it reads, or the fields it adds or divides) names no other currency and takes no `cents`, since that money is already in whole units; a `unit` changes how a value reads, not the value; a count, a count_distinct or a sum reads 0 for a key its metric has no row for, so a key that only one source has totals that source's value. Every combined metric must aggregate, group by exactly the composite's `group_by` (a windowed run adds `bucket`), name no `limit` or `top`, hold each key as the same kind of value, and be dated or undated like the others. A composite takes `order_by` and `limit` and nothing else a plain metric takes, and cannot be a widget's `detail`. A bucketed composite keeps whole series in the order of their keys."
     )]
     async fn put_metric(
         &self,
@@ -440,7 +466,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_widget",
-        description = "Creates a widget, or replaces one: pass `name` and `body`, and the `id` of a stored widget to replace it; without `id` a new widget is created and its `id` answered. A widget draws one metric, named by the metric's id, by the `as_name` that metric gives its columns: {\"type\": \"table\", \"metric\": \"<metric id>\", \"columns\": [\"actor\", \"total\"]} or {\"type\": \"line\", \"metric\": \"<metric id>\", \"x\": \"actor\", \"y\": \"total\"}. A bar stacks by an optional `series` column, one segment and colour per value, stacked in name order, and `labels: true` prints each bar's total on top: {\"type\": \"bar\", \"metric\": \"<metric id>\", \"x\": \"bucket\", \"y\": \"runs\", \"series\": \"outcome\", \"labels\": true}. A widget naming a column its metric does not produce is refused, so run_metric first if unsure what it yields."
+        description = "Creates a widget, or replaces one: pass `name` and `body`, and the `id` of a stored widget to replace it; without `id` a new widget is created and its `id` answered. A widget draws one metric, named by the metric's id, by the `as_name` that metric gives its columns: {\"type\": \"table\", \"metric\": \"<metric id>\", \"columns\": [\"actor\", \"total\"]} or {\"type\": \"line\", \"metric\": \"<metric id>\", \"x\": \"actor\", \"y\": \"total\"}. A bar stacks by an optional `series` column, one segment and colour per value, stacked in name order: {\"type\": \"bar\", \"metric\": \"<metric id>\", \"x\": \"bucket\", \"y\": \"runs\", \"series\": \"outcome\"}. A bar, line, area, pie, heatmap or funnel writes its values on the chart by default, and `labels: false` turns them off; a bar with `labels: false` still writes them where every bar has room for one: {\"type\": \"bar\", \"metric\": \"<metric id>\", \"x\": \"bucket\", \"y\": \"runs\", \"labels\": false}. `colors` gives a series value a tone instead of a palette colour - `success`, `danger`, `warning`, `info` or `neutral`: {\"colors\": {\"completed\": \"success\", \"refused\": \"danger\"}}. A bar takes `horizontal: true` to draw its bars across, and `stack: \"percent\"` with a `series` to stack each bar to 100%. A line or an area takes a `series` column too, for one line per value; an area stacks them. A line, bar or area takes a `target` drawn across it, in the units a reader sees - on a percentage, 15 is 15%, and on money, 15 is 15 whole units of its currency: {\"type\": \"line\", \"metric\": \"<metric id>\", \"x\": \"bucket\", \"y\": \"merged_share\", \"target\": {\"value\": 60, \"label\": \"Goal\"}}. A line, bar or area takes a list of 2 to 8 number columns as `y`, and draws each column as one series, named by the label of the column: {\"type\": \"line\", \"metric\": \"<metric id>\", \"x\": \"bucket\", \"y\": [\"commits\", \"reviews\"]}. A widget with a list of `y` columns cannot have a `series` column, and a line or an area with a list of `y` columns writes no values on the chart. A line, bar or area with `x` of `bucket`, one `y` column and no `series` takes `compare: true` to also draw the period before the board's range as a dashed grey line, bucket by bucket: {\"type\": \"line\", \"metric\": \"<metric id>\", \"x\": \"bucket\", \"y\": \"sessions\", \"compare\": true}. The metric of a compared chart must answer one row per period: aggregated fields, no `group_by` other than `bucket` and no `limit`. The dashed line has a point only at a bucket that is complete in both windows, so a partial first or last bucket, such as today, has none. Over all time there is no period before, so the chart draws the range only. A stat takes `compare` to show the change since the period before the board's range, with `better` of higher (the default), lower or neutral: {\"type\": \"stat\", \"metric\": \"<metric id>\", \"value\": \"runs\", \"compare\": {\"better\": \"lower\"}}. A stat takes `value_of` of `range` (the default), the value over the whole range, or `last_period`, the value of the last complete hour, day, week or month of the range, by the grain the range charts by, and with `compare` the change from the period before that one; `last_period` needs a metric with a time source that answers one row per period, with aggregated fields, no `group_by` other than `bucket` and no `limit`: {\"type\": \"stat\", \"metric\": \"<metric id>\", \"value\": \"runs\", \"value_of\": \"last_period\", \"compare\": {}}. A stat draws only its number by default. It takes `sparkline: true` to also draw a small line of its value in each complete period of the range, by the grain the metric fixes or else the grain the range charts by; a reader who points at the line sees the period and its value. `sparkline` needs a metric with a time source that answers one row per period, with aggregated fields, no `group_by` other than `bucket` and no `limit`: {\"type\": \"stat\", \"metric\": \"<metric id>\", \"value\": \"runs\", \"sparkline\": true}. A heatmap colours `value` by `x` and an optional `y`; without `y` it is a calendar and `x` is `bucket`: {\"type\": \"heatmap\", \"metric\": \"<metric id>\", \"x\": \"outcome\", \"y\": \"pipeline\", \"value\": \"runs\"}. A funnel draws 2 to 12 distinct columns of one row, one stage each, in order: {\"type\": \"funnel\", \"metric\": \"<metric id>\", \"stages\": [\"opened\", \"reviewed\", \"merged\"]}. A treemap sizes a tile per `label` by `value`, grouped by an optional `group`: {\"type\": \"treemap\", \"metric\": \"<metric id>\", \"label\": \"pipeline\", \"value\": \"runs\", \"group\": \"repo\"}. A scatter places a point per row at `x` and `y`, with optional `size`, `series` and `label` columns: {\"type\": \"scatter\", \"metric\": \"<metric id>\", \"x\": \"runs\", \"y\": \"duration\", \"series\": \"repo\", \"label\": \"pipeline\"}. Any widget takes an optional `description`, 1 to 160 characters on one line, that a board shows with the widget, such as a caveat a reader needs: {\"type\": \"stat\", \"metric\": \"<metric id>\", \"value\": \"runs\", \"description\": \"Merge commits excluded\"}. A table column is a column name, or an object that draws a number column in a different way. A sparkline draws the column bucket by bucket as a small line in each row: {\"column\": \"commits\", \"show\": \"sparkline\"}. A table with a sparkline shows each other column over the whole range, and each sparkline shows the complete buckets of the range, at most the last 60. A sparkline draws an aggregated field of a metric that groups its rows and has a time source and no `limit`, and its table does not list `bucket`. The sparklines of a table read one row for each table row and bucket, at most 10000; when they reach 10000, each sparkline of the table is empty. A progress column draws the column as a bar with its percent of another number column or of a fixed maximum above 0: {\"column\": \"seats_used\", \"show\": \"progress\", \"of\": \"seats_bought\"} or {\"column\": \"coverage\", \"show\": \"progress\", \"of\": 100}. A progress column writes its true percent, also above 100%, where its bar is full. A value below 0 reads 0%. A widget naming a column its metric does not produce is refused, and so is a stat whose `value` is not a number, so run_metric first if unsure what it yields."
     )]
     async fn put_widget(
         &self,
@@ -452,7 +478,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_dashboard",
-        description = "Creates a dashboard, or replaces one: pass `name` and `body`, and the `id` of a stored dashboard to replace it; without `id` a new dashboard is created and its `id` answered. The body is a title, and what it draws top to bottom: {\"title\": \"Example board\", \"items\": [{\"heading\": \"Commits\"}, {\"widget\": \"<widget id>\"}, {\"text\": \"Merge commits excluded.\"}]}. Each item names exactly one of `widget` (a stored widget's id), `heading` or `text`. Add `time_ranges` to let a reader pick the window the whole board is read over - any of `PDC`, `P7D`, `P30D`, `PMC`, `PQC`, `P1Y`, `inf` - and `default_range` for the one it opens on; a board declaring neither is read unbounded. `widgets: [\"<widget id>\"]` is the older shorthand for a list of nothing but widgets, and is still read. To reorder or caption a board that exists, call arrange_dashboard instead."
+        description = "Creates a dashboard, or replaces one: pass `name` and `body`, and the `id` of a stored dashboard to replace it; without `id` a new dashboard is created and its `id` answered. The body is a title, and what it draws top to bottom: {\"title\": \"Example board\", \"items\": [{\"heading\": \"Commits\"}, {\"widget\": \"<widget id>\"}, {\"text\": \"Merge commits excluded.\"}]}. Each item names exactly one of `widget` (a stored widget's id), `heading` or `text`. A widget item may add `size`: `small` (a quarter of the row), `medium` (half of the row) or `large` (the full row), as in {\"widget\": \"<widget id>\", \"size\": \"large\"}; an item without a size is drawn `medium`. Add `time_ranges` to let a reader pick the window the whole board is read over - any of `PDC`, `P7D`, `P30D`, `PMC`, `PQC`, `P1Y`, `inf` - and `default_range` for the one it opens on; a board declaring neither is read unbounded. `widgets: [\"<widget id>\"]` is the older shorthand for a list of nothing but widgets, and is still read. To reorder or caption a board that exists, call arrange_dashboard instead."
     )]
     async fn put_dashboard(
         &self,
@@ -610,7 +636,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "delete_definition",
-        description = "Removes one definition by its `id`. A metric a widget still draws, or a widget a dashboard still holds, is kept and its dependents named — remove those first."
+        description = "Removes one definition by its `id`. A metric a widget still draws or a composite still combines, or a widget a dashboard still holds, is kept and its dependents named — remove those first."
     )]
     async fn delete_definition(
         &self,
@@ -634,7 +660,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "run_metric",
-        description = "Compiles a stored metric, named by its `id`, and runs it, returning its rows. Use it to answer a question from the data, and to confirm a metric produces the columns a widget will draw. Pass `range` to answer over one window and `bucket: false` to answer it as a single total; a metric with no `time` answers every row and refuses a range."
+        description = "Compiles a stored metric, named by its `id`, and runs it, returning its rows. Use it to answer a question from the data, and to confirm a metric produces the columns a widget will draw. Pass `range` to answer over one window, one row per bucket, with every bucket of a bounded window present when the buckets fit the `limit`, and `bucket: false` to answer it as a single total; a metric with no `time` answers every row and refuses a range. `reached_limit: true` says the rows reached the row limit, so the answer can lack rows."
     )]
     async fn run_metric(
         &self,
@@ -651,7 +677,10 @@ impl CustomSurfaces {
         };
 
         match self.metric_runs().run(&parsed, &requested).await {
-            Ok(result) => match serde_json::to_value(&result) {
+            Ok(result) => match serde_json::to_value(RunResult {
+                periods: None,
+                ..result
+            }) {
                 Ok(value) => CallToolResult::structured(value),
                 Err(error) => {
                     tracing::error!(%error, "a metric result could not be encoded");
@@ -786,8 +815,278 @@ fn table_description(schema: &TableSchema) -> Value {
     })
 }
 
-/// A catalogue that did not answer. The wait is the caller's to retry; what
-/// the warehouse said is logged, not answered.
+#[tool_router(router = personal_tool_router)]
+impl CustomSurfaces {
+    #[tool(
+        name = "make_metric_personal",
+        description = "Makes a stored metric personal, so the Metrics page can show one value per person. The metric must group by one person field and aggregate one numeric value: a person field that carries a person handle (a dataset field declared with `person`, or a table field with `person`), read without `agg` and named in `group_by`; and one numeric field read with `agg` (or `divide`) as the value. The metric needs a time source (`time`, or a dataset default clock), because values are read over a window. `settings` holds `person_field` (the `as_name` of the person field), `value_field` (the `as_name` of the value field), `unit` (a label such as \"lines\", or null), `format` (number, percent, duration or currency), `direction` (higher_is_better, lower_is_better or neutral) and `description` (what the value means, in words people read). Settings that do not fit the metric are refused with the reason and nothing is saved. On success the settings are saved and the metric runs over P30D: answers `calculation` (sum, count, count_distinct, avg, min, max, percentile, ratio or percent) and `people_with_values`, the number of people with a value in that run. If that run fails, the settings stay and `run_error` says why. Nobody sees the metric until share_metric grants it."
+    )]
+    async fn make_metric_personal(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(PersonalRequest { metric, settings }): Parameters<PersonalRequest>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let parsed = match parse_id(DefinitionKind::Metric, &metric) {
+            Ok(parsed) => parsed,
+            Err(refusal) => return refusal,
+        };
+
+        let calculation = match self.checked_settings(&parsed, &settings).await {
+            Ok(calculation) => calculation,
+            Err(refusal) => return refusal,
+        };
+
+        match self
+            .state
+            .store()
+            .set_personal(&parsed, Some(&settings))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return refuse(&format!("metric `{metric}` was not found")),
+            Err(error) => return tool_error(&CustomError::Store(error)),
+        }
+
+        let requested = match WindowRequest::parse(Some("P30D"), Some(false)) {
+            Ok(requested) => requested,
+            Err(error) => return refuse(&error.to_string()),
+        };
+
+        match self.metric_runs().run(&parsed, &requested).await {
+            Ok(result) => CallToolResult::structured(json!({
+                "calculation": calculation,
+                "people_with_values": people_with_values(&result, &settings),
+            })),
+            Err(error) => CallToolResult::structured(json!({
+                "calculation": calculation,
+                "run_error": error_text(&error),
+            })),
+        }
+    }
+
+    #[tool(
+        name = "make_metric_not_personal",
+        description = "Removes the personal settings from a stored metric, named by its id, so the Metrics page stops showing it. The metric itself and its grants stay; a grant matters only while the metric is personal."
+    )]
+    async fn make_metric_not_personal(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let parsed = match parse_id(DefinitionKind::Metric, &metric) {
+            Ok(parsed) => parsed,
+            Err(refusal) => return refusal,
+        };
+
+        match self.state.store().set_personal(&parsed, None).await {
+            Ok(true) => CallToolResult::structured(json!({"metric": metric, "personal": false})),
+            Ok(false) => refuse(&format!("metric `{metric}` was not found")),
+            Err(error) => tool_error(&CustomError::Store(error)),
+        }
+    }
+
+    #[tool(
+        name = "share_metric",
+        description = "Lets a person, or everyone, see a personal metric on the Metrics page. `metric` is the metric's id; `grantee` is a person id (a UUID) or `everyone`. A metric is shared at the viewer level only. Make the metric personal with make_metric_personal first; sharing a metric that is not personal shows nobody anything. A person the directory does not know is refused."
+    )]
+    async fn share_metric(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(GranteeRequest { metric, grantee }): Parameters<GranteeRequest>,
+    ) -> CallToolResult {
+        let (caller, parsed, grantee) = match grant_of(&parts, &metric, &grantee) {
+            Ok(found) => found,
+            Err(refusal) => return refusal,
+        };
+        let directory = directory_of(&self.state);
+
+        match self
+            .sharing(&directory, caller)
+            .grant(Shared::Metric(&parsed), grantee, Level::Viewer)
+            .await
+        {
+            Ok(()) => CallToolResult::structured(json!({
+                "metric": metric,
+                "grantee": grantee.to_string(),
+                "level": Level::Viewer.as_str(),
+            })),
+            Err(error) => sharing_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "unshare_metric",
+        description = "Withdraws a grant on a metric. `metric` is the metric's id; `grantee` is a person id (a UUID) or `everyone`, as share_metric took it."
+    )]
+    async fn unshare_metric(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(GranteeRequest { metric, grantee }): Parameters<GranteeRequest>,
+    ) -> CallToolResult {
+        let (caller, parsed, grantee) = match grant_of(&parts, &metric, &grantee) {
+            Ok(found) => found,
+            Err(refusal) => return refusal,
+        };
+        let directory = directory_of(&self.state);
+
+        match self
+            .sharing(&directory, caller)
+            .withdraw(Shared::Metric(&parsed), grantee)
+            .await
+        {
+            Ok(()) => CallToolResult::structured(json!({
+                "metric": metric,
+                "grantee": grantee.to_string(),
+                "withdrawn": true,
+            })),
+            Err(error) => sharing_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "list_metric_grants",
+        description = "Lists who a metric is shared with: each grant's `grantee` (a person id or `everyone`), `granted_by` (the person who granted it) and `created_at`. `metric` is the metric's id."
+    )]
+    async fn list_metric_grants(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(MetricRequest { metric }): Parameters<MetricRequest>,
+    ) -> CallToolResult {
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        let parsed = match parse_id(DefinitionKind::Metric, &metric) {
+            Ok(parsed) => parsed,
+            Err(refusal) => return refusal,
+        };
+        let directory = directory_of(&self.state);
+
+        match self
+            .sharing(&directory, caller)
+            .list(Shared::Metric(&parsed))
+            .await
+        {
+            Ok(grants) => CallToolResult::structured(json!({
+                "grants": grants.iter().map(grant_json).collect::<Vec<_>>(),
+            })),
+            Err(error) => sharing_refusal(&error),
+        }
+    }
+}
+
+impl CustomSurfaces {
+    fn sharing<'a>(&'a self, directory: &'a WarehousePersons<'a>, caller: Caller) -> Sharing<'a> {
+        Sharing::new(self.state.store(), directory, caller)
+    }
+
+    async fn checked_settings(
+        &self,
+        id: &DefinitionId,
+        settings: &PersonalSettings,
+    ) -> Result<crate::domain::personal::Calculation, CallToolResult> {
+        let body = match self.state.store().get(DefinitionKind::Metric, id).await {
+            Ok(Some(body)) => body,
+            Ok(None) => return Err(refuse(&format!("metric `{}` was not found", id.as_str()))),
+            Err(error) => return Err(tool_error(&CustomError::Store(error))),
+        };
+        let query: MetricQuery =
+            serde_json::from_value(body).map_err(|error| tool_error(&CustomError::Body(error)))?;
+        let declaration = self
+            .metric_runs()
+            .declaration_of(&query)
+            .await
+            .map_err(|error| tool_error(&error))?;
+
+        settings
+            .check_timed(&query, declaration.as_ref())
+            .map_err(|error| refuse(&error.to_string()))
+    }
+}
+
+fn grant_of(
+    parts: &Parts,
+    metric: &str,
+    grantee: &str,
+) -> Result<(Caller, DefinitionId, Grantee), CallToolResult> {
+    let caller = subject(parts)?;
+    let parsed = parse_id(DefinitionKind::Metric, metric)?;
+    let grantee =
+        Grantee::parse(grantee).ok_or_else(|| refuse("a grantee is a person id or `everyone`"))?;
+
+    Ok((caller, parsed, grantee))
+}
+
+struct WarehousePersons<'a>(&'a MetricRunner);
+
+#[async_trait::async_trait]
+impl Directory for WarehousePersons<'_> {
+    async fn holds_admin(&self, _person: PersonId) -> Result<bool, AdministratorsError> {
+        Err(no_administrators())
+    }
+
+    async fn current(&self) -> Result<Vec<PersonId>, AdministratorsError> {
+        Err(no_administrators())
+    }
+
+    async fn knows(&self, person: PersonId) -> Result<bool, AdministratorsError> {
+        self.0
+            .holds_person(person)
+            .await
+            .map_err(|error| AdministratorsError::Unavailable(error.to_string()))
+    }
+}
+
+fn no_administrators() -> AdministratorsError {
+    AdministratorsError::Unavailable("the MCP tools read no administrators".to_owned())
+}
+
+fn directory_of(state: &AppState) -> WarehousePersons<'_> {
+    WarehousePersons(state.metrics())
+}
+
+fn grant_json(grant: &Grant) -> Value {
+    json!({
+        "grantee": grant.grantee.to_string(),
+        "granted_by": grant.granted_by.to_string(),
+        "created_at": grant.created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    })
+}
+
+fn sharing_refusal(error: &SharingError) -> CallToolResult {
+    match error {
+        SharingError::Administrators(_) | SharingError::Store(_) => {
+            tracing::error!(%error, "an MCP metric sharing call failed");
+            refuse("the request could not be completed")
+        }
+        _ => refuse(&error.to_string()),
+    }
+}
+
+fn people_with_values(result: &RunResult, settings: &PersonalSettings) -> usize {
+    let position = |name: &str| result.columns.iter().position(|column| column == name);
+    let (Some(person), Some(value)) = (
+        position(&settings.person_field),
+        position(&settings.value_field),
+    ) else {
+        return 0;
+    };
+
+    result
+        .rows
+        .iter()
+        .filter(|row| row.get(value).is_some_and(|cell| !cell.is_null()))
+        .filter_map(|row| row.get(person).filter(|cell| !cell.is_null()))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 fn catalog_error(error: &CatalogError) -> CallToolResult {
     match error {
         CatalogError::Timeout => refuse(&error.to_string()),
@@ -935,12 +1234,180 @@ impl ServerHandler for CustomSurfaces {
     }
 }
 
-/// Who is asking, as the token's subject names them. Every call reaches a
-/// tool authenticated, so a subject that is not a person is refused, not
-/// guessed at.
-///
-/// INVARIANT: the MCP surface admits administrators alone, so its caller is
-/// one.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ScoringWindow {
+    /// First day of the window, `YYYY-MM-DD`.
+    from: String,
+    /// The day after the last day of the window, `YYYY-MM-DD`.
+    to: String,
+    /// First day of the previous window. Set it with `compare_to`.
+    compare_from: Option<String>,
+    /// The day after the last day of the previous window.
+    compare_to: Option<String>,
+    /// A saved config version. Omit it to use the latest saved config, or the built-in default.
+    config_version: Option<u64>,
+    /// A new scoring version label, for example 1.1. A value that differs from the config's saves a copy of the config with it. Omit it to keep the current label.
+    scoring_version: Option<String>,
+    /// Return the summary and do not store a run.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[tool_router(router = scoring_tool_router)]
+impl CustomSurfaces {
+    #[tool(
+        name = "get_scoring_config",
+        description = "Reads the latest scoring config, or one version when `version` is set. A config names the pillars, the factors (a built-in metric key or a personal metric id), the weights, the direction, the winsorised org-relative scale, the band thresholds and the context-only metrics. Nothing is saved until set_scoring_config. When no version is saved, the answer is the built-in default and `saved` is false."
+    )]
+    async fn get_scoring_config(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<VersionRequest>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let stored = match request.version {
+            Some(version) => self.state.scoring().config(version).await,
+            None => self.state.scoring().latest_config().await,
+        };
+        match stored {
+            Ok(Some(config)) => CallToolResult::structured(json!({
+                "version": config.version,
+                "saved": true,
+                "created_by": config.created_by,
+                "config": config.document,
+            })),
+            Ok(None) if request.version.is_some() => {
+                refuse("that scoring config version was not found")
+            }
+            Ok(None) => CallToolResult::structured(json!({
+                "version": null,
+                "saved": false,
+                "config": crate::domain::scoring::default_config(),
+            })),
+            Err(error) => {
+                tracing::error!(%error, "the scoring config could not be read");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+
+    #[tool(
+        name = "set_scoring_config",
+        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative, the only scale: a winsorised percentile of the whole tenant. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional scoring_version is the label the page shows, for example 1.1; omit it to keep the current label. Optional expected_version is the version you read. A different current version is refused."
+    )]
+    async fn set_scoring_config(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<SaveScoringConfig>,
+    ) -> CallToolResult {
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        match crate::api::scoring::store_config(
+            &self.state,
+            &caller,
+            request.config,
+            request.expected_version,
+        )
+        .await
+        {
+            Ok(version) => CallToolResult::structured(json!({ "version": version })),
+            Err(error) => refuse(&error.to_string()),
+        }
+    }
+
+    #[tool(
+        name = "list_scoring_configs",
+        description = "Lists saved scoring config versions, newest first. Each version stays as it was saved. A run records the version it used."
+    )]
+    async fn list_scoring_configs(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        match self.state.scoring().list_configs().await {
+            Ok(configs) => CallToolResult::structured(json!({
+                "versions": configs.iter().map(|config| json!({
+                    "version": config.version,
+                    "created_by": config.created_by,
+                })).collect::<Vec<_>>(),
+            })),
+            Err(error) => {
+                tracing::error!(%error, "the scoring config versions could not be listed");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+
+    #[tool(
+        name = "recalculate_scores",
+        description = "Calculates one scoring run for the whole tenant and stores it. The page then shows each caller only the people they can see, with rank and median computed on that set. from and to bound the window, to is the day after the last day. compare_from and compare_to are optional, set together, and must have the same length. dry_run returns the summary and stores nothing. A run that scores nobody is not stored. Personal metrics must be shared with everyone. scoring_version is optional: a new label saves a copy of the config with that label, and the run uses it."
+    )]
+    async fn recalculate_scores(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(window): Parameters<ScoringWindow>,
+    ) -> CallToolResult {
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        let request = crate::api::scoring::RecalculateRequest {
+            from: window.from,
+            to: window.to,
+            compare_from: window.compare_from,
+            compare_to: window.compare_to,
+            config_version: window.config_version,
+            scoring_version: window.scoring_version,
+            dry_run: window.dry_run,
+        };
+        match crate::api::scoring::run_calculation(&self.state, caller, request).await {
+            Ok(body) => CallToolResult::structured(body),
+            Err(error) => refuse(&error.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, JsonSchema)]
+struct SaveScoringConfig {
+    /// The version you last read. Omit it to append the next version.
+    expected_version: Option<u64>,
+    #[schemars(flatten)]
+    config: crate::domain::scoring::ScoringConfig,
+}
+
+impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let expected_version = match value.get("expected_version") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(version) => {
+                Some(serde_json::from_value(version.clone()).map_err(serde::de::Error::custom)?)
+            }
+        };
+        if let Some(object) = value.as_object_mut() {
+            object.remove("expected_version");
+        }
+        let config = crate::domain::scoring::ScoringConfig::deserialize(value)
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            expected_version,
+            config,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct VersionRequest {
+    /// A config version. Omit it to read the latest.
+    version: Option<u64>,
+}
+
 fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {
     parts
         .extensions
@@ -950,7 +1417,6 @@ fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {
         .ok_or_else(|| refuse("only an administrator reaches the definitions"))
 }
 
-/// The caller, dashboard and folder an entry tool names.
 fn entry_of(
     parts: &Parts,
     dashboard: &str,
@@ -967,7 +1433,6 @@ fn parse_name(raw: &str) -> Result<DefinitionId, CallToolResult> {
     DefinitionId::parse(raw).map_err(|error| refuse(&error.to_string()))
 }
 
-/// An id a tool was given. One that cannot be an id names nothing.
 fn parse_id(kind: DefinitionKind, raw: &str) -> Result<DefinitionId, CallToolResult> {
     DefinitionId::parse(raw)
         .map_err(|_| refuse(&format!("{} `{raw}` was not found", kind.singular())))
@@ -982,15 +1447,17 @@ fn written(id: &DefinitionId, name: &DefinitionLabel, created: bool) -> CallTool
 }
 
 fn tool_error(error: &CustomError) -> CallToolResult {
-    // A refusal the caller caused is theirs to read; a failure of ours says
-    // what the warehouse or the store said, which is not theirs to see.
+    refuse(&error_text(error))
+}
+
+fn error_text(error: &CustomError) -> String {
     if error.is_about_the_caller() {
-        return refuse(&error.to_string());
+        return error.to_string();
     }
 
     tracing::error!(%error, "an MCP tool call failed");
 
-    refuse("the request could not be completed")
+    "the request could not be completed".to_owned()
 }
 
 fn folder_refusal(error: &FolderError) -> CallToolResult {

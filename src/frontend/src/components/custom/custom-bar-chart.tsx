@@ -1,22 +1,26 @@
-import { BarChart, LabelList } from "recharts";
-
-import type { MetricResult } from "@/api/custom-client";
 import {
-  type ChartConfig,
-  pointClick,
-  points,
-  seriesConfig,
-  stackColor,
-  stacks,
-} from "@/components/custom/chart-data";
-import { compactNumber, unitFor } from "@/components/custom/chart-format";
+  BarChart,
+  Label,
+  LabelList,
+  usePlotArea,
+  type LabelProps,
+} from "recharts";
+
+import { ChartBar } from "@/components/chart-series";
+import type { MetricResult, SeriesTone, Target } from "@/api/custom-client";
+import { drawnSeries, pointClick } from "@/components/custom/chart-data";
+import {
+  compactNumber,
+  labelStep,
+  unitFor,
+} from "@/components/custom/chart-format";
 import {
   ChartFrame,
   ChartLegend,
   ChartLegendContent,
   SeriesAxes,
+  TargetLine,
 } from "@/components/custom/chart-frame";
-import { ChartBar } from "@/components/ui/chart";
 
 export interface CustomBarChartProps {
   result: MetricResult;
@@ -24,32 +28,59 @@ export interface CustomBarChartProps {
   y: string;
   series?: string;
   labels?: boolean;
+  horizontal?: boolean;
+  stack?: "percent";
+  target?: Target;
+  colors?: Record<string, SeriesTone>;
   fillHeight?: boolean;
   onPointClick?: () => void;
 }
 
-/** A count per category — the shape most questions about "per" answer with. */
+function ThinnedLabel({
+  longest,
+  rows,
+  horizontal,
+  ...props
+}: LabelProps & { longest: number; rows: number; horizontal: boolean }) {
+  const plot = usePlotArea();
+  const band =
+    plot && rows > 0 ? (horizontal ? plot.height : plot.width) / rows : 0;
+  if (Number(props.index) % labelStep(longest, band, horizontal) !== 0) {
+    return null;
+  }
+
+  return <Label {...props} content={undefined} />;
+}
+
 export function CustomBarChart({
   result,
   x,
   y,
   series,
   labels = false,
+  horizontal = false,
+  stack,
+  target,
+  colors,
   fillHeight,
   onPointClick,
 }: CustomBarChartProps) {
-  const unit = unitFor(result.percents, y);
-  const stacked = series ? stacks(result, x, y, series) : null;
-  const data = stacked?.rows ?? points(result, [x, y]);
-  const segments = stacked?.series ?? [{ key: y, label: y }];
-  const config: ChartConfig = stacked
-    ? Object.fromEntries(
-        segments.map(({ key, label }, index) => [
-          key,
-          { label, color: stackColor(index) },
-        ])
-      )
-    : seriesConfig(y);
+  const unit = unitFor(result, y);
+  const {
+    rows: data,
+    series: segments,
+    config,
+    stacked,
+  } = drawnSeries(result, x, y, series, { colors });
+  const share = stacked !== null && stack === "percent";
+  // WORKAROUND: a Recharts label wraps at a space to the bar's width, so a duration keeps no-break spaces.
+  const labelText = (value: unknown) =>
+    compactNumber(value, unit).replaceAll(" ", " ");
+  const longest = data.reduce(
+    (most, point) =>
+      Math.max(most, labelText(point[stacked ? stacked.total : y]).length),
+    0
+  );
 
   return (
     <ChartFrame
@@ -59,7 +90,14 @@ export function CustomBarChart({
     >
       <BarChart
         data={data}
-        margin={{ top: labels ? 20 : 8, right: 12, left: 0, bottom: 0 }}
+        layout={horizontal ? "vertical" : "horizontal"}
+        stackOffset={share ? "expand" : undefined}
+        margin={{
+          top: labels && !horizontal ? 20 : 8,
+          right: labels && horizontal ? 40 : 12,
+          left: 0,
+          bottom: 0,
+        }}
         onClick={pointClick(onPointClick)}
         className={onPointClick ? "cursor-pointer" : undefined}
       >
@@ -67,6 +105,8 @@ export function CustomBarChart({
           x={x}
           categories={data.map((point) => point[x])}
           unit={unit}
+          horizontal={horizontal}
+          share={share}
         />
         {stacked && (
           <ChartLegend
@@ -81,7 +121,7 @@ export function CustomBarChart({
             name={label}
             fill={`var(--color-${key})`}
             stackId={stacked ? "stack" : undefined}
-            radius={stacked ? 0 : undefined}
+            radius={stacked ? 0 : horizontal ? [0, 3, 3, 0] : undefined}
           >
             {labels && (
               <LabelList
@@ -95,14 +135,22 @@ export function CustomBarChart({
                           : undefined,
                     }
                   : { dataKey: y })}
-                position="top"
+                position={horizontal ? "right" : "top"}
                 className="fill-foreground"
                 fontSize={11}
-                formatter={(value) => compactNumber(value, unit)}
+                formatter={labelText}
+                content={
+                  <ThinnedLabel
+                    longest={longest}
+                    rows={data.length}
+                    horizontal={horizontal}
+                  />
+                }
               />
             )}
           </ChartBar>
         ))}
+        <TargetLine target={target} horizontal={horizontal} share={share} />
       </BarChart>
     </ChartFrame>
   );

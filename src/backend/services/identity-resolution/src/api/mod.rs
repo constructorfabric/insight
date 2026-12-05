@@ -1,5 +1,3 @@
-//! HTTP API layer — shared state, route table, extractors.
-
 pub(crate) mod canonical_json;
 pub(crate) mod comma_list;
 pub(crate) mod datetime;
@@ -8,6 +6,7 @@ mod gate;
 mod handlers;
 #[cfg(test)]
 mod http_live_tests;
+mod internal_s2s;
 mod listing;
 pub mod me;
 pub mod people;
@@ -33,23 +32,12 @@ use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationB
 use crate::config::GearConfig;
 use crate::domain::profile;
 
-/// Shared application state, injected into handlers via `Extension`.
 #[derive(Clone)]
 pub struct AppState {
-    /// MariaDB connection pool (SeaORM) — reads the `persons` journal.
     pub db: DatabaseConnection,
-    /// Gear config (`org_chart_source_type`, `clickhouse_*`, …).
     pub config: GearConfig,
 }
 
-/// Mount the identity-resolution routes onto the host's router.
-///
-/// Builds our endpoints on a fresh sub-router (so the `AppState` extension
-/// scopes to our routes, not the host's `/health`/`/docs`), then merges it into
-/// the host router. Gateway-JWT identity is enforced entirely by the host authn
-/// pipeline: the `oidc-authn-plugin` verifies the ES256 gateway JWT and maps its
-/// claims — including the single signed `tenant_id` -> `subject_tenant_id` — into
-/// the request `SecurityContext` (`NGINX_BFF` R1). No bespoke tenant layer.
 pub fn register_routes(
     host_router: Router,
     openapi: &dyn OpenApiRegistry,
@@ -70,9 +58,6 @@ mod log_context_tests;
 #[cfg(test)]
 mod log_leak_tests;
 
-/// Title/version/description of the emitted document. Kept in step with the
-/// `openapi` block of `config/insight.yaml`, which the live gear reads: the two
-/// describe the same surface and should not disagree.
 fn openapi_info() -> OpenApiInfo {
     OpenApiInfo {
         title: "Insight Identity Resolution API".to_owned(),
@@ -89,15 +74,6 @@ fn openapi_info() -> OpenApiInfo {
     }
 }
 
-/// Build the identity-resolution `OpenAPI` document **offline** — no
-/// `AppState`, DB or HTTP listener. Backs the `identity-resolution openapi`
-/// subcommand (committed-doc regeneration + drift gate), reusing the exact
-/// `build_operations` route table the live gear serves, so the two cannot
-/// diverge.
-///
-/// # Errors
-///
-/// Returns an error if the registry cannot assemble the document.
 pub fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
     let openapi = OpenApiRegistryImpl::new();
     let _ = build_operations(Router::new(), &openapi);
@@ -107,38 +83,12 @@ pub fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
         .map_err(|e| anyhow::anyhow!("failed to build identity-resolution OpenAPI document: {e}"))
 }
 
-/// Declare each operation via the toolkit `OperationBuilder` (records the route
-/// + its OpenAPI spec + auth/error metadata).
 #[expect(clippy::too_many_lines)] // one flat block per route — readability over splitting
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
-    // Internal, SERVICE-ONLY S2S resolvers — SEPARATE routes, one per question,
-    // so the login bootstrap (by external id, or by roster address where the
-    // IdP has no directory connector of its own) and the authenticator's admin
-    // `__override` view-as feature can never be confused for one another via a
-    // shared dispatch parameter. Registered as raw routes so they stay out of
-    // the generated OpenAPI; auth is still enforced by the host gateway and `SecurityContext` is
-    // injected by the host authn pipeline, same as every other route. Each
-    // handler itself gates on `subject_type == "service"`.
-    let router = router.route(
-        "/internal/persons/by-external-id",
-        axum::routing::get(handlers::internal_person_by_external_id),
-    );
-    let router = router.route(
-        "/internal/persons/by-roster-email",
-        axum::routing::get(handlers::internal_person_by_roster_email),
-    );
-    let router = router.route(
-        "/internal/persons/by-email-override",
-        axum::routing::get(handlers::internal_person_by_email_override),
-    );
-    let router = router.route(
-        "/internal/persons/provision",
-        axum::routing::post(handlers::internal_provision_person),
-    );
-    let router = router.route(
-        "/internal/persons/active-roles",
-        axum::routing::get(handlers::internal_person_active_roles),
-    );
+    let router = internal_s2s::register_routes(router);
+    let operators = operator_operations(Router::new(), openapi)
+        .route_layer(axum::middleware::from_fn(gate::require_admin));
+    let router = router.merge(operators);
 
     let router = OperationBuilder::post("/v1/profiles")
         .operation_id("identity_resolution.profiles.resolve")
@@ -196,7 +146,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .query_param(
             "q",
             false,
-            "Search display name, first name, last name, username, or email; every whitespace-separated term must match",
+            "Search display name, first name, last name, username, or email; every whitespace-separated term must match the start of one of them or of a word after a space",
         )
         .query_param(
             "ids",
@@ -239,6 +189,105 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(people::get_person)
         .register(router, openapi);
 
+    let router = OperationBuilder::get("/v1/subchart")
+        .operation_id("identity_resolution.subchart.forest")
+        .summary("Org forest the caller can see")
+        .authenticated()
+        .query_param_typed(
+            "depth",
+            false,
+            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
+            "integer",
+        )
+        .query_param(
+            "valid_at",
+            false,
+            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
+        )
+        .no_license_required()
+        .json_response_with_schema::<subchart::SubchartForestResponse>(
+            openapi,
+            StatusCode::OK,
+            "Visible forest",
+        )
+        .standard_errors(openapi)
+        .handler(subchart::get_forest)
+        .register(router, openapi);
+
+    let router = OperationBuilder::get("/v1/subchart/{person_id}")
+        .operation_id("identity_resolution.subchart.get")
+        .summary("Depth-bounded org subtree rooted at a person")
+        .authenticated()
+        .path_param("person_id", "Person the subtree is rooted at")
+        .query_param_typed(
+            "depth",
+            false,
+            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
+            "integer",
+        )
+        .query_param(
+            "valid_at",
+            false,
+            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
+        )
+        .no_license_required()
+        .json_response_with_schema::<subchart::SubchartResponse>(
+            openapi,
+            StatusCode::OK,
+            "Subchart",
+        )
+        .standard_errors(openapi)
+        .handler(subchart::get_subchart)
+        .register(router, openapi);
+
+    let router = OperationBuilder::get("/v1/visible-persons")
+        .operation_id("identity_resolution.visible_persons.list")
+        .summary("List the org members the caller may see")
+        .description(
+            "The organisation's roster: persons a connector claims as an account \
+             holder. An address seen only in someone else's data — a commit author \
+             nobody here holds — is an identity the journal carries, not a member, \
+             and is left out. The POST sibling confirms visibility over any person \
+             id, so it answers for a wider set than this lists.",
+        )
+        .authenticated()
+        .query_param(
+            "q",
+            false,
+            "Whitespace-separated terms; absent browses the roster",
+        )
+        .query_param_typed("limit", false, "Page size (1..=500, default 50)", "integer")
+        .query_param("cursor", false, "Resume token from a previous page")
+        .no_license_required()
+        .json_response_with_schema::<visible_persons::VisiblePersonsPageResponse>(
+            openapi,
+            StatusCode::OK,
+            "One page of visible persons",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_500(openapi)
+        .handler(visible_persons::list_visible_persons)
+        .register(router, openapi);
+
+    OperationBuilder::post("/v1/visible-persons")
+        .operation_id("identity_resolution.visible_persons.create")
+        .summary("Filter person ids to the ones the caller may see")
+        .authenticated()
+        .no_license_required()
+        .json_request::<visible_persons::VisiblePersonsRequest>(openapi, "Person ids to check")
+        .json_response_with_schema::<visible_persons::VisiblePersonsResponse>(
+            openapi,
+            StatusCode::OK,
+            "Visible subset",
+        )
+        .standard_errors(openapi)
+        .handler(visible_persons::filter_visible_persons)
+        .register(router, openapi)
+}
+
+#[expect(clippy::too_many_lines)] // one flat block per route — readability over splitting
+fn operator_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let router = OperationBuilder::get("/v1/persons")
         .operation_id("identity_resolution.persons.search")
         .summary("List the tenant's persons, narrowed by search terms (admin)")
@@ -249,11 +298,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             "Search terms, at most 8 (200 characters total); every \
              whitespace-separated term must match one of the person's current \
              identity values — email, username or display/first/last name \
-             (case-insensitive substring), the same five the row's own label is \
-             built from. Titles, statuses and the HR employee id are served on \
-             the profile but not searched. A term that parses as a UUID names a \
-             person id instead. Absent or blank lists every person of the \
-             tenant.",
+             (case-insensitive, from the start of the value or of a word after \
+             a space), the same five the row's own label is built from. Titles, \
+             statuses and the HR employee id are served on the profile but not \
+             searched. A term that parses as a UUID names a person id instead. \
+             Absent or blank lists every person of the tenant.",
         )
         .query_param_typed(
             "limit",
@@ -277,9 +326,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(persons::search_persons)
         .register(router, openapi);
 
-    // Operator identity corrections (ADR-0003): each verb appends binding
-    // observations authored by the caller. Admin-gated like the rest of the
-    // operator surface; the handlers journal every call in `operations`.
     let router = OperationBuilder::post("/v1/resolution/bind")
         .operation_id("identity_resolution.resolution.bind")
         .summary("Bind accounts to persons (single or bulk; also confirms an automatic binding)")
@@ -481,10 +527,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(resolution::person_accounts)
         .register(router, openapi);
 
-    // Persons-seed operations journal (read-only; the seed itself runs via the
-    // `seed` CLI subcommand — CronJob / manual Job, see `crate::seed_runner`).
-    // Admin-gated: caller = gateway-JWT subject, must hold the `admin` role in
-    // the tenant.
     let router = OperationBuilder::get("/v1/persons-seed/{id}")
         .operation_id("identity_resolution.persons_seed.get")
         .summary("Get a persons-seed operation")
@@ -521,9 +563,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(seed::list_persons_seed)
         .register(router, openapi);
 
-    // Persons-sync journal (read-only, admin-gated): the sync itself is
-    // CLI-only (`identity-resolution sync` — see crate::sync_runner), same
-    // trigger model as the seed after #1690.
     let router = OperationBuilder::get("/v1/persons-sync/{id}")
         .operation_id("identity_resolution.persons_sync.get")
         .summary("Get a persons-sync operation")
@@ -560,7 +599,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(sync::list_persons_sync)
         .register(router, openapi);
 
-    // Roles catalogue (admin-gated CRUD over the global `roles` table).
     let router = OperationBuilder::post("/v1/roles")
         .operation_id("identity_resolution.roles.create")
         .summary("Create a role (admin)")
@@ -597,7 +635,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(roles::delete_role)
         .register(router, openapi);
 
-    // Person-roles junction (admin-gated grant / list / revoke assignments).
     let router = OperationBuilder::post("/v1/person-roles")
         .operation_id("identity_resolution.person_roles.create")
         .summary("Grant a role to a person (admin)")
@@ -654,7 +691,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(person_roles::delete_person_role)
         .register(router, openapi);
 
-    // Visibility grants (admin-gated create / list / revoke).
     let router = OperationBuilder::post("/v1/visibility")
         .operation_id("identity_resolution.visibility.create")
         .summary("Create a visibility grant (admin)")
@@ -693,7 +729,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(visibility::list_visibility)
         .register(router, openapi);
 
-    let router = OperationBuilder::delete("/v1/visibility/{id}")
+    OperationBuilder::delete("/v1/visibility/{id}")
         .operation_id("identity_resolution.visibility.delete")
         .summary("Revoke a visibility grant (admin)")
         .authenticated()
@@ -704,106 +740,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .no_content_response(StatusCode::NO_CONTENT, "Grant revoked")
         .standard_errors(openapi)
         .handler(visibility::delete_visibility)
-        .register(router, openapi);
-
-    // Org subchart (authenticated; visibility shapes what each caller sees).
-    let router = OperationBuilder::get("/v1/subchart")
-        .operation_id("identity_resolution.subchart.forest")
-        .summary("Org forest the caller can see")
-        .authenticated()
-        .query_param_typed(
-            "depth",
-            false,
-            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
-            "integer",
-        )
-        .query_param(
-            "valid_at",
-            false,
-            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
-        )
-        .no_license_required()
-        .json_response_with_schema::<subchart::SubchartForestResponse>(
-            openapi,
-            StatusCode::OK,
-            "Visible forest",
-        )
-        .standard_errors(openapi)
-        .handler(subchart::get_forest)
-        .register(router, openapi);
-
-    let router = OperationBuilder::get("/v1/subchart/{person_id}")
-        .operation_id("identity_resolution.subchart.get")
-        .summary("Depth-bounded org subtree rooted at a person")
-        .authenticated()
-        .path_param("person_id", "Person the subtree is rooted at")
-        .query_param_typed(
-            "depth",
-            false,
-            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
-            "integer",
-        )
-        .query_param(
-            "valid_at",
-            false,
-            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
-        )
-        .no_license_required()
-        .json_response_with_schema::<subchart::SubchartResponse>(
-            openapi,
-            StatusCode::OK,
-            "Subchart",
-        )
-        .standard_errors(openapi)
-        .handler(subchart::get_subchart)
-        .register(router, openapi);
-
-    let router = OperationBuilder::get("/v1/visible-persons")
-        .operation_id("identity_resolution.visible_persons.list")
-        .summary("List the org members the caller may see")
-        .description(
-            "The organisation's roster: persons a connector claims as an account \
-             holder. An address seen only in someone else's data — a commit author \
-             nobody here holds — is an identity the journal carries, not a member, \
-             and is left out. The POST sibling confirms visibility over any person \
-             id, so it answers for a wider set than this lists.",
-        )
-        .authenticated()
-        .query_param(
-            "q",
-            false,
-            "Whitespace-separated terms; absent browses the roster",
-        )
-        .query_param_typed("limit", false, "Page size (1..=500, default 50)", "integer")
-        .query_param("cursor", false, "Resume token from a previous page")
-        .no_license_required()
-        .json_response_with_schema::<visible_persons::VisiblePersonsPageResponse>(
-            openapi,
-            StatusCode::OK,
-            "One page of visible persons",
-        )
-        // Only what this operation can answer: a rejected `q`/`cursor` or an
-        // unresolved tenant (400), no identified caller (401), a failed read
-        // (500). It has no body to refuse, no resource to miss and no conflict.
-        .error_400(openapi)
-        .error_401(openapi)
-        .error_500(openapi)
-        .handler(visible_persons::list_visible_persons)
-        .register(router, openapi);
-
-    OperationBuilder::post("/v1/visible-persons")
-        .operation_id("identity_resolution.visible_persons.create")
-        .summary("Filter person ids to the ones the caller may see")
-        .authenticated()
-        .no_license_required()
-        .json_request::<visible_persons::VisiblePersonsRequest>(openapi, "Person ids to check")
-        .json_response_with_schema::<visible_persons::VisiblePersonsResponse>(
-            openapi,
-            StatusCode::OK,
-            "Visible subset",
-        )
-        .standard_errors(openapi)
-        .handler(visible_persons::filter_visible_persons)
         .register(router, openapi)
 }
 
@@ -848,8 +784,6 @@ mod openapi_tests {
         Ok(())
     }
 
-    /// A templated path whose parameters are undeclared is not a valid OpenAPI
-    /// document: a generated client has nothing to fill `{source_id}` from.
     #[test]
     fn every_templated_path_declares_its_parameters() -> anyhow::Result<()> {
         let document = openapi_document()?;

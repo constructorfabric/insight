@@ -1,35 +1,15 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
-@import "@fontsource-variable/inter";
+@import "./font.css";
 @import "@gears-frontx/ui-kit/theme.css";
-@import "./insight-theme.css";
+@import "@gears-frontx/ui-kit/utilities.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: "Inter Variable", sans-serif;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
-  --color-chart-12: var(--chart-12);
-  --color-chart-11: var(--chart-11);
-  --color-chart-10: var(--chart-10);
-  --color-chart-9: var(--chart-9);
-  --color-chart-8: var(--chart-8);
-  --color-chart-7: var(--chart-7);
-  --color-chart-6: var(--chart-6);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -51,21 +31,18 @@
   --color-card-foreground: var(--card-foreground);
   --color-card-hover: var(--card-hover);
   --color-card: var(--card);
-  --color-selection-subtle: var(--selection-subtle);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-xs: calc(var(--radius) - 4px);
-  --radius-sm: calc(var(--radius) - 2px);
-  --radius-md: var(--radius);
-  --radius-lg: calc(var(--radius) + 4px);
-  --radius-xl: calc(var(--radius) + 8px);
-  --radius-2xl: calc(var(--radius) + 16px);
-  --radius-3xl: calc(var(--radius) + 24px);
-  --radius-4xl: calc(var(--radius) + 32px);
 }
 
 :root {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --chart-6: light-dark(#a16207, #b45309);
+  --chart-7: light-dark(#a855f7, #d8b4fe);
+  --chart-8: light-dark(#ea580c, #f97316);
+  --chart-9: light-dark(#0891b2, #67e8f9);
+  --chart-10: light-dark(#4d7c0f, #84cc16);
+  --chart-11: light-dark(#7c3aed, #a78bfa);
+  --chart-12: light-dark(#ec4899, #ec4899);
   --brand-slack: oklch(0.46 0.16 325);
   --brand-m365: oklch(0.62 0.19 40);
   --brand-zoom: oklch(0.55 0.21 262);
@@ -97,16 +74,9 @@
   --brand-workday: oklch(0.72 0.16 60);
   --brand-ms-entra: oklch(0.6 0.14 235);
   --brand-ldap: oklch(0.5 0.03 260);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-ring: var(--ring);
-  /* The kit's sidebar-foreground is its muted label colour; this sidebar uses
-     the token as its base text colour and derives muted steps by opacity. */
-  --sidebar-foreground: var(--foreground);
 }
 
 .dark {
-  color-scheme: dark;
   --brand-slack: oklch(0.68 0.14 325);
   --brand-m365: oklch(0.7 0.17 42);
   --brand-zoom: oklch(0.7 0.16 258);
@@ -142,16 +112,9 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
-  body {
-    @apply bg-background text-foreground;
-  }
-  html {
-    @apply font-sans;
-  }
-  /* Tailwind 4's preflight leaves a button at the browser's `default` arrow,
-     so a rail item that is a button read as inert beside one that is a link. */
+  /* WORKAROUND: Tailwind 4's preflight leaves buttons on the browser's default cursor. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;

@@ -1,9 +1,5 @@
 use super::openapi_document;
 
-/// The document CI diffs against `docs/components/backend/insight-v3-core/`.
-/// It is built offline from the same registrations that serve the routes, so
-/// a route added without a spec, or a state that starts dialing at build
-/// time, fails here rather than in the drift gate.
 #[test]
 fn the_document_covers_every_route_this_service_serves() {
     let document = openapi_document().unwrap_or_else(|error| panic!("builds: {error}"));
@@ -20,6 +16,8 @@ fn the_document_covers_every_route_this_service_serves() {
         "/v1/metrics/{id}/run",
         "/v1/metrics/{id}/drilldown",
         "/v1/metrics/{id}/dependents",
+        "/v1/metrics/{id}/grants",
+        "/v1/metrics/{id}/grants/{grantee}",
         "/v1/widgets",
         "/v1/dashboards",
         "/v1/dashboards/{id}/duplicate",
@@ -39,6 +37,12 @@ fn the_document_covers_every_route_this_service_serves() {
         "/v1/orphaned-dashboards",
         "/v1/orphaned-folders",
         "/v1/pins/{dashboard_id}",
+        "/v1/personal-metrics",
+        "/v1/personal-metrics/values",
+        "/v1/personal-metrics/{id}/records",
+        "/v1/scoring",
+        "/v1/scoring/config",
+        "/v1/scoring/runs",
         "/v1/chat",
     ] {
         assert!(

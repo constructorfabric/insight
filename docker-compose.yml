@@ -58,6 +58,12 @@ x-backend-env: &backend-env
   ENABLE_AUTO_RELOAD: ${ENABLE_AUTO_RELOAD:-}
   RUST_LOG: ${RUST_LOG:-info}
 
+# The source system of the seeded git data, on an example host. analytics and
+# insight-v3-core link drilldown rows to records through it. The id is the
+# `insight_source_id` that the seed writes. The value is one inline list, which the
+# config loader reads from a single environment variable.
+x-external-sources: &external-sources '[{id = "74feab6d-c93d-5859-60c5-892b64471c08", provider = "github", web_base_url = "https://git.example.com"}]'
+
 x-backend-common: &backend-common
   !!merge <<: *restart-policy
   init: true
@@ -289,10 +295,14 @@ services:
       APP__gears__analytics__config__sql_api__enabled: "${SQL_API_ENABLED:-false}"
       APP__gears__analytics__config__sql_api__token: "${SQL_API_TOKEN:-}"
       APP__gears__analytics__config__mcp__public_url: "${MCP_PUBLIC_URL:-}"
+      # localhost inside this container is not the gateway, so keys come over
+      # the compose network while tokens still name the advertised origin.
+      APP__gears__analytics__config__mcp__jwks_url: "http://gateway:8080/.well-known/jwks.json"
       APP__gears__analytics__config__mcp__allow_insecure_private_network: "true"
       APP__gears__analytics__config__mcp__max_concurrent_queries: "${MCP_MAX_CONCURRENT_QUERIES:-16}"
       APP__gears__analytics__config__mcp__clickhouse_user: "insight_mcp"
       APP__gears__analytics__config__mcp__clickhouse_password: "${CLICKHOUSE_MCP_PASSWORD:-}"
+      APP__gears__analytics__config__external_sources: *external-sources
       # Gateway-JWT verification (NGINX_BFF R1) is done by the upstream
       # cf-gears-oidc-authn-plugin. Its config is nested/list-shaped (not
       # env-injectable) and resolves the JWKS via OIDC discovery over HTTPS ONLY,
@@ -428,6 +438,49 @@ services:
   # definition tables. The server never migrates them itself — compose must
   # run `migrate` first, exactly like analytics/identity-resolution above.
   # Exits 0 and stays exited; the server gates on it.
+  connectors-migrate:
+    !!merge <<: *backend-common
+    image: ${CONNECTORS_IMAGE:-insight-connectors:dev}
+    container_name: ${COMPOSE_PROJECT_NAME:-insight}-connectors-migrate
+    build:
+      context: src/backend
+      dockerfile: Dockerfile
+      target: connectors
+    depends_on:
+      mariadb: {condition: service_healthy, required: false}
+    environment:
+      APP__gears__connectors__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/connectors"
+    volumes:
+      - ./deploy/compose/connectors-fullauth.yaml:/app/config/insight.yaml:ro
+    command: ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "migrate"]
+
+  connectors:
+    !!merge <<: *backend-common
+    image: ${CONNECTORS_IMAGE:-insight-connectors:dev}
+    container_name: ${COMPOSE_PROJECT_NAME:-insight}-connectors
+    build:
+      context: src/backend
+      dockerfile: Dockerfile
+      target: connectors
+    depends_on:
+      mariadb: {condition: service_healthy, required: false}
+      clickhouse: {condition: service_healthy, required: false}
+      connectors-migrate: {condition: service_completed_successfully}
+    environment:
+      !!merge <<: *backend-env
+      APP__gears__connectors__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/connectors"
+      APP__gears__connectors__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
+      APP__gears__connectors__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
+      APP__gears__connectors__config__clickhouse_user: "presentation"
+      APP__gears__connectors__config__clickhouse_password: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
+      APP__gears__connectors__config__identity_url: "http://identity-resolution:8082"
+    volumes:
+      - ./deploy/compose/connectors-fullauth.yaml:/app/config/insight.yaml:ro
+      - ./deploy/compose/authn-tls-certs:/certs:ro
+    command: ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "run"]
+    ports:
+      - "127.0.0.1:${CONNECTORS_PORT:-8088}:8088"
+
   insight-v3-core-migrate:
     # backend-common supplies the insight network (without it the migrator lands
     # on the default network, can't resolve `clickhouse`, and the server blocks
@@ -493,6 +546,13 @@ services:
       APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
       APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
       APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
+      APP__gears__insight_v3_core__config__analytics_url: "http://analytics:8081"
+      # The scoring run reads the tenant through a service principal. The
+      # authenticator registers `insight-v3` and dev-compose.sh generates the key.
+      APP__gears__insight_v3_core__config__service_name: "insight-v3"
+      APP__gears__insight_v3_core__config__service_token_endpoint: "http://authenticator:8093/internal/token"
+      APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
+      APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       # Dev-only value — see .env.compose.example.
       APP__gears__insight_v3_core__config__ingest_token: "${INSIGHT_V3_INGEST_TOKEN:-insight-v3-core-local-dev-ingest-token}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
@@ -515,6 +575,10 @@ services:
       # Add them to a compose override; none ships here.
       APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
       APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
+      APP__gears__insight_v3_core__config__scoring_nightly__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
+      APP__gears__insight_v3_core__config__external_sources: *external-sources
+    volumes:
+      - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro
     command:
       - "/app/insight-v3-core" # <watched path>
       - "--"
@@ -575,6 +639,8 @@ services:
       # Resolves the testclient public_key_paths against the mounted dev keys
       # (dev-compose.sh generates testclient.pub.pem there; nothing committed).
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/app/keys"
+      APP__gears__authenticator__config__service_tokens__services__testclient__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__authenticator__config__service_tokens__services__insight-v3__tenants: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       APP__gears__authenticator__config__mcp_oauth__enabled: "${MCP_ENABLED:-false}"
       APP__gears__authenticator__config__mcp_oauth__public_url: "${MCP_PUBLIC_URL:-}"
       APP__gears__authenticator__config__mcp_oauth__allow_insecure_private_network: "true"
@@ -686,6 +752,7 @@ services:
     depends_on:
       authenticator: {condition: service_started}
       analytics: {condition: service_started}
+      connectors: {condition: service_started}
       identity-resolution: {condition: service_started}
       insight-v3-core: {condition: service_started}
     environment:
@@ -764,7 +831,7 @@ services:
     profiles: ["front-ghcr"]
     # No platform pin: the published tags are multi-arch manifests covering
     # linux/amd64 and linux/arm64, so Apple-silicon hosts pull arm64 natively.
-    image: ${FRONTEND_IMAGE:-ghcr.io/constructorfabric/insight-frontend:latest}
+    image: ${FRONTEND_IMAGE:-ghcr.io/hello1101n/insight-frontend:latest}
     container_name: ${COMPOSE_PROJECT_NAME:-insight}-front
     networks:
       insight:
@@ -896,10 +963,16 @@ services:
       # analytics catalogue tables is a per-stand fact. Here it is a database of
       # its own; a chart-deployed stand keeps them in `mariadb.database`.
       MARIADB_ANALYTICS_DB: "${MARIADB_ANALYTICS_DB:-analytics}"
+      # The insight-v3-core database. When it is set, the `analytics` step seeds
+      # the custom catalogue of metrics, widgets and dashboards into it.
+      MARIADB_V3_DB: "${MARIADB_V3_DB:-insight_v3}"
       # The second-tenant refusal fixture. ON here because tests/stand asserts
       # cross-tenant refusal against it; a cluster stand turns it off, where a
       # second tenant would abort identity-resolution's scheduled projection.
       SEED_CROSS_TENANT_FIXTURE: "${SEED_CROSS_TENANT_FIXTURE:-1}"
+      # INVARIANT: set this flag only on a stand that holds the schedule fixture.
+      # `dev-compose.sh test-stand up` inserts the fixture and sets the flag.
+      SEED_CONNECTOR_SCHEDULES: "${SEED_CONNECTOR_SCHEDULES:-0}"
       # ClickHouse — same convention as MariaDB above.
       CLICKHOUSE_HOST: "${CLICKHOUSE_HOST:-clickhouse}"
       CLICKHOUSE_HTTP_PORT: "${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"

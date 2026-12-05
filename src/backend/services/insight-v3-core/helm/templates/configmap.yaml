@@ -13,13 +13,12 @@ data:
       default:
         console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
         console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
 
     opentelemetry:
       resource:
         service_name: "insight-v3-core"
         attributes:
-          # The release the pod runs; the log_ctx span and the OTel resource
-          # both read it (semconv service.version).
           service.version: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
 
     gears:
@@ -95,4 +94,10 @@ data:
           priority: 20
 
       insight-v3-core:
-        config: {}
+        config:
+          external_sources: {{- if not ((.Values.global).externalSources) }} []{{- end }}
+            {{- range ((.Values.global).externalSources) }}
+            - id: {{ .id | quote }}
+              provider: {{ .provider | quote }}
+              web_base_url: {{ .webBaseUrl | quote }}
+            {{- end }}

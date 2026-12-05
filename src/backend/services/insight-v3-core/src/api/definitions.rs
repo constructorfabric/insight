@@ -1,9 +1,8 @@
-//! Metric, widget and dashboard definition HTTP endpoints.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use authenticator_sdk::Bearer;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, Path, Query, RawQuery};
 use axum::http::StatusCode;
@@ -30,11 +29,8 @@ use crate::domain::kinds::widget::drawn_metric;
 use crate::domain::surfaces::{CustomError, Surfaces};
 use crate::domain::violation::Violation;
 
-/// How long a listing waits for its owners' names before answering without.
 const OWNER_NAMES_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The query string on a list: what to look for, in a name or in a body, and
-/// which page of the matches to answer with.
 #[derive(Debug, Default, Deserialize)]
 struct Search {
     #[serde(default)]
@@ -92,9 +88,6 @@ impl ApiErrors for DefinitionApiError {
     }
 }
 
-// `.anonymous()`: these routes trust the gateway to authenticate the
-// `__Host-sid` session cookie before forwarding. Must stay off the network
-// (see docker-compose.yml's loopback port binding).
 pub(crate) fn register_routes(
     router: Router,
     openapi: &dyn OpenApiRegistry,
@@ -170,6 +163,7 @@ fn register_list(
             "One page of ids and names, metrics and widgets with their body and last change, widgets with the name of the metric they draw, dashboards with their owner and the caller's access, and how many match",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -199,6 +193,7 @@ fn register_kind(
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
         .json_response(StatusCode::CREATED, "The new definition's id")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -216,6 +211,7 @@ fn register_kind(
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
         .no_content_response(StatusCode::NO_CONTENT, "Definition stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -235,6 +231,7 @@ fn register_kind(
             StatusCode::OK,
             "The definition's id, name and body; a dashboard's owner, the caller's access, whether an entry they add carries, the folders they see holding it, and its tags",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -253,6 +250,7 @@ fn register_kind(
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Definition removed")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -272,11 +270,6 @@ fn register_kind(
         .merge(dependents)
 }
 
-/// A stored definition as a reader is given it.
-///
-/// The body is what was written; the clock is not in it, because a metric
-/// over a dataset may inherit one, and a reader deciding whether to window a
-/// card cannot tell from the body alone.
 #[derive(Debug, Serialize)]
 struct DefinitionResponse {
     id: String,
@@ -293,17 +286,13 @@ struct DashboardMeta {
     owner_person_id: Option<String>,
     owner_name: Option<String>,
     access: &'static str,
-    /// Who beyond its owner sees it: `private`, `people` or `everyone`.
     visibility: &'static str,
-    /// Whether an entry the caller adds now carries a folder's audience.
     carries: bool,
-    /// The folders the caller sees that hold it.
     folders: Vec<serde_json::Value>,
     tags: serde_json::Value,
     updated_at: String,
 }
 
-/// An owner as the wire carries it: the person's id, or null for none.
 pub(crate) fn owner_json(owner: Owner) -> Option<String> {
     owner.person().map(|person| person.to_string())
 }
@@ -314,11 +303,9 @@ fn owner_name_json(owner: Owner, names: &HashMap<PersonId, String>) -> Option<St
         .and_then(|person| names.get(&person).cloned())
 }
 
-/// One identity read for every owner on the page. A listing without names is
-/// still worth showing, so a slow or failed read answers none.
-async fn owner_names(
+pub(crate) async fn owner_names(
     state: &AppState,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     owners: impl Iterator<Item = Owner>,
 ) -> HashMap<PersonId, String> {
     let mut people: Vec<PersonId> = owners.filter_map(Owner::person).collect();
@@ -328,11 +315,8 @@ async fn owner_names(
         return HashMap::new();
     }
 
-    let read = tokio::time::timeout(
-        OWNER_NAMES_TIMEOUT,
-        state.identity().names(authorization, &people),
-    )
-    .await;
+    let read =
+        tokio::time::timeout(OWNER_NAMES_TIMEOUT, state.identity().names(bearer, &people)).await;
     match read {
         Ok(Ok(names)) => names,
         Ok(Err(error)) => {
@@ -349,13 +333,13 @@ async fn owner_names(
 async fn dashboard_meta(
     state: &AppState,
     surfaces: &Surfaces<'_>,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     id: &DefinitionId,
     stored: &StoredDefinition,
 ) -> Result<DashboardMeta, CanonicalError> {
     let seen = surfaces.seen(id).await.map_err(custom_error)?;
     let visibility = surfaces.visibility(id).await.map_err(custom_error)?;
-    let names = owner_names(state, authorization, std::iter::once(seen.owner)).await;
+    let names = owner_names(state, bearer, std::iter::once(seen.owner)).await;
     let folders = state
         .folders()
         .folders_holding(id, surfaces.caller())
@@ -396,6 +380,10 @@ pub(super) fn custom_error(error: CustomError) -> CanonicalError {
             .with_precondition_violation("name", detail, "in_use")
             .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
             .create(),
+        CustomError::BreaksWidget { .. } => DefinitionApiError::failed_precondition()
+            .with_precondition_violation("body", detail, "breaks_widget")
+            .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
+            .create(),
         CustomError::Store(DefinitionStoreError::TagsFull) => {
             DefinitionApiError::failed_precondition()
                 .with_precondition_violation("tags", detail, "too_many")
@@ -414,7 +402,13 @@ pub(super) fn custom_error(error: CustomError) -> CanonicalError {
         CustomError::Compile(source) => {
             DefinitionApiError::invalid_field("body", source.to_string())
         }
+        CustomError::Composite(source) => {
+            DefinitionApiError::invalid_field("body", source.to_string())
+        }
         CustomError::Unanswerable(violations) => unanswerable(&violations),
+        CustomError::Personal(source) => {
+            DefinitionApiError::invalid_field("body", source.to_string())
+        }
         CustomError::Store(source) => DefinitionApiError::definition_store_error(source),
         CustomError::Datasets(source) => DefinitionApiError::dataset_store_error(source),
         CustomError::Run(source) => {
@@ -424,10 +418,6 @@ pub(super) fn custom_error(error: CustomError) -> CanonicalError {
     }
 }
 
-/// Every way the dataset cannot answer the metric, reported together.
-///
-/// A metric wrong in several places is answered once, with each place named
-/// as the submitted body shapes it, so an editor can mark all of them.
 fn unanswerable(violations: &[Violation]) -> CanonicalError {
     let Some((first, rest)) = violations.split_first() else {
         return DefinitionApiError::invalid_field(
@@ -483,8 +473,6 @@ fn unidentified() -> CanonicalError {
         .create()
 }
 
-/// Who may read this kind: anyone signed in reads the dashboards they see,
-/// and only an administrator the library.
 async fn reader(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -498,8 +486,6 @@ async fn reader(
     }
 }
 
-/// Every definition that names this one, so a reader sees what a removal would
-/// break before they ask for one.
 fn register_dependents(
     openapi: &dyn OpenApiRegistry,
     state: &Arc<AppState>,
@@ -514,6 +500,7 @@ fn register_dependents(
         .exposed()
         .param(id_param)
         .json_response(StatusCode::OK, "What would break if this were removed")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -575,13 +562,9 @@ fn widget_error(error: &crate::domain::kinds::widget::WidgetError) -> CanonicalE
         .create()
 }
 
-/// What names a definition, as a reader is shown it.
 #[derive(Debug, Serialize)]
 struct Dependents {
-    /// Each holder the caller may see, as the kind it is, its id and the
-    /// name it has.
     holders: Vec<Holder>,
-    /// How many more holders are dashboards the caller may not see.
     hidden: u64,
 }
 
@@ -592,8 +575,6 @@ struct Holder {
     name: String,
 }
 
-/// Every definition that names this one, so a reader sees what a removal would
-/// break before they ask for one.
 async fn definition_dependents(
     Extension(state): Extension<Arc<AppState>>,
     Extension(kind): Extension<DefinitionKind>,
@@ -653,8 +634,8 @@ async fn get_definition(
 
     let clock = surfaces.clock_of(kind, &stored.body).await;
     let meta = if kind == DefinitionKind::Dashboard {
-        let authorization = crate::api::forwarded_authorization(&headers);
-        Some(dashboard_meta(&state, &surfaces, authorization, &id, &stored).await?)
+        let bearer = Bearer::forwarded(&headers)?;
+        Some(dashboard_meta(&state, &surfaces, &bearer, &id, &stored).await?)
     } else {
         None
     };
@@ -669,7 +650,6 @@ async fn get_definition(
     .into_response())
 }
 
-/// What a listing filter that cannot be read says, named by its parameter.
 pub(crate) fn query_error(error: &QueryError) -> CanonicalError {
     let field = match error {
         QueryError::Folder(_) => "folder",
@@ -681,23 +661,17 @@ pub(crate) fn query_error(error: &QueryError) -> CanonicalError {
     DefinitionApiError::invalid_field(field, error.to_string())
 }
 
-/// One page of what the caller may list of this kind, as the wire shows it.
 async fn listed_page(
     state: &AppState,
     surfaces: &Surfaces<'_>,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     kind: DefinitionKind,
     query: &DashboardQuery,
     page: Page,
 ) -> Result<(serde_json::Value, u64), CustomError> {
     let Some(library) = kind.library() else {
         let found = surfaces.page_dashboards(query, page).await?;
-        let names = owner_names(
-            state,
-            authorization,
-            found.items.iter().map(|item| item.owner),
-        )
-        .await;
+        let names = owner_names(state, bearer, found.items.iter().map(|item| item.owner)).await;
         return Ok((dashboards_json(&found.items, Some(&names)), found.total));
     };
 
@@ -733,17 +707,10 @@ async fn list_definitions(
         search.sort.as_deref(),
     )
     .map_err(|error| query_error(&error))?;
-    let authorization = crate::api::forwarded_authorization(&headers);
-    let (items, total) = listed_page(
-        &state,
-        &state.surfaces(caller),
-        authorization,
-        kind,
-        &query,
-        page,
-    )
-    .await
-    .map_err(custom_error)?;
+    let bearer = Bearer::forwarded(&headers)?;
+    let (items, total) = listed_page(&state, &state.surfaces(caller), &bearer, kind, &query, page)
+        .await
+        .map_err(custom_error)?;
 
     Ok(Json(serde_json::json!({
         "items": items,
@@ -763,9 +730,6 @@ pub(crate) fn listed_json(items: &[Listed]) -> serde_json::Value {
     )
 }
 
-/// Metrics or widgets as the catalogue shows them: each with its body and
-/// when it last changed, and a widget with the name of the metric it draws -
-/// null for one that no longer exists. `metric_names` is present for widgets.
 fn library_json(
     items: &[LibraryEntry],
     metric_names: Option<&HashMap<String, String>>,
@@ -794,8 +758,6 @@ fn library_json(
     )
 }
 
-/// Dashboards as a listing shows them: with their owner, how the caller sees
-/// each, when it last changed and who its grants reach.
 pub(crate) fn dashboards_json(
     items: &[ListedDashboard],
     names: Option<&HashMap<PersonId, String>>,

@@ -8,7 +8,8 @@ Args:   `definitions_file` holds `ab_list_definitions` output, which is what
         says whose a source is.
 Stdin:  the `sources/list` payload.
 Stdout: TSV `airbyte_source_id<TAB>connector<TAB>instance` per source to remove.
-Exit:   0 always; 2 on bad arg count; 1 on a payload that is not a source listing.
+Exit:   0 on success; 2 on bad arg count; 1 on a payload that is not a source
+        listing, or on a source of a configured connector with no tenant.
 
 This is the sibling case of the cascade: a connector configured twice loses one
 Secret, so one instance must go while the other keeps running. The cascade
@@ -30,7 +31,7 @@ Three refusals, each of them load-bearing:
 import sys
 from pathlib import Path
 
-from airbyte_sources import decode, load_definitions, owner_of
+from airbyte_sources import decode, load_definitions, of_tenant, owner_of
 
 PLAN_SOURCE_ID = 7
 PLAN_SECRET_NAME = 8
@@ -83,12 +84,18 @@ def main() -> int:
     if only:
         configured &= {only}
 
-    for source in sources:
-        # Asked against every connector the plan knows, not only the configured
-        # ones: a name two connectors can spell is ambiguous whatever the other
-        # one's install state, and narrowing the question first would answer it.
-        connector = owner_of(source, definitions, known)
-        if connector is None or connector not in configured:
+    # Asked against every connector the plan knows, not only the configured
+    # ones: a name two connectors can spell is ambiguous whatever the other
+    # one's install state, and narrowing the question first would answer it.
+    owned = [(source, owner_of(source, definitions, known)) for source in sources]
+    candidates = [(source, connector) for source, connector in owned if connector in configured]
+    ours = of_tenant([source for source, _ in candidates], tenant, SUBJECT)
+    if ours is None:
+        return 1
+    our_ids = {source.source_id for source in ours}
+
+    for source, connector in candidates:
+        if source.source_id not in our_ids or connector is None:
             continue
         instance = instance_of(source.name, connector, tenant)
         if not instance or instance in instances[connector]:

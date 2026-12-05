@@ -29,10 +29,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-REPO = ROOT.parents[2]
 MAIN = ROOT / "main.sh"
-#: The release a warm install ran before upgrading; its reconcile builds the warm state.
-BASELINE_REF_ENV = "RECONCILE_BASELINE_REF"
 STAND_DIR_MARKER = "insight-reconcile-stand"
 STAND_CONTEXT = "kind-insight-reconcile"
 DEFAULT_ORGANIZATION = "00000000-0000-0000-0000-000000000000"
@@ -233,25 +230,6 @@ class Stand:
         kubectl(
             "-n", self.namespace, "delete", "secret", "-l", "app.kubernetes.io/part-of=insight", "--ignore-not-found"
         )
-
-
-@pytest.fixture(scope="session")
-def baseline_main(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """`main.sh` of the release before this change, as a warm install ran it.
-
-    Defaults to where this branch left upstream/main; RECONCILE_BASELINE_REF names
-    another release.
-    """
-    ref = (
-        os.environ.get(BASELINE_REF_ENV)
-        or subprocess.run(
-            ["git", "-C", str(REPO), "merge-base", "HEAD", "upstream/main"], capture_output=True, text=True, check=True
-        ).stdout.strip()
-    )
-    out = tmp_path_factory.mktemp("baseline")
-    archive = subprocess.run(["git", "-C", str(REPO), "archive", ref, "src/ingestion"], capture_output=True, check=True)
-    subprocess.run(["tar", "-x", "-C", str(out)], input=archive.stdout, check=True)
-    return out / "src/ingestion/reconcile-connectors/main.sh"
 
 
 @pytest.fixture(scope="session")

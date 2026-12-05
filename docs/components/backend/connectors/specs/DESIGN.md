@@ -1,0 +1,657 @@
+# DESIGN — Connector Management (`connectors`)
+
+
+<!-- toc -->
+
+- [1. Architecture Overview](#1-architecture-overview)
+  - [1.1 Architectural Vision](#11-architectural-vision)
+  - [1.2 Goals, Non-Goals and Anti-Goals](#12-goals-non-goals-and-anti-goals)
+  - [1.3 Architecture Layers](#13-architecture-layers)
+- [2. Principles & Constraints](#2-principles--constraints)
+- [3. Technical Architecture](#3-technical-architecture)
+  - [3.1 Domain Model](#31-domain-model)
+  - [3.2 Component Model](#32-component-model)
+  - [3.3 API Contracts](#33-api-contracts)
+  - [3.4 Applying a Schedule](#34-applying-a-schedule)
+  - [3.5 The Legacy Reconcile Honours Saved Schedules](#35-the-legacy-reconcile-honours-saved-schedules)
+  - [3.6 Database](#36-database)
+  - [3.7 Deployment Topology](#37-deployment-topology)
+  - [3.8 Interactions & Sequences](#38-interactions--sequences)
+  - [3.9 Instance resource settings](#39-instance-resource-settings)
+- [4. Compose Stand and CI](#4-compose-stand-and-ci)
+- [5. Testing Strategy](#5-testing-strategy)
+- [6. Rollout and Rollback](#6-rollout-and-rollback)
+- [7. Phase 2: Reconcile in Rust](#7-phase-2-reconcile-in-rust)
+- [8. Additional context](#8-additional-context)
+
+<!-- /toc -->
+
+The ingestion team owns the `connectors` backend service. The service has two responsibilities.
+
+1. It provides connector health, sync history, and ingestion intensity.
+2. It stores the schedule and resource settings of each connector instance.
+   The service applies each edit to the instance's CronWorkflow and reads it back.
+   Reconcile uses the saved settings each time it renders the CronWorkflow.
+
+Moving reconcile itself into the service is **Phase 2**, a separate plan made after schedules ship
+(Section 7). Version 1 depends on none of it.
+
+The read-side contract of the Connectors page is [connector-health/DESIGN.md](connector-health/DESIGN.md)
+and its PRD, which move here from `docs/components/backend/connectors/specs/connector-health/`.
+
+## 1. Architecture Overview
+
+### 1.1 Architectural Vision
+
+Today analytics serves the Connectors page and ingestion intensity from ClickHouse, and the
+bash reconcile loop (CronWorkflow `<release>-reconcile-loop`, every 15 minutes) renders one
+CronWorkflow per connector instance with the schedule from the Secret annotation
+`insight.cyberfabric.com/schedule`, else the descriptor, else `0 0 * * *`. An admin cannot change a
+schedule without editing a Secret in GitOps.
+
+The earlier attempt put schedule requests in analytics' MariaDB, had the bash loop read them through
+a view, applied them with a one-minute CronWorkflow, and wrote acknowledgements back into analytics'
+database. Version 1 keeps the parts of that work that were sound and changes where they live:
+
+- the requests live in the database of a service that ingestion owns;
+- that service applies a request to the CronWorkflow in the save request and reads it back, so the
+  one-minute loop and the acknowledgement write disappear;
+- the bash loop reads the same requests through the same kind of read-only view, now in the
+  service's database, so its next render agrees with the save.
+
+| Product decision | Consequence in version 1 |
+|---|---|
+| D1 a separate service, run entirely by ingestion | `src/backend/services/connectors`, gateway `/api/connectors` |
+| D2 analytics keeps the minimum; the UI shows sync status and schedules from the new service | the Connectors page and Ingestion lens call `/api/connectors/v1/...`; analytics loses three routes |
+| D3 credentials stay in GitOps | the service needs no Secret and no Secret key an install does not already have |
+| D4 the minimal service plus changing schedules | exactly that |
+| D5–D7 reconcile and history move into the service | re-scoped by the product owner to Phase 2 |
+| D8 everything connector-related that exists today moves | the health, syncs and intensity routes move first, unchanged |
+| D9 Rust on Gears; D10 the name `connectors` | a Gears host like analytics |
+| Save outcome | a save confirms the target, restores after a client refusal or a successfully fenced unchanged job, or keeps an unconfirmed request with an explicit status |
+
+### 1.2 Goals, Non-Goals and Anti-Goals
+
+- [ ] `p1` - **ID**: `cpt-insightspec-connectors-goals`
+
+**Goals.**
+
+1. The three routes move to `connectors` with identical contracts, operation ids and problem
+   namespaces. The portal calls them on `/api/connectors/v1`.
+2. An admin replaces or clears one connector instance's schedule from the page. The answer says what
+   the live CronWorkflow runs and whether that matches the request.
+3. A saved schedule survives reconcile passes while its instance is configured. A successful orphan sweep deletes requests for instances no Secret names; an instance returning after cleanup starts with the deployment default and revision zero.
+
+**Non-goals for version 1.** Reconcile in Rust, sync history in MariaDB, Grafana changes,
+destructive-operation safety, dbt status, manual sync, credentials, schedule frequency policy. Moving
+reconcile into Rust is Phase 2.
+
+**Anti-goals** — version 1 has failed if:
+
+| ID | … |
+|---|---|
+| A1 | an upgrade fails because the chart expects a Secret or Secret key the install was never asked to create |
+| A2 | the schedule API reports `applied` for a schedule the live CronWorkflow does not run |
+| A3 | the service and the legacy loop keep overwriting each other's schedule |
+| A4 | the service changes any CronWorkflow field other than schedule fields and its rollback-fence annotation, or creates or deletes a CronWorkflow |
+| A5 | an outage of the service's database makes the legacy loop fall back to default schedules |
+| A6 | a moved route answers differently from analytics today |
+
+### 1.3 Architecture Layers
+
+| Layer | Version 1 adds or changes |
+|---|---|
+| Portal | the two lenses repointed to `/api/connectors/v1`; the schedule pane |
+| Gateway | route `/api/connectors` → `http://<release>-connectors:8088`, always rendered with the service |
+| Service | Gears host: REST API with apply on save and reset |
+| Service storage | MariaDB database `connectors`: schedule requests and the frozen view the legacy loop reads |
+| Warehouse | read-only, unchanged: `ingestion_history.sync_events` and `insight.bronze_insert_events` |
+| Cluster | connector CronWorkflows: read, and patch of the schedule fields only |
+| Legacy reconcile | reads saved schedules through the view; renders a `deployment-schedule` annotation |
+
+## 2. Principles & Constraints
+
+- **Apply, then read back.** A schedule is `applied` only when the live CronWorkflow, read in the same
+  request, runs it. A write that returned success is not evidence.
+- **Own only the schedule.** The service patches `spec.schedules`, `spec.timezone` and the
+  `insight.cyberfabric.com/schedule-origin` annotation of a CronWorkflow that already exists, and
+  nothing else. Creating, rendering and deleting CronWorkflows stays with the legacy loop.
+- **One precedence, evaluated by one party.** Saved > Secret annotation > descriptor > `0 0 * * *`.
+  The legacy loop evaluates it when it renders; the service never re-implements the fallback — it
+  reads the fallback the loop recorded on the CronWorkflow (Section 3.5).
+- **No new Secret.** The service reads its MariaDB and ClickHouse passwords by `secretKeyRef` from
+  `mariadb.passwordSecret` and `clickhouse.passwordSecret` (`insight-db-creds` by chart convention,
+  required on every install). The scoped account the legacy loop uses is generated by a chart hook,
+  which also creates the Secret that holds it; operators provide nothing.
+- **Fail closed.** The admin gate is identity `GET /v1/me` (admin role id
+  `a4d11000-0000-4000-8000-000000000001`); an unconfigured or unreachable identity service is a 500.
+  A legacy pass that cannot read the saved schedules leaves every CronWorkflow as it is.
+- **Gears and the workspace.** Rust on `cf-gears-toolkit =0.12.0`, `kube 5.0`, `sea-orm 2.0`,
+  `clickhouse 0.15`, no new crate: CronWorkflows go through `kube::api::DynamicObject` and
+  `Patch::Merge`. Clippy pedantic; no comments outside the repository's tagged forms.
+- **Public repository.** Synthetic fixtures only (`example-tracker`); no stand data anywhere.
+
+## 3. Technical Architecture
+
+### 3.1 Domain Model
+
+| Concept | Identity | Notes |
+|---|---|---|
+| Connector instance | `(connector, source_id)` within the install's tenant | configured when the newest sealed sweep tick in `ingestion_history.sync_events` lists it, as the Connectors page reads it |
+| Instance CronWorkflow | `<connector>-<label>-<tenant8>-sync` | `label` is the source id without a leading `<connector>-`; `tenant8` the first 8 characters of the tenant with trailing `-`/`.` stripped; verified by its labels (`insight.cyberfabric.com/connector`, `insight.cyberfabric.com/tenant`, `app.kubernetes.io/component: connector-sync`) and its `insight_source_id` parameter |
+| Schedule request | `(connector, source_id)`, a revision | 1–10 five-field UTC crons; a cleared request is a tombstone (empty list) that keeps the revision counting |
+| Deployment schedule | rendered by the legacy loop | the annotation > descriptor > default fallback, recorded on every CronWorkflow it renders as annotation `insight.cyberfabric.com/deployment-schedule` |
+
+**Schedule status**, computed from the request and the live CronWorkflow:
+
+| Status | When |
+|---|---|
+| `paused` (Paused) | the live CronWorkflow has `spec.suspend: true`, regardless of the saved request; no next runs are shown |
+| `applied` | a request with crons, and the live CronWorkflow runs exactly those crons, `timezone: UTC`, origin `api` |
+| `inherited` (Default) | no saved crons, and the live CronWorkflow matches the deployment annotation's crons and origin in UTC |
+| `pending` (Waiting for reconcile) | a CronWorkflow exists but differs: `awaiting_reconcile` when no crons are saved and its deployment annotation is missing or invalid, otherwise `different_schedule` |
+| `pending` (Not scheduled yet) | no CronWorkflow exists; `pending_reason: no_cronworkflow` |
+
+Status is computed for each read. A cluster read failure returns `status: null` and `read_error`,
+so unavailable state is explicit. Reads take no instance lock or save slot and compute status from their own live observation.
+
+### 3.2 Component Model
+
+```mermaid
+flowchart LR
+    portal[Portal] -->|/api/connectors/v1| gw[Gateway] --> api
+    subgraph svc[connectors, one replica]
+      api[HTTP API] --> health[Health and syncs read]
+      api --> intensity[Intensity read]
+      api --> sched[Schedule store and applier]
+    end
+    api --> idn[Identity /v1/me]
+    health --> ch[(ClickHouse)]
+    health --> db
+    health --> k8s
+    intensity --> ch
+    sched --> ch
+    sched --> db[(MariaDB connectors)]
+    sched --> k8s[CronWorkflows]
+    hook[Account hook] --> db
+    loop[Legacy reconcile loop] -->|read requests; delete removed requests| db
+    loop --> k8s
+```
+
+| Component | Responsibility |
+|---|---|
+| Health and syncs read | `domain/connector_health/` moved from analytics as is: ClickHouse ledger, attention order, caps |
+| Intensity read | `api/ingestion.rs` moved as is: `insight.bronze_insert_events`, 4-permit semaphore, per-query limits `with_query_max_threads(4)`, `with_query_max_memory_bytes(1_610_612_736)` |
+| Schedule store and applier | validation, revisions and DTOs from the store branch; the save sequence of Section 3.4 |
+| Account hook | a chart hook that creates the scoped schedule account for the legacy loop and its Secret (Section 3.5) |
+
+### 3.3 API Contracts
+
+The service serves `/v1/*`; the gateway strips `/api/connectors`. Every route requires a gateway JWT
+(401 from the host) and the admin role (403), and answers errors as `application/problem+json`.
+
+| Method | Path | Operation id |
+|---|---|---|
+| GET | `/v1/connector-health` | `analytics_api.connector_health.summary` |
+| GET | `/v1/connector-health/{connector}/syncs` | `analytics_api.connector_health.syncs` |
+| GET | `/v1/ingestion/intensity` | `analytics_api.ingestion.intensity` |
+| GET, PUT, DELETE | `/v1/connectors/{connector}/{source_id}/schedule` | `connectors_api.schedules.get` / `.put` / `.delete` |
+
+**Moved routes.** Paths, parameters, bodies, status codes, caps, operation ids and problem
+namespaces (`gts.cf.insight.analytics_api.connector_health.v1~`,
+`gts.cf.insight.analytics_api.ingestion.v1~`) are exactly analytics' today. Two additions arrive with
+schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains a nullable
+`schedule_request {revision, crons, last_observation: {status, observed_at}, read_error}` read from the service's
+own database. Each summary request lists the live CronWorkflows once, joins by verified instance
+identity, and computes each status against the saved request. It replaces the row's schedule with
+the live schedule so Next sync follows it immediately. A database or cluster read failure leaves sync history available, sets `schedule_read_error`, and
+clears schedule fields instead of guessing a status. An invalid source id, excessive job-name length, identity mismatch or invalid schedule affects only its own row: that row has no schedule or observation and carries `schedule_request.read_error`, shown as Unavailable. Other rows keep their statuses. `last_observation` dates this request's read;
+it is a response field, with no observation cache in MariaDB.
+
+**Schedule routes.** The path keeps the store branch's `/v1/connectors/{connector}/{source_id}/schedule`
+so the editor's client and mocks change only their base URL.
+
+- `GET` → 200 `ScheduleResponse`, `ETag: "<revision>"`.
+- `PUT` — `If-Match: "<revision>"` (one quoted decimal; `"0"` before the first save),
+  `Content-Type: application/json`, body `{"crons": [...]}` (`deny_unknown_fields`, 1–10 items) →
+  200 with the new `ETag`.
+- `DELETE` — `If-Match` — writes a tombstone → 200.
+
+```json
+{
+  "connector": "example-tracker",
+  "source_id": "main",
+  "revision": 3,
+  "requested": {"crons": ["0 6 * * 1-5"], "updated_by": "00000000-0000-4000-8000-000000000001", "updated_at": "2026-01-15T09:12:00.000Z"},
+  "live": {"crons": ["0 6 * * 1-5"], "timezone": "UTC", "origin": "api", "suspended": false, "observed_at": "2026-01-15T09:12:01.204Z"},
+  "inherited": {"crons": ["0 4 * * *"], "origin": "descriptor"},
+  "status": "applied",
+  "pending_reason": null,
+  "next_reconcile_at": null,
+  "reconcile_interval_secs": null,
+  "read_error": null
+}
+```
+
+`live` is the CronWorkflow read in this request (null when none exists); `inherited` is its
+`deployment-schedule` annotation (null when absent).
+
+`next_reconcile_at` and `reconcile_interval_secs` estimate the next reconcile pass and the interval
+between its next two fires for every pending reason. The service reads the CronWorkflow named by
+`reconcile_workflow_name` (the chart supplies `<release>-reconcile-loop`), uses its schedules and
+timezone, and returns null for a missing, suspended, unreadable or invalid reconcile CronWorkflow.
+These estimates never cause a schedule request to fail.
+
+**Order of checks** on `PUT` and `DELETE`: admin (403) → body and cron validation (400, with
+`crons[i]` field names; robfig-compatible five-field subset from the store branch's
+`validation.rs`; no `@` descriptors, `TZ=`, L/W/#, seconds or never-firing calendars; a `timezone`
+field refused) → `Content-Type` (415) → `If-Match` present (428) → the instance is configured, or for
+`DELETE` has a stored request (404) → slot wait (503 after five seconds) → instance lock (503 after five seconds) → revision (412
+with the current `ETag`; 409 when the counter is exhausted) → write → apply (Section 3.4) → answer.
+
+| Status | When |
+|---|---|
+| 400 / 415 / 428 | as above |
+| 403 | not an admin |
+| 404 | unconfigured instance; for `GET`/`DELETE`, neither configured nor stored |
+| 409 | revision counter exhausted, or Reset has no recorded deployment schedule |
+| 412 | stale `If-Match`; carries the current `ETag` and `context.revision` |
+| 500 | identity unconfigured or unreachable |
+| 503 | the database is unavailable, a pool connection, slot or instance lock is busy, or a client-refused or successfully fenced unchanged patch restores the previous row |
+
+A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
+previous row and returns 503 with a not-changed detail and the reason. Pool exhaustion before any
+write, a busy instance or exhausted save slots return a not-changed, try-again response. Reset without
+its deployment annotation returns 409. If restoration fails, the 503 detail says the request is saved but not
+applied and the service logs the failure. A patch timeout says the cluster did not answer in time;
+a server error says the cluster returned an error.
+An accepted or unknown patch whose verification cannot be read keeps the saved request and returns
+200 with `status: null` and `read_error` (Unavailable). A readable job running a different schedule
+keeps the request as Waiting for reconcile unless a successful fence establishes that the previous schedule remains in effect. The editor
+reloads after a failed save and displays a short message for refusals, timeouts, server errors and
+restoration failures. It keeps the Reset reconcile instruction visible and puts the full server detail
+in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
+
+### 3.4 Applying a Schedule
+
+- [ ] `p1` - **ID**: `cpt-insightspec-connectors-seq-apply`
+
+After the membership check, an owned Tokio task runs the slot wait and the complete locked save.
+The handler awaits that task; a client disconnect or the in-process API gateway's 60-second request
+timeout leaves it running through confirmation, restoration and release. This protects request
+cancellation; process termination still needs reconcile. The task retains the request's tracing span.
+Each cluster call in a save has a three-second timeout. At most ten sequential calls, including Reset
+validation, conflict retry, confirmation, fencing, conflict readback and reconcile timing, bound cluster
+I/O to 30 seconds. The slot wait is five seconds. Lock acquisition allows one second for a pool
+connection, one second for its key query, and six seconds for `GET_LOCK` (whose named-lock wait is
+five seconds); release allows one second. Every repository read, write and restore has a two-second
+client deadline covering acquisition and execution. The shared pool allows one second for acquisition
+and initializes each connection with a one-second MariaDB statement limit; only `GET_LOCK` overrides
+that statement limit to six seconds. Four repository operations add at most eight seconds, giving a
+52-second upper bound on post-membership save I/O, including rollback and release. Authentication and
+membership checks run before this sequence and before any write. The chart and local gateway set
+`defaults.request_timeout: 60s`; disconnecting at that boundary leaves the owned save task running.
+Schedule reads use neither save gate.
+
+The locked sequence uses MariaDB `GET_LOCK`, scoped to the database and held on one pinned connection:
+
+1. Compare `If-Match` with the stored revision and retain the complete previous row. For Reset,
+   read the CronWorkflow and require a valid deployment annotation if the object exists; a refusal
+   leaves the row untouched. Write the request or tombstone. An identical normalised list keeps
+   the row, revision, caller and timestamp unchanged.
+2. Re-read the stored request and the CronWorkflow, verifying its name, labels and source parameter.
+   A nonempty request targets its crons, UTC and origin `api`, including objects without a deployment
+   annotation. Reset targets the annotation's crons and origin.
+3. If no CronWorkflow exists, keep the request and answer Not scheduled yet. Otherwise patch the
+   schedule fields with `metadata.uid`, `metadata.resourceVersion` and field manager
+   `insight-connectors`. Re-read and retry a 409 once. An already matching live schedule needs no patch.
+4. Read back before reporting Applied or Default; a suspended job reports Paused. After a refusal,
+   second conflict, timeout, unreadable response or mismatch, read once more. A job running the
+   target confirms success, including a patch whose response was lost.
+5. Restore the exact previous row, or delete a newly inserted row, only when no patch was sent,
+   the cluster refused it with a client error, or an unknown patch is fenced at the confirmed previous
+   job schedule. A timeout or server error may leave a patch in flight: send a metadata-only merge
+   patch with the confirm read's UID and resourceVersion and a fresh service-owned
+   `insight.cyberfabric.com/schedule-fence` annotation. Success advances the version and prevents the
+   late patch from landing, so restoration is safe. A conflict or failed fence keeps the request and
+   reads again: report Applied when the target runs, Waiting when it differs, or Unavailable when
+   unreadable. An accepted or unknown patch with unreadable confirmation keeps the request and
+   reports Unavailable with the read reason. A different readable schedule keeps the request as Waiting for reconcile. Restoration
+   failures report saved-but-not-applied and are logged.
+6. Release the lock after applying or restoring. Release failure is logged and the connection is
+   closed; it does not replace the completed save result.
+
+**Deployment schedule.** The legacy loop records its annotation > descriptor > default evaluation
+on each CronWorkflow. Reset uses that value immediately; the next pass refreshes it if deployment
+inputs changed. The annotation is required only for Reset.
+
+**Shared lock.** Saves, reconcile applies and orphan-row deletion use `GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<connector>/<source_id>'),
+256), <wait_seconds>)` on the connectors database, with a five-second wait for saves and sixty seconds for reconcile. Reconcile reads the row freshly and holds that same
+connection through applying the instance's CronWorkflow. A save, an apply and deletion of a removed request serialize at this
+boundary. Manual edits or a service interruption between write and patch can leave a saved request
+pending until reconcile. Schedule and summary reads observe live state without taking this lock or a save slot.
+
+### 3.5 The Legacy Reconcile Honours Saved Schedules
+
+- [ ] `p1` - **ID**: `cpt-insightspec-connectors-legacy-reader`
+
+The reconcile branch's work, retargeted from analytics' database to `connectors` and without the
+acknowledgement write:
+
+- **Reader.** `python/read_connector_schedules.py` (PyMySQL, pinned in
+  `src/ingestion/scripts/bootstrap-db/pins.env` and installed by hash in the toolbox) reads
+  `connector_schedule_requests_v1` once per pass, bounded (10,000 rows, 4 MiB, 10-second statement
+  time). `lib/connector-schedules.sh` exposes the lookup; an empty list is a tombstone and falls
+  through to the deployment schedule. Live applies use `python/apply_connector_schedule.py`:
+  take the instance lock, read only that instance's row, render the final schedule fields and run
+  `kubectl apply` before releasing the lock on the same connection. The pass-start snapshot serves
+  dry-run reporting; a CronWorkflow's applied schedule comes from the locked read. Narrow runs and
+  adopt use the same apply path. Lock timeout leaves that instance unchanged and counts it failed.
+- **Precedence.** `reconcile_resolve_schedule` returns saved (`api`) > annotation > descriptor >
+  default, and `reconcile_resolve_deployment_schedule` the last three. A failed read of the Secret or
+  descriptor never falls through to a default.
+- **Fail closed (A5).** When the view cannot be read, the pass leaves every CronWorkflow's apply out
+  and counts one failure; running CronWorkflows keep their schedules. New instances get their
+  CronWorkflow on the next pass that reads the view.
+- **Deployment schedule annotation.** `render_cronworkflow.py` and `cron-workflow.yaml.tpl` gain
+  `insight.cyberfabric.com/deployment-schedule`, a JSON string `{"origin": …, "crons": […]}` rendered
+  as a quoted YAML scalar, on every CronWorkflow. It supplies the Reset target (Section 3.4).
+- **Removed instances.** Resource pruning and whole-connector cascade removal proceed independently
+  of the schedule database. Each eligible live pass reads the Secret annotations afresh, independently
+  of descriptors, then runs `python/sweep_connector_schedules.py`: list schedule row identities and
+  delete every pair no Secret names, including whole removed connectors and rows a save recreated
+  after removal. A Secret keeps its row even when this build does not ship its connector or cannot
+  parse its descriptor.
+  Each delete uses `delete_connector_schedule.py` under the shared instance lock on one connection.
+  A missing row succeeds. A failed orphan delete logs its connector and source id in the structured log.
+  A sixty-second lock timeout or database failure counts a failure; the next pass retries from the rows
+  themselves. `--connector` scopes the sweep; `--source-id`, `--no-gc` and dry runs skip it. A failed
+  initial Secret-plan read stops the pass; a failed sweep-time Secret read skips deletion and counts
+  a failure. Once cleanup succeeds, a returning instance inherits its deployment schedule at revision
+  zero. Lock release failures after successful applies or deletes are logged; connection closure
+  releases the lock and preserves the completed operation's result.
+- **Schedule account.** `charts/insight/templates/connector-schedules-account-job.yaml`
+  (pre-install/pre-upgrade hook Job at weight 15, after the service's migrate hook at 10, with its own
+  ServiceAccount and Role) runs `provision_schedule_secret.py` from the toolbox image as MariaDB root
+  (`insight-db-creds` key `mariadb-root-password`, which the svcdbs hook already uses). It reads the
+  Secret `insight-schedule-db` or, when absent, generates a password and creates it. The default user
+  is `insight_schedule_<connectors.databaseName>`; derived user and role names longer than 80 characters
+  retain a readable prefix and a stable hash suffix. `global.connectorSchedules.database.username`
+  overrides the default. Each installation sharing a MariaDB server uses a distinct connectors
+  database. The role holds `SELECT` on both versions of the schedule request view.
+  It holds `DELETE ON <connectors.databaseName>.connector_schedules` and column-level `SELECT (connector, source_id)`
+  on that table for the delete predicate. No other grants are accepted. The deploy hook adds missing
+  grants to an existing compatible role.
+  The hook refuses incompatible existing grants or credentials without changing them; it never
+  resets an existing account's password or revokes privileges. On upgrade, a hook-managed Secret
+  with an older username is updated with the derived username and a fresh password before account
+  provisioning, so retries reuse the saved credentials. The old account remains untouched.
+  The reconcile CronWorkflow gets `CONNECTOR_SCHEDULES_DB_*` from that Secret and the chart.
+- **Only with the ingestion templates.** The hook and the env are rendered only with
+  `ingestion.templates.enabled`; without the env the loop reads no schedules and behaves as today.
+- **Dropped from the branch.** `acknowledge_connector_schedule.py`, `read_schedule_cronworkflow.py`,
+  the acknowledgement grant, `test_schedule_acknowledgements.py`, the `schedule-db-password` key in
+  `insight-db-creds` and the `compose-app-secrets.sh` / `insight-init.sh` changes (the hook generates
+  the credential), the unrelated `service_token.rs` change, everything in analytics.
+
+### 3.6 Database
+
+Database `connectors` on the install's MariaDB, always created by `mariadb-init-svcdbs-job.yaml`.
+The schedule and resource settings use these objects.
+
+| Object | Columns | Writer |
+|---|---|---|
+| table `connector_schedules` | `connector`, `source_id` (PK, ascii), `crons JSON` (CHECK array; empty = tombstone), `resources JSON` (nullable), `has_schedule_revision BOOLEAN`, `revision BIGINT UNSIGNED` (CHECK ≥ 1), `updated_by BINARY(16)`, `updated_at DATETIME(3)` | the API; legacy orphan sweep deletes removed instances |
+| view `connector_schedule_requests_v1` | `connector`, `source_id`, `revision`, `crons`; `SQL SECURITY DEFINER` | — (read for the pass schedule snapshot) |
+| view `connector_schedule_requests_v2` | Same columns and `resources`; `SQL SECURITY DEFINER` | — (read under the instance lock) |
+
+Each view has a frozen contract. The migration creates each new version beside its predecessor.
+Requests and tombstones retain their revisions until an eligible live reconcile pass sweeps the removed
+instance's orphan row; a returning instance begins at revision zero. No background
+retention task runs.
+
+### 3.7 Deployment Topology
+
+| Aspect | Value |
+|---|---|
+| Image | `src/backend/Dockerfile` targets `build-connectors` / `connectors`; binary `/app/connectors`; port 8088 |
+| Chart | subchart `src/backend/services/connectors/helm` (`insight-connectors`); umbrella dependency alias `connectors`, always deployed |
+| Gateway | route `/api/connectors` with `stripPrefix: true`, `timeoutMs: 135000` (as `/api/analytics`, for intensity), always rendered with the service; the compose table has the same route |
+| Replicas | exactly 1 (the render fails otherwise), `strategy: Recreate`; capabilities `[rest]` |
+| Database and passwords | host, port, user and names from `mariadb.*`, `clickhouse.*`, `connectors.databaseName` as Deployment env; passwords by `secretKeyRef` from `mariadb.passwordSecret` and `clickhouse.passwordSecret`; the migrate hook (weight 10) uses the same env; nothing added to `templates/secrets.yaml` or `compose-app-secrets.sh` |
+| RBAC | With cluster integration enabled, Role `<release>-connectors`: `argoproj.io` `cronworkflows` `get`, `list`, `watch`, `patch`. No Secrets, no Workflows, no create or delete. With it disabled, the Role and RoleBinding are absent |
+| Probes | `/health`; the host reports REST readiness |
+
+Configuration keys (`APP__gears__connectors__config__…`): `database_host`, `database_port`,
+`database_user`, `database_name`, `database_password` (or `database_url` in compose);
+`clickhouse_url`, `clickhouse_database`, `clickhouse_user`, `clickhouse_password`; `identity_url`;
+`tenant_id` (`authenticator.oidc.defaultTenantId`); `namespace`; `cluster__enabled` (subchart `cluster.enabled`, default true; false in compose);
+`reconcile_workflow_name` (`<release>-reconcile-loop` in the chart).
+
+The umbrella sets `cluster.enabled` from `ingestion.templates.enabled`. Only cluster integration
+requires `tenant_id` and `namespace`; with it disabled, the chart omits the tenant configuration
+and environment variable, and the service starts without a Kubernetes client.
+
+### 3.8 Interactions & Sequences
+
+```mermaid
+sequenceDiagram
+    participant P as Portal
+    participant S as connectors
+    participant D as MariaDB
+    participant K as Kubernetes
+    participant L as Legacy loop
+
+    P->>S: PUT schedule (If-Match "2")
+    S->>D: lock; revision 2 → 3; re-read
+    S->>K: get CronWorkflow; merge patch (uid, resourceVersion); read back
+    S->>D: unlock
+    S-->>P: 200 applied
+    L->>D: lock; read instance view (revision 3)
+    L->>K: kubectl apply, origin api, same crons — no change
+    L->>D: unlock
+    Note over S,L: shared instance lock serializes save and reconcile apply
+```
+
+### 3.9 Instance resource settings
+
+Use the admin schedule endpoint at `/v1/connectors/{connector}/{source_id}/schedule`.
+`PATCH` with `If-Match` merges resource overrides and returns the revision in `ETag`.
+Omit a field to retain its override. Send `null` for a field to inherit its chart default.
+The schedule `PUT` and `DELETE` act on the schedule.
+
+The `resources` response object has `requested`, `live`, `inherited`, `status`, and `read_error`.
+The service compares the effective settings and both pod patches with the CronWorkflow's parameters.
+It reads the chart defaults from the CronWorkflow's `insight.cyberfabric.com/deployment-resources` annotation.
+Before writing overrides, the service checks CPU and memory together against each matching node's allocatable resources.
+It includes the configured Airbyte replication containers and init request when calculating that pod's size.
+The size check includes cordoned and unready nodes. The service returns HTTP 422 if the request cannot fit.
+A node list error leaves the standard field validation in effect.
+A refused patch restores the previous database row. Uncertain writes use the schedule's readback and fence rules.
+
+HTTP 200 confirms the save only. At load time, the trigger or poll step checks whether the Airbyte pod fits the live cluster.
+If the pod is too large, the step fails the load immediately and records `airbyte_pod_too_large`.
+
+Reconcile reads the latest overrides under the instance lock and applies them to the CronWorkflow or one-shot Workflow.
+The connectors service and reconcile build `dbt_pod_patch` and `identity_pod_patch` from the effective settings.
+The pipeline passes each JSON patch to its WorkflowTemplate, which substitutes it as the `podSpecPatch`.
+Both parameters default to `{}` when the workflow omits them.
+Argo passes `sync_resources` to Bronze for Airbyte sizing.
+The trigger or poll step updates the dedicated source allocation before launch when a saved size differs.
+Reconcile removes the managed sync allocation on the next pass after both effective sizes are cleared.
+The [chart README](../../../../../charts/insight/README.md#configure-connector-instance-resources) lists the fields and their units.
+
+By default, the ClickHouse provisioning job sets the sync user's total memory budget to 60% of the lowest server limit among answering replicas.
+Provisioning stops if an answering server uses the host memory to set its limit.
+Set `clickhouse.syncUser.totalMemoryBytes` to supply the total directly.
+
+The history observer reads Airbyte settings from `sync_resources` on the submitted Workflow.
+For dbt and identity seed attempts, it records the CPU and memory requests from the corresponding pod patch.
+It reads the dbt query memory limit from `dbt_pod_patch`.
+Under the Lease, the trigger and poll steps list nodes and read pods from the configured namespaces.
+The steps use the trigger account for Kubernetes capacity reads and Workflow updates.
+The admission policy limits the trigger account to launch annotations on its own Workflow.
+The chart creates the policy and its `Deny` binding when it renders the ingestion templates.
+The cluster must serve `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` in `admissionregistration.k8s.io/v1`.
+The trigger or poll step records a capacity wait when no schedulable node can fit the estimated pod now.
+A young Pending Airbyte job can also hold the queue. The age limit defaults to 30 minutes.
+The size check includes matching cordoned and unready nodes and ignores `node.kubernetes.io/*` taints.
+The size check excludes nodes with other blocking taints unless the configured tolerations match those taints.
+The check subtracts requests from visible, scheduled DaemonSet and mirror pods that are active and have no deletion timestamp.
+If matching nodes exist and none can hold the estimate, the step records `airbyte_pod_too_large` and fails before submission.
+If no node matches the selector, the step waits for capacity.
+If the scheduler cannot place the first replication attempt for the configured interval, the poll step cancels the Airbyte job.
+The poll step uses its configured outage limit to wait for cancellation confirmation.
+After confirmation, the poll step waits for capacity and uses the existing admission check to send a new job.
+The Workflow annotation records the withdrawn job and the start of the capacity episode.
+It records the scheduler reason when available and a flag when another sync is active.
+The default wait limit is six hours from the start of the episode.
+At the limit, the step closes the wait and records `airbyte_capacity_wait_exceeded`.
+The step can stop the load when the observer is down.
+The launch claim closes the wait before job submission.
+The observer stores each observed withdrawal in the waits of the Bronze attempt for that Workflow execution.
+When the observer sees a withdrawal for the recorded job, it clears the job, start time, record count, and job reason from the attempt.
+The withdrawal record can precede cancel confirmation. If the poll step abandons the withdrawal, the observer removes the job ID from the wait.
+The service warns when an open wait belongs to a capacity episode that exceeds three hours.
+The episode includes later waits for the same execution, including a wait for placement of a new job.
+The observer closes an open wait when the Workflow ends and keeps the stage outcome.
+The observer keeps each connector instance's latest successful run when it prunes older runs.
+The observer uses the Workflow start time to distinguish Bronze attempts across Argo retries.
+A retry adds a Bronze attempt only if it runs the trigger or poll step, or records a capacity wait.
+When the Workflow has a launch mark, a Bronze attempt takes its Airbyte job only from the launch mark of its own execution.
+When an attempt gets a job it did not have, the attempt takes the start time, records and reason of that job.
+A poll step that fails before it has a job fails with `stage_failed`.
+The observer uses the actual replication pod request from the launch receipt when available.
+The observer waits ten minutes after a dbt or identity seed attempt ends before it records peak query memory.
+It reads the query log by the stage's `log_comment`.
+The observer records the largest query memory and preserves the pod memory failure reason.
+The observer deletes old completed runs in batches. The foreign key removes their attempts and waits.
+History reads use the instance index to select the latest run and the latest successful run.
+
+The history API returns the flag for a capacity wait and the holder for a writer lock.
+The Connectors page shows the scheduler reason and renders a generic label from the flag.
+The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
+If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
+The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
+If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
+
+## 4. Compose Stand and CI
+
+**Compose** runs the service (the Manage lenses and the stand suite need it) with
+`cluster.enabled: false`: `connectors-migrate` and `connectors` in `docker-compose.yml`,
+`deploy/compose/connectors-fullauth.yaml`, the database in `deploy/compose/mariadb-init.sql` and,
+for existing volumes, in `dev-compose.sh`, the gateway route, `CONNECTORS_PORT`/`CONNECTORS_IMAGE` in
+`.env.compose.example`. A save in compose returns 503 with the unavailable cluster connection reason and preserves the previous request. The store branch's fixture
+`tests/stand/fixtures/connector-schedules.sql` (configured instances in `ingestion_history`) is
+loaded by `dev-compose.sh` so the routes have instances to address.
+
+**Stand tests.** `tests/stand/api/connectors/test_connector_health.py` and `test_ingestion.py`
+(moved from analytics, unchanged assertions); `test_schedules.py` (the store branch's, retargeted:
+403, each 400 class, 415, 428, 404, `GET` shape and `ETag`, `PUT`/`DELETE` → 503 with an unchanged row when the cluster is disabled;
+412 with the current `ETag`; successful cluster-backed writes preserve revision and tombstone rules);
+`tests/stand/api/operations.py` rows for the 401 sweep; `tests/lib/insight_stand/api.py`
+(`CONNECTORS_PREFIX`); `tests/generate_schemas.py` target; `tests/lib/insight_stand/coverage.py`
+reading the connectors spec too.
+
+**CI registrations.** `src/backend/Cargo.toml` member; `scripts/ci/components.py` entry
+(`live_db`, `live_ch`, `include_ignored`, `cover: False`, `drift_test`, paths including its `openapi.json`); the logging
+bar's two test files; `GEARS_SERVICES` in the identity-resolution helm test;
+`.github/workflows/build-images.yml` jobs and their `needs`, `release-helm.yml`,
+`.github/workflows/scripts/bump-service-appversions.sh`, `ghcr-cleanup.yml`, `trivy-images.yml`,
+`gateway.yml` add-hosts, `e2e-stand.yml` and `scripts/ci/prebuilt_images.py`, `insight-helm.yml`
+pytest list. The reconcile branch's CI job (MariaDB + PyMySQL live tests) stays.
+
+**Guards.** OpenAPI drift; the rendered chart references no Secret beyond those the umbrella already
+requires plus the hook-created `insight-schedule-db`; one replica with `Recreate`; the service, route
+and database always render; the service Role has no verb beyond `get`, `list`, `watch`, `patch` on
+CronWorkflows (A4).
+
+## 5. Testing Strategy
+
+Every new test is shown failing against a deliberately broken implementation first.
+
+| Level | Covers |
+|---|---|
+| Unit (Rust) | validation (store branch, as is), revisions, status (every row of the table), CronWorkflow naming against cases taken from `argo.sh`, identity match, the patch body, tombstone restore from the annotation, live comparisons including manual edits |
+| Handler tests | the router over a loopback Kubernetes stub: applied; refused (403, 422, 500), second conflict and successfully fenced unchanged jobs → exact row/job rollback checks and 503; late patches racing both fence outcomes; accepted or unknown patches with unreadable confirmation → saved request and Unavailable; dropped handlers at every locked step → task finishes and releases lock; lost patch response → confirmed success; conflict retried; missing CronWorkflow → `pending`; annotation absent → Put applies and Reset refuses; two saves acquiring the lock in reverse order (the older never wins); live GET after a reverted schedule; summary lists once per request |
+| Live MariaDB | the migration whole; the store branch's revision, no-op, removal and storage suites; the view's columns; the lock across connections |
+| Live ClickHouse | the moved health and intensity suites; the membership read |
+| Bash / Python | the reconcile branch's `test_connector_schedule_runs.py` (precedence, failure isolation, dry-run origin), `test_connector_schedule_client.py`, `test_schedule_account.py` (live grant test: the account can read the view and delete schedules with identity-column reads only), `test_schedule_secret.py`, `test_schedule_pass_interleavings.py` minus the acknowledgement cases; new: the `deployment-schedule` annotation renders as valid YAML for every origin; a failed view read changes no CronWorkflow; orphan sweep across sibling and whole-connector removal, recreated rows, connector scope, source-id/no-gc/dry-run exclusions, lock timeout and database-failure retry without blocking resource removal |
+| Frontend | the editor, revision and author suites; badges, pending line, 30-second waiting polls, Paused without next runs, and Applied-only toast at the same or a newer revision; only the failed revision is muted on reload; a newer revision becoming Applied raises a toast; loading is neutral and refusal details expand on demand |
+| Stand | Section 4 |
+
+**End to end on a local Kubernetes stand** (single node, for example OrbStack, with the harness's mock
+source, mock connector and Airbyte fault proxy):
+
+| # | Scenario | Pass when |
+|---|---|---|
+| E1 | save `*/5 * * * *` for a mock instance in the UI | the pane says `applied`; the CronWorkflow shows it with origin `api` in the save request |
+| E2 | run a legacy reconcile pass | the schedule stays; the CronWorkflow carries the `deployment-schedule` annotation |
+| E3 | save while a legacy pass is held mid-pass at a proxy barrier, then release it | the pass takes the instance lock and reads the saved value at apply time; the saved schedule stays `applied` |
+| E4 | clear the schedule | `inherited` immediately; the descriptor's schedule with origin `descriptor` |
+| E5 | remove `patch` from the service Role, save, restore the Role | 503 with the cluster reason and the previous row unchanged; a fresh save after restoring permission applies |
+| E6 | let the `*/5` schedule fire | a Workflow runs `ingestion-pipeline`; the Airbyte job succeeds; after the next sweep the health row shows it `succeeded` |
+| E7 | inject a failure through the proxy: rewrite the job's `status` to `failed` in `GET /api/public/v1/jobs`; separately `auth_reject` on the mock source | the next sweep records `failed`; the row sorts first and shows it |
+| E8 | make the view unreadable (revoke the account's grant), run a legacy pass | no CronWorkflow changes; the pass counts one failure |
+
+## 6. Rollout and Rollback
+
+- Release the lock-aware reconcile path with the schedule API so both writers use the shared lock.
+- Put can apply to an existing CronWorkflow before its deployment annotation is present. Reset
+  refuses until reconcile records the deployment fallback. A missing CronWorkflow keeps the request
+  for its first reconcile apply.
+- An older reconcile image can overwrite a saved schedule because it does not take the shared lock.
+  Rollback of this writer therefore requires draining saves or accepting that limitation.
+- Rolling the whole chart back past the schedule API leaves CronWorkflows on their saved schedules
+  until the loop's next pass renders the deployment schedule.
+
+## 7. Phase 2: Reconcile in Rust
+
+- [ ] `p2` - **ID**: `cpt-insightspec-connectors-phase2`
+
+A separate plan, made after schedules ship. The product owner's decisions for it:
+
+| | Decision |
+|---|---|
+| (a) | Orphan GC is report-only, and the orphan's CronWorkflow is suspended automatically; deletion only through `connectors reconcile --gc-delete` |
+| (b) | Decided in version 1: a refused save restores its previous request; a missing CronWorkflow keeps the request for reconcile |
+| (c) | Sync history moves to MariaDB through a ClickHouse import plus a delta at every handoff |
+| (d) | Grafana reads the service's MariaDB through a MySQL datasource, with a read-only user created by a chart hook |
+| (e) | Before an install switches reconcile owner, a shadow dry run there shows an empty plan for 24 hours |
+
+Material carried from the earlier draft, to be re-checked against main when Phase 2 starts:
+
+- **Parity contract.** Port first; only safety fixes in the port (reads that become creates,
+  credential-rotation order, backups before every destructive path, GC safety); every other
+  difference deferred and listed. A parity oracle — a fake Airbyte and Kubernetes driving today's bash
+  and the Rust port, comparing normalised requests and end state — exists before any port code. YAML
+  loading matches PyYAML (merge keys resolved depth-first; scalars compared over every shipped
+  manifest). cfg-hash matches Python's `json.dumps` defaults, including `ensure_ascii`.
+- **Destructive operations.** Every delete of a source, connection or definition is a persisted phase
+  machine: quiesce the CronWorkflow and running jobs, export state to MariaDB, delete, create the
+  replacement inactive, restore and verify, activate; resumable after a crash or a lost response.
+- **Owner switch and handoff.** `connectors.reconcile.owner` (`legacy`, `none`, `service`), changed
+  only through a drained handoff run by a pre-install/pre-upgrade/pre-rollback hook that suspends the
+  legacy loop and waits for its runs (manual submissions included); two steps to hand back; one
+  replica with `Recreate`; live passes run only by the service's loop; install-scoped locks.
+- **History.** Shadow writing, a verified import, a read switch gated on it, deltas at each handoff.
+- **What version 1 leaves in place for it.** Saved schedules, their view and the precedence rule carry
+  over unchanged; Phase 2 replaces the bash reader with the service's own renderer and retires the
+  account hook.
+
+## 8. Additional context
+
+The merge patch is fenced by `uid` and `resourceVersion`. The `deployment-schedule` annotation
+provides the Reset target. Cluster-disabled installations refuse saves with the previous request unchanged. The summary's `last_observation` is computed from
+its own live list, and pending panes poll every 30 seconds until Applied or Default. Only a
+transition to Applied at the same or a newer revision raises a success toast, except for the revision muted by a failed save; attribution, newer-revision refetch and 412 reloads
+remain part of the editor contract.
+
+**Review findings that still apply to version 1** and where they are handled: no new Secret (§2,
+§3.7); one replica with `Recreate` (§3.7); lock first, then re-read request and identity, before
+rendering (§3.4); status from the live CronWorkflow only (§3.1); separate paths are moot (no
+descriptions are mounted); the remaining findings concern the reconcile port and are carried into
+Phase 2 (§7).
+
+**Not built in version 1.** Reconcile in Rust and everything in Section 7; dbt status; manual sync;
+credentials; schedule frequency policy.

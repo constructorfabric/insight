@@ -14,6 +14,10 @@
     check_raw_data_all:   monitor every key of `raw_data`, whatever the source emits
     raw_data_exclude_keys: keys check_raw_data_all leaves out
 
+  insight_tenant_id goes through bronze_tenant(): `SELECT *` would otherwise
+  give the snapshot the source's Nullable(String), and the column keeps the
+  type of the first build.
+
   Adds columns:
     _row_hash    — cityHash64 of tracked columns (for comparison)
     _tracked_at  — timestamp when the version was captured
@@ -21,7 +25,7 @@
 
 WITH source_data AS (
     SELECT
-        *,
+        * REPLACE ({{ bronze_tenant() }} AS insight_tenant_id),
         cityHash64(
             {% for col in check_cols %}
             ifNull(toString({{ col }}), '__null__'),

@@ -212,6 +212,23 @@ def test_allow_insecure_private_network_follows_the_global_switch(overrides: dic
     assert env["APP__gears__insight_v3_core__config__mcp__allow_insecure_private_network"] == expected
 
 
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, ""),
+        (
+            {"global__mcp__jwksUrl": "http://{{ .Release.Name }}-gateway:8080/.well-known/jwks.json"},
+            f"http://{RELEASE}-gateway:8080/.well-known/jwks.json",
+        ),
+    ],
+)
+def test_the_jwks_url_renders_the_global_template_or_stays_empty(overrides: dict[str, str], expected: str):
+    """Empty makes the server derive the key URL from the public origin."""
+    env = env_of(render(**MCP_ON, **overrides))
+
+    assert env["APP__gears__insight_v3_core__config__mcp__jwks_url"] == expected
+
+
 ALERTS_ON = {"alerts__enabled": "true", "alerts__redis__host": "redis"}
 REDIS_URL = "APP__gears__insight_v3_core__config__alerts__redis_url"
 REDIS_PASSWORD = "APP__gears__insight_v3_core__config__alerts__redis_password"
@@ -261,4 +278,37 @@ def test_the_migrate_hook_runs_the_image_the_configmap_pins():
     assert attributes["service.version"] == tag
 
     images = {container(docs)["image"], one(docs, "Job")["spec"]["template"]["spec"]["containers"][0]["image"]}
-    assert images == {f"ghcr.io/constructorfabric/insight-v3-core:{tag}"}
+    assert images == {f"ghcr.io/hello1101n/insight-v3-core:{tag}"}
+
+
+SERVICE_KEY_PATH = "/keys/insight-v3.key.pem"
+
+
+def key_volumes(docs: list[dict]) -> list[dict]:
+    volumes = one(docs, "Deployment")["spec"]["template"]["spec"]["volumes"]
+    return [volume for volume in volumes if "secret" in volume]
+
+
+def test_a_named_service_key_secret_mounts_read_only_at_the_key_path():
+    docs = render(serviceKey__secret="v3-service-key", serviceKey__key="private.pem")
+
+    volume = key_volumes(docs)[0]
+    assert volume["secret"]["secretName"] == "v3-service-key"
+    assert volume["secret"]["items"] == [{"key": "private.pem", "path": "insight-v3.key.pem"}]
+
+    mount = next(m for m in container(docs)["volumeMounts"] if m["name"] == volume["name"])
+    assert f"{mount['mountPath']}/insight-v3.key.pem" == SERVICE_KEY_PATH
+    assert mount["readOnly"] is True
+
+
+def test_without_a_service_key_secret_no_key_volume_renders():
+    docs = render()
+
+    assert key_volumes(docs) == []
+    assert all(not m["mountPath"].startswith("/keys") for m in container(docs)["volumeMounts"])
+
+
+def test_the_migrate_hook_takes_no_service_key():
+    job = one(render(serviceKey__secret="v3-service-key"), "Job")
+
+    assert all("secret" not in volume for volume in job["spec"]["template"]["spec"].get("volumes", []))

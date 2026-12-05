@@ -800,6 +800,18 @@
     "computation": "sum"
   },
   {
+    "metric_key": "git.pr_comments_on_others",
+    "label": "PR comments on others' PRs",
+    "short_label": "Comments on others",
+    "description": "Comments written on other people's pull requests",
+    "explanation": "Comments the person wrote on pull requests that other people opened — conversation and inline review comments alike — dated by posting. A comment whose request author cannot be determined counts here, so the value equals the others half of PR comments.",
+    "unit": "comments",
+    "format": "integer",
+    "direction": "neutral",
+    "entity_type": "person",
+    "computation": "sum"
+  },
+  {
     "metric_key": "collab.messages_sent",
     "label": "Chat messages sent",
     "short_label": "Chat msgs",
@@ -845,6 +857,18 @@
     "direction": "neutral",
     "entity_type": "person",
     "computation": "ratio"
+  },
+  {
+    "metric_key": "collab.chat_active_days",
+    "label": "Chat active days",
+    "short_label": "Chat days",
+    "description": "Days with chat messages",
+    "explanation": "Distinct days on which a person sent at least one chat message in any tool, so a day spent in two tools counts once. Email, meetings and files do not count; Active days counts those too.",
+    "unit": "days",
+    "format": "integer",
+    "direction": "neutral",
+    "entity_type": "person",
+    "computation": "distinct_count"
   },
   {
     "metric_key": "collab.active_days",

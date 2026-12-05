@@ -11,6 +11,8 @@ The rig needs the same realm plus what only the e2e suites care about:
 - dedicated test users, so no two suites (and no two tests inside the
   parallel `e2e_override` suite) share a principal — one test's revoke-all
   or admin disable must never reach a sibling's live session;
+- one test user without a `tenant_id` attribute, so its id_token carries no
+  tenant claim (`e2e_login_loop`);
 - a second, user-less realm (`--second-realm`) as the second issuer of the
   host-keyed map (`e2e_hostmap`). User-less because Keycloak's user ids are
   globally unique across realms, so importing the roster twice collides.
@@ -32,28 +34,28 @@ import copy
 import json
 from pathlib import Path
 
-# One user per concern. The e2e_override suite runs its five tests in
-# parallel, and view-as sessions are indexed under both the impersonator and
-# the target — sharing either side lets one test's revoke-all kill another
-# test's session mid-flight. Impersonators authenticate against Keycloak;
-# override *targets* are resolved by the identity stub from the email alone
-# and only need a realm user when the test also logs in as them.
 TEST_USERS = [
-    "backchannel@example.com",  # e2e_backchannel: admin logout kills its sessions
-    "refresh-victim@example.com",  # e2e_refresher: disabled mid-test (invalid_grant)
-    "refresh-survivor@example.com",  # e2e_refresher: must outlive the victim
-    "viewer-mints@example.com",  # e2e_override: override_mints_the_session…
-    "target-mints@example.com",  # e2e_override: its baseline logs in AS the target
-    "viewer-relogin@example.com",  # e2e_override: override_relogin_swaps…
-    "viewer-switch@example.com",  # e2e_override: override_switch_without_logout…
-    "viewer-unknown@example.com",  # e2e_override: override_with_unknown_target…
-    "viewer-disabled@example.com",  # e2e_override: override_is_inert_when_disabled
-    "roles-stall@example.com",  # e2e_refresh: identity hangs mid-refresh
+    "backchannel@example.com",
+    "refresh-victim@example.com",
+    "refresh-survivor@example.com",
+    "viewer-mints@example.com",
+    "target-mints@example.com",
+    "viewer-relogin@example.com",
+    "viewer-switch@example.com",
+    "viewer-unknown@example.com",
+    "viewer-not-admin@example.com",
+    "viewer-disabled@example.com",
+    "roles-stall@example.com",
 ]
 
+NO_TENANT_USER = "no-tenant@example.com"
 
-def _test_user(email: str, password: str, tenant_id: str) -> dict:
+
+def _test_user(email: str, password: str, tenant_id: str | None) -> dict:
     local = email.split("@", 1)[0]
+    attributes = {"org_unit": ["development"]}
+    if tenant_id is not None:
+        attributes["tenant_id"] = [tenant_id]
     return {
         "username": email,
         "email": email,
@@ -62,7 +64,7 @@ def _test_user(email: str, password: str, tenant_id: str) -> dict:
         "enabled": True,
         "emailVerified": True,
         "credentials": [{"type": "password", "value": password, "temporary": False}],
-        "attributes": {"org_unit": ["development"], "tenant_id": [tenant_id]},
+        "attributes": attributes,
     }
 
 
@@ -88,6 +90,7 @@ def main() -> None:
     password = seed_user["credentials"][0]["value"]
     tenant_id = seed_user["attributes"]["tenant_id"][0]
     realm["users"].extend(_test_user(email, password, tenant_id) for email in TEST_USERS)
+    realm["users"].append(_test_user(NO_TENANT_USER, password, None))
 
     second = copy.deepcopy(realm)
     second["realm"] = args.second_realm

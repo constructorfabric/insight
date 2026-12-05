@@ -26,8 +26,39 @@ sources:
         freshness:
           warn_after: {count: 96, period: hour}
           error_after: {count: 168, period: hour}
+      - name: joined_meetings
+        description: "External meeting sessions our users joined. Times are `MM/DD/YYYY HH:MM`, UTC."
+        # INVARIANT: weeks without external meetings are normal.
+        freshness: null
 
 models:
+  - name: zoom__users_snapshot
+    description: "SCD2 snapshot of bronze_zoom.users. A new version is written when a tracked user field changes."
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+      - name: unique_key
+        tests:
+          - not_null
+
+  - name: zoom__users_fields_history
+    description: "Field-level change log derived from zoom__users_snapshot. One row per changed field per version transition."
+    columns:
+      - name: insight_tenant_id
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
+
   - name: zoom__meeting_sessions
     description: >
       Zoom meeting-session stitching → per (tenant, source, uuid)
@@ -42,10 +73,11 @@ models:
       stitching decision per uuid (a late-arriving session can
       re-cluster earlier sessions in the same chain).
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
-      - name: source_id
+          - not_empty
+      - name: insight_source_id
         tests:
           - not_null
       - name: unique_key
@@ -88,9 +120,10 @@ models:
       from the host on bronze_zoom.meetings. A day can carry organized
       meetings alone, when the host never joined.
     columns:
-      - name: tenant_id
+      - name: insight_tenant_id
         tests:
           - not_null
+          - not_empty
       - name: insight_source_id
         tests:
           - not_null
@@ -124,7 +157,9 @@ models:
       - name: attended_meeting_keys
         description: >
           The logical meetings meetings_attended counts, sorted; the same
-          company-time rule applies to both.
+          company-time rule applies to both. External meetings use their uuid.
+      - name: external_meeting_keys
+        description: "External meetings from attended_meeting_keys."
       - name: date
         tests:
           - not_null
@@ -140,6 +175,7 @@ models:
           Recurring meetings reusing the same ID across days remain separate
           logical meetings. Back-to-back PMI sessions with < 5-min gap may
           still be merged (known trade-off, see issue #258).
+          Includes external meetings, counted on the day of the first join.
       - name: meetings_organized
         description: >
           Meetings the user organized as host, from bronze_zoom.meetings, on
@@ -159,6 +195,7 @@ models:
           a session that crosses UTC midnight counts entirely on its join day.
           video_duration_seconds and screen_share_duration_seconds count the same
           overlap for sessions with a camera or a share.
+          External meetings add join-to-leave time, without video or share time.
 
 
   - name: zoom__guest_identity_inputs
@@ -168,6 +205,14 @@ models:
       Unioned into silver.identity_inputs; an operator's binding is what makes
       the guest's meetings attribute.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: unique_key
         tests:
           - not_null
@@ -183,3 +228,14 @@ models:
         tests:
           - accepted_values:
               values: ['display_name']
+
+  - name: zoom__identity_inputs
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null

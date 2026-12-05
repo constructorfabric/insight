@@ -1,100 +1,73 @@
 import { HelpCircle } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { SliceSelect } from "@/components/portal/slice-select";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import {
+  SidebarTrigger,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@gears-frontx/ui-kit";
 import { PeriodSelectorBar } from "@/components/widgets/period-selector-bar";
 import { usePortalPeriod } from "@/hooks/use-portal-period";
+import {
+  DEFAULT_TEAM_TIME_WEEKS,
+  formatChangeDay,
+  resolveChangeDate,
+  type TeamTimeWeeks,
+} from "@/lib/portal/metrics-team-time";
+import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
-import { useActiveZone } from "@/lib/portal/use-active-zone";
+import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useCohortOptions } from "@/lib/portal/use-cohort-options";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 import { cn } from "@/lib/utils";
 
-/**
- * Global portal bar — the two cross-cutting controls live here so every zone
- * shares one consistent position: the **period** filter and the **slice**
- * (grouping + peer cohort). Both back global state (usePeriod / portal.slice),
- * so all views react. Slice dimensions are derived once from the viewer's whole
- * org (attributes are org-wide, not per-view), keeping the control universal.
- */
 export function PortalTopBar() {
-  const { activeZone } = useActiveZone();
-  // Nothing under Manage or Custom reads scope, cohort or period.
-  const filtered = activeZone !== "manage" && activeZone !== "custom";
+  const { zone: activeZone, item } = useNavLocation();
+  const filtered = activeZone !== "manage" && activeZone !== "custom" && item !== "scoring";
 
   return (
-    // Sticky to the scroll container (`SidebarInset` owns the overflow): scope,
-    // slice and period apply to whatever is on screen, so they have to stay
-    // reachable while reading down a long zone. Opaque background — content
-    // scrolling underneath a translucent bar makes both unreadable.
     <div
       className={cn(
         "sticky top-0 z-20 flex items-center gap-2 border-b bg-background px-4 py-2 md:px-6",
-        // Without the group the trigger is all that is left, and it is
-        // `lg:hidden` — an empty strip above the content.
         !filtered && "lg:hidden"
       )}
     >
-      {/* Opens the context pane wherever it is collapsed — the drawer is the
-          only way to reach navigation on a phone (no rail at all), and the only
-          way to reach sections on a tablet. Outside the scroller below, so it
-          stays put while the controls slide. */}
       <SidebarTrigger className="shrink-0 lg:hidden" />
       {filtered ? <ViewFilters /> : null}
     </div>
   );
 }
 
-/**
- * A component rather than a branch in the bar: it owns the cohort-catalog
- * query, so a zone that does not render it does not fire that query.
- */
 function ViewFilters() {
+  const { t } = useTranslation();
   const { period, customRange, setPeriod, setCustomRange } = usePortalPeriod();
-  // The server's catalog when it has one, the viewer's roster until then —
-  // decided in `useCohortOptions`, which also owns which selection is in
-  // effect so this control and the comparison cannot disagree.
   const { dims } = useCohortOptions();
-  // One organisation, one cohort: with no reporting lines and no org attributes
-  // on the roster there is nothing to compare people within, so the control
-  // would offer a single choice and the tooltip would describe a cut that
-  // cannot be made.
   const { isFlat } = useVisibilityPolicy();
   const showPlanned = usePortalShowPlanned();
   const cohortShown = showPlanned && !isFlat;
+  const { team, change, weeks } = usePortalSearch();
 
   return (
-    // Narrow screens keep the three controls on ONE scrollable row: wrapped,
-    // they stack three deep and a sticky bar then holds 17% of a phone viewport
-    // for good. Wide screens wrap as before — there is room.
-    //
-    // `justify-end` only once there is room to wrap: inside a horizontal
-    // scroller it pushes the overflow off the START edge, where no scroll
-    // gesture can reach it, so the cohort control became unreachable.
+    // WORKAROUND: `justify-end` in a horizontal scroller pushes the overflow past the start edge, out of scroll reach.
     <div
       role="group"
-      aria-label="View filters"
+      aria-label={t("common.cohort.filters")}
       className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto md:flex-wrap md:justify-end md:overflow-x-visible"
     >
       {cohortShown ? (
         <span className="flex shrink-0 items-center gap-1.5">
           <span className="hidden text-xs text-muted-foreground md:inline">
-            Cohort
+            {t("common.cohort.label")}
           </span>
-          {/* Every "vs median" on every screen is computed against whatever this
-            names, and the word alone does not say so. */}
           <Tooltip>
             <TooltipTrigger
               render={
                 <button
                   type="button"
                   className="cursor-help text-muted-foreground"
-                  aria-label="What the cohort controls"
+                  aria-label={t("common.cohort.help")}
                 >
                   <HelpCircle className="size-3.5" />
                 </button>
@@ -102,23 +75,44 @@ function ViewFilters() {
             />
             <TooltipContent
               side="bottom"
-              className="max-w-xs text-xs leading-relaxed"
+              className="max-w-xs"
             >
-              The people every comparison on screen is made against. "Team
-              (all)" compares within the org you are looking at; picking an
-              attribute compares each person with the people who share their
-              value for it.
+              {t("common.cohort.tooltip")}
             </TooltipContent>
           </Tooltip>
           <SliceSelect dims={dims} />
         </span>
       ) : null}
-      <PeriodSelectorBar
-        period={period}
-        customRange={customRange}
-        onPeriodChange={setPeriod}
-        onRangeChange={setCustomRange}
-      />
+      {team ? (
+        <TeamTimeWindow
+          change={change}
+          weeks={weeks ?? DEFAULT_TEAM_TIME_WEEKS}
+        />
+      ) : (
+        <PeriodSelectorBar
+          period={period}
+          customRange={customRange}
+          onPeriodChange={setPeriod}
+          onRangeChange={setCustomRange}
+        />
+      )}
     </div>
+  );
+}
+
+function TeamTimeWindow({ change, weeks }: { change?: string; weeks: TeamTimeWeeks }) {
+  const { t } = useTranslation();
+  const day = resolveChangeDate(change, weeks, new Date());
+
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-sm">
+      <span className="rounded-md border px-3 py-1.5">
+        {t("metrics_view.team_time_window", {
+          date: formatChangeDay(day, true),
+          days: 7 * weeks,
+        })}
+      </span>
+      <span className="text-xs text-muted-foreground">{t("common.period.utc")}</span>
+    </span>
   );
 }

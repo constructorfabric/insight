@@ -1,28 +1,23 @@
-//! Identity client: who the caller is, and in which role.
-//!
-//! Roles live in the identity service — the gateway JWT carries a subject and
-//! a tenant, not roles. So the caller's own authorization is forwarded to
-//! `GET /v1/me` and the answer read off the roles it returns, exactly as the
-//! analytics gear does it.
-
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use serde::Deserialize;
+use authenticator_sdk::Bearer;
+use reqwest::header::AUTHORIZATION;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::domain::access::{Caller, PersonId, Role};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The seeded `admin` role id — a stable migration constant of the identity
-/// service, mirrored here so a role check needs no extra round trip.
 const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
 
-/// The most assignments one listing answers; identity offers no next page.
 const ASSIGNMENTS_PAGE: usize = 500;
 
-/// Who a harness's fixed answer says is asking.
+const VISIBLE_PERSONS_BATCH: usize = 1000;
+
+const MAX_ROSTER: usize = 2000;
+
 #[cfg(test)]
 const FIXED_CALLER: Uuid = Uuid::nil();
 
@@ -43,20 +38,30 @@ struct NamedPeople {
 }
 
 #[derive(Debug, Deserialize)]
+struct PeoplePage {
+    items: Vec<NamedPerson>,
+    #[serde(default)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct NamedPerson {
     person_id: Uuid,
     display_name: Option<String>,
+    #[serde(default)]
+    username: Option<String>,
     email: Option<String>,
 }
 
 impl NamedPerson {
-    fn shown(self) -> Option<(PersonId, String)> {
-        let name = self
-            .display_name
-            .filter(|name| !name.trim().is_empty())
-            .or(self.email)?;
+    fn shown(self) -> (PersonId, String) {
+        let name = [self.display_name, self.username, self.email]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| self.person_id.to_string());
 
-        Some((PersonId::new(self.person_id), name))
+        (PersonId::new(self.person_id), name)
     }
 }
 
@@ -68,6 +73,16 @@ struct PersonList {
 #[derive(Debug, Deserialize)]
 struct PersonSummary {
     person_id: Uuid,
+}
+
+#[derive(Debug, Serialize)]
+struct VisibleRequest<'a> {
+    person_ids: &'a [Uuid],
+}
+
+#[derive(Debug, Deserialize)]
+struct VisibleResponse {
+    visible: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,8 +106,6 @@ enum Mode {
         http: reqwest::Client,
         base_url: String,
     },
-    /// A fixed answer, so a handler test can be a caller with or without the
-    /// role without standing up an identity service.
     #[cfg(test)]
     Fixed(Fixed),
 }
@@ -100,35 +113,34 @@ enum Mode {
 #[cfg(test)]
 #[derive(Debug, Clone)]
 struct Fixed {
-    /// The caller when the request names none; none refuses every caller.
     caller: Option<Uuid>,
-    /// The role of whoever asks, unless they are among `members`.
     role: Role,
-    /// People who ask as members whatever `role` says.
     members: Vec<Uuid>,
-    /// People identity does not know; everyone else exists.
     strangers: Vec<Uuid>,
+    refused: Vec<Uuid>,
     names: Vec<(Uuid, String)>,
     names_unreachable: bool,
     roster: Roster,
 }
 
-/// The administrators a fixed answer lists.
 #[cfg(test)]
 #[derive(Debug, Clone)]
 enum Roster {
     Whole(Vec<Uuid>),
-    /// Listed as a full page, so possibly cut short.
     CutShort(Vec<Uuid>),
-    /// Every look at who holds the role fails.
     Unreachable,
 }
 
 #[cfg(test)]
 impl Fixed {
-    fn caller(&self, authorization: Option<&str>) -> Option<Caller> {
+    fn caller(&self, bearer: &Bearer) -> Option<Caller> {
         let fallback = self.caller?;
-        let asking = authorization.and_then(named_in).unwrap_or(fallback);
+        let asking = bearer
+            .header_value()
+            .to_str()
+            .ok()
+            .and_then(named_in)
+            .unwrap_or(fallback);
         let role = if self.members.contains(&asking) {
             Role::Member
         } else {
@@ -153,10 +165,10 @@ impl Roster {
 }
 
 impl IdentityClient {
-    pub(crate) fn new(base_url: &str) -> Result<Self, IdentityError> {
+    pub(crate) fn new(base_url: &str) -> anyhow::Result<Self> {
         Ok(Self {
             mode: Mode::Live {
-                http: reqwest::Client::builder()
+                http: insight_http_client::client_builder()?
                     .timeout(REQUEST_TIMEOUT)
                     .build()?,
                 base_url: base_url.trim_end_matches('/').to_owned(),
@@ -164,9 +176,6 @@ impl IdentityClient {
         })
     }
 
-    /// A fixed answer: an administrator asking, or a member. A request whose
-    /// authorization is `Bearer <uuid>` is that person asking, so one harness
-    /// can be several people.
     #[cfg(test)]
     pub(crate) fn fixed(is_admin: bool) -> Self {
         let role = if is_admin {
@@ -191,6 +200,7 @@ impl IdentityClient {
                 role,
                 members: Vec::new(),
                 strangers: Vec::new(),
+                refused: Vec::new(),
                 names: Vec::new(),
                 names_unreachable: false,
                 roster: Roster::Whole(vec![caller]),
@@ -198,7 +208,6 @@ impl IdentityClient {
         }
     }
 
-    /// A fixed answer refusing every caller, as identity refusing a token.
     #[cfg(test)]
     pub(crate) fn unidentified() -> Self {
         match Self::fixed(true).mode {
@@ -212,7 +221,6 @@ impl IdentityClient {
         }
     }
 
-    /// The same fixed answer, where these people ask as members.
     #[cfg(test)]
     pub(crate) fn with_members(self, people: &[Uuid]) -> Self {
         self.with(|fixed| Fixed {
@@ -240,7 +248,6 @@ impl IdentityClient {
         })
     }
 
-    /// The same fixed answer, where identity knows none of these people.
     #[cfg(test)]
     pub(crate) fn with_strangers(self, people: &[Uuid]) -> Self {
         self.with(|fixed| Fixed {
@@ -249,19 +256,24 @@ impl IdentityClient {
         })
     }
 
-    /// The same fixed answer, listing exactly these administrators.
+    #[cfg(test)]
+    pub(crate) fn refusing(self, people: &[Uuid]) -> Self {
+        self.with(|fixed| Fixed {
+            refused: people.to_vec(),
+            ..fixed
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn with_administrators(self, people: &[Uuid]) -> Self {
         self.with_roster(Roster::Whole(people.to_vec()))
     }
 
-    /// The same fixed answer, listing these administrators as a full page.
     #[cfg(test)]
     pub(crate) fn with_administrators_cut_short(self, people: &[Uuid]) -> Self {
         self.with_roster(Roster::CutShort(people.to_vec()))
     }
 
-    /// The same fixed answer, failing every look at who holds the role.
     #[cfg(test)]
     pub(crate) fn with_administrators_unreachable(self) -> Self {
         self.with_roster(Roster::Unreachable)
@@ -290,22 +302,14 @@ impl IdentityClient {
         }
     }
 
-    /// The caller behind `authorization`, in the role identity gives them.
-    ///
-    /// Who asked is answered here rather than left to the caller's word: a
-    /// removal takes a dataset's records with it, so "who removed this" has
-    /// to have an answer.
-    pub(crate) async fn caller(
-        &self,
-        authorization: Option<&str>,
-    ) -> Result<Option<Caller>, IdentityError> {
+    pub(crate) async fn caller(&self, bearer: &Bearer) -> Result<Option<Caller>, IdentityError> {
         let (http, base_url) = match &self.mode {
             Mode::Live { http, base_url } => (http, base_url),
             #[cfg(test)]
-            Mode::Fixed(fixed) => return Ok(fixed.caller(authorization)),
+            Mode::Fixed(fixed) => return Ok(fixed.caller(bearer)),
         };
 
-        let me: MeResponse = read(http, &format!("{base_url}/v1/me"), authorization).await?;
+        let me: MeResponse = read(http, &format!("{base_url}/v1/me"), bearer).await?;
         let role = if me.roles.iter().any(|role| role.role_id == ADMIN_ROLE_ID) {
             Role::Administrator
         } else {
@@ -318,11 +322,9 @@ impl IdentityClient {
         }))
     }
 
-    /// Whether identity knows a person by this id, asked by id through the
-    /// person search.
     pub(crate) async fn knows(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         person: PersonId,
     ) -> Result<bool, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -339,7 +341,7 @@ impl IdentityClient {
         };
 
         let url = format!("{base_url}/v1/persons?q={person}&limit=1");
-        let listed: PersonList = read(http, &url, authorization).await?;
+        let listed: PersonList = read(http, &url, bearer).await?;
 
         Ok(listed
             .items
@@ -347,10 +349,9 @@ impl IdentityClient {
             .any(|found| found.person_id == person.uuid()))
     }
 
-    /// A person identity names nothing for is absent from the answer.
     pub(crate) async fn names(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         people: &[PersonId],
     ) -> Result<HashMap<PersonId, String>, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -375,19 +376,112 @@ impl IdentityClient {
             people.len(),
             ids.join(",")
         );
-        let named: NamedPeople = read(http, &url, authorization).await?;
+        let named: NamedPeople = read(http, &url, bearer).await?;
 
-        Ok(named
-            .items
-            .into_iter()
-            .filter_map(NamedPerson::shown)
-            .collect())
+        Ok(named.items.into_iter().map(NamedPerson::shown).collect())
     }
 
-    /// Whether `person` holds the admin role right now.
+    pub(crate) async fn visible(
+        &self,
+        bearer: &Bearer,
+        ids: &[PersonId],
+    ) -> Result<HashSet<PersonId>, IdentityError> {
+        let (http, base_url) = match &self.mode {
+            Mode::Live { http, base_url } => (http, base_url),
+            #[cfg(test)]
+            Mode::Fixed(fixed) => {
+                if ids
+                    .iter()
+                    .any(|person| fixed.refused.contains(&person.uuid()))
+                {
+                    return Err(IdentityError::Refused(400));
+                }
+                return Ok(ids
+                    .iter()
+                    .copied()
+                    .filter(|person| !fixed.strangers.contains(&person.uuid()))
+                    .collect());
+            }
+        };
+
+        let url = format!("{base_url}/v1/visible-persons");
+        let asked: Vec<Uuid> = ids.iter().map(|person| person.uuid()).collect();
+        let mut visible = HashSet::new();
+
+        for batch in asked.chunks(VISIBLE_PERSONS_BATCH) {
+            let response = http
+                .post(&url)
+                .header(AUTHORIZATION, bearer.header_value())
+                .json(&VisibleRequest { person_ids: batch })
+                .send()
+                .await?;
+            if !response.status().is_success() {
+                return Err(IdentityError::Refused(response.status().as_u16()));
+            }
+
+            let answered: VisibleResponse = response.json().await?;
+            visible.extend(answered.visible.into_iter().map(PersonId::new));
+        }
+
+        Ok(visible)
+    }
+
+    pub(crate) async fn tenant_people(
+        &self,
+        bearer: &Bearer,
+    ) -> Result<Vec<(PersonId, String)>, IdentityError> {
+        let (http, base_url) = match &self.mode {
+            Mode::Live { http, base_url } => (http, base_url.as_str()),
+            #[cfg(test)]
+            Mode::Fixed(fixed) => {
+                if !fixed.names.is_empty() {
+                    return Ok(fixed
+                        .names
+                        .iter()
+                        .map(|(person, name)| (PersonId::new(*person), name.clone()))
+                        .collect());
+                }
+                return match &fixed.roster {
+                    Roster::Whole(people) | Roster::CutShort(people) => Ok(people
+                        .iter()
+                        .copied()
+                        .map(|person| (PersonId::new(person), person.to_string()))
+                        .collect()),
+                    Roster::Unreachable => Err(IdentityError::Refused(503)),
+                };
+            }
+        };
+
+        let mut people = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = HashSet::new();
+        loop {
+            let mut url = format!("{base_url}/v1/people?visibility=tenant&limit=500");
+            if let Some(cursor) = &cursor {
+                url.push_str("&cursor=");
+                url.push_str(&encode_query(cursor));
+            }
+            let page: PeoplePage = read(http, &url, bearer).await?;
+            for person in page.items {
+                let (id, name) = person.shown();
+                if people.len() == MAX_ROSTER {
+                    return Err(IdentityError::Truncated);
+                }
+                people.push((id, name));
+            }
+            let Some(next) = page.next_cursor.filter(|value| !value.is_empty()) else {
+                return Ok(people);
+            };
+            if !seen.insert(next.clone()) {
+                return Err(IdentityError::Truncated);
+            }
+            cursor = Some(next);
+        }
+    }
+
     pub(crate) async fn holds_admin(
         &self,
-        authorization: Option<&str>,
+        bearer: &Bearer,
         person: PersonId,
     ) -> Result<bool, IdentityError> {
         let (http, base_url) = match &self.mode {
@@ -398,7 +492,7 @@ impl IdentityClient {
 
         let url =
             format!("{base_url}/v1/person-roles?role={ADMIN_ROLE_ID}&person={person}&active=true");
-        let listed: AssignmentList = read(http, &url, authorization).await?;
+        let listed: AssignmentList = read(http, &url, bearer).await?;
 
         Ok(listed
             .items
@@ -406,15 +500,7 @@ impl IdentityClient {
             .any(|assignment| assignment.person_id == person.uuid()))
     }
 
-    /// Every person holding the admin role right now.
-    ///
-    /// SAFETY: a listing as long as a whole page may stop short of the rest,
-    /// so it is refused as [`IdentityError::Truncated`] rather than read as
-    /// everyone.
-    pub(crate) async fn admins(
-        &self,
-        authorization: Option<&str>,
-    ) -> Result<Vec<PersonId>, IdentityError> {
+    pub(crate) async fn admins(&self, bearer: &Bearer) -> Result<Vec<PersonId>, IdentityError> {
         let (http, base_url) = match &self.mode {
             Mode::Live { http, base_url } => (http, base_url),
             #[cfg(test)]
@@ -432,14 +518,28 @@ impl IdentityClient {
         let url = format!(
             "{base_url}/v1/person-roles?role={ADMIN_ROLE_ID}&active=true&limit={ASSIGNMENTS_PAGE}"
         );
-        let listed: AssignmentList = read(http, &url, authorization).await?;
+        let listed: AssignmentList = read(http, &url, bearer).await?;
 
         administrators_in(&listed)
     }
 }
 
-/// The distinct people an assignment listing names, unless it may be cut
-/// short.
+fn encode_query(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(char::from(byte));
+            }
+            _ => {
+                let _ = std::write!(&mut encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
+}
+
 fn administrators_in(listed: &AssignmentList) -> Result<Vec<PersonId>, IdentityError> {
     if listed.items.len() >= ASSIGNMENTS_PAGE {
         return Err(IdentityError::Truncated);
@@ -456,18 +556,16 @@ fn administrators_in(listed: &AssignmentList) -> Result<Vec<PersonId>, IdentityE
     Ok(people)
 }
 
-/// A JSON answer from identity, asked with the caller's own authorization.
 async fn read<T: serde::de::DeserializeOwned>(
     http: &reqwest::Client,
     url: &str,
-    authorization: Option<&str>,
+    bearer: &Bearer,
 ) -> Result<T, IdentityError> {
-    let request = match authorization {
-        Some(value) => http.get(url).header(reqwest::header::AUTHORIZATION, value),
-        None => http.get(url),
-    };
-
-    let response = request.send().await?;
+    let response = http
+        .get(url)
+        .header(AUTHORIZATION, bearer.header_value())
+        .send()
+        .await?;
     if !response.status().is_success() {
         return Err(IdentityError::Refused(response.status().as_u16()));
     }
@@ -475,7 +573,6 @@ async fn read<T: serde::de::DeserializeOwned>(
     Ok(response.json().await?)
 }
 
-/// The person a harness request names as `Bearer <uuid>`.
 #[cfg(test)]
 fn named_in(authorization: &str) -> Option<Uuid> {
     let token = authorization.strip_prefix("Bearer ")?;
@@ -494,11 +591,6 @@ pub(crate) enum IdentityError {
 }
 
 impl IdentityError {
-    /// Whether the identity service refused the CALLER rather than failing.
-    ///
-    /// A caller the identity service will not identify has not proved the
-    /// role, which is a refusal to report as such — not a fault of ours to
-    /// report as a 500.
     pub(crate) fn is_about_the_caller(&self) -> bool {
         matches!(self, Self::Refused(401 | 403))
     }

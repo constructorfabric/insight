@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   RANGE_PRESETS,
+  bucketGrain,
+  dailyBuckets,
   isRangeToken,
   rangeLabel,
   toInterval,
+  type Grain,
 } from "./time-range";
 
 describe("isRangeToken", () => {
@@ -36,7 +39,6 @@ describe("rangeLabel", () => {
   it("reads a preset as a person would say it", () => {
     expect(rangeLabel("P30D")).toBe("Last 30 days");
     expect(rangeLabel("inf")).toBe("All time");
-    // P1Y is 365 rolling days, not a calendar year — the label says which.
     expect(rangeLabel("P1Y")).toBe("Last 365 days");
   });
 
@@ -55,5 +57,53 @@ describe("toInterval", () => {
 
   it("has nothing to split out of a preset", () => {
     expect(toInterval("P30D")).toBeUndefined();
+  });
+});
+
+describe("dailyBuckets", () => {
+  it.each<[string | undefined, boolean]>([
+    ["P7D", true],
+    ["P30D", true],
+    ["PMC", true],
+    ["2026-10-01/2026-10-03", true],
+    ["2026-10-01/2026-11-01", true],
+    ["PDC", false],
+    ["PQC", false],
+    ["P1Y", false],
+    ["inf", false],
+    ["2026-10-01/2026-10-02", false],
+    ["2026-10-01/2026-11-02", false],
+    [undefined, false],
+  ])("buckets %s by day: %s", (range, daily) => {
+    expect(dailyBuckets(range)).toBe(daily);
+  });
+
+  it.each<[string | undefined, Grain, boolean]>([
+    ["PQC", "day", true],
+    ["PMC", "month", false],
+    [undefined, "day", false],
+  ])("buckets %s by the %s its metric fixes", (range, fixed, daily) => {
+    expect(dailyBuckets(range, fixed)).toBe(daily);
+  });
+});
+
+describe("bucketGrain", () => {
+  it.each<[string, string | undefined]>([
+    ["PDC", "hour"],
+    ["P7D", "day"],
+    ["P30D", "day"],
+    ["PMC", "day"],
+    ["PQC", "week"],
+    ["P1Y", "month"],
+    ["inf", "month"],
+    ["2026-10-01/2026-10-02", "hour"],
+    ["2026-10-01/2026-10-03", "day"],
+    ["2026-10-01/2026-11-01", "day"],
+    ["2026-10-01/2026-11-02", "week"],
+    ["2026-10-01/2027-01-01", "week"],
+    ["2026-10-01/2027-01-02", "month"],
+    ["P14D", undefined],
+  ])("buckets %s by %s, as the server does", (range, grain) => {
+    expect(bucketGrain(range)).toBe(grain);
   });
 });

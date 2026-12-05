@@ -10,7 +10,7 @@
 #   $1  ENV
 #   $2  NAMESPACE
 #   $3  RELEASE
-#   $4  CHART (OCI ref, e.g. oci://ghcr.io/constructorfabric/charts/insight)
+#   $4  CHART (OCI ref, e.g. oci://ghcr.io/hello1101n/charts/insight)
 #   $5  VALUES file
 #   $6  RENDER_DIR (typically .deploy)
 #   $7  INSIGHT_VERSION (umbrella semver from .insight-version)
@@ -55,7 +55,8 @@ fi
 if [ -f "$prev" ]; then
   echo
   echo "=== diff vs last render ==="
-  if diff -u "$prev" "$new"; then
+  redact='with(select(.kind == "Secret" or .kind == "SealedSecret"); del(.data, .stringData, .spec.encryptedData))'
+  if diff -u -L "$prev" -L "$new" <(yq eval "$redact" "$prev") <(yq eval "$redact" "$new"); then
     echo "(no manifest changes since last render)"
   fi
 else

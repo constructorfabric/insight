@@ -16,7 +16,6 @@ use crate::domain::folders::DefinitionStore;
 use crate::domain::query::metric_query::MetricRunner;
 use crate::store::definitions::memory::MemoryDefinitions;
 
-/// The dataset every metric stored here reads.
 fn commits() -> serde_json::Value {
     json!({
         "title": "Commits",
@@ -28,8 +27,6 @@ fn commits() -> serde_json::Value {
     })
 }
 
-/// A dataset that marks a main date, so a metric over it is windowed without
-/// naming a clock of its own.
 fn deploys() -> serde_json::Value {
     json!({
         "title": "Deploys",
@@ -52,8 +49,6 @@ struct Chain {
 }
 
 struct TestHarness {
-    /// Held, not read: the stores this harness does not exercise are built
-    /// against its address, so it has to outlive them.
     _clickhouse: Mock,
     router: Router,
 }
@@ -63,7 +58,6 @@ impl TestHarness {
         Self::with_caller(true).await
     }
 
-    /// A harness whose definition store refuses every write.
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
@@ -76,7 +70,6 @@ impl TestHarness {
         )
     }
 
-    /// A caller who does or does not hold the admin role.
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
@@ -115,6 +108,7 @@ impl TestHarness {
 
     async fn put_json(&self, path: &str, body: serde_json::Value) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("PUT")
             .uri(path)
             .header("content-type", "application/json")
@@ -135,6 +129,7 @@ impl TestHarness {
 
     async fn post_json(&self, path: &str, body: serde_json::Value) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri(path)
             .header("content-type", "application/json")
@@ -153,7 +148,6 @@ impl TestHarness {
         TestResponse::from_response(response).await
     }
 
-    /// Creates a definition and answers the id it was given.
     async fn created(&self, segment: &str, name: &str, body: serde_json::Value) -> String {
         let made = self
             .post_json(
@@ -184,8 +178,6 @@ impl TestHarness {
         .await
     }
 
-    /// A metric, a widget drawing it, and a dashboard holding that widget,
-    /// by the ids they were given.
     async fn seed_chain(&self) -> Chain {
         let metric = self
             .created(
@@ -221,6 +213,7 @@ impl TestHarness {
 
     async fn get_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())
@@ -238,6 +231,7 @@ impl TestHarness {
 
     async fn delete_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("DELETE")
             .uri(path)
             .body(Body::empty())
@@ -255,6 +249,7 @@ impl TestHarness {
 
     async fn list_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())
@@ -301,8 +296,6 @@ impl TestResponse {
     }
 }
 
-/// The smallest body that reads back as a metric, for tests about storage
-/// rather than about what a metric says.
 fn metric_body() -> serde_json::Value {
     json!({
         "dataset": "commits",
@@ -317,14 +310,12 @@ fn day_metric() -> serde_json::Value {
     })
 }
 
-/// The items a listing answers, in its order.
 fn items(listed: &serde_json::Value) -> &[serde_json::Value] {
     listed["items"]
         .as_array()
         .unwrap_or_else(|| panic!("a listing answers items: {listed}"))
 }
 
-/// The names a listing answers, in its order.
 fn names(listed: &serde_json::Value) -> Vec<String> {
     items(listed)
         .iter()
@@ -332,7 +323,6 @@ fn names(listed: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-/// A stamp written as UTC to the millisecond: `YYYY-MM-DDTHH:mm:ss.sssZ`.
 fn assert_millisecond_utc(stamp: &serde_json::Value, case: &str) {
     let written = stamp.as_str().unwrap_or_default();
     let shape = chrono::NaiveDateTime::parse_from_str(written, "%Y-%m-%dT%H:%M:%S%.3fZ");
@@ -343,7 +333,6 @@ fn assert_millisecond_utc(stamp: &serde_json::Value, case: &str) {
     );
 }
 
-/// A reader is shown what a removal would break before they ask for one.
 #[tokio::test]
 async fn a_definition_names_what_holds_it() {
     let harness = TestHarness::new().await;
@@ -472,8 +461,6 @@ async fn a_name_that_is_blank_or_too_long_is_refused() {
     }
 }
 
-/// An id that cannot be one names nothing, so every route answers it as it
-/// answers an id nobody holds.
 #[tokio::test]
 async fn a_malformed_id_in_a_path_is_not_found() {
     let harness = TestHarness::new().await;
@@ -498,8 +485,6 @@ async fn a_malformed_id_in_a_path_is_not_found() {
     }
 }
 
-/// A card is windowed or not by what the read says, never by whether the
-/// stored body happens to name a clock.
 #[tokio::test]
 async fn a_metric_inheriting_its_dataset_s_clock_reads_back_saying_so() {
     let harness = TestHarness::new().await;
@@ -545,8 +530,6 @@ async fn a_metric_naming_its_own_clock_reads_back_saying_it_named_it() {
     );
 }
 
-/// A dataset marking no main date leaves a metric that names none unwindowed,
-/// and the read says nothing rather than inventing a field.
 #[tokio::test]
 async fn a_metric_with_no_clock_anywhere_reads_back_without_one() {
     let harness = TestHarness::new().await;
@@ -571,7 +554,6 @@ async fn get_missing_definition_is_not_found() {
 async fn list_answers_each_definition_by_id_and_name_in_name_order() {
     let harness = TestHarness::new().await;
 
-    // Stored out of order, listed in it.
     let lines = harness
         .created("metrics", "Lines per day", metric_body())
         .await;
@@ -689,7 +671,6 @@ async fn a_metric_item_carries_no_metric_name() {
 async fn a_widget_definition_round_trips() {
     let harness = TestHarness::new().await;
 
-    // The widget draws this metric's columns, so it has to be there first.
     let metric = harness
         .created("metrics", "Commits per day", day_metric())
         .await;
@@ -777,16 +758,12 @@ async fn a_metric_a_widget_draws_is_kept_and_the_widget_named() {
 
     let refused = harness.delete_json(&format!("/v1/metrics/{metric}")).await;
 
-    // A widget whose metric is gone renders an error where a chart should be.
-    // Something still holding it is a conflict, the same answer a dataset
-    // something still reads gives, and the reply names the widget.
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     let body = refused.json().await;
     assert!(
         body.to_string().contains("Lines table"),
         "the refusal must name what still uses it: {body}"
     );
-    // And it really is still there.
     assert_eq!(
         harness
             .get_json(&format!("/v1/metrics/{metric}"))
@@ -810,9 +787,54 @@ async fn a_widget_a_dashboard_holds_is_kept_and_the_dashboard_named() {
 }
 
 #[tokio::test]
+async fn a_board_stored_with_an_item_field_this_version_does_not_read_loads_saves_and_resizes() {
+    let definitions = Arc::new(MemoryDefinitions::new());
+    let harness = TestHarness::build(
+        true,
+        &(Arc::clone(&definitions) as Arc<dyn DefinitionStore>),
+    );
+    let chain = harness.seed_chain().await;
+    let board = DefinitionId::parse("stored_board")
+        .unwrap_or_else(|error| panic!("the fixture id parses: {error}"));
+    let label = DefinitionLabel::parse("Stored board")
+        .unwrap_or_else(|error| panic!("the fixture name parses: {error}"));
+    let stored = json!({
+        "title": "Stored board",
+        "items": [{ "widget": chain.widget, "note": "kept" }]
+    });
+    definitions
+        .create(DefinitionKind::Dashboard, &board, &label, &stored)
+        .await
+        .unwrap_or_else(|error| panic!("the stored board is written: {error}"));
+
+    let loaded = harness.get_json("/v1/dashboards/stored_board").await;
+    assert_eq!(loaded.status(), StatusCode::OK);
+    assert_eq!(loaded.json().await["body"], stored);
+
+    let saved = harness
+        .replaced("dashboards", "stored_board", "Stored board", stored)
+        .await;
+    assert_eq!(saved.status(), StatusCode::NO_CONTENT, "save again");
+
+    let resized = json!({
+        "title": "Stored board",
+        "items": [{ "widget": chain.widget, "note": "kept", "size": "large" }]
+    });
+    let saved = harness
+        .replaced(
+            "dashboards",
+            "stored_board",
+            "Stored board",
+            resized.clone(),
+        )
+        .await;
+    assert_eq!(saved.status(), StatusCode::NO_CONTENT, "resize");
+    let read = harness.get_json("/v1/dashboards/stored_board").await;
+    assert_eq!(read.json().await["body"], resized);
+}
+
+#[tokio::test]
 async fn a_dashboard_is_removed_even_though_widgets_point_into_it() {
-    // Nothing holds a dashboard, so it is always free to remove - and its
-    // widgets and metrics stay for the next one.
     let harness = TestHarness::new().await;
     let ids = harness.seed_chain().await;
 
@@ -843,8 +865,6 @@ async fn a_search_matches_a_name() {
 
 #[tokio::test]
 async fn a_search_matches_what_the_body_says() {
-    // "Which metrics read this field" is the question a catalogue is asked,
-    // and a name cannot answer it.
     let harness = TestHarness::new().await;
     harness.seed_chain().await;
     harness
@@ -1039,4 +1059,67 @@ async fn a_dashboard_stamp_is_utc_to_the_millisecond() {
         shape.is_ok() && stamp.len() == "2026-01-01T00:00:00.000Z".len(),
         "`{stamp}` should read YYYY-MM-DDTHH:mm:ss.sssZ"
     );
+}
+
+#[tokio::test]
+async fn a_replace_that_breaks_personal_settings_is_refused_with_its_reason() {
+    use crate::domain::personal::{
+        Direction, MetricFormat, PersonalSettings, PersonalSettingsStore as _, SettingsError,
+    };
+
+    let store = Arc::new(MemoryDefinitions::new());
+    let harness = TestHarness::build(true, &(store.clone() as Arc<dyn DefinitionStore>));
+    let per_reviewer = json!({
+        "table": "reviews",
+        "fields": [
+            { "column": "reviewer_email", "type": "string", "person": "email", "as_name": "reviewer" },
+            { "type": "int", "agg": "count", "as_name": "reviews" }
+        ],
+        "group_by": ["reviewer"]
+    });
+    let id = harness
+        .created("metrics", "Reviews", per_reviewer.clone())
+        .await;
+    let metric = DefinitionId::parse(&id).unwrap_or_else(|error| panic!("{error}"));
+    let set = store
+        .set_personal(
+            &metric,
+            Some(&PersonalSettings {
+                person_field: "reviewer".to_owned(),
+                value_field: "reviews".to_owned(),
+                unit: None,
+                format: MetricFormat::Number,
+                direction: Direction::HigherIsBetter,
+                description: "Reviews left in the period".to_owned(),
+            }),
+        )
+        .await;
+    assert!(matches!(set, Ok(true)), "{set:?}");
+
+    let refused = harness
+        .replaced(
+            "metrics",
+            &id,
+            "Reviews",
+            json!({
+                "table": "reviews",
+                "fields": [
+                    { "column": "repository", "type": "string", "as_name": "repository" },
+                    { "type": "int", "agg": "count", "as_name": "reviews" }
+                ],
+                "group_by": ["repository"]
+            }),
+        )
+        .await;
+
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let said = String::from_utf8_lossy(&refused.body);
+    let reason = SettingsError::NoPersonField("reviewer".to_owned()).to_string();
+    assert!(said.contains(&reason), "{said}");
+    let read = harness
+        .get_json(&format!("/v1/metrics/{id}"))
+        .await
+        .json()
+        .await;
+    assert_eq!(read["body"], per_reviewer);
 }

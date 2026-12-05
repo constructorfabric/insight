@@ -1,25 +1,20 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 
-import type { MetricDefinition, MetricRead, Widget } from "@/api/custom-client";
+import type {
+  MetricDefinition,
+  MetricRead,
+  TableColumn,
+  Widget,
+} from "@/api/custom-client";
 import { MetricName } from "@/components/custom/metric-name";
 import { Badge } from "@gears-frontx/ui-kit";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
+import { valueColumns } from "@/lib/custom/draws-bucket";
 import { metricSource } from "@/lib/custom/metric-source";
+import { formatLevel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/**
- * What a stored definition says, read back.
- *
- * The catalogue pages and a widget's drilldown show the same thing — the query
- * as it is stored — so they render it from here rather than each having its own
- * idea of what a metric looks like.
- */
-
-/**
- * Where a field or a condition reads from, as the body spells it: a declared
- * field over a dataset; a column, or a JSON key inside one, over a table.
- */
 function source(read: MetricRead): string {
   if (read.field !== undefined) return read.field;
   if (read.json !== undefined) {
@@ -29,20 +24,16 @@ function source(read: MetricRead): string {
   return read.column ?? "";
 }
 
-/**
- * One field, as the query reads it.
- *
- * A `count` naming no field counts the records rather than anything in them,
- * which is why the parentheses can be empty.
- */
 function reads(field: MetricDefinition["fields"][number]): string {
   const read = source(field);
-  const applied = field.agg ? `${field.agg}(${read})` : read;
+  const agg =
+    field.agg === "percentile" && field.p !== undefined
+      ? `p${formatLevel(field.p)}`
+      : field.agg;
+  const applied = agg ? `${agg}(${read})` : read;
 
   return `${applied} as ${field.as_name}`;
 }
-
-/** What the metric reads, named as the body names it. */
 
 export function MetricSummary({
   definition,
@@ -94,7 +85,6 @@ export function MetricSummary({
   );
 }
 
-/** What the row beside the metric is called, per kind. */
 function drawnLabel(widget: Widget): string {
   switch (widget.type) {
     case "table":
@@ -103,22 +93,70 @@ function drawnLabel(widget: Widget): string {
       return "Value";
     case "pie":
       return "Slices";
-    default:
+    case "heatmap":
+      return "Cells";
+    case "funnel":
+      return "Stages";
+    case "treemap":
+      return "Tiles";
+    case "scatter":
+      return "Points";
+    case "line":
+    case "area":
+    case "bar":
       return "Axes";
   }
 }
 
-/** The columns this widget reads, as it reads them. */
+function tableColumnText(column: TableColumn): string {
+  if (typeof column === "string") return column;
+  if (column.show === "sparkline") return `${column.column} as a sparkline`;
+  return `${column.column} as progress of ${column.of}`;
+}
+
+const parts = (named: [string, string | undefined][]) =>
+  named
+    .flatMap(([name, value]) => (value ? [`${name} ${value}`] : []))
+    .join(" · ");
+
 function drawn(widget: Widget): string {
   switch (widget.type) {
     case "table":
-      return widget.columns.join(", ");
+      return widget.columns.map(tableColumnText).join(", ");
     case "stat":
       return widget.label ? `${widget.value} as ${widget.label}` : widget.value;
     case "pie":
       return `${widget.label} by ${widget.value}`;
-    default:
-      return `x ${widget.x} · y ${widget.y}`;
+    case "heatmap":
+      return parts([
+        ["x", widget.x],
+        ["y", widget.y],
+        ["value", widget.value],
+      ]);
+    case "funnel":
+      return widget.stages.join(", ");
+    case "treemap":
+      return parts([
+        ["label", widget.label],
+        ["value", widget.value],
+        ["group", widget.group],
+      ]);
+    case "scatter":
+      return parts([
+        ["x", widget.x],
+        ["y", widget.y],
+        ["size", widget.size],
+        ["series", widget.series],
+        ["label", widget.label],
+      ]);
+    case "line":
+    case "area":
+    case "bar":
+      return parts([
+        ["x", widget.x],
+        ["y", valueColumns(widget.y).join(", ")],
+        ["series", widget.series],
+      ]);
   }
 }
 
@@ -138,7 +176,7 @@ export function WidgetSummary({
         <Row label="Metric">
           {linkMetric ? (
             <Link
-              to="/portal/custom/metrics/$name"
+              to="/dashboards/metrics/$name"
               params={{ name: widget.metric }}
               className="underline decoration-dotted underline-offset-4"
             >

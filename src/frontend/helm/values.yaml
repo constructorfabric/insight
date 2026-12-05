@@ -3,7 +3,7 @@ replicaCount: 1
 podAnnotations: {}
 
 image:
-  repository: ghcr.io/constructorfabric/insight-frontend
+  repository: ghcr.io/hello1101n/insight-frontend
   tag: "" # MUST be set by the operator. No `:latest` default.
   pullPolicy: IfNotPresent
 
@@ -54,7 +54,12 @@ nav:
   # "Show planned sections" switch. A planned Dashboards catalogue
   # ("zone:custom/item:...") stays in its own group, muted, instead of moving.
   # A path in both lists is hidden.
-  planned: []
+  planned:
+    - "zone:people/item:scoring"
+
+metricsView:
+  # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.
+  defaultMetrics: []
 
 resources:
   requests:

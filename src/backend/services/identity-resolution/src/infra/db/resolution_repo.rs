@@ -1,40 +1,27 @@
-//! Operator-correction write store (MariaDB).
-//!
-//! Corrections append binding observations to `persons`. Nothing here updates
-//! or deletes a journal row, and nothing here rebuilds `org_chart`: that stays
-//! the persons-seed's to own, on its own schedule, the way the ClickHouse
-//! mirror already works. The journal is the source of truth and
-//! every read path — the correction verbs, the review queue, the history —
-//! reads it directly, so a correction is visible the moment it commits.
-
 use std::collections::{HashMap, HashSet};
 
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, Statement,
-    TransactionTrait, Value,
+    AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, IsolationLevel, RuntimeErr,
+    SqlxMySqlError, Statement, TransactionTrait, Value,
 };
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::tenant_of;
 use crate::domain::provenance::Provenance;
 use crate::domain::resolution::{BINDING_VALUE_TYPE, BindingRow};
-use crate::domain::seed::{KnownBinding, SourceAccountKey};
+use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
 
-/// Ceiling for a request handler's whole-tenant read, which holds every row it
-/// gets in memory. Paired with the evidence fold's own cap: the review can only
-/// look up accounts the fold reported, so bindings past that many are unusable
-/// anyway. Reaching it truncates what the operator sees and is reported, not
-/// passed off as a complete answer.
+use super::sql_named::bind_named;
+
 pub const MAX_TENANT_BINDINGS: u64 = 200_000;
 
-/// How much of the tenant a whole-tenant read may return.
+const MYSQL_ER_LOCK_WAIT_TIMEOUT: u16 = 1205;
+const MYSQL_ER_LOCK_DEADLOCK: u16 = 1213;
+
 #[derive(Debug, Clone, Copy)]
 pub enum Ceiling {
-    /// Stop after this many and say so. For a reader that can honestly show a
-    /// prefix — a console page, a rate with a "partial" flag beside it.
     Bounded(u64),
-    /// Every binding, whatever it costs. For a batch whose decisions are wrong
-    /// without them: one missed binding and it mints a second person for an
-    /// account that already has one.
     Unbounded,
 }
 
@@ -47,28 +34,15 @@ impl Ceiling {
     }
 }
 
-/// How many accounts one statement may name.
-///
-/// INVARIANT: keep this small. A statement's cost grows faster than the number
-/// of accounts it names, so raising it to save round trips trades a cheap cost
-/// for an expensive one.
 pub(crate) const LOOKUP_CHUNK: usize = 100;
 
-/// Which accounts a binding read covers — the one difference between the two
-/// readers below, kept a value so a caller cannot hand the query a fragment.
 #[derive(Debug, Clone, Copy)]
 enum Scope {
-    /// These many accounts, named as a bound tuple list.
     Named(usize),
-    /// Every account of the tenant, up to a bound [`Ceiling`].
     WholeTenant,
 }
 
-/// The latest `value_type='id'` observation per account, with its author so the
-/// caller can tell an operator decision from an automatic one.
 fn current_bindings_sql(scope: Scope) -> String {
-    // Ordering only where the ceiling can cut: a bounded read has to return the
-    // same prefix twice, or the queue's counts would move with no data change.
     let (accounts, page) = match scope {
         Scope::Named(count) => (
             format!(
@@ -112,22 +86,12 @@ fn current_bindings_sql(scope: Scope) -> String {
     )
 }
 
-/// Current binding of each requested account. Accounts never observed are simply
-/// absent.
-///
-/// For a handful of accounts — a verb's targets, a page of the listing. A caller
-/// after most of the tenant reads it whole instead
-/// ([`current_bindings_in_tenant`]), because a statement's cost grows faster
-/// than the number of accounts it names.
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored id column is not 16 bytes.
 pub async fn current_bindings(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     accounts: &[SourceAccountKey],
 ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
+    let tenant_id = tenant_of(ctx)?;
     let mut map = HashMap::with_capacity(accounts.len());
     for chunk in accounts.chunks(LOOKUP_CHUNK) {
         let sql = current_bindings_sql(Scope::Named(chunk.len()));
@@ -153,37 +117,18 @@ pub async fn current_bindings(
     Ok(map)
 }
 
-/// Every account's current binding in the tenant, and whether the ceiling cut
-/// the read.
 #[derive(Debug, Default)]
 pub struct BindingSnapshot {
     pub by_account: HashMap<SourceAccountKey, KnownBinding>,
-    /// [`MAX_TENANT_BINDINGS`] was reached: these are a prefix of the tenant's
-    /// bindings, so anything derived from them describes a prefix too.
     pub truncated: bool,
 }
 
-/// Current binding of every account in the tenant — for the callers that ask
-/// about all of them: the review surface, and the persons-seed.
-///
-/// INVARIANT: this answers exactly what naming every account would, plus
-/// accounts nobody asked about. The filter it drops sits on the ranking's own
-/// partition key, so removing it cannot change which observation wins for an
-/// account — only which accounts appear. A caller that must not see beyond its
-/// own keys looks them up rather than iterating the map.
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored id column is not 16 bytes.
 pub async fn current_bindings_in_tenant(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     ceiling: Ceiling,
 ) -> anyhow::Result<BindingSnapshot> {
-    // Ask for one row past the ceiling: its presence is what says another row
-    // exists. Counting the rows against the ceiling instead calls a read that
-    // ended exactly on it truncated, and a caller that refuses to answer on
-    // truncation would then refuse a complete answer.
+    let tenant_id = tenant_of(ctx)?;
     let probe = ceiling.rows().saturating_add(1);
     let mut rows = db
         .query_all_raw(Statement::from_sql_and_values(
@@ -230,7 +175,7 @@ fn collect_bindings(
             },
             KnownBinding {
                 person_id: Uuid::from_slice(&person_id)?,
-                author_person_id: Uuid::from_slice(&author_person_id)?,
+                author: Author::from_wire(Uuid::from_slice(&author_person_id)?),
                 provenance: Provenance::of_reason(reason.as_deref()),
             },
         );
@@ -238,15 +183,9 @@ fn collect_bindings(
     Ok(())
 }
 
-/// Accounts currently bound to a person (latest binding wins). The merge verb
-/// reads this to know what to rebind.
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored id column is not 16 bytes.
 pub async fn accounts_of_person(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<Vec<SourceAccountKey>> {
     const SQL: &str = r"
@@ -270,6 +209,7 @@ pub async fn accounts_of_person(
         WHERE rn = 1 AND person_id = ?
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -295,20 +235,15 @@ pub async fn accounts_of_person(
     Ok(accounts)
 }
 
-/// Whether the tenant's journal knows this person at all — a correction may not
-/// invent a target out of thin air.
-///
-/// # Errors
-///
-/// Returns an error if the query fails.
 pub async fn person_exists(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<bool> {
     const SQL: &str =
         "SELECT 1 AS hit FROM persons WHERE insight_tenant_id = ? AND person_id = ? LIMIT 1";
 
+    let tenant_id = tenant_of(ctx)?;
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -322,53 +257,11 @@ pub async fn person_exists(
     Ok(row.is_some())
 }
 
-/// Append binding observations in one transaction. Returns the number of rows
-/// actually appended (a re-emitted identical observation is ignored by the
-/// natural key).
-///
-/// The tenant's `org_chart` is deliberately NOT rebuilt here. The rebuild is
-/// whole-tenant — it deletes and re-derives the edges from the entire journal
-/// — and it grows far worse than linearly, so putting it in a request path
-/// makes one operator decision cost minutes on a large tenant. It also buys
-/// nothing: a correction appends only `value_type='id'` rows, while `org_chart`
-/// is derived from the parent, status and e-mail observations a correction
-/// never touches. It stays the seed's to refresh on its own schedule, like the
-/// ClickHouse mirror.
-///
-/// # Errors
-///
-/// Returns an error if any statement fails; the transaction is rolled back.
-/// Append one binding ONLY IF the account has none yet, in a single statement.
-///
-/// The login bootstrap cannot check-then-write: between the two an operator's
-/// exclusion or the seed's own link can land, and because the binding in force
-/// is the LATEST row, an automation row written after it would silently
-/// override a human's decision. Making "nobody has decided this account" part
-/// of the same statement as the insert removes the window — the condition is
-/// evaluated against the same snapshot that writes.
-///
-/// "Nobody has decided it" is scoped exactly as the login lookup scopes it —
-/// by (`source_type`, `value_id`), across every tenant and connector instance.
-/// Narrowing the guard to the instance the evidence names would leave the
-/// decisions it is meant to protect invisible: an exclusion recorded before a
-/// connector was re-registered lives under the OLD instance id, while the
-/// lookup that answers "who is in force" ignores the instance entirely — so a
-/// narrow guard would write, and the fresh row would win.
-///
-/// The inner derived table is not decoration: MariaDB refuses a bare subquery
-/// on the INSERT's own target, and materialising it is what makes the
-/// self-reference legal.
-///
-/// Returns whether the row was written. `false` means somebody else had
-/// already decided the account, and the caller must read what they decided
-/// rather than assume its own row is in force.
-///
-/// # Errors
-///
-/// Returns an error if the statement fails.
+/// MariaDB refuses a bare subquery on the INSERT's own target; the inner derived
+/// table is what makes the self-reference legal.
 pub async fn append_binding_if_unbound(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     row: &BindingRow,
 ) -> anyhow::Result<bool> {
     const SQL: &str = r"
@@ -377,26 +270,25 @@ pub async fn append_binding_if_unbound(
              value_id, value_full_text, value, person_id, author_person_id, reason,
              created_at)
         SELECT * FROM (
-            SELECT 'id' AS c1, ? AS c2, ? AS c3, ? AS c4, ? AS c5,
-                   NULL AS c6, NULL AS c7, ? AS c8, ? AS c9, ? AS c10, ? AS c11
+            SELECT 'id' AS c1, @source_type AS c2, @source_id AS c3, @tenant_id AS c4,
+                   @account_id AS c5, NULL AS c6, NULL AS c7, @person_id AS c8,
+                   @author_person_id AS c9, @reason AS c10, @created_at AS c11
         ) AS incoming
         WHERE NOT EXISTS (
             SELECT 1 FROM (
                 SELECT 1 FROM persons
                 WHERE value_type = 'id'
-                  AND insight_source_type = ?
-                  AND value_id = ?
+                  AND insight_source_type = @source_type
+                  AND value_id = @account_id
                 LIMIT 1
             ) AS decided
         )
     ";
 
-    // The isolation level is stated, not inherited: the guard's protection rests
-    // on the self-read seeing the same snapshot the insert writes into, and
-    // under READ COMMITTED that read does not lock, so an operator decision can
-    // slip between them. MariaDB defaults to REPEATABLE READ, which is what
-    // makes `INSERT ... SELECT` take a locking read — a deployment that changed
-    // the default must not silently weaken this.
+    let tenant_id = tenant_of(ctx)?;
+    // InnoDB's `INSERT ... SELECT` takes a locking read under REPEATABLE READ but not
+    // under READ COMMITTED, where an operator decision could slip between the guard's
+    // self-read and the insert, so the level is stated rather than inherited.
     let txn = db
         .begin_with_config(
             Some(IsolationLevel::RepeatableRead),
@@ -404,30 +296,29 @@ pub async fn append_binding_if_unbound(
         )
         .await?;
 
-    let statement = Statement::from_sql_and_values(
-        DbBackend::MySql,
+    let (sql, values) = bind_named(
         SQL,
-        [
-            row.account.source_type.clone().into(),
-            row.account.source_id.as_bytes().to_vec().into(),
-            tenant_id.as_bytes().to_vec().into(),
-            row.account.account_id.clone().into(),
-            row.person_id.as_bytes().to_vec().into(),
-            row.author_person_id.as_bytes().to_vec().into(),
-            row.reason.clone().into(),
-            row.created_at.into(),
-            row.account.source_type.clone().into(),
-            row.account.account_id.clone().into(),
+        &[
+            ("source_type", row.account.source_type.as_str().into()),
+            (
+                "source_id",
+                row.account.source_id.as_bytes().to_vec().into(),
+            ),
+            ("tenant_id", tenant_id.as_bytes().to_vec().into()),
+            ("account_id", row.account.account_id.as_str().into()),
+            ("person_id", row.person_id.as_bytes().to_vec().into()),
+            (
+                "author_person_id",
+                row.author_person_id.as_bytes().to_vec().into(),
+            ),
+            ("reason", row.reason.as_str().into()),
+            ("created_at", row.created_at.into()),
         ],
-    );
+    )?;
+    let statement = Statement::from_sql_and_values(DbBackend::MySql, &sql, values);
 
     let result = match txn.execute_raw(statement).await {
         Ok(result) => result,
-        // A lock conflict here means another login is writing THIS account
-        // right now. "We did not write" is the truthful answer, and the
-        // caller's read-back then reports whatever the winner decided —
-        // whereas surfacing it would put a 500 on the login screen for a
-        // condition the design already handles.
         Err(e) if is_lock_conflict(&e) => {
             tracing::info!(
                 source_type = %row.account.source_type,
@@ -445,23 +336,28 @@ pub async fn append_binding_if_unbound(
     Ok(result.rows_affected() > 0)
 }
 
-/// Whether MariaDB refused the statement because another transaction held the
-/// rows: deadlock (1213) or lock-wait timeout (1205).
-///
-/// Classified from the message for the same reason `MissingRelation` does it
-/// for ClickHouse — the driver surfaces the server's code in the text and
-/// exposes no typed variant for either condition.
-fn is_lock_conflict(error: &sea_orm::DbErr) -> bool {
-    let message = error.to_string();
-    message.contains("1213")
-        || message.contains("1205")
-        || message.contains("Deadlock found")
-        || message.contains("Lock wait timeout exceeded")
+pub(super) fn is_lock_conflict(error: &DbErr) -> bool {
+    let (DbErr::Exec(RuntimeErr::SqlxError(sqlx_error))
+    | DbErr::Query(RuntimeErr::SqlxError(sqlx_error))) = error
+    else {
+        return false;
+    };
+    let sea_orm::sqlx::Error::Database(database_error) = sqlx_error.as_ref() else {
+        return false;
+    };
+
+    database_error
+        .try_downcast_ref::<SqlxMySqlError>()
+        .is_some_and(|mysql_error| is_lock_conflict_number(mysql_error.number()))
+}
+
+fn is_lock_conflict_number(number: u16) -> bool {
+    matches!(number, MYSQL_ER_LOCK_DEADLOCK | MYSQL_ER_LOCK_WAIT_TIMEOUT)
 }
 
 pub async fn append_bindings(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     rows: &[BindingRow],
 ) -> anyhow::Result<u64> {
     const INSERT_PREFIX: &str = "INSERT IGNORE INTO persons \
@@ -471,6 +367,7 @@ pub async fn append_bindings(
     const ROW_TUPLE: &str = "(?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)";
     const INSERT_CHUNK: usize = 500;
 
+    let tenant_id = tenant_of(ctx)?;
     let txn = db.begin().await?;
 
     let mut appended = 0u64;
@@ -507,8 +404,6 @@ pub async fn append_bindings(
     Ok(appended)
 }
 
-/// One appended observation in an account's history — what the explain surface
-/// shows: who bound it where, when, and why.
 #[derive(Debug, Clone)]
 pub struct BindingHistoryRow {
     pub person_id: Uuid,
@@ -517,14 +412,9 @@ pub struct BindingHistoryRow {
     pub created_at: sea_orm::prelude::DateTime,
 }
 
-/// Every binding observation ever recorded for one account, newest first.
-///
-/// # Errors
-///
-/// Returns an error if the query fails or a stored id column is not 16 bytes.
 pub async fn binding_history(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     account: &SourceAccountKey,
 ) -> anyhow::Result<Vec<BindingHistoryRow>> {
     const SQL: &str = r"
@@ -538,6 +428,7 @@ pub async fn binding_history(
         ORDER BY created_at DESC, id DESC
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -565,19 +456,9 @@ pub async fn binding_history(
     Ok(history)
 }
 
-/// Which of these exact observations the journal holds.
-///
-/// Identity is the whole natural key including the author and the instant, not
-/// just "the account points at this person": a confirmation appends an
-/// operator-authored row over an automatic binding to the SAME person, so
-/// asking about the person alone cannot tell a landed row from a refused one.
-///
-/// # Errors
-///
-/// Returns an error if the query fails.
 pub async fn present_rows(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     rows: &[BindingRow],
 ) -> anyhow::Result<Vec<bool>> {
     const SQL_PREFIX: &str = "SELECT insight_source_type, insight_source_id, value_id, \
@@ -589,6 +470,7 @@ pub async fn present_rows(
     const ROW_TUPLE: &str = "(?, ?, ?, ?, ?, ?)";
     const PRESENCE_CHUNK: usize = 200;
 
+    let tenant_id = tenant_of(ctx)?;
     let mut found: HashSet<(String, Uuid, String, Uuid, Uuid, sea_orm::prelude::DateTime)> =
         HashSet::new();
 
@@ -649,56 +531,42 @@ pub async fn present_rows(
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{DbErr, RuntimeErr};
+    use std::sync::Arc;
 
     use super::*;
 
-    /// A lock conflict is not a fault to surface: it means another login is
-    /// writing this very account, and the caller's read-back is what resolves
-    /// it. Misclassifying either code puts a 500 on the login screen instead.
     #[test]
-    fn a_lock_conflict_is_told_apart_from_a_real_failure() {
-        for (case, message, expected) in [
+    fn only_deadlock_and_lock_wait_timeout_numbers_are_lock_conflicts() {
+        for (number, expected) in [(1213, true), (1205, true), (1062, false), (1064, false)] {
+            assert_eq!(
+                is_lock_conflict_number(number),
+                expected,
+                "misclassified MySQL error {number}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_without_a_mysql_error_number_is_not_a_lock_conflict() {
+        for (case, error) in [
             (
-                "deadlock, by code",
-                "Execution Error: error returned from database: 1213 (40001): \
-                 Deadlock found when trying to get lock; try restarting transaction",
-                true,
+                "lock wording outside a database error",
+                DbErr::Exec(RuntimeErr::Internal(
+                    "1213 (40001): Deadlock found when trying to get lock".to_owned(),
+                )),
             ),
             (
-                "lock-wait timeout, by code",
-                "Execution Error: error returned from database: 1205 (HY000): \
-                 Lock wait timeout exceeded; try restarting transaction",
-                true,
+                "a dead connection",
+                DbErr::Conn(RuntimeErr::Internal("closed".to_owned())),
             ),
             (
-                "deadlock, wording only",
-                "Deadlock found when trying to get lock",
-                true,
-            ),
-            (
-                "lock-wait timeout, wording only",
-                "Lock wait timeout exceeded",
-                true,
-            ),
-            (
-                "a duplicate key is NOT a lock conflict",
-                "error returned from database: 1062 (23000): Duplicate entry for key 'PRIMARY'",
-                false,
-            ),
-            (
-                "a syntax error is NOT a lock conflict",
-                "error returned from database: 1064 (42000): You have an error in your SQL syntax",
-                false,
-            ),
-            (
-                "a dead connection is NOT a lock conflict",
-                "Connection Error: closed",
-                false,
+                "a pool timeout",
+                DbErr::Exec(RuntimeErr::SqlxError(Arc::new(
+                    sea_orm::sqlx::Error::PoolTimedOut,
+                ))),
             ),
         ] {
-            let error = DbErr::Exec(RuntimeErr::Internal(message.to_owned()));
-            assert_eq!(is_lock_conflict(&error), expected, "misclassified: {case}");
+            assert!(!is_lock_conflict(&error), "misclassified: {case}");
         }
     }
 }

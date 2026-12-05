@@ -1,19 +1,33 @@
-//! End-to-end tests against the built binary (routegen `tests/cli.rs`
-//! precedent — llvm-cov instruments spawned binaries, so `main.rs` and the
-//! gear wiring count). Proves what unit tests cannot: the host boots with the
-//! minimal system-gear set, `/healthz` stays public, `/v1` is bearer-guarded,
-//! an invalid config refuses to start, and a real repository is cloned and
-//! served over HTTP.
-
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use toolkit_security::crypto::mac::HmacSha256;
+
 type R = Result<(), Box<dyn std::error::Error>>;
 
 const TOKEN: &str = "boot-t0ken";
+const TENANT: &str = "00000000-0000-0000-0000-00000000000a";
+const SOURCE: &str = "source-1";
+
+fn scope_token(signing_key: &str) -> String {
+    let Ok(key) = HmacSha256::new(signing_key.as_bytes()) else {
+        panic!("test key must be usable")
+    };
+    let header = B64.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+    let claims = B64.encode(format!(
+        r#"{{"aud":"git-cli-proxy","source_id":"{SOURCE}","tenant_id":"{TENANT}"}}"#
+    ));
+    let signed = format!("{header}.{claims}");
+    let Ok(tag) = key.sign(signed.as_bytes()) else {
+        panic!("test signing must work")
+    };
+    format!("{signed}.{}", B64.encode(tag))
+}
 
 struct Server {
     child: Child,
@@ -107,7 +121,7 @@ fn spawn_server_with(
 }
 
 async fn wait_healthy(port: u16) -> R {
-    let client = reqwest::Client::new();
+    let client = http_client();
     let url = format!("http://127.0.0.1:{port}/healthz");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -123,13 +137,9 @@ async fn wait_healthy(port: u16) -> R {
     }
 }
 
-/// A fixture origin with partial-clone enabled, as a real vendor offers.
 fn fixture_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join("origin");
     std::fs::create_dir_all(&origin)?;
-    // Explicit, distinct commit dates: the walk orders by (committed
-    // instant, sha), so same-second commits would order by sha and
-    // make the assertions depend on hash values.
     let script = "git init -q -b main . && \
          git config uploadpack.allowFilter true && \
          git config uploadpack.allowAnySHA1InWant true && \
@@ -160,7 +170,6 @@ fn fixture_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     Ok(format!("file://{}", origin.display()))
 }
 
-/// A default branch plus a side branch that was never merged into it.
 fn branching_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join("branching");
     std::fs::create_dir_all(&origin)?;
@@ -196,8 +205,6 @@ fn branching_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     Ok(format!("file://{}", origin.display()))
 }
 
-/// A history where one commit copies a file verbatim while modifying the
-/// original — the shape `-C` detects and `-M` alone reports as an addition.
 fn copying_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join("copying");
     std::fs::create_dir_all(&origin)?;
@@ -231,8 +238,6 @@ fn copying_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     Ok(format!("file://{}", origin.display()))
 }
 
-/// A superproject holding a submodule. The gitlink's object id is a commit in
-/// the inner repository, which the outer origin has never heard of.
 fn submodule_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let inner = root.join("inner");
     let outer = root.join("outer");
@@ -281,9 +286,6 @@ fn submodule_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     Ok(format!("file://{}", outer.display()))
 }
 
-/// An origin whose filenames exercise every spelling git C-quotes: a quote, a
-/// backslash, a tab, a non-ASCII byte, a space, and a path holding the ` b/`
-/// sequence that a `diff --git` header cannot resolve on its own.
 fn awkward_paths_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join("awkward");
     std::fs::create_dir_all(&origin)?;
@@ -321,10 +323,6 @@ fn awkward_paths_origin(root: &Path) -> Result<String, Box<dyn std::error::Error
     Ok(format!("file://{}", origin.display()))
 }
 
-/// A history whose committer dates run BACKWARDS along ancestry — routine after
-/// a rebase, a cherry-pick, or a clock-skewed contributor. `git log --since` is
-/// a traversal cutoff, so any walk narrowed to a cursor date prunes the older
-/// parents and never reaches the commits behind them.
 fn skewed_origin(root: &Path, name: &str) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join(name);
     std::fs::create_dir_all(&origin)?;
@@ -361,22 +359,19 @@ fn skewed_origin(root: &Path, name: &str) -> Result<String, Box<dyn std::error::
     Ok(format!("file://{}", origin.display()))
 }
 
-/// Poll an endpoint until the cold clone finishes (the connector's 429 loop).
 async fn get_json(
     port: u16,
     path: &str,
     repo: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let client = reqwest::Client::new();
+    let client = http_client();
     let url = format!("http://127.0.0.1:{port}{path}");
     let deadline = Instant::now() + Duration::from_mins(1);
     loop {
         let response = client
             .get(&url)
             .query(&[("repo", repo)])
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "tenant-1")
-            .header("x-source-id", "source-1")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .send()
@@ -402,7 +397,7 @@ async fn boots_and_enforces_bearer_auth() -> R {
     let server = spawn_server("auth", TOKEN)?;
     wait_healthy(server.port).await?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
 
     let health = client.get(format!("{base}/healthz")).send().await?;
@@ -425,15 +420,30 @@ async fn boots_and_enforces_bearer_auth() -> R {
         .await?;
     assert_eq!(wrong.status(), 401, "wrong token must be rejected");
 
-    let no_identity = client
+    let header_identity = client
         .get(format!("{base}/v1/branches?repo=x"))
         .bearer_auth(TOKEN)
+        .header("x-tenant-id", TENANT)
+        .header("x-source-id", "s")
+        .header("x-git-username", "u")
+        .header("x-git-token", "p")
+        .send()
+        .await?;
+    assert_eq!(
+        header_identity.status(),
+        401,
+        "the signing key plus identity headers is not a scope token"
+    );
+
+    let no_identity = client
+        .get(format!("{base}/v1/branches?repo=x"))
+        .bearer_auth(scope_token(TOKEN))
         .send()
         .await?;
     assert_eq!(
         no_identity.status(),
         400,
-        "the proxy token alone is not an identity"
+        "a scope token without git credentials is a bad request"
     );
     Ok(())
 }
@@ -444,18 +454,14 @@ async fn non_http_origins_are_refused_in_the_shipped_configuration() -> R {
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
 
-    // The fixture origin is a real, reachable repository — only its transport
-    // is refused, so a 400 here cannot be a false pass from an unreachable URL.
     for origin in [repo.as_str(), "ext::sh -c id", "/etc/passwd"] {
         let response = client
             .get(format!("{base}/v1/branches"))
             .query(&[("repo", origin)])
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "t")
-            .header("x-source-id", "s")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .send()
@@ -537,17 +543,14 @@ async fn paginates_commits_with_a_snapshot_bound_cursor() -> R {
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
 
-    // Warm the cache first so the paging requests do not race the clone.
     get_json(server.port, "/v1/commits", &repo).await?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let first_page: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str()), ("page_size", "1")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -571,9 +574,7 @@ async fn paginates_commits_with_a_snapshot_bound_cursor() -> R {
             ("page_size", "1"),
             ("page_token", token),
         ])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -611,7 +612,7 @@ async fn pagination_never_drops_commits_with_non_monotonic_dates() -> R {
         .collect();
     assert_eq!(expected.len(), 3, "the fixture has three commits");
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let mut seen: Vec<String> = Vec::new();
     let mut token: Option<String> = None;
@@ -624,9 +625,7 @@ async fn pagination_never_drops_commits_with_non_monotonic_dates() -> R {
         let page: serde_json::Value = client
             .get(format!("{base}/v1/commits"))
             .query(&params)
-            .bearer_auth(TOKEN)
-            .header("x-tenant-id", "tenant-1")
-            .header("x-source-id", "source-1")
+            .bearer_auth(scope_token(TOKEN))
             .header("x-git-username", "u")
             .header("x-git-token", "p")
             .send()
@@ -683,21 +682,16 @@ async fn a_commit_only_on_a_side_branch_is_not_in_the_default_branch() -> R {
 async fn since_returns_every_reachable_commit_at_or_after_it() -> R {
     let server = spawn_server("sincefilter", TOKEN)?;
     wait_healthy(server.port).await?;
-    // Ancestry: 08-03 (root) <- 08-01 <- 08-02. `git log --since` stops
-    // descending at the first commit older than the bound, so asking for
-    // >= 08-02 would reach only the tip and prune the 08-03 root behind it.
     let repo = skewed_origin(&server.dir, "sincefilter")?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     get_json(server.port, "/v1/commits", &repo).await?;
 
     let filtered: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str()), ("since", "2026-08-02T00:00:00Z")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -727,7 +721,6 @@ async fn since_returns_every_reachable_commit_at_or_after_it() -> R {
     Ok(())
 }
 
-/// A branch that exists only to be deleted, plus a tag pinning its tip.
 fn taggable_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join("taggable");
     std::fs::create_dir_all(&origin)?;
@@ -797,18 +790,14 @@ async fn a_deleted_branch_stops_being_enumerated_even_when_a_tag_pins_it() -> R 
         "the commit is reachable while the branch lives"
     );
 
-    // Delete the branch at origin. The tag still pins its tip — and a mirror
-    // refspec prunes refs/heads only, so `--all` would keep enumerating it.
     run_in(&server.dir.join("taggable"), "git branch -qD doomed")?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let after: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str())])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .header("x-max-staleness", "0")
@@ -826,13 +815,64 @@ async fn a_deleted_branch_stops_being_enumerated_even_when_a_tag_pins_it() -> R 
 }
 
 #[tokio::test]
+async fn a_branch_replaced_by_one_nested_under_its_name_is_served() -> R {
+    let server = spawn_server("nestedbranch", TOKEN)?;
+    wait_healthy(server.port).await?;
+    let repo = taggable_origin(&server.dir)?;
+    let origin = server.dir.join("taggable");
+    let client = http_client();
+    let base = format!("http://127.0.0.1:{}", server.port);
+    let branches = || async {
+        client
+            .get(format!("{base}/v1/branches"))
+            .query(&[("repo", repo.as_str())])
+            .bearer_auth(scope_token(TOKEN))
+            .header("x-git-username", "u")
+            .header("x-git-token", "p")
+            .header("x-max-staleness", "0")
+            .send()
+            .await
+    };
+    let names = |v: &serde_json::Value| -> Vec<String> {
+        v["items"].as_array().map_or_else(Vec::new, |rows| {
+            rows.iter()
+                .filter_map(|r| r["name"].as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+    };
+
+    assert_eq!(branches().await?.status(), 200);
+
+    run_in(&origin, "git branch -qD doomed && git branch doomed/x main")?;
+    let renamed = branches().await?;
+    assert_eq!(
+        renamed.status(),
+        200,
+        "a nested rename must not fail the refresh"
+    );
+    let body: serde_json::Value = renamed.json().await?;
+    assert_eq!(names(&body), ["doomed/x", "main"], "{body}");
+
+    run_in(&origin, "git branch -qD doomed/x && git branch doomed main")?;
+    let reverted = branches().await?;
+    assert_eq!(
+        reverted.status(),
+        200,
+        "the reverse rename must not fail either"
+    );
+    let body: serde_json::Value = reverted.json().await?;
+    assert_eq!(names(&body), ["doomed", "main"], "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_fetch_that_changed_nothing_keeps_live_page_tokens_valid() -> R {
     let server = spawn_server("noopfetch", TOKEN)?;
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
     get_json(server.port, "/v1/commits", &repo).await?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let page = |token: Option<String>, staleness: &'static str| {
         let (client, base, repo) = (client.clone(), base.clone(), repo.clone());
@@ -847,9 +887,7 @@ async fn a_fetch_that_changed_nothing_keeps_live_page_tokens_valid() -> R {
             client
                 .get(format!("{base}/v1/commits"))
                 .query(&params)
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p")
                 .header("x-max-staleness", staleness)
@@ -864,8 +902,6 @@ async fn a_fetch_that_changed_nothing_keeps_live_page_tokens_valid() -> R {
         .ok_or("a truncated page must carry a cursor")?
         .to_owned();
 
-    // Force a refresh against an origin that has not moved — what a second
-    // stream of the same sync does routinely once the window lapses.
     let _ = page(None, "0").await?;
 
     let continued = page(Some(token), "300").await?;
@@ -879,9 +915,6 @@ async fn a_fetch_that_changed_nothing_keeps_live_page_tokens_valid() -> R {
 
 #[tokio::test]
 async fn file_changes_cover_every_branch_not_just_the_default() -> R {
-    // The CDK gitlab connector collects commits for all branches but file
-    // changes only for the default branch's head. The proxy must not inherit
-    // that: a side-branch commit has file rows like any other.
     let server = spawn_server("branchfiles", TOKEN)?;
     wait_healthy(server.port).await?;
     let repo = branching_origin(&server.dir)?;
@@ -912,9 +945,6 @@ async fn file_changes_cover_every_branch_not_just_the_default() -> R {
     Ok(())
 }
 
-/// Two commits whose TEXT order is the reverse of their chronological order:
-/// `%cI` keeps the committer's offset, so `10:00+02:00` (08:00Z) renders after
-/// `09:00Z` as text while being an hour earlier.
 fn mixed_timezone_origin(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let origin = root.join("timezones");
     std::fs::create_dir_all(&origin)?;
@@ -955,7 +985,7 @@ async fn an_interrupted_sync_resumes_without_losing_a_commit() -> R {
     let repo = mixed_timezone_origin(&server.dir)?;
     get_json(server.port, "/v1/commits", &repo).await?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let ask = |params: Vec<(String, String)>| {
         let (client, base) = (client.clone(), base.clone());
@@ -963,9 +993,7 @@ async fn an_interrupted_sync_resumes_without_losing_a_commit() -> R {
             client
                 .get(format!("{base}/v1/commits"))
                 .query(&params)
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p")
                 .send()
@@ -975,7 +1003,6 @@ async fn an_interrupted_sync_resumes_without_losing_a_commit() -> R {
         }
     };
 
-    // One page, then the sync dies — exactly what a 429 or a restart does.
     let first = ask(vec![
         ("repo".to_owned(), repo.clone()),
         ("page_size".to_owned(), "1".to_owned()),
@@ -993,7 +1020,6 @@ async fn an_interrupted_sync_resumes_without_losing_a_commit() -> R {
             .to_owned(),
     ];
 
-    // The connector resumes from the cursor it checkpointed.
     let resumed = ask(vec![
         ("repo".to_owned(), repo.clone()),
         ("since".to_owned(), checkpoint.clone()),
@@ -1025,14 +1051,12 @@ async fn a_page_token_from_another_repository_is_refused() -> R {
     get_json(server.port, "/v1/commits", &mine).await?;
     get_json(server.port, "/v1/commits", &theirs).await?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let first: serde_json::Value = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", mine.as_str()), ("page_size", "1")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -1043,8 +1067,6 @@ async fn a_page_token_from_another_repository_is_refused() -> R {
         .as_str()
         .ok_or("a truncated page must carry a cursor")?;
 
-    // Both repositories are warm at generation 1, so nothing but the entry
-    // binding stands between this token and the wrong repository's history.
     let replayed = client
         .get(format!("{base}/v1/commits"))
         .query(&[
@@ -1052,9 +1074,7 @@ async fn a_page_token_from_another_repository_is_refused() -> R {
             ("page_size", "1"),
             ("page_token", token),
         ])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -1078,7 +1098,7 @@ async fn sha_filter_selects_one_commit_across_both_endpoints() -> R {
     let target = items[1]["sha"].as_str().ok_or("no sha")?.to_owned();
     let prefix = &target[..8];
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let ask = |path: &str, sha: String| {
         let url = format!("{base}{path}");
@@ -1088,9 +1108,7 @@ async fn sha_filter_selects_one_commit_across_both_endpoints() -> R {
             client
                 .get(url)
                 .query(&[("repo", repo.as_str()), ("sha", sha.as_str())])
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p")
                 .send()
@@ -1116,9 +1134,7 @@ async fn sha_filter_selects_one_commit_across_both_endpoints() -> R {
     let rejected = client
         .get(format!("{base}/v1/commits"))
         .query(&[("repo", repo.as_str()), ("sha", "nothex")])
-        .bearer_auth(TOKEN)
-        .header("x-tenant-id", "tenant-1")
-        .header("x-source-id", "source-1")
+        .bearer_auth(scope_token(TOKEN))
         .header("x-git-username", "u")
         .header("x-git-token", "p")
         .send()
@@ -1133,7 +1149,6 @@ async fn branches_honour_page_size_and_paginate_by_name() -> R {
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
 
-    // Six branches: enough that an unpaginated response is visibly wrong.
     let script = ["b1", "b2", "b3", "b4", "b5"]
         .map(|name| format!("git branch {name}"))
         .join(" && ");
@@ -1151,7 +1166,7 @@ async fn branches_honour_page_size_and_paginate_by_name() -> R {
 
     get_json(server.port, "/v1/branches", &repo).await?;
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let base = format!("http://127.0.0.1:{}", server.port);
     let page = |token: Option<String>| {
         let client = client.clone();
@@ -1161,9 +1176,7 @@ async fn branches_honour_page_size_and_paginate_by_name() -> R {
             let mut request = client
                 .get(format!("{base}/v1/branches"))
                 .query(&[("repo", repo.as_str()), ("page_size", "2")])
-                .bearer_auth(TOKEN)
-                .header("x-tenant-id", "tenant-1")
-                .header("x-source-id", "source-1")
+                .bearer_auth(scope_token(TOKEN))
                 .header("x-git-username", "u")
                 .header("x-git-token", "p");
             if let Some(token) = token {
@@ -1266,8 +1279,6 @@ async fn a_file_row_carries_the_name_git_has_on_disk() -> R {
         );
     }
 
-    // The patch text is keyed by the same name, or it silently detaches from
-    // the row it belongs to.
     for row in rows {
         let name = row["filename"].as_str().unwrap_or_default();
         assert!(
@@ -1280,10 +1291,6 @@ async fn a_file_row_carries_the_name_git_has_on_disk() -> R {
 
 #[tokio::test]
 async fn a_submodule_does_not_force_a_repository_out_of_the_blobless_cache() -> R {
-    // The gitlink id belongs to the submodule. Requesting it from the
-    // superproject's origin fails with "not our ref", which this service reads
-    // as an origin refusing promisor wants and answers with a permanent full
-    // clone of the whole repository.
     let server = spawn_server("submodule", TOKEN)?;
     wait_healthy(server.port).await?;
     let repo = submodule_origin(&server.dir)?;
@@ -1311,8 +1318,6 @@ async fn a_submodule_does_not_force_a_repository_out_of_the_blobless_cache() -> 
 
 #[tokio::test]
 async fn a_copied_file_reports_the_status_the_contract_lists() -> R {
-    // The contract lists `copied`; git emits a `C` status only under `-C`,
-    // never under `-M` alone, where the row would come back as `added`.
     let server = spawn_server("copying", TOKEN)?;
     wait_healthy(server.port).await?;
     let repo = copying_origin(&server.dir)?;
@@ -1337,10 +1342,6 @@ async fn a_copied_file_reports_the_status_the_contract_lists() -> R {
 
 #[tokio::test]
 async fn a_deleted_index_changes_nothing_a_caller_can_see() -> R {
-    // The index is a cache of the two whole-history walks, and the walks stay
-    // as the fallback. Deleting it mid-flight must leave the response
-    // byte-identical — otherwise a failed index build would silently change
-    // what bronze receives.
     let server = spawn_server("index-fallback", TOKEN)?;
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
@@ -1382,10 +1383,6 @@ async fn a_deleted_index_changes_nothing_a_caller_can_see() -> R {
 
 #[tokio::test]
 async fn the_index_is_what_a_page_actually_reads() -> R {
-    // The fallback test proves deleting the index changes nothing; this one
-    // proves the index is not dead weight. A row removed from a VALID index
-    // must disappear from the response — if it did not, every page would be
-    // silently paying the whole-history walk the index exists to remove.
     let server = spawn_server("index-live", TOKEN)?;
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
@@ -1408,8 +1405,6 @@ async fn the_index_is_what_a_page_actually_reads() -> R {
             {
                 continue;
             }
-            // Drop one ROW and restate the trailer: the count is what lets
-            // the reader tell a deliberate edit from crash truncation.
             let text = std::fs::read_to_string(file.path())?;
             let mut lines: Vec<&str> = text.lines().collect();
             let trailer = lines.pop().ok_or("index must have a trailer")?;
@@ -1431,9 +1426,6 @@ async fn the_index_is_what_a_page_actually_reads() -> R {
         "a clipped index must clip the response, or the index is not being read"
     );
 
-    // Crash truncation — a dropped tail with a now-wrong trailer — must NOT
-    // clip the response: the reader detects it, drops the file, and the live
-    // walk serves the full history.
     for entry in std::fs::read_dir(server.dir.join("data").join("repos"))? {
         let info = entry?.path().join("repo.git").join("info");
         let Ok(files) = std::fs::read_dir(&info) else {
@@ -1460,4 +1452,11 @@ async fn the_index_is_what_a_page_actually_reads() -> R {
         "a truncated index must fall back to the live walk, never serve short history"
     );
     Ok(())
+}
+
+/// A plain test client on the same TLS stack as production clients.
+fn http_client() -> reqwest::Client {
+    insight_http_client::client_builder()
+        .and_then(|builder| Ok(builder.build()?))
+        .unwrap_or_else(|error| panic!("a client builds: {error}"))
 }

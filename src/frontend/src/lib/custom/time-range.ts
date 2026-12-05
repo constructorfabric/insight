@@ -1,18 +1,12 @@
-/**
- * The windows a custom dashboard can be read over.
- *
- * The token is what crosses the wire and sits in the URL; the label is only
- * ever shown. The server resolves every token against the clock, so nothing
- * here computes a date — a custom interval is passed on as the two dates the
- * reader picked.
- */
-
 import { parseISOCalendarDate } from "@/api/period-to-date-range";
+
+import rangeGrains from "./range-grains.json";
+
+export type Grain = "hour" | "day" | "week" | "month";
 
 export interface RangePreset {
   token: string;
   label: string;
-  /** What a phone-width picker shows in its place. */
   short: string;
 }
 
@@ -33,7 +27,6 @@ export interface DateInterval {
   to: string;
 }
 
-/** The two dates a custom range names, or nothing when it names a preset. */
 export function toInterval(token: string): DateInterval | undefined {
   const parts = token.split("/");
   if (parts.length !== 2) return undefined;
@@ -45,12 +38,6 @@ export function toInterval(token: string): DateInterval | undefined {
   return { from, to };
 }
 
-/**
- * Whether the server would accept this as a range.
- *
- * The same check the handler makes, run here so a hand-edited URL degrades to
- * the board's default instead of a 400.
- */
 export function isRangeToken(token: string): boolean {
   return LABELS.has(token) || toInterval(token) !== undefined;
 }
@@ -65,4 +52,36 @@ export function rangeLabel(token: string): string {
 
 export function toRangeToken({ from, to }: DateInterval): string {
   return `${from}/${to}`;
+}
+
+interface RangeGrains {
+  presets: Record<string, Grain>;
+  interval_days: { days: number; grain: Grain }[];
+}
+
+// INVARIANT: a test in insight-v3-core applies the rule of bucketGrain to this table and compares each grain with the service.
+const RANGE_GRAINS = rangeGrains as RangeGrains;
+
+const PRESET_GRAINS = new Map(Object.entries(RANGE_GRAINS.presets));
+
+const INTERVAL_GRAINS = RANGE_GRAINS.interval_days;
+
+const DAY_MS = 86_400_000;
+
+export function bucketGrain(range: string): Grain | undefined {
+  const preset = PRESET_GRAINS.get(range);
+  if (preset) return preset;
+
+  const interval = toInterval(range);
+  if (!interval) return undefined;
+
+  const span = (Date.parse(interval.to) - Date.parse(interval.from)) / DAY_MS;
+  const edge =
+    INTERVAL_GRAINS.find(({ days }) => span <= days) ?? INTERVAL_GRAINS.at(-1);
+  return edge?.grain;
+}
+
+// INVARIANT: a metric that fixes its grain buckets by it whatever the range, as the service does.
+export function dailyBuckets(range: string | undefined, fixed?: Grain): boolean {
+  return range !== undefined && (fixed ?? bucketGrain(range)) === "day";
 }

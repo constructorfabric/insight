@@ -46,8 +46,10 @@ STAND_SCRATCH_SOURCE_ID = "01900000-0000-7000-8000-00000000feed"
 TENANT_ENV = "TENANT_DEFAULT_ID"
 ANALYTICS_DB_ENV = "MARIADB_ANALYTICS_DB"
 IDENTITY_DB_ENV = "MARIADB_DB"
+CUSTOM_CATALOGUE_DB_ENV = "MARIADB_V3_DB"
 CROSS_TENANT_FIXTURE_ENV = "SEED_CROSS_TENANT_FIXTURE"
 SERVICE_PRINCIPALS_ENV = "SEED_SERVICE_PRINCIPALS"
+CONNECTOR_SCHEDULES_ENV = "SEED_CONNECTOR_SCHEDULES"
 FORCE_ENV = "SEED_FORCE"
 ANCHOR_ENV = "SEED_ANCHOR_DATE"
 MANIFEST_PATH_ENV = "SEED_MANIFEST_PATH"
@@ -122,7 +124,7 @@ def parse_tenant_id(env: Mapping[str, str]) -> str:
                 f"{TENANT_ENV} is not set. Every seeded row is scoped to a tenant, and "
                 "rows written under the wrong one are invisible to every login on the "
                 "stand. Set it to the tenant the stand authenticates against "
-                "(the chart's global.tenantDefaultId).",
+                "(the chart's authenticator.oidc.defaultTenantId).",
             )
         )
     try:
@@ -150,6 +152,16 @@ def parse_analytics_database(env: Mapping[str, str]) -> str:
             )
         )
     return raw
+
+
+def parse_custom_catalogue_database(env: Mapping[str, str]) -> str | None:
+    """The insight-v3-core database that receives the custom catalogue, or None.
+
+    The catalogue is opt-in. The compose stack names the database, and the
+    `analytics` step then writes the catalogue into it. A stand that does not
+    run insight-v3-core leaves the variable empty, and the step writes nothing.
+    """
+    return (env.get(CUSTOM_CATALOGUE_DB_ENV) or "").strip() or None
 
 
 def parse_identity_database(env: Mapping[str, str]) -> str:
@@ -208,6 +220,15 @@ def service_principals_reachable(env: Mapping[str, str]) -> bool:
     address that answers nothing.
     """
     return parse_flag(env, SERVICE_PRINCIPALS_ENV, default=True)
+
+
+def connector_schedules_present(env: Mapping[str, str]) -> bool:
+    """Whether the stand holds the scratch connector instance the schedule tests edit.
+
+    False by default, because the seed does not write that instance.
+    `dev-compose.sh test-stand up` inserts it and turns the flag on.
+    """
+    return parse_flag(env, CONNECTOR_SCHEDULES_ENV, default=False)
 
 
 def force_enabled(env: Mapping[str, str]) -> bool:

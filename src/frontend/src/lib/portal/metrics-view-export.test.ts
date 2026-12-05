@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import i18n from "@/i18n";
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 
-import { metricsViewFilename, metricsViewMatrix } from "./metrics-view-export";
+import { LINES_KEY, withCombinedResults } from "@/lib/portal/metrics-view-combined";
+
+import { teamTimePeriods } from "@/lib/portal/metrics-team-time";
+
+import { metricsViewFilename, metricsViewMatrix, teamTimeMatrix } from "./metrics-view-export";
 
 const RANGE = { from: "2026-07-01", to: "2026-07-31" };
 const PERIOD = "2026-07-01 – 2026-07-31";
@@ -189,6 +193,84 @@ describe("metricsViewMatrix", () => {
     });
 
     expect(matrix.columns).toEqual(["Person", "Period"]);
+  });
+});
+
+describe("metricsViewMatrix Lines column", () => {
+  it("writes lines added and removed as one cell, in KLOC", () => {
+    const byKey = withCombinedResults(
+      new Map([
+        [
+          "git.default_branch_lines_added",
+          result("git.default_branch_lines_added", "Lines added", [["p-jane", 1500]]),
+        ],
+        [
+          "git.default_branch_lines_removed",
+          result("git.default_branch_lines_removed", "Lines removed", [["p-jane", 200]]),
+        ],
+      ]),
+    );
+
+    const matrix = metricsViewMatrix({
+      people: [jane],
+      keys: [LINES_KEY],
+      byKey,
+      roles: new Map(),
+      range: RANGE,
+    });
+
+    expect(matrix).toEqual({
+      columns: ["Person", "Period", "Lines (KLOC)"],
+      rows: [["Jane Doe", PERIOD, "+1.5 / −0.2"]],
+    });
+  });
+});
+
+describe("teamTimeMatrix Lines column", () => {
+  it("writes the team's lines added and removed as one cell per period, in KLOC", () => {
+    const lines = (added: Array<[string, number | null]>, removed: Array<[string, number | null]>) =>
+      withCombinedResults(
+        new Map([
+          [
+            "git.default_branch_lines_added",
+            result("git.default_branch_lines_added", "Lines added", added),
+          ],
+          [
+            "git.default_branch_lines_removed",
+            result("git.default_branch_lines_removed", "Lines removed", removed),
+          ],
+        ]),
+      );
+
+    const matrix = teamTimeMatrix({
+      keys: [LINES_KEY],
+      after: lines([["p-jane", 1500], ["p-sam", 900]], [["p-jane", 200], ["p-sam", 100]]),
+      before: lines([["p-jane", 300]], [["p-jane", null]]),
+      memberIds: ["p-jane", "p-sam"],
+      periods: teamTimePeriods("2026-10-15", 2),
+    });
+
+    expect(matrix.columns[0]).toBe("Metric");
+    expect(matrix.rows).toEqual([["Lines (KLOC)", "+2.4 / −0.3", "+0.3 / —"]]);
+  });
+});
+
+describe("teamTimeMatrix personal metric", () => {
+  it("writes the team value insight-v3 gives, not the sum of the members", () => {
+    const average = (values: Array<[string, number | null]>) =>
+      new Map([["personal.review", result("personal.review", "Review hours", values)]]);
+
+    const matrix = teamTimeMatrix({
+      keys: ["personal.review"],
+      after: average([["p-jane", 10], ["p-sam", 2]]),
+      before: average([["p-jane", 8]]),
+      afterTeam: new Map([["personal.review", 4]]),
+      beforeTeam: new Map([["personal.review", null]]),
+      memberIds: ["p-jane", "p-sam"],
+      periods: teamTimePeriods("2026-10-15", 2),
+    });
+
+    expect(matrix.rows).toEqual([["Review hours", 4, null]]);
   });
 });
 

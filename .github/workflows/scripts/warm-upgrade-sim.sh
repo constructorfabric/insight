@@ -17,10 +17,11 @@
 #      what an existing installation's last deploy and last sync left behind;
 #      the fixtures below then add the rows a connector would have synced into
 #      it.
-#   2. Deploy the working tree: run this branch's apply-ch-migrations.sh end
-#      to end — exactly what the Helm clickhouse-migrate hook runs — and then
-#      the first sync after it: this tree's whole buildable graph over the
-#      warm bronze and silver, with dbt pinned from this tree's pins.env.
+#   2. Deploy the working tree as the chart's hook does: this branch's
+#      apply-ch-migrations.sh end to end — exactly what the Helm
+#      clickhouse-migrate hook runs — and then the first sync after it: this
+#      tree's whole buildable graph over the warm bronze and silver, with dbt
+#      pinned from this tree's pins.env.
 #
 # Both phases run against the branch's CLICKHOUSE_SERVER_IMAGE: real
 # installations upgrade the server before or after the app on their own
@@ -62,8 +63,10 @@ trap 'rm -rf "$WORKDIR"' EXIT
 # database, carries the cluster clause; one in a Replicated database must not.
 source "$REPO_ROOT/src/ingestion/scripts/lib/ch-topology.sh"
 
+WARM_TENANT="7e57a7e5-0000-4000-8000-000000000001"
+
 warm_sql() {
-  ch_render_topology | run_ch
+  sed -e "s/__WARM_TENANT__/${WARM_TENANT}/g" | ch_render_topology | run_ch
 }
 
 if ! git -C "$REPO_ROOT" cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
@@ -109,14 +112,14 @@ create_connector_bronze() {
     port=80
   fi
   local pins="$tree/src/ingestion/scripts/bootstrap-db/pins.env"
-  echo "=== Creating bronze for github, gitlab and jira through destination-clickhouse ==="
+  echo "=== Creating bronze for github, gitlab, jira and youtrack through destination-clickhouse ==="
   CLICKHOUSE_PROTOCOL="$protocol" \
   CLICKHOUSE_HOST="${hostport%%:*}" \
   CLICKHOUSE_PORT="$port" \
   DESTINATION_CLICKHOUSE_IMAGE="$(grep '^DESTINATION_CLICKHOUSE_IMAGE=' "$pins" | cut -d= -f2)" \
   SOURCE_DECLARATIVE_MANIFEST_IMAGE="$(grep '^SOURCE_DECLARATIVE_MANIFEST_IMAGE=' "$pins" | cut -d= -f2)" \
     bash "$tree/src/ingestion/scripts/bootstrap-db/seed-connectors.sh" \
-      "$tree/src/ingestion/scripts/bootstrap-db/connectors-config.yaml" github gitlab jira
+      "$tree/src/ingestion/scripts/bootstrap-db/connectors-config.yaml" github gitlab jira youtrack
 }
 
 # A sync as the Argo dbt-run step runs it (the shape of the cluster rig's
@@ -124,7 +127,8 @@ create_connector_bronze() {
 # excluded. A tree from before #3834 built gold alone over a snapshot-created
 # silver; its own build-gold.sh still plays that.
 build_graph() {
-  local tree="$1" venv="$2" label="$3"
+  local tree="$1" venv="$2" label="$3" vars="$4"
+  shift 4
   local profiles="$WORKDIR/profiles-$label" target="$WORKDIR/dbt-$label"
   local path="$venv/bin:$PATH" project="$tree/src/ingestion/dbt" unbuildable excluded=()
   if ! syncs_the_buildable_graph "$tree"; then
@@ -135,11 +139,12 @@ build_graph() {
   PATH="$path" python3 "$tree/src/ingestion/scripts/dbt_profiles.py" --target migrate \
     --profiles-dir "$profiles" --correlated-subqueries
   unbuildable="$(cd "$project" && PATH="$path" dbt --quiet run-operation list_unbuildable_models \
-    --profiles-dir "$profiles" --target-path "$target" --log-path "$target/logs")"
+    --profiles-dir "$profiles" --target-path "$target" --log-path "$target/logs" --vars "$vars")"
   read -r -a excluded <<< "$unbuildable"
   echo "=== dbt run over the buildable graph, excluding ${#excluded[@]} unbuildable model(s) ==="
   (cd "$project" && PATH="$path" dbt --no-use-colors run --profiles-dir "$profiles" \
-    --target-path "$target" --log-path "$target/logs" ${excluded[@]+--exclude "${excluded[@]}"})
+    --target-path "$target" --log-path "$target/logs" --vars "$vars" \
+    ${excluded[@]+--exclude "${excluded[@]}"} "$@")
 }
 
 echo "=== Step 1: install base $(git -C "$REPO_ROOT" rev-parse --short "$BASE_SHA") (warm state) ==="
@@ -159,8 +164,10 @@ fi
 # A base tree from before #3561 built gold inside the hook above; a later one
 # leaves it to the sync. Either way the warm state needs the base's silver and
 # gold, built under the base contract.
+# The connectors' bronze is empty here, and a base with `bronze_gap` leaves out every
+# never-built model over empty bronze; a synced installation's bronze holds rows.
 if [[ -f "$WORKDIR/src/ingestion/scripts/build-gold.sh" ]] &&
-    ! build_graph "$WORKDIR" "$WORKDIR/base-venv" base; then
+    ! build_graph "$WORKDIR" "$WORKDIR/base-venv" base '{skip_empty_bronze: false}'; then
   echo "::error title=warm-upgrade base install failed::The BASE sync (${BASE_SHA}) — dbt run over its buildable graph, or build-gold.sh on an older tree — did not converge — not this PR's fault. Check whether the base tree's dbt project is broken on a fresh ClickHouse."
   exit 1
 fi
@@ -184,7 +191,7 @@ CREATE DATABASE IF NOT EXISTS bronze_github /*@@ON_CLUSTER@@*/;
 CREATE DATABASE IF NOT EXISTS bronze_gitlab /*@@ON_CLUSTER@@*/;
 CREATE TABLE IF NOT EXISTS bronze_github.pull_requests /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     state Nullable(String), created_at Nullable(String), closed_at Nullable(String),
     merged_at Nullable(String), _airbyte_raw_id String,
     _airbyte_extracted_at DateTime64(3), _airbyte_meta String, _airbyte_generation_id UInt32
@@ -192,7 +199,7 @@ CREATE TABLE IF NOT EXISTS bronze_github.pull_requests /*@@ON_CLUSTER@@*/
 ENGINE = /*@@REPLICATED@@*/ReplacingMergeTree(_airbyte_extracted_at) ORDER BY unique_key;
 CREATE TABLE IF NOT EXISTS bronze_gitlab.pull_requests /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     state Nullable(String), created_at Nullable(String), closed_at Nullable(String),
     merged_at Nullable(String), _airbyte_raw_id String,
     _airbyte_extracted_at DateTime64(3), _airbyte_meta String, _airbyte_generation_id UInt32
@@ -209,13 +216,13 @@ seed_git_close_time_warm_state() {
 -- answer from the later one, so a lookup that takes whichever row a part merge
 -- left behind fails here.
 INSERT INTO bronze_github.pull_requests
-    (unique_key, tenant_id, source_id, state, created_at, closed_at, merged_at,
+    (unique_key, insight_tenant_id, insight_source_id, state, created_at, closed_at, merged_at,
      _airbyte_raw_id, _airbyte_extracted_at, _airbyte_meta, _airbyte_generation_id)
 VALUES
-    ('warm-gh-reopened', 'warm', 'warm', 'closed',
+    ('warm-gh-reopened', '__WARM_TENANT__', 'warm', 'closed',
      '2026-01-01T00:00:00Z', '2026-01-01T02:00:00Z', '',
      'warm-raw-1', '2026-01-01 03:00:00', '{}', 0),
-    ('warm-gh-reopened', 'warm', 'warm', 'closed',
+    ('warm-gh-reopened', '__WARM_TENANT__', 'warm', 'closed',
      '2026-01-01T00:00:00Z', '2026-01-01T02:00:00Z', '2026-01-01T10:00:00Z',
      'warm-raw-2', '2026-01-02 00:00:00', '{}', 0);
 -- The pre-#3250 GitLab stream, which only an upgrading installation has, beside
@@ -224,36 +231,36 @@ VALUES
 -- legacy row here is deliberately the MORE recently extracted of the two.
 CREATE TABLE IF NOT EXISTS bronze_gitlab.merge_requests /*@@ON_CLUSTER@@*/
 (
-    unique_key Nullable(String), tenant_id Nullable(String), source_id Nullable(String),
+    unique_key Nullable(String), insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     state Nullable(String), created_at Nullable(String), closed_at Nullable(String),
     merged_at Nullable(String), _airbyte_raw_id String,
     _airbyte_extracted_at DateTime64(3), _airbyte_meta String, _airbyte_generation_id UInt32
 )
 ENGINE = /*@@REPLICATED@@*/MergeTree ORDER BY _airbyte_raw_id;
 INSERT INTO bronze_gitlab.merge_requests
-    (unique_key, tenant_id, source_id, state, created_at, closed_at, merged_at,
+    (unique_key, insight_tenant_id, insight_source_id, state, created_at, closed_at, merged_at,
      _airbyte_raw_id, _airbyte_extracted_at, _airbyte_meta, _airbyte_generation_id)
 VALUES
-    ('warm-gl-reopened', 'warm', 'warm', 'closed',
+    ('warm-gl-reopened', '__WARM_TENANT__', 'warm', 'closed',
      '2026-01-04T00:00:00Z', '2026-01-04T01:00:00Z', '',
      'warm-raw-legacy', '2026-01-09 00:00:00', '{}', 0);
 INSERT INTO bronze_gitlab.pull_requests
-    (unique_key, tenant_id, source_id, state, created_at, closed_at, merged_at,
+    (unique_key, insight_tenant_id, insight_source_id, state, created_at, closed_at, merged_at,
      _airbyte_raw_id, _airbyte_extracted_at, _airbyte_meta, _airbyte_generation_id)
 VALUES
-    ('warm-gl-reopened', 'warm', 'warm', 'merged',
+    ('warm-gl-reopened', '__WARM_TENANT__', 'warm', 'merged',
      '2026-01-04T00:00:00Z', '2026-01-04T01:00:00Z', '2026-01-04T09:00:00Z',
      'warm-raw-new', '2026-01-05 00:00:00', '{}', 0);
 INSERT INTO silver.class_git_pull_requests
-    (tenant_id, source_id, unique_key, pr_id, state, created_on, closed_on, data_source, _version)
+    (insight_tenant_id, insight_source_id, unique_key, pr_id, state, created_on, closed_on, data_source, _version)
 VALUES
-    ('warm', 'warm', 'warm-gh-reopened', 9001, 'MERGED',
+    ('__WARM_TENANT__', 'warm', 'warm-gh-reopened', 9001, 'MERGED',
      '2026-01-01 00:00:00', '2026-01-01 02:00:00', 'insight_github', 1),
-    ('warm', 'warm', 'warm-gl-reopened', 9003, 'MERGED',
+    ('__WARM_TENANT__', 'warm', 'warm-gl-reopened', 9003, 'MERGED',
      '2026-01-04 00:00:00', '2026-01-04 01:00:00', 'insight_gitlab', 1),
-    ('warm', 'warm', 'warm-gh-open', 9004, 'OPEN',
+    ('__WARM_TENANT__', 'warm', 'warm-gh-open', 9004, 'OPEN',
      '2026-01-06 00:00:00', NULL, 'insight_github', 1),
-    ('warm', 'warm', 'warm-bb-recovered', 9002, 'MERGED',
+    ('__WARM_TENANT__', 'warm', 'warm-bb-recovered', 9002, 'MERGED',
      '2026-01-05 00:00:00', '2026-01-05 07:00:00', 'insight_bitbucket_cloud', 1);
 SQL
 }
@@ -274,7 +281,7 @@ assert_git_close_time_recovered() {
       toString(countIf(unique_key = 'warm-bb-recovered' AND closed_on_reported IS NULL)), '|',
       toString(countIf(unique_key = 'warm-gh-open' AND closed_on_reported IS NULL)))
     FROM silver.class_git_pull_requests FINAL
-    WHERE tenant_id = 'warm'" | _ch_http_query | tr -d '\n')"
+    WHERE insight_tenant_id = '${WARM_TENANT}'" | _ch_http_query | tr -d '\n')"
   if [[ "${got}" != "${expected}" ]]; then
     echo "::error title=warm upgrade left a stale close time::Expected '${expected}' — the reopened-then-merged GitHub request reporting its merge from the NEWER bronze generation, the GitLab one reporting the merge the CURRENT stream states rather than the legacy stream's close, and the Bitbucket and still-open rows reporting nothing — but got '${got}'. The rollout must recompute the reported close from bronze under the merged_at-first contract, not copy the settled closed_on — see #3362."
     exit 1
@@ -294,7 +301,7 @@ seed_jira_issue_identity_warm_state() {
 CREATE DATABASE IF NOT EXISTS bronze_jira /*@@ON_CLUSTER@@*/;
 CREATE TABLE IF NOT EXISTS bronze_jira.jira_issue /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     id_readable Nullable(String), jira_id Nullable(String),
     _airbyte_raw_id String, _airbyte_extracted_at DateTime64(3)
 )
@@ -302,54 +309,54 @@ ENGINE = /*@@REPLICATED@@*/ReplacingMergeTree(_airbyte_extracted_at) ORDER BY un
 CREATE TABLE IF NOT EXISTS bronze_jira.jira_issue_keys /*@@ON_CLUSTER@@*/ AS bronze_jira.jira_issue;
 CREATE TABLE IF NOT EXISTS bronze_jira.jira_issue_history /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     id_readable Nullable(String), jira_id Nullable(String), items Nullable(String),
     _airbyte_raw_id String, _airbyte_extracted_at DateTime64(3)
 )
 ENGINE = /*@@REPLICATED@@*/ReplacingMergeTree(_airbyte_extracted_at) ORDER BY unique_key;
 CREATE TABLE IF NOT EXISTS bronze_jira.jira_comments /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     id_readable Nullable(String), jira_id Nullable(String), body Nullable(String),
     _airbyte_raw_id String, _airbyte_extracted_at DateTime64(3)
 )
 ENGINE = /*@@REPLICATED@@*/ReplacingMergeTree(_airbyte_extracted_at) ORDER BY unique_key;
 CREATE TABLE IF NOT EXISTS bronze_jira.jira_worklogs /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     id_readable Nullable(String), jira_id Nullable(String), issueId Nullable(String),
     _airbyte_raw_id String, _airbyte_extracted_at DateTime64(3)
 )
 ENGINE = /*@@REPLICATED@@*/ReplacingMergeTree(_airbyte_extracted_at) ORDER BY unique_key;
 
 INSERT INTO bronze_jira.jira_issue
-    (unique_key, tenant_id, source_id, id_readable, jira_id, _airbyte_raw_id, _airbyte_extracted_at)
+    (unique_key, insight_tenant_id, insight_source_id, id_readable, jira_id, _airbyte_raw_id, _airbyte_extracted_at)
 VALUES
-    ('warm-jira-1-101', 'warm', 'jira-1', 'WARM-1', '101', 'raw-i1', '2026-01-02 00:00:00');
+    ('warm-jira-1-101', '__WARM_TENANT__', 'jira-1', 'WARM-1', '101', 'raw-i1', '2026-01-02 00:00:00');
 INSERT INTO bronze_jira.jira_issue_keys
-    (unique_key, tenant_id, source_id, id_readable, jira_id, _airbyte_raw_id, _airbyte_extracted_at)
+    (unique_key, insight_tenant_id, insight_source_id, id_readable, jira_id, _airbyte_raw_id, _airbyte_extracted_at)
 VALUES
-    ('warm-jira-1-102', 'warm', 'jira-1', 'WARM-2', '102', 'raw-k1', '2026-01-02 00:00:00');
+    ('warm-jira-1-102', '__WARM_TENANT__', 'jira-1', 'WARM-2', '102', 'raw-k1', '2026-01-02 00:00:00');
 
 INSERT INTO bronze_jira.jira_issue_history
-    (unique_key, tenant_id, source_id, id_readable, jira_id, items, _airbyte_raw_id, _airbyte_extracted_at)
+    (unique_key, insight_tenant_id, insight_source_id, id_readable, jira_id, items, _airbyte_raw_id, _airbyte_extracted_at)
 VALUES
-    ('warm-jira-h-current', 'warm', 'jira-1', 'WARM-1', NULL, '[]', 'raw-h1', '2026-01-03 00:00:00'),
-    ('warm-jira-h-unknown', 'warm', 'jira-1', 'WARM-GONE-9', NULL, '[]', 'raw-h3', '2026-01-03 00:00:00'),
-    ('warm-jira-h-known', 'warm', 'jira-1', 'WARM-1', '999', '[]', 'raw-h4', '2026-01-03 00:00:00'),
+    ('warm-jira-h-current', '__WARM_TENANT__', 'jira-1', 'WARM-1', NULL, '[]', 'raw-h1', '2026-01-03 00:00:00'),
+    ('warm-jira-h-unknown', '__WARM_TENANT__', 'jira-1', 'WARM-GONE-9', NULL, '[]', 'raw-h3', '2026-01-03 00:00:00'),
+    ('warm-jira-h-known', '__WARM_TENANT__', 'jira-1', 'WARM-1', '999', '[]', 'raw-h4', '2026-01-03 00:00:00'),
     -- Extracted just now: a sync landed it minutes before the deploy, which is
     -- the window the rebuild carries rows over from. It must come out of the
     -- deploy filled like the rest, not reinstated as the connector wrote it.
-    ('warm-jira-h-recent', 'warm', 'jira-1', 'WARM-1', NULL, '[]', 'raw-h5', now());
+    ('warm-jira-h-recent', '__WARM_TENANT__', 'jira-1', 'WARM-1', NULL, '[]', 'raw-h5', now());
 INSERT INTO bronze_jira.jira_comments
-    (unique_key, tenant_id, source_id, id_readable, jira_id, body, _airbyte_raw_id, _airbyte_extracted_at)
+    (unique_key, insight_tenant_id, insight_source_id, id_readable, jira_id, body, _airbyte_raw_id, _airbyte_extracted_at)
 VALUES
-    ('warm-jira-c-keys', 'warm', 'jira-1', 'WARM-2', NULL, 'comment', 'raw-c1', '2026-01-03 00:00:00');
+    ('warm-jira-c-keys', '__WARM_TENANT__', 'jira-1', 'WARM-2', NULL, 'comment', 'raw-c1', '2026-01-03 00:00:00');
 INSERT INTO bronze_jira.jira_worklogs
-    (unique_key, tenant_id, source_id, id_readable, jira_id, issueId, _airbyte_raw_id, _airbyte_extracted_at)
+    (unique_key, insight_tenant_id, insight_source_id, id_readable, jira_id, issueId, _airbyte_raw_id, _airbyte_extracted_at)
 VALUES
-    ('warm-jira-w-own', 'warm', 'jira-1', 'WARM-GONE-9', NULL, '777', 'raw-w1', '2026-01-03 00:00:00'),
-    ('warm-jira-w-key', 'warm', 'jira-1', 'WARM-1', NULL, NULL, 'raw-w2', '2026-01-03 00:00:00');
+    ('warm-jira-w-own', '__WARM_TENANT__', 'jira-1', 'WARM-GONE-9', NULL, '777', 'raw-w1', '2026-01-03 00:00:00'),
+    ('warm-jira-w-key', '__WARM_TENANT__', 'jira-1', 'WARM-1', NULL, NULL, 'raw-w2', '2026-01-03 00:00:00');
 SQL
 }
 
@@ -388,52 +395,60 @@ assert_jira_issue_identity_recovered() {
 # Before the catalogue first-sync record kept its history, it was a plain
 # MergeTree keyed by source. Bronze has already forgotten the first extraction —
 # what it holds now is younger — so the upgrade must carry the recorded instant
-# over rather than re-derive it. One source still has bronze rows to name its
-# tenant; the other does not, and keeps an empty one.
+# over rather than re-derive it, with the tenant the old table carries.
 seed_jira_catalogue_first_seen_warm_state() {
   echo "=== Seeding the pre-history Jira catalogue first-sync record ==="
   warm_sql <<'SQL'
 CREATE DATABASE IF NOT EXISTS bronze_jira /*@@ON_CLUSTER@@*/;
 CREATE TABLE IF NOT EXISTS bronze_jira.jira_fields /*@@ON_CLUSTER@@*/
 (
-    unique_key String, tenant_id Nullable(String), source_id Nullable(String),
+    unique_key String, insight_tenant_id Nullable(String), insight_source_id Nullable(String),
     _airbyte_raw_id String, _airbyte_extracted_at DateTime64(3)
 )
 ENGINE = /*@@REPLICATED@@*/ReplacingMergeTree(_airbyte_extracted_at) ORDER BY unique_key;
-INSERT INTO bronze_jira.jira_fields (unique_key, tenant_id, source_id, _airbyte_raw_id, _airbyte_extracted_at)
-VALUES ('warm-jira-1-summary', 'warm', 'jira-1', 'raw-f1', '2026-03-01 00:00:00');
+INSERT INTO bronze_jira.jira_fields (unique_key, insight_tenant_id, insight_source_id, _airbyte_raw_id, _airbyte_extracted_at)
+VALUES ('warm-jira-1-summary', '__WARM_TENANT__', 'jira-1', 'raw-f1', '2026-03-01 00:00:00');
 
 DROP TABLE IF EXISTS staging.jira__catalogue_first_seen;
 CREATE TABLE staging.jira__catalogue_first_seen
 (
-    insight_source_id String, catalogue_first_sync DateTime64(3), recorded_at DateTime64(3)
+    insight_tenant_id String, insight_source_id String, catalogue_first_sync DateTime64(3), recorded_at DateTime64(3)
 )
 ENGINE = /*@@REPLICATED@@*/MergeTree ORDER BY insight_source_id;
-INSERT INTO staging.jira__catalogue_first_seen (insight_source_id, catalogue_first_sync, recorded_at)
+INSERT INTO staging.jira__catalogue_first_seen (insight_tenant_id, insight_source_id, catalogue_first_sync, recorded_at)
 VALUES
-    ('jira-1', '2026-01-01 00:00:00', '2026-01-01 00:05:00'),
-    ('jira-gone', '2026-01-02 00:00:00', '2026-01-02 00:05:00');
+    ('__WARM_TENANT__', 'jira-1', '2026-01-01 00:00:00', '2026-01-01 00:05:00'),
+    ('__WARM_TENANT__', 'jira-gone', '2026-01-02 00:00:00', '2026-01-02 00:05:00');
 SQL
 }
 
 assert_jira_catalogue_first_seen_kept() {
   echo "=== Asserting the catalogue first sync survived the upgrade ==="
   local got expected
-  expected="$(ch_replicated_prefix)ReplacingMergeTree|-jira-gone,,jira-gone,2026-01-02 00:00:00.000;warm-jira-1,warm,jira-1,2026-01-01 00:00:00.000"
+  expected="$(ch_replicated_prefix)ReplacingMergeTree|${WARM_TENANT}-jira-1,${WARM_TENANT},jira-1,2026-01-01 00:00:00.000;${WARM_TENANT}-jira-gone,${WARM_TENANT},jira-gone,2026-01-02 00:00:00.000"
   got="$(printf "SELECT concat(
       (SELECT engine FROM system.tables WHERE database = 'staging' AND name = 'jira__catalogue_first_seen'), '|',
       arrayStringConcat(groupArray(row), ';'))
     FROM
     (
-        SELECT concat(unique_key, ',', tenant_id, ',', insight_source_id, ',', toString(catalogue_first_sync)) AS row
+        SELECT concat(unique_key, ',', insight_tenant_id, ',', insight_source_id, ',', toString(catalogue_first_sync)) AS row
         FROM staging.jira__catalogue_first_seen FINAL
         ORDER BY unique_key
     )" | _ch_http_query | tr -d '\n')"
   if [[ "${got}" != "${expected}" ]]; then
-    echo "::error title=warm upgrade lost the Jira catalogue first sync::Expected '${expected}' — the record rebuilt as a ReplacingMergeTree keyed by tenant and source, each source keeping the instant it was first recorded with, and the tenant taken from bronze where bronze still names one — but got '${got}'."
+    echo "::error title=warm upgrade lost the Jira catalogue first sync::Expected '${expected}' — the record rebuilt as a ReplacingMergeTree keyed by tenant and source, each source keeping the instant it was first recorded with, and every source under the install's tenant, even one bronze no longer holds — but got '${got}'."
     exit 1
   fi
   echo "=== Jira catalogue first sync kept through the upgrade ==="
+}
+
+assert_redeploy_converges() {
+  echo "=== Redeploying over the first sync ==="
+  if ! PATH="$WORKDIR/branch-venv/bin:$PATH" \
+      bash "$REPO_ROOT/src/ingestion/scripts/apply-ch-migrations.sh"; then
+    echo "::error title=a redeploy after the first sync fails::This tree's deploy hook does not converge when run again over the relations its own first sync built."
+    exit 1
+  fi
 }
 
 # A warm installation's worklog snapshot keeps the column types its first
@@ -475,6 +490,7 @@ seed_worklog_snapshot_warm_type
 
 echo "=== Step 2: deploy the working tree onto the warm state ==="
 dbt_venv_for "$REPO_ROOT/src/ingestion/scripts/bootstrap-db/pins.env" "$WORKDIR/branch-venv"
+
 if ! PATH="$WORKDIR/branch-venv/bin:$PATH" \
     bash "$REPO_ROOT/src/ingestion/scripts/apply-ch-migrations.sh"; then
   echo "::error title=warm upgrade fails — the deploy hook does not converge::This tree's migrations or heals fail against relations an earlier release created. Every statement in that hook must be idempotent and guarded — per the Warehouse contract changes rules in AGENTS.md."
@@ -487,9 +503,11 @@ assert_jira_catalogue_first_seen_kept
 assert_worklog_snapshot_type_narrowed
 
 echo "=== Step 3: the first sync after the upgrade — this tree's buildable graph over the warm warehouse ==="
-if ! build_graph "$REPO_ROOT" "$WORKDIR/branch-venv" branch; then
+if ! build_graph "$REPO_ROOT" "$WORKDIR/branch-venv" branch '{}'; then
   echo "::error title=first sync after the upgrade fails — forgotten heal::A model reads a bronze/silver/staging column this branch adds but no heal widens an existing relation with, so the first connector sync after this release fails on every installation that already holds data. Ship the companion ALTER — a ch_table_exists-guarded heal in src/ingestion/scripts/apply-ch-migrations.sh, for silver.class_* as for staging.* — per the Warehouse contract changes rules in AGENTS.md."
   exit 1
 fi
+
+assert_redeploy_converges
 
 echo "=== Warm upgrade OK: every relation the first sync reads is covered by a migration or heal ==="

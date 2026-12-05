@@ -46,6 +46,7 @@ conversion has to leave each database as if that creator had made it:
 | --- | --- | --- |
 | the nine the release owns: `staging`, `silver`, `identity`, `config`, `product_usage`, `ingestion_history`, `insight_datasets`, the app database (`clickhouse.database`, gold) and `presentation` | `Atomic`, created on one node; plain `MergeTree` / `ReplacingMergeTree` tables | `ENGINE = Replicated(...)`, created `ON CLUSTER`, so every later DDL replays on every replica; `Replicated*` tables |
 | every `bronze_<connector>` the Airbyte destination creates | `Atomic` on one node; plain tables | still `Atomic`, but created `ON CLUSTER` on every replica; `Replicated*` tables, each DDL carrying `ON CLUSTER` |
+| the Bronze destination's own database (`ingestion.reconcile.destinationDatabase`) | the app database | `default`, `Atomic` on every replica |
 | SQL-created roles and users (`presentation`, `grafana`, the MCP and the assistant readers) | the node's local access directory | a replicated access directory in Keeper, or provisioned by the operator on every replica |
 
 Nothing is rebuilt; every table is copied. The dbt layers look rebuildable
@@ -399,7 +400,9 @@ kubectl -n "$NS" scale deploy "$RELEASE-identity-resolution" "$RELEASE-v3-core" 
 ```
 
 Reconcile applies the CronWorkflows with `kubectl apply`, which leaves a
-`suspend` it did not set alone, so resuming it resumes no sync. The first sync
+`suspend` it did not set alone, so resuming it resumes no sync. The exception
+is a connection whose catalog it refreshes (a new connector version): it
+unsuspends that schedule once the refresh succeeds. The first sync
 of each connector widens nothing and rebuilds its models onto the converted
 tables.
 
