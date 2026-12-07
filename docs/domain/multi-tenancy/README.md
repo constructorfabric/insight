@@ -20,18 +20,20 @@ In plain words: what it takes for one Insight install to serve many tenants, who
 
 ## Where things stand
 
-State of `main` on 2026-12-04.
+State of `main` on 2026-12-07.
 
 - **The tenant is a chart value.** It is set by `authenticator.oidc.defaultTenantId`. The chart refuses the old copies (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). The Keycloak config job pins this one value in every login, and the services and jobs in [Remove the chart tenant](#remove-the-chart-tenant) read it.
 - **There is no tenant registry.** No table anywhere lists the tenants of an install.
-- **Connectors are K8s Secrets.** Someone with cluster access applies them, and the reconcile job turns them into Airbyte and Argo objects, stamping them with the install-wide tenant. There is no API or UI for creating a connector.
+- **Connectors are K8s Secrets.** Someone with cluster access applies them, and the reconcile job turns them into Airbyte and Argo objects, stamping them with the install-wide tenant. There is no API or UI for creating a connector. Reconcile stops when the tenant is empty, and it deletes only the sources of its own tenant ([#289](https://github.com/hello1101n/insight/pull/289)).
 - **The tenant column is in every table.** Every staging, silver and gold model writes a non-Nullable `insight_tenant_id` and has a `not_null` test on it ([#267](https://github.com/hello1101n/insight/pull/267), [#268](https://github.com/hello1101n/insight/pull/268)). The sort key of every gold table starts with the tenant. No silver table does: all 79 sort by `unique_key` ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
 - **The cutover to one canonical tenant UUID is done** ([#116](https://github.com/hello1101n/insight/pull/116)) and its one-shot code is removed ([#258](https://github.com/hello1101n/insight/pull/258)). The ClickHouse floor refuses a warehouse that still has the old `tenant_id` or `source_id` columns.
 - **`identity.identity_persons` has one partition for each tenant** ([#133](https://github.com/hello1101n/insight/pull/133)). The persons sync replaces the partition of each tenant on its own.
-- **Sign-in is bound to one tenant.** Sessions and service tokens carry one UUID tenant ([#234](https://github.com/hello1101n/insight/pull/234)). Sign-in and view-as look up persons only in the tenant of the token ([#273](https://github.com/hello1101n/insight/pull/273)). The git CLI proxy takes the tenant from a signed token, not from a header ([#239](https://github.com/hello1101n/insight/pull/239)). Each field-value-map bundle loads under its own tenant ([#232](https://github.com/hello1101n/insight/pull/232)).
+- **Sign-in is bound to one tenant.** Every install signs in through the Keycloak broker: the chart refuses to render without it ([#292](https://github.com/hello1101n/insight/pull/292)). The authenticator reads the tenant only from the `tenant_id` claim and refuses a token without it ([#292](https://github.com/hello1101n/insight/pull/292), [#295](https://github.com/hello1101n/insight/pull/295)). Sessions and service tokens carry one UUID tenant ([#234](https://github.com/hello1101n/insight/pull/234)). Sign-in and view-as look up persons only in the tenant of the token ([#273](https://github.com/hello1101n/insight/pull/273)). The git CLI proxy takes the tenant from a signed token, not from a header ([#239](https://github.com/hello1101n/insight/pull/239)). Each field-value-map bundle loads under its own tenant ([#232](https://github.com/hello1101n/insight/pull/232)).
 - **The scoped read exists** ([#264](https://github.com/hello1101n/insight/pull/264), section 1.4). These paths use it:
   - analytics: metric results, reports, drilldown, usage, person names, custom metric SQL;
-  - identity-resolution: evidence reads in requests.
+  - identity-resolution: evidence reads in requests;
+  - connectors: ingestion intensity ([#337](https://github.com/hello1101n/insight/pull/337)).
+- **Each service has its own ClickHouse user** ([#352](https://github.com/hello1101n/insight/pull/352)). Only the deploy hooks use the admin user. All tenants share these users. Analytics reads as `presentation`, which can also read bronze. The insight-v3-core reader keeps `SELECT ON *.*`.
 - **Some paths still read with no tenant scope** (`system_query`):
 
 | Path | Who can use it | Tenant scope today |
@@ -39,7 +41,7 @@ State of `main` on 2026-12-04.
 | analytics MCP `query_sql` | admin | none; it can also read bronze |
 | SQL API `POST /api/sql/query` | holder of the install-wide token | none |
 | insight-v3-core metrics (MCP, UI, chat) | admins write, all users run | none; its reader role has `SELECT ON *.*` |
-| connectors service: connector health, schedules, run history | admin | none |
+| connectors service: connector health, schedules, run history | admin | none; the UI hides the rows of other tenants ([#348](https://github.com/hello1101n/insight/pull/348)), but the API returns them |
 
 Saved queries are removed: their table is dropped. Custom metric SQL is now scoped, and only admins can create or change it ([#229](https://github.com/hello1101n/insight/pull/229)).
 
@@ -238,7 +240,7 @@ sequenceDiagram
 |---|---|
 | analytics MCP `query_sql`, SQL API | Use the catalogue check and the scoped read. Bronze is no longer readable ([#4378](https://github.com/constructorfabric/insight/issues/4378)). |
 | insight-v3-core metrics | Use the scoped read. Remove `SELECT ON *.*` ([#4379](https://github.com/constructorfabric/insight/issues/4379)). |
-| connectors service reads | Use the scoped read ([#4386](https://github.com/constructorfabric/insight/issues/4386)). |
+| connectors service reads | Ingestion intensity is done ([#337](https://github.com/hello1101n/insight/pull/337)). Connector health, schedules and run history: use the scoped read ([#4386](https://github.com/constructorfabric/insight/issues/4386)). |
 | custom metric SQL | Done: the scoped read ([#229](https://github.com/hello1101n/insight/pull/229), [#264](https://github.com/hello1101n/insight/pull/264)). Add the catalogue check. |
 | predefined metrics (analytics registry) | Done: their own tenant filter, and the scoped read. |
 
@@ -260,14 +262,14 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 | Component | What it does today | Change |
 |---|---|---|
 | Keycloak config job (`INSIGHT_TENANT_ID`) | Pins one tenant in the identity provider mappers of the realm. | Read the registry. Create one registration for each identity provider of each tenant, with the tenant of that registration pinned. |
-| authenticator: sign-in | Done ([#292](https://github.com/hello1101n/insight/pull/292)). Takes the tenant only from the id_token claim. It refuses a token with no tenant claim or a claim that is not a UUID. The chart no longer passes the tenant to it. | None. |
+| authenticator: sign-in | Done ([#292](https://github.com/hello1101n/insight/pull/292), [#295](https://github.com/hello1101n/insight/pull/295)). Takes the tenant only from the `tenant_id` claim of the id_token. The claim name is not configurable. It refuses a token with no tenant claim or a claim that is not a UUID. The chart no longer passes the tenant to it. | None. |
 | authenticator: service tokens | The chart gives a service principal with no `tenants` list the chart tenant. | Make `tenants` required on each principal, or set it from the tenant create operation. |
 | identity-resolution: login bootstrap | Creates a person at the first sign-in only when the tenant of the token is the configured tenant. It refuses every other tenant. | Use the tenant of the token. Remove the configured tenant. |
 | identity-resolution: bootstrap admin | Creates the first admin in the default tenant. | Create the first admin in the tenant create operation, for each tenant. |
 | field-value-map loader | Done ([#232](https://github.com/hello1101n/insight/pull/232)). Each bundle loads under its own tenant. | None. |
 | identity-resolution: persons sync | Done ([#133](https://github.com/hello1101n/insight/pull/133)). Takes the tenants from the persons log and publishes each tenant to its own partition. | None. |
 | identity-resolution: persons seed | Seeds the configured tenant only. Refuses when `persons` holds other tenants and none under the configured one, unless `--force` ([#183](https://github.com/hello1101n/insight/pull/183)). | Take the tenant as a parameter of the run, from the tenant create operation. |
-| reconcile (`INSIGHT_TENANT_ID`) | The chart tenant overrides the tenant of every connector Secret and is part of the connection names. | Take the tenant from each connector Secret. Remove the install-wide override. |
+| reconcile (`INSIGHT_TENANT_ID`) | The chart tenant overrides the tenant of every connector Secret and is part of the connection names. Reconcile stops when it is empty, and it deletes only the sources of this tenant ([#289](https://github.com/hello1101n/insight/pull/289)). | Take the tenant from each connector Secret. Remove the install-wide override. |
 
 ### 3. Sign-in and routing
 
@@ -285,10 +287,10 @@ The operator with cluster access configures every tenant. There is no API or UI 
 - **Users come from the identity provider.** Insight does not create, invite or remove users.
 - **Connectors stay K8s Secrets.** Each Secret names its tenant. The operator applies it.
 - Ingestion takes the tenant from each connector Secret, never from an install-wide setting.
-- The reconcile job never takes over a source or connection of another tenant.
+- The reconcile job never takes over a source or connection of another tenant. Done ([#289](https://github.com/hello1101n/insight/pull/289)).
 - All tenants share the bronze tables. An Airbyte Clear or Refresh of one connector must not remove the rows of other tenants.
 - **Roles** are managed in Insight only where the identity provider cannot supply them. The operator assigns them. The role names (`roles`) are the same for all tenants. Each role assignment (`person_roles`) already has a tenant.
-- Connector health and similar views show the caller's tenant only. Today they show all tenants (see 1.7).
+- Connector health and similar views show the caller's tenant only. Today the API returns all tenants, and only the UI hides the other tenants (see 1.7).
 
 ### 5. Tenant lifecycle
 
@@ -299,7 +301,7 @@ The operator with cluster access configures every tenant. There is no API or UI 
 ### 6. Operations
 
 - **No tenant, no access.** Without a tenant there is no sign-in, so no connectors and no work that could write a record without a tenant. A request, job or record that reaches the system with an empty tenant is a fatal error, never something to fall back from.
-- Quotas and limits per tenant: connectors, sync frequency, query load ([#724](https://github.com/constructorfabric/insight/issues/724)). All tenants share one ClickHouse reader user, so the scoped read sets the tenant as the quota key. Done.
+- Quotas and limits per tenant: connectors, sync frequency, query load ([#724](https://github.com/constructorfabric/insight/issues/724)). All tenants share the ClickHouse user of each service, so the scoped read sets the tenant as the quota key. Done.
 
 ## Not now
 
