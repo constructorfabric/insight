@@ -10,7 +10,7 @@ In plain words: what it takes for one Insight install to serve many tenants, who
   - the same operator adds the connectors of each tenant and, where the identity provider cannot supply them, the roles.
 - Insight has no tenant admin today. A tenant admin who configures their own tenant is a later step.
 - Every tenant has its own subdomain, for example `acme.insight.example`. Its sign-in page lists the identity providers that tenant uses, and the user picks one.
-- Every tenant signs in through an identity provider. Keycloak only brokers to those providers and stamps the tenant into the token.
+- Every tenant signs in through an identity provider. Keycloak brokers to those providers and stamps the tenant into the token. Every tenant has its own Keycloak realm.
 - All tenants share the same warehouse tables. Every row has a tenant column.
 - Every read of tenant data goes through the scoped read of `insight-clickhouse`. It parses the SQL and lists every table that the SQL reads. ClickHouse then filters each of these tables to the tenant of the caller.
 - Queries that users and the AI write also get a check against a catalogue of silver and gold before they run. This check does not exist yet.
@@ -187,14 +187,16 @@ ClickHouse reads only the rows of `<tenant>` from both tables. The SQL cannot ch
 
 #### 1.6 Where the tenant comes from
 
-The tenant is pinned in the Keycloak config, for each identity provider registration. Insight does not trust a tenant from an outer identity provider. No request, query or tool argument can set the tenant.
+Every tenant has its own Keycloak realm ([#4455](https://github.com/constructorfabric/insight/issues/4455)). The realm pins the tenant in each of its identity provider registrations. Insight does not trust a tenant from an outer identity provider. No request, query or tool argument can set the tenant.
 
 ```mermaid
 flowchart LR
-    subgraph KC[Keycloak broker realm]
-        R1[GitHub registration A<br/>pinned: tenant = acme]
+    subgraph KA[Keycloak realm acme]
+        R1[GitHub registration<br/>pinned: tenant = acme]
         R2[Entra registration<br/>pinned: tenant = acme]
-        R3[GitHub registration B<br/>pinned: tenant = globex]
+    end
+    subgraph KG[Keycloak realm globex]
+        R3[GitHub registration<br/>pinned: tenant = globex]
     end
     U1[User of acme] -->|acme.insight.example| R1
     U2[User of acme] -->|acme.insight.example| R2
@@ -204,12 +206,14 @@ flowchart LR
     R3 --> T2[Token: tenant = globex]
 ```
 
-- **One identity provider registration belongs to one tenant.** When the operator adds an identity provider to Keycloak, the operator pins the tenant id in the hardcoded mapper of that registration.
-- **Every user who signs in through that registration gets that tenant.** The value comes from the Keycloak config, not from the user or the provider.
-- **A tenant can have more than one identity provider.** Each registration has its own mapper with the same tenant id.
+- **One realm belongs to one tenant.** The realm holds only the identity provider registrations of that tenant. Each registration has a hardcoded mapper with the tenant id of the realm.
+- **Every user who signs in through the realm gets that tenant.** The value comes from the Keycloak config, not from the user or the provider.
+- **A tenant can have more than one identity provider.** All registrations of the tenant are in its realm, and the login page of the realm shows all of them.
 - **The tenant never comes from the outer identity provider.** We cannot trust it. Keycloak ignores any tenant value that the provider sends.
-- **The same provider can serve more than one tenant.** Each tenant gets its own registration, so the mapper values do not mix.
-- **The operator with cluster access configures the registrations.** There is no API or UI for this.
+- **The same provider can serve more than one tenant.** Each tenant registers it in its own realm, so the mapper values do not mix.
+- **Users of different tenants are never in the same realm.** Keycloak keeps a user for each brokered sign-in and links accounts by e-mail. In one shared realm, one e-mail in two tenants becomes one Keycloak user, and each sign-in overwrites its tenant. A realm per tenant prevents this.
+- **A CI guard checks the realms.** Each realm pins exactly one UUID tenant, and each of its registrations pins that same tenant.
+- **The operator with cluster access configures the realms.** There is no API or UI for this.
 
 After sign-in, Insight uses only the pinned tenant:
 
@@ -217,7 +221,7 @@ After sign-in, Insight uses only the pinned tenant:
 sequenceDiagram
     participant B as Browser (acme.insight.example)
     participant IDP as Outer identity provider
-    participant KC as Keycloak (broker)
+    participant KC as Keycloak (realm acme)
     participant GW as Gateway
     participant SVC as Analytics / v3-core
     participant SR as Scoped read
@@ -226,7 +230,7 @@ sequenceDiagram
     B->>KC: sign in at acme.insight.example
     KC->>IDP: authenticate the user
     IDP-->>KC: user identity (any tenant claim is ignored)
-    KC-->>B: Keycloak token, tenant = acme pinned in the Keycloak config
+    KC-->>B: Keycloak token, tenant = acme pinned in the realm acme
     B->>GW: request with session cookie (bound to the host)
     GW->>SVC: request + tenant from the session
     SVC->>SR: SQL text + SecurityContext
@@ -261,7 +265,7 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 
 | Component | What it does today | Change |
 |---|---|---|
-| Keycloak config job (`INSIGHT_TENANT_ID`) | Pins one tenant in the identity provider mappers of the realm. | Read the registry. Create one registration for each identity provider of each tenant, with the tenant of that registration pinned. |
+| Keycloak config job (`INSIGHT_TENANT_ID`) | Renders one realm, `insight-broker`, and pins one tenant in its identity provider mappers. The realm redirects to one default identity provider. | Render one realm for each tenant, with the identity provider registrations of that tenant and its tenant pinned. Remove the default redirect ([#4455](https://github.com/constructorfabric/insight/issues/4455)). |
 | authenticator: sign-in | Done ([#292](https://github.com/hello1101n/insight/pull/292), [#295](https://github.com/hello1101n/insight/pull/295)). Takes the tenant only from the `tenant_id` claim of the id_token. The claim name is not configurable. It refuses a token with no tenant claim or a claim that is not a UUID. The chart no longer passes the tenant to it. | None. |
 | authenticator: service tokens | The chart gives a service principal with no `tenants` list the chart tenant. | Make `tenants` required on each principal, or set it from the tenant create operation. |
 | identity-resolution: login bootstrap | Creates a person at the first sign-in only when the tenant of the token is the configured tenant. It refuses every other tenant. | Use the tenant of the token. Remove the configured tenant. |
@@ -275,10 +279,12 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 
 **Every tenant has its own subdomain.** `acme.insight.example` belongs to one tenant, and the subdomain alone tells which tenant a visitor means. No e-mail domains are involved.
 
-- **The sign-in page is per tenant.** It shows that tenant's branding and the identity providers it uses (for example GitHub, Entra, Google), and the user picks one.
-- **Keycloak is a broker only.** It holds no users of its own. Each tenant's identity providers are registered in Keycloak separately, and each registration has a mapper with that tenant's id hardcoded. The tenant in the token always comes from that value, never from what the provider sends.
-- **One person in several tenants works naturally.** The same GitHub account signs in at `a.insight.example` and at `b.insight.example`. These are two registrations, two sessions and two tokens, each carrying its own tenant. The session cookie is bound to the host, so the sessions never mix.
-- **DNS and TLS are set once per install, not per tenant.** A wildcard DNS record and a wildcard certificate (`*.insight.example`) cover all subdomains. A new tenant needs only its redirect URIs in Keycloak.
+- **The sign-in page is per tenant.** It is the login page of the Keycloak realm of the tenant. It shows all identity providers of that tenant (for example GitHub, Entra, Google), and the user picks one. Keycloak serves each realm on the subdomain of its tenant ([#4455](https://github.com/constructorfabric/insight/issues/4455)).
+- **Keycloak is a broker.** It holds no passwords of its own, but it keeps a user for each brokered sign-in. The tenant in the token always comes from the mapper of the realm, never from what the provider sends.
+- **One person in several tenants is two Keycloak users.** The same GitHub account signs in at `a.insight.example` and at `b.insight.example`. These are two realms, two Keycloak users, two sessions and two tokens, each with its own tenant. The tenant of each user does not change.
+- **The host and the tenant must match.** The authenticator maps each host to the realm and the tenant of that host. It refuses a host that is not in the map, and a token whose tenant is not the tenant of the host ([#4456](https://github.com/constructorfabric/insight/issues/4456)).
+- **Each identity provider has its own source type.** A tenant with Entra and GitHub finds the same person through each of them. Keycloak puts the alias of the identity provider into the token, and the authenticator maps the alias to a source type and an external-ID claim. It refuses an alias that is not in the map ([#4457](https://github.com/constructorfabric/insight/issues/4457)). Today the install has one source type.
+- **DNS and TLS are set once per install, not per tenant.** A wildcard DNS record and a wildcard certificate (`*.insight.example`) cover all subdomains. A new tenant needs its realm and its redirect URIs in Keycloak.
 
 ### 4. Connectors and roles
 
@@ -294,9 +300,9 @@ The operator with cluster access configures every tenant. There is no API or UI 
 
 ### 5. Tenant lifecycle
 
-- **Create:** the operator adds the registry record, registers the identity providers of the tenant in Keycloak, and adds the redirect URIs. This is one operation that can be verified.
+- **Create:** the operator adds the registry record, creates the Keycloak realm of the tenant with its identity providers, and adds the redirect URIs. This is one operation that can be verified.
 - **Suspend:** nobody can sign in, and syncs are paused.
-- **Delete:** remove the tenant's data in every layer and store, its connectors and their Airbyte and Argo objects, and its identity provider registrations in Keycloak. This is one operation that can be verified and produces a report.
+- **Delete:** remove the tenant's data in every layer and store, its connectors and their Airbyte and Argo objects, and its Keycloak realm. This is one operation that can be verified and produces a report.
 
 ### 6. Operations
 
