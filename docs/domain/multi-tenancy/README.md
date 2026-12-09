@@ -4,11 +4,11 @@ In plain words: what it takes for one Insight install to serve many tenants, who
 
 ## TL;DR
 
-- Today an install serves exactly one tenant, and its id is a chart value (`authenticator.oidc.defaultTenantId`).
+- Today an install serves exactly one tenant for data and sign-in provisioning. Its id is a chart value (`authenticator.oidc.defaultTenantId`).
 - The goal is many tenants in one install:
-  - an operator with cluster access creates and removes tenants;
-  - the same operator adds the connectors of each tenant and, where the identity provider cannot supply them, the roles.
-- Insight has no tenant admin today. A tenant admin who configures their own tenant is a later step.
+  - the tenant registry is the `tenants:` chart value. An operator with access to the cluster values adds and removes tenants there and deploys;
+  - each tenant entry names the first admins of the tenant;
+  - the tenant admin is a person with the `admin` role in a tenant. The tenant admin adds the connectors of the tenant in the portal and manages its roles.
 - Every tenant has its own subdomain, for example `acme.insight.example`. Its sign-in page lists the identity providers that tenant uses, and the user picks one.
 - Every tenant signs in through an identity provider. Keycloak brokers to those providers and stamps the tenant into the token. Every tenant has its own Keycloak realm.
 - All tenants share the same warehouse tables. Every row has a tenant column.
@@ -20,11 +20,14 @@ In plain words: what it takes for one Insight install to serve many tenants, who
 
 ## Where things stand
 
-State of `main` on 2026-12-07.
+State of `main` on 2026-12-09.
 
 - **The tenant is a chart value.** It is set by `authenticator.oidc.defaultTenantId`. The chart refuses the old copies (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). The Keycloak config job pins this one value in every login, and the services and jobs in [Remove the chart tenant](#remove-the-chart-tenant) read it.
-- **There is no tenant registry.** No table anywhere lists the tenants of an install.
-- **Connectors are K8s Secrets.** Someone with cluster access applies them, and the reconcile job turns them into Airbyte and Argo objects, stamping them with the install-wide tenant. There is no API or UI for creating a connector. Reconcile stops when the tenant is empty, and it deletes only the sources of its own tenant ([#289](https://github.com/hello1101n/insight/pull/289)).
+- **Keycloak and the authenticator know many tenants.** `keycloakConfig.tenants` lists the tenants: realm, tenant UUID, host, display name and identity providers. The chart renders one Keycloak realm for each tenant ([#4455](https://github.com/constructorfabric/insight/issues/4455)). The Keycloak config Job runs on each install and upgrade, so a change in the list updates Keycloak. The authenticator gets one host for each tenant and refuses a token whose tenant is not the tenant of the host ([#4456](https://github.com/constructorfabric/insight/issues/4456)). `authenticator.oidc.brokeredIdps` maps each IdP alias of a tenant to a source type and an external-ID claim ([#4457](https://github.com/constructorfabric/insight/issues/4457)).
+- **There is no tenant registry yet.** The decision is a top-level `tenants:` chart value (section 2, [#4384](https://github.com/constructorfabric/insight/issues/4384)).
+- **A new tenant cannot get its first admin.** Sign-in creates a person only when a connector already saw the account, and only in the chart tenant (`login_bootstrap::provisioning_tenant`). The chart gives the `admin` role to one person (`identityResolution.bootstrapAdminPersonId`) in the chart tenant.
+- **Custom roles belong to their tenant** ([#4381](https://github.com/constructorfabric/insight/issues/4381)). Built-in roles, for example `admin`, have no tenant.
+- **Connectors are K8s Secrets.** Someone with cluster access applies them, and the reconcile job turns them into Airbyte and Argo objects, stamping them with the install-wide tenant. There is no API or UI for creating a connector yet: connector management in the portal is specified, not built (`docs/components/backend/connectors/specs/management/SPEC.md`, [#4387](https://github.com/constructorfabric/insight/issues/4387)). Reconcile stops when the tenant is empty, and it deletes only the sources of its own tenant ([#289](https://github.com/hello1101n/insight/pull/289)).
 - **The tenant column is in every table.** Every staging, silver and gold model writes a non-Nullable `insight_tenant_id` and has a `not_null` test on it ([#267](https://github.com/hello1101n/insight/pull/267), [#268](https://github.com/hello1101n/insight/pull/268)). The sort key of every gold table starts with the tenant. No silver table does: all 79 sort by `unique_key` ([#2087](https://github.com/constructorfabric/insight/issues/2087)).
 - **The cutover to one canonical tenant UUID is done** ([#116](https://github.com/hello1101n/insight/pull/116)) and its one-shot code is removed ([#258](https://github.com/hello1101n/insight/pull/258)). The ClickHouse floor refuses a warehouse that still has the old `tenant_id` or `source_id` columns.
 - **`identity.identity_persons` has one partition for each tenant** ([#133](https://github.com/hello1101n/insight/pull/133)). The persons sync replaces the partition of each tenant on its own.
@@ -213,7 +216,7 @@ flowchart LR
 - **The same provider can serve more than one tenant.** Each tenant registers it in its own realm, so the mapper values do not mix.
 - **Users of different tenants are never in the same realm.** Keycloak keeps a user for each brokered sign-in and links accounts by e-mail. In one shared realm, one e-mail in two tenants becomes one Keycloak user, and each sign-in overwrites its tenant. A realm per tenant prevents this.
 - **A CI guard checks the realms.** Each realm pins exactly one UUID tenant, and each of its registrations pins that same tenant.
-- **The operator with cluster access configures the realms.** There is no API or UI for this.
+- **The operator configures the realms through the `tenants:` chart value.** The Keycloak config Job renders them on each deploy. There is no API or UI for this.
 
 After sign-in, Insight uses only the pinned tenant:
 
@@ -250,14 +253,20 @@ sequenceDiagram
 
 ### 2. Tenant registry
 
-A tenant becomes a record, not a single chart value. Roughly:
+The registry is a top-level `tenants:` chart value: YAML in the values of the cluster ([#4384](https://github.com/constructorfabric/insight/issues/4384)). An operator with access to these values manages it. There is no admin UI above tenants.
 
-- id (UUID) and name;
-- status: active, suspended, deleting;
-- its subdomain;
-- its identity providers: at least one is required.
+- `tenants:` replaces `keycloakConfig.tenants`. It also holds the source type and the external-ID claim of each identity provider, so `authenticator.oidc.brokeredIdps` goes away. Only a dev stand uses the old keys: rename them, with no migration path.
+- Each tenant entry has:
+  - the tenant UUID and a name;
+  - its host and its Keycloak realm;
+  - one or more identity providers, each with an alias, a source type and an external-ID claim;
+  - `admins`: a list of `{idp: <alias>, externalId: <IdP subject>}`.
+- An admin is named by the external ID, not by e-mail. The subject is stable. The operator gets it from the admin of the identity provider, for example the Entra object ID.
+- A Helm hook Job (post-install, post-upgrade) seeds each admin in identity-resolution: the person, its binding (the source type of the alias and the external ID) and an active `admin` role in that tenant. The Job is idempotent. It never removes an admin.
+- At sign-in, the authenticator finds the seeded person through `by-external-id`. No connector evidence is needed.
+- `identityResolution.bootstrapAdminPersonId` goes away.
 
-An operator with cluster access manages the registry; there is no admin UI above tenants for now. Once the registry exists, the chart copies of the tenant go away. Related: [#725](https://github.com/constructorfabric/insight/issues/725).
+Once the registry exists, the chart copies of the tenant go away. Related: [#725](https://github.com/constructorfabric/insight/issues/725).
 
 #### Remove the chart tenant
 
@@ -265,11 +274,11 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 
 | Component | What it does today | Change |
 |---|---|---|
-| Keycloak config job (`INSIGHT_TENANT_ID`) | Renders one realm, `insight-broker`, and pins one tenant in its identity provider mappers. The realm redirects to one default identity provider. | Render one realm for each tenant, with the identity provider registrations of that tenant and its tenant pinned. Remove the default redirect ([#4455](https://github.com/constructorfabric/insight/issues/4455)). |
+| Keycloak config job | Done ([#4455](https://github.com/constructorfabric/insight/issues/4455)). Renders one realm for each entry of `keycloakConfig.tenants`, with the tenant of that entry pinned. Without the list, it applies one realm with `INSIGHT_TENANT_ID`. | Read `tenants:`. Remove the single-realm path. |
 | authenticator: sign-in | Done ([#292](https://github.com/hello1101n/insight/pull/292), [#295](https://github.com/hello1101n/insight/pull/295)). Takes the tenant only from the `tenant_id` claim of the id_token. The claim name is not configurable. It refuses a token with no tenant claim or a claim that is not a UUID. The chart no longer passes the tenant to it. | None. |
 | authenticator: service tokens | The chart gives a service principal with no `tenants` list the chart tenant. | Make `tenants` required on each principal, or set it from the tenant create operation. |
-| identity-resolution: login bootstrap | Creates a person at the first sign-in only when the tenant of the token is the configured tenant. It refuses every other tenant. | Use the tenant of the token. Remove the configured tenant. |
-| identity-resolution: bootstrap admin | Creates the first admin in the default tenant. | Create the first admin in the tenant create operation, for each tenant. |
+| identity-resolution: login bootstrap | Creates a person at the first sign-in only when a connector already saw the account, and only when the tenant of the token is the configured tenant. It refuses every other tenant. | Use the tenant of the token. Remove the configured tenant. A seeded admin needs no connector evidence. |
+| identity-resolution: bootstrap admin | Gives the `admin` role to one person (`identityResolution.bootstrapAdminPersonId`) in the chart tenant. | The seed Job of section 2 seeds the `admins` of each tenant. Remove `bootstrapAdminPersonId`. |
 | field-value-map loader | Done ([#232](https://github.com/hello1101n/insight/pull/232)). Each bundle loads under its own tenant. | None. |
 | identity-resolution: persons sync | Done ([#133](https://github.com/hello1101n/insight/pull/133)). Takes the tenants from the persons log and publishes each tenant to its own partition. | None. |
 | identity-resolution: persons seed | Seeds the configured tenant only. Refuses when `persons` holds other tenants and none under the configured one, unless `--force` ([#183](https://github.com/hello1101n/insight/pull/183)). | Take the tenant as a parameter of the run, from the tenant create operation. |
@@ -279,28 +288,28 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 
 **Every tenant has its own subdomain.** `acme.insight.example` belongs to one tenant, and the subdomain alone tells which tenant a visitor means. No e-mail domains are involved.
 
-- **The sign-in page is per tenant.** It is the login page of the Keycloak realm of the tenant. It shows all identity providers of that tenant (for example GitHub, Entra, Google), and the user picks one. Keycloak serves each realm on the subdomain of its tenant ([#4455](https://github.com/constructorfabric/insight/issues/4455)).
+- **The sign-in page is per tenant.** It is the login page of the Keycloak realm of the tenant. It shows all identity providers of that tenant (for example GitHub, Entra, Google), and the user picks one. Keycloak serves each realm on the subdomain of its tenant. Done ([#4455](https://github.com/constructorfabric/insight/issues/4455)).
 - **Keycloak is a broker.** It holds no passwords of its own, but it keeps a user for each brokered sign-in. The tenant in the token always comes from the mapper of the realm, never from what the provider sends.
 - **One person in several tenants is two Keycloak users.** The same GitHub account signs in at `a.insight.example` and at `b.insight.example`. These are two realms, two Keycloak users, two sessions and two tokens, each with its own tenant. The tenant of each user does not change.
-- **The host and the tenant must match.** The authenticator maps each host to the realm and the tenant of that host. It refuses a host that is not in the map, and a token whose tenant is not the tenant of the host ([#4456](https://github.com/constructorfabric/insight/issues/4456)).
-- **Each identity provider has its own source type.** A tenant with Entra and GitHub finds the same person through each of them. Keycloak puts the alias of the identity provider into the token, and the authenticator maps the alias to a source type and an external-ID claim. It refuses an alias that is not in the map ([#4457](https://github.com/constructorfabric/insight/issues/4457)). Today the install has one source type.
+- **The host and the tenant must match.** The authenticator maps each host to the realm and the tenant of that host. It refuses a host that is not in the map, and a token whose tenant is not the tenant of the host. Done ([#4456](https://github.com/constructorfabric/insight/issues/4456)).
+- **Each identity provider has its own source type.** A tenant with Entra and GitHub finds the same person through each of them. Keycloak puts the alias of the identity provider into the token, and the authenticator maps the alias to a source type and an external-ID claim. It refuses an alias that is not in the map ([#4457](https://github.com/constructorfabric/insight/issues/4457)). Done: `authenticator.oidc.brokeredIdps`, later part of `tenants:`.
 - **DNS and TLS are set once per install, not per tenant.** A wildcard DNS record and a wildcard certificate (`*.insight.example`) cover all subdomains. A new tenant needs its realm and its redirect URIs in Keycloak.
 
 ### 4. Connectors and roles
 
-The operator with cluster access configures every tenant. There is no API or UI for this.
+The operator adds a tenant and its first admins to `tenants:` (section 2). The tenant admin, a person with the `admin` role in that tenant, configures the tenant in the portal.
 
-- **Users come from the identity provider.** Insight does not create, invite or remove users.
-- **Connectors stay K8s Secrets.** Each Secret names its tenant. The operator applies it.
+- **Users come from the identity provider.** Insight does not create, invite or remove users. Only the first admins of a tenant are seeded from `tenants:`.
+- **Connectors stay K8s Secrets.** The tenant admin adds, changes and removes the connectors of the tenant in the portal. The connectors service writes each connector Secret to the namespace `<release>-connector-secrets`, with a tenant label. Reconcile groups the Secrets by that label (`docs/components/backend/connectors/specs/management/SPEC.md`, [#4387](https://github.com/constructorfabric/insight/issues/4387)). Not built yet.
 - Ingestion takes the tenant from each connector Secret, never from an install-wide setting.
 - The reconcile job never takes over a source or connection of another tenant. Done ([#289](https://github.com/hello1101n/insight/pull/289)).
 - All tenants share the bronze tables. An Airbyte Clear or Refresh of one connector must not remove the rows of other tenants.
-- **Roles** are managed in Insight only where the identity provider cannot supply them. The operator assigns them. The role names (`roles`) are the same for all tenants. Each role assignment (`person_roles`) already has a tenant.
+- **Roles** are managed in Insight only where the identity provider cannot supply them. The tenant admin assigns them. Built-in roles, for example `admin`, have no tenant. Each custom role and each role assignment has a tenant ([#4381](https://github.com/constructorfabric/insight/issues/4381)).
 - Connector health and similar views show the caller's tenant only. Today the API returns all tenants, and only the UI hides the other tenants (see 1.7).
 
 ### 5. Tenant lifecycle
 
-- **Create:** the operator adds the registry record, creates the Keycloak realm of the tenant with its identity providers, and adds the redirect URIs. This is one operation that can be verified.
+- **Create:** the operator adds the entry of the tenant to `tenants:` and deploys. The Keycloak config Job renders the realm and its identity providers, and the seed Job seeds the admins. This is one operation that can be verified.
 - **Suspend:** nobody can sign in, and syncs are paused.
 - **Delete:** remove the tenant's data in every layer and store, its connectors and their Airbyte and Argo objects, and its Keycloak realm. This is one operation that can be verified and produces a report.
 
@@ -313,12 +322,10 @@ The operator with cluster access configures every tenant. There is no API or UI 
 
 Each of these is a separate task, picked up once there is an explicit requirement:
 
-- **An admin UI above tenants.** For now, cluster access is that role.
-- **A tenant admin.** A role inside a tenant that configures that tenant without cluster access. It needs:
-  - an API and a UI for connectors and their secrets;
-  - storage and encryption of the secrets, so that one tenant's admin never sees the secrets of another tenant;
+- **An admin UI above tenants.** For now, access to the cluster values is that role.
+- **More for the tenant admin.** Connector management in the portal is specified (section 4). These parts are later:
+  - encryption of the connector secrets beyond K8s Secrets;
   - restricted egress for connectors, because they run inside the cluster against URLs that the tenant admin types in (SSRF);
-  - role management for the tenant;
   - an audit of what tenant admins do.
 - **A tenant hierarchy:** a main tenant with subtenants, and their subtenants. An organization with departments is one tenant. Departments are data inside that tenant.
 - **Users kept by Insight itself**, for a small organization without an identity provider of its own.
@@ -337,7 +344,7 @@ Each of these is a separate task, picked up once there is an explicit requiremen
 
 ## Open questions
 
-- For the later tenant admin: how are connector secrets stored and encrypted, so that tenant isolation also holds for them?
+- How are connector secrets encrypted beyond K8s Secrets, so that tenant isolation also holds for them?
 - How do roles or groups from an identity provider map to Insight roles?
 - Function allowlist: which functions go on it? A test on real AI queries shows how much the parser and the list block. Does the allowlist go into the scoped read too, or only into the catalogue check?
 - insight-v3-core: it keeps its own `MetricQuery` compiler and moves to the scoped read. Does it also need the catalogue?
@@ -349,6 +356,6 @@ Each of these is a separate task, picked up once there is an explicit requiremen
 ## Order
 
 1. Data isolation (block 1) comes before a second tenant exists in an install. The tenant column and the scoped read are done. Next: the scoped read for the paths in 1.7, the catalogue check, and the tenant-first sort key for silver.
-2. The registry and sign-in (blocks 2–3) can run in parallel with it. They touch the authenticator, identity and Keycloak, not dbt or the warehouse.
+2. The registry and sign-in (blocks 2–3) can run in parallel with it. They touch the authenticator, identity and Keycloak, not dbt or the warehouse. Realm, host and source type per tenant are done. Next: the `tenants:` value and the seed Job for the admins.
 3. Connectors and roles per tenant (block 4) come after the registry and sign-in.
 4. Lifecycle and operations (blocks 5–6) come last.
