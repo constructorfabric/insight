@@ -91,6 +91,9 @@ pub struct GitRunner {
     cap_poll: Duration,
     ca_cert_path: Option<String>,
     egress_proxy: Option<String>,
+    // SAFETY: a cache written by uid 1000 keeps that owner. fsGroup changes the group.
+    // Git rejects that owner unless safe.directory names the cache.
+    safe_directory: Option<String>,
     git_binary: std::path::PathBuf,
 }
 
@@ -128,6 +131,7 @@ impl GitRunner {
             cap_poll: CAP_POLL_INTERVAL,
             ca_cert_path: None,
             egress_proxy: None,
+            safe_directory: None,
             git_binary: std::path::PathBuf::from("git"),
         }
     }
@@ -153,6 +157,18 @@ impl GitRunner {
     #[must_use]
     pub fn with_ca_cert(mut self, path: Option<String>) -> Self {
         self.ca_cert_path = path.filter(|value| !value.is_empty());
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_safe_directory(mut self, data_dir: &str) -> Self {
+        let trimmed = data_dir.trim().trim_end_matches('/');
+        self.safe_directory = if trimmed.is_empty() {
+            None
+        } else {
+            // SAFETY: git treats a trailing `/*` as every repository under that directory.
+            Some(format!("{trimmed}/*"))
+        };
         self
     }
 
@@ -413,6 +429,9 @@ impl GitRunner {
         pairs.push(("pack.threads", PACK_THREADS.to_string()));
         pairs.push(("pack.windowMemory", format!("{PACK_WINDOW_MEMORY_MB}m")));
         pairs.push(("pack.deltaCacheSize", format!("{PACK_DELTA_CACHE_MB}m")));
+        if let Some(directory) = &self.safe_directory {
+            pairs.push(("safe.directory", directory.clone()));
+        }
         pairs
     }
 }
@@ -941,6 +960,27 @@ mod tests {
                 "{key} must be pinned, got: {pairs:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_cache_from_another_uid_is_a_safe_directory() {
+        let runner = GitRunner::new().with_safe_directory("/app/data/repos/");
+        let pairs = runner.config_pairs(None);
+        assert!(
+            pairs
+                .iter()
+                .any(|(key, value)| *key == "safe.directory" && value == "/app/data/repos/*"),
+            "git must trust the cache tree, got: {pairs:?}"
+        );
+
+        let blank = GitRunner::new().with_safe_directory("  /  ");
+        assert!(
+            !blank
+                .config_pairs(None)
+                .iter()
+                .any(|(key, _)| *key == "safe.directory"),
+            "an empty cache path must not mark every directory safe"
+        );
     }
 
     #[test]

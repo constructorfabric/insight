@@ -126,6 +126,9 @@ def test_the_job_runs_the_seed_after_every_install_and_upgrade(chart_dependencie
     assert volumes["tenant-admins"]["configMap"]["name"] == docs["ConfigMap"]["metadata"]["name"]
     assert {"secretRef": {"name": "insight-identity-resolution-config"}} in container["envFrom"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert pod["securityContext"]["runAsUser"] == 10001
+    assert pod["securityContext"]["runAsGroup"] == 10001
+    assert pod["securityContext"]["fsGroup"] == 10001
     assert "data" in mounted, "the gears host needs a writable home_dir"
 
 

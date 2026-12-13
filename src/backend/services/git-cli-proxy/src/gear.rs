@@ -73,7 +73,9 @@ impl Gear for GitCliProxyGear {
         let egress = EgressGuard::start(config.allowed_repo_hosts.clone())
             .await
             .map_err(|e| anyhow::anyhow!("cannot start the egress guard git dials through: {e}"))?;
-        let runner = GitRunner::guarded_by(&egress).with_ca_cert(Some(config.ca_cert_path.clone()));
+        let runner = GitRunner::guarded_by(&egress)
+            .with_ca_cert(Some(config.ca_cert_path.clone()))
+            .with_safe_directory(&config.data_dir);
         let store = RepoStore::open_cache(
             Path::new(&config.data_dir),
             config.heavy_ops_concurrency,

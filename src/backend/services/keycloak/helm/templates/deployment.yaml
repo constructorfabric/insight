@@ -21,14 +21,14 @@ spec:
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
       # INVARIANT: the server loads bytecode from lib/quarkus. That volume is read-only.
       # prepare-quarkus copies the image files. build-quarkus runs kc.sh build.
       # The server starts with --optimized. The server writes data and /tmp.
-      # prepare-quarkus must not preserve attributes: the emptyDir root belongs to root,
-      # so uid 1000 cannot set its times or mode, and cp exits 1.
+      # prepare-quarkus must not preserve attributes. The emptyDir root belongs to root.
+      # A non-root user cannot set the directory times. cp then exits 1.
       initContainers:
         - name: prepare-quarkus
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"

@@ -94,7 +94,8 @@ spec:
             value: "insight:sync=$(WORKFLOW_UID):stage=identity-seed:pod=$(POD_UID)"
         securityContext:
           runAsNonRoot: true
-          runAsUser: 1000
+          runAsUser: 10001
+          runAsGroup: 10001
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
           capabilities:

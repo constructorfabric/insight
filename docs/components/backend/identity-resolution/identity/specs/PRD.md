@@ -169,7 +169,7 @@ visible row is well-formed per the routing rules in ADR-0007.
 
 - **Rust / gears-rust host.** Service ships as a static
   `linux/amd64` binary in the `insight-identity-resolution` image;
-  Kubernetes pod runs as UID 1000 non-root.
+  Kubernetes pod runs as UID 10001 non-root.
 - **MariaDB reachability at migrate time.** The `migrate` subcommand
   (run as an initContainer) connects and applies migrations before
   the serving container starts. If MariaDB is unreachable, the pod

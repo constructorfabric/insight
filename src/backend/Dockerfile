@@ -118,8 +118,8 @@ COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 WORKDIR /app
-RUN useradd -U -u 1000 -m appuser && chown -R 1000:1000 /app
-USER 1000
+RUN useradd -U -u 10001 -m appuser && chown -R 10001:10001 /app
+USER 10001
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 
@@ -137,43 +137,43 @@ COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 WORKDIR /app
-RUN useradd -U -u 1000 -m appuser && chown -R 1000:1000 /app
-USER 1000
+RUN useradd -U -u 10001 -m appuser && chown -R 10001:10001 /app
+USER 10001
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 
 FROM runtime AS analytics
-COPY --from=build-analytics --chown=1000:1000 /build/out/analytics /app/analytics
-COPY --from=build-analytics --chown=1000:1000 /build/services/analytics/config/ /app/config/
+COPY --from=build-analytics --chown=10001:10001 /build/out/analytics /app/analytics
+COPY --from=build-analytics --chown=10001:10001 /build/services/analytics/config/ /app/config/
 EXPOSE 8081
 CMD ["/app/analytics", "--", "/app/analytics", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime AS authenticator
-COPY --from=build-authenticator --chown=1000:1000 /build/out/authenticator /app/authenticator
-COPY --from=build-authenticator --chown=1000:1000 /build/services/authenticator/config/ /app/config/
+COPY --from=build-authenticator --chown=10001:10001 /build/out/authenticator /app/authenticator
+COPY --from=build-authenticator --chown=10001:10001 /build/services/authenticator/config/ /app/config/
 EXPOSE 8083
 CMD ["/app/authenticator", "--", "/app/authenticator", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime AS identity-resolution
-COPY --from=build-identity-resolution --chown=1000:1000 /build/out/identity-resolution /app/identity-resolution
-COPY --from=build-identity-resolution --chown=1000:1000 /build/services/identity-resolution/config/ /app/config/
+COPY --from=build-identity-resolution --chown=10001:10001 /build/out/identity-resolution /app/identity-resolution
+COPY --from=build-identity-resolution --chown=10001:10001 /build/services/identity-resolution/config/ /app/config/
 EXPOSE 8082
 CMD ["/app/identity-resolution", "--", "/app/identity-resolution", "-c", "/app/config/insight.yaml"]
 
 FROM runtime AS insight-v3-core
-COPY --from=build-insight-v3-core --chown=1000:1000 /build/out/insight-v3-core /app/insight-v3-core
-COPY --from=build-insight-v3-core --chown=1000:1000 /build/services/insight-v3-core/config/ /app/config/
+COPY --from=build-insight-v3-core --chown=10001:10001 /build/out/insight-v3-core /app/insight-v3-core
+COPY --from=build-insight-v3-core --chown=10001:10001 /build/services/insight-v3-core/config/ /app/config/
 EXPOSE 8086
 CMD ["/app/insight-v3-core", "--", "/app/insight-v3-core", "-c", "/app/config/insight.yaml", "run"]
 
 FROM runtime-git AS git-cli-proxy
-COPY --from=build-git-cli-proxy --chown=1000:1000 /build/out/git-cli-proxy /app/git-cli-proxy
-COPY --from=build-git-cli-proxy --chown=1000:1000 /build/services/git-cli-proxy/config/ /app/config/
+COPY --from=build-git-cli-proxy --chown=10001:10001 /build/out/git-cli-proxy /app/git-cli-proxy
+COPY --from=build-git-cli-proxy --chown=10001:10001 /build/services/git-cli-proxy/config/ /app/config/
 EXPOSE 8084
 CMD ["/app/git-cli-proxy", "--", "/app/git-cli-proxy", "-c", "/app/config/insight.yaml"]
 
 FROM runtime AS connectors
-COPY --from=build-connectors --chown=1000:1000 /build/out/connectors /app/connectors
-COPY --from=build-connectors --chown=1000:1000 /build/services/connectors/config/ /app/config/
+COPY --from=build-connectors --chown=10001:10001 /build/out/connectors /app/connectors
+COPY --from=build-connectors --chown=10001:10001 /build/services/connectors/config/ /app/config/
 EXPOSE 8088
 CMD ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "run"]

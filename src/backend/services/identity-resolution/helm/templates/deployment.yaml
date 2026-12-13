@@ -33,8 +33,9 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
       {{- if .Values.waitForMariadb.enabled }}
       initContainers:
         - name: wait-for-mariadb
