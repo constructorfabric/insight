@@ -12,7 +12,7 @@ spec:
       containers:
         - name: clickhouse
           image: clickhouse/clickhouse-server:25.3
-          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
           env:
             - {name: CLICKHOUSE_USER, value: insight}
             - {name: CLICKHOUSE_PASSWORD, value: insight-local}
