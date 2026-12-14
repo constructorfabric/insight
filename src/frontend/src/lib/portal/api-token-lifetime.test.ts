@@ -4,6 +4,7 @@ import type { ApiTokenEntry } from "@/api/api-tokens-client";
 
 import {
   customDateBounds,
+  customDateRange,
   lifetimeDays,
   tokenStanding,
   type LifetimeChoice,
@@ -31,6 +32,15 @@ describe("customDateBounds", () => {
     expect(customDateBounds(NOW)).toEqual({
       min: "2026-12-05",
       max: "2027-12-04",
+    });
+  });
+});
+
+describe("customDateRange", () => {
+  it("starts tomorrow and ends one year ahead, in local days", () => {
+    expect(customDateRange(NOW)).toEqual({
+      first: new Date(2026, 11, 5),
+      last: new Date(2027, 11, 4),
     });
   });
 });

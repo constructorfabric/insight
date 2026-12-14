@@ -744,6 +744,7 @@
       "lifetime_365": "1 year (maximum)",
       "lifetime_custom": "Custom date…",
       "custom_date": "Expiry date",
+      "custom_date_placeholder": "Pick a date",
       "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
       "scope_title": "What the token can do",
       "scope_body": "The token calls <code>POST /api/sql/query</code> as you, with the same SQL access as the instance token. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",

@@ -2,7 +2,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { format } from "date-fns";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 
@@ -117,6 +118,10 @@ beforeEach(() => {
   revoke.mockReset();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("ApiTokensView", () => {
   it("lists each token's name, creation day, hint, status and expiry day", async () => {
     list.mockResolvedValue(page([entry()]));
@@ -220,28 +225,50 @@ describe("ApiTokensView", () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });
 
-  it("sends the whole days up to a custom expiry date", async () => {
+  it("sends the whole days up to a day picked in the calendar", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
     create.mockResolvedValue(CREATED);
 
     const dialog = await openCreateDialog(user);
     await user.type(within(dialog).getByLabelText("Name"), "ci");
-    await chooseOption(
-      user,
-      within(dialog).getByRole("combobox", { name: "Expires" }),
-      "Custom date…"
-    );
-    const date = within(dialog).getByLabelText("Expiry date");
-    const target = new Date();
-    target.setDate(target.getDate() + 10);
-    const value = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}-${String(target.getDate()).padStart(2, "0")}`;
-    await user.type(date, value);
+    const calendar = await openExpiryCalendar(user, dialog);
+    await user.click(dayButton(calendar, inLocalDays(1)));
     await user.click(
       within(dialog).getByRole("button", { name: "Create token" })
     );
 
-    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 10 });
+    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 1 });
+  });
+
+  it("shows days before tomorrow in the expiry calendar as disabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MID_MONTH);
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+
+    const dialog = await openCreateDialog(user);
+    const calendar = await openExpiryCalendar(user, dialog);
+
+    expect(dayButton(calendar, inLocalDays(1))).toBeEnabled();
+    expect(dayButton(calendar, inLocalDays(0))).toBeDisabled();
+  });
+
+  it("shows days more than a year ahead in the expiry calendar as disabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MID_MONTH);
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    const last = inLocalDays(365);
+
+    await openExpiryCalendar(user, await openCreateDialog(user));
+    for (let month = 0; month < 12; month += 1) {
+      await user.click(screen.getByRole("button", { name: /next month/i }));
+    }
+
+    const grid = screen.getByRole("grid");
+    expect(dayButton(grid, last)).toBeEnabled();
+    expect(dayButton(grid, inLocalDays(366))).toBeDisabled();
   });
 
   it("keeps the shown token on screen until the admin closes it", async () => {
@@ -345,3 +372,37 @@ describe("ApiTokensView", () => {
     expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
   });
 });
+
+const MID_MONTH = new Date(2026, 11, 9, 10, 0, 0);
+
+function inLocalDays(days: number): Date {
+  const today = new Date();
+  return new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() + days
+  );
+}
+
+async function openExpiryCalendar(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement
+): Promise<HTMLElement> {
+  await chooseOption(
+    user,
+    within(dialog).getByRole("combobox", { name: "Expires" }),
+    "Custom date…"
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: /^Expiry date/ })
+  );
+  return screen.findByRole("grid");
+}
+
+function dayName(date: Date): RegExp {
+  return new RegExp(format(date, "MMMM do, yyyy"));
+}
+
+function dayButton(calendar: HTMLElement, date: Date): HTMLElement {
+  return within(calendar).getByRole("button", { name: dayName(date) });
+}

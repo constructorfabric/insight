@@ -10,6 +10,8 @@ export type LifetimeChoice =
   | { kind: "preset"; days: (typeof LIFETIME_PRESET_DAYS)[number] }
   | { kind: "custom"; date: string };
 
+export type CustomDateRange = { first: Date; last: Date };
+
 export type TokenStanding =
   { kind: "active" } | { kind: "expiring"; days: number } | { kind: "expired" };
 
@@ -27,15 +29,20 @@ export function toInputDate(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-export function customDateBounds(now: Date): { min: string; max: string } {
+export function customDateRange(now: Date): CustomDateRange {
   const today = startOfLocalDay(now);
   return {
-    min: toInputDate(addLocalDays(today, 1)),
-    max: toInputDate(addLocalDays(today, MAX_LIFETIME_DAYS)),
+    first: addLocalDays(today, 1),
+    last: addLocalDays(today, MAX_LIFETIME_DAYS),
   };
 }
 
-function parseInputDate(value: string): Date | null {
+export function customDateBounds(now: Date): { min: string; max: string } {
+  const range = customDateRange(now);
+  return { min: toInputDate(range.first), max: toInputDate(range.last) };
+}
+
+export function fromInputDate(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (match === null) return null;
 
@@ -50,7 +57,7 @@ export function lifetimeDays(choice: LifetimeChoice, now: Date): number | null {
 
   const bounds = customDateBounds(now);
   if (choice.date < bounds.min || choice.date > bounds.max) return null;
-  const date = parseInputDate(choice.date);
+  const date = fromInputDate(choice.date);
   if (date === null) return null;
 
   const days = Math.ceil((date.getTime() - now.getTime()) / DAY_MS);
