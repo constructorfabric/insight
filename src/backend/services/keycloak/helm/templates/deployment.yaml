@@ -24,6 +24,8 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       # INVARIANT: the server loads bytecode from lib/quarkus. That volume is read-only.
       # prepare-quarkus copies the image files. build-quarkus runs kc.sh build.
       # The server starts with --optimized. The server writes data and /tmp.

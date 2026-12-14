@@ -41,6 +41,9 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: load-field-value-map
           image: {{ .Values.ingestion.toolboxImage | quote }}

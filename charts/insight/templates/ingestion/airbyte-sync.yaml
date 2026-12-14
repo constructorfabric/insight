@@ -39,6 +39,9 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
   # Without this, manual `kubectl create -f` triggers fall back to the
   # namespace default SA and fail on `workflowtaskresults.argoproj.io`
   # RBAC (exit code 64). CronWorkflow callers also pin the same SA via

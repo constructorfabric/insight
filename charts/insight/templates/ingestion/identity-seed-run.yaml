@@ -30,6 +30,9 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
   templates:
     - name: run
       inputs:

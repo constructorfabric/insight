@@ -25,6 +25,9 @@ spec:
   successfulJobsHistoryLimit: {{ default 3 .Values.ingestion.dataQuality.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit:     {{ default 3 .Values.ingestion.dataQuality.failedJobsHistoryLimit }}
   workflowSpec:
+    securityContext:
+      seccompProfile:
+        type: RuntimeDefault
     serviceAccountName: argo-workflow
     entrypoint: run
     activeDeadlineSeconds: 1800

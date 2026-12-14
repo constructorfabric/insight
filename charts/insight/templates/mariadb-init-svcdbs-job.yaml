@@ -59,6 +59,9 @@ spec:
       # (see apiGateway deployment for the longer explanation).
       enableServiceLinks: false
       restartPolicy: Never
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: db-init
           # MariaDB client image, pinned independently — bump in lockstep
