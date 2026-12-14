@@ -5,13 +5,14 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::review_queue::AccountDescription;
-use crate::domain::seed::{MAX_VALUE_ID_CHARS, SourceAccountKey};
+use crate::domain::seed::{MAX_VALUE_ID_CHARS, NormalizedEmail, SourceAccountKey, carried_address};
 use crate::infra::db::tenant_scope::tenant_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountEvidence {
     pub account: SourceAccountKey,
     pub email: Option<String>,
+    pub emails: Vec<NormalizedEmail>,
     pub username: Option<String>,
     pub description: AccountDescription,
     pub is_closed: bool,
@@ -24,19 +25,23 @@ pub struct EvidenceSnapshot {
     pub truncated: bool,
 }
 
-/// Aggregates break ties on `(_synced_at, _version)`: a `ReplacingMergeTree(_version)` holds
-/// duplicate rows until a merge, and `_synced_at` alone would pick between them arbitrarily;
-/// the replacing version picks the row `FINAL` would keep.
+/// Aggregates other than `email` break ties on `(_synced_at, _version)`: a
+/// `ReplacingMergeTree(_version)` holds duplicate rows until a merge, and `_synced_at` alone
+/// would pick between them arbitrarily; the replacing version picks the row `FINAL` would keep.
 const FOLD_SQL_TEMPLATE: &str = r"
     SELECT
         ifNull(insight_source_type, '')                 AS source_type,
         ifNull(toString(insight_source_id), '')         AS source_id,
         ifNull(source_account_id, '')                   AS account_id,
         argMax(ifNull(operation_type, ''), (_synced_at, _version)) AS latest_op,
-        argMaxIf(
-            ifNull(value, ''), (_synced_at, _version),
+        argMinIf(
+            ifNull(value, ''), (-toUnixTimestamp64Milli(_synced_at), ifNull(value, '')),
             value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
         )                                               AS email,
+        groupUniqArrayIf(
+            ifNull(value, ''),
+            value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
+        )                                               AS emails,
         argMaxIf(
             ifNull(value, ''), (_synced_at, _version),
             value_type = 'username' AND operation_type = 'UPSERT' AND value != ''
@@ -87,6 +92,14 @@ const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email
      display_name, first_name, last_name, job_title, department, status, manager_email, \
      binding_id";
 
+fn evidence_sql() -> String {
+    format!(
+        "SELECT {FOLD_COLUMNS}, emails, '' AS order_label FROM ({}) \
+         ORDER BY source_type, source_id, account_id LIMIT {MAX_EVIDENCE_ACCOUNTS}",
+        fold_sql(),
+    )
+}
+
 const COMPOSED_NAME_SQL: &str = "trimBoth(concatWithSeparator(' ', first_name, last_name))";
 
 /// `lowerUTF8`, not `lower`: ClickHouse's `lower` folds ASCII only.
@@ -96,7 +109,7 @@ const ORDER_LABEL_SQL: &str = "lowerUTF8(if(email != '', email, \
      if({COMPOSED} != '', {COMPOSED}, account_id)))))";
 
 const LIST_SQL: &str = r"
-    SELECT {COLUMNS}, {LABEL} AS order_label
+    SELECT {COLUMNS}, CAST([] AS Array(String)) AS emails, {LABEL} AS order_label
     FROM ({FOLD})
     WHERE latest_op != 'DELETE'{SOURCES}{FILTER}{RESUME}
     ORDER BY order_label, source_type, source_id, account_id
@@ -139,6 +152,7 @@ struct FoldedRow {
     status: String,
     manager_email: String,
     binding_id: String,
+    emails: Vec<String>,
     order_label: String,
 }
 
@@ -177,15 +191,10 @@ impl ClickHouseEvidenceReader {
     }
 
     pub async fn accounts(&self) -> anyhow::Result<EvidenceSnapshot> {
-        let fold = fold_sql();
-        let sql = format!(
-            "SELECT {FOLD_COLUMNS}, '' AS order_label FROM ({fold}) \
-             ORDER BY source_type, source_id, account_id LIMIT {MAX_EVIDENCE_ACCOUNTS}"
-        );
         let read = self
             .client
             .scoped(&self.ctx)?
-            .query(&sql)?
+            .query(&evidence_sql())?
             .fetch_all()
             .await;
         let rows: Vec<FoldedRow> = match read {
@@ -227,6 +236,107 @@ impl ClickHouseEvidenceReader {
             truncated,
         })
     }
+}
+
+#[derive(Debug)]
+pub struct AddressCarrier {
+    pub account: SourceAccountKey,
+    pub emails: Vec<NormalizedEmail>,
+}
+
+#[derive(Debug)]
+pub enum CarrierRead {
+    Complete(Vec<AddressCarrier>),
+    Withheld,
+}
+
+const CARRIERS_SQL: &str = r"
+    SELECT
+        ifNull(insight_source_type, '')                 AS source_type,
+        ifNull(toString(insight_source_id), '')         AS source_id,
+        ifNull(source_account_id, '')                   AS account_id,
+        groupUniqArray(ifNull(value, ''))               AS emails
+    FROM identity.identity_inputs
+    WHERE source_account_id IS NOT NULL AND source_account_id != ''
+      AND value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
+      AND has(?, lowerUTF8(ifNull(value, '')))
+    GROUP BY source_type, source_id, account_id
+    LIMIT ?
+";
+
+const MAX_CARRIER_ACCOUNTS: usize = 10_000;
+
+#[derive(Debug, Row, Deserialize)]
+struct CarrierRow {
+    source_type: String,
+    source_id: String,
+    account_id: String,
+    emails: Vec<String>,
+}
+
+impl ClickHouseEvidenceReader {
+    pub async fn address_carriers(
+        &self,
+        addresses: &[NormalizedEmail],
+    ) -> anyhow::Result<CarrierRead> {
+        if addresses.is_empty() {
+            return Ok(CarrierRead::Complete(Vec::new()));
+        }
+
+        let wanted: Vec<&str> = addresses.iter().map(NormalizedEmail::as_str).collect();
+        let read = self
+            .client
+            .scoped(&self.ctx)?
+            .query(CARRIERS_SQL)?
+            .bind(wanted)
+            .bind(MAX_CARRIER_ACCOUNTS + 1)
+            .fetch_all()
+            .await;
+        let rows: Vec<CarrierRow> = match read {
+            Ok(rows) => rows,
+            Err(e) if MissingRelation::from_error(&e).is_some() => {
+                return Ok(CarrierRead::Complete(Vec::new()));
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        Ok(carriers_within(rows, MAX_CARRIER_ACCOUNTS))
+    }
+}
+
+fn carriers_within(rows: Vec<CarrierRow>, cap: usize) -> CarrierRead {
+    if rows.len() > cap {
+        tracing::warn!(
+            cap,
+            "account search: the accounts that carry the page addresses exceed the read cap. \
+             The page withholds its address holders."
+        );
+        return CarrierRead::Withheld;
+    }
+
+    let count = rows.len();
+    let carriers: anyhow::Result<Vec<AddressCarrier>> = rows.into_iter().map(map_carrier).collect();
+    let Ok(carriers) = carriers else {
+        tracing::warn!(
+            rows = count,
+            "account search: a carrier row has an unreadable source id. The page withholds its \
+             address holders."
+        );
+        return CarrierRead::Withheld;
+    };
+
+    CarrierRead::Complete(carriers)
+}
+
+fn map_carrier(row: CarrierRow) -> anyhow::Result<AddressCarrier> {
+    Ok(AddressCarrier {
+        account: SourceAccountKey {
+            source_type: row.source_type,
+            source_id: Uuid::parse_str(&row.source_id)?,
+            account_id: row.account_id,
+        },
+        emails: carried_addresses(&row.emails),
+    })
 }
 
 const EXISTS_SQL: &str = r"
@@ -304,11 +414,22 @@ fn map_row(row: FoldedRow) -> anyhow::Result<AccountEvidence> {
             account_id: row.account_id,
         },
         email: non_empty(row.email),
+        emails: carried_addresses(&row.emails),
         username: non_empty(row.username),
         description,
         is_closed: row.latest_op == "DELETE",
         states_binding_id: !row.binding_id.trim().is_empty(),
     })
+}
+
+fn carried_addresses(values: &[String]) -> Vec<NormalizedEmail> {
+    let mut emails: Vec<NormalizedEmail> = values
+        .iter()
+        .filter_map(|value| carried_address(value))
+        .collect();
+    emails.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    emails.dedup();
+    emails
 }
 
 fn list_sql(filtered: bool, by_source: bool, resuming: bool) -> String {
@@ -475,15 +596,19 @@ fn non_empty(value: String) -> Option<String> {
 }
 
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::seed::casefold_email;
 
-    fn scoped_reads() -> [(&'static str, String); 4] {
+    fn scoped_reads() -> [(&'static str, String); 5] {
         [
-            ("fold", fold_sql()),
+            ("evidence", evidence_sql()),
             ("listing", list_sql(true, true, true)),
             ("sources", SOURCES_SQL.to_owned()),
             ("existence", EXISTS_SQL.to_owned()),
+            ("address carriers", CARRIERS_SQL.to_owned()),
         ]
     }
 
@@ -544,6 +669,44 @@ mod tests {
     }
 
     #[test]
+    fn the_fold_takes_the_address_the_seed_takes_from_one_sync() {
+        let fold = fold_sql().split_whitespace().collect::<Vec<_>>().join(" ");
+        let email = fold
+            .split_once("AS latest_op, ")
+            .and_then(|(_, rest)| rest.split_once(" AS email,"))
+            .map(|(aggregate, _)| aggregate);
+
+        assert_eq!(
+            email,
+            Some(
+                "argMinIf( ifNull(value, ''), \
+                 (-toUnixTimestamp64Milli(_synced_at), ifNull(value, '')), \
+                 value_type = 'email' AND operation_type = 'UPSERT' AND value != '' )"
+            ),
+            "the newest sync first, then the smallest value, as the seed reads its rows"
+        );
+    }
+
+    #[test]
+    fn only_the_queue_read_selects_the_carried_addresses() {
+        let selected = |sql: String| {
+            sql.split_once(" FROM (")
+                .map(|(columns, _)| columns.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default()
+        };
+
+        assert!(
+            selected(evidence_sql()).ends_with("binding_id, emails, '' AS order_label"),
+            "the queue builds its address claims from the carried addresses"
+        );
+        assert!(
+            selected(list_sql(true, true, true))
+                .contains("binding_id, CAST([] AS Array(String)) AS emails, lowerUTF8("),
+            "the listing never reads the carried addresses, so it must not fold them"
+        );
+    }
+
+    #[test]
     fn the_fold_caps_the_id_at_the_seed_s_limit() {
         assert!(
             fold_sql().contains(&format!("lengthUTF8(value) <= {MAX_VALUE_ID_CHARS}")),
@@ -567,7 +730,85 @@ mod tests {
             status: String::new(),
             manager_email: String::new(),
             binding_id: "gh-1".to_owned(),
+            emails: Vec::new(),
             order_label: String::new(),
+        }
+    }
+
+    #[test]
+    fn every_address_the_fold_returns_is_carried_once_casefolded() -> anyhow::Result<()> {
+        let mut row = folded("UPSERT", "Ann@Example.com", "");
+        row.emails = [
+            "Ann@Example.com",
+            "  ",
+            "ann@example.com",
+            "ann.old@example.com",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+
+        assert_eq!(
+            map_row(row)?.emails,
+            vec![
+                casefold_email("ann.old@example.com"),
+                casefold_email("ann@example.com"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_carrier_holds_each_address_once_casefolded_and_no_blank() -> anyhow::Result<()> {
+        let carrier = map_carrier(CarrierRow {
+            source_type: "github".to_owned(),
+            source_id: Uuid::from_u128(1).to_string(),
+            account_id: "gh-1".to_owned(),
+            emails: ["Ann@Example.com", "  ", "ann@example.com"]
+                .map(str::to_owned)
+                .to_vec(),
+        })?;
+
+        assert_eq!(carrier.emails, vec![casefold_email("ann@example.com")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_carrier_read_that_cannot_name_every_carrier_withholds_them_all() {
+        let carrier = |source_id: String| CarrierRow {
+            source_type: "github".to_owned(),
+            source_id,
+            account_id: "gh-1".to_owned(),
+            emails: vec!["ann@example.com".to_owned()],
+        };
+        let readable = || carrier(Uuid::from_u128(1).to_string());
+
+        for (case, rows, cap, complete) in [
+            (
+                "every row readable, at the cap",
+                vec![readable(), readable()],
+                2,
+                true,
+            ),
+            (
+                "one row beyond the cap",
+                vec![readable(), readable()],
+                1,
+                false,
+            ),
+            (
+                "one unreadable source id",
+                vec![readable(), carrier("not-a-uuid".to_owned())],
+                2,
+                false,
+            ),
+        ] {
+            let read = carriers_within(rows, cap);
+
+            assert_eq!(
+                matches!(read, CarrierRead::Complete(ref carriers) if carriers.len() == 2),
+                complete,
+                "a missing carrier can turn a contested address into one person: {case}"
+            );
         }
     }
 

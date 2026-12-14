@@ -582,6 +582,7 @@ class AccountSearchResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    address_holders_withheld: bool = Field(..., description='The page could not read every account that carries its addresses. No\nitem of this page names an `address_holder`, also where one exists.')
     items: list[AccountMatchResponse]
     next_cursor: str | None = Field(None, description='Pass back as `?cursor=` for the next page; absent on the last one. Only\nvalid for the query that issued it — narrowing `q` starts over.')
 
@@ -593,7 +594,7 @@ class AttentionResponse(BaseModel):
     items: list[QueueItemResponse]
     items_truncated: bool = Field(..., description='`limit` cut the item list — more accounts await a decision than are\nlisted here. Distinct from `truncated`: the rates stay whole-tenant,\nonly this page is short.')
     rates: ResolutionRatesResponse
-    truncated: bool = Field(..., description='The evidence read hit its safety cap: the queue and the rates describe\nonly the first accounts of the tenant, not all of them. Consumers must\nnot present these numbers as tenant-wide. (The binding read cannot be a\nprefix — a partial one would misclassify, so it fails the request.)')
+    truncated: bool = Field(..., description='The evidence read hit its safety cap: the queue and the rates describe\nonly the first accounts of the tenant, not all of them. Consumers must\nnot present these numbers as tenant-wide. (The binding read cannot be a\nprefix — a partial one would misclassify, so it fails the request.)\nA second claimant of an address can be beyond the cap. The queue then\nlists an unbound account as `contested` when one person claims its\naddress, with that person as the only candidate.')
 
 
 class BatchProfileResponse(BaseModel):

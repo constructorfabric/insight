@@ -11,9 +11,7 @@ use uuid::Uuid;
 
 use crate::domain::people::PersonChange;
 use crate::domain::roster::RosterSource;
-use crate::domain::seed::{
-    KnownBinding, NormalizedEmail, SeedObservationRow, SourceAccountKey, casefold_email,
-};
+use crate::domain::seed::{KnownBinding, SeedObservationRow, SourceAccountKey};
 use crate::domain::seed_service::{ApplyCounts, OrgChartRefresh, SeedStore};
 use crate::infra::db::lock_retry::{self, RetryPolicy};
 use crate::infra::db::tenant_scope::{Tenant, tenant_of};
@@ -46,16 +44,6 @@ impl SeedStore for MariaDbSeedStore<'_> {
         let started = std::time::Instant::now();
         let result = known_account_bindings(self.db, ctx).await;
         metrics::record_db_query(DbQuery::KnownAccountBindings, started.elapsed());
-        result
-    }
-
-    async fn latest_email_to_person(
-        &self,
-        ctx: &SecurityContext,
-    ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
-        let started = std::time::Instant::now();
-        let result = latest_email_to_person(self.db, ctx).await;
-        metrics::record_db_query(DbQuery::LatestEmailToPerson, started.elapsed());
         result
     }
 
@@ -152,47 +140,6 @@ pub async fn known_account_bindings(
             .await?
             .by_account,
     )
-}
-
-pub async fn latest_email_to_person(
-    db: &DatabaseConnection,
-    ctx: &SecurityContext,
-) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
-    const SQL: &str = r"
-        WITH ranked AS (
-            SELECT
-                value_id AS email,
-                person_id,
-                ROW_NUMBER() OVER (
-                    PARTITION BY insight_tenant_id, value_id
-                    ORDER BY created_at DESC, id DESC
-                ) AS rn
-            FROM persons
-            WHERE value_type = 'email'
-              AND value_id IS NOT NULL
-              AND value_id != ''
-              AND insight_tenant_id = ?
-        )
-        SELECT email, person_id
-        FROM ranked
-        WHERE rn = 1
-    ";
-
-    let tenant_id = tenant_of(ctx)?;
-    let stmt = Statement::from_sql_and_values(
-        DbBackend::MySql,
-        SQL,
-        [tenant_id.as_bytes().to_vec().into()],
-    );
-
-    let rows = db.query_all_raw(stmt).await?;
-    let mut map = HashMap::with_capacity(rows.len());
-    for row in rows {
-        let email: String = row.try_get("", "email")?;
-        let person_id: Vec<u8> = row.try_get("", "person_id")?;
-        map.insert(casefold_email(&email), Uuid::from_slice(&person_id)?);
-    }
-    Ok(map)
 }
 
 pub async fn roster_employee_ids(

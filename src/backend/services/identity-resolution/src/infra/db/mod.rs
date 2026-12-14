@@ -19,8 +19,6 @@ mod visible_set_sql;
 #[cfg(test)]
 mod binding_reads_live_tests;
 #[cfg(test)]
-mod email_map_live_tests;
-#[cfg(test)]
 mod employee_id_map_live_tests;
 #[cfg(test)]
 mod login_binding_live_tests;

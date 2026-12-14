@@ -46,7 +46,6 @@ impl RunOutcome {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum DbQuery {
     KnownAccountBindings,
-    LatestEmailToPerson,
     RosterEmployeeIds,
     Apply,
 }
@@ -55,7 +54,6 @@ impl DbQuery {
     const fn as_str(self) -> &'static str {
         match self {
             Self::KnownAccountBindings => "known_account_bindings",
-            Self::LatestEmailToPerson => "latest_email_to_person",
             Self::RosterEmployeeIds => "roster_employee_ids",
             Self::Apply => "apply",
         }
@@ -147,10 +145,6 @@ mod tests {
         assert_eq!(
             DbQuery::KnownAccountBindings.as_str(),
             "known_account_bindings"
-        );
-        assert_eq!(
-            DbQuery::LatestEmailToPerson.as_str(),
-            "latest_email_to_person"
         );
         assert_eq!(DbQuery::RosterEmployeeIds.as_str(), "roster_employee_ids");
         assert_eq!(DbQuery::Apply.as_str(), "apply");

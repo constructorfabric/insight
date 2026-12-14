@@ -210,6 +210,7 @@ mod tests {
                 account_id: account.to_owned(),
             },
             latest_email: None,
+            emails: Vec::new(),
             is_closed: !active,
             roster_membership: Some(RosterMembership {
                 active,

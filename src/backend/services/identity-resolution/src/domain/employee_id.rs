@@ -140,6 +140,7 @@ mod tests {
                 account_id: "A1".to_owned(),
             },
             latest_email: None,
+            emails: Vec::new(),
             is_closed: false,
             roster_membership: None,
             observations,
@@ -229,7 +230,7 @@ mod resolution_tests {
     use super::*;
     use crate::domain::resolution::BINDING_VALUE_TYPE;
     use crate::domain::seed::{
-        AssignmentKind, EMPLOYEE_ID_LINK_REASON, IdentityInputRow, RosterMembership,
+        AddressClaim, AssignmentKind, EMPLOYEE_ID_LINK_REASON, IdentityInputRow, RosterMembership,
         SourceAccountKey, assignments_to_rows, casefold_email, group_by_email, resolve_assignments,
     };
 
@@ -278,6 +279,7 @@ mod resolution_tests {
                 account_id: account_id.to_owned(),
             },
             latest_email: email.map(str::to_owned),
+            emails: email.map(casefold_email).into_iter().collect(),
             is_closed: false,
             roster_membership: Some(RosterMembership {
                 active: true,
@@ -353,7 +355,8 @@ mod resolution_tests {
     #[test]
     fn the_address_wins_when_the_address_and_the_employee_id_name_different_persons() {
         let roster = RosterSource::parse("bamboohr");
-        let emails = HashMap::from([(casefold_email("bob@example.com"), BOB)]);
+        let emails =
+            HashMap::from([(casefold_email("bob@example.com"), AddressClaim::Person(BOB))]);
 
         let out = resolve_assignments(
             group_by_email(vec![account(
@@ -423,6 +426,35 @@ mod resolution_tests {
             "the roster states the ID; it is not evidence"
         );
         assert_eq!(out.linked_by_employee_id, 0);
+    }
+
+    #[test]
+    fn a_contested_address_falls_back_to_the_employee_id() {
+        let roster = RosterSource::parse("bamboohr");
+        let claims = HashMap::from([(
+            casefold_email("team@example.com"),
+            AddressClaim::Contested(vec![ANN, BOB]),
+        )]);
+
+        let out = resolve_assignments(
+            group_by_email(vec![account(
+                "slack",
+                "U1",
+                Some("team@example.com"),
+                Some("E1"),
+            )]),
+            &HashMap::new(),
+            &claims,
+            held(&[("E1", ANN)]),
+            roster.as_ref(),
+            minted(),
+        );
+
+        assert_eq!(person_of(&out, "slack"), Some(ANN));
+        assert_eq!(
+            (out.linked_by_employee_id, out.skipped_contested_email),
+            (1, 0)
+        );
     }
 
     #[test]

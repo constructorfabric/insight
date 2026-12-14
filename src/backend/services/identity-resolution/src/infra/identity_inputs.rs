@@ -150,6 +150,16 @@ mod tests {
     }
 
     #[test]
+    fn the_seed_reads_the_smallest_address_of_the_newest_sync_first() {
+        let sql = STREAM_SQL.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        assert!(
+            sql.contains("_synced_at DESC, value_type, value"),
+            "the review fold takes the address that this order reads first: {sql}"
+        );
+    }
+
+    #[test]
     fn stream_sql_keeps_empty_value_delete_rows() {
         assert!(
             STREAM_SQL.contains("OR operation_type = 'DELETE'"),
