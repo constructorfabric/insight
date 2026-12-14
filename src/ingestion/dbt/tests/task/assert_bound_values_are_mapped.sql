@@ -3,24 +3,23 @@
     severity='warn',
     store_failures=true,
     meta={
-        'title': 'Every observed status and issue type value is mapped',
+        'title': 'Every observed status, issue type and resolution value is mapped',
         'domain': 'task-tracking',
         'category': 'coverage',
-        'tier': 'warn',
-        'remediation': 'A status or issue type value appears in the field history of a source that has bindings, but no value map entry covers it, so issues in that value never resolve to a canonical state. Add the mapping for the value named in the finding; a new workflow status shows here until an admin maps it.'
+        'tier': 'error',
+        'remediation': 'A status, issue type or resolution value appears in the field history of a task source, but no operator decision covers it. An unmapped issue type or resolution falls to the source default and leaves bugs_fixed, closed_task and the resolution split. An unmapped status never resolves to a lifecycle category. Read the audit relation: each row names the field, the value and the project. Add the row to environments/<env>/clickhouse/field-value-map/ (task-values.tsv for a status, *-types.tsv or *-resolutions.tsv for the others) and redeploy. To keep a value unclassified on purpose, map it to unknown (issue type, resolution) or undefined (status).'
     }
 ) }}
 
--- Every value of a field bound to a lifecycle role must have a mapping. An
--- unmapped status value is worse than an error: it produces no dimension row,
--- gold treats anything that is not `done` as open, and the issue never closes —
--- a wrong number that looks like a quiet one.
+-- Every value of a field that plays the status, issuetype or resolution role
+-- must carry an explicit decision. A source default does not count: it routes
+-- every new value to one answer, so a new bug type would read as a task or as
+-- unknown and nothing would say so.
 --
--- Only sources that have declared any binding are checked. A source with no
--- configuration at all derives its categories from the vendor and owes nothing
--- here.
+-- Statuses are checked only where an operator bound the status field: Jira
+-- states the category of each status itself and owes no decision.
 
-WITH bound AS (
+WITH authored AS (
     SELECT
         insight_tenant_id,
         insight_source_id,
@@ -31,16 +30,55 @@ WITH bound AS (
     WHERE valid_from <= now64(3)
     GROUP BY insight_tenant_id, insight_source_id, data_source, field_id
     HAVING argMax(is_deleted, (valid_from, recorded_at)) = 0
-       AND role IN ('status', 'issuetype')
 ),
 
--- Statuses are decided in `task_value_map`, issue types in
--- `field_value_map` under field='issue_type'; that table names no vendor
--- field, so the field a decision is observed under is whichever one carries
--- the `issuetype` role.
+-- INVARIANT: the same built-in Jira roles as gold task_field_roles_current; an
+-- authored row for the field, `ignored` included, wins over the built-in one.
+jira_sources AS (
+    SELECT DISTINCT
+        insight_tenant_id,
+        insight_source_id,
+        data_source
+    FROM silver.class_task_field_history
+    WHERE data_source = 'jira'
+),
+
+jira_builtin AS (
+    SELECT
+        s.insight_tenant_id AS insight_tenant_id,
+        s.insight_source_id AS insight_source_id,
+        s.data_source       AS data_source,
+        s.builtin.1         AS field_id,
+        s.builtin.2         AS role
+    FROM (
+        SELECT insight_tenant_id, insight_source_id, data_source, builtin
+        FROM jira_sources
+        ARRAY JOIN [('issuetype', 'issuetype'), ('resolution', 'resolution')] AS builtin
+    ) AS s
+    LEFT ANTI JOIN authored AS a
+        ON a.insight_tenant_id = s.insight_tenant_id
+        AND a.insight_source_id = s.insight_source_id
+        AND a.data_source = s.data_source
+        AND a.field_id = s.builtin.1
+),
+
+bound AS (
+    SELECT insight_tenant_id, insight_source_id, data_source, field_id, role
+    FROM authored
+    WHERE role IN ('status', 'issuetype', 'resolution')
+
+    UNION ALL
+
+    SELECT insight_tenant_id, insight_source_id, data_source, field_id, role
+    FROM jira_builtin
+),
+
+-- Statuses are decided in `task_value_map`; issue types and resolutions in
+-- `field_value_map`, which names no vendor field, so a decision belongs to
+-- whichever field carries the matching role.
 mapped AS (
     SELECT DISTINCT
-        m.insight_tenant_id         AS insight_tenant_id,
+        m.insight_tenant_id AS insight_tenant_id,
         m.insight_source_id AS insight_source_id,
         m.data_source       AS data_source,
         m.field_id          AS field_id,
@@ -56,8 +94,26 @@ mapped AS (
 
     UNION ALL
 
+    -- A status the vendor marks resolved is `done` without a row; only an open
+    -- status nobody decided stays `undefined`.
     SELECT DISTINCT
-        b.insight_tenant_id         AS insight_tenant_id,
+        b.insight_tenant_id AS insight_tenant_id,
+        b.insight_source_id AS insight_source_id,
+        b.data_source       AS data_source,
+        b.field_id          AS field_id,
+        st.status_id        AS value_id
+    FROM silver.class_task_statuses AS st FINAL
+    INNER JOIN bound AS b
+        ON b.insight_tenant_id = st.insight_tenant_id
+        AND b.insight_source_id = st.insight_source_id
+        AND b.data_source = st.data_source
+    WHERE b.role = 'status'
+      AND st.status_category IN ('new', 'in_progress', 'done')
+
+    UNION ALL
+
+    SELECT DISTINCT
+        b.insight_tenant_id AS insight_tenant_id,
         b.insight_source_id AS insight_source_id,
         b.data_source       AS data_source,
         b.field_id          AS field_id,
@@ -67,18 +123,22 @@ mapped AS (
         ON b.insight_tenant_id = m.insight_tenant_id
         AND b.insight_source_id = m.insight_source_id
         AND b.data_source = m.data_source
-    WHERE m.field = 'issue_type'
-      AND m.is_deleted = 0 AND m.valid_from <= now64(3)
-      AND b.role = 'issuetype'
+    WHERE m.is_deleted = 0 AND m.valid_from <= now64(3)
+      AND ((m.field = 'issue_type' AND b.role = 'issuetype')
+           OR (m.field = 'resolution' AND b.role = 'resolution'))
 ),
 
 observed AS (
-    SELECT DISTINCT
-        fh.insight_tenant_id         AS insight_tenant_id,
-        fh.insight_source_id AS insight_source_id,
-        fh.data_source       AS data_source,
-        fh.field_id          AS field_id,
-        fh.value_ids[1]      AS value_id
+    SELECT
+        fh.insight_tenant_id                                   AS insight_tenant_id,
+        fh.insight_source_id                                   AS insight_source_id,
+        fh.data_source                                         AS data_source,
+        b.role                                                 AS role,
+        fh.field_id                                            AS field_id,
+        fh.value_ids[1]                                        AS value_id,
+        replaceRegexpOne(fh.id_readable, '[-#][0-9]+$', '')    AS project,
+        any(fh.value_displays[1])                              AS value_display,
+        uniqExact(fh.issue_id)                                 AS issues
     FROM silver.class_task_field_history AS fh FINAL
     INNER JOIN bound AS b
         ON b.insight_tenant_id = fh.insight_tenant_id
@@ -89,6 +149,7 @@ observed AS (
       {% if not var('task_board_bindings_enforced', false) %}
       AND NOT startsWith(fh.field_id, 'project_status:')
       {% endif %}
+    GROUP BY insight_tenant_id, insight_source_id, data_source, role, field_id, value_id, project
 )
 
 SELECT o.*

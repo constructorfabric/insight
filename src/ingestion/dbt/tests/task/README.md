@@ -42,7 +42,7 @@ dbt test --select tag:connector_quality,tag:github --profiles-dir .
 | `assert_issue_types_unique_per_source` | data_quality | Two `class_task_issuetypes` rows for one (source, type id), which multiplies issues in gold joins |
 | `assert_one_field_per_role` | data_quality | Two vendor fields bound to one metric role |
 | `assert_every_field_is_bound_or_ignored` | data_quality | A field with events in a bound source that no binding names |
-| `assert_bound_values_are_mapped` | data_quality | A status or issue type value observed in history with no mapping |
+| `assert_bound_values_are_mapped` | data_quality | A status, issue type or resolution value observed in history with no decision, per project; a source default is not a decision. Tier `error`: `insight-dq-finding` sends one alert for the check, not one for each value, and repeats it every 24 h while a row stays. The audit relation lists each value |
 | `assert_canonical_values_match_their_role` | data_quality | A status mapping outside `new`, `in_progress`, `done`, `undefined` |
 | `assert_field_values_are_canonical` | data_quality | A `field_value_map` target or default outside its field's domain |
 | `assert_binding_validity_is_sane` | data_quality | A binding that starts in the future, or two decisions under one key |

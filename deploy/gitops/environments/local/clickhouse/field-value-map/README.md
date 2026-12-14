@@ -51,9 +51,10 @@ history; `recorded_by=gitops`).
 `defaults.tsv` assigns, per (tenant, source, field), the value an unmapped
 source key falls to. It is required: with no row an unmapped key silently
 reaches gold's hardcoded `unknown` terminal, which reads exactly like a
-decision nobody made. A source whose unmapped closures really are unclassified
-says so with `default_value` `unknown`; that is a decision, and it is not the
-same thing as leaving the row out. `assert_task_field_value_defaults_exist`
+decision nobody made. The default covers a key only until an operator maps it.
+`assert_bound_values_are_mapped` reports each key with no `field_value_map`
+row, also when a default exists. To keep one key unclassified, map that key to
+`unknown`. `assert_task_field_value_defaults_exist`
 blocks the gold build in CI when a row is absent, and the Grafana rule
 `insight-field-value-defaults-missing` reports it in a deployed install. All
 four columns are required; `default_value` obeys the same per-field domain as

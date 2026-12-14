@@ -6,7 +6,7 @@
         'domain': 'task',
         'category': 'coverage',
         'tier': 'error',
-        'remediation': "A (tenant, source, field) the pipeline standardizes has no live config.field_value_defaults row, so an unmapped key falls to gold's hardcoded 'unknown' terminal — a classification nobody decided. Author the row in environments/<env>/clickhouse/field-value-map/*.tsv (insert-only, loaded on deploy) and redeploy. A tenant that genuinely wants unclassified keys counted as unknown records that as the decision, with default_value = 'unknown'. A row whose default_value is outside the field's domain counts as missing here; assert_field_values_are_canonical reports the value itself."
+        'remediation': "A (tenant, source, field) the pipeline standardizes has no live config.field_value_defaults row, so an unmapped key falls to gold's hardcoded 'unknown' terminal — a classification nobody decided. Author the row in environments/<env>/clickhouse/field-value-map/*.tsv (insert-only, loaded on deploy) and redeploy. The default covers a key only until an operator maps it: assert_bound_values_are_mapped reports each key with no field_value_map row. To keep one key unclassified, map that key to 'unknown'. A row whose default_value is outside the field's domain counts as missing here; assert_field_values_are_canonical reports the value itself."
     }
 ) }}
 -- A build-integrity test, untagged: it guards seeded and fixture environments,

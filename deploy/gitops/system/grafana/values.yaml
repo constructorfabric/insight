@@ -12488,9 +12488,9 @@ alerting:
             \ fault, not a data condition, so there is no share and no floor — any occurrence fires.\
             \ Kept separate from insight-issue-types-unclassified, which measures how much of a source\
             \ lands unclassified once the decisions exist. Fix by adding a defaults.tsv row for the (source,\
-            \ field) in environments/<env>/clickhouse/field-value-map/ and redeploying; a tenant that genuinely\
-            \ wants unmapped keys unclassified records that as default_value = 'unknown' rather than leaving\
-            \ the row out. The gold build asserts the same condition (assert_task_field_value_defaults_exist),\
+            \ field) in environments/<env>/clickhouse/field-value-map/ and redeploying. The default covers a key\
+            \ only until an operator maps it: assert_bound_values_are_mapped reports each key with no\
+            \ field_value_map row. The gold build asserts the same condition (assert_task_field_value_defaults_exist),\
             \ so seeded and fixture environments fail pre-merge and this rule is the deployed half. for=5m\
             \ rides out the window between a deploy and the first sync that populates silver; the condition\
             \ does not otherwise flap. Silence here is evidence only while insight-task-config-tables-missing\
