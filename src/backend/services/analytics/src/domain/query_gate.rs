@@ -40,7 +40,7 @@ const DENIED_TABLE_FUNCTIONS: &[&str] = &[
     "dictionary",
 ];
 
-const ADMIN_ONLY_DATABASES: &[&str] = &["product_usage"];
+const ADMIN_ONLY_DATABASES: &[&str] = &["product_usage", "ingestion_history"];
 
 const ADMIN_ONLY_DATABASE_PREFIXES: &[&str] = &["bronze_"];
 
@@ -289,16 +289,33 @@ mod tests {
     }
 
     #[test]
-    fn a_read_of_the_usage_event_store_is_admin_only() {
-        for sql in [
-            "SELECT person_id, path, ts FROM product_usage.usage_events LIMIT 5",
-            "SELECT * FROM Product_Usage.Usage_Events",
-            "SELECT * FROM `product_usage.usage_events`",
-            "SELECT * FROM merge('product_usage', 'usage_events')",
+    fn a_read_of_a_service_store_is_admin_only() {
+        for (sql, expected) in [
+            (
+                "SELECT person_id, path, ts FROM product_usage.usage_events LIMIT 5",
+                "product_usage",
+            ),
+            ("SELECT * FROM Product_Usage.Usage_Events", "product_usage"),
+            (
+                "SELECT * FROM `product_usage.usage_events`",
+                "product_usage",
+            ),
+            (
+                "SELECT * FROM merge('product_usage', 'usage_events')",
+                "product_usage",
+            ),
+            (
+                "SELECT job_id, status FROM ingestion_history.sync_events LIMIT 5",
+                "ingestion_history",
+            ),
+            (
+                "SELECT * FROM Ingestion_History.Sync_Events",
+                "ingestion_history",
+            ),
         ] {
             assert_eq!(
                 admin_only(sql),
-                Some("product_usage".to_owned()),
+                Some(expected.to_owned()),
                 "should be admin-only: {sql:?}"
             );
         }

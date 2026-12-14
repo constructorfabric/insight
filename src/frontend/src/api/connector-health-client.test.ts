@@ -71,7 +71,7 @@ describe("getConnectorSyncs", () => {
     );
   });
 
-  it("narrows the window to one installation when both halves are named", async () => {
+  it("narrows the window to one installation by its source alone", async () => {
     mockFetch.mockResolvedValueOnce(
       response({ connector: "claude-team", syncs: [], window: 50 }),
     );
@@ -84,19 +84,7 @@ describe("getConnectorSyncs", () => {
 
     expect(mockFetch).toHaveBeenCalledWith(
       "/api/connectors/v1/connector-health/claude-team/syncs" +
-        "?tenant_id=acme&source_id=claude-team-second",
-    );
-  });
-
-  it("sends no scope at all when only one half is known", async () => {
-    mockFetch.mockResolvedValueOnce(
-      response({ connector: "claude-team", syncs: [], window: 50 }),
-    );
-
-    await getConnectorSyncs({ connector: "claude-team", source_id: "main" });
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      "/api/connectors/v1/connector-health/claude-team/syncs",
+        "?source_id=claude-team-second",
     );
   });
 

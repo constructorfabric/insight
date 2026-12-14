@@ -148,7 +148,7 @@ it("uses the configured connectors base for health, syncs, intensity and schedul
     await client.getConnectorSchedule(instance);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/custom/connectors/v1/connector-health",
-      "/custom/connectors/v1/connector-health/example%2Ftracker/syncs?tenant_id=example-tenant&source_id=main%3F",
+      "/custom/connectors/v1/connector-health/example%2Ftracker/syncs?source_id=main%3F",
       "/custom/connectors/v1/ingestion/intensity?grain=15m",
       "/custom/connectors/v1/connectors/example%2Ftracker/main%3F/schedule",
     ]);

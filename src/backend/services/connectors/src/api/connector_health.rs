@@ -7,43 +7,45 @@ use axum::response::IntoResponse;
 use chrono::Utc;
 use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 
 use super::error::ConnectorHealthError;
-use super::{ADMIN_ONLY, AppState, require_admin};
+use super::{ADMIN_ONLY, AppState, hosts_caller_tenant, require_admin};
 use crate::domain::connector_health::{
     ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
-    SyncHistoryResponse, TenantId, read_health, read_syncs,
+    SyncHistoryResponse, read_health, read_syncs,
 };
 
-/// Which installation of the connector the window is asked for.
-///
-/// Both or neither: a source id is unique within a tenant, so half an identity
-/// would narrow the window to rows from whichever tenant happened to share it.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
-    /// Tenant of the instance. Omit both to span every instance of the
-    /// connector.
-    pub tenant_id: Option<String>,
-    /// Source id of the instance, as its Secret annotates it.
     pub source_id: Option<String>,
 }
 
 pub async fn get_connector_health(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = caller_tenant(&ctx)?;
+    let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
-    let (facts, ledger_error) = match read_health(&state.ch).await {
+    let (facts, ledger_error) = match read_health(&state.ch, scoped).await {
         Ok(facts) => (facts, None),
         Err(error) if state.cluster.client.is_some() => (LedgerFacts::default(), Some(error)),
         Err(error) => return Err(read_error(error)),
     };
 
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
-    if let Err(error) =
-        crate::domain::connector_health::schedules::enrich(&state.db, &state.cluster, &mut response)
-            .await
+    let hosted = hosts_caller_tenant(&state, &ctx);
+    if hosted
+        && let Err(error) = crate::domain::connector_health::schedules::enrich(
+            &state.db,
+            &state.cluster,
+            &tenant,
+            &mut response,
+        )
+        .await
     {
         tracing::error!(error = %error, "connector health schedule read failed");
         response.schedule_read_error =
@@ -55,8 +57,8 @@ pub async fn get_connector_health(
     }
 
     if state.cluster.client.is_some() {
-        response.sync_actions_available = true;
-        enrich_history(&state.db, &state.cluster.namespace, &mut response).await;
+        response.sync_actions_available = hosted;
+        enrich_history(&state.db, &state.cluster.namespace, &tenant, &mut response).await;
     }
     if let Some(error) = ledger_error {
         if response.connectors.is_empty() {
@@ -71,26 +73,26 @@ pub async fn get_connector_health(
 
 pub async fn get_connector_syncs(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
     Path(connector): Path<String>,
     Query(scope): Query<SyncScopeQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = caller_tenant(&ctx)?;
+    let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
     let name = ConnectorName::parse(&connector).ok_or_else(unnamed_connector)?;
-    let instance = parse_scope(&scope)?;
-    let syncs = read_syncs(&state.ch, name.as_str(), instance.as_ref()).await;
+    let source = parse_source(&scope)?;
+    let syncs = read_syncs(scoped, name.as_str(), source.as_ref()).await;
 
-    let (tenant_id, source_id) = match instance {
-        Some((tenant, source)) => (Some(tenant.into_string()), Some(source.into_string())),
-        None => (None, None),
-    };
+    let source_id = source.map(SourceId::into_string);
     let (runs, history_read_error) = if state.cluster.client.is_some() {
         match crate::domain::run_history::history::runs(
             &state.db,
             &state.cluster.namespace,
             name.as_str(),
-            tenant_id.as_deref(),
+            &tenant,
             source_id.as_deref(),
         )
         .await
@@ -109,13 +111,8 @@ pub async fn get_connector_syncs(
         }
         Err(error) => return Err(read_error(error)),
     };
-    let mut result = SyncHistoryResponse::build(
-        name.into_string(),
-        tenant_id,
-        source_id,
-        syncs,
-        HISTORY_WINDOW,
-    );
+    let mut result =
+        SyncHistoryResponse::build(name.into_string(), tenant, source_id, syncs, HISTORY_WINDOW);
     result.runs = runs;
     result.history_read_error = history_read_error;
     Ok(Json(result))
@@ -124,9 +121,12 @@ pub async fn get_connector_syncs(
 async fn enrich_history(
     db: &sea_orm::DatabaseConnection,
     namespace: &str,
+    tenant: &str,
     response: &mut ConnectorHealthResponse,
 ) {
-    if let Err(error) = crate::domain::run_history::history::enrich(db, namespace, response).await {
+    if let Err(error) =
+        crate::domain::run_history::history::enrich(db, namespace, tenant, response).await
+    {
         response.history_read_error = Some(history_note(&error));
     }
 }
@@ -136,17 +136,22 @@ fn history_note(error: &sea_orm::DbErr) -> String {
     "Sync run history is unavailable.".into()
 }
 
-fn parse_scope(scope: &SyncScopeQuery) -> Result<Option<(TenantId, SourceId)>, CanonicalError> {
-    match (scope.tenant_id.as_deref(), scope.source_id.as_deref()) {
-        (None, None) => Ok(None),
-        (Some(tenant), Some(source)) => {
-            let tenant = TenantId::parse(tenant).ok_or_else(|| unnamed_instance("tenant_id"))?;
-            let source = SourceId::parse(source).ok_or_else(|| unnamed_instance("source_id"))?;
-            Ok(Some((tenant, source)))
-        }
-        (Some(_), None) => Err(half_an_instance("source_id")),
-        (None, Some(_)) => Err(half_an_instance("tenant_id")),
+fn caller_tenant(ctx: &SecurityContext) -> Result<String, CanonicalError> {
+    let tenant = ctx.subject_tenant_id();
+    if tenant.is_nil() {
+        return Err(ConnectorHealthError::permission_denied()
+            .with_reason("the caller has no tenant")
+            .create());
     }
+    Ok(tenant.to_string())
+}
+
+fn parse_source(scope: &SyncScopeQuery) -> Result<Option<SourceId>, CanonicalError> {
+    scope
+        .source_id
+        .as_deref()
+        .map(|source| SourceId::parse(source).ok_or_else(unnamed_source))
+        .transpose()
 }
 
 fn admin_only() -> CanonicalError {
@@ -165,31 +170,24 @@ fn unnamed_connector() -> CanonicalError {
         .create()
 }
 
-fn unnamed_instance(field: &'static str) -> CanonicalError {
+fn unnamed_source() -> CanonicalError {
     ConnectorHealthError::invalid_argument()
         .with_field_violation(
-            field,
+            "source_id",
             "lowercase letters, digits and hyphens only",
             "INVALID",
         )
         .create()
 }
 
-fn half_an_instance(missing: &'static str) -> CanonicalError {
-    ConnectorHealthError::invalid_argument()
-        .with_field_violation(
-            missing,
-            "required alongside the other half of the instance identity",
-            "REQUIRED",
-        )
-        .create()
-}
-
 #[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
-fn read_error(error: clickhouse::error::Error) -> CanonicalError {
+fn read_error(error: insight_clickhouse::Error) -> CanonicalError {
     tracing::error!(error = %error, "connector health read failed");
     CanonicalError::internal("failed to read connector health").create()
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_tests;

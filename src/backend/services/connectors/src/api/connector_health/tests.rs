@@ -67,62 +67,56 @@ fn an_unusable_connector_name_is_a_bad_request_not_a_not_found()
     Ok(())
 }
 
-fn scope(tenant: Option<&str>, source: Option<&str>) -> SyncScopeQuery {
+fn scope(source: Option<&str>) -> SyncScopeQuery {
     SyncScopeQuery {
-        tenant_id: tenant.map(str::to_owned),
         source_id: source.map(str::to_owned),
     }
 }
 
 #[test]
-fn naming_neither_half_asks_about_every_installation() -> Result<(), Box<dyn std::error::Error>> {
-    assert!(parse_scope(&scope(None, None))?.is_none());
+fn no_source_asks_about_every_installation_of_the_tenant() -> Result<(), Box<dyn std::error::Error>>
+{
+    assert!(parse_source(&scope(None))?.is_none());
     Ok(())
 }
 
 #[test]
-fn naming_both_halves_narrows_to_one_installation() -> Result<(), Box<dyn std::error::Error>> {
-    let (tenant, source) =
-        parse_scope(&scope(Some("acme"), Some("claude-team-main")))?.ok_or("must narrow")?;
-    assert_eq!(tenant.as_str(), "acme");
+fn a_source_narrows_to_one_installation() -> Result<(), Box<dyn std::error::Error>> {
+    let source = parse_source(&scope(Some("claude-team-main")))?.ok_or("must narrow")?;
     assert_eq!(source.as_str(), "claude-team-main");
     Ok(())
 }
 
 #[test]
-fn half_an_identity_is_refused_rather_than_quietly_widened()
--> Result<(), Box<dyn std::error::Error>> {
-    for (tenant, source, missing) in [
-        (Some("acme"), None, "source_id"),
-        (None, Some("claude-team-main"), "tenant_id"),
-    ] {
-        let refusal = parse_scope(&scope(tenant, source))
-            .err()
-            .ok_or("half an identity must be refused")?;
-        let p = problem(refusal)?;
-        assert_eq!(p["status"], 400);
-        assert_eq!(p["context"]["field_violations"][0]["field"], missing);
-    }
+fn a_source_outside_the_vocabulary_is_a_bad_request() -> Result<(), Box<dyn std::error::Error>> {
+    let refusal = parse_source(&scope(Some("Main")))
+        .err()
+        .ok_or("an unusable source must be refused")?;
+    let p = problem(refusal)?;
+    assert_eq!(p["status"], 400);
+    assert_eq!(p["context"]["field_violations"][0]["field"], "source_id");
     Ok(())
 }
 
 #[test]
-fn an_identity_outside_the_vocabulary_is_a_bad_request() -> Result<(), Box<dyn std::error::Error>> {
-    let refusal = parse_scope(&scope(Some("Acme"), Some("main")))
+fn a_caller_without_a_tenant_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = toolkit_security::SecurityContext::builder()
+        .subject_id(uuid::Uuid::from_u128(1))
+        .subject_tenant_id(uuid::Uuid::nil())
+        .build()?;
+    let refusal = caller_tenant(&ctx)
         .err()
-        .ok_or("an unusable identity must be refused")?;
-    let p = problem(refusal)?;
-    assert_eq!(p["status"], 400);
-    assert_eq!(p["context"]["field_violations"][0]["field"], "tenant_id");
+        .ok_or("a context without a tenant must be refused")?;
+    assert_eq!(problem(refusal)?["status"], 403);
     Ok(())
 }
 
 #[test]
 fn a_read_failure_does_not_repeat_the_warehouse_to_the_caller()
 -> Result<(), Box<dyn std::error::Error>> {
-    let leaky = clickhouse::error::Error::BadResponse(
+    let leaky = insight_clickhouse::Error::Clickhouse(clickhouse::error::Error::BadResponse(
         "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist".to_owned(),
-    );
+    ));
     let p = problem(read_error(leaky))?;
     assert_eq!(p["status"], 500);
     let body = serde_json::to_string(&p)?;
@@ -144,7 +138,7 @@ async fn connector_summary_survives_a_history_read_error() {
         .connectors
         .push(crate::domain::connector_health::ConnectorHealth {
             connector: "example".into(),
-            tenant_id: None,
+            tenant_id: "example-tenant".into(),
             source_id: None,
             configured: true,
             schedule: None,
@@ -153,7 +147,7 @@ async fn connector_summary_survives_a_history_read_error() {
             latest_run: None,
             last_successful_run: None,
         });
-    enrich_history(&db, "example", &mut response).await;
+    enrich_history(&db, "example", "example-tenant", &mut response).await;
     assert_eq!(
         response.history_read_error.as_deref(),
         Some("Sync run history is unavailable.")
@@ -163,8 +157,9 @@ async fn connector_summary_survives_a_history_read_error() {
     assert!(response.schedule_read_error.is_none());
 }
 
-const SYNCS_PATH: &str =
-    "/v1/connector-health/example-connector/syncs?tenant_id=example-tenant&source_id=main";
+const SYNCS_PATH: &str = "/v1/connector-health/example-connector/syncs?source_id=main";
+
+const TENANT: uuid::Uuid = uuid::Uuid::from_u128(0x0004_438c);
 
 async fn saved_history_api(
     runs: &[(Option<&str>, bool)],
@@ -209,8 +204,8 @@ async fn saved_history_api(
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
             "INSERT INTO ingestion_runs (sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
-             VALUES (?,?,'example-tenant','example-connector','main','example-sync',?,?,?,?,?)",
-            [id.clone().into(), cluster.namespace.clone().into(), start.into(), start.into(),
+             VALUES (?,?,?,'example-connector','main','example-sync',?,?,?,?,?)",
+            [id.clone().into(), cluster.namespace.clone().into(), TENANT.to_string().into(), start.into(), start.into(),
                 status.map(|_|end).into(), (*status).into(), ready.then_some(end).into()],
         )).await?;
         ids.push(id);
@@ -230,6 +225,12 @@ async fn saved_history_api(
             "/v1/connector-health/{connector}/syncs",
             get(get_connector_syncs),
         )
+        .layer(Extension(
+            toolkit_security::SecurityContext::builder()
+                .subject_id(uuid::Uuid::from_u128(1))
+                .subject_tenant_id(TENANT)
+                .build()?,
+        ))
         .layer(Extension(state));
     Ok((router, ids, upstream_task.abort_handle()))
 }

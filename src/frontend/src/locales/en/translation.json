@@ -1185,7 +1185,6 @@
     "no_next_run": "No next run: the recorded expressions never run.",
     "empty_never_read": "No connector has been recorded yet. This page reports what has been read from the data mover, and nothing has been read.",
     "empty_recorded": "The data mover was read and reported no connector. Nothing here says a connector is missing — only that none was recorded.",
-    "empty_tenant": "No connectors are available.",
     "history": {
       "succeeded_share": "{{percent}}% succeeded",
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",

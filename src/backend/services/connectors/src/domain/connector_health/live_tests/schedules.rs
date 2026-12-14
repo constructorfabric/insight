@@ -1,5 +1,5 @@
 use super::{
-    MIGRATION, Row, Stamps, TABLE, TENANT, apply_migration, configured, insert, read_health, seal,
+    MIGRATION, Row, Stamps, TABLE, TENANT, apply_migration, configured, health, insert, seal,
     summary_for,
 };
 
@@ -29,7 +29,7 @@ pub(super) async fn configured_siblings_keep_their_own_schedules(
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read sibling schedules");
+    let facts = health(ch).await.expect("read sibling schedules");
 
     assert_eq!(facts.summaries.len(), 2);
     for (source, expected) in [
@@ -85,7 +85,7 @@ pub(super) async fn the_newest_sealed_tick_supplies_the_schedule(
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read sealed schedule");
+    let facts = health(ch).await.expect("read sealed schedule");
     assert_eq!(facts.summaries.len(), 1);
     let summary = summary_for(&facts.summaries, "example-tracker");
     assert!(summary.configured);
@@ -134,7 +134,7 @@ pub(super) async fn a_configured_row_before_the_schedule_migration_reads_as_unkn
     apply_migration(ch, MIGRATION).await;
     insert(ch, &[seal("tick-before-schedule", &at.tick_1)]).await;
 
-    let facts = read_health(ch).await.expect("read migrated configured row");
+    let facts = health(ch).await.expect("read migrated configured row");
 
     assert_eq!(facts.summaries.len(), 1);
     let summary = summary_for(&facts.summaries, "example-tracker");

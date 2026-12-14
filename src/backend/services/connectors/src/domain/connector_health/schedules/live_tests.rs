@@ -41,7 +41,7 @@ async fn health_enrichment_joins_saved_requests_with_live_jobs_by_instance() -> 
     object["metadata"]["annotations"]["insight.cyberfabric.com/schedule-origin"] = json!("api");
     stub.replace(object, crate::infra::cluster_stub::Scenario::Accept)
         .await;
-    enrich(&db, &stub.cluster, &mut response).await?;
+    enrich(&db, &stub.cluster, "tenant01", &mut response).await?;
     let wire = serde_json::to_value(&response)?;
     let main = &wire["connectors"][0]["schedule_request"];
     assert_eq!(main["revision"], 3);
@@ -166,7 +166,7 @@ async fn verify_summary(
     for row in &mut response.connectors {
         connector.clone_into(&mut row.connector);
     }
-    enrich(db, &stub.cluster, &mut response).await?;
+    enrich(db, &stub.cluster, "tenant01", &mut response).await?;
     let wire = serde_json::to_value(response)?;
     assert_eq!(
         wire["connectors"][0]["schedule_request"]["last_observation"]["status"],

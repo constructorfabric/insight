@@ -294,12 +294,13 @@ fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>
 pub(crate) async fn enrich(
     db: &DatabaseConnection,
     stand: &str,
+    tenant: &str,
     output: &mut ConnectorHealthResponse,
 ) -> Result<(), sea_orm::DbErr> {
     let query = format!(
         "WITH instances AS (
             SELECT DISTINCT stand,tenant,connector,source_id
-            FROM ingestion_runs FORCE INDEX (instance_runs) WHERE stand=?
+            FROM ingestion_runs FORCE INDEX (instance_runs) WHERE stand=? AND tenant=?
          ), selected AS (
             SELECT (SELECT sync_id FROM ingestion_runs FORCE INDEX (instance_runs)
                     WHERE stand=i.stand AND tenant=i.tenant AND connector=i.connector AND source_id=i.source_id
@@ -319,19 +320,17 @@ pub(crate) async fn enrich(
            LEFT JOIN ingestion_stage_attempts s ON s.sync_id=r.sync_id
            ORDER BY s.queued_at,s.id"
     );
-    let records = Record::find_by_statement(sql(query, vec![stand.into()]))
+    let records = Record::find_by_statement(sql(query, vec![stand.into(), tenant.into()]))
         .all(db)
         .await?;
     for ((tenant, name, source), mut runs) in grouped(records, Utc::now()) {
         let idx = output.connectors.iter().position(|r| {
-            r.connector == name
-                && r.tenant_id.as_deref() == Some(&tenant)
-                && r.source_id.as_deref() == Some(&source)
+            r.connector == name && r.tenant_id == tenant && r.source_id.as_deref() == Some(&source)
         });
         let idx = idx.unwrap_or_else(|| {
             output.connectors.push(ConnectorHealth {
                 connector: name,
-                tenant_id: Some(tenant),
+                tenant_id: tenant,
                 source_id: Some(source),
                 configured: false,
                 schedule: None,
@@ -358,10 +357,10 @@ pub(crate) async fn runs(
     db: &DatabaseConnection,
     stand: &str,
     connector: &str,
-    tenant: Option<&str>,
+    tenant: &str,
     source: Option<&str>,
 ) -> Result<Vec<Run>, sea_orm::DbErr> {
-    let (Some(tenant), Some(source)) = (tenant, source) else {
+    let Some(source) = source else {
         return Ok(Vec::new());
     };
     let params: Vec<Value> = vec![stand.into(), connector.into(), tenant.into(), source.into()];

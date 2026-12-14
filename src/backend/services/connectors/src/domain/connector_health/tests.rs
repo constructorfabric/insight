@@ -401,7 +401,7 @@ fn the_answer_keeps_the_order_it_was_given() {
 fn the_window_says_how_large_it_is() {
     let response = SyncHistoryResponse::build(
         "example-tracker".to_owned(),
-        None,
+        TENANT.to_owned(),
         None,
         vec![sync(SyncStatus::Succeeded, Some(0))],
         50,
@@ -415,26 +415,32 @@ fn the_window_says_how_large_it_is() {
 fn a_window_asked_for_one_instance_says_which_one() {
     let response = SyncHistoryResponse::build(
         "example-tracker".to_owned(),
-        Some(TENANT.to_owned()),
+        TENANT.to_owned(),
         Some("second".to_owned()),
         Vec::new(),
         50,
     );
-    assert_eq!(response.tenant_id.as_deref(), Some(TENANT));
+    assert_eq!(response.tenant_id, TENANT);
     assert_eq!(response.source_id.as_deref(), Some("second"));
 }
 
 #[test]
-fn a_window_asked_for_the_whole_connector_names_no_instance() {
-    let response =
-        SyncHistoryResponse::build("example-tracker".to_owned(), None, None, Vec::new(), 50);
-    assert!(response.tenant_id.is_none());
+fn a_window_asked_for_the_whole_connector_names_only_the_tenant() {
+    let response = SyncHistoryResponse::build(
+        "example-tracker".to_owned(),
+        TENANT.to_owned(),
+        None,
+        Vec::new(),
+        50,
+    );
+    assert_eq!(response.tenant_id, TENANT);
     assert!(response.source_id.is_none());
 }
 
 #[test]
 fn a_connector_with_no_recorded_sync_answers_an_empty_window() {
-    let response = SyncHistoryResponse::build("nobody".to_owned(), None, None, Vec::new(), 50);
+    let response =
+        SyncHistoryResponse::build("nobody".to_owned(), TENANT.to_owned(), None, Vec::new(), 50);
     assert!(response.syncs.is_empty());
     assert_eq!(response.window, 50, "still a window, just an empty one");
 }
@@ -515,11 +521,11 @@ fn siblings_that_tie_break_on_the_identity_rather_than_the_name() {
 }
 
 #[test]
-fn an_identity_the_ledger_does_not_hold_crosses_the_wire_as_absent() {
+fn a_source_the_ledger_does_not_hold_crosses_the_wire_as_absent() {
     let health = ConnectorHealth::from(ConnectorSummary {
         instance: InstanceKey {
             connector: "departed-tracker".to_owned(),
-            tenant_id: String::new(),
+            tenant_id: TENANT.to_owned(),
             source_id: String::new(),
         },
         configured: false,
@@ -528,7 +534,7 @@ fn an_identity_the_ledger_does_not_hold_crosses_the_wire_as_absent() {
     });
 
     assert_eq!(health.connector, "departed-tracker");
-    assert!(health.tenant_id.is_none());
+    assert_eq!(health.tenant_id, TENANT);
     assert!(health.source_id.is_none());
 }
 
@@ -541,6 +547,6 @@ fn an_identity_the_ledger_holds_crosses_the_wire_intact() {
         last_sync: None,
     });
 
-    assert_eq!(health.tenant_id.as_deref(), Some(TENANT));
+    assert_eq!(health.tenant_id, TENANT);
     assert_eq!(health.source_id.as_deref(), Some("second"));
 }

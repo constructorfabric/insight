@@ -277,8 +277,7 @@ export async function getConnectorSyncs(
   instance: ConnectorInstanceRef
 ): Promise<ConnectorSyncHistory> {
   const scope = new URLSearchParams();
-  if (instance.tenant_id != null && instance.source_id != null) {
-    scope.set("tenant_id", instance.tenant_id);
+  if (instance.source_id != null) {
     scope.set("source_id", instance.source_id);
   }
   const query = scope.toString();

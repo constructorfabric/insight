@@ -3,7 +3,6 @@ import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConnectorHealth } from "@/api/connector-health-client";
-import { useAuth } from "@/auth/use-auth";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
@@ -54,7 +53,6 @@ const BASE_COLUMNS = 7;
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
   const { data, isPending, isError, refetch } = useConnectorHealth();
-  const { session } = useAuth();
   const [expanded, setExpanded] = useState<string | null>(null);
 
   if (isPending)
@@ -76,10 +74,7 @@ export function ConnectorHealthPane() {
   }
 
   const syncActions = data.sync_actions_available === true;
-  const tenantId = session?.tenantId;
-  const connectors = data.connectors.filter((row) =>
-    tenantId ? row.tenant_id === tenantId : !syncActions
-  );
+  const connectors = data.connectors;
   const recording = describeRecording(data);
   const polling = connectors.some(
     (row) => row.schedule_request?.last_observation?.status === "pending"
@@ -121,11 +116,9 @@ export function ConnectorHealthPane() {
       )}
       {connectors.length === 0 ? (
         <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          {data.connectors.length > 0
-            ? t("connectors.empty_tenant")
-            : recording.state === "never_read"
-              ? t("connectors.empty_never_read")
-              : t("connectors.empty_recorded")}
+          {recording.state === "never_read"
+            ? t("connectors.empty_never_read")
+            : t("connectors.empty_recorded")}
         </div>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
@@ -251,9 +244,7 @@ export function ConnectorHealthPane() {
                     </TableCell>
                     {syncActions && (
                       <TableCell className="w-32 min-w-32 text-right" onClick={(event) => event.stopPropagation()}>
-                        {tenantId && row.tenant_id === tenantId && (
-                          <ConnectorSyncAction row={row} run={run} />
-                        )}
+                        <ConnectorSyncAction row={row} run={run} />
                       </TableCell>
                     )}
                   </TableRow>,

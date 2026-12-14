@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
-use insight_clickhouse::MissingRelation;
+use insight_clickhouse::{MissingRelation, Scoped, ScopedQuery};
 use serde::Deserialize;
 
 use super::model::{
     AppliedSchedule, ConnectorSummary, InstanceKey, LastSync, LedgerFacts, SyncStatus,
 };
-use super::name::{SourceId, TenantId};
+use super::name::SourceId;
 
 const TABLE: &str = "ingestion_history.sync_events";
 
@@ -112,7 +112,7 @@ static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| {
 static SYNC_HISTORY_SQL: LazyLock<String> = LazyLock::new(|| sync_history(""));
 
 static INSTANCE_HISTORY_SQL: LazyLock<String> =
-    LazyLock::new(|| sync_history(" AND tenant_id = ? AND source_id = ?"));
+    LazyLock::new(|| sync_history(" AND source_id = ?"));
 
 fn sync_history(scope: &str) -> String {
     format!(
@@ -219,9 +219,12 @@ impl ConnectorRow {
     }
 }
 
+// SAFETY: the sweep tick and its timing read `sweep.completed` rows unscoped.
+// Those rows carry no tenant, so they hold no connector, sync or schedule.
 pub(crate) async fn read_health(
     ch: &insight_clickhouse::Client,
-) -> Result<LedgerFacts, clickhouse::error::Error> {
+    tenant: Scoped<'_>,
+) -> Result<LedgerFacts, insight_clickhouse::Error> {
     let sealed = match ch
         .system_query(&SEALED_TICK_SQL)
         .fetch_optional::<SealedTickRow>()
@@ -229,17 +232,24 @@ pub(crate) async fn read_health(
     {
         Ok(row) => row,
         Err(error) if absent_ledger(&error) => return Ok(LedgerFacts::default()),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
 
+    let last_syncs = tenant.query(&LAST_SYNC_SQL)?.bind(SYNC_ROW_LIMIT);
+    let configured = sealed
+        .as_ref()
+        .map(|tick| {
+            tenant
+                .query(&CONFIGURED_SET_SQL)
+                .map(|query| query.bind(tick.tick_id.as_str()))
+        })
+        .transpose()?;
     let (interval, syncs, configured) = tokio::try_join!(
         ch.system_query(&READ_INTERVAL_SQL)
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
-        ch.system_query(&LAST_SYNC_SQL)
-            .bind(SYNC_ROW_LIMIT)
-            .fetch_all::<SyncRow>(),
-        configured_set(ch, sealed.as_ref()),
+        last_syncs.fetch_all::<SyncRow>(),
+        configured_set(configured),
     )?;
 
     let has_history = sealed.is_some() || !syncs.is_empty();
@@ -254,37 +264,31 @@ pub(crate) async fn read_health(
 }
 
 async fn configured_set(
-    ch: &insight_clickhouse::Client,
-    sealed: Option<&SealedTickRow>,
+    query: Option<ScopedQuery>,
 ) -> Result<HashMap<InstanceKey, Option<AppliedSchedule>>, clickhouse::error::Error> {
-    let Some(tick) = sealed else {
+    let Some(query) = query else {
         return Ok(HashMap::new());
     };
-    let rows = ch
-        .system_query(&CONFIGURED_SET_SQL)
-        .bind(tick.tick_id.as_str())
-        .fetch_all::<ConnectorRow>()
-        .await?;
+    let rows = query.fetch_all::<ConnectorRow>().await?;
     Ok(rows.into_iter().map(ConnectorRow::into_entry).collect())
 }
 
 pub(crate) async fn read_syncs(
-    ch: &insight_clickhouse::Client,
+    tenant: Scoped<'_>,
     connector: &str,
-    scope: Option<&(TenantId, SourceId)>,
-) -> Result<Vec<LastSync>, clickhouse::error::Error> {
-    let query = match scope {
-        Some((tenant_id, source_id)) => ch
-            .system_query(&INSTANCE_HISTORY_SQL)
+    source: Option<&SourceId>,
+) -> Result<Vec<LastSync>, insight_clickhouse::Error> {
+    let query = match source {
+        Some(source) => tenant
+            .query(&INSTANCE_HISTORY_SQL)?
             .bind(connector)
-            .bind(tenant_id.as_str())
-            .bind(source_id.as_str()),
-        None => ch.system_query(&SYNC_HISTORY_SQL).bind(connector),
+            .bind(source.as_str()),
+        None => tenant.query(&SYNC_HISTORY_SQL)?.bind(connector),
     };
     let rows = match query.bind(HISTORY_WINDOW).fetch_all::<HistoryRow>().await {
         Ok(rows) => rows,
         Err(error) if absent_ledger(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     Ok(rows.into_iter().map(HistoryRow::into_sync).collect())
 }
@@ -442,14 +446,20 @@ mod guards {
     }
 
     #[test]
-    fn a_scoped_window_filters_on_both_halves_of_the_identity() {
-        let sql = normalised(&INSTANCE_HISTORY_SQL);
-        assert!(sql.contains("tenant_id = ?"), "{sql}");
-        assert!(sql.contains("source_id = ?"), "{sql}");
-        assert!(
-            !normalised(&SYNC_HISTORY_SQL).contains("tenant_id = ?"),
-            "the unscoped window must span every instance under the name"
-        );
+    fn every_read_of_tenant_rows_is_one_the_tenant_scope_can_bind() {
+        for (name, sql) in [
+            ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
+            ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
+            ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
+            ("INSTANCE_HISTORY_SQL", INSTANCE_HISTORY_SQL.as_str()),
+        ] {
+            let checked = insight_clickhouse::check_scoped_read(sql);
+            assert!(checked.is_ok(), "{name} cannot be scoped: {checked:?}");
+            assert!(
+                !normalised(sql).contains("tenant_id = ?"),
+                "{name} must take its tenant from the scope, not from a bound value"
+            );
+        }
     }
 
     #[test]

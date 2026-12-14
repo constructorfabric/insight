@@ -257,7 +257,7 @@ async fn saved_runs(app: &AppState) -> Result<Vec<history::Run>> {
         &app.db,
         &app.cluster.namespace,
         "example",
-        Some("tenant"),
+        "tenant",
         Some("source"),
     )
     .await?)

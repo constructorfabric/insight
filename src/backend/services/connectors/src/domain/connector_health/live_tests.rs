@@ -5,7 +5,8 @@
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 
-use super::model::{ScheduleOrigin, SyncStatus};
+use super::model::{LastSync, LedgerFacts, ScheduleOrigin, SyncStatus};
+use super::name::SourceId;
 use super::read::{absent_ledger, read_health, read_syncs};
 
 mod schedules;
@@ -18,8 +19,28 @@ const MIGRATION: &str = include_str!(
 
 const TABLE: &str = "ingestion_history.sync_events";
 
-const TENANT: &str = "tenant-under-test";
+const TENANT: &str = "00000000-0000-0000-0000-00000004438d";
 const SOURCE: &str = "main";
+
+fn caller() -> toolkit_security::SecurityContext {
+    toolkit_security::SecurityContext::builder()
+        .subject_id(uuid::Uuid::from_u128(1))
+        .subject_tenant_id(uuid::Uuid::parse_str(TENANT).expect("a tenant"))
+        .build()
+        .expect("a security context")
+}
+
+async fn health(ch: &insight_clickhouse::Client) -> Result<LedgerFacts, insight_clickhouse::Error> {
+    read_health(ch, ch.scoped(&caller())?).await
+}
+
+async fn syncs(
+    ch: &insight_clickhouse::Client,
+    connector: &str,
+    source: Option<&SourceId>,
+) -> Result<Vec<LastSync>, insight_clickhouse::Error> {
+    read_syncs(ch.scoped(&caller())?, connector, source).await
+}
 
 fn ago(now: DateTime<Utc>, minutes: i64) -> String {
     (now - Duration::minutes(minutes))
@@ -301,7 +322,7 @@ async fn the_resolution_survives_every_way_it_used_to_be_wrong(
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read");
+    let facts = health(ch).await.expect("read");
 
     let numeric = summary_for(&facts.summaries, "numeric");
     let resolved = numeric.last_sync.as_ref().expect("numeric has synced");
@@ -341,7 +362,7 @@ async fn a_sealed_empty_sweep_still_counts_as_history(
     truncate(ch).await;
     insert(ch, &[seal("tick-empty", &at.tick_1)]).await;
 
-    let facts = read_health(ch).await.expect("read");
+    let facts = health(ch).await.expect("read");
     assert!(
         facts.has_history,
         "a sealed tick is recorded history even with no connector in it"
@@ -352,7 +373,7 @@ async fn a_sealed_empty_sweep_still_counts_as_history(
 
 async fn an_empty_ledger_says_so(ch: &insight_clickhouse::Client) {
     truncate(ch).await;
-    let empty = read_health(ch).await.expect("empty ledger must not error");
+    let empty = health(ch).await.expect("empty ledger must not error");
     assert!(!empty.has_history, "nothing recorded means no history");
     assert!(empty.sealed_at.is_none());
     assert!(empty.summaries.is_empty());
@@ -384,7 +405,7 @@ async fn rows_cross_into_options(ch: &insight_clickhouse::Client, at: &Stamps) {
     )
     .await;
 
-    let facts = read_health(ch).await.expect("rows must not break the read");
+    let facts = health(ch).await.expect("rows must not break the read");
     assert!(facts.has_history);
     assert!(facts.sealed_at.is_some(), "the sealed tick dates the facts");
     assert_eq!(facts.summaries.len(), 2, "one row per connector");
@@ -433,7 +454,7 @@ async fn empty_schedule_values_read_as_absent(ch: &insight_clickhouse::Client, a
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read");
+    let facts = health(ch).await.expect("read");
     let empty = summary_for(&facts.summaries, "empty-schedule");
     assert!(empty.configured);
     assert!(empty.schedule.is_none(), "no crons means no schedule");
@@ -465,7 +486,7 @@ async fn two_rows_for_one_job_resolve_to_the_newer(ch: &insight_clickhouse::Clie
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read");
+    let facts = health(ch).await.expect("read");
     let alpha = summary_for(&facts.summaries, "alpha");
     let alpha_sync = alpha.last_sync.as_ref().expect("alpha has synced");
     assert_eq!(
@@ -494,7 +515,7 @@ async fn a_dropped_connector_stops_reading_configured(
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read");
+    let facts = health(ch).await.expect("read");
     let bravo = summary_for(&facts.summaries, "bravo");
     assert!(
         !bravo.configured,
@@ -517,14 +538,12 @@ async fn a_dropped_connector_stops_reading_configured(
 }
 
 async fn one_connectors_window_is_newest_first(ch: &insight_clickhouse::Client) {
-    let history = read_syncs(ch, "alpha", None).await.expect("history");
+    let history = syncs(ch, "alpha", None).await.expect("history");
     assert_eq!(history.len(), 2, "one row per job, not per recorded row");
     assert_eq!(history[0].job_id, "2", "newest first");
     assert_eq!(history[1].job_id, "1");
 
-    let missing = read_syncs(ch, "nobody", None)
-        .await
-        .expect("no such connector");
+    let missing = syncs(ch, "nobody", None).await.expect("no such connector");
     assert!(
         missing.is_empty(),
         "an unknown connector is empty, not an error"
@@ -546,7 +565,7 @@ async fn two_instances_of_one_connector_resolve_separately(
     )
     .await;
 
-    let facts = read_health(ch).await.expect("read");
+    let facts = health(ch).await.expect("read");
     let rows: Vec<&super::model::ConnectorSummary> = facts
         .summaries
         .iter()
@@ -572,11 +591,8 @@ async fn two_instances_of_one_connector_resolve_separately(
         "the newer sibling's failure must not stand for both",
     );
 
-    let second = (
-        super::name::TenantId::parse(TENANT).expect("a tenant"),
-        super::name::SourceId::parse("second").expect("a source"),
-    );
-    let scoped = read_syncs(ch, "charlie", Some(&second))
+    let second = SourceId::parse("second").expect("a source");
+    let scoped = syncs(ch, "charlie", Some(&second))
         .await
         .expect("scoped history");
     assert_eq!(
@@ -588,7 +604,7 @@ async fn two_instances_of_one_connector_resolve_separately(
         "a window asked for one installation holds only its jobs"
     );
 
-    let whole = read_syncs(ch, "charlie", None).await.expect("history");
+    let whole = syncs(ch, "charlie", None).await.expect("history");
     assert_eq!(whole.len(), 2, "and the unscoped window spans both");
 }
 

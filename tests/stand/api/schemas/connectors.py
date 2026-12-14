@@ -320,9 +320,9 @@ class SyncHistoryResponse(BaseModel):
     connector: str
     history_read_error: str | None = None
     runs: list[Run]
-    source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent with `tenant_id`.")
+    source_id: str | None = Field(None, description='The installation the window was narrowed to, echoed back. Absent when\nthe window spans every instance of the connector in the tenant.')
     syncs: list[SyncFact] = Field(..., description='A bounded window, newest first — not the full retained history.')
-    tenant_id: str | None = Field(None, description='Tenant of the installation the window was narrowed to, echoed back.\nAbsent where the caller asked for the connector rather than one\ninstallation of it, in which case the window spans every instance under\nthat name.')
+    tenant_id: str = Field(..., description="The caller's tenant. The window holds only the syncs of this tenant.")
     window: int = Field(..., description='How many rows this window holds at most, so the page can say the list\nis a window rather than everything.', ge=0)
 
 
@@ -337,8 +337,8 @@ class ConnectorHealth(BaseModel):
     latest_run: Run | None = None
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
-    source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent with `tenant_id`.")
-    tenant_id: str | None = Field(None, description='Tenant of the installation this row is. Absent together with\n`source_id` on history recorded before the ledger carried the identity\nthat no single instance could be shown to own — unattributed, which is a\ndifferent answer from attributed to something named "".')
+    source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent when the ledger row has no source id.")
+    tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
 
 
 class ConnectorHealthResponse(BaseModel):

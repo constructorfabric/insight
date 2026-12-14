@@ -77,6 +77,7 @@ fn request(
 pub(crate) async fn enrich(
     db: &DatabaseConnection,
     cluster: &Cluster,
+    tenant: &str,
     response: &mut ConnectorHealthResponse,
 ) -> Result<(), Error> {
     let mut requests = read(db, response).await?;
@@ -97,7 +98,14 @@ pub(crate) async fn enrich(
         let stored = requests
             .get_mut(&row.connector)
             .and_then(|requests| requests.remove(source));
-        match evaluate(&row.connector, source, stored.as_ref(), &objects, cluster) {
+        match evaluate(
+            &row.connector,
+            source,
+            stored.as_ref(),
+            &objects,
+            &cluster.namespace,
+            tenant,
+        ) {
             Ok((request, schedule)) => {
                 row.schedule_request = Some(request);
                 row.schedule = schedule;
@@ -123,14 +131,15 @@ fn evaluate(
     source: &str,
     stored: Option<&StoredRequest>,
     objects: &HashMap<&str, &DynamicObject>,
-    cluster: &Cluster,
+    namespace: &str,
+    tenant: &str,
 ) -> Result<(HealthScheduleRequest, Option<AppliedSchedule>), Error> {
     let instance = Instance::parse(connector, source)?;
-    let name = instance.workflow_name(&cluster.tenant_id)?;
+    let name = instance.workflow_name(tenant)?;
     let object = objects.get(name.as_str()).copied();
-    if object.is_some_and(|object| {
-        !workflow::identity_matches(object, &instance, &cluster.namespace, &cluster.tenant_id)
-    }) {
+    if object
+        .is_some_and(|object| !workflow::identity_matches(object, &instance, namespace, tenant))
+    {
         return Err(crate::domain::connector_schedules::Error::ClusterIdentity.into());
     }
     request(stored, object)

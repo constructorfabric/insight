@@ -10,7 +10,7 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
-use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, require_admin};
+use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, hosts_caller_tenant, require_admin};
 use crate::domain::{
     connector_schedules::{self, Instance},
     sync_actions::{self, CancelRequest, Error, Receipt},
@@ -105,8 +105,7 @@ fn require_hosted_tenant(state: &AppState, ctx: &SecurityContext) -> Result<(), 
     if state.cluster.client.is_none() {
         return Err(domain_error(Error::Unavailable));
     }
-    let tenant = ctx.subject_tenant_id();
-    if tenant.is_nil() || Uuid::parse_str(&state.cluster.tenant_id).ok() != Some(tenant) {
+    if !hosts_caller_tenant(state, ctx) {
         return Err(ConnectorSyncError::permission_denied()
             .with_reason("the caller's tenant cannot manage syncs in this installation")
             .create());

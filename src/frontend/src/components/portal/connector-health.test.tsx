@@ -12,7 +12,6 @@ import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authStore } from "@/auth/auth-store";
 import type {
   ConnectorHealthSummary,
   ConnectorRun,
@@ -89,71 +88,6 @@ function expectTone(element: HTMLElement, tone: keyof typeof TONE_VARIANT) {
 }
 
 const NOW = "2026-01-15T12:00:00.000Z";
-
-it("shows only the signed-in tenant's connectors and sync actions", () => {
-  const tenantA = "10000000-0000-4000-8000-000000000001";
-  const tenantB = "20000000-0000-4000-8000-000000000002";
-  authStore.setAuthenticated({
-    personId: "person-a",
-    email: "admin@example.com",
-    tenantId: tenantA,
-    roles: ["admin"],
-    csrfToken: "fixture",
-    expiresAt: null,
-    refreshAt: null,
-    impersonatorEmail: null,
-  });
-  const connector = {
-    connector: "example-tracker",
-    source_id: "main",
-    configured: true,
-    schedule: { crons: ["0 6 * * *"], suspended: false },
-  };
-  mocks.summary.data = summary({
-    sync_actions_available: true,
-    connectors: [
-      { ...connector, tenant_id: tenantA },
-      { ...connector, tenant_id: tenantB, source_id: "other" },
-      {
-        ...connector,
-        tenant_id: "default",
-        source_id: "retired",
-        configured: false,
-      },
-    ],
-  });
-  try {
-    render(<ConnectorHealthPane />);
-
-    expect(screen.getByRole("cell", { name: "main" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeEnabled();
-    expect(screen.queryByRole("cell", { name: "other" })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("cell", { name: "retired" })
-    ).not.toBeInTheDocument();
-  } finally {
-    authStore.setUnauthenticated();
-  }
-});
-
-it("does not display hosted connectors without a tenant", () => {
-  mocks.summary.data = summary({
-    sync_actions_available: true,
-    connectors: [
-      {
-        connector: "example-tracker",
-        tenant_id: "default",
-        source_id: "retired",
-        configured: false,
-        last_sync: null,
-      },
-    ],
-  });
-  render(<ConnectorHealthPane />);
-
-  expect(screen.getByText("No connectors are available.")).toBeInTheDocument();
-  expect(screen.queryByRole("table")).not.toBeInTheDocument();
-});
 
 it("shows Not loaded for an expanded configured row without a source id", async () => {
   mocks.summary.data = summary({

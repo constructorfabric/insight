@@ -2,7 +2,6 @@
 
     GET /v1/connector-health                     200 admin · 403 everybody else
     GET /v1/connector-health/{connector}/syncs   200 admin · 400 unparseable name ·
-                                                 400 half an instance identity ·
                                                  403 everybody else
 
 Both are `.authenticated()` at the edge with the operator gate inside the
@@ -10,9 +9,8 @@ handler, the same shape `/v1/usage/summary` and the feedback listing use, so the
 gateway sees two ordinary authenticated routes and the refusal is only
 observable with a session.
 
-The read is instance-wide on purpose: the schemas it reports on are not
-partitioned by tenant, so there is no tenant-scoped variant to fall back to and
-a non-admin is refused outright rather than served a narrowed view.
+Both reads hold only the caller's tenant. The service takes the tenant from
+the session, never from the query string, and a non-admin is refused outright.
 
 What this module does NOT assert is any figure. A compose stand runs no data
 mover, so nothing writes the ledger there and every count is legitimately
@@ -27,7 +25,7 @@ The 401 half is in `test_gateway.py`, swept over every operation at once.
 from __future__ import annotations
 
 import pytest
-from insight_stand import PersonaSession, connectors_path
+from insight_stand import Manifest, PersonaSession, connectors_path
 
 from ..operations import SOME_CONNECTOR
 from ..schemas import ConnectorHealthResponse, ProblemDocument, SyncHistoryResponse
@@ -41,8 +39,6 @@ def _syncs(connector: str) -> str:
 
 @pytest.fixture(scope="module")
 def summary(admin_operator_session: PersonaSession) -> ConnectorHealthResponse:
-    """Read the summary once: it is instance-wide, so every test sees the same
-    answer and none of them races another into writing one."""
     response = admin_operator_session.client.get(SUMMARY)
     assert response.status_code == 200, (
         f"summary answered {response.status_code}: {response.text[:300]}"
@@ -128,66 +124,67 @@ def test_a_name_the_route_cannot_parse_is_refused_as_a_bad_request(
 
 
 @pytest.mark.requires_seed("admin_operator")
-@pytest.mark.reliability
-@pytest.mark.parametrize(
-    ("scope", "missing"),
-    [
-        ({"tenant_id": "example-tenant"}, "source_id"),
-        ({"source_id": "example-main"}, "tenant_id"),
-    ],
-    ids=["tenant-without-source", "source-without-tenant"],
-)
-def test_half_an_instance_identity_is_refused_rather_than_widened(
-    admin_operator_session: PersonaSession,
-    scope: dict[str, str],
-    missing: str,
+@pytest.mark.security
+def test_the_summary_holds_only_the_callers_tenant(
+    summary: ConnectorHealthResponse,
+    stand_manifest: Manifest,
 ) -> None:
-    """One connector can be installed twice, and the pair names which one.
-
-    A source id is unique only within a tenant, so half the pair cannot narrow
-    anything. Ignoring it would answer a question about one installation with
-    every installation's rows — and the answer would look right.
-    """
-    response = admin_operator_session.client.get(_syncs(SOME_CONNECTOR), params=scope)
-    assert response.status_code == 400, f"answered {response.status_code}: {response.text[:300]}"
-    problem = response.parse(ProblemDocument)
-    assert problem.status == 400
-    assert missing in response.text, (
-        f"the refusal must name the half that is missing: {response.text[:300]}"
-    )
+    """An admin manages the connectors of one tenant, not of the install."""
+    foreign = [
+        row.connector for row in summary.connectors if row.tenant_id != stand_manifest.tenant
+    ]
+    assert foreign == [], f"the summary shows connectors of another tenant: {foreign}"
 
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
 def test_a_window_narrowed_to_one_installation_says_which(
     admin_operator_session: PersonaSession,
+    stand_manifest: Manifest,
 ) -> None:
-    """Both halves narrow the window, and the answer echoes them back.
+    """The source id narrows the window, and the answer echoes it back.
 
     Without the echo a caller cannot tell an answer about one installation from
-    an answer about every installation sharing the name — which is the whole
-    reason the pair is on the request.
+    an answer about every installation of the connector in the tenant.
     """
-    scope = {"tenant_id": "example-tenant", "source_id": "example-main"}
+    scope = {"source_id": "example-main"}
     response = admin_operator_session.client.get(_syncs(SOME_CONNECTOR), params=scope)
     assert response.status_code == 200, f"answered {response.status_code}: {response.text[:300]}"
     window = response.parse(SyncHistoryResponse)
     assert window.connector == SOME_CONNECTOR
-    assert window.tenant_id == scope["tenant_id"]
+    assert window.tenant_id == stand_manifest.tenant
     assert window.source_id == scope["source_id"]
 
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_an_unscoped_window_names_no_installation(
+def test_an_unscoped_window_names_only_the_tenant(
     admin_operator_session: PersonaSession,
+    stand_manifest: Manifest,
 ) -> None:
     """Asking about the connector rather than one of its installations."""
     response = admin_operator_session.client.get(_syncs(SOME_CONNECTOR))
     assert response.status_code == 200, f"answered {response.status_code}: {response.text[:300]}"
     window = response.parse(SyncHistoryResponse)
-    assert window.tenant_id is None
+    assert window.tenant_id == stand_manifest.tenant
     assert window.source_id is None
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.security
+def test_a_tenant_in_the_query_string_does_not_choose_the_tenant(
+    admin_operator_session: PersonaSession,
+    stand_manifest: Manifest,
+) -> None:
+    """The session names the tenant. A `tenant_id` parameter cannot open the
+    syncs of another tenant."""
+    scope = {"tenant_id": "00000000-0000-4000-8000-0000000000ff", "source_id": "example-main"}
+    response = admin_operator_session.client.get(_syncs(SOME_CONNECTOR), params=scope)
+    assert response.status_code == 200, f"answered {response.status_code}: {response.text[:300]}"
+    window = response.parse(SyncHistoryResponse)
+    assert window.tenant_id == stand_manifest.tenant, (
+        f"the window was read in tenant {window.tenant_id!r}, not in the caller's tenant"
+    )
 
 
 @pytest.mark.security
@@ -221,10 +218,8 @@ def test_a_realm_admin_without_the_operator_row_is_still_refused(
 
 @pytest.mark.requires_seed("other_tenant_lead")
 @pytest.mark.security
-def test_a_caller_from_another_tenant_is_refused(
+def test_a_lead_of_another_tenant_is_refused(
     other_tenant_session: PersonaSession,
 ) -> None:
-    """The surface is instance-wide, so there is no narrowed view to fall back
-    to — a caller outside this install's operator role gets nothing."""
     response = other_tenant_session.client.get(SUMMARY)
     assert response.status_code == 403, f"answered {response.status_code}: {response.text[:300]}"

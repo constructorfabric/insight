@@ -132,12 +132,12 @@ epoch or a zero there would make the page state something nobody recorded.
 
 ### 2.2 Constraints
 
-#### Instance-wide, operator-gated
+#### Tenant-scoped, operator-gated
 
 - [ ] `p1` - **ID**: `cpt-insightspec-connhealth-constraint-instance-wide`
 
-Bronze schemas are not tenant-partitioned, so the surface cannot be scoped by tenant. It is
-gated on the operator role and reports the whole install (FR-9). The refusal names the
+The surface reads only the rows of the caller's tenant. The service takes the tenant from the
+caller's session. The operator role gates the surface (FR-9). The refusal names the
 surface the caller was refused, so an operator who followed a link knows what to ask for.
 
 #### Append-only, no updates
@@ -489,7 +489,7 @@ Realises `cpt-insightspec-connhealth-interface-read-surface`, and consumes
 Two admin routes on the connectors service, registered like every other route in the parent
 design.
 
-`GET /v1/connector-health` — the whole install:
+`GET /v1/connector-health` — every connector of the caller's tenant:
 
 ```json
 {
@@ -522,11 +522,10 @@ design.
 ```
 
 `GET /v1/connector-health/{connector}/syncs` — one connector's recent syncs, newest first,
-bounded. `tenant_id` and `source_id` are optional query parameters that narrow the window to
-one installation; both or neither, because a source id is unique only within a tenant, and
-half an identity is refused rather than widened back to every installation. The pair is echoed
-in the answer, so a caller can tell a window about one installation from a window about all of
-them:
+bounded. The window holds only the syncs of the caller's tenant. The service takes the tenant
+from the caller's session. `source_id` is an optional query parameter. It narrows the window to
+one installation in that tenant. The answer echoes the tenant and the source id, so a caller can
+tell a window about one installation from a window about all of them:
 
 ```json
 {

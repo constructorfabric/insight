@@ -158,8 +158,8 @@ cluster read leaves history available and explicitly marks schedules unavailable
 
 ### 3.1 Module-Specific Environment Constraints
 
-- **Bronze schemas are not tenant-partitioned**, so this read is instance-wide and gated on
-  the operator role rather than scoped by tenant.
+- **The read covers the caller's tenant only.** The service takes the tenant from the
+  caller's session. The operator role gates the read.
 - **Bronze schemas exist for every connector the build knows**, configured or not; storage
   presence alone cannot distinguish *never configured* from *configured and broken*. The
   recorded configured set provides that distinction.
@@ -288,11 +288,13 @@ Rows sort by what needs acting on: failing syncs first, then states the page can
 then everything quiet, with never-ran and never-configured connectors last. Within a band the
 most recent activity comes first.
 
-#### FR-9 — Operator-only, instance-wide
+#### FR-9 — Operator-only, in the caller's tenant
 
 - [ ] `p1` - **ID**: `cpt-insightspec-connhealth-fr-operator-only`
 
-The surface is available only to the instance operator role and reports the whole install.
+The surface is available only to the instance operator role. It reports only the connectors
+of the caller's tenant. The service takes the tenant from the caller's session, never from
+the request.
 A caller without that role is refused, and the refusal names the surface it was refused.
 
 #### FR-13 — The live applied schedule is visible
@@ -486,7 +488,7 @@ it; listing it would mean reading storage the reader deliberately holds no acces
       `concurrencyPolicy: Forbid` while the previous run is still going (FR-13).
 - [ ] No fresh/stale verdict appears anywhere, no successful sync is described as delivery,
       and unknown states render as unknown (FR-7).
-- [ ] A non-operator caller is refused; the response is instance-wide for the operator
+- [ ] A non-operator caller is refused; the response holds only the operator's own tenant
       (FR-9).
 - [ ] With the mover unreachable, the page still serves the last recorded facts and the
       reader holds no access to raw connector data (FR-11).

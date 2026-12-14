@@ -17,7 +17,10 @@ use reads::Relation;
 const DEFAULT_TENANT_COLUMN: &str = "insight_tenant_id";
 
 /// Relations whose tenant column is not [`DEFAULT_TENANT_COLUMN`].
-const TENANT_COLUMNS: &[(&str, &str)] = &[("product_usage.usage_events", "tenant_id")];
+const TENANT_COLUMNS: &[(&str, &str)] = &[
+    ("ingestion_history.sync_events", "tenant_id"),
+    ("product_usage.usage_events", "tenant_id"),
+];
 
 /// Settings a caller may put on a scoped read: tags and resource limits. A
 /// setting that decides which rows a read sees, or how the server plans the

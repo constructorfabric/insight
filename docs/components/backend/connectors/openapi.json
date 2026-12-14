@@ -114,22 +114,20 @@
             ]
           },
           "source_id": {
-            "description": "The installation's own id within that tenant. Absent with `tenant_id`.",
+            "description": "The installation's own id within that tenant. Absent when the ledger row has no source id.",
             "type": [
               "string",
               "null"
             ]
           },
           "tenant_id": {
-            "description": "Tenant of the installation this row is. Absent together with\n`source_id` on history recorded before the ledger carried the identity\nthat no single instance could be shown to own — unattributed, which is a\ndifferent answer from attributed to something named \"\".",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The caller's tenant. The summary holds only the rows of this tenant.",
+            "type": "string"
           }
         },
         "required": [
           "connector",
+          "tenant_id",
           "configured"
         ],
         "type": "object"
@@ -1093,7 +1091,7 @@
             "type": "array"
           },
           "source_id": {
-            "description": "The installation's own id within that tenant. Absent with `tenant_id`.",
+            "description": "The installation the window was narrowed to, echoed back. Absent when\nthe window spans every instance of the connector in the tenant.",
             "type": [
               "string",
               "null"
@@ -1107,11 +1105,8 @@
             "type": "array"
           },
           "tenant_id": {
-            "description": "Tenant of the installation the window was narrowed to, echoed back.\nAbsent where the caller asked for the connector rather than one\ninstallation of it, in which case the window spans every instance under\nthat name.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The caller's tenant. The window holds only the syncs of this tenant.",
+            "type": "string"
           },
           "window": {
             "description": "How many rows this window holds at most, so the page can say the list\nis a window rather than everything.",
@@ -1122,6 +1117,7 @@
         },
         "required": [
           "connector",
+          "tenant_id",
           "syncs",
           "runs",
           "window"
@@ -1240,7 +1236,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Recorded sync state of every connector"
+        "summary": "Recorded sync state of every connector of the caller's tenant"
       }
     },
     "/v1/connector-health/{connector}/syncs": {
@@ -1257,16 +1253,7 @@
             }
           },
           {
-            "description": "Tenant of one installation of the connector. Required alongside source_id; omit both to span every installation",
-            "in": "query",
-            "name": "tenant_id",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Source id of one installation, as its Secret annotates it. Required alongside tenant_id",
+            "description": "Source id of one installation in the caller's tenant, as its Secret annotates it. Omit it to span every installation in the tenant",
             "in": "query",
             "name": "source_id",
             "required": false,
