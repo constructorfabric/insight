@@ -59,6 +59,7 @@ class Capabilities(TypedDict):
     ingestion: bool
     service_principals: bool
     connector_schedules: bool
+    sql_api: bool
     idp: str
     v3_core: bool
     custom_catalogue: bool
@@ -345,6 +346,7 @@ def build_manifest(
             "ingestion": False,
             "service_principals": config.service_principals_reachable(env),
             "connector_schedules": config.connector_schedules_present(env),
+            "sql_api": config.parse_flag(env, "SQL_API_ENABLED", default=False),
             "idp": idp,
             "v3_core": config.v3_core_present(env),
             "custom_catalogue": catalogue,

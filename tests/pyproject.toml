@@ -116,6 +116,7 @@ markers = [
     "requires_ingestion: needs a stand whose manifest declares the 'ingestion' capability; skipped with a reason when it does not",
     "requires_service_principal: needs a stand whose authenticator token listener this runner can reach, so a service principal can be obtained; skipped with a reason when it cannot",
     "requires_connector_schedules: needs the manifest's connector_schedules capability, which declares the scratch connector instance the schedule tests edit; skipped with a reason when absent",
+    "requires_sql_api: needs the manifest's sql_api capability. Skip when the capability is absent.",
     "requires_custom_catalogue: needs the manifest's custom_catalogue capability; skipped with a reason when absent",
     "requires_v3_core: needs the manifest's v3_core capability (the stand runs insight-v3-core); skipped with a reason when absent",
     "requires_files_sharing: needs the manifest's files_sharing capability; skipped with a reason when absent",

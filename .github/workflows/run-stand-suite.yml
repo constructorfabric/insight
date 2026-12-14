@@ -69,9 +69,11 @@ jobs:
     timeout-minutes: 190
     env:
       STAND_NAMESPACE: insight
+      STAND_RELEASE: insight
       INVENTORY_FILE: deploy/gitops/environments/test-stand/inventory.yaml
       # This repo is public. Cluster and pytest output goes through $REDACT on
-      # its way to the console — the pipes below, not a blanket property of the
+      # its way to the console — the pipes below and inside
+      # scripts/stand-suite-in-image.sh, not a blanket property of the
       # job: a step that echoes something new has to add its own.
       REDACT: .github/workflows/scripts/redact-stand-log.py
 
@@ -260,8 +262,7 @@ jobs:
             echo "selection: -k ${K_EXPRESSION}"
           fi
           .github/workflows/scripts/stand-suite-in-image.sh \
-            tests/stand -ra --stand-manifest /stand/manifest.json "${args[@]}" \
-            2>&1 | python3 "$REDACT"
+            tests/stand -ra --stand-manifest /stand/manifest.json "${args[@]}"
 
       # BETWEEN capture and upload, and always. A Playwright trace replays a
       # real signed-in session; the script fails closed, deleting anything it

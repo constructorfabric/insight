@@ -83,7 +83,8 @@ jobs:
       REQUESTED_CHART_VERSION: ${{ inputs.chart_version }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       # This repo is public. Cluster, seeder and pytest output goes through
-      # $REDACT on its way to the console — at the pipes below, not as a blanket
+      # $REDACT on its way to the console — at the pipes below and inside
+      # scripts/stand-suite-in-image.sh, not as a blanket
       # property of the job: a step that echoes something new has to add its
       # own. Raw copies stay in $RUNNER_TEMP.
       REDACT: .github/workflows/scripts/redact-stand-log.py
@@ -599,8 +600,7 @@ jobs:
           export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"
           mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR"
           .github/workflows/scripts/stand-suite-in-image.sh \
-            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json \
-            2>&1 | python3 "$REDACT"
+            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json
 
       # Every API contract and every browser journey, against the stand this run
       # just deployed and seeded — the smoke gate above says a persona can sign
@@ -631,8 +631,7 @@ jobs:
             tests/stand -ra -m 'not requires_service_principal' --stand-manifest /stand/manifest.json \
             --browser chromium \
             --tracing=retain-on-failure \
-            --screenshot=only-on-failure \
-            2>&1 | python3 "$REDACT"
+            --screenshot=only-on-failure
 
       - name: Require public API endpoint coverage
         if: inputs.candidate_artifact != '' && steps.suite.outcome == 'success'

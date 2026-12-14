@@ -394,21 +394,28 @@ class PersonalToken:
     token_id: str
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def instance_token() -> str:
+    token = os.environ.get("INSIGHT_SQL_API_TOKEN", "").strip()
+    if token:
+        return token
+
     candidates = candidate_env_files(_REPO_ROOT, os.environ)
     env_file = next((path for path in candidates if path.is_file()), None)
     stand_env = parse_env_file(env_file) if env_file else {}
-    if stand_env.get("SQL_API_ENABLED", "").strip().lower() != "true":
-        pytest.skip("the stand has the SQL API off: bring it up with SQL_API_ENABLED=true")
     token = stand_env.get("SQL_API_TOKEN", "").strip()
-    assert token, f"the stand has the SQL API on but {env_file} holds no SQL_API_TOKEN"
+    if not token:
+        pytest.fail(
+            "The manifest declares sql_api. Set INSIGHT_SQL_API_TOKEN or supply "
+            "SQL_API_TOKEN in the compose env file.",
+            pytrace=False,
+        )
     return token
 
 
 @pytest.fixture
 def personal_token(
-    admin_operator_session: PersonaSession, instance_token: str
+    instance_token: str, admin_operator_session: PersonaSession
 ) -> Iterator[PersonalToken]:
     client = admin_operator_session.client
     token = _create(client, scratch.scratch_name("api-token"))
@@ -439,6 +446,7 @@ def _rows(client: ApiClient, token: str, sql: str = READ_ONLY_QUERY) -> list[Jso
 
 
 @pytest.mark.requires_seed("admin_operator")
+@pytest.mark.requires_sql_api
 @pytest.mark.versatility
 def test_a_personal_token_returns_the_rows_the_instance_token_does(
     api_client: ApiClient, instance_token: str, personal_token: PersonalToken
@@ -449,11 +457,12 @@ def test_a_personal_token_returns_the_rows_the_instance_token_does(
 
 
 @pytest.mark.requires_seed("admin_operator")
+@pytest.mark.requires_sql_api
 @pytest.mark.security
 def test_a_revoked_token_gets_401_within_the_cache_window(
+    instance_token: str,
     admin_operator_session: PersonaSession,
     api_client: ApiClient,
-    instance_token: str,
     personal_token: PersonalToken,
 ) -> None:
     assert _query(api_client, personal_token.token) == 200
@@ -473,6 +482,7 @@ def test_a_revoked_token_gets_401_within_the_cache_window(
 
 
 @pytest.mark.security
+@pytest.mark.requires_sql_api
 def test_an_unknown_well_formed_token_gets_401(api_client: ApiClient, instance_token: str) -> None:
     assert TOKEN_SHAPE.fullmatch(UNKNOWN_TOKEN) is not None
     assert _query(api_client, UNKNOWN_TOKEN) == 401
@@ -578,6 +588,8 @@ def test_a_token_without_the_v3_api_scope_is_refused_on_the_v3_api(
 
 
 @pytest.mark.requires_seed("admin_operator")
+@pytest.mark.requires_sql_api
+@pytest.mark.requires_v3_core
 @pytest.mark.security
 def test_a_token_without_the_sql_scope_is_refused_on_the_sql_api(
     admin_operator_session: PersonaSession, api_client: ApiClient, instance_token: str

@@ -138,6 +138,8 @@ spec:
             # than fail against an address that answers nothing.
             - name: SEED_SERVICE_PRINCIPALS
               value: "false"
+            - name: SQL_API_ENABLED
+              value: "${SEED_SQL_API_ENABLED}"
             - name: SEED_FORCE
               value: "${SEED_FORCE}"
             # Empty means "whatever the seeder documents", which is a window

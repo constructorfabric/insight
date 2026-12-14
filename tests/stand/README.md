@@ -212,7 +212,7 @@ smoke tests skip with a reason naming the missing fixtures.
   "capabilities": {
     "idp": "keycloak", "ingestion": false,
     "v3_core": false, "custom_catalogue": false,
-    "files_sharing": false,
+    "files_sharing": false, "sql_api": false,
     "portal_dashboards": false, "portal_metrics": false,
     "portal_widgets": false, "portal_datasets": false
   },
@@ -298,7 +298,11 @@ capability rather than a person: a test carrying it is **skipped** (not
 failed) with a reason, on a stand whose manifest does not declare that
 capability.
 
-Both markers are registered in `tests/pyproject.toml`
+Tests with `requires_sql_api` need the manifest's `sql_api` capability.
+When it is true, the fixture reads `INSIGHT_SQL_API_TOKEN` or uses `SQL_API_TOKEN` from the compose env file.
+The fixture fails if neither source provides a token.
+
+These markers are registered in `tests/pyproject.toml`
 (`[tool.pytest.ini_options] markers`, with `--strict-markers`) — that is the
 one place to look if a new capability marker needs adding.
 

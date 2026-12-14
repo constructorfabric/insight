@@ -70,6 +70,7 @@ CAPABILITY_MARKERS: dict[str, str] = {
     "requires_ingestion": "ingestion",
     "requires_service_principal": "service_principals",
     "requires_connector_schedules": "connector_schedules",
+    "requires_sql_api": "sql_api",
     "requires_custom_catalogue": "custom_catalogue",
     "requires_v3_core": "v3_core",
     "requires_files_sharing": "files_sharing",

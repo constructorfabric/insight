@@ -148,6 +148,25 @@ def test_the_suite_sees_connector_schedules_only_when_the_flag_declares_them(
     assert parsed.has_capability("connector_schedules") is expected, f"flag={flag!r}"
 
 
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [("true", True), ("false", False), ("1", True), ("", False), (None, False)],
+)
+def test_the_suite_sees_the_sql_api_only_when_the_flag_enables_it(
+    flag: str | None, expected: bool
+) -> None:
+    reader = _load_stand_reader()
+    env = _env()
+    if flag is not None:
+        env["SQL_API_ENABLED"] = flag
+    doc = json.loads(json.dumps(manifest.build_manifest(env)))
+
+    parsed = reader.Manifest.parse(doc, source_path=pathlib.Path("contract-test"))
+
+    assert doc["capabilities"]["sql_api"] is expected, f"flag={flag!r}"
+    assert parsed.has_capability("sql_api") is expected, f"flag={flag!r}"
+
+
 _CATALOGUE_CAPABILITIES = (
     "custom_catalogue",
     "portal_dashboards",

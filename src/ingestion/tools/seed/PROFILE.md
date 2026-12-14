@@ -17,7 +17,7 @@ builder that writes `manifest.json`, so the two cannot disagree.
 | realm | `insight` |
 | anchor_date | `2026-06-30` |
 | data_window | `2026-05-02..2026-06-30` |
-| seed_revision | `f434be1e6a95c6b8` |
+| seed_revision | `1f36929baa27ef81` |
 | manifest_version | 2 |
 
 `anchor_date` is the last day carrying seeded activity. It is resolved
@@ -105,6 +105,7 @@ renaming one breaks every test that declares it.
 | `portal_metrics` | yes |
 | `portal_widgets` | yes |
 | `service_principals` | yes |
+| `sql_api` | no |
 
 `ingestion: no` — compose seeds the silver and gold layers directly; no
 connector runs, so the ingestion path is not exercised on this stand.

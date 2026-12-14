@@ -75,6 +75,7 @@ BOOLEAN_CAPABILITIES: Final[frozenset[str]] = frozenset(
         "ingestion",
         "service_principals",
         "connector_schedules",
+        "sql_api",
         "v3_core",
         "custom_catalogue",
         "files_sharing",
@@ -201,6 +202,7 @@ class Capabilities:
     portal_datasets: bool = False
     custom_catalogue: bool = False
     files_sharing: bool = False
+    sql_api: bool = False
     v3_core: bool = False
 
     @classmethod
@@ -219,6 +221,7 @@ class Capabilities:
             portal_datasets=_capability(doc, "portal_datasets"),
             custom_catalogue=_capability(doc, "custom_catalogue"),
             files_sharing=_capability(doc, "files_sharing"),
+            sql_api=_capability(doc, "sql_api"),
             v3_core=_v3_core(doc),
         )
         if parsed.has("custom_catalogue") and not parsed.v3_core:
