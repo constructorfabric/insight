@@ -148,7 +148,7 @@ pub(crate) fn is_allowlisted(host: &str, allowed: &[String]) -> bool {
 
 // SAFETY: only an IPv4-mapped address dials the IPv4 it carries; a 6to4 or NAT64
 // one reaches it through a relay, so it never matches an IPv4 entry.
-pub(crate) fn is_allowlisted_address(address: IpAddr, allowed: &[String]) -> bool {
+fn is_allowlisted_address(address: IpAddr, allowed: &[String]) -> bool {
     let address = address.to_canonical();
     allowed
         .iter()
@@ -165,6 +165,31 @@ fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
         || last_label.starts_with(|c: char| c.is_ascii_digit())
 }
 
+const METADATA_OUTSIDE_LINK_LOCAL: [IpAddr; 3] = [
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)),
+];
+
+// SAFETY: a name may resolve into a private network, where self-hosted git
+// servers live. Loopback, link-local and the cloud metadata services reach the
+// pod or its cloud credentials, which no git origin is.
+pub(crate) fn is_pod_or_metadata_address(address: IpAddr) -> bool {
+    if METADATA_OUTSIDE_LINK_LOCAL.contains(&address) {
+        return true;
+    }
+    match address {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unicast_link_local()
+                || is_local_use_nat64(v6)
+                || embedded_ipv4(v6).is_some_and(|v4| is_pod_or_metadata_address(IpAddr::V4(v4)))
+        }
+    }
+}
+
 pub(crate) fn is_public_address(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => is_public_v4(v4),
@@ -172,7 +197,7 @@ pub(crate) fn is_public_address(address: IpAddr) -> bool {
             let internal = v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.is_unicast_link_local()
                 || (v6.segments()[0] & 0xfe00) == 0xfc00
                 || is_local_use_nat64(v6);
             !internal && embedded_ipv4(v6).is_none_or(is_public_v4)

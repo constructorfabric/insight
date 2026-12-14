@@ -92,15 +92,15 @@ cache:
   # PEM bundle for self-hosted origins behind a private CA. Empty = system
   # trust store (correct for the public clouds).
   caCertPath: ""
-  # EXCEPTIONS to the built-in refusal of loopback, link-local, private and
-  # cluster-internal destinations. Public vendors — github.com, gitlab.com,
-  # bitbucket.org, anything self-hosted on a public address — need nothing
-  # here: tenants add sources without an operator, and this list only ever
-  # widens, never narrows. Add an entry only when the vendor sits inside one of
-  # those refused ranges (self-hosted GitLab on a private network), which needs
-  # an operator anyway for egress and DNS. An entry is a host name or an IP
-  # address. A listed name reaches whatever it resolves to. Any other name
-  # passes only when every address it resolves to is public or listed.
+  # EXCEPTIONS to the built-in refusal of cluster-internal destinations: a URL
+  # host that is a loopback, link-local or private address, has no dot or ends
+  # in a cluster-internal suffix, and a name that resolves to a loopback,
+  # link-local or cloud metadata address. A name that resolves into a private
+  # network needs no entry, so self-hosted GitLab there works as github.com
+  # does: tenants add sources without an operator, and this list only ever
+  # widens, never narrows.
+  # An entry is a host name or an IP address. A listed name reaches whatever it
+  # resolves to.
   allowedRepoHosts: []
 
 # Name of a Secret holding `ca.pem`, mounted at /etc/insight/git-ca for git's
