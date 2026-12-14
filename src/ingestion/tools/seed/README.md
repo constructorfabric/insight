@@ -33,7 +33,10 @@ The stack must be up first (`./dev-compose.sh up`). Then:
 
 On compose the `analytics` step also writes the custom catalogue: metrics,
 widgets and dashboards that the portal draws at `/dashboards/<id>`. The
-`MARIADB_V3_DB` variable turns it on, and the compose stack sets it. Each board
+`MARIADB_V3_DB` variable turns it on, and the compose stack sets it. The stack
+also sets `SEED_V3_CORE`, and the manifest reports it as the `v3_core`
+capability. `seed-stand.sh` sets that flag when the release holds an
+insight-v3-core Deployment. Each board
 tests one thing a dashboard renderer must draw. Sign in as the admin operator to
 see every board; [PROFILE.md](PROFILE.md) lists them with their paths.
 
@@ -177,6 +180,8 @@ Preflight runs before anything is written and reports every problem at once:
   names the database it looked in;
 - `MARIADB_V3_DB` names a database without the insight-v3-core tables that the
   custom catalogue writes into;
+- `MARIADB_V3_DB` is set, but `SEED_V3_CORE` does not declare insight-v3-core
+  on the stand;
 - MariaDB or ClickHouse unreachable, or the ingestion scripts missing;
 - the target tenant already holds `persons` rows this seeder did not write
   (every row it writes carries a `reason` starting `"seed.py "`, trailing space

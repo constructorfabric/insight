@@ -75,6 +75,7 @@ BOOLEAN_CAPABILITIES: Final[frozenset[str]] = frozenset(
         "ingestion",
         "service_principals",
         "connector_schedules",
+        "v3_core",
         "custom_catalogue",
         "files_sharing",
         "portal_dashboards",
@@ -163,6 +164,23 @@ class Person:
         )
 
 
+def _v3_core(doc: Mapping[str, Any]) -> bool:
+    if "v3_core" in doc:
+        return _capability(doc, "v3_core")
+    # A manifest older than the field: the seeder wrote the catalogue only on a
+    # stand that ran insight-v3-core.
+    return any(_capability(doc, key) for key in _CATALOGUE_KEYS)
+
+
+_CATALOGUE_KEYS: Final[tuple[str, ...]] = (
+    "custom_catalogue",
+    "portal_dashboards",
+    "portal_metrics",
+    "portal_widgets",
+    "portal_datasets",
+)
+
+
 @dataclass(frozen=True)
 class Capabilities:
     """`capabilities` — what this stand can actually do.
@@ -183,11 +201,12 @@ class Capabilities:
     portal_datasets: bool = False
     custom_catalogue: bool = False
     files_sharing: bool = False
+    v3_core: bool = False
 
     @classmethod
     def parse(cls, doc: Mapping[str, Any]) -> Capabilities:
         where = "manifest.capabilities"
-        return cls(
+        parsed = cls(
             ingestion=_require(doc, "ingestion", bool, where),
             # Optional: a manifest written before this field existed reports
             # False, which skips the S2S tests rather than failing to parse.
@@ -200,7 +219,13 @@ class Capabilities:
             portal_datasets=_capability(doc, "portal_datasets"),
             custom_catalogue=_capability(doc, "custom_catalogue"),
             files_sharing=_capability(doc, "files_sharing"),
+            v3_core=_v3_core(doc),
         )
+        if parsed.has("custom_catalogue") and not parsed.v3_core:
+            raise ManifestError(
+                f"{where}: the custom catalogue lives in insight-v3-core, but 'v3_core' is false"
+            )
+        return parsed
 
     def has(self, name: str) -> bool:
         """Answer a yes/no capability, or raise if the name is not one.

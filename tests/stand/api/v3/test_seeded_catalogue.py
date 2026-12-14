@@ -29,7 +29,11 @@ import pytest
 from insight_stand import ApiClient, CustomBoard, Manifest, PersonaSession, v3_path
 from pydantic import BaseModel, JsonValue
 
-pytestmark = [pytest.mark.requires_custom_catalogue, pytest.mark.requires_seed("admin_operator")]
+pytestmark = [
+    pytest.mark.requires_v3_core,
+    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_seed("admin_operator"),
+]
 
 BUCKET = "bucket"
 

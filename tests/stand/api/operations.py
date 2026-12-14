@@ -99,7 +99,7 @@ class Operation:
         return _templated(self.path)
 
 
-OPTIONAL_SERVICES: Final[dict[str, str]] = {"v3": "custom_catalogue"}
+OPTIONAL_SERVICES: Final[dict[str, str]] = {"v3": "v3_core"}
 
 
 def deployed_operations(has_capability: Callable[[str], bool]) -> tuple[Operation, ...]:

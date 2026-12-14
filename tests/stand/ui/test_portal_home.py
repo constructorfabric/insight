@@ -27,7 +27,7 @@ def test_worth_a_look_loads(ceo_portal: PortalPage) -> None:
 
 
 @pytest.mark.requires_seed("admin_operator")
-@pytest.mark.requires_custom_catalogue
+@pytest.mark.requires_v3_core
 def test_my_dashboards_from_home_loads(admin_operator_portal: PortalPage) -> None:
     admin_operator_portal.open_zone("Home")
     admin_operator_portal.open_pane_entry("My dashboards")

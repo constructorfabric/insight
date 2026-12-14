@@ -16,7 +16,11 @@ from insight_stand.stand import parse_env_file
 from .scoring_admin import scoring_admin
 
 pytestmark = [
-    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_v3_core,
+    pytest.mark.skipif(
+        not os.environ.get("INSIGHT_STAND_ENV_FILE"),
+        reason="writes dataset rows into ClickHouse through the compose stand env file",
+    ),
     pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead"),
 ]
 
@@ -37,8 +41,7 @@ def _slow(session: PersonaSession) -> ApiClient:
 
 
 def _clickhouse(sql: str) -> str:
-    path = os.environ.get("INSIGHT_STAND_ENV_FILE", "")
-    assert path, "INSIGHT_STAND_ENV_FILE names the stand env file"
+    path = os.environ["INSIGHT_STAND_ENV_FILE"]
     values = parse_env_file(Path(path))
     port = values["CLICKHOUSE_HTTP_PORT"]
     user = values["CLICKHOUSE_USER"]

@@ -22,6 +22,7 @@
 #   SEED_DEV_USER_EMAIL       persona the dev-lead login resolves to
 #   SEED_IDP_SOURCE_TYPE      identity source_type the login rows are written under
 #   SEED_CROSS_TENANT         0 | 1 — write the second-tenant refusal fixture
+#   SEED_V3_CORE              true | false — the release runs insight-v3-core
 #   SEED_FORCE                0 | 1 — seed a tenant holding foreign person rows
 #   SEED_WINDOW_DAYS          activity-window length, empty for the seeder's own
 #   SEED_ANCHOR_DATE          last day of activity, empty for the seeder's own
@@ -124,6 +125,8 @@ spec:
             # tenant-mismatch guard.
             - name: SEED_CROSS_TENANT_FIXTURE
               value: "${SEED_CROSS_TENANT}"
+            - name: SEED_V3_CORE
+              value: "${SEED_V3_CORE}"
             # The chart gives the authenticator's token listener no ingress, so
             # no runner outside the cluster can exchange an assertion for a
             # service principal; the S2S tests skip on the capability rather

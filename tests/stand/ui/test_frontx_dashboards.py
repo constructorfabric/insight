@@ -34,6 +34,7 @@ from .pages.custom_dashboard import CustomDashboardPage
 
 pytestmark = [
     pytest.mark.reliability,
+    pytest.mark.requires_v3_core,
     pytest.mark.requires_custom_catalogue,
     pytest.mark.requires_seed("admin_operator"),
 ]

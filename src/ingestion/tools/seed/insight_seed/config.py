@@ -50,6 +50,7 @@ CUSTOM_CATALOGUE_DB_ENV = "MARIADB_V3_DB"
 CROSS_TENANT_FIXTURE_ENV = "SEED_CROSS_TENANT_FIXTURE"
 SERVICE_PRINCIPALS_ENV = "SEED_SERVICE_PRINCIPALS"
 CONNECTOR_SCHEDULES_ENV = "SEED_CONNECTOR_SCHEDULES"
+V3_CORE_ENV = "SEED_V3_CORE"
 FORCE_ENV = "SEED_FORCE"
 ANCHOR_ENV = "SEED_ANCHOR_DATE"
 MANIFEST_PATH_ENV = "SEED_MANIFEST_PATH"
@@ -161,7 +162,15 @@ def parse_custom_catalogue_database(env: Mapping[str, str]) -> str | None:
     `analytics` step then writes the catalogue into it. A stand that does not
     run insight-v3-core leaves the variable empty, and the step writes nothing.
     """
-    return (env.get(CUSTOM_CATALOGUE_DB_ENV) or "").strip() or None
+    database = (env.get(CUSTOM_CATALOGUE_DB_ENV) or "").strip() or None
+    if database is not None and not v3_core_present(env):
+        raise EnvContractError(
+            (
+                f"{CUSTOM_CATALOGUE_DB_ENV}={database!r} names an insight-v3-core database, "
+                f"but {V3_CORE_ENV} does not declare insight-v3-core on this stand.",
+            )
+        )
+    return database
 
 
 def parse_identity_database(env: Mapping[str, str]) -> str:
@@ -361,3 +370,12 @@ def parse_dev_user_email(env: Mapping[str, str]) -> str:
             )
         )
     return raw
+
+
+def v3_core_present(env: Mapping[str, str]) -> bool:
+    """Whether the stand runs insight-v3-core.
+
+    False by default. Compose always runs the service and sets the flag;
+    `seed-stand.sh` sets it when the release holds an insight-v3-core Deployment.
+    """
+    return parse_flag(env, V3_CORE_ENV, default=False)

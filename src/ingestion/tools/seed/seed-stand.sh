@@ -253,6 +253,15 @@ CLICKHOUSE_DATABASE="$(cm_value CLICKHOUSE_DATABASE)"
 CLICKHOUSE_CLUSTER_MODE="$(cm_value CLICKHOUSE_CLUSTER_MODE)"
 CLICKHOUSE_CLUSTER_NAME="$(cm_value CLICKHOUSE_CLUSTER_NAME)"
 
+# The manifest's v3_core capability reports what runs, not what a value asks for.
+v3_core_deployments="$(kube -n "$NAMESPACE" get deployment \
+  -l "app.kubernetes.io/name=insight-v3-core,app.kubernetes.io/instance=$RELEASE" -o name)" \
+  || die "listing the insight-v3-core Deployment in namespace '$NAMESPACE' failed."
+V3_CORE="false"
+if [[ -n "$v3_core_deployments" ]]; then
+  V3_CORE="true"
+fi
+
 # Where analytics migrations created the catalogue tables; the Job's own
 # preflight verifies it.
 if [[ -z "$ANALYTICS_DB" ]]; then
@@ -517,6 +526,7 @@ echo "==> tenant:    $TENANT"
 echo "==> databases: identity=$IDENTITY_DB analytics=$ANALYTICS_DB clickhouse=$CLICKHOUSE_DATABASE"
 echo "==> topology:  cluster_mode=${CLICKHOUSE_CLUSTER_MODE:-false} cluster_name=${CLICKHOUSE_CLUSTER_NAME:-}"
 echo "==> image:     $IMAGE"
+echo "==> v3 core:   $V3_CORE"
 # Origin printed, not just the value: shows whether the seed follows the
 # realm or overrides it, before anything is written.
 echo "==> idp:       source_type=$IDP_SOURCE_TYPE dev_user=$DEV_EMAIL (from $DEV_EMAIL_ORIGIN)"
@@ -543,6 +553,7 @@ export SEED_TENANT_ID="$TENANT"
 export SEED_DEV_USER_EMAIL="$DEV_EMAIL"
 export SEED_IDP_SOURCE_TYPE="$IDP_SOURCE_TYPE"
 export SEED_CROSS_TENANT="$CROSS_TENANT"
+export SEED_V3_CORE="$V3_CORE"
 export SEED_FORCE="$FORCE"
 # Allowed to be empty: the seeder has its own default window.
 export SEED_WINDOW_DAYS="$WINDOW_DAYS"
@@ -583,7 +594,7 @@ render_seed_manifest() {
     ${SEED_CLICKHOUSE_DATABASE}
     ${SEED_CLICKHOUSE_CLUSTER_MODE} ${SEED_CLICKHOUSE_CLUSTER_NAME}
     ${SEED_TENANT_ID} ${SEED_DEV_USER_EMAIL} ${SEED_IDP_SOURCE_TYPE}
-    ${SEED_CROSS_TENANT} ${SEED_FORCE} ${SEED_WINDOW_DAYS} ${SEED_ANCHOR_DATE}
+    ${SEED_CROSS_TENANT} ${SEED_V3_CORE} ${SEED_FORCE} ${SEED_WINDOW_DAYS} ${SEED_ANCHOR_DATE}
     ${SEED_ORG_HEADCOUNT}
     ${SEED_PULL_SECRETS}
   ' < "$JOB_TEMPLATE"

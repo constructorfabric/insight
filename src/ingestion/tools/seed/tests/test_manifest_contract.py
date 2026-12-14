@@ -165,6 +165,7 @@ def test_the_suite_sees_the_custom_catalogue_only_when_the_seed_writes_it(
 ) -> None:
     reader = _load_stand_reader()
     env = _env()
+    env[config.V3_CORE_ENV] = "1"
     if database is not None:
         env[config.CUSTOM_CATALOGUE_DB_ENV] = database
     doc = json.loads(json.dumps(manifest.build_manifest(env)))
@@ -177,9 +178,64 @@ def test_the_suite_sees_the_custom_catalogue_only_when_the_seed_writes_it(
     assert (parsed.custom_catalogue is not None) is expected, f"database={database!r}"
 
 
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [("1", True), ("true", True), ("0", False), ("false", False), (None, False)],
+)
+def test_the_suite_sees_insight_v3_core_only_when_the_flag_declares_it(
+    flag: str | None, expected: bool
+) -> None:
+    reader = _load_stand_reader()
+    env = _env()
+    if flag is not None:
+        env[config.V3_CORE_ENV] = flag
+    doc = json.loads(json.dumps(manifest.build_manifest(env)))
+
+    parsed = reader.Manifest.parse(doc, source_path=pathlib.Path("contract-test"))
+
+    assert doc["capabilities"]["v3_core"] is expected, f"flag={flag!r}"
+    assert parsed.has_capability("v3_core") is expected, f"flag={flag!r}"
+
+
+@pytest.mark.parametrize("flag", ["0", None])
+def test_a_catalogue_database_without_insight_v3_core_is_refused(flag: str | None) -> None:
+    env = {**_env(), config.CUSTOM_CATALOGUE_DB_ENV: "insight_v3"}
+    if flag is not None:
+        env[config.V3_CORE_ENV] = flag
+
+    with pytest.raises(config.EnvContractError):
+        manifest.build_manifest(env)
+
+
+@pytest.mark.parametrize("capability", _CATALOGUE_CAPABILITIES)
+def test_the_suite_refuses_a_catalogue_capability_without_insight_v3_core(capability: str) -> None:
+    reader = _load_stand_reader()
+    doc = json.loads(json.dumps(manifest.build_manifest(_env())))
+    doc["capabilities"][capability] = True
+
+    with pytest.raises(reader.ManifestError, match="v3_core"):
+        reader.Manifest.parse(doc, source_path=pathlib.Path("contract-test"))
+
+
+@pytest.mark.parametrize(("catalogue", "expected"), [(True, True), (False, False)])
+def test_a_manifest_older_than_v3_core_infers_it_from_the_catalogue(
+    catalogue: bool, expected: bool
+) -> None:
+    reader = _load_stand_reader()
+    env = {**_env(), config.V3_CORE_ENV: "1"}
+    if catalogue:
+        env[config.CUSTOM_CATALOGUE_DB_ENV] = "insight_v3"
+    doc = json.loads(json.dumps(manifest.build_manifest(env)))
+    del doc["capabilities"]["v3_core"]
+
+    parsed = reader.Manifest.parse(doc, source_path=pathlib.Path("contract-test"))
+
+    assert parsed.has_capability("v3_core") is expected, f"catalogue={catalogue}"
+
+
 def test_the_suite_reads_every_seeded_board_and_its_failing_widgets() -> None:
     reader = _load_stand_reader()
-    env = {**_env(), config.CUSTOM_CATALOGUE_DB_ENV: "insight_v3"}
+    env = {**_env(), config.V3_CORE_ENV: "1", config.CUSTOM_CATALOGUE_DB_ENV: "insight_v3"}
     doc = json.loads(json.dumps(manifest.build_manifest(env)))
 
     parsed = reader.Manifest.parse(doc, source_path=pathlib.Path("contract-test"))
@@ -193,7 +249,7 @@ def test_the_suite_reads_every_seeded_board_and_its_failing_widgets() -> None:
 
 def test_the_suite_reads_the_percent_and_duration_columns_of_every_seeded_widget() -> None:
     reader = _load_stand_reader()
-    env = {**_env(), config.CUSTOM_CATALOGUE_DB_ENV: "insight_v3"}
+    env = {**_env(), config.V3_CORE_ENV: "1", config.CUSTOM_CATALOGUE_DB_ENV: "insight_v3"}
     doc = json.loads(json.dumps(manifest.build_manifest(env)))
 
     parsed = reader.Manifest.parse(doc, source_path=pathlib.Path("contract-test"))

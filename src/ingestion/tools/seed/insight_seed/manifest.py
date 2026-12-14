@@ -60,6 +60,7 @@ class Capabilities(TypedDict):
     service_principals: bool
     connector_schedules: bool
     idp: str
+    v3_core: bool
     custom_catalogue: bool
     portal_dashboards: bool
     portal_metrics: bool
@@ -146,6 +147,7 @@ CANONICAL_ENV: dict[str, str] = {
     # The canonical stand carries the cross-tenant refusal fixture, so the
     # committed PROFILE.md describes a compose stand — the one the suite reads.
     config.CROSS_TENANT_FIXTURE_ENV: "1",
+    config.V3_CORE_ENV: "1",
     config.CUSTOM_CATALOGUE_DB_ENV: "insight_v3",
 }
 
@@ -344,6 +346,7 @@ def build_manifest(
             "service_principals": config.service_principals_reachable(env),
             "connector_schedules": config.connector_schedules_present(env),
             "idp": idp,
+            "v3_core": config.v3_core_present(env),
             "custom_catalogue": catalogue,
             "portal_dashboards": catalogue,
             "portal_metrics": catalogue,

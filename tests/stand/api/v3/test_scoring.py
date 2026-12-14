@@ -8,7 +8,7 @@ from insight_stand import ApiClient, PersonaSession, v3_path
 from .scoring_admin import mcp_consent, scoring_admin
 
 pytestmark = [
-    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_v3_core,
     pytest.mark.requires_seed("admin_operator", "dev_lead"),
 ]
 

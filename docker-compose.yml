@@ -997,6 +997,8 @@ services:
       # The insight-v3-core database. When it is set, the `analytics` step seeds
       # the custom catalogue of metrics, widgets and dashboards into it.
       MARIADB_V3_DB: "${MARIADB_V3_DB:-insight_v3}"
+      # This stack always runs insight-v3-core.
+      SEED_V3_CORE: "1"
       # The second-tenant refusal fixture. ON here because tests/stand asserts
       # cross-tenant refusal against it; a cluster stand turns it off, where a
       # second tenant would abort identity-resolution's scheduled projection.

@@ -23,7 +23,7 @@ scoring_admin = _admin.scoring_admin
 
 pytestmark = [
     pytest.mark.reliability,
-    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_v3_core,
     pytest.mark.requires_seed("admin_operator", "dev_lead", "development_ic"),
 ]
 
