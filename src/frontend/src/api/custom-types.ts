@@ -414,6 +414,7 @@ export interface DrilldownColumn extends MetricEvidenceColumn {
   unit?: DurationUnit | null;
   exact: boolean;
   currency?: string;
+  day?: boolean;
 }
 
 export type DrilldownRow = Pick<MetricEvidenceRow, "values"> & {

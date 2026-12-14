@@ -13,6 +13,8 @@ const URL_CELL = /^https?:\/\/\S+$/;
 
 const DAY_START = /^(\d{4}-\d{2}-\d{2})[ T]00:00(:00(\.0+)?)?(Z|[+-]00:?00)?$/;
 
+const LEADING_DAY = /^\d{4}-\d{2}-\d{2}/;
+
 export const POINT_ROLES: readonly (keyof DrilldownPoint)[] = [
   "x",
   "y",
@@ -37,6 +39,9 @@ export function drawable(
     const value = values[column.key];
     if (column.type === "number" && value != null) {
       values[column.key] = drawnNumber(value, column);
+    }
+    if (column.day && typeof value === "string") {
+      values[column.key] = LEADING_DAY.exec(value)?.[0] ?? value;
     }
     if (typeof value === "string" && URL_CELL.test(value)) {
       links[column.key] = value;

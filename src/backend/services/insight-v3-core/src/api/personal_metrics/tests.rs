@@ -79,6 +79,7 @@ fn lines_settings() -> PersonalSettings {
         format: MetricFormat::Number,
         direction: Direction::HigherIsBetter,
         description: "Lines merged in the period".to_owned(),
+        record_columns: None,
     }
 }
 
@@ -1181,6 +1182,56 @@ async fn records_answer_in_the_drilldown_shape() {
         .unwrap_or_default();
     keys.sort();
     assert_eq!(keys, ["columns", "next_cursor", "rows", "value"]);
+    assert!(
+        answer.body["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|column| column.get("day").is_none()),
+        "{}",
+        answer.body
+    );
+}
+
+#[tokio::test]
+async fn records_mark_the_date_as_a_day_when_the_settings_name_record_columns() {
+    let harness = Harness::new().await;
+    let settings = PersonalSettings {
+        record_columns: serde_json::from_value(json!([
+            { "key": "lines", "field": "lines", "type": "int", "label": "Lines changed" }
+        ]))
+        .unwrap_or_else(|error| panic!("the record columns parse: {error}")),
+        ..lines_settings()
+    };
+    harness
+        .made_personal_with("lines_merged", "Lines merged", &lines_metric(), &settings)
+        .await;
+
+    let answer = harness
+        .records(ADMIN, "lines_merged", records_of(ALICE))
+        .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let columns: Vec<Value> = answer.body["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|column| {
+            json!([
+                column["key"],
+                column["label"],
+                column["type"],
+                column.get("day")
+            ])
+        })
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            json!(["lines", "Lines changed", "number", null]),
+            json!(["time", "Date", "date", true])
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1249,6 +1300,55 @@ async fn records_name_no_value_column_when_the_value_reads_no_column() {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(answer.body.get("value"), None);
     assert_eq!(answer.body["columns"][1]["key"], json!("author"));
+}
+
+#[tokio::test]
+async fn records_name_no_value_column_when_the_settings_name_record_columns() {
+    let harness = Harness::new().await;
+    let settings = PersonalSettings {
+        record_columns: serde_json::from_value(json!([
+            { "key": "lines", "field": "author", "type": "string", "label": "Author" }
+        ]))
+        .unwrap_or_else(|error| panic!("the record columns parse: {error}")),
+        ..lines_settings()
+    };
+    harness
+        .made_personal_with("lines_merged", "Lines merged", &lines_metric(), &settings)
+        .await;
+
+    let answer = harness
+        .records(ADMIN, "lines_merged", records_of(ALICE))
+        .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["columns"][0]["key"], json!("lines"));
+    assert_eq!(answer.body.get("value"), None, "{}", answer.body);
+}
+
+#[tokio::test]
+async fn records_show_only_the_date_when_the_settings_name_an_empty_record_columns_list() {
+    let harness = Harness::new().await;
+    let settings = PersonalSettings {
+        record_columns: Some(Vec::new()),
+        ..lines_settings()
+    };
+    harness
+        .made_personal_with("lines_merged", "Lines merged", &lines_metric(), &settings)
+        .await;
+
+    let answer = harness
+        .records(ADMIN, "lines_merged", records_of(ALICE))
+        .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let columns: Vec<Value> = answer.body["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|column| json!([column["key"], column["label"], column["day"]]))
+        .collect();
+    assert_eq!(columns, [json!(["time", "Date", true])], "{}", answer.body);
+    assert_eq!(answer.body.get("value"), None, "{}", answer.body);
 }
 
 #[tokio::test]

@@ -24,6 +24,7 @@ fn some_settings() -> PersonalSettings {
         format: MetricFormat::Number,
         direction: Direction::HigherIsBetter,
         description: "Review comments left in the period".to_owned(),
+        record_columns: None,
     }
 }
 

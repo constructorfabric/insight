@@ -2408,7 +2408,11 @@ fn personal_record_kinds_name_the_columns_the_records_select() {
     let declaration = reviews_declaration();
 
     assert_eq!(
-        merged_lines().personal_record_kinds(None, &RecordKeys::default()),
+        merged_lines().personal_record_kinds(
+            &personal_metric("author", "lines"),
+            None,
+            &RecordKeys::default()
+        ),
         vec![
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
             ("author".to_owned(), ColumnKind::Text),
@@ -2416,13 +2420,368 @@ fn personal_record_kinds_name_the_columns_the_records_select() {
         ]
     );
     assert_eq!(
-        comments_by_reviewer().personal_record_kinds(Some(&declaration), &RecordKeys::default()),
+        comments_by_reviewer().personal_record_kinds(
+            &personal_metric("reviewer", "comments"),
+            Some(&declaration),
+            &RecordKeys::default()
+        ),
         vec![
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
             ("reviewer".to_owned(), ColumnKind::Text),
             ("comments".to_owned(), ColumnKind::Number),
         ]
     );
+}
+
+fn listed(
+    person_field: &str,
+    value_field: &str,
+    columns: serde_json::Value,
+) -> crate::domain::personal::PersonalSettings {
+    let mut settings = serde_json::to_value(personal_metric(person_field, value_field))
+        .unwrap_or_else(|error| panic!("the settings write: {error}"));
+    settings["record_columns"] = columns;
+
+    serde_json::from_value(settings).unwrap_or_else(|error| panic!("the settings parse: {error}"))
+}
+
+fn titled_and_branched() -> serde_json::Value {
+    json!([
+        { "key": "title", "column": "title", "type": "string", "label": "Title" },
+        { "key": "branch", "column": "destination_branch", "type": "string",
+          "label": "Target branch" }
+    ])
+}
+
+fn pull_request_keys() -> RecordKeys {
+    RecordKeys {
+        carried: Vec::new(),
+        named: Some(RecordName {
+            column: "pr_number",
+            as_name: "pull_request",
+        }),
+    }
+}
+
+fn listed_records(
+    metric: &MetricQuery,
+    settings: &crate::domain::personal::PersonalSettings,
+    keys: &RecordKeys,
+    over: Option<over::Over<'_>>,
+) -> CompiledQuery {
+    metric
+        .personal_records(
+            &PersonalRead {
+                settings,
+                person: person(1),
+                window: &september_week(),
+                keys,
+            },
+            &people(),
+            TableEngine::Other,
+            over,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+}
+
+fn label_texts(labels: &BTreeMap<String, FieldLabel>) -> Vec<(&str, &str)> {
+    labels
+        .iter()
+        .map(|(key, label)| (key.as_str(), label.as_str()))
+        .collect()
+}
+
+#[test]
+fn personal_records_with_record_columns_select_the_reference_those_columns_and_the_time() {
+    let settings = listed("author", "lines", titled_and_branched());
+
+    let compiled = listed_records(&merged_lines(), &settings, &pull_request_keys(), None);
+
+    let selected = after_the_people(&compiled.sql);
+    let at = |alias: &str| {
+        selected
+            .find(&format!("AS `{alias}`"))
+            .unwrap_or_else(|| panic!("should select `{alias}`: {selected}"))
+    };
+    assert!(
+        selected.starts_with("toString(`__f`.`pr_number`) AS `ref`, `__f`.`title` AS `title`, `__f`.`destination_branch` AS `branch`, "),
+        "{selected}"
+    );
+    assert!(at("branch") < at("time"), "{selected}");
+    for body in ["author", "lines", "merged"] {
+        assert!(
+            !selected.contains(&format!("AS `{body}`")),
+            "should not show the metric field `{body}`: {selected}"
+        );
+    }
+    assert!(
+        compiled
+            .sql
+            .ends_with(" AND `__f`.`state` = ? AND `__p0`.`person_id` = ? AND `__f`.`kind` = ?"),
+        "should keep the person and the value conditions: {}",
+        compiled.sql
+    );
+    assert!(compiled.sql.contains(" LEFT JOIN "), "{}", compiled.sql);
+}
+
+#[test]
+fn personal_records_with_record_columns_show_the_day_of_the_record_time() {
+    let listed = listed_records(
+        &merged_lines(),
+        &listed("author", "lines", titled_and_branched()),
+        &RecordKeys::default(),
+        None,
+    );
+    let own = listed_records(
+        &merged_lines(),
+        &personal_metric("author", "lines"),
+        &RecordKeys::default(),
+        None,
+    );
+
+    assert_eq!(listed.days(), [RECORD_TIME_COLUMN]);
+    assert!(own.days().is_empty(), "{:?}", own.days());
+}
+
+#[test]
+fn personal_records_with_an_empty_record_columns_list_show_the_reference_and_the_date() {
+    let settings = listed("author", "lines", json!([]));
+
+    let compiled = listed_records(&merged_lines(), &settings, &pull_request_keys(), None);
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected.starts_with("toString(`__f`.`pr_number`) AS `ref`, "),
+        "{selected}"
+    );
+    for body in ["author", "lines", "merged"] {
+        assert!(
+            !selected.contains(&format!("AS `{body}`")),
+            "should not show the metric field `{body}`: {selected}"
+        );
+    }
+    assert_eq!(compiled.days(), [RECORD_TIME_COLUMN]);
+    assert_eq!(
+        merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
+        vec![
+            ("ref".to_owned(), ColumnKind::Text),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+    assert_eq!(
+        label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
+        [("ref", "Ref"), ("time", "Date")]
+    );
+}
+
+#[test]
+fn personal_record_kinds_and_labels_follow_the_record_columns() {
+    let settings = listed("author", "lines", titled_and_branched());
+
+    assert_eq!(
+        merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
+        vec![
+            ("ref".to_owned(), ColumnKind::Text),
+            ("title".to_owned(), ColumnKind::Text),
+            ("branch".to_owned(), ColumnKind::Text),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+    assert_eq!(
+        label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
+        [
+            ("branch", "Target branch"),
+            ("ref", "Ref"),
+            ("time", "Date"),
+            ("title", "Title"),
+        ]
+    );
+    assert_eq!(
+        label_texts(&merged_lines().personal_record_labels(&settings, &RecordKeys::default())),
+        [
+            ("branch", "Target branch"),
+            ("time", "Date"),
+            ("title", "Title")
+        ]
+    );
+}
+
+#[test]
+fn personal_records_with_no_record_columns_keep_the_metrics_own_labels() {
+    let metric = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email",
+              "label": "Author" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+        ],
+        "group_by": ["author"]
+    }));
+    let settings = personal_metric("author", "lines");
+
+    assert_eq!(
+        label_texts(&metric.personal_record_labels(&settings, &pull_request_keys())),
+        [("author", "Author")]
+    );
+}
+
+#[test]
+fn personal_records_with_record_columns_read_dataset_fields_through_the_declaration() {
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let settings = listed(
+        "reviewer",
+        "comments",
+        json!([{ "key": "left", "field": "comments", "type": "string", "label": "Comments" }]),
+    );
+
+    let compiled = listed_records(
+        &comments_by_reviewer(),
+        &settings,
+        &RecordKeys::default(),
+        Some(over),
+    );
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(selected.contains(" AS `left`"), "{selected}");
+    assert!(!selected.contains(" AS `reviewer`"), "{selected}");
+    assert_eq!(compiled.column_types["left"], FieldType::Int);
+    assert_eq!(
+        comments_by_reviewer().personal_record_kinds(
+            &settings,
+            Some(&declaration),
+            &RecordKeys::default()
+        ),
+        vec![
+            ("left".to_owned(), ColumnKind::Number),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+}
+
+#[test]
+fn personal_records_with_record_columns_show_a_listed_person_field_by_name() {
+    let declaration = reviews_with_unassigned_reviewers();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let settings = listed(
+        "reviewer",
+        "comments",
+        json!([{ "key": "who", "field": "reviewer", "type": "string", "label": "Reviewer" }]),
+    );
+
+    let compiled = listed_records(
+        &comments_by_reviewer(),
+        &settings,
+        &RecordKeys::default(),
+        Some(over),
+    );
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected.starts_with(
+            "coalesce(nullIf(`__p2`.`display_name`, ''), \
+             ifNull(JSONExtract(`__f`.raw_data, 'reviewer', 'Nullable(String)'), 'Unassigned')) \
+             AS `who`, "
+        ),
+        "{selected}"
+    );
+    assert!(
+        selected.contains(" LEFT JOIN __people_by_email AS `__p2` ON `__p2`.`handle` = "),
+        "{selected}"
+    );
+    assert_eq!(compiled.column_types["who"], FieldType::String);
+    assert_eq!(
+        comments_by_reviewer().personal_record_kinds(
+            &settings,
+            Some(&declaration),
+            &RecordKeys::default()
+        ),
+        vec![
+            ("who".to_owned(), ColumnKind::Text),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+}
+
+#[test]
+fn a_record_column_named_like_the_relation_keeps_the_reference_beside_it() {
+    let settings = listed(
+        "author",
+        "lines",
+        json!([{ "key": "pull_request", "column": "title", "type": "string", "label": "Title" }]),
+    );
+
+    let compiled = listed_records(&merged_lines(), &settings, &pull_request_keys(), None);
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected
+            .starts_with("toString(`__f`.`pr_number`) AS `ref`, `__f`.`title` AS `pull_request`, "),
+        "{selected}"
+    );
+    assert_eq!(
+        merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
+        vec![
+            ("ref".to_owned(), ColumnKind::Text),
+            ("pull_request".to_owned(), ColumnKind::Text),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+    assert_eq!(
+        label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
+        [("pull_request", "Title"), ("ref", "Ref"), ("time", "Date")]
+    );
+}
+
+#[test]
+fn personal_records_with_no_record_columns_name_the_reference_after_the_relation() {
+    let compiled = listed_records(
+        &merged_lines(),
+        &personal_metric("author", "lines"),
+        &pull_request_keys(),
+        None,
+    );
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected.contains("toString(`__f`.`pr_number`) AS `pull_request`"),
+        "{selected}"
+    );
+    assert!(!selected.contains("AS `ref`"), "{selected}");
+}
+
+#[test]
+fn personal_records_with_record_columns_carry_no_unit_or_exact_of_the_metric() {
+    let metric = query(json!({
+        "table": "reviews",
+        "time": { "column": "reviewed_at" },
+        "fields": [
+            { "column": "reviewer_email", "type": "string", "as_name": "reviewer",
+              "person": "email" },
+            { "column": "wait", "type": "float", "agg": "sum", "as_name": "wait",
+              "unit": "h", "exact": true }
+        ],
+        "group_by": ["reviewer"]
+    }));
+    let settings = listed(
+        "reviewer",
+        "wait",
+        json!([{ "key": "wait", "column": "title", "type": "string", "label": "Title" }]),
+    );
+
+    let compiled = listed_records(&metric, &settings, &RecordKeys::default(), None);
+
+    assert!(compiled.units.is_empty(), "{:?}", compiled.units);
+    assert!(compiled.exacts.is_empty(), "{:?}", compiled.exacts);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::MetricQueryError;
@@ -11,6 +12,7 @@ use super::money::{Money, whole_units};
 use super::over::Over;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
+use crate::domain::personal::{RecordColumn, RecordSource};
 
 pub(super) const MAX_IDENTIFIER_CHARS: usize = 128;
 
@@ -106,6 +108,34 @@ pub(super) struct Field {
 
 fn zero_fill() -> bool {
     true
+}
+
+impl From<&RecordColumn> for Field {
+    fn from(record: &RecordColumn) -> Self {
+        let (column, declared) = match &record.source {
+            RecordSource::Column(column) => (Some(column.clone()), None),
+            RecordSource::Field(field) => (None, Some(field.clone())),
+        };
+
+        Self {
+            declared,
+            json: None,
+            column,
+            r#type: record.r#type,
+            agg: None,
+            as_name: record.key.clone(),
+            person: None,
+            when: Vec::new(),
+            r#where: None,
+            divide: None,
+            percent: false,
+            exact: false,
+            unit: None,
+            label: Some(record.label.clone()),
+            money: None,
+            zero_fill: zero_fill(),
+        }
+    }
 }
 
 impl Field {
@@ -432,7 +462,7 @@ fn qualified(column: &str, qualifier: Option<&str>) -> Result<String, MetricQuer
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum FieldType {
     String,

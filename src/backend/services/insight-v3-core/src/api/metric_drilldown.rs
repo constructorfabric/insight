@@ -144,6 +144,10 @@ struct Selection {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The API exposes independent display flags for each column."
+)]
 pub(super) struct ColumnOut {
     key: String,
     pub(super) label: String,
@@ -155,6 +159,8 @@ pub(super) struct ColumnOut {
     exact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     currency: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    day: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -330,6 +336,7 @@ pub(super) fn column_out(column: &Column, sortable: bool) -> ColumnOut {
             .currency
             .as_ref()
             .map(|currency| currency.as_str().to_owned()),
+        day: column.day,
     }
 }
 

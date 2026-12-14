@@ -57,8 +57,8 @@ impl Drilldowns<'_> {
             })
             .map_err(DrilldownError::Custom)?;
         let columns = columns_of(
-            &query.personal_record_kinds(reading.declaration(), &keys),
-            &query.labels(),
+            &query.personal_record_kinds(&personal_metric.settings, reading.declaration(), &keys),
+            &query.personal_record_labels(&personal_metric.settings, &keys),
             &compiled,
         );
 

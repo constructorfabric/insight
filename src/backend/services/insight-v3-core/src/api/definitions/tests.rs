@@ -1091,6 +1091,7 @@ async fn a_replace_that_breaks_personal_settings_is_refused_with_its_reason() {
                 format: MetricFormat::Number,
                 direction: Direction::HigherIsBetter,
                 description: "Reviews left in the period".to_owned(),
+                record_columns: None,
             }),
         )
         .await;

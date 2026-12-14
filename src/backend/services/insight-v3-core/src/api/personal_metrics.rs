@@ -224,11 +224,7 @@ async fn read_records(
         .await
         .map_err(|error| records_error(caller, &personal_metric.id, error))?;
 
-    Ok(Json(records::records_out(
-        page,
-        &personal_metric.settings.value_field,
-    ))
-    .into_response())
+    Ok(Json(records::records_out(page, &personal_metric.settings)).into_response())
 }
 
 fn window(from: &str, to: &str) -> Result<Window, CanonicalError> {

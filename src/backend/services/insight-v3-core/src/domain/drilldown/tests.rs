@@ -5,8 +5,8 @@ use super::order::{OrderKey, is_reserved, presented};
 use super::paged::wrap;
 use super::*;
 use crate::domain::query::metric_query::{
-    ColumnKind, FilterBind, MetricQuery, People, PersonalRead, RECORD_COLUMN, TWIN_COLUMN,
-    TableEngine, carried_column,
+    ColumnKind, FieldLabel, FilterBind, MetricQuery, People, PersonalRead, RECORD_COLUMN,
+    TWIN_COLUMN, TableEngine, carried_column,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -19,6 +19,7 @@ fn column(key: &str, kind: ColumnKind) -> Column {
         exact: false,
         unit: None,
         currency: None,
+        day: false,
     }
 }
 
@@ -567,6 +568,7 @@ fn the_fingerprint_of_a_record_page_moves_with_its_search_but_not_with_its_case(
             format: MetricFormat::Number,
             direction: Direction::HigherIsBetter,
             description: "Lines merged in the period".to_owned(),
+            record_columns: None,
         },
         body: json!({ "table": "events", "fields": [] }),
     };
@@ -749,6 +751,22 @@ fn counted_by_person(table: &str) -> MetricQuery {
     .unwrap_or_else(|error| panic!("valid metric: {error}"))
 }
 
+fn settings_of(
+    value_field: &str,
+    record_columns: &serde_json::Value,
+) -> crate::domain::personal::PersonalSettings {
+    serde_json::from_value(json!({
+        "person_field": "person",
+        "value_field": value_field,
+        "unit": null,
+        "format": "number",
+        "direction": "higher_is_better",
+        "description": "Records in the period",
+        "record_columns": record_columns
+    }))
+    .unwrap_or_else(|error| panic!("the settings parse: {error}"))
+}
+
 struct PersonalPage {
     relation: Option<RecordRelation>,
     compiled: crate::domain::query::metric_query::CompiledQuery,
@@ -761,15 +779,18 @@ impl PersonalPage {
     }
 
     fn of_value(links: &RecordLinks, query: &MetricQuery, value_field: &str) -> Self {
-        let settings: crate::domain::personal::PersonalSettings = serde_json::from_value(json!({
-            "person_field": "person",
-            "value_field": value_field,
-            "unit": null,
-            "format": "number",
-            "direction": "higher_is_better",
-            "description": "Records in the period"
-        }))
-        .unwrap_or_else(|error| panic!("the settings parse: {error}"));
+        Self::of_settings(
+            links,
+            query,
+            &settings_of(value_field, &serde_json::Value::Null),
+        )
+    }
+
+    fn of_settings(
+        links: &RecordLinks,
+        query: &MetricQuery,
+        settings: &crate::domain::personal::PersonalSettings,
+    ) -> Self {
         let now = chrono::DateTime::parse_from_rfc3339("2026-09-10T15:00:00Z")
             .unwrap_or_else(|error| panic!("the synthetic clock parses: {error}"))
             .to_utc();
@@ -784,7 +805,7 @@ impl PersonalPage {
         let compiled = query
             .personal_records(
                 &PersonalRead {
-                    settings: &settings,
+                    settings,
                     person: crate::domain::access::PersonId::new(uuid::Uuid::from_u128(1)),
                     window: &window,
                     keys: &keys,
@@ -795,8 +816,8 @@ impl PersonalPage {
             )
             .unwrap_or_else(|error| panic!("compiles: {error}"));
         let columns = columns_of(
-            &query.personal_record_kinds(None, &keys),
-            &query.labels(),
+            &query.personal_record_kinds(settings, None, &keys),
+            &query.personal_record_labels(settings, &keys),
             &compiled,
         );
 
@@ -811,6 +832,13 @@ impl PersonalPage {
         self.columns
             .iter()
             .map(|column| (column.key.as_str(), column.kind))
+            .collect()
+    }
+
+    fn titles(&self) -> Vec<Option<&str>> {
+        self.columns
+            .iter()
+            .map(|column| column.label.as_ref().map(FieldLabel::as_str))
             .collect()
     }
 
@@ -1013,6 +1041,63 @@ fn personal_records_keep_a_column_the_metric_already_names_like_the_record() {
 }
 
 #[test]
+fn personal_records_with_record_columns_show_the_reference_those_columns_and_the_date() {
+    let links = configured_links();
+    let settings = settings_of(
+        "records",
+        &json!([
+            { "key": "title", "column": "summary", "type": "string", "label": "Title" },
+            { "key": "kind", "column": "issue_type", "type": "string", "label": "Type" }
+        ]),
+    );
+
+    let page = PersonalPage::of_settings(
+        &links,
+        &counted_by_person("insight.task_issue_state"),
+        &settings,
+    );
+
+    assert_eq!(
+        page.shown(),
+        [
+            ("ref", ColumnKind::Text),
+            ("title", ColumnKind::Text),
+            ("kind", ColumnKind::Text),
+            ("time", ColumnKind::Date)
+        ]
+    );
+    assert_eq!(
+        page.titles(),
+        [Some("Ref"), Some("Title"), Some("Type"), Some("Date")]
+    );
+    let days: Vec<bool> = page.columns.iter().map(|column| column.day).collect();
+    assert_eq!(days, [false, false, false, true]);
+    assert_eq!(
+        records::newest_first(None, &page.columns),
+        sort("time", true)
+    );
+
+    let carried = [
+        ("data_source", "youtrack"),
+        ("insight_source_id", "tracker-a"),
+        ("id_readable", "EX-7"),
+    ];
+    let mut read = read_row("ref", "EX-7", &carried);
+    read["title"] = json!("Fix the login page");
+    read["kind"] = json!("Bug");
+    let (link, _) = page.row(&links, read);
+    assert_eq!(
+        link.as_deref(),
+        Some("https://tracker.example.com/issue/EX-7")
+    );
+    assert!(
+        !page.compiled.sql().contains("AS `person`"),
+        "should show no field of the metric: {}",
+        page.compiled.sql()
+    );
+}
+
+#[test]
 fn personal_records_over_a_source_with_no_relation_read_as_before() {
     let links = configured_links();
     let page = PersonalPage::of(&links, &counted_by_person("events"));
@@ -1021,6 +1106,10 @@ fn personal_records_over_a_source_with_no_relation_read_as_before() {
     assert_eq!(
         page.shown(),
         [("time", ColumnKind::Date), ("person", ColumnKind::Text)]
+    );
+    assert!(
+        page.columns.iter().all(|column| !column.day),
+        "should show the full time"
     );
     assert_eq!(page.compiled.hidden(), [TWIN_COLUMN]);
     let (link, values) = page.row(

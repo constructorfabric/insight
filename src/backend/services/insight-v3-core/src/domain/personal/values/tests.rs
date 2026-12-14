@@ -21,6 +21,7 @@ fn personal_metric() -> PersonalMetric {
             format: MetricFormat::Number,
             direction: Direction::Neutral,
             description: "Lines merged in the period".to_owned(),
+            record_columns: None,
         },
         body: json!({}),
     }

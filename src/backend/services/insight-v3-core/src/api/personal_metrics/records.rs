@@ -2,6 +2,7 @@ use serde::Serialize;
 
 use crate::api::metric_drilldown::{ColumnOut, RowOut, column_out, rows_out};
 use crate::domain::drilldown::{Column, Page};
+use crate::domain::personal::PersonalSettings;
 
 #[derive(Debug, Serialize)]
 pub(super) struct RecordsResponse {
@@ -12,12 +13,11 @@ pub(super) struct RecordsResponse {
     next_cursor: Option<String>,
 }
 
-pub(super) fn records_out(page: Page, value_field: &str) -> RecordsResponse {
-    let value = page
-        .columns
-        .iter()
-        .any(|column| column.key == value_field)
-        .then(|| value_field.to_owned());
+pub(super) fn records_out(page: Page, settings: &PersonalSettings) -> RecordsResponse {
+    let value_field = settings.value_field.as_str();
+    let value = (settings.listed_columns().is_none()
+        && page.columns.iter().any(|column| column.key == value_field))
+    .then(|| value_field.to_owned());
 
     RecordsResponse {
         columns: page.columns.iter().map(titled).collect(),

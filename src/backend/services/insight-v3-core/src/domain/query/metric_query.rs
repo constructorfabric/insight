@@ -52,6 +52,12 @@ pub(crate) const TWIN_COLUMN: &str = "__drilldown_twin";
 
 pub(crate) const RECORD_TIME_COLUMN: &str = "time";
 
+pub(crate) const RECORD_REF_COLUMN: &str = "ref";
+
+const RECORD_NAME_LABEL: &str = "Ref";
+
+const RECORD_DATE_LABEL: &str = "Date";
+
 const CARRIED_PREFIX: &str = "__drilldown_carried_";
 
 pub(crate) fn carried_column(column: &str) -> String {
@@ -595,6 +601,7 @@ pub(crate) struct CompiledQuery {
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
     currencies: BTreeMap<String, Currency>,
+    days: Vec<String>,
     hidden: Vec<String>,
     numbered: bool,
     unfilled: bool,
@@ -624,6 +631,7 @@ impl CompiledQuery {
             exacts,
             units,
             currencies,
+            days: Vec::new(),
             hidden: Vec::new(),
             numbered: false,
             unfilled,
@@ -665,6 +673,10 @@ impl CompiledQuery {
 
     pub(crate) fn currencies(&self) -> &BTreeMap<String, Currency> {
         &self.currencies
+    }
+
+    pub(crate) fn days(&self) -> &[String] {
+        &self.days
     }
 
     pub(crate) fn hidden(&self) -> &[String] {

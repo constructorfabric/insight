@@ -402,6 +402,62 @@ fn put_widget_tells_a_client_how_to_draw_several_columns_and_the_period_before()
 }
 
 #[test]
+fn make_metric_personal_tells_a_client_how_to_name_the_record_columns() {
+    let tools = CustomSurfaces::personal_tool_router().list_all();
+    let Some(tool) = tools
+        .iter()
+        .find(|tool| tool.name == "make_metric_personal")
+    else {
+        panic!("make_metric_personal is a tool");
+    };
+    let description = tool.description.as_deref().unwrap_or_default();
+
+    assert!(description.contains("`record_columns`"), "{description}");
+    assert!(
+        description.contains(
+            "{\"key\": \"title\", \"column\": \"summary\", \"type\": \"string\", \"label\": \"Title\"}"
+        ),
+        "{description}"
+    );
+    assert!(description.contains("\"Ref\""), "{description}");
+    assert!(description.contains("\"Date\""), "{description}");
+    assert!(
+        description.contains("not `time`, not `ref`"),
+        "{description}"
+    );
+    assert!(
+        description.contains("An empty list [] shows only the reference and the date."),
+        "{description}"
+    );
+
+    let schema = Value::Object((*tool.input_schema).clone());
+    let record = &schema["$defs"]["RecordColumn"];
+    assert_eq!(
+        schema["$defs"]["PersonalSettings"]["properties"]["record_columns"]["items"]["$ref"],
+        json!("#/$defs/RecordColumn"),
+        "{schema}"
+    );
+    assert_eq!(
+        record["required"],
+        json!(["key", "type", "label"]),
+        "{schema}"
+    );
+    assert_eq!(
+        record["properties"]["label"]["type"],
+        json!("string"),
+        "{schema}"
+    );
+    for source in ["column", "field"] {
+        assert_eq!(
+            record["properties"][source]["type"],
+            json!(["string", "null"]),
+            "{schema}"
+        );
+    }
+    assert_eq!(record["additionalProperties"], json!(false), "{schema}");
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_read_a_duration() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
@@ -2298,6 +2354,7 @@ fn lines_settings() -> PersonalSettings {
         format: MetricFormat::Number,
         direction: Direction::HigherIsBetter,
         description: "Lines merged in the period".to_owned(),
+        record_columns: None,
     }
 }
 

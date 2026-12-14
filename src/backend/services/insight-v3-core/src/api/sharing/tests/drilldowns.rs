@@ -320,6 +320,7 @@ async fn a_member_reads_the_records_of_a_personal_metric_on_a_board_they_see() -
                 format: MetricFormat::Number,
                 direction: Direction::Neutral,
                 description: "Commits each person made.".to_owned(),
+                record_columns: None,
             }),
         )
         .await?;

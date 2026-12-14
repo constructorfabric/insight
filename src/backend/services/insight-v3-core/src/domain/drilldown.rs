@@ -54,6 +54,8 @@ pub(crate) struct Column {
     pub(crate) exact: bool,
     pub(crate) unit: Option<Unit>,
     pub(crate) currency: Option<Currency>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) day: bool,
 }
 
 #[derive(Debug)]
@@ -311,6 +313,7 @@ fn columns_of(
             exact: compiled.exacts().contains(key),
             unit: compiled.unit_of(key),
             currency: compiled.currencies().get(key).cloned(),
+            day: compiled.days().contains(key),
         })
         .collect()
 }

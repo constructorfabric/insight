@@ -24,6 +24,10 @@ impl TryFrom<String> for FieldLabel {
 }
 
 impl FieldLabel {
+    pub(super) fn fixed(text: &'static str) -> Self {
+        Self(text.to_owned())
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
