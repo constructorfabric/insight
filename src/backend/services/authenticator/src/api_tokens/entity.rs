@@ -11,6 +11,7 @@ pub(crate) mod api_tokens {
         pub person_id: Uuid,
         pub label: String,
         pub hint: String,
+        pub scopes: String,
         pub created_by: Uuid,
         pub created_at: ChronoDateTimeUtc,
         pub expires_at: ChronoDateTimeUtc,

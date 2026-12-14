@@ -16,8 +16,10 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::exchange::{ExchangeEnv, respond};
+use super::exchange::{Asked, Audience, ExchangeEnv, respond};
+use super::scope::TokenScope;
 use super::{TokenHash, mint};
+use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
 use crate::identity::{IdpIdentity, PersonResolution, PersonResolver};
 use crate::jwt::KeyStore;
@@ -48,7 +50,13 @@ fn keystore() -> Result<KeyStore, Box<dyn std::error::Error>> {
     Ok(KeyStore::from_pem_for_test(&pem)?)
 }
 
+const ROW_SCOPES: &str = "sql:read v3:api v3:mcp";
+
 fn row(expires_at: DateTime<Utc>) -> api_tokens::Model {
+    row_with(expires_at, ROW_SCOPES)
+}
+
+fn row_with(expires_at: DateTime<Utc>, scopes: &str) -> api_tokens::Model {
     api_tokens::Model {
         id: TOKEN_ID,
         insight_tenant_id: TENANT,
@@ -56,6 +64,7 @@ fn row(expires_at: DateTime<Utc>) -> api_tokens::Model {
         person_id: PERSON,
         label: "laptop".to_owned(),
         hint: "iapi_v1_0123ab******aaaa".to_owned(),
+        scopes: scopes.to_owned(),
         created_by: PERSON,
         created_at: now() - Duration::days(1),
         expires_at,
@@ -120,6 +129,18 @@ async fn answer_as(
     keystore: &KeyStore,
     authorization: Option<&str>,
 ) -> Response {
+    answer_for(sql_api(), resolver, db, slots, cfg, keystore, authorization).await
+}
+
+async fn answer_for(
+    asked: Asked,
+    resolver: &Roles,
+    db: &sea_orm::DatabaseConnection,
+    slots: &Semaphore,
+    cfg: &AuthenticatorConfig,
+    keystore: &KeyStore,
+    authorization: Option<&str>,
+) -> Response {
     respond(
         &ExchangeEnv {
             db,
@@ -127,11 +148,267 @@ async fn answer_as(
             keystore,
             cfg,
             resolver,
+            audit: &AuditEmitter::disabled(),
+            correlation_id: "",
         },
         authorization,
+        asked,
         now(),
     )
     .await
+}
+
+fn sql_api() -> Asked {
+    Asked {
+        audience: Audience::Gateway,
+        scope: TokenScope::SqlRead,
+    }
+}
+
+fn gateway(scope: TokenScope) -> Asked {
+    Asked {
+        audience: Audience::Gateway,
+        scope,
+    }
+}
+
+fn mcp_v3() -> Result<Asked, Box<dyn std::error::Error>> {
+    Asked::parse(Some("/mcp/v3"), None, MCP_ORIGIN)
+        .ok_or_else(|| "/mcp/v3 takes a personal token".into())
+}
+
+const MCP_ORIGIN: &str = "https://insight.example";
+
+fn mcp_config() -> AuthenticatorConfig {
+    let mut cfg = config();
+    cfg.mcp_oauth.enabled = true;
+    cfg.mcp_oauth.public_url = format!("{MCP_ORIGIN}/");
+    cfg
+}
+
+fn one_row(expires_at: DateTime<Utc>) -> sea_orm::DatabaseConnection {
+    MockDatabase::new(DatabaseBackend::MySql)
+        .append_query_results([[row(expires_at)]])
+        .into_connection()
+}
+
+#[test]
+fn only_the_v3_mcp_resource_takes_a_personal_token() {
+    let origin = format!("{MCP_ORIGIN}/");
+
+    let v3 = Asked::parse(Some("/mcp/v3"), None, &origin);
+    assert!(
+        matches!(v3, Some(Asked { audience: Audience::Mcp(resource), scope: TokenScope::V3Mcp }) if resource.path == "/mcp/v3" && resource.scope == "mcp:author"),
+        "/mcp/v3 should resolve to its MCP resource, got {v3:?}"
+    );
+
+    let full_url = format!("{MCP_ORIGIN}/mcp/v3");
+    for refused in ["/mcp", "/mcp/v3/", "/api/v3", full_url.as_str(), ""] {
+        assert_eq!(
+            Asked::parse(Some(refused), None, &origin),
+            None,
+            "should refuse: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn each_route_asks_for_the_scope_of_its_surface() {
+    let origin = format!("{MCP_ORIGIN}/");
+    let cases = [
+        (None, None, Some(sql_api())),
+        (None, Some("sql:read"), Some(sql_api())),
+        (None, Some("v3:api"), Some(gateway(TokenScope::V3Api))),
+        (
+            None,
+            Some("v3:data-write"),
+            Some(gateway(TokenScope::V3DataWrite)),
+        ),
+        (None, Some("v3:mcp"), None),
+        (None, Some("admin"), None),
+        (None, Some(""), None),
+        (Some("/mcp/v3"), Some("v3:api"), None),
+        (Some("/mcp/v3"), Some("sql:read"), None),
+    ];
+
+    for (resource, scope, expected) in cases {
+        assert_eq!(
+            Asked::parse(resource, scope, &origin),
+            expected,
+            "resource {resource:?} with scope {scope:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_mcp_exchange_is_audited_as_an_issued_mcp_token() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+    let (audit, mut events) = AuditEmitter::recording();
+
+    let response = respond(
+        &ExchangeEnv {
+            db: &db,
+            slots: &slots,
+            keystore: &keystore,
+            cfg: &cfg,
+            resolver: &Roles::Admin,
+            audit: &audit,
+            correlation_id: "corr-1",
+        },
+        Some(&bearer(&minted_token())),
+        mcp_v3()?,
+        now(),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let event = events.try_recv()?;
+    assert_eq!(event.action, AuditAction::McpTokenIssued);
+    assert_eq!(event.resource_type, "api_token");
+    assert_eq!(event.resource_id, TOKEN_ID.to_string());
+    assert_eq!(event.actor_person_id, PERSON.to_string());
+    assert_eq!(event.tenant_id, TENANT.to_string());
+    assert_eq!(event.correlation_id, "corr-1");
+    assert_eq!(event.details["resource"], format!("{MCP_ORIGIN}/mcp/v3"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_gateway_exchange_writes_no_audit_event() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+    let (audit, mut events) = AuditEmitter::recording();
+
+    let response = respond(
+        &ExchangeEnv {
+            db: &db,
+            slots: &slots,
+            keystore: &keystore,
+            cfg: &cfg,
+            resolver: &Roles::Admin,
+            audit: &audit,
+            correlation_id: "",
+        },
+        Some(&bearer(&minted_token())),
+        sql_api(),
+        now(),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        events.try_recv().is_err(),
+        "a gateway exchange is not an MCP token issue"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_exchanged_for_the_v3_mcp_resource_carries_that_resource_s_audience_and_scope() -> R
+{
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+
+    let response = answer_for(
+        mcp_v3()?,
+        &Roles::Admin,
+        &db,
+        &slots,
+        &cfg,
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let jwt = jwt_of(&response)?;
+    keystore.verify(&jwt, &format!("{MCP_ORIGIN}/mcp/v3"))?;
+    let claims = payload(&jwt)?;
+    let iat = u64::try_from(now().timestamp())?;
+    assert_eq!(claims["sub"], PERSON.to_string());
+    assert_eq!(claims["sub_type"], "api_token");
+    assert_eq!(claims["sid"], TOKEN_ID.to_string());
+    assert_eq!(claims["roles"], "admin");
+    assert_eq!(claims["scope"], "mcp:author");
+    assert_eq!(claims["iss"], MCP_ORIGIN);
+    assert_eq!(claims["aud"], format!("{MCP_ORIGIN}/mcp/v3"));
+    assert_eq!(claims["exp"], iat + cfg.mcp_oauth.access_token_ttl_seconds);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_v3_mcp_token_lives_no_longer_than_the_personal_token() -> R {
+    let expires_at = now() + Duration::seconds(30);
+    let db = one_row(expires_at);
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+
+    let response = answer_for(
+        mcp_v3()?,
+        &Roles::Admin,
+        &db,
+        &slots,
+        &cfg,
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let claims = payload(&jwt_of(&response)?)?;
+    assert_eq!(claims["exp"], expires_at.timestamp());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_v3_mcp_resource_is_unavailable_while_mcp_is_off() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+
+    let response = answer_for(
+        mcp_v3()?,
+        &Roles::Admin,
+        &db,
+        &slots,
+        &config(),
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().get("x-gateway-jwt").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_gets_no_v3_mcp_token() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+
+    let response = answer_for(
+        mcp_v3()?,
+        &Roles::Member,
+        &db,
+        &slots,
+        &mcp_config(),
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
 }
 
 fn cache_control(response: &Response) -> &str {
@@ -183,6 +460,10 @@ async fn a_known_token_is_exchanged_for_a_gateway_jwt_with_the_decided_claims() 
     assert_eq!(claims["tenant_id"], TENANT.to_string());
     assert_eq!(claims["roles"], "sql_api");
     assert_eq!(claims["sub_type"], "api_token");
+    assert_eq!(
+        claims["scope"], ROW_SCOPES,
+        "the gateway JWT carries the token scopes"
+    );
     assert_eq!(claims["sid"], TOKEN_ID.to_string());
     assert!(
         claims.get("token_label").is_none(),
@@ -406,6 +687,84 @@ async fn no_free_lookup_slot_within_two_seconds_answers_503() -> R {
 }
 
 pub(crate) const SEEDED_LABEL: &str = "seeded-label-3192";
+
+#[tokio::test]
+async fn a_token_reaches_only_the_surfaces_its_scopes_name() -> R {
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+    let cases = [
+        (sql_api(), StatusCode::OK),
+        (gateway(TokenScope::V3Api), StatusCode::FORBIDDEN),
+        (gateway(TokenScope::V3DataWrite), StatusCode::FORBIDDEN),
+        (mcp_v3()?, StatusCode::FORBIDDEN),
+    ];
+
+    for (asked, expected) in cases {
+        let db = MockDatabase::new(DatabaseBackend::MySql)
+            .append_query_results([[row_with(now() + Duration::days(30), "sql:read")]])
+            .into_connection();
+        let response = answer_for(
+            asked,
+            &Roles::Admin,
+            &db,
+            &slots,
+            &cfg,
+            &keystore,
+            Some(&bearer(&minted_token())),
+        )
+        .await;
+
+        assert_eq!(
+            response.status(),
+            expected,
+            "a sql:read token asked {asked:?}"
+        );
+        if expected == StatusCode::FORBIDDEN {
+            assert_eq!(
+                response
+                    .headers()
+                    .get(CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some("no-store"),
+                "a refusal for {asked:?} must not be cached"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_mcp_token_names_data_write_only_when_the_personal_token_holds_it() -> R {
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+    let cases = [
+        ("v3:mcp", "mcp:author"),
+        ("v3:mcp v3:data-write", "mcp:author v3:data-write"),
+    ];
+
+    for (scopes, expected) in cases {
+        let db = MockDatabase::new(DatabaseBackend::MySql)
+            .append_query_results([[row_with(now() + Duration::days(30), scopes)]])
+            .into_connection();
+        let response = answer_for(
+            mcp_v3()?,
+            &Roles::Admin,
+            &db,
+            &slots,
+            &cfg,
+            &keystore,
+            Some(&bearer(&minted_token())),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK, "token scopes {scopes:?}");
+        let claims = payload(&jwt_of(&response)?)?;
+        assert_eq!(claims["scope"], expected, "token scopes {scopes:?}");
+    }
+    Ok(())
+}
 
 pub(crate) async fn exchange_outcomes() -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let keystore = keystore()?;

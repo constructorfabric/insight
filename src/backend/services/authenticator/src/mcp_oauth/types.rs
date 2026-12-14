@@ -5,10 +5,11 @@ use uuid::Uuid;
 pub const MCP_SCOPE: &str = "mcp:query";
 pub const MCP_AUTHOR_SCOPE: &str = "mcp:author";
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpResource {
     pub path: &'static str,
     pub scope: &'static str,
+    pub personal_tokens: bool,
 }
 
 impl McpResource {
@@ -21,10 +22,12 @@ pub const MCP_RESOURCES: [McpResource; 2] = [
     McpResource {
         path: "/mcp",
         scope: MCP_SCOPE,
+        personal_tokens: false,
     },
     McpResource {
         path: "/mcp/v3",
         scope: MCP_AUTHOR_SCOPE,
+        personal_tokens: true,
     },
 ];
 
@@ -32,6 +35,11 @@ pub fn mcp_resource_for(origin: &str, resource: &str) -> Option<&'static McpReso
     MCP_RESOURCES
         .iter()
         .find(|candidate| candidate.url(origin) == resource)
+}
+
+pub(crate) fn personal_token_resource(origin: &str, path: &str) -> Option<&'static McpResource> {
+    let url = format!("{}{path}", origin.trim_end_matches('/'));
+    mcp_resource_for(origin, &url).filter(|resource| resource.personal_tokens)
 }
 
 pub fn mcp_scopes() -> [&'static str; MCP_RESOURCES.len()] {

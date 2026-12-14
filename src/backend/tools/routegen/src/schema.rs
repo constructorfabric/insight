@@ -4,6 +4,8 @@ pub const SUPPORTED_VERSION: u32 = 1;
 
 pub const MCP_PREFIXES: [&str; 2] = ["/mcp", "/mcp/v3"];
 pub const API_TOKEN_PREFIX: &str = "/api/sql/query";
+pub const API_TOKEN_SESSION_PREFIXES: [&str; 1] = ["/api/v3"];
+pub const API_TOKEN_BEARER_PREFIXES: [&str; 1] = ["/mcp/v3"];
 pub const DEFAULT_MCP_SCOPE: &str = "mcp:query";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -73,6 +75,8 @@ pub struct Route {
     pub websocket: Option<bool>,
     #[serde(default)]
     pub mcp_scope: Option<String>,
+    #[serde(default)]
+    pub api_tokens: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +88,7 @@ pub struct ResolvedRoute {
     pub strip_prefix: bool,
     pub websocket: bool,
     pub mcp_scope: String,
+    pub api_tokens: bool,
 }
 
 impl Route {
@@ -100,6 +105,7 @@ impl Route {
                 .mcp_scope
                 .clone()
                 .unwrap_or_else(|| DEFAULT_MCP_SCOPE.to_owned()),
+            api_tokens: self.api_tokens,
         }
     }
 }

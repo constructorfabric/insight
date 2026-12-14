@@ -2,6 +2,7 @@ pub(crate) mod access;
 pub(crate) mod alerts;
 pub(crate) mod assistant;
 pub(crate) mod dashboards;
+pub(crate) mod data_write;
 pub(crate) mod dataset_ingest;
 pub(crate) mod dataset_lifecycle;
 pub(crate) mod dataset_records;

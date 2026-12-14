@@ -16,6 +16,7 @@ use toolkit_security::crypto::CryptoError;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
+use super::scope::{TokenScope, TokenScopes};
 use super::store::{self, NewToken, Page, Revoked};
 use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
@@ -29,6 +30,8 @@ pub struct ApiTokenRequest {
     pub label: String,
     #[schema(minimum = 1, maximum = 365)]
     pub lifetime_days: i64,
+    #[schema(value_type = Vec<TokenScope>, min_items = 1)]
+    pub scopes: Vec<String>,
 }
 impl toolkit::api::api_dto::RequestApiDto for ApiTokenRequest {}
 
@@ -46,6 +49,8 @@ pub struct CreatedApiToken {
     pub token: String,
     pub label: String,
     pub hint: String,
+    #[schema(value_type = Vec<TokenScope>)]
+    pub scopes: Vec<String>,
     pub created_at: String,
     pub expires_at: String,
 }
@@ -58,6 +63,7 @@ impl std::fmt::Debug for CreatedApiToken {
             .field("token_id", &self.token_id)
             .field("label", &self.label)
             .field("hint", &self.hint)
+            .field("scopes", &self.scopes)
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -69,6 +75,8 @@ pub struct ApiTokenEntry {
     pub token_id: String,
     pub label: String,
     pub hint: String,
+    #[schema(value_type = Vec<TokenScope>)]
+    pub scopes: Vec<String>,
     pub created_at: String,
     pub expires_at: String,
 }
@@ -122,6 +130,8 @@ pub async fn create_api_token(
         .map_err(|rejected| violation("label", &rejected.to_string()))?;
     let lifetime = TokenLifetime::parse(req.lifetime_days)
         .map_err(|rejected| violation("lifetime_days", &rejected.to_string()))?;
+    let scopes = TokenScopes::parse(&req.scopes)
+        .map_err(|rejected| violation("scopes", &rejected.to_string()))?;
 
     let minted = tokio::task::spawn_blocking(mint)
         .await
@@ -137,6 +147,7 @@ pub async fn create_api_token(
         owner: owner(&ctx),
         label: &label,
         hint: &minted.hint,
+        scopes: &scopes,
         hash: &minted.hash,
         created_at,
         expires_at,
@@ -151,7 +162,7 @@ pub async fn create_api_token(
         &headers,
         AuditAction::ApiTokenCreated,
         minted.token_id,
-        serde_json::json!({}),
+        serde_json::json!({ "scopes": scope_names(&scopes) }),
     );
 
     Ok((
@@ -161,6 +172,7 @@ pub async fn create_api_token(
             token: minted.token.expose_secret().to_owned(),
             label: label.as_str().to_owned(),
             hint: minted.hint,
+            scopes: scope_names(&scopes),
             created_at: timestamp(created_at),
             expires_at: timestamp(expires_at),
         }),
@@ -312,9 +324,14 @@ fn entry(row: api_tokens::Model) -> ApiTokenEntry {
         token_id: row.id.to_string(),
         label: row.label,
         hint: row.hint,
+        scopes: scope_names(&TokenScopes::from_column(&row.scopes)),
         created_at: timestamp(row.created_at),
         expires_at: timestamp(row.expires_at),
     }
+}
+
+fn scope_names(scopes: &TokenScopes) -> Vec<String> {
+    scopes.names().map(str::to_owned).collect()
 }
 
 fn timestamp(at: DateTime<Utc>) -> String {
@@ -398,6 +415,7 @@ mod tests {
             token: "iapi_synthetic-token-never-printed".to_owned(),
             label: "laptop".to_owned(),
             hint: "iapi_v1_0123ab******nted".to_owned(),
+            scopes: vec!["v3:api".to_owned()],
             created_at: "2026-11-12T10:00:00Z".to_owned(),
             expires_at: "2027-11-12T10:00:00Z".to_owned(),
         };

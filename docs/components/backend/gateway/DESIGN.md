@@ -356,7 +356,7 @@ Validation rules (enforced by the configurator in CI, before nginx ever sees the
 
 - `version` must be a known schema version.
 - `prefix` unique across the table; no two routes share an exact prefix.
-- `auth` is one of `session` (the default), `bearer`, `instance_token`, `api_token`. A `session` or `instance_token` `prefix` must start with `/api/`; a `api_token` `prefix` must be `/api/sql/query`; a `bearer` `prefix` must be exactly one of the MCP prefixes, `/mcp` or `/mcp/v3` (the set mirrors the authenticator's MCP resources -- a prefix it does not declare could never be authorized).
+- `auth` is one of `session` (the default), `bearer`, `instance_token`, `api_token`. A `session` or `instance_token` `prefix` must start with `/api/`; a `api_token` `prefix` must be `/api/sql/query`; a `bearer` `prefix` must be exactly one of the MCP prefixes, `/mcp` or `/mcp/v3` (the set mirrors the authenticator's MCP resources -- a prefix it does not declare could never be authorized). `api_tokens: true` is allowed only on the `session` route `/api/v3` and on the `bearer` route `/mcp/v3`.
 - `upstream` must be a valid URL with hostname and port.
 - `timeout_ms >= 0`; `0` only allowed when `websocket: true`.
 - `strip_request_headers` entries must be valid HTTP header names; reserved gateway headers (`Authorization`, `X-Correlation-Id`, `X-Forwarded-*`, `X-Tenant-Id`, `X-Source-Id`, gateway cookies) **MUST NOT** appear in this list -- their treatment is owned by the selected auth mode and the common hygiene block. There is no tenant selector: session JWTs carry a single signed `tenant_id`, while instance-token routes have instance-wide scope. An inbound `X-Tenant-Id` or `X-Source-Id` is not authority. Every `/api` location removes both headers.
@@ -380,6 +380,24 @@ Every generated `auth: session` location gets the following block. Explicit non-
 `auth: instance_token` forwards the caller's token header untouched to the upstream, which validates its configured instance token on every request: `Authorization` for the analytics SQL API at `/api/sql/query` (Helm renders that route only when `global.sqlApi.enabled` is true), `X-Insight-Token` for insight-v3-core raw-data ingest at `/api/core`. It does not invoke the session exchange or advertise MCP OAuth. Its Lua handler strips all cookies and replaces the correlation and forwarding context; operator header stripping, proxy timeouts, and response handling still apply. This mode grants instance-wide access to the routed API, not a user or tenant identity.
 
 `auth: api_token` is `instance_token` plus one step on the SQL API route: a bearer that starts with `iapi_` is swapped for a short gateway JWT from the authenticator's `/internal/api-token/authz` and that JWT replaces `Authorization`. The JWT has the claims of a session JWT, with `sub_type` `api_token`. A bearer outside the `iapi_v1_<key id>.<secret>` format gets 401 without an exchange. The exchange result is cached in `api_token_cache` under the key id and the SHA-256 of the token, for the `Cache-Control` max-age; a 401 is never cached. Each client address may start 10 lookups per second, burst 20, in `api_token_misses`; more answer 429. Any other bearer reaches the upstream unchanged.
+
+`api_tokens: true` adds the same exchange to two v3 routes. Other requests on these routes keep their own mode:
+
+- On the `session` route `/api/v3`, an `iapi_` bearer gets the gateway JWT. A request without it uses the session cookie. A refused token gets 401 with `reason` `invalid_api_token`.
+- On the `bearer` route `/mcp/v3`, an `iapi_` bearer gets an MCP access token for `/mcp/v3`: the exchange sends `resource=/mcp/v3`, and the cache key holds the resource. The token has scope `mcp:author` and `sub_type` `api_token`. Any other bearer goes to insight-v3-core unchanged. A refused token gets the route's MCP challenge.
+
+In both routes the token acts as its owner, with the rights of the owner.
+
+Each exchange names the scope that the route needs in the `scope` query parameter. The cache key holds the scope. The scope of each route is:
+
+| Route | Request | Scope |
+|-------|---------|-------|
+| `/api/sql/query` | any | `sql:read` |
+| `/api/v3` | `POST`, `PUT`, `PATCH` or `DELETE` on `/v1/raw-data` or `/v1/datasets`, or a path under them | `v3:data-write` |
+| `/api/v3` | any other | `v3:api` |
+| `/mcp/v3` | any | `v3:mcp` |
+
+When the token does not hold the scope, the authenticator answers 403. The gateway then answers 403 with `reason` `insufficient_scope`, the missing `scope`, `Cache-Control: no-store` and `WWW-Authenticate: Bearer error="insufficient_scope"`. The gateway does not cache this answer.
 
 `auth: bearer` similarly forwards bearer credentials for the MCP prefixes -- `/mcp` to analytics, `/mcp/v3` to insight-v3-core -- where the MCP server verifies the OAuth token. A request arriving without a usable bearer is refused at the edge with a `WWW-Authenticate` challenge naming that route's own protected-resource metadata document and its `mcp_scope` (default `mcp:query`). This is separate from instance-token authentication.
 

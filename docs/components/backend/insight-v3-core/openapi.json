@@ -6891,10 +6891,10 @@
         "operationId": "insight_v3_core.raw_data.ingest",
         "parameters": [
           {
-            "description": "Static per-instance token configured on this service; it is not obtained from an authentication endpoint",
+            "description": "Static per-instance token configured on this service; it is not obtained from an authentication endpoint. Omit it when `Authorization` carries the gateway token of an administrator",
             "in": "header",
             "name": "X-Insight-Token",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6934,6 +6934,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {

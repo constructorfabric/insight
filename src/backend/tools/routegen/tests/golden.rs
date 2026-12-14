@@ -116,6 +116,40 @@ fn api_token_is_refused_on_any_other_prefix() {
 }
 
 #[test]
+fn a_v3_route_with_api_tokens_also_takes_a_personal_token() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://core:8086\n    strip_prefix: true\n    api_tokens: true\n  - prefix: /mcp/v3\n    upstream: http://core:8087\n    auth: bearer\n    mcp_scope: mcp:author\n    api_tokens: true\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    assert!(conf.contains("access_by_lua_block { require(\"gateway\").session_or_api_token() }"));
+    assert!(!conf.contains("require(\"gateway\").exchange()"));
+    assert!(conf.contains(
+        "access_by_lua_block { require(\"gateway\").bearer_or_api_token(nil, \"mcp:author\", \"/mcp/v3\") }"
+    ));
+}
+
+#[test]
+fn api_tokens_are_refused_on_routes_outside_the_allowlist() {
+    let cases = [
+        ("/api/analytics", "session"),
+        ("/api/core", "instance_token"),
+        ("/api/sql/query", "api_token"),
+        ("/mcp", "bearer"),
+        ("/mcp/v3", "session"),
+    ];
+    for (prefix, auth) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: {prefix}\n    upstream: http://core:8086\n    auth: {auth}\n    api_tokens: true\n"
+        );
+        let result = generate(&routes, &Settings::default());
+        let err = result.expect_err(&format!("should reject api_tokens on {prefix} ({auth})"));
+        assert!(
+            err.to_string().contains("api_tokens"),
+            "{prefix} ({auth}): {err}"
+        );
+    }
+}
+
+#[test]
 fn every_session_location_has_the_hygiene_block() {
     let conf = generate(&fixture("full.routes.yaml"), &Settings::default()).unwrap();
     assert_eq!(

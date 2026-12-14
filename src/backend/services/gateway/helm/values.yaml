@@ -80,6 +80,7 @@ gateway:
       timeoutMs: 40000
       mcpOnly: true
       v3Only: true
+      apiTokens: true
     - prefix: /api/connectors
       upstream: 'http://{{ .Release.Name }}-connectors:8088'
       timeoutMs: 135000
@@ -101,6 +102,7 @@ gateway:
       timeoutMs: 40000
       stripPrefix: true
       v3Only: true
+      apiTokens: true
     - prefix: /api/identity
       upstream: 'http://{{ .Release.Name }}-identity-resolution:8082'
       stripPrefix: true

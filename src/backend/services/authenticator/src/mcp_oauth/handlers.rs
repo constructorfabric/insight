@@ -18,10 +18,11 @@ use uuid::Uuid;
 use crate::api::AppState;
 use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 use crate::cookie;
-use crate::jwt::{GatewayClaims, signable_tenant};
+use crate::jwt::signable_tenant;
 use crate::ratelimit::BucketSpec;
 use crate::session::SessionRecord;
 
+use super::claims::{McpAccess, mcp_access_claims};
 use super::store::McpOAuthStoreError;
 use super::types::{
     AuthorizationCodeGrant, AuthorizationDecision, AuthorizeQuery, ClientRegistrationRequest,
@@ -31,6 +32,7 @@ use super::types::{
     validated_registration,
 };
 
+const USER_SUB_TYPE: &str = "user";
 // INVARIANT: pending clients are uncapped; only REGISTRATION_RATE_LIMIT x this TTL bounds how many exist.
 const PENDING_CLIENT_TTL_SECONDS: u64 = 24 * 60 * 60;
 const ACTIVE_CLIENT_TTL_SECONDS: u64 = 365 * 24 * 60 * 60;
@@ -700,27 +702,24 @@ fn token_response(
     action: AuditAction,
 ) -> Response {
     let now = now_secs();
-    let expires_in = state
-        .cfg
-        .mcp_oauth
-        .access_token_ttl_seconds
-        .min(grant.expires_at.saturating_sub(now));
-    if expires_in == 0 {
-        return invalid_grant();
-    }
-    let claims = GatewayClaims {
-        sub: grant.person_id.clone(),
+    let access = McpAccess {
+        person_id: &grant.person_id,
         tenant_id: grant.tenant_id,
-        roles: vec![crate::identity::ADMIN_ROLE.to_owned()],
-        sub_type: "user".to_owned(),
-        sid: grant.grant_id.clone(),
-        iss: public_origin(state),
-        aud: grant.resource.clone(),
-        scope: Some(grant.scope.clone()),
-        iat: now,
-        exp: now + expires_in,
-        jti: Uuid::now_v7().to_string(),
+        sub_type: USER_SUB_TYPE,
+        sid: &grant.grant_id,
+        resource: &grant.resource,
+        scope: &grant.scope,
     };
+    let Some(claims) = mcp_access_claims(
+        &access,
+        &public_origin(state),
+        state.cfg.mcp_oauth.access_token_ttl_seconds,
+        now,
+        grant.expires_at,
+    ) else {
+        return invalid_grant();
+    };
+    let expires_in = claims.exp - now;
     let access_token = match state.keystore.sign(&claims) {
         Ok(token) => token,
         Err(error) => {

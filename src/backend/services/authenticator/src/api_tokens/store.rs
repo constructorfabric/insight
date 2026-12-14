@@ -7,6 +7,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::entity::api_tokens;
+use super::scope::TokenScopes;
 use super::{Owner, PageCursor, TokenHash, TokenHolder, TokenLabel};
 
 #[derive(Debug)]
@@ -15,6 +16,7 @@ pub(crate) struct NewToken<'a> {
     pub(crate) owner: Owner,
     pub(crate) label: &'a TokenLabel,
     pub(crate) hint: &'a str,
+    pub(crate) scopes: &'a TokenScopes,
     pub(crate) hash: &'a TokenHash,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) expires_at: DateTime<Utc>,
@@ -56,6 +58,7 @@ pub(crate) async fn insert(db: &impl ConnectionTrait, token: NewToken<'_>) -> Re
         person_id: Set(token.owner.person_id),
         label: Set(token.label.as_str().to_owned()),
         hint: Set(token.hint.to_owned()),
+        scopes: Set(token.scopes.to_column()),
         created_by: Set(token.owner.person_id),
         created_at: Set(token.created_at),
         expires_at: Set(token.expires_at),
@@ -151,6 +154,7 @@ pub(crate) async fn holder(
                 tenant_id: row.insight_tenant_id,
                 person_id: row.person_id,
                 label: TokenLabel(row.label),
+                scopes: TokenScopes::from_column(&row.scopes),
                 expires_at: row.expires_at,
             },
             hash: row.token_hash,

@@ -74,6 +74,10 @@ async fn a_ready_dataset(url: &str, table: &str) -> crate::api::Datasets {
 }
 
 fn state(mock: &Mock, datasets: crate::api::Datasets) -> Arc<AppState> {
+    state_as(mock, datasets, true)
+}
+
+fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<AppState> {
     let url = mock.url();
     let definitions = Arc::new(MemoryDefinitions::new());
     Arc::new(AppState::new(
@@ -83,7 +87,7 @@ fn state(mock: &Mock, datasets: crate::api::Datasets) -> Arc<AppState> {
         ),
         definitions.clone(),
         ChatClient::keyless(),
-        crate::store::identity::IdentityClient::fixed(true),
+        crate::store::identity::IdentityClient::fixed(is_admin),
         datasets,
         crate::store::catalog::Catalog::fixed(Vec::new()),
     ))
@@ -104,6 +108,39 @@ fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
         state(mock, datasets),
         IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
     )
+}
+
+async fn app_as(mock: &Mock, is_admin: bool) -> Router {
+    let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
+    let openapi = OpenApiRegistryImpl::new();
+
+    register_routes(
+        Router::new(),
+        &openapi,
+        state_as(mock, datasets, is_admin),
+        IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
+    )
+}
+
+fn with_bearer(request: Request<Body>) -> Request<Body> {
+    with_named_bearer(
+        request,
+        &crate::api::data_write::synthetic_bearer("user", None),
+    )
+}
+
+fn with_named_bearer(mut request: Request<Body>, bearer: &str) -> Request<Body> {
+    let Ok(value) = HeaderValue::from_str(bearer) else {
+        panic!("the synthetic bearer is a valid header: {bearer}");
+    };
+    request
+        .headers_mut()
+        .insert(axum::http::header::AUTHORIZATION, value);
+    request
+}
+
+fn record_body() -> Body {
+    Body::from(r#"{"dataset":"synthetic_events","raw_data":{"n":1}}"#)
 }
 
 fn post(body: Body, token: Option<&str>) -> Request<Body> {
@@ -205,6 +242,79 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
 }
 
 #[tokio::test]
+async fn the_bearer_of_an_administrator_stores_a_record_without_the_instance_token() {
+    let mock = Mock::new();
+    let recording = mock.add(handlers::record::<CapturedRawDataRow>());
+
+    let response = app_as(&mock, true)
+        .await
+        .oneshot(with_bearer(post(record_body(), None)))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+    let rows: Vec<CapturedRawDataRow> = recording.collect().await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(rows.len(), 1, "the administrator's record should be stored");
+}
+
+#[tokio::test]
+async fn a_personal_token_stores_a_record_only_with_the_data_write_scope() {
+    let cases = [
+        ("v3:api v3:mcp", StatusCode::FORBIDDEN),
+        ("v3:mcp v3:data-write", StatusCode::NO_CONTENT),
+    ];
+
+    for (scope, status) in cases {
+        let mock = Mock::new();
+        if status == StatusCode::NO_CONTENT {
+            let _recording = mock.add(handlers::record::<CapturedRawDataRow>());
+        }
+        let bearer = crate::api::data_write::synthetic_bearer("api_token", Some(scope));
+
+        let response = app_as(&mock, true)
+            .await
+            .oneshot(with_named_bearer(post(record_body(), None), &bearer))
+            .await
+            .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+        assert_eq!(response.status(), status, "{scope}");
+    }
+}
+
+#[tokio::test]
+async fn the_bearer_of_a_member_is_refused_before_clickhouse() {
+    let mock = Mock::new();
+
+    let response = app_as(&mock, false)
+        .await
+        .oneshot(with_bearer(post(record_body(), None)))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        response.headers().get(CACHE_CONTROL),
+        Some(&HeaderValue::from_static("no-store"))
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_instance_token_is_refused_even_beside_an_administrator_bearer() {
+    let mock = Mock::new();
+
+    let response = app_as(&mock, true)
+        .await
+        .oneshot(with_bearer(post(
+            record_body(),
+            Some("wrong-token-0123456789abcdefghijk"),
+        )))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn a_name_no_dataset_could_have_is_not_found_and_reaches_no_table() {
     let mock = Mock::new();
 
@@ -235,6 +345,40 @@ async fn oversized_request_is_rejected_before_an_insert() {
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_saturated_gate_refuses_a_bearer_before_asking_identity() {
+    let mock = Mock::new();
+    let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
+    let admission = IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned()));
+    let _permits: Vec<_> = (0..MAX_CONCURRENT_WRITES)
+        .map(|_| {
+            admission
+                .write_slots
+                .clone()
+                .try_acquire_owned()
+                .unwrap_or_else(|error| panic!("test must saturate the gate: {error}"))
+        })
+        .collect();
+    let openapi = OpenApiRegistryImpl::new();
+    let app = register_routes(
+        Router::new(),
+        &openapi,
+        state_as(&mock, datasets, false),
+        admission,
+    );
+
+    let response = app
+        .oneshot(with_bearer(post(unpollable_body(), None)))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(
+        response.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "a member's bearer would get 403 if identity were asked first"
+    );
 }
 
 #[tokio::test]
@@ -348,8 +492,9 @@ async fn openapi_documents_the_instance_token_and_timeout_response() {
     assert!(parameters.iter().any(|parameter| {
         parameter["name"] == "X-Insight-Token"
             && parameter["in"] == "header"
-            && parameter["required"] == true
+            && parameter["required"] == false
     }));
+    assert!(operation["responses"].get("403").is_some());
     assert!(operation["responses"].get("504").is_some());
 }
 

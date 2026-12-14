@@ -17,6 +17,7 @@ function entry(overrides: Partial<ApiTokenEntry>): ApiTokenEntry {
     token_id: "t-1",
     label: "laptop",
     hint: "iapi_v1_…k3Fq",
+    scopes: ["sql:read"],
     created_at: "2026-11-01T10:00:00Z",
     expires_at: "2027-11-01T10:00:00Z",
     ...overrides,

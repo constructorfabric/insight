@@ -15,7 +15,7 @@ use super::handlers::{
     unauthenticated,
 };
 use crate::api_tokens::TokenHolder;
-use crate::api_tokens::exchange::{Refusal, authenticate};
+use crate::api_tokens::exchange::{Rejected, authenticate};
 use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 use crate::cookie;
 
@@ -48,11 +48,11 @@ pub async fn token_login(
     .await
     {
         Ok(holder) => holder,
-        Err(Refusal::Unauthenticated) => {
+        Err(Rejected::Unauthenticated) => {
             audit_failure(&state, &headers, None, INVALID_TOKEN);
             return unauthenticated();
         }
-        Err(Refusal::Unavailable) => return unavailable(),
+        Err(Rejected::Unavailable) => return unavailable(),
     };
 
     if let Err(denial) = crate::host_binding::check_tenant(oidc.host_tenant(), holder.tenant_id) {

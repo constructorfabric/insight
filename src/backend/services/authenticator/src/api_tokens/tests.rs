@@ -152,3 +152,40 @@ fn a_page_cursor_survives_a_round_trip_and_garbage_is_rejected() -> R {
     }
     Ok(())
 }
+
+#[test]
+fn a_create_request_names_known_scopes_and_at_least_one() {
+    use scope::{ScopesRejected, TokenScopes};
+
+    let cases: [(&[&str], Result<&str, ScopesRejected>); 5] = [
+        (&["v3:api"], Ok("v3:api")),
+        (
+            &["v3:data-write", "sql:read", "v3:api"],
+            Ok("sql:read v3:api v3:data-write"),
+        ),
+        (&["v3:mcp", "v3:mcp"], Ok("v3:mcp")),
+        (&[], Err(ScopesRejected::Empty)),
+        (
+            &["v3:api", "analytics:mcp"],
+            Err(ScopesRejected::Unknown("analytics:mcp".to_owned())),
+        ),
+    ];
+
+    for (raw, expected) in cases {
+        let parsed = TokenScopes::parse(raw).map(|scopes| scopes.to_column());
+        assert_eq!(
+            parsed,
+            expected.map(str::to_owned),
+            "should parse as expected: {raw:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stored_scope_the_service_no_longer_knows_grants_nothing() {
+    let scopes = scope::TokenScopes::from_column("sql:read retired:scope v3:api");
+
+    assert_eq!(scopes.to_column(), "sql:read v3:api");
+    assert!(scopes.holds(scope::TokenScope::V3Api));
+    assert!(!scopes.holds(scope::TokenScope::V3Mcp));
+}

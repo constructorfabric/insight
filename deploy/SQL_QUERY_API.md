@@ -51,11 +51,31 @@ During a rolling rotation, old and new pods may temporarily accept different tok
 ## Personal tokens
 
 A tenant admin can use a personal token in place of the instance token. The
-instance token continues to work. A personal token gives the same SQL access as
-the instance token.
+instance token continues to work. Send a personal token as
+`Authorization: Bearer <token>`. On the v3 surfaces, the token acts as its
+owner, with the rights of the owner. An MCP client uses it in place of the
+OAuth sign-in.
+
+A token opens only the surfaces of its scopes:
+
+| Scope | Surface |
+|-------|---------|
+| `sql:read` | `POST /api/sql/query`, with the same SQL access as the instance token |
+| `v3:api` | `/api/v3`, except the data writes |
+| `v3:mcp` | the MCP server at `/mcp/v3` |
+| `v3:data-write` | `POST /api/v3/v1/raw-data`, `PUT` and `DELETE /api/v3/v1/datasets/{name}`, and the `put_dataset` MCP tool together with `v3:mcp` |
+
+A token without the scope of a surface gets `403` with `reason`
+`insufficient_scope` and the missing `scope` in `context`. The gateway does not
+cache this answer. The authenticator puts the scopes in the gateway JWT, and
+insight-v3-core checks `v3:data-write` again on each data write.
+
+A token made before scopes holds `sql:read` only.
 
 An admin opens **API tokens** in the account menu and creates a token with a
-name and a lifetime of 1 to 365 days. The dialog shows the token one time only.
+name, a lifetime of 1 to 365 days and one or more scopes. The scopes do not
+change later. To change them, create a new token. The dialog shows the token
+one time only.
 Each admin sees and revokes only their own tokens. The list shows a hint for
 each token, for example `iapi_v1_0190ab******k3Fq`: the start and the end of the
 token.

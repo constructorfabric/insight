@@ -78,6 +78,7 @@ from .authenticator import (
     ApiTokenEntry,
     CreatedApiToken,
     RevokeReason,
+    TokenScope,
 )
 from .authenticator import (
     PageApiTokenEntry as ApiTokenPage,
@@ -195,6 +196,7 @@ __all__: Sequence[str] = (
     "SubchartNode",
     "SyncHistoryResponse",
     "SyncOperationList",
+    "TokenScope",
     "UsageActionsResponse",
     "UsageConfigResponse",
     "UsagePage",

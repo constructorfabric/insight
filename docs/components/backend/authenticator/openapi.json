@@ -15,6 +15,12 @@
           "label": {
             "type": "string"
           },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "type": "array"
+          },
           "token_id": {
             "type": "string"
           }
@@ -23,6 +29,7 @@
           "token_id",
           "label",
           "hint",
+          "scopes",
           "created_at",
           "expires_at"
         ],
@@ -39,11 +46,19 @@
             "maximum": 365,
             "minimum": 1,
             "type": "integer"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "minItems": 1,
+            "type": "array"
           }
         },
         "required": [
           "label",
-          "lifetime_days"
+          "lifetime_days",
+          "scopes"
         ],
         "type": "object"
       },
@@ -61,6 +76,12 @@
           "label": {
             "type": "string"
           },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "type": "array"
+          },
           "token": {
             "description": "Shown in this response only; the service keeps its hash.",
             "type": "string"
@@ -74,6 +95,7 @@
           "token",
           "label",
           "hint",
+          "scopes",
           "created_at",
           "expires_at"
         ],
@@ -174,6 +196,15 @@
           "no_longer_needed",
           "superseded",
           "key_compromise"
+        ],
+        "type": "string"
+      },
+      "TokenScope": {
+        "enum": [
+          "sql:read",
+          "v3:api",
+          "v3:mcp",
+          "v3:data-write"
         ],
         "type": "string"
       }
@@ -826,9 +857,39 @@
     "/internal/api-token/authz": {
       "get": {
         "operationId": "authenticator.api_token_authz",
+        "parameters": [
+          {
+            "description": "`/mcp/v3` to get an MCP access token for that resource; absent for the gateway JWT",
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The token scope the route needs: `sql:read`, `v3:api` or `v3:data-write` for the gateway JWT, `v3:mcp` with a resource. Absent means `sql:read`, or `v3:mcp` with a resource",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "JWT attached via X-Gateway-Jwt"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -839,6 +900,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "503": {
             "content": {

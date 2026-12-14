@@ -692,15 +692,16 @@
   },
   "api_tokens": {
     "title": "API tokens",
-    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you. Today a token opens the SQL API only.",
+    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you, and only on the surfaces you choose for it.",
     "create_token": "Create token",
     "list": {
       "load_failed": "Tokens could not be loaded",
       "load_more": "Load more",
       "empty_title": "No tokens to show",
-      "empty_description": "Create a token to call the SQL API from a script or an agent. You can create as many tokens as you need, each with its own name.",
+      "empty_description": "Create a token to call the SQL API, the v3 API or the v3 MCP server from a script or an agent. You choose what each token can reach. You can create as many tokens as you need.",
       "name": "Name",
       "token": "Token",
+      "access": "Access",
       "status": "Status",
       "expires": "Expires",
       "actions": "Actions",
@@ -746,8 +747,10 @@
       "custom_date": "Expiry date",
       "custom_date_placeholder": "Pick a date",
       "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
-      "scope_title": "What the token can do",
-      "scope_body": "The token calls <code>POST /api/sql/query</code> as you, with the same SQL access as the instance token. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",
+      "access": "Access",
+      "access_hint": "Choose at least one. You cannot change the access later: create a new token instead.",
+      "scope_title": "Every token",
+      "scope_body": "A token cannot sign in to the portal or manage tokens. Insight checks your admin role each time the token is used. Whoever holds the token acts as you.",
       "failed": "The token could not be created",
       "cancel": "Cancel",
       "submit": "Create token"
@@ -758,10 +761,32 @@
       "once_title": "You see this token only once",
       "once_body": "Insight keeps only a hash of the token. If you lose the token, revoke it and create a new one.",
       "token": "New token",
-      "try_it": "Try it",
+      "copy_token": "Copy token",
+      "token_copied": "Token copied",
+      "try_sql": "Try the SQL API",
+      "try_v3": "Try the v3 API",
+      "try_mcp": "Connect an MCP client",
       "copy_failed": "The browser blocked the clipboard. Select the token and copy it by hand.",
       "done": "Done",
       "copy_and_close": "Copy to clipboard and close"
+    },
+    "scopes": {
+      "v3_api": {
+        "title": "v3 API",
+        "description": "Read and change dashboards, metrics, widgets, alerts and folders through <code>/api/v3</code>, with your rights."
+      },
+      "v3_mcp": {
+        "title": "v3 MCP server",
+        "description": "Connect an AI agent to <code>/mcp/v3</code>. The agent uses the MCP tools with your rights."
+      },
+      "v3_data_write": {
+        "title": "Data write",
+        "description": "Store raw data and declare or delete datasets: <code>POST /api/v3/v1/raw-data</code>, <code>/api/v3/v1/datasets</code> and the <code>put_dataset</code> MCP tool."
+      },
+      "sql_read": {
+        "title": "SQL API",
+        "description": "Run queries on <code>POST /api/sql/query</code> with the same SQL access as the instance token."
+      }
     }
   },
   "worth_a_look": {

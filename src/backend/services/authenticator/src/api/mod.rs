@@ -420,8 +420,20 @@ fn register_internal_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Ro
         .tag("internal")
         .anonymous()
         .exposed()
+        .query_param(
+            "resource",
+            false,
+            "`/mcp/v3` to get an MCP access token for that resource; absent for the gateway JWT",
+        )
+        .query_param(
+            "scope",
+            false,
+            "The token scope the route needs: `sql:read`, `v3:api` or `v3:data-write` for the gateway JWT, `v3:mcp` with a resource. Absent means `sql:read`, or `v3:mcp` with a resource",
+        )
         .no_content_response(StatusCode::OK, "JWT attached via X-Gateway-Jwt")
+        .error_400(openapi)
         .error_401(openapi)
+        .error_403(openapi)
         .error_503(openapi)
         .handler(handlers::api_token_authz)
         .register(router, openapi);

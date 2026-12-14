@@ -87,6 +87,15 @@ pub fn validate(config: &RouteConfig) -> Result<(), ValidationErrors> {
             | Authentication::ApiToken => {}
         }
 
+        if route.api_tokens && !accepts_api_tokens(route.auth, p) {
+            errors.push(format!(
+                "route '{p}': api_tokens is allowed only on the session routes {} and the \
+                 bearer routes {}",
+                crate::schema::API_TOKEN_SESSION_PREFIXES.join(", "),
+                crate::schema::API_TOKEN_BEARER_PREFIXES.join(", ")
+            ));
+        }
+
         match parse_upstream(&route.upstream) {
             Ok(()) => {}
             Err(reason) => errors.push(format!(
@@ -141,4 +150,12 @@ fn is_valid_header_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || TCHAR_SYMBOLS.contains(&b))
+}
+
+fn accepts_api_tokens(auth: Authentication, prefix: &str) -> bool {
+    match auth {
+        Authentication::Session => crate::schema::API_TOKEN_SESSION_PREFIXES.contains(&prefix),
+        Authentication::Bearer => crate::schema::API_TOKEN_BEARER_PREFIXES.contains(&prefix),
+        Authentication::InstanceToken | Authentication::ApiToken => false,
+    }
 }

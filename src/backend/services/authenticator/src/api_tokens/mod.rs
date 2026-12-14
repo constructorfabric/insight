@@ -11,6 +11,7 @@ pub(crate) mod api;
 pub(crate) mod db;
 pub(crate) mod entity;
 pub(crate) mod exchange;
+pub(crate) mod scope;
 pub(crate) mod store;
 
 #[cfg(test)]
@@ -170,6 +171,7 @@ pub(crate) struct TokenHolder {
     pub(crate) tenant_id: Uuid,
     pub(crate) person_id: Uuid,
     pub(crate) label: TokenLabel,
+    pub(crate) scopes: scope::TokenScopes,
     pub(crate) expires_at: DateTime<Utc>,
 }
 

@@ -7,6 +7,7 @@ use sea_orm_migration::MigratorTrait as _;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
+use super::scope::TokenScopes;
 use super::store::{self, NewToken, Page, Revoked};
 use super::{Owner, TokenLabel, mint};
 use crate::migration::Migrator;
@@ -55,6 +56,7 @@ async fn stored(
             owner,
             label: &label,
             hint: &minted.hint,
+            scopes: &TokenScopes::parse(&["v3:api", "v3:mcp"])?,
             hash: &minted.hash,
             created_at,
             expires_at: created_at + lifetime,
@@ -258,5 +260,60 @@ async fn an_expired_token_stays_listed_but_passes_no_exchange() -> R {
 
     assert_eq!(store::revoke(&db, owner, expired).await?, Revoked::Deleted);
     assert_eq!(stored_rows(&db, owner).await?, vec![active]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
+async fn a_token_keeps_the_scopes_it_was_made_with() -> R {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let now = Utc::now().trunc_subsecs(0);
+
+    let (_, token) = stored(&db, someone(), "scoped", now, Duration::days(1)).await?;
+
+    let holder = super::holder_of(&db, &token, now)
+        .await?
+        .ok_or("the stored token has no holder")?;
+    assert_eq!(holder.scopes.to_column(), "v3:api v3:mcp");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
+async fn a_row_written_without_scopes_reaches_only_the_sql_api() -> R {
+    use sea_orm::ConnectionTrait as _;
+
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let now = Utc::now().trunc_subsecs(0);
+    let minted = mint()?;
+    let owner = someone();
+    let token = secrecy::ExposeSecret::expose_secret(&minted.token).to_owned();
+
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DatabaseBackend::MySql,
+        "INSERT INTO api_tokens \
+         (id, insight_tenant_id, token_hash, person_id, label, hint, created_by, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            minted.token_id.into(),
+            owner.tenant_id.into(),
+            minted.hash.as_bytes().to_vec().into(),
+            owner.person_id.into(),
+            "made before scopes".into(),
+            minted.hint.clone().into(),
+            owner.person_id.into(),
+            (now + Duration::days(1)).into(),
+        ],
+    ))
+    .await?;
+
+    let holder = super::holder_of(&db, &token, now)
+        .await?
+        .ok_or("the legacy row has no holder")?;
+    assert_eq!(holder.scopes.to_column(), "sql:read");
     Ok(())
 }

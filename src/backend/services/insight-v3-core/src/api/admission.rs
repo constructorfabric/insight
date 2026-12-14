@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::header::CACHE_CONTROL;
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -12,6 +12,7 @@ use toolkit::api::ParamSpec;
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 use toolkit_security::crypto::{constant_time_eq, hash::Sha256};
 
+use super::{AppState, data_write};
 use crate::config::{MAX_INGEST_TOKEN_BYTES, MIN_INGEST_TOKEN_BYTES};
 
 pub(crate) const MAX_CONCURRENT_WRITES: usize = 64;
@@ -73,30 +74,84 @@ impl fmt::Debug for TokenVerifier {
 }
 
 pub(crate) fn instance_token_parameter() -> ParamSpec {
-    ParamSpec::header("X-Insight-Token").required(true).description("Static per-instance token configured on this service; it is not obtained from an authentication endpoint"
+    ParamSpec::header("X-Insight-Token").required(false).description("Static per-instance token configured on this service; it is not obtained from an authentication endpoint. Omit it when `Authorization` carries the gateway token of an administrator"
                 .to_owned(),)
 }
 
-pub(crate) fn protect(router: Router, admission: IngestAdmission) -> Router {
+#[derive(Debug, Clone)]
+struct Gate {
+    admission: IngestAdmission,
+    state: Arc<AppState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Credential {
+    InstanceToken,
+    Bearer,
+    Absent,
+}
+
+fn presented(headers: &HeaderMap) -> Credential {
+    if headers.contains_key(INGEST_TOKEN_HEADER) {
+        return Credential::InstanceToken;
+    }
+    if headers.contains_key(AUTHORIZATION) {
+        return Credential::Bearer;
+    }
+
+    Credential::Absent
+}
+
+pub(crate) fn protect(router: Router, admission: IngestAdmission, state: Arc<AppState>) -> Router {
     router
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
-        .layer(middleware::from_fn_with_state(admission, authenticate))
+        .layer(middleware::from_fn_with_state(
+            Gate { admission, state },
+            authenticate,
+        ))
+}
+
+fn screen(gate: &Gate, headers: &HeaderMap) -> Result<Credential, CanonicalError> {
+    match presented(headers) {
+        Credential::InstanceToken => {
+            if gate.admission.verifier.authorizes(headers) {
+                return Ok(Credential::InstanceToken);
+            }
+            Err(unauthenticated())
+        }
+
+        Credential::Bearer => Ok(Credential::Bearer),
+
+        Credential::Absent => Err(unauthenticated()),
+    }
+}
+
+async fn admit_bearer(gate: &Gate, headers: &HeaderMap) -> Result<(), CanonicalError> {
+    let admitted = data_write::admit_administrator(&gate.state, headers, admin_only).await?;
+
+    data_write::require_data_write(&admitted, data_write_refused).map(|_| ())
 }
 
 async fn authenticate(
-    State(admission): State<IngestAdmission>,
+    State(gate): State<Gate>,
     headers: HeaderMap,
     request: Request,
     next: Next,
 ) -> Response {
-    if !admission.verifier.authorizes(&headers) {
-        return no_store(unauthenticated_response());
-    }
-    let Ok(permit) = admission.write_slots.try_acquire_owned() else {
+    let credential = match screen(&gate, &headers) {
+        Ok(credential) => credential,
+        Err(refusal) => return no_store(refusal.into_response()),
+    };
+    let Ok(permit) = gate.admission.write_slots.clone().try_acquire_owned() else {
         return no_store(capacity_error().into_response());
     };
+    if credential == Credential::Bearer
+        && let Err(refusal) = admit_bearer(&gate, &headers).await
+    {
+        return no_store(refusal.into_response());
+    }
 
-    // INVARIANT: admission spans body polling, preparation, and ClickHouse I/O.
+    // INVARIANT: the permit spans the identity call, body polling, preparation, and ClickHouse I/O.
     let response = next.run(request).await;
     drop(permit);
 
@@ -111,11 +166,22 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
-fn unauthenticated_response() -> Response {
+fn unauthenticated() -> CanonicalError {
     CanonicalError::unauthenticated()
         .with_reason("INVALID_INGEST_TOKEN")
         .create()
-        .into_response()
+}
+
+fn admin_only() -> CanonicalError {
+    AdmissionError::permission_denied()
+        .with_reason(super::ADMIN_ONLY)
+        .create()
+}
+
+fn data_write_refused(reason: &'static str) -> CanonicalError {
+    AdmissionError::permission_denied()
+        .with_reason(reason)
+        .create()
 }
 
 fn capacity_error() -> CanonicalError {

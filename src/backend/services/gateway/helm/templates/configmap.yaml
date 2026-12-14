@@ -35,5 +35,8 @@ data:
         {{- with .websocket }}
         websocket: {{ . }}
         {{- end }}
+        {{- with .apiTokens }}
+        api_tokens: {{ . }}
+        {{- end }}
       {{- end }}
       {{- end }}

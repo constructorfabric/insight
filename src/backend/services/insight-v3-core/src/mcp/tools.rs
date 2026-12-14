@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::auth::McpAdministrator;
+use super::auth::{McpAdministrator, McpDataWrite};
 use crate::api::AppState;
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
@@ -703,6 +703,11 @@ impl CustomSurfaces {
         let Some(McpAdministrator(caller)) = parts.extensions.get::<McpAdministrator>() else {
             return refuse("only an administrator declares a dataset");
         };
+        if parts.extensions.get::<McpDataWrite>().is_none() {
+            return refuse(
+                "a personal API token declares a dataset only with the v3:data-write scope",
+            );
+        }
 
         let name = match parse_name(&request.name) {
             Ok(name) => name,

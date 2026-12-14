@@ -28,6 +28,7 @@ const ENTRY: ApiTokenEntry = {
   token_id: "t-1",
   label: "laptop",
   hint: "iapi_v1_0123ab******k3Fq",
+  scopes: ["sql:read"],
   created_at: "2026-11-12T10:00:00Z",
   expires_at: "2027-11-12T10:00:00Z",
 };
@@ -72,18 +73,23 @@ describe("createApiToken", () => {
       token: "iapi_synthetic-token-for-tests",
       label: "ci",
       hint: "iapi_v1_0123ac******ests",
+      scopes: ["v3:api"],
       created_at: "2026-11-12T10:00:00Z",
       expires_at: "2026-12-12T10:00:00Z",
     };
     mockFetch.mockResolvedValueOnce(response(created, { status: 201 }));
 
     await expect(
-      createApiToken({ label: "ci", lifetime_days: 30 })
+      createApiToken({ label: "ci", lifetime_days: 30, scopes: ["v3:api"] })
     ).resolves.toEqual(created);
     expect(mockFetch).toHaveBeenCalledWith("/api/authenticator/v1/api-tokens", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label: "ci", lifetime_days: 30 }),
+      body: JSON.stringify({
+        label: "ci",
+        lifetime_days: 30,
+        scopes: ["v3:api"],
+      }),
     });
   });
 });

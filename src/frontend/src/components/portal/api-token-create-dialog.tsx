@@ -5,6 +5,7 @@ import {
   Alert,
   AlertDescription,
   Button,
+  Checkbox,
   DatePicker,
   Dialog,
   DialogContent,
@@ -22,6 +23,12 @@ import {
 
 import { ApiTokenShown } from "@/components/portal/api-token-shown";
 import { formatDate } from "@/lib/format";
+import {
+  inCatalogueOrder,
+  scopeKey,
+  TOKEN_SCOPES,
+  type TokenScope,
+} from "@/lib/portal/api-token-scopes";
 import {
   customDateBounds,
   customDateRange,
@@ -88,6 +95,7 @@ function CreateTokenForm({
   const [label, setLabel] = useState("");
   const [option, setOption] = useState<string | null>(null);
   const [customDate, setCustomDate] = useState("");
+  const [scopes, setScopes] = useState<ReadonlySet<TokenScope>>(new Set());
 
   const bounds = customDateBounds(now);
   const range = customDateRange(now);
@@ -95,13 +103,18 @@ function CreateTokenForm({
   const days = choice === null ? null : lifetimeDays(choice, now);
   const trimmed = label.trim();
   const dateInvalid = option === CUSTOM && customDate !== "" && days === null;
-  const ready = trimmed !== "" && days !== null && !create.isPending;
+  const ready =
+    trimmed !== "" && days !== null && scopes.size > 0 && !create.isPending;
 
   const submit = () => {
     if (!ready) return;
     const lifetime = choice === null ? null : lifetimeDays(choice, new Date());
     if (lifetime === null) return;
-    create.mutate({ label: trimmed, lifetime_days: lifetime });
+    create.mutate({
+      label: trimmed,
+      lifetime_days: lifetime,
+      scopes: inCatalogueOrder(scopes),
+    });
   };
 
   return (
@@ -186,6 +199,8 @@ function CreateTokenForm({
           </span>
         </div>
 
+        <ScopePicker picked={scopes} onChange={setScopes} />
+
         <div className="flex gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="flex flex-col gap-1">
@@ -246,4 +261,68 @@ function LifetimeHint({
   return t("api_tokens.create.expires_on", {
     date: formatDate(expiryAfter(days, now).toISOString(), DATE_PATTERN),
   });
+}
+
+function ScopePicker({
+  picked,
+  onChange,
+}: {
+  picked: ReadonlySet<TokenScope>;
+  onChange: (scopes: ReadonlySet<TokenScope>) => void;
+}) {
+  const { t } = useTranslation();
+
+  const toggle = (scope: TokenScope) => {
+    const next = new Set(picked);
+    if (next.has(scope)) next.delete(scope);
+    else next.add(scope);
+    onChange(next);
+  };
+
+  return (
+    <fieldset
+      className="flex flex-col gap-1.5 text-sm"
+      aria-describedby="api-token-scopes-hint"
+    >
+      <legend className="mb-1.5 font-medium">
+        {t("api_tokens.create.access")}
+      </legend>
+      <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
+        {TOKEN_SCOPES.map((scope) => (
+          <label
+            key={scope}
+            htmlFor={`api-token-scope-${scopeKey(scope)}`}
+            className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted/40"
+          >
+            <Checkbox
+              id={`api-token-scope-${scopeKey(scope)}`}
+              className="mt-0.5"
+              checked={picked.has(scope)}
+              onCheckedChange={() => toggle(scope)}
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="flex flex-wrap items-center gap-2 font-medium">
+                {t(`api_tokens.scopes.${scopeKey(scope)}.title`)}
+                <code className="font-mono text-xs text-muted-foreground">
+                  {scope}
+                </code>
+              </span>
+              <span className="text-muted-foreground">
+                <Trans
+                  i18nKey={`api_tokens.scopes.${scopeKey(scope)}.description`}
+                  components={{ code: <code className="font-mono text-xs" /> }}
+                />
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <span
+        id="api-token-scopes-hint"
+        className="text-xs text-muted-foreground"
+      >
+        {t("api_tokens.create.access_hint")}
+      </span>
+    </fieldset>
+  );
 }

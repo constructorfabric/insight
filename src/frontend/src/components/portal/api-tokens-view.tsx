@@ -29,6 +29,7 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { formatUtcClock } from "@/lib/format";
 import { tokenStanding } from "@/lib/portal/api-token-lifetime";
+import { inCatalogueOrder } from "@/lib/portal/api-token-scopes";
 import { TEXT_NAME } from "@/lib/type-scale";
 import { useApiTokens } from "@/queries/api-tokens";
 
@@ -86,6 +87,7 @@ function TokenList() {
           <TableRow>
             <TableHead>{t("api_tokens.list.name")}</TableHead>
             <TableHead>{t("api_tokens.list.token")}</TableHead>
+            <TableHead>{t("api_tokens.list.access")}</TableHead>
             <TableHead>{t("api_tokens.list.status")}</TableHead>
             <TableHead>{t("api_tokens.list.expires")}</TableHead>
             <TableHead>
@@ -169,6 +171,9 @@ function TokenRow({
         <code className="font-mono text-xs">{entry.hint}</code>
       </TableCell>
       <TableCell>
+        <ScopeBadges scopes={entry.scopes} />
+      </TableCell>
+      <TableCell>
         <StatusBadge entry={entry} now={now} />
       </TableCell>
       <TableCell className="whitespace-nowrap">
@@ -198,6 +203,18 @@ function TokenRow({
         </DropdownMenu>
       </TableCell>
     </TableRow>
+  );
+}
+
+function ScopeBadges({ scopes }: { scopes: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {inCatalogueOrder(scopes).map((scope) => (
+        <Badge key={scope} variant="secondary" className="font-mono">
+          {scope}
+        </Badge>
+      ))}
+    </div>
   );
 }
 

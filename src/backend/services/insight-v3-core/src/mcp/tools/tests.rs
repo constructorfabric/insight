@@ -180,6 +180,12 @@ struct NoTable {
 }
 
 fn parts(caller: Option<&str>) -> Extension<Parts> {
+    let Extension(mut parts) = parts_without_data_write(caller);
+    parts.extensions.insert(super::super::auth::McpDataWrite);
+    Extension(parts)
+}
+
+fn parts_without_data_write(caller: Option<&str>) -> Extension<Parts> {
     let Ok(request) = axum::http::Request::builder().body(()) else {
         panic!("an empty request builds");
     };
@@ -1469,6 +1475,21 @@ async fn a_declaration_no_verified_caller_stands_behind_is_refused() {
             .put_dataset(parts(None), declaring("reviews", reviews()))
             .await,
         "administrator",
+    );
+}
+
+#[tokio::test]
+async fn a_personal_token_without_the_data_write_scope_declares_no_dataset() {
+    let surfaces = surfaces();
+
+    assert_refused(
+        &surfaces
+            .put_dataset(
+                parts_without_data_write(Some(ADMIN)),
+                declaring("reviews", reviews()),
+            )
+            .await,
+        "v3:data-write",
     );
 }
 

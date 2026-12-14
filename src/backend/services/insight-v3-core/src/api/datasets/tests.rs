@@ -94,8 +94,17 @@ impl TestHarness {
     }
 
     async fn put(&self, name: &str, body: serde_json::Value) -> (StatusCode, Bytes) {
+        self.put_as(name, body, &session_bearer()).await
+    }
+
+    async fn put_as(
+        &self,
+        name: &str,
+        body: serde_json::Value,
+        bearer: &str,
+    ) -> (StatusCode, Bytes) {
         let request = Request::builder()
-            .header("authorization", "Bearer synthetic-token")
+            .header("authorization", bearer)
             .method("PUT")
             .uri(format!("/v1/datasets/{name}"))
             .header("content-type", "application/json")
@@ -119,8 +128,12 @@ impl TestHarness {
     }
 
     async fn delete(&self, name: &str) -> (StatusCode, Bytes) {
+        self.delete_as(name, &session_bearer()).await
+    }
+
+    async fn delete_as(&self, name: &str, bearer: &str) -> (StatusCode, Bytes) {
         let request = Request::builder()
-            .header("authorization", "Bearer synthetic-token")
+            .header("authorization", bearer)
             .method("DELETE")
             .uri(format!("/v1/datasets/{name}"))
             .body(Body::empty())
@@ -142,6 +155,10 @@ fn declaration() -> serde_json::Value {
 
 fn read(body: &Bytes) -> serde_json::Value {
     serde_json::from_slice(body).unwrap_or_else(|error| panic!("the body is JSON: {error}"))
+}
+
+fn session_bearer() -> String {
+    crate::api::data_write::synthetic_bearer("user", None)
 }
 
 #[tokio::test]
@@ -202,6 +219,23 @@ async fn declaring_a_dataset_needs_the_admin_role() {
 
     assert_eq!(refused, StatusCode::FORBIDDEN);
     assert_eq!(removal, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_personal_token_changes_datasets_only_with_the_data_write_scope() {
+    let harness = TestHarness::new();
+    harness.a_free_name();
+    let without = crate::api::data_write::synthetic_bearer("api_token", Some("v3:api v3:mcp"));
+    let with = crate::api::data_write::synthetic_bearer("api_token", Some("v3:data-write"));
+
+    let (refused, body) = harness.put_as("commits", declaration(), &without).await;
+    let (removal, _) = harness.delete_as("commits", &without).await;
+    let (declared, _) = harness.put_as("commits", declaration(), &with).await;
+
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body).contains("v3:data-write"));
+    assert_eq!(removal, StatusCode::FORBIDDEN);
+    assert_eq!(declared, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -693,7 +727,7 @@ async fn a_declaration_wrong_in_several_ways_names_every_place() {
 async fn a_body_that_cannot_be_read_is_answered_only_after_the_role_is() {
     let refused = TestHarness::with_caller(false);
     let request = Request::builder()
-        .header("authorization", "Bearer synthetic-token")
+        .header("authorization", session_bearer())
         .method("PUT")
         .uri("/v1/datasets/commits")
         .header("content-type", "application/json")

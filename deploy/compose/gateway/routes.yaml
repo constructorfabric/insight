@@ -39,6 +39,7 @@ routes:
     upstream: http://insight-v3-core:8086
     strip_prefix: true
     timeout_ms: 40000
+    api_tokens: true
   # The custom-surface MCP server, on its own listener with its own scope. Not
   # strip_prefix: the streamable-http endpoint answers on this exact path.
   - prefix: /mcp/v3
@@ -46,3 +47,4 @@ routes:
     auth: bearer
     mcp_scope: "mcp:author"
     timeout_ms: 40000
+    api_tokens: true

@@ -34,37 +34,6 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ApiTokenEntry(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    created_at: str
-    expires_at: str
-    hint: str
-    label: str
-    token_id: str
-
-
-class ApiTokenRequest(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    label: str
-    lifetime_days: int = Field(..., ge=1, le=365)
-
-
-class CreatedApiToken(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    created_at: str
-    expires_at: str
-    hint: str
-    label: str
-    token: str = Field(..., description='Shown in this response only; the service keeps its hash.')
-    token_id: str
-
-
 class PageInfo(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -72,14 +41,6 @@ class PageInfo(BaseModel):
     limit: int = Field(..., ge=0)
     next_cursor: str | None = None
     prev_cursor: str | None = None
-
-
-class PageApiTokenEntry(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    items: list[ApiTokenEntry]
-    page_info: PageInfo
 
 
 class Problem(BaseModel):
@@ -102,6 +63,55 @@ class RevokeReason(StrEnum):
     no_longer_needed = 'no_longer_needed'
     superseded = 'superseded'
     key_compromise = 'key_compromise'
+
+
+class TokenScope(StrEnum):
+    sql_read = 'sql:read'
+    v3_api = 'v3:api'
+    v3_mcp = 'v3:mcp'
+    v3_data_write = 'v3:data-write'
+
+
+class ApiTokenEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    created_at: str
+    expires_at: str
+    hint: str
+    label: str
+    scopes: list[TokenScope]
+    token_id: str
+
+
+class ApiTokenRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    label: str
+    lifetime_days: int = Field(..., ge=1, le=365)
+    scopes: list[TokenScope] = Field(..., min_length=1)
+
+
+class CreatedApiToken(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    created_at: str
+    expires_at: str
+    hint: str
+    label: str
+    scopes: list[TokenScope]
+    token: str = Field(..., description='Shown in this response only; the service keeps its hash.')
+    token_id: str
+
+
+class PageApiTokenEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[ApiTokenEntry]
+    page_info: PageInfo
 
 
 class RevokeApiTokenRequest(BaseModel):

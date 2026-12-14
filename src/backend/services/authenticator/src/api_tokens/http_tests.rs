@@ -162,11 +162,11 @@ pub(crate) async fn body_json(response: Response) -> Result<Value, Box<dyn Error
 }
 
 pub(crate) fn create_body(label: &str) -> Value {
-    json!({"label": label, "lifetime_days": 30})
+    json!({"label": label, "lifetime_days": 30, "scopes": ["v3:api", "v3:mcp"]})
 }
 
 fn lifetime_body(days: i64) -> Value {
-    json!({"label": "laptop", "lifetime_days": days})
+    json!({"label": "laptop", "lifetime_days": days, "scopes": ["v3:api"]})
 }
 
 fn revoke_body(reason: &str) -> Value {
@@ -230,12 +230,21 @@ async fn a_refused_request_stores_no_token() -> R {
     let long = create_body(&"x".repeat(api_token_schema::LABEL_CHARS + 1));
     let no_days = lifetime_body(0);
     let over_max = lifetime_body(MAX_LIFETIME_DAYS + 1);
-    let without_days = json!({"label": "laptop"});
-    let with_person =
-        json!({"label": "laptop", "lifetime_days": 30, "person_id": OTHER_ADMIN.to_string()});
+    let without_days = json!({"label": "laptop", "scopes": ["v3:api"]});
+    let without_scopes = json!({"label": "laptop", "lifetime_days": 30});
+    let no_scopes = json!({"label": "laptop", "lifetime_days": 30, "scopes": []});
+    let unknown_scope =
+        json!({"label": "laptop", "lifetime_days": 30, "scopes": ["v3:api", "admin"]});
+    let with_person = json!({
+        "label": "laptop",
+        "lifetime_days": 30,
+        "scopes": ["v3:api"],
+        "person_id": OTHER_ADMIN.to_string()
+    });
     let (forbidden, invalid) = (StatusCode::FORBIDDEN, StatusCode::BAD_REQUEST);
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let (label, days) = (Some("label"), Some("lifetime_days"));
+    let scopes = Some("scopes");
 
     let cases = [
         (member, list()?, forbidden, None),
@@ -248,6 +257,9 @@ async fn a_refused_request_stores_no_token() -> R {
         (admin, post(&no_days)?, invalid, days),
         (admin, post(&over_max)?, invalid, days),
         (admin, post(&without_days)?, unprocessable, None),
+        (admin, post(&without_scopes)?, unprocessable, None),
+        (admin, post(&no_scopes)?, invalid, scopes),
+        (admin, post(&unknown_scope)?, invalid, scopes),
         (admin, post(&with_person)?, unprocessable, None),
         (admin, query("cursor=%21%21")?, invalid, Some("cursor")),
         (admin, query("limit=0")?, invalid, Some("limit")),
@@ -314,6 +326,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     let token_id = str_of(&created, "token_id").to_owned();
     assert!(token.starts_with("iapi_v1_"), "created: {created}");
     assert_eq!(created["label"], json!("laptop"));
+    assert_eq!(created["scopes"], json!(["v3:api", "v3:mcp"]));
     assert_eq!(
         created["hint"],
         json!(format!(
@@ -344,6 +357,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     assert_eq!(listed["page_info"]["next_cursor"], Value::Null);
     assert_eq!(listed["page_info"]["limit"], json!(gears_max_top()));
     assert_eq!(read["hint"], created["hint"]);
+    assert_eq!(read["scopes"], created["scopes"]);
     assert!(
         !listed.to_string().contains(&token),
         "a list must never carry the token: {listed}"

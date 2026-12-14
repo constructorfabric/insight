@@ -1,5 +1,6 @@
 import { ensureOk, readJson } from "@/api/custom-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
+import type { TokenScope } from "@/lib/portal/api-token-scopes";
 
 const BASE = "/api/authenticator/v1";
 
@@ -9,6 +10,7 @@ export interface ApiTokenEntry {
   token_id: string;
   label: string;
   hint: string;
+  scopes: string[];
   created_at: string;
   expires_at: string;
 }
@@ -27,6 +29,7 @@ export interface ApiTokenPage {
 export interface ApiTokenRequest {
   label: string;
   lifetime_days: number;
+  scopes: TokenScope[];
 }
 
 export interface CreatedApiToken {
@@ -34,6 +37,7 @@ export interface CreatedApiToken {
   token: string;
   label: string;
   hint: string;
+  scopes: string[];
   created_at: string;
   expires_at: string;
 }

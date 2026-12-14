@@ -15,6 +15,8 @@ log_file="$(mktemp)"
 pid=""
 identity_port="${INSIGHT_V3_CORE_TEST_IDENTITY_PORT:-18099}"
 identity_pid=""
+# INVARIANT: the bearer is JWT-shaped. insight-v3-core reads `sub_type` from its claims before a data write.
+administrator_bearer="Bearer e30.eyJzdWJfdHlwZSI6InVzZXIifQ.c3ludGhldGlj"
 dataset_declared="false"
 
 cleanup() {
@@ -31,7 +33,7 @@ cleanup() {
   if [[ "$dataset_declared" == "true" ]]; then
     curl --silent --output /dev/null --max-time 10 \
       --request DELETE \
-      --header "authorization: Bearer live-test-administrator" \
+      --header "authorization: $administrator_bearer" \
       "http://127.0.0.1:$port/v1/datasets/$dataset_name" || true
   fi
   if [[ "$status" != "0" ]] && [[ -s "$log_file" ]]; then
@@ -157,7 +159,7 @@ for _ in 1 2; do
     --output /dev/null --write-out '%{http_code}' \
     --request PUT \
     --header 'content-type: application/json' \
-    --header "authorization: Bearer live-test-administrator" \
+    --header "authorization: $administrator_bearer" \
     --data-binary "$declaration" \
     "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
   expect_equal "200" "$status" "declaring a dataset as an administrator"
@@ -235,6 +237,6 @@ WHERE table_name = '$dataset_name'")"
 expect_equal $'4\t1\t1\t1\t1' "$stored" "the records the dataset holds"
 
 preview="$(curl --fail --silent --connect-timeout 2 --max-time 10 \
-  --header "authorization: Bearer live-test-administrator" \
+  --header "authorization: $administrator_bearer" \
   "http://127.0.0.1:$port/v1/datasets/$dataset_name/records")"
 expect_equal "4" "$(printf '%s' "$preview" | jq '.records | length')" "the preview reads them back"

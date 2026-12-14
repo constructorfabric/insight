@@ -495,6 +495,12 @@ fn emit_api_location(
     Ok(())
 }
 
+fn bearer_metadata(settings: &Settings, route: &ResolvedRoute) -> anyhow::Result<String> {
+    let url = mcp_resource_metadata_url(settings.mcp_public_url.as_deref(), &route.prefix)
+        .map_err(|error| anyhow::anyhow!("route '{}': {error}", route.prefix))?;
+    Ok(url.map_or_else(|| "nil".to_owned(), |url| format!("\"{url}\"")))
+}
+
 fn emit_api_location_block(
     c: &mut String,
     ctx: &LocationContext<'_>,
@@ -510,14 +516,24 @@ fn emit_api_location_block(
     } = ctx;
     writeln!(c, "        location {modifier}{}{suffix} {{", route.prefix)?;
     match route.auth {
+        Authentication::Session if route.api_tokens => {
+            c.push_str(
+                "            access_by_lua_block { require(\"gateway\").session_or_api_token() }\n",
+            );
+        }
         Authentication::Session => {
             c.push_str("            access_by_lua_block { require(\"gateway\").exchange() }\n");
         }
+        Authentication::Bearer if route.api_tokens => {
+            let metadata = bearer_metadata(settings, route)?;
+            writeln!(
+                c,
+                "            access_by_lua_block {{ require(\"gateway\").bearer_or_api_token({metadata}, \"{}\", \"{}\") }}",
+                route.mcp_scope, route.prefix
+            )?;
+        }
         Authentication::Bearer => {
-            let metadata =
-                mcp_resource_metadata_url(settings.mcp_public_url.as_deref(), &route.prefix)
-                    .map_err(|error| anyhow::anyhow!("route '{}': {error}", route.prefix))?
-                    .map_or_else(|| "nil".to_owned(), |url| format!("\"{url}\""));
+            let metadata = bearer_metadata(settings, route)?;
             writeln!(
                 c,
                 "            access_by_lua_block {{ require(\"gateway\").pass_bearer({metadata}, \"{}\") }}",

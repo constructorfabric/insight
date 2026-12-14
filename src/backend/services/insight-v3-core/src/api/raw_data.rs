@@ -44,6 +44,7 @@ pub(crate) fn register_routes(
         .no_content_response(StatusCode::NO_CONTENT, "Raw data stored")
         .error_400(openapi)
         .error_401(openapi)
+        .error_403(openapi)
         .error_404(openapi)
         .error_413(openapi)
         .error_415(openapi)
@@ -52,9 +53,9 @@ pub(crate) fn register_routes(
         .error_504(openapi)
         .handler(ingest_raw_data)
         .register(Router::new(), openapi)
-        .layer(Extension(state));
+        .layer(Extension(state.clone()));
 
-    host_router.merge(admission::protect(api, admission))
+    host_router.merge(admission::protect(api, admission, state))
 }
 
 async fn ingest_raw_data(

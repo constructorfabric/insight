@@ -15,3 +15,12 @@ routes:
   - prefix: /api/authenticator
     upstream: http://echo:9090
     strip_prefix: true
+  - prefix: /api/v3
+    upstream: http://echo:9090
+    strip_prefix: true
+    api_tokens: true
+  - prefix: /mcp/v3
+    upstream: http://echo:9090
+    auth: bearer
+    mcp_scope: "mcp:author"
+    api_tokens: true
