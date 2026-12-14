@@ -71,6 +71,10 @@ MARIADB_PORT="$(yq -r '.mariadb.port // 3306' "$VALUES")"
 CH_HOST="$(yq -r '.clickhouse.host' "$VALUES")"
 CH_PORT="$(yq -r '.clickhouse.port // 8123' "$VALUES")"
 CH_USER="$(yq -r '.clickhouse.username // "insight"' "$VALUES")"
+V3_ENABLED="$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")"
+V3_DB=""
+[ "$V3_ENABLED" = "true" ] && V3_DB="$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")"
+MARIADB_DROPPED="${IDENTITY_DB}, ${KEYCLOAK_DB}, ${ANALYTICS_DB}${V3_DB:+, $V3_DB}"
 
 MARIADB_IMAGE="docker.io/bitnamilegacy/mariadb:11.4.4-debian-12-r0"  # mirrors templates/mariadb-init-svcdbs-job.yaml
 CURL_IMAGE="curlimages/curl:8.10.1"  # a public image for the probes below
@@ -84,6 +88,27 @@ SURVIVORS_SECRET=(
   insight-keycloak-config
   insight-authenticator-signing-keys
 )
+REQUIRED_KEYS=()
+require_key() {
+  SURVIVORS_SECRET+=("$1")
+  REQUIRED_KEYS+=("$1:$2")
+}
+if [ "$V3_ENABLED" = "true" ]; then
+  require_key "$(yq -r '.insightV3Core.ingest.tokenSecret // "insight-v3-core-token"' "$VALUES")" \
+    "$(yq -r '.insightV3Core.ingest.tokenKey // "token"' "$VALUES")"
+  v3_service_key="$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")"
+  if [ -n "$v3_service_key" ]; then
+    require_key "$v3_service_key" "$(yq -r '.insightV3Core.serviceKey.key // "key.pem"' "$VALUES")"
+  fi
+fi
+if [ "$(yq -r '.global.mcp.enabled // false' "$VALUES")" = "true" ] || [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then
+  require_key "$(yq -r '.analytics.mcp.credentialsSecret // "insight-mcp-creds"' "$VALUES")" \
+    "$(yq -r '.analytics.mcp.clickhousePasswordKey // "clickhouse-password"' "$VALUES")"
+fi
+if [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then
+  require_key "$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES")" \
+    "$(yq -r '.analytics.sqlApi.tokenKey // "token"' "$VALUES")"
+fi
 SURVIVORS_CM=("${RELEASE}-keycloak-config-realms")
 
 TMP_PRECHECK="$(mktemp)"
@@ -146,6 +171,21 @@ done
 if "${KUBECTL[@]}" -n "$NAMESPACE" get secret insight-oidc -o name >/dev/null 2>&1; then
   oidc_secret_nonempty "$NAMESPACE" insight-oidc client-secret || missing=1   # from lib.sh
 fi
+
+# A Helm-managed insight-db-creds gets the v3 passwords from the chart itself.
+if [ "$V3_ENABLED" = "true" ] \
+  && [ "$("${KUBECTL[@]}" -n "$NAMESPACE" get secret insight-db-creds -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}' 2>/dev/null)" != "Helm" ]; then
+  REQUIRED_KEYS+=(insight-db-creds:clickhouse-v3-password insight-db-creds:clickhouse-v3-reader-password)
+fi
+for pair in ${REQUIRED_KEYS[@]+"${REQUIRED_KEYS[@]}"}; do
+  s="${pair%%:*}"; k="${pair#*:}"
+  if "${KUBECTL[@]}" -n "$NAMESPACE" get secret "$s" -o json 2>/dev/null \
+    | jq -e --arg k "$k" '(.data[$k] // "") | length > 0' >/dev/null; then
+    note "${C_GRN}ok${C_RST}    secret/$s key $k"
+  else
+    note "${C_RED}MISSING${C_RST} secret/$s key $k (absent or empty)"; missing=1
+  fi
+done
 
 if [ "$missing" = "1" ]; then
   die "refusing to wipe: something the rebuilt stand needs is absent. Restore it first — these objects are created by the bring-up outside this repository, not by the chart."
@@ -292,8 +332,8 @@ if [ "$KEEP_DATABASES" = "1" ]; then
   note "   NOTE: identity.persons is append-only. Stale observations from earlier"
   note "   seeds survive this, and they are the reason this script exists."
 else
-  note "2. drop MariaDB   ${IDENTITY_DB}, ${KEYCLOAK_DB}, ${ANALYTICS_DB}"
-  note "   (${IDENTITY_DB} and ${KEYCLOAK_DB} are recreated + granted by the chart's"
+  note "2. drop MariaDB   ${MARIADB_DROPPED}"
+  note "   (${IDENTITY_DB}, ${KEYCLOAK_DB}${V3_DB:+ and $V3_DB} are recreated + granted by the chart's"
   note "    pre-install hook; ${ANALYTICS_DB} is recreated here, because that hook"
   note "    does not create the analytics database and the operator's Database CR"
   note "    is cleanupPolicy: Skip)"
@@ -361,10 +401,11 @@ spec:
             - -ec
             - |
               M() { mariadb -h'${MARIADB_HOST}' -P'${MARIADB_PORT}' -uroot "\$@"; }
-              echo "MariaDB: dropping ${IDENTITY_DB}, ${KEYCLOAK_DB}, ${ANALYTICS_DB}"
+              echo "MariaDB: dropping ${MARIADB_DROPPED}"
               M -e "DROP DATABASE IF EXISTS \\\`${IDENTITY_DB}\\\`"
               M -e "DROP DATABASE IF EXISTS \\\`${KEYCLOAK_DB}\\\`"
               M -e "DROP DATABASE IF EXISTS \\\`${ANALYTICS_DB}\\\`"
+              [ -z '${V3_DB}' ] || M -e "DROP DATABASE IF EXISTS \\\`${V3_DB}\\\`"
 
               # Recreated HERE, unlike the other two: the chart's install hook
               # never creates the analytics database, and the operator's

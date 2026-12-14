@@ -169,6 +169,7 @@ This risk is accepted for the test cluster.
 | `update httproutes.gateway.networking.k8s.io -n insight` | the umbrella renders both edge routes from `gateway.route` / `keycloak.route`, so `helm upgrade` writes them on every run |
 | `get persistentvolumeclaims -n insight` | the git-cli-proxy renders a claim for its clone cache, and `helm upgrade` reads it before patching |
 | `update persistentvolumeclaims -n insight` | its chart and version labels change on every bump |
+| `update networkpolicies.networking.k8s.io -n insight` | the chart renders the git-cli-proxy NetworkPolicy, and `helm upgrade` patches it on every run |
 | `create roles.rbac.authorization.k8s.io -n airbyte` and `create rolebindings.rbac.authorization.k8s.io -n airbyte` | Helm creates the Airbyte grants. |
 | `list pods -n airbyte` and `get secrets/airbyte-auth-secrets -n airbyte` | The Airbyte roles delegate these reads. |
 | `list nodes` | The trigger and connectors roles delegate this read. |
@@ -564,8 +565,8 @@ broken credential. Helm reads *every* rendered object before it plans the
 patch, so one unreadable kind fails the whole upgrade. Either add the kind to
 `ci-deployer-rbac.yaml` and re-apply (`make -C deploy/gitops provision-ci
 ENV=test-stand`, which does not rotate the token), or turn the subchart off in
-this environment's `values.yaml` when the stand does not need it —
-`gitCliProxy.deploy: false` is there for that reason.
+this environment's `values.yaml` when the stand does not need it (for example
+`gitCliProxy.deploy: false`).
 
 **`namespaces is forbidden` on a first install**
 `helm upgrade --install --create-namespace` POSTs a Namespace at cluster scope,

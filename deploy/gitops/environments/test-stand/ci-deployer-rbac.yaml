@@ -45,6 +45,9 @@ rules:
   - apiGroups: ["batch"]
     resources: [jobs, cronjobs]
     verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["networking.k8s.io"]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
   # The chart renders its own Role/RoleBinding. Escalation prevention holds:
   # this SA can only grant what it already holds.
   - apiGroups: ["rbac.authorization.k8s.io"]

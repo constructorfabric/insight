@@ -19,7 +19,7 @@ kubeconfig:
 
 ```bash
 helm list -A                                   # against the inventory table below
-kubectl get sc                                 # cinder, must be the default
+kubectl get sc                                 # cinder, must be the default; cinder-ext4 beside it
 kubectl get clusterissuer                      # insight-selfsigned + insight-ca, both Ready
 kubectl -n mariadb get user insight -o jsonpath='{.spec.maxUserConnections}{"\n"}'   # 100
 kubectl -n insight get sa argo-workflow
@@ -35,7 +35,7 @@ See the [permissions in the credentials runbook](credentials-runbook.md#3-verify
 | Layer | What | Deployed by | This repo's relationship |
 |---|---|---|---|
 | **L-1** | Cluster: nodes, CNI, OpenStack Cinder CSI driver, public DNS record | the cloud platform | assumed; deploy scripts hard-fail without the CSI driver, Insight is gated on DNS |
-| **L0** | Edge + PKI: Envoy Gateway (`GatewayClass`/`Gateway`/`EnvoyProxy`), cert-manager + the two-step `ClusterIssuer` chain, the `cinder` StorageClass | the deployment repository | named in `values.yaml`; never created here |
+| **L0** | Edge + PKI: Envoy Gateway (`GatewayClass`/`Gateway`/`EnvoyProxy`), cert-manager + the two-step `ClusterIssuer` chain, the `cinder` and `cinder-ext4` StorageClasses | the deployment repository | named in `values.yaml`; never created here |
 | **L2** | Datastores under their operators (ClickHouse, MariaDB, Redis, Redpanda), plus Airbyte and Argo — each in its own namespace | the deployment repository | addressed by in-cluster Service DNS; never created here |
 | **L2** | Generate-once Secrets + the realm ConfigMap the release consumes by name | the deployment repository | referenced by name; `enabled: false` in `inventory.yaml` |
 | **L3** | **The umbrella release `insight` — every value in `values.yaml`** | **this directory** | **owned; changed by CI on every merge to `main`** |
@@ -79,6 +79,7 @@ floating (every deploy script passes `--version`).
 |---|---|---|---|---|
 | — | L-1 | CNI | `kube-system` | `cilium` 1.16.3 — its pod CIDR must fall inside the ClickHouse user's IP allow-list (§21) |
 | — | L-1 | Cinder CSI + `cinder` StorageClass | — | `WaitForFirstConsumer`, `allowVolumeExpansion`, **annotated cluster-default** (§22) |
+| — | L-1 | `cinder-ext4` StorageClass | — | same provisioner with `csi.storage.k8s.io/fstype: ext4`, `reclaimPolicy: Delete`; backs the git-cli-proxy cache. The driver's `fsGroupPolicy: ReadWriteOnceWithFSType` applies fsGroup only to a volume with an fsType, so on `cinder` the non-root proxy cannot write its cache |
 | 1 | L0 | Envoy Gateway | `envoy-gateway-system` | `gateway-helm` v1.8.3 — Gateway API CRDs, `GatewayClass/envoy`, `Gateway/insight`, the edge LB Service |
 | 2 | L0 | cert-manager | `cert-manager` | v1.21.1 — `ClusterIssuer/insight-ca` + the Gateway origin cert |
 | 3 | L2 | ClickHouse operator + CH/Keeper | `clickhouse-operator`, `clickhouse` | operator 0.27.1; the `insight` user; the **per-pod** Service (§2) |
@@ -129,7 +130,7 @@ Ordered roughly by how badly the failure misleads.
 | 22 | **`cinder` is the cluster DEFAULT StorageClass** (the annotation, not just existence) | Every datastore names `cinder` explicitly, but Airbyte's bundled PostgreSQL/MinIO take the default. The Airbyte deploy script hard-fails unless the default is exactly `cinder`, so this one is caught. |
 | 23 | **Non-default securityContexts on MariaDB/Redis/ClickHouse/Airbyte-PVCs** | This Cinder deployment doesn't apply `fsGroup` ownership to new volumes, so each entrypoint chowns its own data dir. Without them: permission-denied crash loops on first start of a fresh volume. Not candidates for "tightening" without fixing volume ownership. |
 | 24 | **Edge Service: pinned address + `keep-floatingip: true` + `externalTrafficPolicy: Cluster`** | `keep-floatingip` is why a rebuild keeps the same public name. A pinned address still attached elsewhere → Gateway never gets an address, deploy times out. `Local` costs reachability for nothing (Cloudflare fronts; real client is in `CF-Connecting-IP`). **Brand-new stand: use `auto`.** |
-| 25 | **Config-Secret changes don't roll pods — accepted gap, manual restart** | Analytics/Authenticator/Identity-Resolution read `insight-<svc>-config` via `envFrom`; `checksum/config` hashes only each subchart's ConfigMap, not the Secret. A changed Secret leaves the pod spec identical → stale config on Ready pods. After a deliberate change: `kubectl -n insight rollout restart deploy/insight-analytics deploy/insight-authenticator deploy/insight-identity-resolution`. |
+| 25 | **Config-Secret changes don't roll pods — accepted gap, manual restart** | Analytics/Authenticator/Identity-Resolution/v3 Core read `insight-<svc>-config` via `envFrom`; `checksum/config` hashes only each subchart's ConfigMap, not the Secret. A changed Secret leaves the pod spec identical → stale config on Ready pods. After a deliberate change: `kubectl -n insight rollout restart deploy/insight-analytics deploy/insight-authenticator deploy/insight-identity-resolution deploy/insight-v3-core`. |
 | 26 | **Post-deploy HTTPRoute `Accepted` check** — `helm --wait` doesn't wait on route status | A route the Gateway rejects leaves the release `deployed` and the site dark; `Accepted` alone still 503s if the `backendRef` is missing. The deploy/workflow assert `Accepted`+`ResolvedRefs` after the upgrade. |
 | 27 | **Helm 4 `--server-side=true --force-conflicts`** named explicitly | Helm 4.2+ defaults `--server-side` to `auto` (= whatever the last revision used), so a release whose last apply went client-side breaks with `forceConflicts enabled when serverSideApply disabled` — inherited from *how someone ran the previous upgrade*. |
 | 28 | **Sizing values that move together** | CH + Keeper `replicasCount` in lockstep with the wait counts (and CH not scaled without the cluster-mode conversion, §2); `MARIADB_BUFFER_POOL` with the MariaDB memory request (InnoDB never exceeds the buffer pool). Broken → a wait that never fires, or DB that ignores its memory. |
@@ -175,6 +176,16 @@ rebuilding from the rendered release alone will miss all of it.
     `clickhouse-{presentation,connectors,identity,reconcile}-password`, plus
     `clickhouse-v3-password` and `clickhouse-v3-reader-password` with
     `global.insightV3Core.deploy: true`.
+
+  The components the stand runs beyond the core need their own Secrets,
+  generated once:
+
+  | Secret | Key | Read by |
+  |---|---|---|
+  | `insight-v3-core-token` | `token` (`openssl rand -hex 32`) | insight-v3-core, the raw-data ingest token |
+  | `insight-v3-service-key` | `key.pem` (EC P-256, PKCS#8) | insight-v3-core scoring; its public key is `authenticator.serviceTokens.services.insight-v3` in `values.yaml` |
+  | `insight-mcp-creds` | `clickhouse-password` | analytics `/mcp` and the SQL API, as ClickHouse user `insight_mcp` |
+  | `insight-sql-api-creds` | `token` (`openssl rand -hex 32`) | analytics SQL API |
 
   Other Secrets include `insight-authenticator-signing-keys`
   (ES256, generate-once — a new key logs everyone out), `insight-keycloak-admin`,

@@ -34,6 +34,7 @@ DEV_EMAIL=""
 TENANT=""
 IMAGE=""
 ANALYTICS_DB=""
+V3_DB=""
 IDENTITY_DB=""
 DB_SECRET=""
 PULL_SECRETS=""
@@ -74,6 +75,7 @@ Discovered from the stand (pass a flag only to override):
       --tenant <uuid>      tenant every seeded row is scoped to
       --image <ref>        seeder image to run (chart: ingestion.seedImage)
       --analytics-db <db>  database holding metric_definitions
+      --v3-db <db>         database for the optional v3 custom catalogue
       --identity-db <db>   database holding persons
       --db-secret <name>   Secret holding mariadb-password + clickhouse-password
       --pull-secret <name> image-pull Secret (default: the release's own)
@@ -153,6 +155,7 @@ while [[ $# -gt 0 ]]; do
     --tenant)            TENANT="${2:?--tenant needs a value}"; shift 2 ;;
     --image)             IMAGE="${2:?--image needs a value}"; shift 2 ;;
     --analytics-db)      ANALYTICS_DB="${2:?--analytics-db needs a value}"; shift 2 ;;
+    --v3-db)             V3_DB="${2:?--v3-db needs a value}"; shift 2 ;;
     --identity-db)       IDENTITY_DB="${2:?--identity-db needs a value}"; shift 2 ;;
     --db-secret)         DB_SECRET="${2:?--db-secret needs a value}"; shift 2 ;;
     --pull-secret)       PULL_SECRETS="[{\"name\":\"${2:?--pull-secret needs a value}\"}]"; shift 2 ;;
@@ -266,6 +269,14 @@ fi
 # preflight verifies it.
 if [[ -z "$ANALYTICS_DB" ]]; then
   ANALYTICS_DB="$(cm_value MARIADB_DATABASE)"
+fi
+# The ConfigMap names the database whether or not v3 core runs; only a release
+# that runs it has the database to write into.
+if [[ -z "$V3_DB" && "$V3_CORE" == "true" ]]; then
+  V3_DB="$(cm_value MARIADB_V3_DATABASE)"
+  if [[ -z "$V3_DB" && ( "$STEP" == "analytics" || "$STEP" == "all" ) ]]; then
+    die "the release runs insight-v3-core, but configmap/$platform_cm names no MARIADB_V3_DATABASE; pass --v3-db."
+  fi
 fi
 
 # The seeder speaks HTTP to ClickHouse only; the bronze Job's destination is
@@ -542,6 +553,7 @@ export SEED_MARIADB_PORT="$MARIADB_PORT"
 export SEED_MARIADB_USER="$MARIADB_USER"
 export SEED_IDENTITY_DB="$IDENTITY_DB"
 export SEED_ANALYTICS_DB="$ANALYTICS_DB"
+export SEED_V3_DB="$V3_DB"
 export SEED_CLICKHOUSE_HOST="$CLICKHOUSE_HOST"
 export SEED_CLICKHOUSE_HTTP_PORT="$CLICKHOUSE_HTTP_PORT"
 export SEED_CLICKHOUSE_PROTOCOL="$CLICKHOUSE_PROTOCOL"
@@ -589,7 +601,7 @@ render_seed_manifest() {
     ${SEED_JOB_NAME} ${SEED_NAMESPACE} ${SEED_IMAGE} ${SEED_STEP}
     ${SEED_DEADLINE_SECONDS} ${SEED_DB_SECRET}
     ${SEED_MARIADB_HOST} ${SEED_MARIADB_PORT} ${SEED_MARIADB_USER}
-    ${SEED_IDENTITY_DB} ${SEED_ANALYTICS_DB}
+    ${SEED_IDENTITY_DB} ${SEED_ANALYTICS_DB} ${SEED_V3_DB}
     ${SEED_CLICKHOUSE_HOST} ${SEED_CLICKHOUSE_HTTP_PORT} ${SEED_CLICKHOUSE_USER}
     ${SEED_CLICKHOUSE_DATABASE}
     ${SEED_CLICKHOUSE_CLUSTER_MODE} ${SEED_CLICKHOUSE_CLUSTER_NAME}

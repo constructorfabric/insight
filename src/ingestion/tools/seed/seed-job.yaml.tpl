@@ -15,6 +15,7 @@
 #   SEED_MARIADB_HOST/_PORT/_USER
 #   SEED_IDENTITY_DB          database holding `persons`
 #   SEED_ANALYTICS_DB         database holding `metric_definitions`
+#   SEED_V3_DB                database for the v3 custom catalogue, empty to skip it
 #   SEED_CLICKHOUSE_HOST/_HTTP_PORT/_USER/_DATABASE
 #   SEED_CLICKHOUSE_CLUSTER_MODE/_CLUSTER_NAME
 #                             the stand's topology; "false" / "" is standalone
@@ -93,6 +94,8 @@ spec:
             # database rather than one of their own.
             - name: MARIADB_ANALYTICS_DB
               value: "${SEED_ANALYTICS_DB}"
+            - name: MARIADB_V3_DB
+              value: "${SEED_V3_DB}"
             # ── ClickHouse ───────────────────────────────────────────────
             - name: CLICKHOUSE_HOST
               value: "${SEED_CLICKHOUSE_HOST}"
@@ -113,6 +116,8 @@ spec:
               value: "${SEED_CLICKHOUSE_CLUSTER_MODE}"
             - name: CLICKHOUSE_CLUSTER_NAME
               value: "${SEED_CLICKHOUSE_CLUSTER_NAME}"
+            - name: CLICKHOUSE_PROVISION_ACCESS
+              value: "false"
             # ── Seed semantics ───────────────────────────────────────────
             - name: TENANT_DEFAULT_ID
               value: "${SEED_TENANT_ID}"

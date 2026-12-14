@@ -34,7 +34,7 @@ This tree owns the umbrella release and its application configuration.
 |---|---|---|---|
 | L0 | cert-manager + ClusterIssuer, Envoy Gateway + the `Gateway`, the namespaces | the deployment repo | a human |
 | L2 | Datastores (ClickHouse, MariaDB, Redis, Redpanda) under their operators; Airbyte; Argo | the deployment repo | a human |
-| L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`) and the realm ConfigMap | the deployment repo | a human |
+| L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`, `insight-v3-core-token`, `insight-v3-service-key`, `insight-mcp-creds`, `insight-sql-api-creds`) and the realm ConfigMap | the deployment repo | a human |
 | **L3** | **The umbrella release `insight`, including the edge routes, ingestion RBAC, and Workflow admission policy** | **this directory** | **CI, every merge to `main`** |
 | L3 | The `argo-workflow` SA + Role + RoleBinding the chart's WorkflowTemplates pin | the deployment repo | a human |
 
@@ -134,7 +134,7 @@ helm list -n insight --deployed --failed --pending --uninstalling \
 Status flags are enumerated, not `--all` — Helm 4 removed `--all` and would
 report every release absent.
 
-**4. Restart the three `envFrom` readers.** `checksum/config` hashes each
+**4. Restart the four `envFrom` readers.** `checksum/config` hashes each
 subchart's ConfigMap, not the umbrella-rendered `insight-*-config` Secrets the
 pods read once at start (INFRA.md §25). So a changed datastore host or secret
 updates the Secret, leaves the pod spec identical, and never reaches a running
@@ -142,12 +142,12 @@ process:
 
 ```bash
 kubectl -n insight rollout restart \
-  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution
+  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution deploy/insight-v3-core
 kubectl -n insight rollout status --timeout=5m \
-  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution
+  deploy/insight-authenticator deploy/insight-analytics deploy/insight-identity-resolution deploy/insight-v3-core
 ```
 
-All three, on purpose — a list of two leaves one service holding stale config.
+All four, on purpose — a shorter list leaves a service holding stale config.
 
 **5. Check the edge accepted the routes** (`helm --wait` doesn't):
 
@@ -233,8 +233,8 @@ deploy/gitops/scripts/recreate-test-stand.sh \
 ```
 
 Plan-only without `--apply`. **It drops the databases, and that is the point:** a
-`helm uninstall` isn't a clean stand — this namespace has six Deployments and no
-PVCs, so MariaDB and ClickHouse are untouched by anything helm does, and
+`helm uninstall` isn't a clean stand — MariaDB and ClickHouse run outside this
+namespace, so they are untouched by anything helm does, and
 `identity.persons` is append-only, where one stale row once survived a reinstall
 and produced five API failures that read like product defects. What survives
 (not Helm-managed, and the rebuilt stand can't start without it): the

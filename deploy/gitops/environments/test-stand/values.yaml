@@ -254,7 +254,18 @@ keycloakConfig:
 # ═══════════════════════════════════════════════════════════════════════════
 #  Global
 # ═══════════════════════════════════════════════════════════════════════════
-global: {}
+global:
+  insightV3Core:
+    deploy: true
+  mcp:
+    enabled: true
+    publicUrl: "https://insight-test.cfabric.org"
+  sqlApi:
+    enabled: true
+  externalSources:
+    - id: 74feab6d-c93d-5859-60c5-892b64471c08
+      provider: github
+      webBaseUrl: https://git.example.com
   # Not set, and worth knowing why: `global.observability.otlp.endpoint` is left at
   # the chart's empty default, which means every service emits structured
   # JSON to stdout and exports no OTLP. There is no collector on this stand
@@ -301,6 +312,8 @@ clickhouse:
   port: 8123
   database: insight
   username: insight
+  fieldValueMap:
+    enabled: true
 
 mariadb:
   # The operator's `-primary` Service, not the all-members one.
@@ -408,10 +421,17 @@ analytics:
     limits: {cpu: 500m, memory: 512Mi}
 
 gitCliProxy:
-  # Off, against the chart default: the proxy clones repositories for the
-  # nocode git connectors and this stand runs none. While it is off reconcile
-  # skips any connector whose descriptor sets `platform_config.git_proxy`.
-  deploy: false
+  deploy: true
+  persistence:
+    # The CSI driver applies fsGroup only to a ReadWriteOnce volume with an fsType; without it the non-root pod cannot write.
+    storageClass: cinder-ext4
+    accessMode: ReadWriteOnce
+    size: 15Gi
+  networkPolicy:
+    enabled: true
+    allowedNamespaceLabels:
+      - key: kubernetes.io/metadata.name
+        values: [airbyte]
 
 frontend: # the web UI (dashboard)
   replicaCount: 1
@@ -430,6 +450,8 @@ frontend: # the web UI (dashboard)
 
 gateway:
   replicaCount: 1
+  metrics:
+    enabled: true
   route:
     # The public entry point, and now rendered BY THE CHART. This replaces the
     # pair of HTTPRoute manifests this directory used to carry: the umbrella
@@ -640,6 +662,25 @@ authenticator:
     # Secret the seeder reads it back from at seed time
     # (src/ingestion/tools/seed/seed-stand.sh).
     defaultTenantId: "3f1d8f4e-6c2a-4a9b-91d7-8e5c0b2a7f36"
+
+  serviceTokens:
+    services:
+      insight-v3:
+        public_keys:
+          - |
+            -----BEGIN PUBLIC KEY-----
+            MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPvRoXyW9WN+wJ8GH109sUNUhYZo5
+            egJf87hDVtRmdWgogXBRdgfv8H/AiVuugCN9JxplVsKbPVqlHLgLgE9dag==
+            -----END PUBLIC KEY-----
+        roles: ["service"]
+
+insightV3Core:
+  serviceKey:
+    secret: insight-v3-service-key
+  alerts:
+    enabled: true
+    redis:
+      host: redis-master.redis.svc.cluster.local
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Identity Resolution — the only identity service, plus its two CronJobs

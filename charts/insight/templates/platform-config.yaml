@@ -46,6 +46,7 @@ data:
   MARIADB_HOST:     {{ include "insight.mariadb.host" .     | quote }}
   MARIADB_PORT:     {{ include "insight.mariadb.port" .     | quote }}
   MARIADB_DATABASE: {{ include "insight.mariadb.database" . | quote }}
+  MARIADB_V3_DATABASE: {{ .Values.insightV3Core.databaseName | quote }}
   MARIADB_USERNAME: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}
 
   # ─── Redis ───

@@ -74,6 +74,12 @@ def test_a_failure_is_read_rather_than_retried(template: str) -> None:
     assert "backoffLimit: 0" in body, f"{template} retries a deterministic failure"
 
 
+def test_the_seed_job_leaves_clickhouse_access_to_the_chart() -> None:
+    body = (SEED_DIR / "seed-job.yaml.tpl").read_text(encoding="utf-8")
+
+    assert '- name: CLICKHOUSE_PROVISION_ACCESS\n              value: "false"' in body
+
+
 def test_the_destination_reads_its_records_from_the_traces_file() -> None:
     """The redirect IS the mechanism: a Pod cannot otherwise give it stdin.
 
