@@ -2085,7 +2085,8 @@ test_stand_write_env() {
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_TOKEN "${SQL_API_TOKEN:?SQL_API_TOKEN is required with SQL_API_ENABLED=true}"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
   fi
-  if [[ "${MCP_ENABLED:-false}" == "true" ]]; then
+  # INVARIANT: on by default; the scoring tests read the v3 MCP discovery path.
+  if [[ "${MCP_ENABLED:-true}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" MCP_ENABLED "true"
     update_env_var "$TEST_STAND_ENV_FILE" MCP_PUBLIC_URL "$(test_stand_origin)"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
