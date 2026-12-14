@@ -181,7 +181,7 @@ AIRBYTE_RELEASE  ?= airbyte
 AIRBYTE_VERSION  ?= 1.9.2
 
 ARGO_RELEASE     ?= argo-workflows
-ARGO_VERSION     ?= 1.0.13
+ARGO_VERSION     ?= 1.0.22
 ARGO_RBAC_TMPL   ?= bootstrap/argo-rbac.yaml.template
 ARGO_WORKFLOW_SA ?= argo-workflow
 
