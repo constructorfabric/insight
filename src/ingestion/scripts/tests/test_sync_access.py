@@ -145,7 +145,7 @@ def test_a_missing_sync_password_stops_provisioning() -> None:
 
 
 def _provision_with_memory_metrics(
-    tmp_path: Path, metrics: str, *, cluster: bool = False, total: str = ""
+    tmp_path: Path, metrics: str, *, cluster: bool = False, total: str = "", extra_env: dict[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     bodies = tmp_path / "bodies"
     bin_dir = tmp_path / "bin"
@@ -171,6 +171,7 @@ def _provision_with_memory_metrics(
         "CLICKHOUSE_SYNC_USER": "sync_fixture",
         "CLICKHOUSE_SYNC_PASSWORD": "sync-fixture",
         "CLICKHOUSE_SYNC_TOTAL_MEMORY_BYTES": total,
+        **(extra_env or {}),
     }
     result = subprocess.run(
         ["bash", str(SCRIPTS / "bootstrap-db/provision-sync-access.sh")],
@@ -221,3 +222,21 @@ def test_an_explicit_sync_total_skips_the_server_memory_check(tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
     assert all("system.server_settings" not in statement for statement in statements)
     assert "max_memory_usage_for_user = 12345 CONST" in statements[0]
+
+
+@pytest.mark.parametrize(
+    ("extra_env", "granted"),
+    [({"CLICKHOUSE_DESTINATION_DATABASE": "default"}, "default"), ({}, "insight")],
+    ids=["named", "app-database"],
+)
+def test_the_sync_user_may_create_and_drop_tables_in_the_destination_database(
+    tmp_path: Path, extra_env: dict[str, str], granted: str
+) -> None:
+    result, statements = _provision_with_memory_metrics(tmp_path, "", total="12345", extra_env=extra_env)
+
+    assert result.returncode == 0, result.stderr
+    expected = (
+        "GRANT CREATE DATABASE, SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, TRUNCATE "
+        f"ON `{granted}`.* TO `sync_fixture`"
+    )
+    assert expected in statements, f"should grant the destination database {granted!r}"

@@ -187,6 +187,8 @@ true
 {{- end }}
 - name: CLICKHOUSE_SYNC_USER
   value: {{ include "insight.clickhouse.syncUser" . | quote }}
+- name: CLICKHOUSE_DESTINATION_DATABASE
+  value: {{ include "insight.clickhouse.destinationDatabase" . | quote }}
 - name: CLICKHOUSE_SYNC_PASSWORD
   valueFrom:
     secretKeyRef:

@@ -269,3 +269,18 @@ def test_the_destination_database_can_be_named(chart_dependencies: None) -> None
     )
 
     assert found == {DESTINATION_DATABASE[0]: "bronze_default"}
+
+
+@pytest.mark.parametrize("template", DDL_JOBS)
+@pytest.mark.parametrize(
+    "overrides",
+    [BASE, CLUSTERED, [*CLUSTERED, "--set", "ingestion.reconcile.destinationDatabase=bronze_default"]],
+    ids=["standalone", "clustered", "named"],
+)
+def test_the_sync_user_is_granted_the_database_the_destination_writes(
+    chart_dependencies: None, template: str, overrides: list[str]
+) -> None:
+    destination = _values(_render(RECONCILE, overrides), DESTINATION_DATABASE)[DESTINATION_DATABASE[0]]
+    granted = _values(_render(template, overrides), ("CLICKHOUSE_DESTINATION_DATABASE",))
+
+    assert granted == {"CLICKHOUSE_DESTINATION_DATABASE": destination}, f"{template} grants a different database"

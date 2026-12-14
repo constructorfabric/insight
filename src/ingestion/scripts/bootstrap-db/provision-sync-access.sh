@@ -72,6 +72,9 @@ fi
 password="$(ch_string_literal "${CLICKHOUSE_SYNC_PASSWORD}")"
 database="${CLICKHOUSE_DATABASE//\\/\\\\}"
 database="${database//\`/\\\`}"
+destination="${CLICKHOUSE_DESTINATION_DATABASE:-$CLICKHOUSE_DATABASE}"
+destination="${destination//\\/\\\\}"
+destination="${destination//\`/\\\`}"
 settings="max_memory_usage_for_user = $total CONST, memory_usage_overcommit_max_wait_microseconds = 0"
 if [[ -n "$per_query" ]]; then
   spill=$((per_query / 2))
@@ -96,6 +99,9 @@ dbt_access="$table_access, CREATE VIEW, DROP VIEW, TRUNCATE"
 # INVARIANT: destination-clickhouse sends CREATE DATABASE IF NOT EXISTS for its namespace at
 # the start of every sync, and ClickHouse checks the grant before it checks that the database exists.
 printf 'GRANT CREATE DATABASE, %s, TRUNCATE ON bronze_*.* TO `%s`' "$table_access" "$user" | _ch_http_query
+# INVARIANT: the Bronze destination logs in as this user and creates and drops its connection-check
+# table in its own database; in cluster mode that database is `default`, not the app database.
+printf 'GRANT CREATE DATABASE, %s, TRUNCATE ON `%s`.* TO `%s`' "$table_access" "$destination" "$user" | _ch_http_query
 for target in staging silver identity "$database"; do
   printf 'GRANT %s ON `%s`.* TO `%s`' "$dbt_access" "$target" "$user" | _ch_http_query
 done
