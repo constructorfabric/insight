@@ -239,11 +239,15 @@ const THREE_ROLES = roster(
   ],
 );
 
-const MANAGER_FILTER_ON_ONLY_IC: ScoreList = {
-  ...ONLY_IC,
+const MANAGER_FILTER: ScoreList = {
+  ...THREE_ROLES,
   role: MANAGER_ROLE,
-  people: [{ ...ONLY_IC.people[1]!, is_additional: true }],
-  scored: 1,
+  people: [
+    { ...THREE_ROLES.people[1]!, rank: 1 },
+    { ...THREE_ROLES.people[0]!, is_additional: true, score: 48, band: "Developing", rank: 2 },
+    { ...THREE_ROLES.people[3]!, main_role: null, is_additional: true, score: 39, band: "Developing", rank: 3 },
+  ],
+  scored: 3,
 };
 
 function roleStory(list: ScoreList, visibleSet: ScoreList = list): ListStory {
@@ -289,7 +293,7 @@ export const IcAndPm: ListStory = roleStory(IC_AND_PM);
 
 export const ThreeRoles: ListStory = roleStory(THREE_ROLES);
 
-export const AdditionalRoleFilter: ListStory = roleStory(MANAGER_FILTER_ON_ONLY_IC, ONLY_IC);
+export const AdditionalRoleFilter: ListStory = roleStory(MANAGER_FILTER, THREE_ROLES);
 
 export const PersonScore: ListStory = {
   render: () => (

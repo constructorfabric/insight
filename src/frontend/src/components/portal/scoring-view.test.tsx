@@ -1146,6 +1146,55 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Bea Example")).toBeInTheDocument();
   });
 
+  it("keeps the Main role column under a role filter and shows the main role of each person there", () => {
+    const full = visibleSet(
+      [IC, MANAGER_CHIP],
+      [
+        [MANAGER, "Ada Example", MANAGER_CHIP],
+        [REPORT, "Bea Example", IC],
+        ["00000000-0000-4000-8000-000000000003", "Cy Example", IC],
+      ],
+    );
+    const narrowed: ScoreList = {
+      ...full,
+      role: MANAGER_CHIP,
+      people: [
+        full.people[0]!,
+        { ...full.people[1]!, is_additional: true },
+        { ...full.people[2]!, main_role: null, is_additional: true },
+      ],
+    };
+    mocks.roster = loaded(full);
+    mocks.filtered = loaded(narrowed);
+    portalRouter.set({ role: MANAGER_ROLE });
+    render(<ScoringScreen person={MANAGER} />);
+
+    const cells = (name: string) => within(screen.getByText(name).closest("tr")!).getAllByRole("cell");
+
+    expect(screen.getByRole("columnheader", { name: "Main role" })).toBeInTheDocument();
+    expect(cells("Ada Example")[0]).toHaveTextContent(/^Ada Example$/);
+    expect(cells("Ada Example")[1]).toHaveTextContent(/^Manager$/);
+    expect(cells("Bea Example")[0]).toHaveTextContent(/^Bea Example$/);
+    expect(cells("Bea Example")[1]).toHaveTextContent(/^IC$/);
+    expect(cells("Cy Example")[1]).toHaveTextContent(/^—$/);
+  });
+
+  it("names the column Main role when no role filter is on", () => {
+    mocks.roster = loaded(
+      visibleSet(
+        [IC, MANAGER_CHIP],
+        [
+          [MANAGER, "Ada Example", MANAGER_CHIP],
+          [REPORT, "Bea Example", IC],
+        ],
+      ),
+    );
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("columnheader", { name: "Main role" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Role" })).not.toBeInTheDocument();
+  });
+
   it("shows All and the filtered role when nobody in the visible set has a main role", () => {
     const full = visibleSet(
       [IC, MANAGER_CHIP],

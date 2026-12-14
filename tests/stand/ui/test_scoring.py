@@ -167,8 +167,17 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
         page = browser_page_for("dev_lead")
         PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
         page.get_by_role("tab", name="Manager").click()
+        filtered = lead.client.get(v3_path("/v1/scoring"), params={"role": manager})
+        assert filtered.status_code == 200, filtered.text[:400]
+        lead_row = next(
+            row for row in filtered.json()["people"] if row["person_id"] == lead.person.uuid
+        )
+        assert lead_row["is_additional"] is True, lead_row
+        main_role = (lead_row["main_role"] or {}).get("name", "—")
+        assert main_role != "Manager", lead_row
+        expect(page.get_by_role("columnheader", name="Main role")).to_be_visible()
         row = page.get_by_role("row").filter(has_text=lead.person.display_name)
-        expect(row.get_by_text("Additional role")).to_be_visible()
+        expect(row.get_by_role("cell").nth(1)).to_have_text(main_role)
 
         page.get_by_role("tab", name="All").click()
         page.get_by_role("button", name=lead.person.display_name).click()

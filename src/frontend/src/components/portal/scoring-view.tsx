@@ -175,7 +175,7 @@ export function ScoreListView({
             <thead className="bg-muted/40 text-left">
               <tr>
                 <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
-                <th className="px-3 py-2 font-medium">{t("scoring.role")}</th>
+                <th className="px-3 py-2 font-medium">{t("scoring.main_role")}</th>
                 <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
                 <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
                 {list.show_ranks ? (
@@ -198,9 +198,6 @@ export function ScoreListView({
                     <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
                       {row.name}
                     </button>
-                    {row.is_additional ? (
-                      <span className="ml-2 text-xs text-muted-foreground">{t("scoring.additional")}</span>
-                    ) : null}
                   </td>
                   <td className="px-3 py-2">{row.main_role?.name ?? "—"}</td>
                   <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
