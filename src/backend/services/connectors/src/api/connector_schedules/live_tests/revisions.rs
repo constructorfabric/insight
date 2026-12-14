@@ -10,6 +10,7 @@ pub(super) async fn arrange_schedule(
     crons: Value,
 ) -> Result<Model, Box<dyn std::error::Error>> {
     Ok(ActiveModel {
+        insight_tenant_id: Set(TENANT.id()),
         connector: Set(connector.to_owned()),
         source_id: Set("main".to_owned()),
         crons: Set(crons),
@@ -24,10 +25,14 @@ pub(super) async fn arrange_schedule(
 }
 
 async fn assert_unchanged(db: &DatabaseConnection, before: &Model) -> R {
-    let after = Entity::find_by_id((before.connector.clone(), before.source_id.clone()))
-        .one(db)
-        .await?
-        .ok_or("unchanged row missing")?;
+    let after = Entity::find_by_id((
+        before.insight_tenant_id,
+        before.connector.clone(),
+        before.source_id.clone(),
+    ))
+    .one(db)
+    .await?
+    .ok_or("unchanged row missing")?;
     assert_eq!(after, *before);
     Ok(())
 }
@@ -124,7 +129,7 @@ async fn clearing_revision_zero_never_writes_and_refuses_an_existing_row() -> R 
     assert_eq!(json["revision"], 0);
     assert!(json["requested"].is_null());
     assert!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?
             .is_none()
@@ -166,7 +171,7 @@ async fn reordered_crons_advance_the_revision_and_preserve_the_requested_order()
         assert_eq!(status, StatusCode::OK);
         assert_eq!(response["revision"], revision + 1);
         assert_eq!(response["requested"]["crons"], json!(crons));
-        let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+        let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?
             .ok_or("stored row missing")?;

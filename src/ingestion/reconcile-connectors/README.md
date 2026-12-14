@@ -146,9 +146,10 @@ The chart runs reconcile with `ingestion.templates.enabled: true` and supplies
 the schedule database environment. Reconcile and adopt read one complete
 snapshot per pass from the connectors service's MariaDB database (configured by
 `connectors.databaseName`, default `connectors`). The frozen
-`connector_schedule_requests_v1` view supplies `connector`, `source_id`, `revision`
-and `crons`, including empty-array clears. The exact `(connector, source_id)` pair
-selects a request. Precedence is nonempty request → Secret annotation → descriptor
+`connector_schedule_requests_v3` view supplies `insight_tenant_id`, `connector`,
+`source_id`, `revision`, `crons` and `resources`, including empty-array clears.
+Reconcile reads only the rows of `INSIGHT_TENANT_ID`. The exact
+`(connector, source_id)` pair selects a request in that tenant. Precedence is nonempty request → Secret annotation → descriptor
 schedule → `0 0 * * *`. Without the schedule database environment, no database is
 read and the deployment schedule applies.
 
@@ -172,7 +173,7 @@ when a saved schedule wins with origin `api`. The connectors service uses it to
 restore the deployment schedule when an admin clears a request.
 
 Immediately before each live apply, `python/apply_connector_schedule.py` takes
-`GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<connector>/<source_id>'), 256), 60)` on the
+`GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<tenant>/<connector>/<source_id>'), 256), 60)` on the
 connectors database, reads that instance's saved schedule freshly, renders the
 final schedule fields and invokes `kubectl apply`. One process holds that database
 connection until apply completes, then releases the lock on that connection. These apply
@@ -223,9 +224,9 @@ in-process gateway uses a 60-second request timeout; its cancellation leaves the
 with its request tracing span through confirmation and release.
 
 The dedicated MariaDB account has a default role with SELECT on
-`<connectors.databaseName>.connector_schedule_requests_v1`, DELETE on
+`<connectors.databaseName>.connector_schedule_requests_v3`, DELETE on
 `<connectors.databaseName>.connector_schedules` and column-level SELECT on
-`connector` and `source_id` for the delete predicate. The grant check accepts only
+`insight_tenant_id`, `connector` and `source_id` for the delete predicate. The grant check accepts only
 this set; the deploy hook adds missing grants to a compatible existing role.
 The chart hook at weight 15 provisions the account after
 the connectors service's migration hook at weight 10. Its default username is

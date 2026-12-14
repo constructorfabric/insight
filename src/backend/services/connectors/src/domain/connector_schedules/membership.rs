@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Error, Instance};
+use super::{Error, Instance, Tenant};
 
 const CONFIGURED_INSTANCE_SQL: &str = "SELECT connector \
     FROM ingestion_history.sync_events \
@@ -8,7 +8,8 @@ const CONFIGURED_INSTANCE_SQL: &str = "SELECT connector \
         FROM ingestion_history.sync_events WHERE event = 'sweep.completed' \
         ORDER BY ts DESC LIMIT 1) AS latest_completed_pass \
     WHERE event = 'connector.configured' AND tick_id = completed_tick \
-        AND connector = ? AND source_id = ?";
+        AND connector = ? AND source_id = ? AND tenant_id = ? \
+    ORDER BY ts DESC LIMIT 1";
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct ConfiguredInstanceRecord {
@@ -17,34 +18,14 @@ struct ConfiguredInstanceRecord {
 
 pub(super) async fn require(
     ch: &insight_clickhouse::Client,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<(), Error> {
-    find(ch, instance, None).await
-}
-
-pub(super) async fn require_for_tenant(
-    ch: &insight_clickhouse::Client,
-    instance: &Instance,
-    tenant: &str,
-) -> Result<(), Error> {
-    find(ch, instance, Some(tenant)).await
-}
-
-async fn find(
-    ch: &insight_clickhouse::Client,
-    instance: &Instance,
-    tenant: Option<&str>,
-) -> Result<(), Error> {
-    let tenant_predicate = tenant.map_or("", |_| "AND tenant_id = ?");
-    let sql = format!("{CONFIGURED_INSTANCE_SQL} {tenant_predicate} ORDER BY ts DESC LIMIT 1");
-    let mut query = ch
-        .system_query(&sql)
+    let record = ch
+        .system_query(CONFIGURED_INSTANCE_SQL)
         .bind(instance.connector.as_str())
-        .bind(instance.source_id.as_str());
-    if let Some(tenant) = tenant {
-        query = query.bind(tenant);
-    }
-    let record = query
+        .bind(instance.source_id.as_str())
+        .bind(tenant.to_string())
         .fetch_optional::<ConfiguredInstanceRecord>()
         .await?
         .ok_or_else(|| Error::NotFound {

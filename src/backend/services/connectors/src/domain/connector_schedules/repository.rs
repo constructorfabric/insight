@@ -5,18 +5,24 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{Change, Error, Instance, Resources, Revision};
+use super::{Change, Error, Instance, Resources, Revision, Tenant};
 use crate::infra::db::entities::connector_schedules::{ActiveModel, Column, Entity, Model};
 
 pub(super) async fn read(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<Option<Model>, Error> {
-    bounded(read_row(db, instance)).await
+    bounded(read_row(db, tenant, instance)).await
 }
 
-async fn read_row(db: &DatabaseConnection, instance: &Instance) -> Result<Option<Model>, Error> {
+async fn read_row(
+    db: &DatabaseConnection,
+    tenant: Tenant,
+    instance: &Instance,
+) -> Result<Option<Model>, Error> {
     Ok(Entity::find()
+        .filter(Column::InsightTenantId.eq(tenant.id()))
         .filter(Column::Connector.eq(instance.connector.as_str()))
         .filter(Column::SourceId.eq(instance.source_id.as_str()))
         .one(db)
@@ -25,22 +31,24 @@ async fn read_row(db: &DatabaseConnection, instance: &Instance) -> Result<Option
 
 pub(super) async fn write(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
     expected: Revision,
     change: Change,
     caller: Uuid,
 ) -> Result<Option<Model>, Error> {
-    bounded(write_row(db, instance, expected, change, caller)).await
+    bounded(write_row(db, tenant, instance, expected, change, caller)).await
 }
 
 async fn write_row(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
     expected: Revision,
     change: Change,
     caller: Uuid,
 ) -> Result<Option<Model>, Error> {
-    let current = read(db, instance).await?;
+    let current = read(db, tenant, instance).await?;
     let revision = current.as_ref().map_or(0, |row| row.revision);
     if expected.0 != revision {
         return Err(Error::Stale(revision));
@@ -71,6 +79,7 @@ async fn write_row(
     let revision = expected.0.checked_add(1).ok_or(Error::RevisionExhausted)?;
     let previous_schedule = current.as_ref().filter(|_| !schedule_change);
     let row = Model {
+        insight_tenant_id: tenant.id(),
         connector: instance.connector.as_str().to_owned(),
         source_id: instance.source_id.as_str().to_owned(),
         crons: serde_json::json!(crons),
@@ -85,6 +94,7 @@ async fn write_row(
             .map_or_else(|| Utc::now().trunc_subsecs(3), |row| row.updated_at),
     };
     let active = ActiveModel {
+        insight_tenant_id: Set(row.insight_tenant_id),
         connector: Set(row.connector.clone()),
         source_id: Set(row.source_id.clone()),
         crons: Set(row.crons.clone()),
@@ -98,39 +108,43 @@ async fn write_row(
         match Entity::insert(active).exec(db).await {
             Ok(_) => return Ok(Some(row)),
             Err(error) if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
-                return Err(stale(db, instance).await?);
+                return Err(stale(db, tenant, instance).await?);
             }
             Err(error) => return Err(error.into()),
         }
     }
     let result = Entity::update_many()
         .set(active)
+        .filter(Column::InsightTenantId.eq(tenant.id()))
         .filter(Column::Connector.eq(instance.connector.as_str()))
         .filter(Column::SourceId.eq(instance.source_id.as_str()))
         .filter(Column::Revision.eq(expected.0))
         .exec(db)
         .await?;
     if result.rows_affected != 1 {
-        return Err(stale(db, instance).await?);
+        return Err(stale(db, tenant, instance).await?);
     }
     Ok(Some(row))
 }
 
 pub(super) async fn restore(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
     previous: Option<Model>,
 ) -> Result<(), Error> {
-    bounded(restore_row(db, instance, previous)).await
+    bounded(restore_row(db, tenant, instance, previous)).await
 }
 
 async fn restore_row(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
     previous: Option<Model>,
 ) -> Result<(), Error> {
     let Some(previous) = previous else {
         Entity::delete_many()
+            .filter(Column::InsightTenantId.eq(tenant.id()))
             .filter(Column::Connector.eq(instance.connector.as_str()))
             .filter(Column::SourceId.eq(instance.source_id.as_str()))
             .exec(db)
@@ -140,6 +154,7 @@ async fn restore_row(
     let active: ActiveModel = previous.into();
     let result = Entity::update_many()
         .set(active.reset_all())
+        .filter(Column::InsightTenantId.eq(tenant.id()))
         .filter(Column::Connector.eq(instance.connector.as_str()))
         .filter(Column::SourceId.eq(instance.source_id.as_str()))
         .exec(db)
@@ -158,8 +173,12 @@ async fn bounded<T>(
         .map_err(|_| sea_orm::DbErr::Custom("schedule database operation timed out".to_owned()))?
 }
 
-async fn stale(db: &DatabaseConnection, instance: &Instance) -> Result<Error, Error> {
-    let current = read(db, instance).await?;
+async fn stale(
+    db: &DatabaseConnection,
+    tenant: Tenant,
+    instance: &Instance,
+) -> Result<Error, Error> {
+    let current = read(db, tenant, instance).await?;
     Ok(Error::Stale(current.map_or(0, |row| row.revision)))
 }
 

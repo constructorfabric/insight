@@ -79,7 +79,7 @@ async fn pods_report_placement_and_previous_container_oom() -> Result<()> {
     assert_eq!(pending.status, "queued");
     assert_eq!(failed.reason.as_deref(), Some("pod_oom"));
 
-    let mut cluster = crate::infra::cluster::Cluster::new(client, "example", "example-tenant");
+    let mut cluster = crate::infra::cluster::Cluster::new(client, "example");
     cluster.airbyte_namespace = "example-airbyte".into();
     let app = AppState {
         db: sea_orm::MockDatabase::new(sea_orm::DbBackend::MySql).into_connection(),

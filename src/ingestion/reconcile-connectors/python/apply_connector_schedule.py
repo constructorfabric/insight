@@ -13,7 +13,7 @@ import connector_suspension as suspension
 import yaml
 from instance_resources import AIRBYTE_MANAGED, InstanceResources, render_resources
 from read_connector_schedules import ScheduleReadError, validate_response
-from schedule_database import connect
+from schedule_database import connect, install_tenant
 from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
 
 if TYPE_CHECKING:
@@ -87,6 +87,7 @@ def deploy(
 
 def deploy_schedule(
     connection: pymysql.Connection,
+    tenant: bytes,
     connector: str,
     source_id: str,
     manifest: str,
@@ -98,7 +99,7 @@ def deploy_schedule(
     metadata = document["metadata"]
     job = suspension.cronworkflow(metadata["namespace"], metadata["name"])
     if job is None:
-        state = suspension.read(connection, connector, source_id)
+        state = suspension.read(connection, tenant, connector, source_id)
         document["spec"]["suspend"] = state.effective
         metadata.setdefault("annotations", {}).update({suspension.MANAGED: "true", suspension.CHOICE: state.choice})
         create(render_resources(yaml.safe_dump(document, sort_keys=False), requested, defaults, cron=True))
@@ -109,13 +110,14 @@ def deploy_schedule(
         and manages_airbyte_sizes(manifest)
     )
     rendered = render_resources(manifest, requested, defaults, cron=True, managed=clear)
-    suspension.sync(connection, connector, source_id, job, yaml.safe_load(rendered))
+    suspension.sync(connection, tenant, connector, source_id, job, yaml.safe_load(rendered))
     if clear and connection_id is not None:
         clear_airbyte_sizes(connection_id)
 
 
 def locked_apply(
     connection: pymysql.Connection,
+    tenant: bytes,
     connector: str,
     source_id: str,
     manifest: str,
@@ -125,15 +127,20 @@ def locked_apply(
     connection_id: str | None,
     catalog_generation: str | None = None,
 ) -> bool:
-    with cutover_lock(connection), instance_lock(connection, connector, source_id), connection.cursor() as cursor:
-        if submit and suspension.read(connection, connector, source_id).technical:
+    with (
+        cutover_lock(connection),
+        instance_lock(connection, tenant, connector, source_id),
+        connection.cursor() as cursor,
+    ):
+        if submit and suspension.read(connection, tenant, connector, source_id).technical:
             return False
         cursor.execute(
             "SELECT connector, source_id, revision, "
             "CASE WHEN OCTET_LENGTH(crons) <= 4096 THEN crons ELSE NULL END, "
             "CASE WHEN OCTET_LENGTH(resources) > 1024 THEN 'null' ELSE resources END "
-            "FROM connector_schedule_requests_v2 WHERE connector = %s AND source_id = %s",
-            (connector, source_id),
+            "FROM connector_schedule_requests_v3 "
+            "WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s",
+            (tenant, connector, source_id),
         )
         rows = cursor.fetchall()
         entries = [dict(connector=c, source_id=s, revision=r, crons=json.loads(raw)) for c, s, r, raw, _ in rows]
@@ -144,9 +151,9 @@ def locked_apply(
             deploy(manifest, requested, defaults, submit=True, connection_id=connection_id)
         else:
             if catalog_generation:
-                suspension.mark_catalog_ready(connection, connector, source_id, catalog_generation)
+                suspension.mark_catalog_ready(connection, tenant, connector, source_id, catalog_generation)
             rendered = render_schedule(manifest, schedules[0].crons if schedules else ())
-            deploy_schedule(connection, connector, source_id, rendered, requested, defaults, connection_id)
+            deploy_schedule(connection, tenant, connector, source_id, rendered, requested, defaults, connection_id)
         return True
 
 
@@ -164,9 +171,11 @@ def run(
     if not any(key.startswith("CONNECTOR_SCHEDULES_DB_") for key in env):
         deploy(manifest, InstanceResources(), defaults, submit=submit, connection_id=connection_id)
         return True
+    tenant = install_tenant(env)
     with connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
         return locked_apply(
             connection,
+            tenant,
             connector,
             source_id,
             manifest,

@@ -2,7 +2,7 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use uuid::Uuid;
 
 use super::dto::{ScheduleResponse, SuspensionState};
-use super::{Error, Instance, apply};
+use super::{Error, Instance, Tenant, apply};
 
 #[derive(Debug, Default)]
 pub(super) struct Suspension {
@@ -55,6 +55,7 @@ impl Suspension {
 
 pub(super) async fn read(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<Suspension, Error> {
     let row = db
@@ -69,8 +70,10 @@ pub(super) async fn read(
                      AS UNSIGNED) AS technical
              FROM (SELECT 1 AS id) AS scope
              LEFT JOIN connector_cutover_pause p ON p.id = scope.id
-             LEFT JOIN connector_suspensions s ON s.connector = ? AND s.source_id = ?",
+             LEFT JOIN connector_suspensions s
+                 ON s.insight_tenant_id = ? AND s.connector = ? AND s.source_id = ?",
             [
+                tenant.id().into(),
                 instance.connector.as_str().into(),
                 instance.source_id.as_str().into(),
             ],
@@ -87,6 +90,7 @@ pub(super) async fn read(
 
 pub(super) async fn save(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
     state: &mut Suspension,
     manual: bool,
@@ -97,11 +101,12 @@ pub(super) async fn save(
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
         "INSERT INTO connector_suspensions
-             (connector, source_id, manual_paused, manual_revision, legacy_paused)
-         VALUES (?, ?, ?, ?, ?)
+             (insight_tenant_id, connector, source_id, manual_paused, manual_revision, legacy_paused)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE manual_paused = VALUES(manual_paused),
              manual_revision = VALUES(manual_revision), legacy_paused = VALUES(legacy_paused)",
         [
+            tenant.id().into(),
             instance.connector.as_str().into(),
             instance.source_id.as_str().into(),
             manual.into(),

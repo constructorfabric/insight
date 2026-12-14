@@ -64,7 +64,7 @@ async fn refusing_resource_settings_restores_the_row_and_keeps_the_live_schedule
     let mut expected_live: Value = serde_json::from_str(&case.sync_resources)?;
     expected_live["dbt_cpu_millis"] = json!(1200);
     assert_eq!(saved["resources"]["live"], expected_live);
-    let before = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let before = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?;
     let workflow = h.workflow.object().await;
@@ -79,7 +79,7 @@ async fn refusing_resource_settings_restores_the_row_and_keeps_the_live_schedule
             .as_str()
             .is_some_and(|v| v.contains("resources were not changed"))
     );
-    let after = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let after = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?;
     assert_eq!(after, before);

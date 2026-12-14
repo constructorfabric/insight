@@ -48,7 +48,7 @@ async fn removed_reset_pool_exhaustion_leaves_the_schedule_unchanged(db: &Databa
     assert!(h.workflow.patches().await.is_empty());
     drop(connections);
     assert!(
-        Entity::find_by_id((connector, "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector, "main".to_owned()))
             .one(db)
             .await?
             .is_none()
@@ -105,7 +105,7 @@ async fn pool_exhaustion_leaves_the_schedule_unchanged(
     crate::domain::connector_schedules::save_hooks::remove(&connector);
     drop(connections);
     assert!(
-        Entity::find_by_id((connector, "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector, "main".to_owned()))
             .one(db)
             .await?
             .is_none(),

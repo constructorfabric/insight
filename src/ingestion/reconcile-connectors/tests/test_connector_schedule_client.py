@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
+from uuid import UUID
 
 import pytest
 
@@ -17,7 +18,9 @@ GOOD = {
     "version": 1,
     "schedules": [{"connector": "example", "source_id": "main", "revision": 7, "crons": ["0 3 * * *", "0 15 * * *"]}],
 }
+TENANT = UUID("a0000000-0000-4000-8000-000000000001")
 ENV = {
+    "INSIGHT_TENANT_ID": str(TENANT),
     "CONNECTOR_SCHEDULES_DB_HOST": "example-db",
     "CONNECTOR_SCHEDULES_DB_NAME": "connectors",
     "CONNECTOR_SCHEDULES_DB_USER": "example_reader",
@@ -38,8 +41,8 @@ def test_reads_the_complete_snapshot_with_parameterized_bounded_sql(database: Ma
         ],
     }
     sql, parameters = database.execute.call_args.args
-    assert "FROM connector_schedule_requests_v1" in sql
-    assert sql.count("%s") == 2 and parameters == (4096, 10001)
+    assert "FROM connector_schedule_requests_v3 WHERE insight_tenant_id = %s" in sql
+    assert sql.count("%s") == 3 and parameters == (4096, TENANT.bytes, 10001)
     options = pymysql.connect.call_args.kwargs
     assert options["connect_timeout"] == 5 and options["read_timeout"] == options["write_timeout"] == 15
     assert options["init_command"] == "SET SESSION max_statement_time=10"
@@ -138,6 +141,7 @@ def test_any_bad_entry_refuses_the_whole_response(body: object) -> None:
 @pytest.mark.parametrize(
     "name",
     [
+        "INSIGHT_TENANT_ID",
         "CONNECTOR_SCHEDULES_DB_HOST",
         "CONNECTOR_SCHEDULES_DB_NAME",
         "CONNECTOR_SCHEDULES_DB_USER",
@@ -152,6 +156,12 @@ def test_reads_require_every_environment_value(database: MagicMock, name: str, v
     else:
         env[name] = value
     assert client.read_schedules(env) == {"status": "unavailable", "reason": "schedule database read failed"}
+
+
+@pytest.mark.parametrize("tenant", ["example-tenant", "00000000-0000-0000-0000-000000000000"])
+def test_reads_refuse_a_tenant_that_is_not_a_real_uuid(database: MagicMock, tenant: str) -> None:
+    assert client.read_schedules({**ENV, "INSIGHT_TENANT_ID": tenant})["status"] == "unavailable"
+    database.execute.assert_not_called()
 
 
 def test_clear_tombstones_are_valid_requests() -> None:

@@ -559,8 +559,9 @@ Shape rules that the generated contract enforces:
 - `schedule` is the live CronWorkflow's crons, timezone, origin and suspension read in this
   request, verified against the instance identity. Origin accepts `api`, `annotation`, `descriptor`
   and `default`. A missing job gives a null schedule. A failed enrichment clears schedule fields
-  and sets `schedule_read_error`. Saved requests are read from `connector_schedules` without an
-  instance lock; their status is computed against the same live list, with no attempt record.
+  and sets `schedule_read_error`. Saved requests of the caller's tenant are read from
+  `connector_schedules` without an instance lock; their status is computed against the same
+  live list, with no attempt record.
 - **`as_of` and `checked_at` are different clocks and both are needed.** `as_of` is when the
   service computed the answer; `checked_at` is the newest sealed tick's own stamp — when the
   mover was last read. `as_of` dates the answer, `checked_at` dates the facts in it, and the

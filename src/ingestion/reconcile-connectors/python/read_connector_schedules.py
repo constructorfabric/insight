@@ -6,7 +6,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
-from schedule_database import connect
+from schedule_database import connect, install_tenant
 
 MAX_ROWS = 10000
 MAX_BYTES = 4 * 1024 * 1024
@@ -79,8 +79,9 @@ def read_schedules(env: Mapping[str, str]) -> dict[str, object]:
             cursor.execute(
                 "SELECT connector, source_id, revision, "
                 "CASE WHEN OCTET_LENGTH(crons) <= %s THEN crons ELSE NULL END AS crons "
-                "FROM connector_schedule_requests_v1 ORDER BY connector, source_id LIMIT %s",
-                (4096, MAX_ROWS + 1),
+                "FROM connector_schedule_requests_v3 WHERE insight_tenant_id = %s "
+                "ORDER BY connector, source_id LIMIT %s",
+                (4096, install_tenant(env), MAX_ROWS + 1),
             )
             rows = []
             size = 0

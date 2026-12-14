@@ -14,8 +14,6 @@ use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
 use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
 use toolkit_canonical_errors::CanonicalError;
-use toolkit_security::SecurityContext;
-use uuid::Uuid;
 
 use crate::domain::connector_health as connector_health_domain;
 use crate::infra::identity::IdentityClient;
@@ -55,11 +53,6 @@ pub(crate) async fn require_admin(
         return Ok(());
     }
     Err(denied())
-}
-
-fn hosts_caller_tenant(state: &AppState, ctx: &SecurityContext) -> bool {
-    let tenant = ctx.subject_tenant_id();
-    !tenant.is_nil() && Uuid::parse_str(&state.cluster.tenant_id).ok() == Some(tenant)
 }
 
 pub(crate) fn register_routes(

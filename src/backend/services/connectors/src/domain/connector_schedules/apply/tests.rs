@@ -1,5 +1,5 @@
 use super::*;
-use crate::infra::cluster_stub::{Scenario, Stub};
+use crate::infra::cluster_stub::{Scenario, Stub, TENANT};
 
 #[tokio::test]
 async fn suspension_retries_status_only_conflicts_including_noop() -> R {
@@ -89,8 +89,8 @@ async fn suspend(
     suspended: bool,
 ) -> Result<(Observation, bool), Error> {
     let cluster = stub.cluster.for_save();
-    let object = require_suspension_target(&cluster, instance).await?;
-    confirm_suspension(&cluster, instance, object, suspended, "test-choice").await
+    let object = require_suspension_target(&cluster, TENANT, instance).await?;
+    confirm_suspension(&cluster, TENANT, instance, object, suspended, "test-choice").await
 }
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -208,10 +208,23 @@ fn save_logs_each_accepted_patch_and_skips_unchanged_schedules() -> R {
             result = runtime.block_on(async {
                 let stub = Stub::start(scenario, "example-tracker", "main").await?;
                 let instance = Instance::parse("example-tracker", "main")?;
-                let (_, failure) =
-                    attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+                let (_, failure) = attempt(
+                    &stub.cluster,
+                    TENANT,
+                    &instance,
+                    &["0 6 * * *".to_owned()],
+                    7,
+                )
+                .await;
                 if failure.is_none() {
-                    attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+                    attempt(
+                        &stub.cluster,
+                        TENANT,
+                        &instance,
+                        &["0 6 * * *".to_owned()],
+                        7,
+                    )
+                    .await;
                 }
                 Ok::<(), Box<dyn std::error::Error>>(())
             });
@@ -250,8 +263,14 @@ async fn apply_reads_back_and_retries_a_version_conflict_once() -> R {
         )
         .await;
         let instance = Instance::parse("jira", "jira-main")?;
-        let (observation, error) =
-            attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+        let (observation, error) = attempt(
+            &stub.cluster,
+            TENANT,
+            &instance,
+            &["0 6 * * *".to_owned()],
+            7,
+        )
+        .await;
         assert!(error.is_none());
         assert_eq!(observation.live.ok_or("live")?.crons, ["0 6 * * *"]);
         let patches = stub.patches().await;
@@ -286,7 +305,14 @@ async fn refused_patches_keep_the_cluster_message_and_unverified_reads_are_expli
         let refused = matches!(scenario, Scenario::Refuse(_));
         let stub = Stub::start(scenario, "jira", "jira-main").await?;
         let instance = Instance::parse("jira", "jira-main")?;
-        let (_, error) = attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+        let (_, error) = attempt(
+            &stub.cluster,
+            TENANT,
+            &instance,
+            &["0 6 * * *".to_owned()],
+            7,
+        )
+        .await;
         let message = error.ok_or("missing failure")?;
         assert!(message.starts_with(expected));
         if refused {
@@ -301,17 +327,23 @@ async fn missing_jobs_keep_requests_and_only_resets_require_the_annotation() -> 
     for scenario in [Scenario::Missing, Scenario::AnnotationAbsent] {
         let stub = Stub::start(scenario, "jira", "jira-main").await?;
         let instance = Instance::parse("jira", "jira-main")?;
-        let (_, error) = attempt(&stub.cluster, &instance, &[], 7).await;
+        let (_, error) = attempt(&stub.cluster, TENANT, &instance, &[], 7).await;
         assert_eq!(
             error.is_some(),
             stub.cluster
-                .get(&instance.workflow_name("tenant01")?)
+                .get(&instance.workflow_name(&TENANT.to_string())?)
                 .await?
                 .is_some()
         );
         assert!(stub.patches().await.is_empty());
-        let (observed, error) =
-            attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+        let (observed, error) = attempt(
+            &stub.cluster,
+            TENANT,
+            &instance,
+            &["0 6 * * *".to_owned()],
+            7,
+        )
+        .await;
         assert!(error.is_none());
         if observed.live.is_some() {
             assert_eq!(stub.patches().await.len(), 1);
@@ -326,19 +358,19 @@ async fn saving_restores_the_request_and_clearing_restores_deployment() -> R {
     let instance = Instance::parse("jira", "jira-main")?;
     let crons = vec!["0 6 * * *".to_owned()];
     assert!(
-        attempt(&stub.cluster, &instance, &crons, 7)
+        attempt(&stub.cluster, TENANT, &instance, &crons, 7)
             .await
             .1
             .is_none()
     );
     stub.revert().await;
     assert!(
-        attempt(&stub.cluster, &instance, &crons, 7)
+        attempt(&stub.cluster, TENANT, &instance, &crons, 7)
             .await
             .1
             .is_none()
     );
-    let (restored, error) = attempt(&stub.cluster, &instance, &[], 7).await;
+    let (restored, error) = attempt(&stub.cluster, TENANT, &instance, &[], 7).await;
     assert!(error.is_none());
     assert_eq!(
         restored.live.ok_or("live")?.origin,
@@ -363,6 +395,7 @@ async fn refused_or_mismatched_resets_never_report_inherited_from_origin_alone()
         let now = chrono::Utc::now();
         let db = MockDatabase::new(DbBackend::MySql)
             .append_query_results([vec![Model {
+                insight_tenant_id: TENANT.id(),
                 connector: "example-tracker".to_owned(),
                 source_id: "main".to_owned(),
                 crons: serde_json::json!([]),
@@ -381,7 +414,7 @@ async fn refused_or_mismatched_resets_never_report_inherited_from_origin_alone()
             .append_exec_results([MockExecResult::default()])
             .into_connection();
         assert!(matches!(
-            stored(&db, &stub.cluster, &instance, false).await,
+            stored(&db, &stub.cluster, TENANT, &instance, false).await,
             Err(Error::NotChanged(_))
         ));
         assert_eq!(
@@ -402,8 +435,14 @@ fn a_lost_patch_response_is_confirmed_and_logged_once_from_the_previous_schedule
         result = runtime.block_on(async {
             let stub = Stub::start(Scenario::LostResponse, "example-tracker", "main").await?;
             let instance = Instance::parse("example-tracker", "main")?;
-            let (observed, failure) =
-                attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+            let (observed, failure) = attempt(
+                &stub.cluster,
+                TENANT,
+                &instance,
+                &["0 6 * * *".to_owned()],
+                7,
+            )
+            .await;
             assert!(failure.is_none(), "{failure:?}");
             assert_eq!(
                 observed.live.ok_or("confirmation missing")?.crons,
@@ -443,8 +482,14 @@ async fn accepted_or_unknown_patches_keep_the_request_when_confirmation_is_unava
     ] {
         let stub = Stub::start(scenario, "example-tracker", "main").await?;
         let instance = Instance::parse("example-tracker", "main")?;
-        let (observed, failure) =
-            attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+        let (observed, failure) = attempt(
+            &stub.cluster,
+            TENANT,
+            &instance,
+            &["0 6 * * *".to_owned()],
+            7,
+        )
+        .await;
         assert!(failure.is_none(), "{failure:?}");
         assert!(observed.read_error.is_some());
         assert!(observed.live.is_none());
@@ -461,8 +506,14 @@ async fn unknown_patches_are_fenced_before_rollback_or_confirmed_after_a_conflic
     for late_wins in [false, true] {
         let stub = Stub::start(Scenario::LatePatch(late_wins), "example-tracker", "main").await?;
         let instance = Instance::parse("example-tracker", "main")?;
-        let (observed, failure) =
-            attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+        let (observed, failure) = attempt(
+            &stub.cluster,
+            TENANT,
+            &instance,
+            &["0 6 * * *".to_owned()],
+            7,
+        )
+        .await;
         stub.finish_pending_patch().await;
         assert_eq!(failure.is_some(), !late_wins, "late wins: {late_wins}");
         let expected = if late_wins { "0 6 * * *" } else { "0 4 * * *" };

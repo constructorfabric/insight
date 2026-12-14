@@ -44,7 +44,7 @@ passes retry if that deadline expires. Only the dedicated credentials reach reco
 
 The idempotent account hook runs at weight 15, after the connectors service's
 migration at 10. Its default role permits exactly SELECT on
-`<connectors.databaseName>.connector_schedule_requests_v1`. An external database
+`<connectors.databaseName>.connector_schedule_requests_v3`. An external database
 administrator must allow the provisioning account to create this account and
 role, or provision the equivalent grants before deployment. The runtime account
 needs no base-table, write or DDL privileges.

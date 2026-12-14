@@ -36,7 +36,6 @@ impl Gear for ConnectorsGear {
             crate::infra::cluster::Cluster::new(
                 kube::Client::try_default().await?,
                 &config.namespace,
-                &config.tenant_id,
             )
         } else {
             crate::infra::cluster::Cluster::disabled()
@@ -102,13 +101,30 @@ impl RunnableCapability for ConnectorsGear {
 pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
     let config = extract_gear_config(app)?;
     let database_url = config.database_url()?;
+    let install_tenant = match config.tenant_id.as_str() {
+        "" => None,
+        raw => Some(
+            uuid::Uuid::parse_str(raw)
+                .map_err(|_| anyhow::anyhow!("gears.connectors.config.tenant_id must be a UUID"))?,
+        ),
+    }
+    .filter(|tenant| !tenant.is_nil());
     insight_migration::with_migration_session(
         database_url.expose_secret(),
         infra::db::MIGRATION_LOCK,
         infra::db::MIGRATION_LOCK_TIMEOUT,
         |db| async move {
             use sea_orm_migration::MigratorTrait;
+
+            use crate::migration::m20261211_000001_connector_tenant::{
+                claim_unowned, report_unowned,
+            };
+
             crate::migration::Migrator::up(&db, None).await?;
+            match install_tenant {
+                Some(tenant) => claim_unowned(&db, tenant).await?,
+                None => report_unowned(&db).await?,
+            }
             Ok(())
         },
     )

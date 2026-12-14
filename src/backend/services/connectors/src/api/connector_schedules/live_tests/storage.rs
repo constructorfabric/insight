@@ -31,8 +31,8 @@ async fn assert_view_contract(db: &DatabaseConnection, connector: &str) -> R {
 
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, 'main', '[]', 1, ?, UTC_TIMESTAMP(3))",
-        [connector.to_owned().into(), CALLER.into()],
+        "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, 'main', '[]', 1, ?, UTC_TIMESTAMP(3))",
+        [TENANT.id().into(), connector.to_owned().into(), CALLER.into()],
     ))
     .await?;
     let cleared = db.query_one_raw(Statement::from_sql_and_values(DatabaseBackend::MySql,
@@ -53,8 +53,9 @@ async fn assert_invalid_requests(db: &DatabaseConnection, connector: &str) -> R 
         let result = db
             .execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::MySql,
-                "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(3))",
+                "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))",
                 [
+                    TENANT.id().into(),
                     connector.to_owned().into(),
                     source.into(),
                     crons.into(),
@@ -66,8 +67,8 @@ async fn assert_invalid_requests(db: &DatabaseConnection, connector: &str) -> R 
         assert!(result.is_err(), "should reject: {source}");
         db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, '[]', 1, ?, UTC_TIMESTAMP(3))",
-            [connector.to_owned().into(), source.into(), CALLER.into()],
+            "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, '[]', 1, ?, UTC_TIMESTAMP(3))",
+            [TENANT.id().into(), connector.to_owned().into(), source.into(), CALLER.into()],
         ))
         .await?;
     }

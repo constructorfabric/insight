@@ -128,10 +128,18 @@ pub(super) fn context(
     subject: &str,
     scopes: &[&str],
 ) -> Result<SecurityContext, Box<dyn std::error::Error>> {
+    context_in(subject, scopes, Uuid::from_u128(2))
+}
+
+pub(super) fn context_in(
+    subject: &str,
+    scopes: &[&str],
+    tenant: Uuid,
+) -> Result<SecurityContext, Box<dyn std::error::Error>> {
     SecurityContext::builder()
         .subject_id(CALLER)
         .subject_type(subject)
-        .subject_tenant_id(Uuid::from_u128(2))
+        .subject_tenant_id(tenant)
         .token_scopes(scopes.iter().map(|s| (*s).to_owned()).collect())
         .build()
         .map_err(|e| format!("security context: {e:?}").into())

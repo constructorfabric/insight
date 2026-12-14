@@ -139,9 +139,9 @@ reconcile into Rust is Phase 2.
 
 | Concept | Identity | Notes |
 |---|---|---|
-| Connector instance | `(connector, source_id)` within the install's tenant | configured when the newest sealed sweep tick in `ingestion_history.sync_events` lists it, as the Connectors page reads it |
+| Connector instance | `(connector, source_id)` within one tenant | configured when the newest sealed sweep tick in `ingestion_history.sync_events` lists it, as the Connectors page reads it |
 | Instance CronWorkflow | `<connector>-<label>-<tenant8>-sync` | `label` is the source id without a leading `<connector>-`; `tenant8` the first 8 characters of the tenant with trailing `-`/`.` stripped; verified by its labels (`insight.cyberfabric.com/connector`, `insight.cyberfabric.com/tenant`, `app.kubernetes.io/component: connector-sync`) and its `insight_source_id` parameter |
-| Schedule request | `(connector, source_id)`, a revision | 1–10 five-field UTC crons; a cleared request is a tombstone (empty list) that keeps the revision counting |
+| Schedule request | `(insight_tenant_id, connector, source_id)`, a revision | 1–10 five-field UTC crons; a cleared request is a tombstone (empty list) that keeps the revision counting |
 | Deployment schedule | rendered by the legacy loop | the annotation > descriptor > default fallback, recorded on every CronWorkflow it renders as annotation `insight.cyberfabric.com/deployment-schedule` |
 
 **Schedule status**, computed from the request and the live CronWorkflow:
@@ -327,7 +327,7 @@ The locked sequence uses MariaDB `GET_LOCK`, scoped to the database and held on 
 on each CronWorkflow. Reset uses that value immediately; the next pass refreshes it if deployment
 inputs changed. The annotation is required only for Reset.
 
-**Shared lock.** Saves, reconcile applies and orphan-row deletion use `GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<connector>/<source_id>'),
+**Shared lock.** Saves, reconcile applies and orphan-row deletion use `GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<tenant>/<connector>/<source_id>'),
 256), <wait_seconds>)` on the connectors database, with a five-second wait for saves and sixty seconds for reconcile. Reconcile reads the row freshly and holds that same
 connection through applying the instance's CronWorkflow. A save, an apply and deletion of a removed request serialize at this
 boundary. Manual edits or a service interruption between write and patch can leave a saved request
@@ -342,9 +342,9 @@ acknowledgement write:
 
 - **Reader.** `python/read_connector_schedules.py` (PyMySQL, pinned in
   `src/ingestion/scripts/bootstrap-db/pins.env` and installed by hash in the toolbox) reads
-  `connector_schedule_requests_v1` once per pass, bounded (10,000 rows, 4 MiB, 10-second statement
-  time). `lib/connector-schedules.sh` exposes the lookup; an empty list is a tombstone and falls
-  through to the deployment schedule. Live applies use `python/apply_connector_schedule.py`:
+  `connector_schedule_requests_v3` once per pass, only the rows of `INSIGHT_TENANT_ID`, bounded
+  (10,000 rows, 4 MiB, 10-second statement time). `lib/connector-schedules.sh` exposes the
+  lookup; an empty list is a tombstone and falls through to the deployment schedule. Live applies use `python/apply_connector_schedule.py`:
   take the instance lock, read only that instance's row, render the final schedule fields and run
   `kubectl apply` before releasing the lock on the same connection. The pass-start snapshot serves
   dry-run reporting; a CronWorkflow's applied schedule comes from the locked read. Narrow runs and
@@ -380,12 +380,14 @@ acknowledgement write:
   is `insight_schedule_<connectors.databaseName>`; derived user and role names longer than 80 characters
   retain a readable prefix and a stable hash suffix. `global.connectorSchedules.database.username`
   overrides the default. Each installation sharing a MariaDB server uses a distinct connectors
-  database. The role holds `SELECT` on both versions of the schedule request view.
-  It holds `DELETE ON <connectors.databaseName>.connector_schedules` and column-level `SELECT (connector, source_id)`
+  database. The role holds `SELECT` on the view `connector_schedule_requests_v3`.
+  It holds `DELETE ON <connectors.databaseName>.connector_schedules` and column-level `SELECT (insight_tenant_id, connector, source_id)`
   on that table for the delete predicate. No other grants are accepted. The deploy hook adds missing
   grants to an existing compatible role.
   The hook refuses incompatible existing grants or credentials without changing them; it never
-  resets an existing account's password or revokes privileges. On upgrade, a hook-managed Secret
+  resets an existing account's password. It revokes only `SELECT` on the views
+  `connector_schedule_requests_v1` and `connector_schedule_requests_v2`, because they show the
+  rows of every tenant. On upgrade, a hook-managed Secret
   with an older username is updated with the derived username and a fresh password before account
   provisioning, so retries reuse the saved credentials. The old account remains untouched.
   The reconcile CronWorkflow gets `CONNECTOR_SCHEDULES_DB_*` from that Secret and the chart.
@@ -403,9 +405,10 @@ The schedule and resource settings use these objects.
 
 | Object | Columns | Writer |
 |---|---|---|
-| table `connector_schedules` | `connector`, `source_id` (PK, ascii), `crons JSON` (CHECK array; empty = tombstone), `resources JSON` (nullable), `has_schedule_revision BOOLEAN`, `revision BIGINT UNSIGNED` (CHECK ≥ 1), `updated_by BINARY(16)`, `updated_at DATETIME(3)` | the API; legacy orphan sweep deletes removed instances |
-| view `connector_schedule_requests_v1` | `connector`, `source_id`, `revision`, `crons`; `SQL SECURITY DEFINER` | — (read for the pass schedule snapshot) |
-| view `connector_schedule_requests_v2` | Same columns and `resources`; `SQL SECURITY DEFINER` | — (read under the instance lock) |
+| table `connector_schedules` | `insight_tenant_id BINARY(16)`, `connector`, `source_id` (PK, ascii), `crons JSON` (CHECK array; empty = tombstone), `resources JSON` (nullable), `has_schedule_revision BOOLEAN`, `revision BIGINT UNSIGNED` (CHECK ≥ 1), `updated_by BINARY(16)`, `updated_at DATETIME(3)` | the API; legacy orphan sweep deletes removed instances |
+| view `connector_schedule_requests_v1` | `connector`, `source_id`, `revision`, `crons`; `SQL SECURITY DEFINER` | — (no reader; it shows the rows of every tenant) |
+| view `connector_schedule_requests_v2` | Same columns and `resources`; `SQL SECURITY DEFINER` | — (no reader; it shows the rows of every tenant) |
+| view `connector_schedule_requests_v3` | `insight_tenant_id` and the columns of v2; `SQL SECURITY DEFINER` | — (reconcile reads the rows of its tenant for the pass snapshot and under the instance lock) |
 
 Each view has a frozen contract. The migration creates each new version beside its predecessor.
 Requests and tombstones retain their revisions until an eligible live reconcile pass sweeps the removed
@@ -432,7 +435,8 @@ Configuration keys (`APP__gears__connectors__config__…`): `database_host`, `da
 
 The umbrella sets `cluster.enabled` from `ingestion.templates.enabled`. Only cluster integration
 requires `tenant_id` and `namespace`; with it disabled, the chart omits the tenant configuration
-and environment variable, and the service starts without a Kubernetes client.
+and environment variable, and the service starts without a Kubernetes client. The migrate step
+writes `tenant_id` into the schedule and suspension rows that have no tenant.
 
 ### 3.8 Interactions & Sequences
 
@@ -539,13 +543,15 @@ If the page has no readable run history, it uses the job history. That view coun
 
 ### 3.10 Starting and cancelling an instance sync
 
-The portal asks for confirmation before either action. Both operations require an admin whose
-authenticated tenant matches the installation. Each operation addresses one connector and source.
+The portal asks for confirmation before either action. Both operations require an admin. The
+service finds the CronWorkflow and the run in the tenant of the caller's session. Each operation
+addresses one connector and source.
 
 `POST /v1/connectors/{connector}/{source_id}/syncs` takes a UUID in `Idempotency-Key`. A retry
-returns the same Workflow's sync ID while the Workflow exists. The service takes the instance lock
-used by schedule edits and reconcile, verifies the configured instance and CronWorkflow, and
-rejects a paused schedule or an active run. It submits a namespaced `ingestion-pipeline` Workflow
+returns the same Workflow's sync ID while the Workflow exists. The service first verifies that the
+caller's tenant has the configured instance. Then it takes a sync slot and the instance lock used
+by schedule edits and reconcile, verifies the CronWorkflow, and rejects a paused schedule or an
+active run. It submits a namespaced `ingestion-pipeline` Workflow
 with the instance parameters and the same connection mutex as a scheduled run. The pipeline can
 coalesce a scheduled run after a qualifying manual run succeeds.
 

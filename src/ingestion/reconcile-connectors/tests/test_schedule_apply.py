@@ -16,10 +16,10 @@ import pymysql
 import pytest
 import yaml
 from schedule_database import connect
-from test_connector_schedule_client import ENV
+from test_connector_schedule_client import ENV, TENANT
 from test_cronworkflow_error_logging import run_caller
 from test_render_cronworkflow import _render
-from test_schedule_account import create_schedule_schema
+from test_schedule_account import NEIGHBOUR, create_schedule_schema
 
 
 @pytest.fixture(autouse=True)
@@ -65,10 +65,16 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     assert options["init_command"] == "SET SESSION max_statement_time=61"
     database.fetchone.assert_not_called()
     calls = database.execute.call_args_list
-    assert calls[1].args == ("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", ("example/main", 60))
-    assert calls[2].args[1] == ("example", "main")
-    assert "WHERE connector = %s AND source_id = %s" in calls[2].args[0]
-    assert calls[-2].args == ("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))", ("example/main",))
+    assert calls[1].args == (
+        "SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)",
+        (f"{TENANT}/example/main", 60),
+    )
+    assert calls[2].args[1] == (TENANT.bytes, "example", "main")
+    assert "WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s" in calls[2].args[0]
+    assert calls[-2].args == (
+        "SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))",
+        (f"{TENANT}/example/main",),
+    )
 
 
 def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,11 +155,13 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
                 f"USE `{database_name}`"
             )
             create_schedule_schema(cursor)
-            cursor.execute(
-                "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES ('example-connector', 'main', '[\"0 3 * * *\"]', 1, UNHEX(REPEAT('00',16)), UTC_TIMESTAMP(3))"
-            )
-            lock_sql = "SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', 'example-connector/main'),256),0)"
-            cursor.execute(lock_sql)
+            for tenant, crons in [(TENANT, '["0 3 * * *"]'), (NEIGHBOUR, '["0 9 * * *"]')]:
+                cursor.execute(
+                    "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (%s, 'example-connector', 'main', %s, 1, UNHEX(REPEAT('00',16)), UTC_TIMESTAMP(3))",
+                    (tenant.bytes, crons),
+                )
+            lock_key = f"{TENANT}/example-connector/main"
+            cursor.execute("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s),256),0)", (lock_key,))
             assert cursor.fetchone() == (1,)
             assignments = "\n".join(
                 f"export {name}={shlex.quote(value)}"
@@ -162,6 +170,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
             )
             overrides = f"""
             {assignments}
+            export INSIGHT_TENANT_ID={TENANT}
             export PATH={shlex.quote(str(binaries))}:"$PATH"
             argo_render_cronworkflow() {{ cat {shlex.quote(str(tmp_path / "base.yaml"))}; }}
             _argo_superseded_names() {{ :; }}
@@ -176,7 +185,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
                 assert "schedule instance lock is busy" in result.stdout
                 assert not output.exists()
             else:
-                cursor.execute("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', 'example-connector/main'),256))")
+                cursor.execute("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s),256))", (lock_key,))
                 barrier = tmp_path / "snapshot-read"
                 resume = tmp_path / "resume"
                 overrides += f"""
@@ -196,8 +205,12 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
                         time.sleep(0.05)
                     assert barrier.exists(), "pass did not reach the snapshot barrier"
                     cursor.execute(
-                        "UPDATE connector_schedules SET crons=%s, resources=%s, revision=2",
-                        ("[]" if mode == "clear" else '["0 8 * * *"]', '{"dbt_query_memory_bytes":5368709120}'),
+                        "UPDATE connector_schedules SET crons=%s, resources=%s, revision=2 WHERE insight_tenant_id=%s",
+                        (
+                            "[]" if mode == "clear" else '["0 8 * * *"]',
+                            '{"dbt_query_memory_bytes":5368709120}',
+                            TENANT.bytes,
+                        ),
                     )
                     resume.touch()
                     result = pending.result(timeout=15)
@@ -248,6 +261,7 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
     overrides = f"""
     export CONNECTOR_SCHEDULES_DB_HOST=example-db CONNECTOR_SCHEDULES_DB_NAME=connectors
     export CONNECTOR_SCHEDULES_DB_USER=example_reader CONNECTOR_SCHEDULES_DB_PASSWORD=synthetic-password
+    export INSIGHT_TENANT_ID={TENANT}
     export PYTHONPATH={shlex.quote(str(modules))}:"${{PYTHONPATH-}}"
     export PATH={shlex.quote(str(binaries))}:"$PATH"
     argo_cutover_generation() {{ :; }}
@@ -271,7 +285,7 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
         queries = journal.read_text().splitlines()
         assert queries[0].startswith("SELECT GET_LOCK")
         assert queries[1].startswith("SELECT GET_LOCK")
-        assert "WHERE connector = %s AND source_id = %s" in queries[2]
+        assert "WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s" in queries[2]
         assert queries[-1].startswith("SELECT RELEASE_LOCK")
 
 

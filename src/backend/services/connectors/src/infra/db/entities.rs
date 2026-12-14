@@ -5,6 +5,8 @@ pub(crate) mod connector_schedules {
     #[sea_orm(table_name = "connector_schedules")]
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
+        pub insight_tenant_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
         pub connector: String,
         #[sea_orm(primary_key, auto_increment = false)]
         pub source_id: String,

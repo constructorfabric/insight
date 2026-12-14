@@ -27,26 +27,41 @@ def account_name(env: Mapping[str, str]) -> str:
     )
 
 
+TENANTLESS_VIEWS = ("connector_schedule_requests_v1", "connector_schedule_requests_v2")
+
+
 def table_grants(database: str, principal: str) -> set[str]:
     return {
-        f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v1` TO {principal}",
-        f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v2` TO {principal}",
-        f"GRANT SELECT (`connector`, `source_id`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
+        f"GRANT SELECT ON `{database}`.`connector_schedule_requests_v3` TO {principal}",
+        (
+            f"GRANT SELECT (`insight_tenant_id`, `connector`, `source_id`), DELETE "
+            f"ON `{database}`.`connector_schedules` TO {principal}"
+        ),
         # INVARIANT: MariaDB checks UPDATE on every inserted column of INSERT ... ON DUPLICATE KEY UPDATE.
         (
-            f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
-            f"UPDATE (`connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
+            f"GRANT SELECT, "
+            f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
+            f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
             f"ON `{database}`.`connector_suspensions` TO {principal}"
         ),
         f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{database}`.`connector_cutover_pause` TO {principal}",
     }
 
 
-def narrower_grants(database: str, principal: str) -> set[str]:
-    # INVARIANT: the role grant of releases without #247; provisioning widens it. Delete once every install ran #247.
-    return {
+def view_grant(database: str, view: str, principal: str) -> str:
+    return f"GRANT SELECT ON `{database}`.`{view}` TO {principal}"
+
+
+def older_release_grants(database: str, principal: str) -> set[str]:
+    # INVARIANT: the role grants of releases without #247 or #4386; provisioning widens the tables and revokes the
+    # views. Delete once every install ran #4386.
+    return {view_grant(database, view, principal) for view in TENANTLESS_VIEWS} | {
+        f"GRANT SELECT (`connector`, `source_id`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
         f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
-        f"UPDATE (`legacy_paused`, `catalog_generation`) ON `{database}`.`connector_suspensions` TO {principal}"
+        f"UPDATE (`legacy_paused`, `catalog_generation`) ON `{database}`.`connector_suspensions` TO {principal}",
+        f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
+        f"UPDATE (`connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
+        f"ON `{database}`.`connector_suspensions` TO {principal}",
     }
 
 
@@ -60,7 +75,8 @@ def allowed_grants(user: str, role: str, database: str, *, for_role: bool) -> se
     if for_role:
         principal = f"`{role}`"
         return {
-            canonical_grant(grant) for grant in table_grants(database, principal) | narrower_grants(database, principal)
+            canonical_grant(grant)
+            for grant in table_grants(database, principal) | older_release_grants(database, principal)
         }
     principal = f"`{user}`@`%`"
     return {f"GRANT `{role}` TO {principal}", f"SET DEFAULT ROLE `{role}` FOR {principal}"}
@@ -142,6 +158,11 @@ def provision(env: Mapping[str, str]) -> None:
             )
         for grant in sorted(table_grants(database, f"`{role}`")):
             cursor.execute(grant, None)
+        for view in TENANTLESS_VIEWS:
+            if view_grant(database, view, f"`{role}`") in (role_grants or []):
+                cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
+                    f"REVOKE SELECT ON `{database}`.`{view}` FROM `{role}`", None
+                )
         cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- identifiers derive from validated names
             f"GRANT `{role}` TO %s@'%%'", (user,)
         )

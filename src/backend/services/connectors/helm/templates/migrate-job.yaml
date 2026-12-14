@@ -58,6 +58,13 @@ spec:
             {{- end }}
           {{- end }}
           env:
+            {{- if .Values.cluster.enabled }}
+            - name: APP__gears__connectors__config__tenant_id
+              value: {{ required "tenantId is required" .Values.tenantId | quote }}
+            {{- else if .Values.tenantId }}
+            - name: APP__gears__connectors__config__tenant_id
+              value: {{ .Values.tenantId | quote }}
+            {{- end }}
             {{- include "insight-connectors.databaseEnv" . | nindent 12 }}
           volumeMounts:
             - name: tmp

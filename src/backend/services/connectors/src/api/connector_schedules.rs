@@ -12,9 +12,9 @@ use toolkit::api::OpenApiRegistry;
 use toolkit_security::SecurityContext;
 
 use super::{AppState, require_admin};
-use crate::domain::connector_schedules::{self as domain, Change, Instance, Revision};
+use crate::domain::connector_schedules::{self as domain, Change, Instance, Revision, Tenant};
 use domain::dto::{ScheduleResponse, SuspensionRequest};
-use error::{ScheduleError, admin_only, domain_error};
+use error::{ScheduleError, admin_only, domain_error, no_tenant};
 
 pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     routes::register(router, openapi)
@@ -22,12 +22,14 @@ pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
 
 async fn get(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
     Path((connector, source_id)): Path<(String, String)>,
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
-    let response = domain::get(&state.db, &state.ch, &state.cluster, &instance)
+    let response = domain::get(&state.db, &state.ch, &state.cluster, tenant, &instance)
         .await
         .map_err(domain_error)?;
     Ok(reply(response))
@@ -41,6 +43,7 @@ async fn put(
     request: Result<Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
     let request = request.map_err(|_| {
         error::invalid(
@@ -52,6 +55,7 @@ async fn put(
     let revision = if_match(&headers).map_err(domain_error)?;
     let response = domain::save(
         &state,
+        tenant,
         &instance,
         revision,
         Change::Put(crons),
@@ -73,6 +77,7 @@ async fn patch(
     >,
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
     body::require_json(&headers)?;
     let Json(resources) = request.map_err(|error| error::invalid("body", error.body_text()))?;
@@ -82,6 +87,7 @@ async fn patch(
     let revision = if_match(&headers).map_err(domain_error)?;
     let response = domain::save(
         &state,
+        tenant,
         &instance,
         revision,
         Change::Resources(resources),
@@ -104,10 +110,12 @@ async fn delete(
     Path((connector, source_id)): Path<(String, String)>,
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
     let revision = if_match(&headers).map_err(domain_error)?;
     let response = domain::save(
         &state,
+        tenant,
         &instance,
         revision,
         Change::Delete,
@@ -126,14 +134,21 @@ async fn put_suspension(
     request: Result<Json<SuspensionRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
+    let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
     body::require_json(&headers)?;
     let Json(request) = request.map_err(|error| error::invalid("body", error.body_text()))?;
     let etag = suspension_if_match(&headers).map_err(domain_error)?;
-    let response =
-        domain::set_suspension(&state, &instance, request.suspended, etag, ctx.subject_id())
-            .await
-            .map_err(domain_error)?;
+    let response = domain::set_suspension(
+        &state,
+        tenant,
+        &instance,
+        request.suspended,
+        etag,
+        ctx.subject_id(),
+    )
+    .await
+    .map_err(domain_error)?;
     let status = if response
         .suspension
         .as_ref()
@@ -144,6 +159,10 @@ async fn put_suspension(
         StatusCode::OK
     };
     Ok((status, reply(response)).into_response())
+}
+
+fn tenant(ctx: &SecurityContext) -> Result<Tenant, ScheduleError> {
+    Tenant::parse(ctx.subject_tenant_id()).ok_or_else(|| no_tenant().into())
 }
 
 fn if_match(headers: &HeaderMap) -> Result<Revision, domain::Error> {

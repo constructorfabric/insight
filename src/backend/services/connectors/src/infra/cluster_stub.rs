@@ -10,6 +10,14 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use crate::domain::connector_schedules::Tenant;
+
+pub(crate) const TENANT: Tenant = match Tenant::parse(Uuid::from_u128(2)) {
+    Some(tenant) => tenant,
+    None => panic!("the test tenant is nil"),
+};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) enum Scenario {
@@ -62,15 +70,25 @@ impl Stub {
         connector: &str,
         source: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_in(&TENANT.to_string(), scenario, connector, source).await
+    }
+
+    pub(crate) async fn start_in(
+        tenant: &str,
+        scenario: Scenario,
+        connector: &str,
+        source: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let prefix: String = tenant.chars().take(8).collect();
         let name = format!(
-            "{connector}-{}-tenant01-sync",
+            "{connector}-{}-{prefix}-sync",
             source
                 .strip_prefix(&format!("{connector}-"))
                 .unwrap_or(source)
         );
         let mut object = json!({"apiVersion":"argoproj.io/v1alpha1", "kind":"CronWorkflow",
             "metadata":{"name":name, "namespace":"example", "uid":"example-uid", "resourceVersion":"7", "generation":1,
-                "labels":{"insight.cyberfabric.com/connector":connector, "insight.cyberfabric.com/tenant":"tenant01", "app.kubernetes.io/component":"connector-sync"},
+                "labels":{"insight.cyberfabric.com/connector":connector, "insight.cyberfabric.com/tenant":tenant, "app.kubernetes.io/component":"connector-sync"},
                 "annotations":{"insight.cyberfabric.com/schedule-origin":"descriptor", "insight.cyberfabric.com/deployment-schedule":"{\"origin\":\"descriptor\",\"crons\":[\"0 4 * * *\"]}", "example.test/unrelated":"retained"}},
             "spec":{"schedules":["0 4 * * *"], "timezone":"UTC", "suspend":false, "workflowSpec":{"arguments":{"parameters":[{"name":"insight_source_id", "value":source}]}}}});
         if scenario == Scenario::AnnotationAbsent {
@@ -97,8 +115,7 @@ impl Stub {
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let config = kube::Config::new(format!("http://{}", listener.local_addr()?).parse()?);
-        let cluster =
-            super::cluster::Cluster::new(kube::Client::try_from(config)?, "example", "tenant01");
+        let cluster = super::cluster::Cluster::new(kube::Client::try_from(config)?, "example");
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });

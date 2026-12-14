@@ -1,4 +1,25 @@
+use uuid::Uuid;
+
 use super::{Error, validation::Violation};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tenant(Uuid);
+
+impl Tenant {
+    pub(crate) const fn parse(id: Uuid) -> Option<Self> {
+        if id.is_nil() { None } else { Some(Self(id)) }
+    }
+
+    pub(crate) fn id(self) -> Uuid {
+        self.0
+    }
+}
+
+impl std::fmt::Display for Tenant {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, formatter)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Instance {

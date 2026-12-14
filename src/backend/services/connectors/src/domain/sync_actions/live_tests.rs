@@ -45,7 +45,11 @@ async fn cluster(
     String,
     tokio::task::JoinHandle<std::io::Result<()>>,
 )> {
-    let cron_name = Instance::parse("example", "main")?.workflow_name(TENANT)?;
+    cluster_of(workflows, &[TENANT]).await
+}
+
+fn cron(tenant: &str) -> anyhow::Result<(String, Value)> {
+    let cron_name = Instance::parse("example", "main")?.workflow_name(tenant)?;
     let cron = json!({
         "apiVersion":"argoproj.io/v1alpha1",
         "kind":"CronWorkflow",
@@ -53,7 +57,7 @@ async fn cluster(
             "name":cron_name,"namespace":"example",
             "labels":{
                 "insight.cyberfabric.com/connector":"example",
-                "insight.cyberfabric.com/tenant":TENANT,
+                "insight.cyberfabric.com/tenant":tenant,
                 "app.kubernetes.io/component":"connector-sync"
             }
         },
@@ -61,24 +65,38 @@ async fn cluster(
             "serviceAccountName":"example-reconcile",
             "workflowTemplateRef":{"name":"ingestion-pipeline"},
             "arguments":{"parameters":[
-                {"name":"connection_name","value":format!("example-main-{TENANT}-conn")},
+                {"name":"connection_name","value":format!("example-main-{tenant}-conn")},
                 {"name":"data_source","value":"example"},
                 {"name":"insight_source_id","value":"main"},
                 {"name":"sync_dedup","value":"true"}
             ]}
         }}
     });
-    let server = Router::new()
-        .route(
-            "/v1/me",
-            get(|| async {
-                Json(json!({"roles":[{"role_id":"a4d11000-0000-4000-8000-000000000001"}]}))
-            }),
-        )
-        .route(
+    Ok((cron_name, cron))
+}
+
+async fn cluster_of(
+    workflows: Workflows,
+    tenants: &[&str],
+) -> anyhow::Result<(
+    Cluster,
+    String,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+)> {
+    let mut server = Router::new().route(
+        "/v1/me",
+        get(|| async {
+            Json(json!({"roles":[{"role_id":"a4d11000-0000-4000-8000-000000000001"}]}))
+        }),
+    );
+    for tenant in tenants {
+        let (cron_name, cron) = cron(tenant)?;
+        server = server.route(
             &format!("{KUBE}/cronworkflows/{cron_name}"),
             get(move || async { Json(cron) }),
-        )
+        );
+    }
+    let server = server
         .route(&format!("{KUBE}/workflows"), get(list).post(create))
         .route(&format!("{KUBE}/workflows/{{name}}"), get(read).patch(mark))
         .with_state(workflows);
@@ -86,7 +104,7 @@ async fn cluster(
     let url = format!("http://{}", listener.local_addr()?);
     let task = tokio::spawn(async move { axum::serve(listener, server).await });
     let client = kube::Client::try_from(kube::Config::new(url.parse()?))?;
-    Ok((Cluster::new(client, "example", TENANT), url, task))
+    Ok((Cluster::new(client, "example"), url, task))
 }
 
 async fn list(State(runs): State<Workflows>) -> Json<Value> {
@@ -202,9 +220,12 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
             db: db.clone(),
         }),
     );
-    db.execute_unprepared(
-        "INSERT INTO connector_suspensions(connector,source_id,manual_paused) VALUES ('example','main',TRUE)",
-    ).await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'example','main',TRUE)",
+        [Uuid::parse_str(TENANT)?.into()],
+    ))
+    .await?;
     warehouse.add(handlers::provide([Configured {
         connector: "example",
     }]));
@@ -216,20 +237,23 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
     ).await?;
 
     let key = Uuid::now_v7();
-    let neighbour = "20000000-0000-4000-8000-000000000002";
-    assert_eq!(
-        request_as(&app, neighbour, START, key, Value::Null)
-            .await?
-            .0,
-        StatusCode::FORBIDDEN
-    );
-    assert!(runs.lock().await.is_empty());
     warehouse.add(handlers::provide([Configured {
         connector: "example",
     }]));
     let started = request(&app, START, key, Value::Null).await?;
     assert_eq!(started, (StatusCode::ACCEPTED, json!({"sync_id":RUN})));
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
     assert_eq!(request(&app, START, key, Value::Null).await?, started);
+    let neighbour = "20000000-0000-4000-8000-000000000002";
+    warehouse.add(handlers::provide(Vec::<Configured>::new()));
+    assert_eq!(
+        request_as(&app, neighbour, START, key, Value::Null)
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
 
     warehouse.add(handlers::provide([Configured {
         connector: "example",
@@ -250,7 +274,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
         request_as(&app, neighbour, &cancel, key, payload.clone())
             .await?
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert!(runs.lock().await[&name]["spec"]["shutdown"].is_null());
     let stale = json!({"execution_started_at":"2026-01-15T12:00:01Z"});
@@ -267,6 +291,93 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
         StatusCode::ACCEPTED
     );
     assert_eq!(runs.lock().await[&name]["spec"]["shutdown"], "Terminate");
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another_tenant()
+-> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let neighbour = "20000000-0000-4000-8000-000000000002";
+    let runs = Workflows::default();
+    let (cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT, neighbour]).await?;
+    let warehouse = Mock::new();
+    let app = register_routes(
+        Router::new(),
+        &OpenApiRegistryImpl::new(),
+        Arc::new(AppState {
+            identity: IdentityClient::new(&url)?,
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                warehouse.url(),
+                "example",
+            )),
+            schedule_slots: tokio::sync::Semaphore::new(2),
+            ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            cluster,
+            db: db.clone(),
+        }),
+    );
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let key = Uuid::now_v7();
+    let started = request_as(&app, neighbour, START, key, Value::Null).await?;
+    assert_eq!(started, (StatusCode::ACCEPTED, json!({"sync_id":RUN})));
+    let run = runs.lock().await[&format!("manual-sync-{}", key.simple())].clone();
+    assert_eq!(
+        run["metadata"]["labels"]["insight.cyberfabric.com/tenant"],
+        neighbour
+    );
+    assert_eq!(
+        run["metadata"]["labels"][INSTANCE_LABEL],
+        Instance::parse("example", "main")?.workflow_name(neighbour)?
+    );
+    let connection = run["spec"]["arguments"]["parameters"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing parameters"))?
+        .iter()
+        .find(|parameter| parameter["name"] == "connection_name")
+        .map(|parameter| parameter["value"].clone());
+    assert_eq!(
+        connection,
+        Some(json!(format!("example-main-{neighbour}-conn")))
+    );
+
+    let installed = Uuid::now_v7();
+    let name = format!("manual-sync-installed-{}", installed.simple());
+    runs.lock().await.insert(
+        name.clone(),
+        json!({"metadata":{"name":&name,"uid":installed.to_string()},"spec":{}}),
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+         VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
+        [installed.to_string().into(), TENANT.into(), name.clone().into()],
+    ))
+    .await?;
+    let cancel = format!("{START}/{installed}/cancel");
+    let refused = request_as(
+        &app,
+        neighbour,
+        &cancel,
+        Uuid::now_v7(),
+        json!({"execution_started_at":CREATED}),
+    )
+    .await?;
+    assert_eq!(refused.0, StatusCode::NOT_FOUND, "{}", refused.1);
+    assert!(runs.lock().await[&name]["spec"]["shutdown"].is_null());
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "DELETE FROM ingestion_runs WHERE sync_id = ?",
+        [installed.to_string().into()],
+    ))
+    .await?;
     server.abort();
     Ok(())
 }

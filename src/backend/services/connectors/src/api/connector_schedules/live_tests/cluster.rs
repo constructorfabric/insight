@@ -63,7 +63,7 @@ async fn failed_saves_restore_the_exact_previous_row_and_lost_responses_are_conf
                 send((&h, &history), "PUT", &uri, Some(revision), &["0 6 * * *"]).await?;
             h.workflow.finish_pending_patch().await;
             assert_eq!(code, expected, "{response}");
-            let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+            let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
                 .one(&db)
                 .await?;
             if expected == StatusCode::OK {
@@ -149,7 +149,7 @@ async fn save_uses_three_second_cluster_calls_and_keeps_unconfirmed_requests() -
         )
         .await??;
         assert!(started.elapsed() >= std::time::Duration::from_secs(3));
-        let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+        let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?;
         if unknown {
@@ -204,7 +204,7 @@ async fn resetting_without_deployment_changes_nothing_and_same_schedule_saves_st
         json!(["0 4 * * *"])
     );
     assert_eq!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?,
         Some(before.clone())
@@ -215,7 +215,7 @@ async fn resetting_without_deployment_changes_nothing_and_same_schedule_saves_st
     assert_eq!(response["revision"], 7);
     assert_eq!(h.workflow.patches().await.len(), 1);
     assert_eq!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?,
         Some(before)
@@ -264,7 +264,7 @@ async fn failed_restore_reports_saved_but_not_applied() -> R {
             .contains("request is saved but not applied")
     );
     assert_eq!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?
             .ok_or("row")?

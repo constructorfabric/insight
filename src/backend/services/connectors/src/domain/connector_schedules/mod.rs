@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::infra::cluster::Cluster;
 use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
-pub(crate) use instance::Instance;
+pub(crate) use instance::{Instance, Tenant};
 use resources::{ResourcePatch, ResourceState, Resources};
 use validation::Crons;
 
@@ -128,26 +128,31 @@ pub(crate) enum Change {
 
 pub(crate) async fn require_configured(
     ch: &insight_clickhouse::Client,
+    tenant: Tenant,
     instance: &Instance,
-    tenant: &str,
 ) -> Result<(), Error> {
-    membership::require_for_tenant(ch, instance, tenant).await
+    membership::require(ch, tenant, instance).await
 }
 
-pub(crate) async fn is_paused(db: &DatabaseConnection, instance: &Instance) -> Result<bool, Error> {
-    Ok(suspension::read(db, instance).await?.expected())
+pub(crate) async fn is_paused(
+    db: &DatabaseConnection,
+    tenant: Tenant,
+    instance: &Instance,
+) -> Result<bool, Error> {
+    Ok(suspension::read(db, tenant, instance).await?.expected())
 }
 
 pub(crate) async fn get(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<ScheduleResponse, Error> {
-    require_readable(db, ch, instance).await?;
-    let row = repository::read(db, instance).await?;
-    let mut suspension = suspension::read(db, instance).await?;
-    let observed = apply::observe(cluster, instance).await?;
+    require_readable(db, ch, tenant, instance).await?;
+    let row = repository::read(db, tenant, instance).await?;
+    let mut suspension = suspension::read(db, tenant, instance).await?;
+    let observed = apply::observe(cluster, tenant, instance).await?;
     suspension.take_legacy(&observed);
     let pending = suspension.pending(&observed);
     let mut response = response(instance, row, observed)?;
@@ -159,48 +164,55 @@ pub(crate) async fn get(
 async fn require_readable(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<(), Error> {
-    match membership::require(ch, instance).await {
+    match membership::require(ch, tenant, instance).await {
         Ok(()) => Ok(()),
-        Err(Error::NotFound { .. }) if repository::read(db, instance).await?.is_some() => Ok(()),
+        Err(Error::NotFound { .. }) if repository::read(db, tenant, instance).await?.is_some() => {
+            Ok(())
+        }
         Err(error) => Err(error),
     }
 }
 
 pub(crate) async fn set_suspension(
     state: &Arc<crate::api::AppState>,
+    tenant: Tenant,
     instance: &Instance,
     suspended: bool,
     etag: String,
     caller: Uuid,
 ) -> Result<ScheduleResponse, Error> {
-    membership::require(&state.ch, instance).await?;
+    membership::require(&state.ch, tenant, instance).await?;
     let state = Arc::clone(state);
     let instance = instance.clone();
     tokio::spawn(
-        async move { set_suspension_locked(&state, &instance, suspended, &etag, caller).await }
-            .in_current_span(),
+        async move {
+            set_suspension_locked(&state, tenant, &instance, suspended, &etag, caller).await
+        }
+        .in_current_span(),
     )
     .await?
 }
 
 async fn set_suspension_locked(
     state: &crate::api::AppState,
+    tenant: Tenant,
     instance: &Instance,
     suspended: bool,
     etag: &str,
     caller: Uuid,
 ) -> Result<ScheduleResponse, Error> {
     let _permit = slot(&state.schedule_slots).await?;
-    let guard = lock::acquire(&state.db, instance)
+    let guard = lock::acquire(&state.db, tenant, instance)
         .await
         .map_err(Error::before_write)?;
     let cluster = state.cluster.for_save();
     let result = async {
-        let row = repository::read(&state.db, instance).await?;
-        let mut suspension = suspension::read(&state.db, instance).await?;
-        let object = apply::require_suspension_target(&cluster, instance).await?;
+        let row = repository::read(&state.db, tenant, instance).await?;
+        let mut suspension = suspension::read(&state.db, tenant, instance).await?;
+        let object = apply::require_suspension_target(&cluster, tenant, instance).await?;
         if suspension.etag() != etag {
             return Err(Error::SuspensionStale);
         }
@@ -208,8 +220,9 @@ async fn set_suspension_locked(
         let original = apply::observation(Some(&object))?;
         suspension.take_legacy(&original);
         drop(response(instance, row.clone(), original)?);
-        suspension::save(&state.db, instance, &mut suspension, suspended).await?;
+        suspension::save(&state.db, tenant, instance, &mut suspension, suspended).await?;
         tracing::info!(
+            %tenant,
             connector = instance.connector.as_str(),
             source_id = instance.source_id.as_str(),
             %caller,
@@ -219,6 +232,7 @@ async fn set_suspension_locked(
 
         let (observed, pending) = match apply::confirm_suspension(
             &cluster,
+            tenant,
             instance,
             object,
             suspension.expected(),
@@ -229,7 +243,7 @@ async fn set_suspension_locked(
             Ok((observed, _)) => (observed, false),
             Err(error) => {
                 tracing::warn!(%error, "The saved schedule suspension awaits confirmation.");
-                (apply::observe(&cluster, instance).await?, true)
+                (apply::observe(&cluster, tenant, instance).await?, true)
             }
         };
         let pending = pending || suspension.pending(&observed);
@@ -246,6 +260,7 @@ async fn set_suspension_locked(
 
 pub(crate) async fn save(
     state: &Arc<crate::api::AppState>,
+    tenant: Tenant,
     instance: &Instance,
     revision: Revision,
     change: Change,
@@ -257,16 +272,16 @@ pub(crate) async fn save(
         Change::Resources(patch) => patch.only_clears(),
     };
     if clears {
-        require_readable(&state.db, &state.ch, instance)
+        require_readable(&state.db, &state.ch, tenant, instance)
             .await
             .map_err(Error::before_write)?;
     } else {
-        membership::require(&state.ch, instance).await?;
+        membership::require(&state.ch, tenant, instance).await?;
     }
     let state = Arc::clone(state);
     let instance = instance.clone();
     tokio::spawn(
-        async move { save_locked(&state, &instance, revision, change, caller).await }
+        async move { save_locked(&state, tenant, &instance, revision, change, caller).await }
             .in_current_span(),
     )
     .await?
@@ -274,6 +289,7 @@ pub(crate) async fn save(
 
 async fn save_locked(
     state: &crate::api::AppState,
+    tenant: Tenant,
     instance: &Instance,
     revision: Revision,
     change: Change,
@@ -284,14 +300,14 @@ async fn save_locked(
     #[cfg(test)]
     save_hooks::checkpoint(instance, "slot").await;
 
-    let guard = lock::acquire(&state.db, instance)
+    let guard = lock::acquire(&state.db, tenant, instance)
         .await
         .map_err(Error::before_write)?;
     #[cfg(test)]
     save_hooks::checkpoint(instance, "lock").await;
 
     let cluster = state.cluster.for_save();
-    let previous = repository::read(&state.db, instance)
+    let previous = repository::read(&state.db, tenant, instance)
         .await
         .map_err(Error::before_write)?;
     let current_revision = previous.as_ref().map_or(0, |row| row.revision);
@@ -301,7 +317,7 @@ async fn save_locked(
     #[cfg(test)]
     save_hooks::checkpoint(instance, "revision").await;
     if matches!(change, Change::Delete) {
-        apply::require_reset_target(&cluster, instance).await?;
+        apply::require_reset_target(&cluster, tenant, instance).await?;
     }
     if let Change::Resources(patch) = &change {
         let stored = Resources::stored(previous.as_ref().and_then(|row| row.resources.as_ref()))?;
@@ -311,12 +327,12 @@ async fn save_locked(
         }
     }
     let resources_only = matches!(change, Change::Resources(_));
-    let written = repository::write(&state.db, instance, revision, change, caller)
+    let written = repository::write(&state.db, tenant, instance, revision, change, caller)
         .await
         .map_err(Error::before_write)?;
     #[cfg(test)]
     save_hooks::checkpoint(instance, "write").await;
-    let response = apply::stored(&state.db, &cluster, instance, resources_only).await;
+    let response = apply::stored(&state.db, &cluster, tenant, instance, resources_only).await;
     #[cfg(test)]
     save_hooks::checkpoint(instance, "apply").await;
     let response = match response {
@@ -325,7 +341,7 @@ async fn save_locked(
         Err(error) => {
             #[cfg(test)]
             save_hooks::checkpoint(instance, "rollback").await;
-            if let Err(restore) = repository::restore(&state.db, instance, previous).await {
+            if let Err(restore) = repository::restore(&state.db, tenant, instance, previous).await {
                 tracing::error!(error = %error, restore = %restore, "schedule rollback failed");
                 let reason = match error {
                     Error::NotChanged(reason) | Error::ResourcesNotChanged(reason) => reason,

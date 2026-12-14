@@ -9,7 +9,7 @@ import connector_suspension as suspension
 import pytest
 import yaml
 from schedule_database import connect
-from test_connector_schedule_client import ENV
+from test_connector_schedule_client import ENV, TENANT
 from test_render_cronworkflow import _render
 from test_schedule_delete import live_schedules as live_schedules
 
@@ -135,9 +135,13 @@ def test_legacy_pause_is_captured_only_without_the_managed_marker(database: Magi
     for paused, managed in ((False, False), (True, True), (True, False)):
         annotations = {suspension.MANAGED: "true"} if managed else {}
         suspension.remember_legacy(
-            connection, "example", "main", {"metadata": {"annotations": annotations}, "spec": {"suspend": paused}}
+            connection,
+            TENANT.bytes,
+            "example",
+            "main",
+            {"metadata": {"annotations": annotations}, "spec": {"suspend": paused}},
         )
     database.execute.assert_called_once()
     query, parameters = database.execute.call_args.args
     assert "ON DUPLICATE KEY UPDATE legacy_paused = TRUE" in query
-    assert parameters == ("example", "main")
+    assert parameters == (TENANT.bytes, "example", "main")

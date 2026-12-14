@@ -41,8 +41,14 @@ fn a_late_patch_that_wins_the_fence_is_logged_once() -> R {
         result = runtime.block_on(async {
             let stub = Stub::start(Scenario::LatePatch(true), "example-late", "main").await?;
             let instance = Instance::parse("example-late", "main")?;
-            let (observed, failure) =
-                attempt(&stub.cluster, &instance, &["0 6 * * *".to_owned()], 7).await;
+            let (observed, failure) = attempt(
+                &stub.cluster,
+                TENANT,
+                &instance,
+                &["0 6 * * *".to_owned()],
+                7,
+            )
+            .await;
             assert!(failure.is_none(), "{failure:?}");
             assert_eq!(observed.live.ok_or("live")?.crons, ["0 6 * * *"]);
             Ok(())
@@ -66,7 +72,7 @@ fn an_accepted_patch_confirmed_after_failed_readback_is_logged_once() -> R {
             let gate = save_hooks::install("example-readback", "confirm");
             let crons = ["0 6 * * *".to_owned()];
             let ((observed, failure), ()) = tokio::join!(
-                attempt(&stub.cluster, &instance, &crons, 7),
+                attempt(&stub.cluster, TENANT, &instance, &crons, 7),
                 resume_confirmation(&stub, &gate, Scenario::Accept)
             );
             save_hooks::remove("example-readback");
@@ -95,7 +101,7 @@ fn a_failed_fence_without_the_target_logs_no_change() -> R {
             let gate = save_hooks::install("example-fence", "confirm");
             let crons = ["0 6 * * *".to_owned()];
             let ((observed, failure), ()) = tokio::join!(
-                attempt(&stub.cluster, &instance, &crons, 7),
+                attempt(&stub.cluster, TENANT, &instance, &crons, 7),
                 resume_confirmation(&stub, &gate, Scenario::AlwaysConflict)
             );
             save_hooks::remove("example-fence");

@@ -94,7 +94,7 @@ async fn manual_pause_api_changes_a_real_cronworkflow() -> R {
     let uri = format!("{uri}/suspension");
     let history = Mock::new();
     let client = kube::Client::try_default().await?;
-    let cluster = crate::infra::cluster::Cluster::new(client.clone(), &namespace, "tenant01");
+    let cluster = crate::infra::cluster::Cluster::new(client.clone(), &namespace);
     let stub =
         crate::infra::cluster_stub::Stub::start(Scenario::Accept, &connector, "main").await?;
     let mut job: DynamicObject = serde_json::from_value(stub.object().await)?;

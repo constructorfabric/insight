@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::connector_schedules::{self, Instance, lock, workflow};
+use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -60,16 +60,18 @@ impl toolkit::api::api_dto::ResponseApiDto for Receipt {}
 
 pub(crate) async fn start(
     state: &AppState,
+    tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
 ) -> Result<Receipt, Error> {
+    connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
         .schedule_slots
         .try_acquire()
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
-    let lock = lock::acquire(&state.db, instance).await?;
-    let result = submit(state, &api, instance, request_id).await;
+    let lock = lock::acquire(&state.db, tenant, instance).await?;
+    let result = submit(state, &api, tenant, instance, request_id).await;
     if let Err(error) = lock.release().await {
         tracing::warn!(%error, "The sync operation lock release did not complete.");
     }
@@ -79,26 +81,26 @@ pub(crate) async fn start(
 async fn submit(
     state: &AppState,
     api: &Api<DynamicObject>,
+    tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
 ) -> Result<Receipt, Error> {
     let name = format!("manual-sync-{}", request_id.simple());
-    let tenant = &state.cluster.tenant_id;
+    let label = tenant.to_string();
     if let Some(existing) = tokio::time::timeout(CALL_TIMEOUT, api.get_opt(&name)).await?? {
-        return receipt_for(&existing, instance, tenant);
+        return receipt_for(&existing, instance, &label);
     }
 
-    connector_schedules::require_configured(&state.ch, instance, tenant).await?;
-    let cron_name = instance.workflow_name(tenant)?;
+    let cron_name = instance.workflow_name(&label)?;
     let cron = state
         .cluster
         .get(&cron_name)
         .await?
         .ok_or(Error::NotFound)?;
-    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
+    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, &label) {
         return Err(Error::NotFound);
     }
-    if connector_schedules::is_paused(&state.db, instance).await?
+    if connector_schedules::is_paused(&state.db, tenant, instance).await?
         || cron
             .data
             .pointer("/spec/suspend")
@@ -106,14 +108,14 @@ async fn submit(
     {
         return Err(Error::Paused);
     }
-    if has_active_run(api, instance, tenant).await? {
+    if has_active_run(api, instance, &label).await? {
         return Err(Error::Active);
     }
 
-    let object = manual_workflow(&cron, instance, &name, &cron_name, tenant)?;
+    let object = manual_workflow(&cron, instance, &name, &cron_name, &label)?;
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
-    receipt_for(&created, instance, tenant)
+    receipt_for(&created, instance, &label)
 }
 
 fn receipt_for(
@@ -232,6 +234,7 @@ fn matches_parameter(parameters: &[Value], name: &str, expected: &str) -> bool {
 
 pub(crate) async fn cancel(
     state: &AppState,
+    tenant: Tenant,
     instance: &Instance,
     sync_id: Uuid,
     request: CancelRequest,
@@ -241,9 +244,10 @@ pub(crate) async fn cancel(
         .try_acquire()
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
-    let name = workflow_name(state, instance, sync_id).await?;
+    let label = tenant.to_string();
+    let name = workflow_name(state, &label, instance, sync_id).await?;
     for _ in 0..3 {
-        match cancel_current(state, &api, &name, instance, sync_id, &request).await {
+        match cancel_current(&api, &name, &label, instance, sync_id, &request).await {
             Err(Error::Kubernetes(kube::Error::Api(error))) if error.code == 409 => {}
             result => return result,
         }
@@ -252,9 +256,9 @@ pub(crate) async fn cancel(
 }
 
 async fn cancel_current(
-    state: &AppState,
     api: &Api<DynamicObject>,
     name: &str,
+    tenant: &str,
     instance: &Instance,
     sync_id: Uuid,
     request: &CancelRequest,
@@ -265,7 +269,7 @@ async fn cancel_current(
     };
     let run = observer::identify(&object).ok_or(Error::NotFound)?;
     if Uuid::parse_str(&run.uid).ok() != Some(sync_id)
-        || run.tenant != state.cluster.tenant_id
+        || run.tenant != tenant
         || !instance.matches(&run.connector, &run.source)
     {
         return Err(Error::NotFound);
@@ -289,6 +293,7 @@ async fn cancel_current(
 
 async fn workflow_name(
     state: &AppState,
+    tenant: &str,
     instance: &Instance,
     sync_id: Uuid,
 ) -> Result<String, Error> {
@@ -298,7 +303,7 @@ async fn workflow_name(
         [
             sync_id.to_string().into(),
             state.cluster.namespace.as_str().into(),
-            state.cluster.tenant_id.as_str().into(),
+            tenant.into(),
             instance.connector().into(),
             instance.source_id().into(),
         ],
@@ -360,6 +365,48 @@ mod tests {
             .ok_or_else(|| anyhow::anyhow!("missing labels"))?;
         assert_eq!(labels[INSTANCE_LABEL], "example-main-sync");
         assert_eq!(labels[CONTROLLER], "example-controller");
+        Ok(())
+    }
+
+    #[derive(Debug, serde::Serialize, clickhouse::Row)]
+    struct Configured {
+        connector: String,
+    }
+
+    #[tokio::test]
+    async fn a_caller_whose_tenant_lacks_the_instance_is_refused_before_it_takes_a_sync_slot()
+    -> anyhow::Result<()> {
+        let warehouse = clickhouse::test::Mock::new();
+        warehouse.add(clickhouse::test::handlers::provide(Vec::<Configured>::new()));
+        let state = AppState {
+            db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                warehouse.url(),
+                "example",
+            )),
+            identity: crate::infra::identity::IdentityClient::new("")?,
+            cluster: crate::infra::cluster::Cluster::disabled(),
+            schedule_slots: tokio::sync::Semaphore::new(0),
+            ingestion_read_slots: tokio::sync::Semaphore::new(1),
+        };
+        let instance = Instance::parse("example", "main")?;
+
+        let result = start(
+            &state,
+            crate::infra::cluster_stub::TENANT,
+            &instance,
+            Uuid::now_v7(),
+        )
+        .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Schedule(connector_schedules::Error::NotFound { .. }))
+            ),
+            "a caller outside the tenant of the instance must be refused for the instance, \
+             not for full sync slots: {result:?}"
+        );
         Ok(())
     }
 

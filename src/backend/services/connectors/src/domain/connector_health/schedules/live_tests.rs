@@ -5,6 +5,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::*;
+use crate::domain::connector_schedules::Tenant;
+use crate::infra::cluster_stub::TENANT;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -23,8 +25,8 @@ async fn health_enrichment_joins_saved_requests_with_live_jobs_by_instance() -> 
         ("second", json!([]), 4),
     ] {
         db.execute_raw(Statement::from_sql_and_values(DbBackend::MySql,
-            "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [connector.clone().into(), source.into(), crons.into(), revision.into(), Uuid::from_u128(1).into(), now.into()])).await?;
+            "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [TENANT.id().into(), connector.clone().into(), source.into(), crons.into(), revision.into(), Uuid::from_u128(1).into(), now.into()])).await?;
     }
     let mut response = super::tests::response();
     for row in &mut response.connectors {
@@ -41,7 +43,7 @@ async fn health_enrichment_joins_saved_requests_with_live_jobs_by_instance() -> 
     object["metadata"]["annotations"]["insight.cyberfabric.com/schedule-origin"] = json!("api");
     stub.replace(object, crate::infra::cluster_stub::Scenario::Accept)
         .await;
-    enrich(&db, &stub.cluster, "tenant01", &mut response).await?;
+    enrich(&db, &stub.cluster, TENANT, &mut response).await?;
     let wire = serde_json::to_value(&response)?;
     let main = &wire["connectors"][0]["schedule_request"];
     assert_eq!(main["revision"], 3);
@@ -54,6 +56,56 @@ async fn health_enrichment_joins_saved_requests_with_live_jobs_by_instance() -> 
     assert_eq!(second["last_observation"]["status"], "pending");
     assert_eq!(wire["connectors"][2]["schedule_request"]["revision"], 0);
     assert!(wire["connectors"][3]["schedule_request"].is_null());
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::MySql,
+        "DELETE FROM connector_schedules WHERE connector = ?",
+        [connector.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL and loopback sockets"]
+async fn the_summary_shows_only_the_schedule_requests_of_the_callers_tenant() -> R {
+    let mut options = ConnectOptions::new(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?);
+    options.sqlx_logging(false);
+    let db = Database::connect(options).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let neighbour = Tenant::parse(Uuid::from_u128(3)).ok_or("nil tenant")?;
+    let connector = crate::test_support::connector_name();
+    let now = Utc::now().trunc_subsecs(3);
+    for (tenant, source, revision) in [
+        (TENANT, "main", 3_u64),
+        (neighbour, "main", 7),
+        (neighbour, "second", 8),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::MySql,
+            "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [tenant.id().into(), connector.clone().into(), source.into(), json!(["0 6 * * *"]).into(), revision.into(), Uuid::from_u128(1).into(), now.into()])).await?;
+    }
+    let mut response = super::tests::response();
+    for row in &mut response.connectors {
+        row.connector.clone_from(&connector);
+    }
+    let stub = crate::infra::cluster_stub::Stub::start(
+        crate::infra::cluster_stub::Scenario::Accept,
+        &connector,
+        "main",
+    )
+    .await?;
+
+    enrich(&db, &stub.cluster, TENANT, &mut response).await?;
+
+    let wire = serde_json::to_value(&response)?;
+    assert_eq!(
+        wire["connectors"][0]["schedule_request"]["revision"], 3,
+        "main must show the request of the caller's tenant, not of its neighbour"
+    );
+    assert_eq!(
+        wire["connectors"][1]["schedule_request"]["revision"], 0,
+        "second must show no request, because only the neighbour saved one"
+    );
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::MySql,
         "DELETE FROM connector_schedules WHERE connector = ?",
@@ -110,6 +162,7 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
         }]));
         let saved = save(
             &state,
+            TENANT,
             &instance,
             Revision::parse(Some("\"0\""))?,
             Change::Put(Crons::parse(&["0 6 * * *".to_owned()])?),
@@ -130,6 +183,7 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
         }]));
         let reset = save(
             &state,
+            TENANT,
             &instance,
             Revision::parse(Some("\"1\""))?,
             Change::Delete,
@@ -166,7 +220,7 @@ async fn verify_summary(
     for row in &mut response.connectors {
         connector.clone_into(&mut row.connector);
     }
-    enrich(db, &stub.cluster, "tenant01", &mut response).await?;
+    enrich(db, &stub.cluster, TENANT, &mut response).await?;
     let wire = serde_json::to_value(response)?;
     assert_eq!(
         wire["connectors"][0]["schedule_request"]["last_observation"]["status"],

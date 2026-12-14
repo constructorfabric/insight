@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 if TYPE_CHECKING:
     import pymysql
@@ -14,6 +15,13 @@ def setting(env: Mapping[str, str], name: str) -> str:
     if not value:
         raise ValueError("missing database configuration")
     return value
+
+
+def install_tenant(env: Mapping[str, str]) -> bytes:
+    value = UUID(env.get("INSIGHT_TENANT_ID", ""))
+    if value.int == 0:
+        raise ValueError("INSIGHT_TENANT_ID is the nil UUID")
+    return value.bytes
 
 
 def connect(env: Mapping[str, str], *, lock_timeout_secs: int = 0) -> pymysql.Connection:

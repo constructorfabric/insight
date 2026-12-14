@@ -6,6 +6,7 @@ import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
+from uuid import UUID
 
 import connector_suspension as suspension
 import provision_schedule_account as account
@@ -13,12 +14,13 @@ import pymysql
 import pytest
 from delete_connector_schedule import run
 from schedule_database import connect
-from test_connector_schedule_client import ENV
+from test_connector_schedule_client import ENV, TENANT
 
 if TYPE_CHECKING:
     from pymysql.cursors import SSCursor
 
 GENERATION = "00000000-0000-4000-8000-000000000001"
+NEIGHBOUR = UUID("b0000000-0000-4000-8000-000000000002")
 ACCOUNT_ENV = {
     **ENV,
     "CONNECTOR_SCHEDULES_ACCOUNT_USER": "example_schedule",
@@ -38,6 +40,8 @@ def create_schedule_schema(cursor: SSCursor) -> None:
     statements.extend(re.findall(r'^            "([^"]+)",', history, re.MULTILINE))
     suspension = migration.with_name("m20261130_000001_connector_suspensions.rs").read_text()
     statements.extend(re.findall(r'\.execute_unprepared\(\s*"([^"]+)"\s*,?\s*\)', suspension))
+    tenant = migration.with_name("m20261211_000001_connector_tenant.rs").read_text().split("async fn down", 1)[0]
+    statements.extend(re.findall(r'^            "([^"]+)",', tenant, re.MULTILINE))
     for statement in statements:
         cursor.execute(statement, None)
 
@@ -100,6 +104,7 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
     admin_env["CONNECTOR_SCHEDULES_DB_NAME"] = "mysql"
     account_env = {
         **admin_env,
+        "INSIGHT_TENANT_ID": str(TENANT),
         "CONNECTOR_SCHEDULES_DB_NAME": database,
         "CONNECTOR_SCHEDULES_ACCOUNT_USER": user,
         "CONNECTOR_SCHEDULES_ACCOUNT_PASSWORD": secrets.token_hex(24),
@@ -121,32 +126,42 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
             )
             create_schedule_schema(cursor)
             account.provision(account_env)
+            for view in account.TENANTLESS_VIEWS:
+                cursor.execute(account.view_grant(database, view, f"`{role}`"), None)
             account.provision(account_env)
             with connect(runtime) as connection, connection.cursor() as narrow:
-                narrow.execute("SELECT connector, source_id, revision, crons FROM connector_schedule_requests_v1", None)
+                narrow.execute(
+                    "SELECT connector, source_id, revision, crons, resources FROM connector_schedule_requests_v3 "
+                    "WHERE insight_tenant_id = %s",
+                    (TENANT.bytes,),
+                )
                 assert list(narrow) == []
-            cursor.execute(
-                "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES ('example', 'main', '[]', 1, UNHEX(REPEAT('00',16)), UTC_TIMESTAMP(3))"
-            )
-            cursor.execute(
-                "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES ('example', 'sibling', '[]', 1, UNHEX(REPEAT('00',16)), UTC_TIMESTAMP(3))"
-            )
+            for tenant, source in [(TENANT, "main"), (TENANT, "sibling"), (NEIGHBOUR, "main")]:
+                cursor.execute(
+                    "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (%s, 'example', %s, '[]', 1, UNHEX(REPEAT('00',16)), UTC_TIMESTAMP(3))",
+                    (tenant.bytes, source),
+                )
             run(runtime, "example", "main")
             run(runtime, "example", "main")
-            cursor.execute("SELECT source_id FROM connector_schedules")
-            assert list(cursor) == [("sibling",)]
+            cursor.execute("SELECT insight_tenant_id, source_id FROM connector_schedules ORDER BY source_id")
+            assert list(cursor) == [(NEIGHBOUR.bytes, "main"), (TENANT.bytes, "sibling")]
             cursor.execute(
                 "INSERT INTO connector_cutover_pause (id, phase, generation) VALUES (1, 'catalog', %s)", (GENERATION,)
             )
             suspended_job = {"metadata": {"annotations": {}}, "spec": {"suspend": True}}
             with connect(runtime) as connection:
                 for _ in range(2):
-                    suspension.mark_catalog_ready(connection, "example", "main", GENERATION)
-                    suspension.remember_legacy(connection, "example", "main", suspended_job)
-            cursor.execute("SELECT connector, source_id, catalog_generation, legacy_paused FROM connector_suspensions")
-            assert list(cursor) == [("example", "main", GENERATION, 1)]
+                    suspension.mark_catalog_ready(connection, TENANT.bytes, "example", "main", GENERATION)
+                    suspension.remember_legacy(connection, TENANT.bytes, "example", "main", suspended_job)
+            cursor.execute(
+                "SELECT insight_tenant_id, connector, source_id, catalog_generation, legacy_paused "
+                "FROM connector_suspensions"
+            )
+            assert list(cursor) == [(TENANT.bytes, "example", "main", GENERATION, 1)]
             forbidden = [
                 "SELECT * FROM connector_schedules",
+                "SELECT * FROM connector_schedule_requests_v1",
+                "SELECT * FROM connector_schedule_requests_v2",
                 "INSERT INTO connector_suspensions (connector, source_id, manual_paused) VALUES ('example', 'main', TRUE)",
                 "UPDATE connector_suspensions SET manual_paused = TRUE",
                 "INSERT INTO connector_schedule_requests_v1 VALUES ('example', 'main', 1, '[]')",

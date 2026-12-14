@@ -44,7 +44,8 @@ CronWorkflows. It re-applies on drift and refreshes observations. It retries
 failed attempts. The service never creates or deletes CronWorkflows.
 
 The bash reconcile reads one complete snapshot from
-`connectors.connector_schedule_requests_v1` per pass. A nonempty saved request
+`connectors.connector_schedule_requests_v3` per pass. It reads only the rows of
+`INSIGHT_TENANT_ID`. A nonempty saved request
 wins over the Secret schedule annotation, the connector descriptor and
 `0 0 * * *`, in that order. Reconcile creates missing CronWorkflows and records
 the deployment fallback on each one as

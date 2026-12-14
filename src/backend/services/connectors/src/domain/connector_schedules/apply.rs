@@ -3,7 +3,7 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use super::dto::{InheritedSchedule, LiveSchedule, ScheduleResponse};
-use super::{Error, Instance, Resources, repository, workflow};
+use super::{Error, Instance, Resources, Tenant, repository, workflow};
 use crate::infra::cluster::Cluster;
 
 const UNREADABLE: &str = "the CronWorkflow could not be read back";
@@ -52,16 +52,20 @@ pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation,
     })
 }
 
-async fn read(cluster: &Cluster, instance: &Instance) -> Result<Option<DynamicObject>, Error> {
+async fn read(
+    cluster: &Cluster,
+    tenant: Tenant,
+    instance: &Instance,
+) -> Result<Option<DynamicObject>, Error> {
     if !cluster.enabled() {
         return Err(crate::infra::cluster::Error::Disabled.into());
     }
-    let object = cluster
-        .get(&instance.workflow_name(&cluster.tenant_id)?)
-        .await?;
-    if object.as_ref().is_some_and(|o| {
-        !workflow::identity_matches(o, instance, &cluster.namespace, &cluster.tenant_id)
-    }) {
+    let tenant = tenant.to_string();
+    let object = cluster.get(&instance.workflow_name(&tenant)?).await?;
+    if object
+        .as_ref()
+        .is_some_and(|o| !workflow::identity_matches(o, instance, &cluster.namespace, &tenant))
+    {
         return Err(Error::ClusterIdentity);
     }
     Ok(object)
@@ -69,15 +73,17 @@ async fn read(cluster: &Cluster, instance: &Instance) -> Result<Option<DynamicOb
 
 pub(super) async fn require_suspension_target(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<DynamicObject, Error> {
-    read(cluster, instance)
+    read(cluster, tenant, instance)
         .await?
         .ok_or(Error::SuspensionUnavailable)
 }
 
 pub(super) async fn confirm_suspension(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
     mut object: DynamicObject,
     suspended: bool,
@@ -87,7 +93,7 @@ pub(super) async fn confirm_suspension(
     let expected_etag = initial.suspension_etag.as_deref();
     let uid = object.metadata.uid.clone();
     let revision = Uuid::now_v7();
-    let name = instance.workflow_name(&cluster.tenant_id)?;
+    let name = instance.workflow_name(&tenant.to_string())?;
     let changed = initial.suspended != suspended;
 
     for attempt in 0..=1 {
@@ -100,11 +106,11 @@ pub(super) async fn confirm_suspension(
         if let Err(error) = &result {
             tracing::warn!(%error, "The sync job suspension patch failed.");
         }
-        object = read_suspension_target(cluster, instance).await?;
+        object = read_suspension_target(cluster, tenant, instance).await?;
         let mut live = workflow::live(&object)?;
         if ambiguous && live.suspension_etag.as_deref() == expected_etag {
             fence(cluster, &object).await.ok();
-            object = read_suspension_target(cluster, instance).await?;
+            object = read_suspension_target(cluster, tenant, instance).await?;
             live = workflow::live(&object)?;
         }
         let etag = live.suspension_etag.as_deref();
@@ -128,16 +134,21 @@ pub(super) async fn confirm_suspension(
 
 async fn read_suspension_target(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<DynamicObject, Error> {
-    read(cluster, instance)
+    read(cluster, tenant, instance)
         .await
         .map_err(|_| Error::SuspensionUnconfirmed)?
         .ok_or(Error::SuspensionUnconfirmed)
 }
 
-pub(super) async fn observe(cluster: &Cluster, instance: &Instance) -> Result<Observation, Error> {
-    let result = async { observation(read(cluster, instance).await?.as_ref()) }.await;
+pub(super) async fn observe(
+    cluster: &Cluster,
+    tenant: Tenant,
+    instance: &Instance,
+) -> Result<Observation, Error> {
+    let result = async { observation(read(cluster, tenant, instance).await?.as_ref()) }.await;
     Ok(result.unwrap_or_else(|error: Error| Observation {
         read_error: Some(format!("the sync job cannot be read: {error}")),
         ..Observation::default()
@@ -146,9 +157,10 @@ pub(super) async fn observe(cluster: &Cluster, instance: &Instance) -> Result<Ob
 
 pub(super) async fn require_reset_target(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<(), Error> {
-    let object = read(cluster, instance)
+    let object = read(cluster, tenant, instance)
         .await
         .map_err(|error| Error::NotChanged(error.to_string()))?;
     if object
@@ -163,11 +175,12 @@ pub(super) async fn require_reset_target(
 pub(super) async fn stored(
     db: &DatabaseConnection,
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
     resources_only: bool,
 ) -> Result<ScheduleResponse, Error> {
-    let row = repository::read(db, instance).await?;
-    let mut suspension = super::suspension::read(db, instance).await?;
+    let row = repository::read(db, tenant, instance).await?;
+    let mut suspension = super::suspension::read(db, tenant, instance).await?;
     let revision = row.as_ref().map_or(0, |r| r.revision);
     let requested = row
         .as_ref()
@@ -180,7 +193,7 @@ pub(super) async fn stored(
     } else {
         Intent::Schedule(&requested)
     };
-    let (observed, failure) = attempt_change(cluster, instance, intent, revision).await;
+    let (observed, failure) = attempt_change(cluster, tenant, instance, intent, revision).await;
     if let Some(reason) = failure {
         return Err(if resources_only {
             Error::ResourcesNotChanged(reason)
@@ -291,15 +304,24 @@ enum PatchOutcome {
 #[cfg(test)]
 async fn attempt(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
     requested: &[String],
     revision: u64,
 ) -> (Observation, Option<String>) {
-    attempt_change(cluster, instance, Intent::Schedule(requested), revision).await
+    attempt_change(
+        cluster,
+        tenant,
+        instance,
+        Intent::Schedule(requested),
+        revision,
+    )
+    .await
 }
 
 async fn attempt_change(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
     intent: Intent<'_>,
     revision: u64,
@@ -311,6 +333,7 @@ async fn attempt_change(
     let mut outcome = PatchOutcome::NotSent;
     let (observed, failure) = attempt_once(
         cluster,
+        tenant,
         instance,
         intent,
         revision,
@@ -323,7 +346,7 @@ async fn attempt_change(
     }
     #[cfg(test)]
     super::save_hooks::checkpoint(instance, "confirm").await;
-    let object = read(cluster, instance).await;
+    let object = read(cluster, tenant, instance).await;
     let confirmed = match &object {
         Ok(object) => {
             observation(object.as_ref()).unwrap_or_else(|error| unreadable(&error.to_string()).0)
@@ -353,7 +376,7 @@ async fn attempt_change(
     if fence(cluster, &object).await.is_ok() {
         return (confirmed, failure);
     }
-    let observed = observe(cluster, instance).await.unwrap_or_default();
+    let observed = observe(cluster, tenant, instance).await.unwrap_or_default();
     if let PatchOutcome::Unconfirmed(previous) = &outcome
         && let Some(target) = &target
         && target.matches(&observed)
@@ -390,6 +413,7 @@ async fn fence(cluster: &Cluster, object: &DynamicObject) -> Result<(), Error> {
 
 async fn attempt_once(
     cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
     intent: Intent<'_>,
     revision: u64,
@@ -397,7 +421,7 @@ async fn attempt_once(
     outcome: &mut PatchOutcome,
 ) -> (Observation, Option<String>) {
     for retry in [true, false] {
-        let object = match read(cluster, instance).await {
+        let object = match read(cluster, tenant, instance).await {
             Ok(Some(object)) => object,
             Ok(None) => return (Observation::default(), None),
             Err(error) => return unreadable(&error.to_string()),
@@ -458,7 +482,7 @@ async fn attempt_once(
         super::save_hooks::checkpoint(instance, "readback").await;
         target.log_change(revision, instance, &observed);
         *outcome = PatchOutcome::Accepted(observed);
-        return match read(cluster, instance).await {
+        return match read(cluster, tenant, instance).await {
             Ok(Some(readback)) if readback.metadata.uid == object.metadata.uid => {
                 match observation(Some(&readback)) {
                     Ok(observation) => {

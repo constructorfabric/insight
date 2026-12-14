@@ -9,6 +9,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::support::*;
+use crate::infra::cluster_stub::TENANT;
 use crate::infra::db::entities::connector_schedules::{Column, Entity};
 
 mod budgets;
@@ -20,6 +21,7 @@ mod resources;
 mod revisions;
 mod storage;
 mod suspension;
+mod tenants;
 
 async fn connect_or_skip() -> Result<Option<DatabaseConnection>, Box<dyn std::error::Error>> {
     let Ok(url) = std::env::var("INTEGRATION_TESTS_MARIADB_URL") else {
@@ -110,7 +112,7 @@ async fn migration_and_schedule_lifecycle_preserve_revisions_and_caller() -> R {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["revision"], 0);
     assert!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?
             .is_none()
@@ -123,7 +125,7 @@ async fn migration_and_schedule_lifecycle_preserve_revisions_and_caller() -> R {
     assert_eq!(json["requested"]["updated_by"], CALLER.to_string());
     assert_eq!(json["status"], "pending");
     assert_eq!(json["pending_reason"], "no_cronworkflow");
-    let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?
         .ok_or("created row missing")?;
@@ -137,7 +139,7 @@ async fn migration_and_schedule_lifecycle_preserve_revisions_and_caller() -> R {
     let (status, json) = send(target, "PUT", &uri, Some("\"1\""), &["0 3 * * *"]).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["revision"], 1);
-    let unchanged = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let unchanged = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?
         .ok_or("unchanged row missing")?;
@@ -172,7 +174,7 @@ async fn migration_and_schedule_lifecycle_preserve_revisions_and_caller() -> R {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["revision"], 3);
     assert_eq!(json["requested"]["crons"], json!([]));
-    let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?
         .ok_or("delete removed row")?;
@@ -181,7 +183,7 @@ async fn migration_and_schedule_lifecycle_preserve_revisions_and_caller() -> R {
     let (status, json) = send(target, "DELETE", &uri, Some("\"3\""), &[]).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["revision"], 3);
-    let unchanged = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let unchanged = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?
         .ok_or("cleared row missing")?;

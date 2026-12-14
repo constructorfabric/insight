@@ -171,9 +171,9 @@ def test_umbrella_uses_existing_password_secrets_for_both_workloads(connectors_u
         }
         assert "database_url" not in env
         assert "envFrom" not in container or all("secretRef" not in item for item in container["envFrom"])
+        assert env["tenant_id"]["value"] == "11111111-2222-4333-8444-555555555555"
         if kind == "Deployment":
             assert env["reconcile_workflow_name"]["value"] == "contract-test-reconcile-loop"
-            assert env["tenant_id"]["value"] == "11111111-2222-4333-8444-555555555555"
             assert env["clickhouse_url"]["value"] == "https://warehouse.example.test:8124"
             assert env["clickhouse_user"]["value"] == "insight_connectors"
             assert env["clickhouse_password"]["valueFrom"]["secretKeyRef"] == {
@@ -272,15 +272,12 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
     configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
     config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
     assert config["cluster"]["enabled"] is enabled
-    container = workload(documents, "Deployment")["spec"]["template"]["spec"]["containers"][0]
-    env = {entry["name"]: entry for entry in container["env"]}
+    migrate = next(doc for doc in documents if doc["metadata"]["name"] == "contract-test-connectors-migrate")
     tenant_env = "APP__gears__connectors__config__tenant_id"
-    if enabled:
-        assert config["tenant_id"] == tenant
-        assert env[tenant_env]["value"] == tenant
-    else:
-        assert "tenant_id" not in config
-        assert tenant_env not in env
+    assert config.get("tenant_id") == (tenant if enabled else None)
+    for job, expected in [(workload(documents, "Deployment"), tenant if enabled else None), (migrate, tenant or None)]:
+        env = {entry["name"]: entry for entry in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert env.get(tenant_env, {}).get("value") == expected, job["kind"]
     for kind in ["Role", "RoleBinding"]:
         roles = [doc for doc in documents if doc["kind"] == kind]
         assert len(roles) == int(enabled)
@@ -347,8 +344,8 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
         body = path.read_text()
         if path == schedules / "mod.rs":
             for write in (
-                "save_locked(&state, &instance, revision, change, caller)",
-                "set_suspension_locked(&state, &instance, suspended, &etag, caller)",
+                "save_locked(&state, tenant, &instance, revision, change, caller)",
+                "set_suspension_locked(&state, tenant, &instance, suspended, &etag, caller)",
             ):
                 body = re.sub(
                     r"tokio::spawn\(\s*async move \{\s*"
@@ -366,7 +363,12 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
 
     for path in source.rglob("*.rs"):
         relative = path.relative_to(source)
-        if path.is_relative_to(schedules) or any(part.endswith("tests") for part in relative.with_suffix("").parts):
+        test_only = path == source / "infra/cluster_stub.rs"
+        if (
+            path.is_relative_to(schedules)
+            or test_only
+            or any(part.endswith("tests") for part in relative.with_suffix("").parts)
+        ):
             continue
         body = path.read_text()
         if path == source / "gear.rs":
@@ -379,3 +381,11 @@ def test_compose_mounts_the_authentication_ca_bundle_for_connectors() -> None:
     root = Path(__file__).resolve().parents[6]
     compose = yaml.safe_load((root / "docker-compose.yml").read_text())
     assert "./deploy/compose/authn-tls-certs:/certs:ro" in compose["services"]["connectors"]["volumes"]
+
+
+def test_compose_migrate_gives_rows_without_a_tenant_the_stack_tenant() -> None:
+    root = Path(__file__).resolve().parents[6]
+    services = yaml.safe_load((root / "docker-compose.yml").read_text())["services"]
+    stack_tenant = services["insight-v3-core"]["environment"]["APP__gears__insight_v3_core__config__tenant_id"]
+    migrate = services["connectors-migrate"]["environment"]
+    assert migrate.get("APP__gears__connectors__config__tenant_id") == stack_tenant

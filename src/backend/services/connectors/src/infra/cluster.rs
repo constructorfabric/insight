@@ -52,7 +52,6 @@ pub(crate) struct Cluster {
     pub(crate) airbyte_reader: crate::config::AirbyteReader,
     call_timeout: Duration,
     pub(crate) namespace: String,
-    pub(crate) tenant_id: String,
     pub(crate) reconcile_workflow_name: String,
 }
 
@@ -68,12 +67,11 @@ impl Cluster {
             airbyte_reader: crate::config::AirbyteReader::default(),
             call_timeout: CALL_TIMEOUT,
             namespace: String::new(),
-            tenant_id: String::new(),
             reconcile_workflow_name: String::new(),
         }
     }
 
-    pub(crate) fn new(client: Client, namespace: &str, tenant_id: &str) -> Self {
+    pub(crate) fn new(client: Client, namespace: &str) -> Self {
         let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
             "argoproj.io",
             "v1alpha1",
@@ -83,7 +81,6 @@ impl Cluster {
             client: Some(client.clone()),
             api: Some(Api::namespaced_with(client, namespace, &resource)),
             namespace: namespace.to_owned(),
-            tenant_id: tenant_id.to_owned(),
             ..Self::disabled()
         }
     }

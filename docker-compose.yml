@@ -448,6 +448,7 @@ services:
       mariadb: {condition: service_healthy, required: false}
     environment:
       APP__gears__connectors__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/connectors"
+      APP__gears__connectors__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
     volumes:
       - ./deploy/compose/connectors-fullauth.yaml:/app/config/insight.yaml:ro
     command: ["/app/connectors", "--", "/app/connectors", "-c", "/app/config/insight.yaml", "migrate"]

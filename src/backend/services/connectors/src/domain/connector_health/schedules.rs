@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::model::{AppliedSchedule, ConnectorHealthResponse};
 use crate::domain::connector_schedules::dto::{ScheduleStatus, status};
-use crate::domain::connector_schedules::{Instance, apply, workflow};
+use crate::domain::connector_schedules::{Instance, Tenant, apply, workflow};
 use crate::infra::cluster::Cluster;
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -77,10 +77,11 @@ fn request(
 pub(crate) async fn enrich(
     db: &DatabaseConnection,
     cluster: &Cluster,
-    tenant: &str,
+    tenant: Tenant,
     response: &mut ConnectorHealthResponse,
 ) -> Result<(), Error> {
-    let mut requests = read(db, response).await?;
+    let mut requests = read(db, tenant, response).await?;
+    let tenant = tenant.to_string();
     let objects = cluster.list().await?;
     let objects: HashMap<_, _> = objects
         .iter()
@@ -104,7 +105,7 @@ pub(crate) async fn enrich(
             stored.as_ref(),
             &objects,
             &cluster.namespace,
-            tenant,
+            &tenant,
         ) {
             Ok((request, schedule)) => {
                 row.schedule_request = Some(request);
@@ -147,10 +148,11 @@ fn evaluate(
 
 async fn read(
     db: &DatabaseConnection,
+    tenant: Tenant,
     response: &ConnectorHealthResponse,
 ) -> Result<HashMap<String, HashMap<String, StoredRequest>>, Error> {
     let mut filters = Vec::new();
-    let mut values = Vec::new();
+    let mut values = vec![tenant.id().into()];
     for row in &response.connectors {
         let Some(source) = row.source_id.as_ref() else {
             continue;
@@ -163,7 +165,8 @@ async fn read(
         return Ok(HashMap::new());
     }
     let sql = format!(
-        "SELECT s.connector, s.source_id, s.revision, s.crons FROM connector_schedules s WHERE {}",
+        "SELECT s.connector, s.source_id, s.revision, s.crons FROM connector_schedules s \
+         WHERE s.insight_tenant_id = ? AND ({})",
         filters.join(" OR ")
     );
     let rows = db

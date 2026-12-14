@@ -8,7 +8,7 @@ from pathlib import Path
 
 from delete_connector_schedule import run as delete
 from read_connector_schedules import ScheduleReadError
-from schedule_database import connect
+from schedule_database import connect, install_tenant
 
 
 def secret_instances(secrets_tsv: str) -> set[tuple[str, str]]:
@@ -26,9 +26,15 @@ def run(env: Mapping[str, str], secrets_tsv: str, connector: str = "") -> int:
     configured = secret_instances(secrets_tsv)
     with connect(env) as connection, connection.cursor() as cursor:
         if connector:
-            cursor.execute("SELECT connector, source_id FROM connector_schedules WHERE connector = %s", (connector,))
+            cursor.execute(
+                "SELECT connector, source_id FROM connector_schedules WHERE insight_tenant_id = %s AND connector = %s",
+                (install_tenant(env), connector),
+            )
         else:
-            cursor.execute("SELECT connector, source_id FROM connector_schedules")
+            cursor.execute(
+                "SELECT connector, source_id FROM connector_schedules WHERE insight_tenant_id = %s",
+                (install_tenant(env),),
+            )
         rows = cursor.fetchall()
     failures = 0
     for name, source_id in rows:

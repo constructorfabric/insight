@@ -1,6 +1,19 @@
 use chrono::{Duration, Utc};
 
-use super::Error;
+use uuid::Uuid;
+
+use super::{Error, Instance, Tenant, membership};
+
+const TENANT: Tenant =
+    match Tenant::parse(Uuid::from_u128(0xa000_0000_0000_4000_8000_0000_0000_0001)) {
+        Some(tenant) => tenant,
+        None => panic!("the test tenant is nil"),
+    };
+const NEIGHBOUR: Tenant =
+    match Tenant::parse(Uuid::from_u128(0xb000_0000_0000_4000_8000_0000_0000_0002)) {
+        Some(tenant) => tenant,
+        None => panic!("the test tenant is nil"),
+    };
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -21,17 +34,17 @@ async fn configured_instances_follow_the_latest_completed_tick(
         "INSERT INTO ingestion_history.sync_events \
          (ts, tick_id, connector, tenant_id, source_id, event, schedules, \
           schedule_timezone, schedule_origin, schedule_suspended) VALUES \
-         (fromUnixTimestamp64Milli(?), 'tick-old', 'example-tracker', 'tenant-under-test', 'main', \
+         (fromUnixTimestamp64Milli(?), 'tick-old', 'example-tracker', 'a0000000-0000-4000-8000-000000000001', 'main', \
           'connector.configured', ['0 1 * * *'], 'UTC', 'descriptor', false), \
-         (fromUnixTimestamp64Milli(?), 'tick-old', 'example-tracker', 'tenant-under-test', 'old-only', \
+         (fromUnixTimestamp64Milli(?), 'tick-old', 'example-tracker', 'a0000000-0000-4000-8000-000000000001', 'old-only', \
           'connector.configured', ['0 2 * * *'], 'UTC', 'descriptor', false), \
-         (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', 'tenant-under-test', 'main', \
+         (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', 'a0000000-0000-4000-8000-000000000001', 'main', \
           'connector.configured', ['0 5 * * *', '0 17 * * *'], 'UTC', 'api', true), \
-         (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', 'another-tenant', 'second', \
+         (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', 'b0000000-0000-4000-8000-000000000002', 'second', \
           'connector.configured', ['0 7 * * *'], '', 'annotation', false), \
-         (fromUnixTimestamp64Milli(?), 'tick-open', 'example-tracker', 'tenant-under-test', 'main', \
+         (fromUnixTimestamp64Milli(?), 'tick-open', 'example-tracker', 'a0000000-0000-4000-8000-000000000001', 'main', \
           'connector.configured', ['0 23 * * *'], 'UTC', 'descriptor', false), \
-         (fromUnixTimestamp64Milli(?), 'tick-open', 'example-tracker', 'tenant-under-test', 'open-only', \
+         (fromUnixTimestamp64Milli(?), 'tick-open', 'example-tracker', 'a0000000-0000-4000-8000-000000000001', 'open-only', \
           'connector.configured', ['0 23 * * *'], 'UTC', 'descriptor', false), \
          (fromUnixTimestamp64Milli(?), 'tick-completed', '', '', '', 'sweep.completed', [], '', '', false), \
          (fromUnixTimestamp64Milli(?), 'tick-old', '', '', '', 'sweep.completed', [], '', '', false)",
@@ -51,25 +64,34 @@ async fn configured_instances_follow_the_latest_completed_tick(
         "INSERT INTO ingestion_history.sync_events \
          (ts, tick_id, connector, tenant_id, source_id, event) VALUES \
          (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', \
-          'tenant-under-test', 'no-schedule', 'connector.configured')",
+          'a0000000-0000-4000-8000-000000000001', 'no-schedule', 'connector.configured')",
     )
     .bind(configured_ms)
     .execute()
     .await?;
 
-    for source in ["main", "second", "no-schedule"] {
-        let instance = super::Instance::parse("example-tracker", source)?;
-        super::membership::require(ch, &instance).await?;
+    for source in ["main", "no-schedule"] {
+        membership::require(ch, TENANT, &Instance::parse("example-tracker", source)?).await?;
     }
+    membership::require(
+        ch,
+        NEIGHBOUR,
+        &Instance::parse("example-tracker", "second")?,
+    )
+    .await?;
 
-    for source in ["old-only", "open-only"] {
+    for (tenant, source) in [
+        (TENANT, "old-only"),
+        (TENANT, "open-only"),
+        (TENANT, "second"),
+        (NEIGHBOUR, "main"),
+    ] {
         assert!(
             matches!(
-                super::membership::require(ch, &super::Instance::parse("example-tracker", source)?)
-                    .await,
+                membership::require(ch, tenant, &Instance::parse("example-tracker", source)?).await,
                 Err(Error::NotFound { .. })
             ),
-            "{source} is absent from the latest completed tick"
+            "{source} is absent from the latest completed tick of {tenant}"
         );
     }
     ch.system_query("TRUNCATE TABLE ingestion_history.sync_events")

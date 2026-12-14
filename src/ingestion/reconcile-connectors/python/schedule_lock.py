@@ -4,6 +4,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from read_connector_schedules import ScheduleReadError
 
@@ -14,8 +15,9 @@ LOCK_TIMEOUT_SECS = 60
 
 
 @contextmanager
-def instance_lock(connection: pymysql.Connection, connector: str, source_id: str) -> Iterator[None]:
-    with schedule_lock(connection, f"{connector}/{source_id}"):
+def instance_lock(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> Iterator[None]:
+    # INVARIANT: the connectors service lock::key builds the same key.
+    with schedule_lock(connection, f"{UUID(bytes=tenant)}/{connector}/{source_id}"):
         yield
 
 

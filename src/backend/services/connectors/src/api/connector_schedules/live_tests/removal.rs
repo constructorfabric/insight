@@ -4,7 +4,7 @@ use sea_orm::{DatabaseConnection, EntityTrait};
 use serde_json::json;
 
 use super::super::support::{CALLER, ConfiguredInstanceRecord, Harness, R};
-use super::{send, send_request};
+use super::{TENANT, send, send_request};
 use crate::infra::db::entities::connector_schedules::Entity;
 
 pub(super) async fn clear_after_removal(
@@ -45,7 +45,7 @@ pub(super) async fn clear_after_removal(
             assert_eq!(json["pending_reason"], "no_cronworkflow");
         }
     }
-    let row = Entity::find_by_id((connector.to_owned(), "main".to_owned()))
+    let row = Entity::find_by_id((TENANT.id(), connector.to_owned(), "main".to_owned()))
         .one(db)
         .await?
         .ok_or("cleared removed row missing")?;
@@ -63,7 +63,7 @@ async fn a_pruned_instance_returns_at_revision_zero_and_saves_from_zero() -> R {
     };
     let (connector, uri) = super::identity();
     super::revisions::arrange_schedule(&db, &connector, 8, json!(["0 3 * * *"])).await?;
-    Entity::delete_by_id((connector.clone(), "main".to_owned()))
+    Entity::delete_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .exec(&db)
         .await?;
 

@@ -12,6 +12,12 @@ pub(super) fn admin_only() -> CanonicalError {
         .create()
 }
 
+pub(super) fn no_tenant() -> CanonicalError {
+    ConnectorScheduleError::permission_denied()
+        .with_reason("the caller has no tenant")
+        .create()
+}
+
 #[derive(Debug)]
 pub(super) struct ScheduleError {
     problem: Box<Problem>,

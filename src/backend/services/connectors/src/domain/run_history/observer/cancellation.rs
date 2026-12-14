@@ -338,8 +338,7 @@ mod tests {
             }));
         let server = tokio::spawn(async move { axum::serve(listener, routes).await });
         let config = kube::Config::new(url.parse()?);
-        let mut cluster =
-            Cluster::new(kube::Client::try_from(config)?, "example", "example-tenant");
+        let mut cluster = Cluster::new(kube::Client::try_from(config)?, "example");
         cluster.airbyte_namespace = "example".into();
         cluster.airbyte_reader = crate::config::AirbyteReader {
             url,
