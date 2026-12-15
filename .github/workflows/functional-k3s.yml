@@ -8,6 +8,12 @@ name: Functional K3s Smoke
 
 on:
   workflow_dispatch:
+  # The pull request runs the k3d pin check only. The cluster stays on main.
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/functional-k3s.yml"
+      - ".github/workflows/scripts/check-k3d-pin.py"
   # Post-merge lane: the smoke deploys published images, so a pull request's
   # unbuilt code cannot change its outcome — main is the cheapest place to
   # prove the deploy surface. The check is not in the ruleset, so a plain
@@ -36,6 +42,9 @@ permissions:
 
 env:
   K3D_VERSION: v5.9.0
+  # INVARIANT: version and digest are one pin. Change both together.
+  # Take the digest from the k3d-linux-amd64 line in the release checksums.txt.
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
   K3S_IMAGE: rancher/k3s:v1.36.1-k3s1
   CLUSTER_NAME: insight-functional
   KUBE_CONTEXT: k3d-insight-functional
@@ -60,8 +69,24 @@ env:
 
 # Routing: .github/runners/README.md.
 jobs:
+  k3d-pin:
+    name: k3d pin
+    # INVARIANT: the install step checks the digest on main. This job does not block cluster-smoke.
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the k3d pin
+        run: python3 .github/workflows/scripts/check-k3d-pin.py
+
   cluster-smoke:
     name: K3s GitOps Deploy
+    # The cluster runs after the merge. A pull request only checks the k3d pin.
+    if: github.event_name != 'pull_request'
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: 30
 
@@ -102,8 +127,12 @@ jobs:
       - name: Install k3d
         run: |
           set -euo pipefail
-          curl -fsSL "https://raw.githubusercontent.com/k3d-io/k3d/${K3D_VERSION}/install.sh" \
-            | TAG="${K3D_VERSION}" bash
+          curl -fsSL --retry 3 --retry-delay 2 \
+            -o /tmp/k3d \
+            "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          printf '%s  %s\n' "${K3D_SHA256}" /tmp/k3d | sha256sum -c -
+          sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
+          rm -f /tmp/k3d
           k3d version
 
       - name: Create K3s cluster

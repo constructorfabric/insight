@@ -11,6 +11,10 @@
 # kubectl and yq are the same kind of pin. Both live in
 # src/ingestion/tools/toolbox/Dockerfile as a version plus two sha256 values.
 # Dependabot does not read that pair. Refresh both by hand.
+#
+# k3d is the same kind of pin. The pin is K3D_VERSION and K3D_SHA256 in
+# .github/workflows/functional-k3s.yml. Dependabot does not read that pair.
+# Refresh the pin by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions
