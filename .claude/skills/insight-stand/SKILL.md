@@ -52,8 +52,8 @@ the front-built nginx), so the stand runs the checkout. `up --pinned` pulls the
 frontend and each backend service at its own chart's `appVersion` instead —
 never `:latest`. That is CI's mode, where the `changes` job adds `--build-backend`
 / `--build-frontend` for whatever the ref touches; by hand it is only safe when
-nothing under `src/backend/` or `src/frontend/` differs from main, because the
-pinned images would not be what ran.
+nothing under `src/backend/` or `src/frontend/` differs from the release the
+charts pin, because the pinned images would not be what ran.
 
 **A path argument does not narrow the run.** The verb appends it to a hardcoded
 `tests/stand` and pytest unions path arguments, so `test-stand test

@@ -1754,7 +1754,7 @@ TEST_STAND_READY_INTERVAL=5
 
 cmd_test_stand_help() {
   cat <<'EOF'
-usage: dev-compose.sh test-stand <up|minimal|env|seed|test|down> [args]
+usage: dev-compose.sh test-stand <up|minimal|env|seed|test|down|pinned-charts> [args]
 
 The stack in test configuration: real Keycloak login and a readiness gate
 that waits for dbt-built gold data rather than for containers to report
@@ -1799,6 +1799,8 @@ instead, which is CI's mode.
           generators do not run, so nothing is seeded that such a run would
           immediately delete. Takes up's build flags.
   env     Write this instance's env file and stop. Takes up's build flags.
+  pinned-charts
+          Print each chart whose appVersion --pinned pulls, one per line.
           Nothing is started, pulled or seeded — use it to see the ports,
           paths and callback an instance resolves to.
   seed    Re-seed the running stand (default target: all).
@@ -1852,8 +1854,10 @@ test_stand_pinned_image() {
   printf 'ghcr.io/hello1101n/insight-%s:%s' "$name" "$version"
 }
 
+TEST_STAND_FRONTEND_CHART=src/frontend/helm/Chart.yaml
+
 test_stand_frontend_image() {
-  test_stand_pinned_image src/frontend/helm/Chart.yaml frontend
+  test_stand_pinned_image "$TEST_STAND_FRONTEND_CHART" frontend
 }
 
 # The backend services the stand runs from published images rather than from
@@ -2488,6 +2492,15 @@ cmd_test_stand() {
       done
       test_stand_resolve_build_modes
       test_stand_prepare_env "$TEST_STAND_BUILD_FRONTEND"
+      ;;
+
+    pinned-charts)
+      printf '%s\n' "$TEST_STAND_FRONTEND_CHART"
+      local pinned chart
+      for pinned in "${TEST_STAND_PINNED_BACKENDS[@]}"; do
+        IFS='|' read -r _ chart _ <<<"$pinned"
+        printf '%s\n' "$chart"
+      done
       ;;
 
     minimal)

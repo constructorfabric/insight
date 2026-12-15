@@ -45,7 +45,7 @@ test-stand`, from the repository root:
 `up` compiles the Rust services and builds the SPA from the checkout, so the
 suite runs the code you changed. `up --pinned` pulls the published images at
 each chart's `appVersion` instead; that is CI's mode, and the fast path when
-nothing under `src/backend/` or `src/frontend/` differs from main.
+nothing under `src/backend/` or `src/frontend/` differs from the release the charts pin.
 
 `up` turns on the MCP endpoints, as the CI stand does. The scoring tests
 read the MCP discovery path, so they fail on a stand without MCP. Set

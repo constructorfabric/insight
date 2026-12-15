@@ -8,9 +8,11 @@ name: E2E compose stand
 #
 # Nothing here builds unless the ref changed it: the stand is raised with
 # --pinned, so `test-stand up` pulls the frontend and the four backend services
-# at their charts' appVersions, which name main's build. The `changes` job adds
-# a build flag for each tree the ref touches, or the lane would report on code
-# it never tested. Nightly/manual runs retain the source-build path.
+# at their charts' appVersions, which name main's last released build. The
+# `changes` job adds a build flag for each tree the ref touches, or the lane
+# would report on code it never tested. A nightly or manual run has no pull
+# request to diff, so it diffs from the builds the charts pin and builds each
+# tree that changed since that release.
 # Frontend changes build the SPA in this job.
 #
 # INVARIANT: Both lane checks report independently from one stand lifecycle.
@@ -136,8 +138,25 @@ jobs:
             base_point="$(git merge-base "$BASE" "$HEAD" 2>/dev/null || true)"
           else
             forced=true
-            base_point="$(git rev-parse --verify --quiet origin/main || true)"
-            echo "no base sha — running, and comparing against origin/main to decide what to build"
+            # The stand runs the builds these charts pin, so every change since
+            # those builds must build.
+            pinned_charts="$(./dev-compose.sh test-stand pinned-charts)"
+            pinned_builds=()
+            while read -r chart; do
+              version="$(awk -F'"' '/^appVersion:/ {print $2; exit}' "$chart")"
+              # A build tag is <date>-<sha>, or <date>-<sha>.<branch> from a branch build.
+              if [[ ! "$version" =~ ^[0-9.]+-([0-9a-f]{7,40})(\.|$) ]]; then
+                echo "::warning::$chart appVersion '$version' names no build hash"
+                pinned_builds=()
+                break
+              fi
+              pinned_builds+=("${BASH_REMATCH[1]}")
+            done <<<"$pinned_charts"
+            base_point=""
+            if [ "${#pinned_builds[@]}" -gt 0 ]; then
+              base_point="$(git merge-base --octopus "${pinned_builds[@]}" 2>/dev/null || true)"
+            fi
+            echo "no base sha — running, and comparing against the pinned builds (${pinned_builds[*]}) to decide what to build"
           fi
           # No comparison point: build both rather than pin on a comparison that
           # was never made.
@@ -168,6 +187,9 @@ jobs:
           # `|| true`: a grep selecting nothing exits 1 — set -e fails the step.
           changes_to_test="$(printf '%s\n' "$changed" | grep -vE "$IGNORED_PATHS" || true)"
           image_pins="$(printf '%s\n' "$changed" | grep -E "$IMAGE_PIN_PATHS" || true)"
+          # INVARIANT: diffed from the builds the charts pin, a chart's
+          # appVersion change is that release, not a change to build.
+          if [ "$forced" = true ]; then image_pins=""; fi
           changes_to_test="$(printf '%s\n%s\n' "$changes_to_test" "$image_pins" | grep -v '^$' || true)"
           if [ -n "$changes_to_test" ]; then
             printf '%s\n' "$changes_to_test" | sed 's/^/  affects this run: /'
