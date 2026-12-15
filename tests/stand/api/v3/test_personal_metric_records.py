@@ -17,12 +17,15 @@ from .scoring_admin import scoring_admin
 
 pytestmark = [
     pytest.mark.requires_v3_core,
-    pytest.mark.skipif(
-        not os.environ.get("INSIGHT_STAND_ENV_FILE"),
-        reason="writes dataset rows into ClickHouse through the compose stand env file",
-    ),
-    pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead"),
+    pytest.mark.requires_seed("admin_operator", "dev_lead"),
 ]
+
+# Only the compose stand publishes ClickHouse to the runner. A test that needs
+# written rows carries this mark; a test that needs none runs on every stand.
+writes_rows = pytest.mark.skipif(
+    not os.environ.get("INSIGHT_STAND_ENV_FILE"),
+    reason="writes dataset rows into ClickHouse through the compose stand env file",
+)
 
 DATASETS = v3_path("/v1/datasets/example_lines")
 METRICS = v3_path("/v1/metrics")
@@ -91,7 +94,8 @@ def _write_lines(table: str, author: str, day: str) -> None:
 def _remove_dataset(operator: ApiClient) -> None:
     removed = operator.delete(DATASETS)
     assert removed.status_code in (204, 404), removed.text[:400]
-    assert _dataset_tables() == []
+    if os.environ.get("INSIGHT_STAND_ENV_FILE"):
+        assert _dataset_tables() == []
 
 
 def _delete_metric(operator: ApiClient, metric_id: str) -> None:
@@ -150,7 +154,7 @@ class PersonalLines:
 
 
 @pytest.fixture(scope="module")
-def personal_lines(
+def personal_metric(
     admin_operator_session: PersonaSession,
     lead_session: PersonaSession,
     stand_manifest: Manifest,
@@ -165,9 +169,6 @@ def personal_lines(
         assert declared.status_code == 200, declared.text[:400]
         ready = operator.get(DATASETS)
         assert ready.status_code == 200, ready.text[:400]
-
-        tables = _dataset_tables()
-        assert len(tables) == 1, tables
 
         created = operator.post(METRICS, json_body={"name": "Example lines", "body": _metric()})
         assert created.status_code == 201, created.text[:400]
@@ -192,15 +193,25 @@ def personal_lines(
         restore.callback(admin.call, "unshare_metric", {"metric": metric_id, "grantee": "everyone"})
 
         today = datetime.now(UTC).date()
-        day = (today - timedelta(days=1)).isoformat()
-        _write_lines(tables[0], lead_session.email, day)
 
         yield PersonalLines(
             metric_id=metric_id,
             person_id=lead_session.person.uuid,
-            day=day,
+            day=(today - timedelta(days=1)).isoformat(),
             day_after=today.isoformat(),
         )
+
+
+@pytest.fixture(scope="module")
+def personal_lines(
+    personal_metric: PersonalLines,
+    lead_session: PersonaSession,
+) -> PersonalLines:
+    tables = _dataset_tables()
+    assert len(tables) == 1, tables
+    _write_lines(tables[0], lead_session.email, personal_metric.day)
+
+    return personal_metric
 
 
 def _page(session: PersonaSession, lines: PersonalLines, cursor: str | None = None) -> dict:
@@ -209,6 +220,31 @@ def _page(session: PersonaSession, lines: PersonalLines, cursor: str | None = No
     return response.json()
 
 
+@pytest.mark.reliability
+def test_a_period_with_no_record_answers_an_empty_page(
+    lead_session: PersonaSession,
+    personal_metric: PersonalLines,
+) -> None:
+    # The period ends a week before the day the other tests write, so it holds
+    # no record on any stand and in any test order.
+    written = datetime.fromisoformat(personal_metric.day).date()
+    quiet = {
+        "person_id": personal_metric.person_id,
+        "from": (written - timedelta(days=8)).isoformat(),
+        "to": (written - timedelta(days=7)).isoformat(),
+    }
+
+    response = _slow(lead_session).post(_records(personal_metric.metric_id), json_body=quiet)
+
+    assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
+    page = response.json()
+    assert set(page) == {"columns", "value", "rows", "next_cursor"}, page.keys()
+    assert [column["key"] for column in page["columns"]] == ["time", "author", "lines", "title"]
+    assert page["rows"] == [], page["rows"][:3]
+    assert page["next_cursor"] is None
+
+
+@writes_rows
 @pytest.mark.reliability
 def test_the_records_of_a_personal_metric_page_by_cursor_to_the_last_record(
     lead_session: PersonaSession,
@@ -233,6 +269,7 @@ def test_the_records_of_a_personal_metric_page_by_cursor_to_the_last_record(
     assert titles == {f"{NOTE} {index}" for index in range(ROWS)}
 
 
+@writes_rows
 @pytest.mark.reliability
 def test_the_records_refuse_a_cursor_they_did_not_issue(
     lead_session: PersonaSession,
@@ -252,6 +289,8 @@ def test_the_records_refuse_a_cursor_they_did_not_issue(
     assert moved.status_code == 400, f"status={moved.status_code} {moved.text[:400]}"
 
 
+@writes_rows
+@pytest.mark.requires_seed("other_tenant_lead")
 @pytest.mark.security
 def test_another_tenant_reads_no_record_of_this_tenant(
     other_tenant_session: PersonaSession,
