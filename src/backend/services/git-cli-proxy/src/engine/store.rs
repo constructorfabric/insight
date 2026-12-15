@@ -24,6 +24,8 @@ pub(crate) const COLD_RETRY_AFTER: Duration = Duration::from_secs(30);
 const MEASURE_WAIT: Duration = Duration::from_secs(15);
 const REPROOF_ATTEMPTS: usize = 2;
 const BARE_REFSPEC: &str = "+refs/heads/*:refs/heads/*";
+const PARTIAL_CLONE_CONFIG: [&str; 2] =
+    ["remote.origin.promisor", "remote.origin.partialclonefilter"];
 const DRIFT_CHECK_INTERVAL: Duration = Duration::from_mins(1);
 const PURGE_ESCALATION_AFTER: u32 = 3;
 const PURGE_FAILURES_BEFORE_EVICTION: u32 = 2;
@@ -48,6 +50,8 @@ pub enum StoreError {
     NotFound,
     #[error("origin declines to serve the repository")]
     OriginUnavailable,
+    #[error("git cannot reach the origin: {0}")]
+    OriginUnreachable(String),
     #[error("origin refuses to serve explicitly requested objects")]
     PromisorRefused,
     #[error("repository is being prepared; retry in {}s", retry_after.as_secs())]
@@ -81,6 +85,7 @@ impl From<&GitError> for StoreError {
             GitError::AuthRejected => Self::AuthRejected,
             GitError::NotFound => Self::NotFound,
             GitError::OriginUnavailable => Self::OriginUnavailable,
+            GitError::OriginUnreachable(message) => Self::OriginUnreachable(message.clone()),
             GitError::PromisorRefused => Self::PromisorRefused,
             GitError::AdmissionRejected | GitError::TransientlyOverCap => Self::Busy {
                 retry_after: COLD_RETRY_AFTER,
@@ -699,9 +704,14 @@ impl RepoStore {
             Err(GitError::RefNameConflict(conflict)) => {
                 tracing::warn!(dir = %key.dir_name(), %conflict, "pruning before refetching a renamed branch");
                 // The prune moves refs, so the parked document stops being
-                // true: a failure from here leaves the entry to re-clone.
+                // true: a failure after it ran leaves the entry to re-clone.
                 let retried = match self.prune_heads(git_dir, creds).await {
                     Ok(()) => self.fetch_refs(git_dir, creds).await,
+                    // INVARIANT: a prune that cannot reach the origin moves no ref.
+                    Err(unreachable @ GitError::OriginUnreachable(_)) => {
+                        unpark_meta(entry_dir);
+                        Err(unreachable)
+                    }
                     Err(e) => Err(e),
                 };
                 if let Err(e) = retried {
@@ -780,6 +790,39 @@ impl RepoStore {
         Ok(generation)
     }
 
+    async fn partial_clone_config(&self, git_dir: &Path) -> Option<Vec<(&'static str, String)>> {
+        let mut values = Vec::new();
+        for key_name in PARTIAL_CLONE_CONFIG {
+            match self.runner.config_value(git_dir, key_name).await {
+                Ok(Some(value)) => values.push((key_name, value)),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, key = key_name, "read of the partial-clone config failed; a failed promotion re-clones the entry");
+                    return None;
+                }
+            }
+        }
+        Some(values)
+    }
+
+    async fn restore_partial_clone_config(
+        &self,
+        git_dir: &Path,
+        values: &[(&'static str, String)],
+    ) -> bool {
+        for (key_name, value) in values {
+            let restored = self
+                .runner
+                .run(Some(git_dir), &["config", key_name, value], None)
+                .await;
+            if let Err(e) = restored {
+                tracing::warn!(error = %e, key = key_name, "restore of the partial-clone config failed; the entry re-clones at the next refresh");
+                return false;
+            }
+        }
+        true
+    }
+
     async fn fetch_refs(&self, git_dir: &Path, creds: &GitCredentials) -> Result<(), GitError> {
         self.runner
             .run_capped(
@@ -832,17 +875,19 @@ impl RepoStore {
         // this one has not finished consuming.
         let (_permit, _reserved) = self.admit_within(&entry_dir, None).await?;
 
-        park_meta(&entry_dir);
+        let partial_config = self.partial_clone_config(&git_dir).await;
+        let parked = park_meta(&entry_dir);
 
         // Both must go BEFORE the refetch, or it re-applies the blob filter.
-        for key_name in ["remote.origin.promisor", "remote.origin.partialclonefilter"] {
+        for key_name in PARTIAL_CLONE_CONFIG {
             let _ = self
                 .runner
                 .run(Some(&git_dir), &["config", "--unset-all", key_name], None)
                 .await;
         }
 
-        self.runner
+        let refetched = self
+            .runner
             .run_capped(
                 Some(&git_dir),
                 &["fetch", "--refetch", "--prune", "origin", BARE_REFSPEC],
@@ -850,7 +895,19 @@ impl RepoStore {
                 &git_dir,
                 self.max_repo_bytes,
             )
-            .await?;
+            .await;
+        // INVARIANT: a refetch that cannot reach the origin moves nothing, so
+        // the restored config makes the parked document true again.
+        if let Err(unreachable @ GitError::OriginUnreachable(_)) = refetched {
+            if parked
+                && let Some(values) = &partial_config
+                && self.restore_partial_clone_config(&git_dir, values).await
+            {
+                unpark_meta(&entry_dir);
+            }
+            return Err(unreachable);
+        }
+        refetched?;
 
         remove_promisor_markers(&git_dir);
 
@@ -1600,8 +1657,8 @@ fn parse_head_symref(listing: &str) -> Option<String> {
 
 const PARKED_META: &str = "meta.json.parked";
 
-fn park_meta(entry_dir: &Path) {
-    let _ = std::fs::rename(entry_dir.join("meta.json"), entry_dir.join(PARKED_META));
+fn park_meta(entry_dir: &Path) -> bool {
+    std::fs::rename(entry_dir.join("meta.json"), entry_dir.join(PARKED_META)).is_ok()
 }
 
 fn unpark_meta(entry_dir: &Path) {
@@ -1807,6 +1864,7 @@ fn hinted_reservation(hint: u64, cap_bytes: u64) -> u64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::engine::fake_git::write_fake_git;
 
     pub(crate) struct Fixture {
         pub(crate) root: PathBuf,
@@ -2390,6 +2448,248 @@ pub(crate) mod tests {
             "a success must reset the count: {:?}",
             after_success.err()
         );
+    }
+
+    fn closed_loopback_url() -> String {
+        let listener = match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)) {
+            Ok(listener) => listener,
+            Err(e) => panic!("bind a loopback port: {e}"),
+        };
+        match listener.local_addr() {
+            Ok(address) => format!("http://127.0.0.1:{}/a.git", address.port()),
+            Err(e) => panic!("read the loopback port: {e}"),
+        }
+    }
+
+    fn incarnation_on_disk(f: &Fixture, key: &CacheKey) -> Option<String> {
+        RepoMeta::load(&f.store.entry_dir(key)).map(|meta| meta.incarnation)
+    }
+
+    async fn partial_config_on_disk(
+        f: &Fixture,
+        git_dir: &Path,
+    ) -> (Option<String>, Option<String>) {
+        let read = |key_name| async move {
+            match f.store.runner().config_value(git_dir, key_name).await {
+                Ok(value) => value,
+                Err(e) => panic!("read {key_name}: {e}"),
+            }
+        };
+        (
+            read("remote.origin.promisor").await,
+            read("remote.origin.partialclonefilter").await,
+        )
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_origin_never_turns_unrefreshable_and_keeps_its_mirror() {
+        let f = fixture("unreachable");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        let incarnation = guard.incarnation().to_owned();
+        drop(guard);
+
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let mut refreshes = Vec::new();
+        for _ in 0..=REFRESH_FAILURES_BEFORE_UNREFRESHABLE {
+            refreshes.push(f.store.open(&key, &creds(), always_fetch()).await.err());
+        }
+        assert!(
+            refreshes
+                .iter()
+                .all(|refreshed| matches!(refreshed, Some(StoreError::OriginUnreachable(_)))),
+            "every refresh must answer unreachable, never unrefreshable: {refreshes:?}"
+        );
+        assert_eq!(
+            incarnation_on_disk(&f, &key).as_deref(),
+            Some(incarnation.as_str()),
+            "the cached mirror must stay in place"
+        );
+
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", f.origin_url),
+        );
+        match f.store.open(&key, &creds(), always_fetch()).await {
+            Ok(guard) => assert_eq!(
+                guard.incarnation(),
+                incarnation,
+                "a reachable origin is fetched into the same mirror, not re-cloned"
+            ),
+            Err(e) => panic!("a reachable origin must be served: {e}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_promotion_that_cannot_reach_the_origin_keeps_the_partial_mirror() {
+        let f = fixture("promote-unreachable");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        let incarnation = guard.incarnation().to_owned();
+        drop(guard);
+        let partial_before = partial_config_on_disk(&f, &git_dir).await;
+        assert_eq!(
+            partial_before,
+            (Some("true".to_owned()), Some("blob:none".to_owned())),
+            "the fixture must start as a partial clone"
+        );
+
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let promoted = f.store.promote_to_full_clone(&key, &creds()).await;
+        assert!(
+            matches!(promoted, Err(StoreError::OriginUnreachable(_))),
+            "the promotion must fail as unreachable: {promoted:?}"
+        );
+
+        assert_eq!(
+            incarnation_on_disk(&f, &key).as_deref(),
+            Some(incarnation.as_str()),
+            "the cached mirror must stay in place"
+        );
+        assert_eq!(
+            partial_config_on_disk(&f, &git_dir).await,
+            partial_before,
+            "the mirror must stay a partial clone of its origin"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_promotion_that_cannot_read_its_partial_config_leaves_the_mirror_to_re_clone() {
+        let mut f = fixture("promote-unreadable-config");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        drop(guard);
+
+        let wrapper = f.root.join("git-without-filter-read");
+        write_fake_git(
+            &wrapper,
+            "case \" $* \" in *\" config --get remote.origin.partialclonefilter \"*) exit 3;; esac\n\
+             exec git \"$@\"",
+        );
+        f.store = match RepoStore::open_cache(
+            &f.root.join("cache"),
+            2,
+            GitRunner::new().with_git_binary(wrapper),
+            Budget::UNBOUNDED,
+            UNCAPPED_REPO_BYTES,
+        ) {
+            Ok(store) => Arc::new(store),
+            Err(e) => panic!("store init: {e}"),
+        };
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let promoted = f.store.promote_to_full_clone(&key, &creds()).await;
+        assert!(
+            matches!(promoted, Err(StoreError::OriginUnreachable(_))),
+            "the promotion must fail as unreachable: {promoted:?}"
+        );
+
+        assert_eq!(
+            incarnation_on_disk(&f, &key),
+            None,
+            "a mirror whose partial config could not be read must not be served again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_promotion_that_parked_nothing_leaves_a_stale_parked_document_parked() {
+        let f = fixture("promote-stale-parked");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        drop(guard);
+
+        let entry_dir = f.store.entry_dir(&key);
+        let stale = entry_dir.join(PARKED_META);
+        if let Err(e) = std::fs::rename(entry_dir.join("meta.json"), &stale) {
+            panic!("leave a stale parked document: {e}");
+        }
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let promoted = f.store.promote_to_full_clone(&key, &creds()).await;
+        assert!(
+            matches!(promoted, Err(StoreError::OriginUnreachable(_))),
+            "the promotion must fail as unreachable: {promoted:?}"
+        );
+
+        assert_eq!(
+            incarnation_on_disk(&f, &key),
+            None,
+            "a document this promotion never parked must not be served again"
+        );
+        assert!(stale.is_file(), "the stale document must stay parked");
+    }
+
+    #[tokio::test]
+    async fn a_branch_prune_that_cannot_reach_the_origin_keeps_the_mirror() {
+        let mut f = fixture("prune-unreachable");
+        let key = key(&f);
+        let origin = f.root.join("origin");
+        sh(&origin, "git branch feature");
+        let incarnation = open_until_ready(&f, &key, refresh())
+            .await
+            .incarnation()
+            .to_owned();
+
+        let pruned = f.root.join("pruned");
+        let wrapper = f.root.join("git-without-prune");
+        write_fake_git(
+            &wrapper,
+            &format!(
+                "case \" $* \" in *\" remote prune \"*)\n\
+                 touch {}\n\
+                 echo \"fatal: unable to access 'https://git.example.com/a.git/': cannot complete SOCKS5 connection to git.example.com. (4)\" >&2\n\
+                 exit 128;;\n\
+                 esac\n\
+                 exec git \"$@\"",
+                pruned.display()
+            ),
+        );
+        f.store = match RepoStore::open_cache(
+            &f.root.join("cache"),
+            2,
+            GitRunner::new().with_git_binary(wrapper),
+            Budget::UNBOUNDED,
+            UNCAPPED_REPO_BYTES,
+        ) {
+            Ok(store) => Arc::new(store),
+            Err(e) => panic!("store init: {e}"),
+        };
+        sh(&origin, "git branch -D feature && git branch feature/x");
+
+        let refreshed = f.store.open(&key, &creds(), always_fetch()).await;
+        assert!(pruned.exists(), "the renamed branch must reach the prune");
+        assert!(
+            matches!(refreshed, Err(StoreError::OriginUnreachable(_))),
+            "the refresh must fail as unreachable: {:?}",
+            refreshed.err()
+        );
+        assert_eq!(
+            incarnation_on_disk(&f, &key).as_deref(),
+            Some(incarnation.as_str()),
+            "the failed prune must leave the mirror's document in place"
+        );
+        match f.store.open(&key, &creds(), refresh()).await {
+            Ok(guard) => assert_eq!(
+                guard.incarnation(),
+                incarnation,
+                "the cached mirror must be served, not re-cloned"
+            ),
+            Err(e) => panic!("the cached mirror must be served: {e}"),
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -20,7 +20,10 @@ name: gitlab
 # catalog.
 # 4.4.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
 #   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
-version: "4.4.1"
+# 4.4.2: a 502 the git-cli-proxy marks `ORIGIN_UNREACHABLE` fails the sync with
+#   a message naming the likely causes; a bare 502 keeps the generic one.
+#   PATCH per ADR-0015: reconcile republishes the manifest.
+version: "4.4.2"
 schedule: "0 2 * * *"
 workflow: sync
 

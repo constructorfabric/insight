@@ -16,6 +16,7 @@ transformations (None-guard).
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -161,6 +162,34 @@ def test_proxy_429_then_success(http_mocker: HttpMocker) -> None:
     )
     assert len(output.records) == 1
     _no_literal_none(output.records)
+
+
+_ORIGIN_UNREACHABLE = json.dumps({"status": 502, "error_code": "ORIGIN_UNREACHABLE"})
+
+
+@freezegun.freeze_time(_FROZEN)
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [(_ORIGIN_UNREACHABLE, "cannot reach the git origin"), ("", "Transient proxy error")],
+    ids=["the proxy names the origin", "a gateway answers bare"],
+)
+def test_a_502_fails_the_read_after_the_retries_and_names_the_origin_only_when_the_proxy_does(
+    http_mocker: HttpMocker, monkeypatch: pytest.MonkeyPatch, body: str, message: str
+) -> None:
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    config = GithubConfigBuilder().build()
+    http_mocker.get(HttpRequest(_REPOS_URL, query_params=ANY_QUERY_PARAMS), _repos_page())
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS), HttpResponse(body=body, status_code=502)
+    )
+
+    output = read_stream(_CONNECTOR, "commits", config, expecting_exception=True)
+
+    assert output.errors, "a 502 must fail the read, never skip the repository"
+    assert message in output.errors[-1].trace.error.message
+    calls = [r.url for r in http_mocker._mocker.request_history if "/v1/commits" in r.url]
+    assert len(calls) > 1, "a 502 is retried before it fails the read"
+    assert output.records == []
 
 
 @freezegun.freeze_time(_FROZEN)

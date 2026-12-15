@@ -88,7 +88,9 @@ async fn fetch_batch(
                 );
                 return Ok(());
             }
-            Err(GitError::Failed(stderr)) if attempt < FETCH_ATTEMPTS => {
+            Err(GitError::Failed(stderr) | GitError::OriginUnreachable(stderr))
+                if attempt < FETCH_ATTEMPTS =>
+            {
                 let last_line = stderr.lines().last().unwrap_or_default();
                 tracing::warn!(
                     entry,

@@ -106,7 +106,10 @@ name: github
 # catalog.
 # 10.2.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
 #   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
-version: "10.2.1"
+# 10.2.2: a 502 the git-cli-proxy marks `ORIGIN_UNREACHABLE` fails the sync with
+#   a message naming the likely causes; a bare 502 keeps the generic one.
+#   PATCH per ADR-0015: reconcile republishes the manifest.
+version: "10.2.2"
 schedule: "0 */4 * * *"
 workflow: sync
 

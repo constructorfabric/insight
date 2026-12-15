@@ -197,6 +197,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             StatusCode::UNPROCESSABLE_ENTITY,
             "Repository has failed to refresh several times in a row",
         )
+        .problem_response(
+            openapi,
+            StatusCode::BAD_GATEWAY,
+            "Git cannot reach the origin of the repository",
+        )
         .handler(data::list_commits)
         .register(router, openapi);
 
@@ -265,6 +270,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             StatusCode::UNPROCESSABLE_ENTITY,
             "Repository has failed to refresh several times in a row",
         )
+        .problem_response(
+            openapi,
+            StatusCode::BAD_GATEWAY,
+            "Git cannot reach the origin of the repository",
+        )
         .handler(data::list_file_changes)
         .register(router, openapi);
 
@@ -317,6 +327,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             openapi,
             StatusCode::UNPROCESSABLE_ENTITY,
             "Repository has failed to refresh several times in a row",
+        )
+        .problem_response(
+            openapi,
+            StatusCode::BAD_GATEWAY,
+            "Git cannot reach the origin of the repository",
         )
         .handler(data::list_authors)
         .register(router, openapi);
@@ -405,6 +420,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             openapi,
             StatusCode::UNPROCESSABLE_ENTITY,
             "Repository has failed to refresh several times in a row",
+        )
+        .problem_response(
+            openapi,
+            StatusCode::BAD_GATEWAY,
+            "Git cannot reach the origin of the repository",
         )
         .handler(data::list_branches)
         .register(router, openapi)

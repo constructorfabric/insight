@@ -11,9 +11,11 @@ project idle since the start date is not cloned.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import freezegun
+import pytest
 from airbyte_cdk.models import FailureType
 from config import API_URL, GITLAB_URL, PROXY_URL, GitlabConfigBuilder
 from connector_tests import ANY_QUERY_PARAMS, HttpMocker, HttpRequest, HttpResponse, assert_records_conform, read_stream
@@ -65,6 +67,11 @@ def _page(items: list[dict[str, Any]], next_token: str | None = None) -> HttpRes
 
 def _proxy_calls(http_mocker: HttpMocker, endpoint: str) -> list[str]:
     return [r.url for r in http_mocker._mocker.request_history if f"/v1/{endpoint}" in r.url]
+
+
+@pytest.fixture
+def no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
 
 
 @freezegun.freeze_time(_FROZEN)
@@ -234,6 +241,49 @@ def test_a_project_gone_at_origin_is_skipped_not_fatal(http_mocker: HttpMocker) 
 
     assert not output.errors
     assert output.records == []
+
+
+_ORIGIN_UNREACHABLE = json.dumps({"status": 502, "error_code": "ORIGIN_UNREACHABLE"})
+
+
+@freezegun.freeze_time(_FROZEN)
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [(_ORIGIN_UNREACHABLE, "cannot reach the git origin"), ("", "Transient proxy error")],
+    ids=["the proxy names the origin", "a gateway answers bare"],
+)
+def test_a_502_fails_the_read_after_the_retries_and_names_the_origin_only_when_the_proxy_does(
+    http_mocker: HttpMocker, no_backoff: None, body: str, message: str
+) -> None:
+    config = GitlabConfigBuilder().build()
+    http_mocker.get(HttpRequest(_PROJECTS_URL, query_params=ANY_QUERY_PARAMS), _projects_page())
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS), HttpResponse(body=body, status_code=502)
+    )
+
+    output = read_stream(_CONNECTOR, "commits", config, expecting_exception=True)
+
+    assert output.errors, "a 502 must fail the read, never skip the project"
+    assert message in output.errors[-1].trace.error.message
+    assert len(_proxy_calls(http_mocker, "commits")) > 1, "a 502 is retried before it fails the read"
+    assert output.records == []
+
+
+@freezegun.freeze_time(_FROZEN)
+def test_a_project_the_proxy_cannot_refresh_is_skipped_and_the_rest_are_read(http_mocker: HttpMocker) -> None:
+    config = GitlabConfigBuilder().build()
+    other = _project(id=8, path="lib", path_with_namespace="acme/lib", http_url_to_repo=f"{GITLAB_URL}/acme/lib.git")
+    http_mocker.get(HttpRequest(_PROJECTS_URL, query_params=ANY_QUERY_PARAMS), _projects_page(_project(), other))
+    http_mocker.get(
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS),
+        [HttpResponse(body="", status_code=422), _page([_commit("c" * 40)])],
+    )
+
+    output = read_stream(_CONNECTOR, "commits", config)
+
+    assert not output.errors
+    assert len(_proxy_calls(http_mocker, "commits")) == 2, "each project is asked once"
+    assert len(output.records) == 1, "only the project the proxy refreshed yields commits"
 
 
 @freezegun.freeze_time(_FROZEN)

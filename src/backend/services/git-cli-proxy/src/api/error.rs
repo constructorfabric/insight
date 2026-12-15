@@ -29,6 +29,11 @@ pub enum ApiError {
 
 const REPO_TOO_LARGE: StatusCode = StatusCode::PAYLOAD_TOO_LARGE;
 
+// INVARIANT: the connectors retry a 502 and then fail the sync; a 404 or a 422 skips the repository.
+const ORIGIN_UNREACHABLE: StatusCode = StatusCode::BAD_GATEWAY;
+// INVARIANT: the git connectors match this value to tell the proxy's 502 from a gateway's.
+const ORIGIN_UNREACHABLE_CODE: &str = "ORIGIN_UNREACHABLE";
+
 /// The connectors skip this repository on `422` and read the rest, where a
 /// `500` would be retried until the whole sync failed.
 const REPO_UNREFRESHABLE: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
@@ -64,9 +69,10 @@ impl IntoResponse for ApiError {
 
         let retry_after = self.retry_after();
         let status_override = self.status_override();
+        let error_code = self.error_code();
         let error = self.into_canonical();
 
-        if status_override.is_none() && retry_after.is_none() {
+        if status_override.is_none() && retry_after.is_none() && error_code.is_none() {
             // The crate's own `IntoResponse` stashes the error in the response
             // extensions so the host middleware can log `diagnostic()` without
             // putting it on the wire. Prefer it whenever nothing needs doctoring.
@@ -76,6 +82,9 @@ impl IntoResponse for ApiError {
         let mut problem = Problem::from(error);
         if let Some(status) = status_override {
             problem.status = Some(status.as_u16());
+        }
+        if let Some(code) = error_code {
+            problem = problem.with_error_code(code);
         }
 
         let mut response = problem.into_response();
@@ -125,6 +134,21 @@ impl ApiError {
                 Some(REPO_TOO_LARGE)
             }
             Self::Store(StoreError::Unrefreshable) => Some(REPO_UNREFRESHABLE),
+            Self::Store(StoreError::OriginUnreachable(_))
+            | Self::Git(GitError::OriginUnreachable(_)) => Some(ORIGIN_UNREACHABLE),
+            Self::BadRequest(_)
+            | Self::Store(_)
+            | Self::Git(_)
+            | Self::ProxyTokenRejected
+            | Self::ServeSaturated
+            | Self::Internal(_) => None,
+        }
+    }
+
+    fn error_code(&self) -> Option<&'static str> {
+        match self {
+            Self::Store(StoreError::OriginUnreachable(_))
+            | Self::Git(GitError::OriginUnreachable(_)) => Some(ORIGIN_UNREACHABLE_CODE),
             Self::BadRequest(_)
             | Self::Store(_)
             | Self::Git(_)
@@ -220,6 +244,14 @@ impl ApiError {
                     format!("repository exceeds the per-repository cap of {cap_bytes} bytes"),
                 )
                 .create(),
+            Self::Store(StoreError::OriginUnreachable(_)) => origin_unreachable(),
+            Self::Git(GitError::OriginUnreachable(stderr)) => {
+                tracing::warn!(
+                    stderr,
+                    "git cannot reach the origin; the request answers 502"
+                );
+                origin_unreachable()
+            }
             // The failing git output is logged where the refreshes fail and
             // never reaches the wire.
             Self::Store(StoreError::Unrefreshable) => RepositoryError::failed_precondition()
@@ -250,6 +282,12 @@ pub fn handler_timed_out() -> Response {
 fn internal_error(error: &dyn std::fmt::Display) -> CanonicalError {
     tracing::error!(error = %error, "request failed");
     CanonicalError::internal(error.to_string()).create()
+}
+
+fn origin_unreachable() -> CanonicalError {
+    CanonicalError::service_unavailable()
+        .with_detail("the proxy cannot reach the git origin")
+        .create()
 }
 
 fn bad_request_field(error: &BadRequest) -> String {
@@ -350,9 +388,17 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (StoreError::OriginUnavailable.into(), StatusCode::NOT_FOUND),
+            (
+                StoreError::OriginUnreachable("boom".to_owned()).into(),
+                StatusCode::BAD_GATEWAY,
+            ),
             (GitError::AuthRejected.into(), StatusCode::UNAUTHORIZED),
             (GitError::NotFound.into(), StatusCode::NOT_FOUND),
             (GitError::OriginUnavailable.into(), StatusCode::NOT_FOUND),
+            (
+                GitError::OriginUnreachable("boom".to_owned()).into(),
+                StatusCode::BAD_GATEWAY,
+            ),
             (
                 GitError::TooLarge { cap_bytes: 1024 }.into(),
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -438,6 +484,27 @@ mod tests {
             !rendered.contains("/var/lib/insight"),
             "internal detail must stay in the log: {rendered}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_origin_answers_its_code_and_keeps_the_git_output_off_the_wire() {
+        let stderr = "fatal: unable to access 'https://git.example.com/a.git/': \
+                      Could not resolve host: git.example.com";
+        for error in [
+            ApiError::from(StoreError::OriginUnreachable(stderr.to_owned())),
+            ApiError::from(GitError::OriginUnreachable(stderr.to_owned())),
+        ] {
+            let label = error.to_string();
+            let (status, retry_after, body) = problem(error).await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "for {label}");
+            assert_eq!(retry_after, None, "for {label}");
+            assert_eq!(body["error_code"], "ORIGIN_UNREACHABLE", "for {label}");
+            let rendered = body.to_string();
+            assert!(
+                !rendered.contains("git.example.com"),
+                "the origin stays in the log: {rendered}"
+            );
+        }
     }
 
     #[tokio::test]

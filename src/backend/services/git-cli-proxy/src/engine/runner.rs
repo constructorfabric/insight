@@ -48,6 +48,8 @@ pub enum GitError {
     NotFound,
     #[error("origin declines to serve the repository")]
     OriginUnavailable,
+    #[error("git cannot reach the origin: {0}")]
+    OriginUnreachable(String),
     #[error("origin refuses to serve explicitly requested objects")]
     PromisorRefused,
     #[error("the cache cannot take more disk right now")]
@@ -192,7 +194,48 @@ impl GitRunner {
             .await
     }
 
+    pub(crate) async fn config_value(
+        &self,
+        git_dir: &Path,
+        key: &str,
+    ) -> Result<Option<String>, GitError> {
+        let output = self
+            .output_within(
+                self.timeouts.read,
+                Some(git_dir),
+                &["config", "--get", key],
+                None,
+            )
+            .await?;
+
+        if output.status.success() {
+            let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            return Ok(Some(value));
+        }
+        // INVARIANT: `git config --get` exits 1 and prints nothing only for a key that is not set.
+        let unset =
+            output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty();
+        if unset {
+            return Ok(None);
+        }
+        Err(classify_failure(&output))
+    }
+
     async fn run_within(
+        &self,
+        budget: Duration,
+        git_dir: Option<&Path>,
+        args: &[&str],
+        creds: Option<&GitCredentials>,
+    ) -> Result<Output, GitError> {
+        let output = self.output_within(budget, git_dir, args, creds).await?;
+        if output.status.success() {
+            return Ok(output);
+        }
+        Err(classify_failure(&output))
+    }
+
+    async fn output_within(
         &self,
         budget: Duration,
         git_dir: Option<&Path>,
@@ -212,15 +255,10 @@ impl GitRunner {
 
         let child = command.spawn()?;
         let groups = [process_group_of(&child)];
-        let output = within_budget(budget, &groups, async {
+        within_budget(budget, &groups, async {
             child.wait_with_output().await.map_err(GitError::Io)
         })
-        .await?;
-
-        if output.status.success() {
-            return Ok(output);
-        }
-        Err(classify_failure(&output))
+        .await
     }
 
     pub async fn run_capped(
@@ -530,6 +568,11 @@ fn classify_failure(output: &Output) -> GitError {
     }
     let tail = stderr[cut..].trim().to_owned();
 
+    // INVARIANT: after every origin answer, so a 401 or a 404 never reads as unreachable.
+    if names_unreachable_origin(&lower) {
+        return GitError::OriginUnreachable(tail);
+    }
+
     // `refs/heads/feature` blocks `refs/heads/feature/x` (and the reverse):
     // a local repository state a prune clears, not an origin failure.
     if lower.contains("exists; cannot create") {
@@ -545,6 +588,33 @@ fn names_missing_repository(lower: &str) -> bool {
         let line = line.trim();
         line.starts_with("fatal: repository '") && line.ends_with("' not found")
     })
+}
+
+// INVARIANT: only the line for a request git could not make counts. The same
+// error after the origin answered is `RPC failed` and stays unexplained.
+fn names_unreachable_origin(lower: &str) -> bool {
+    let unreachable = [
+        "complete socks5 connection to",
+        "could not resolve host",
+        "failed to connect to",
+        "connection reset by peer",
+        "empty reply from server",
+        "ssl certificate problem",
+        "ssl: certificate subject name",
+        "ssl routines",
+        "gnutls_handshake() failed",
+        "gnutls, handshake failed",
+        "gnutls recv error",
+        "the tls connection was non-properly terminated",
+        "send failure: broken pipe",
+        "ssl_connect: ssl_error_syscall",
+        "server certificate verification failed",
+        "server verification failed",
+    ];
+    lower
+        .lines()
+        .filter_map(|line| line.split_once("unable to access '")?.1.split_once("': "))
+        .any(|(_, reason)| unreachable.iter().any(|marker| reason.contains(marker)))
 }
 
 fn process_group_of(child: &tokio::process::Child) -> Option<Pid> {
@@ -632,6 +702,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[tokio::test]
+    async fn only_a_silent_exit_1_reads_as_an_unset_config_key() {
+        let name = format!("git-cli-proxy-config-value-{}", std::process::id());
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir -- test fixture; the name carries pid and holds no secrets
+        let root = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        if let Err(e) = std::fs::create_dir_all(&root) {
+            panic!("scratch dir: {e}");
+        }
+
+        let cases: [(&str, Option<Option<&str>>); 5] = [
+            ("echo blob:none", Some(Some("blob:none"))),
+            ("exit 1", Some(None)),
+            ("echo 'error: could not read config file' >&2; exit 1", None),
+            ("exit 3", None),
+            ("kill -9 $$", None),
+        ];
+        for (index, (body, expected)) in cases.into_iter().enumerate() {
+            let script = root.join(format!("git-{index}"));
+            write_fake_git(&script, body);
+            let read = GitRunner::new()
+                .with_git_binary(script)
+                .config_value(&root, "remote.origin.partialclonefilter")
+                .await;
+            assert_eq!(
+                read.as_ref().ok().cloned(),
+                expected.map(|value| value.map(str::to_owned)),
+                "fake git {body:?} read as {read:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn failed_output(stderr: &str) -> Output {
         Output {
             status: ExitStatus::from_raw(1 << 8),
@@ -686,11 +790,6 @@ mod tests {
                 "remote: This repository is currently not available.\n\
                  fatal: unable to access 'https://x/': The requested URL returned error: 403",
                 |e| matches!(e, GitError::OriginUnavailable),
-            ),
-            (
-                "fatal: unable to access 'https://x/': Failed to connect to x port 443: Connection refused\n\
-                 fatal: could not read from remote repository",
-                |e| matches!(e, GitError::Failed(_)),
             ),
             // A branch replaced by one nested under its name, either way round.
             (
@@ -874,6 +973,99 @@ mod tests {
         for (stderr, check) in cases {
             let err = classify_failure(&failed_output(stderr));
             assert!(check(&err), "stderr {stderr:?} classified as {err:?}");
+        }
+    }
+
+    #[test]
+    fn an_origin_git_cannot_reach_classifies_as_unreachable() {
+        let cases = [
+            "fatal: unable to access 'http://git.example.com/a.git/': Can't complete SOCKS5 connection to git.example.com. (2)",
+            "fatal: unable to access 'http://git.example.com/a.git/': Can't complete SOCKS5 connection to git.example.com. (4)",
+            "fatal: unable to access 'https://git.example.com/a.git/': cannot complete SOCKS5 connection to git.example.com. (4)",
+            "fatal: unable to access 'http://git.example.com/a.git/': Could not resolve host: git.example.com",
+            "fatal: unable to access 'http://127.0.0.1:9/a.git/': Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server",
+            "fatal: unable to access 'https://x/': Failed to connect to x port 443: Connection refused\n\
+             fatal: could not read from remote repository",
+            "fatal: unable to access 'http://127.0.0.1:9/a.git/': Recv failure: Connection reset by peer",
+            "fatal: unable to access 'http://git.example.com/a.git/': Empty reply from server",
+            "fatal: unable to access 'https://127.0.0.1:9/a.git/': SSL certificate problem: self signed certificate",
+            "fatal: unable to access 'https://127.0.0.1:9/a.git/': SSL: certificate subject name 'git.example.com' does not match target host name '127.0.0.1'",
+            "fatal: unable to access 'https://127.0.0.1:9/a.git/': LibreSSL/3.3.6: error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version",
+            "fatal: unable to access 'https://git.example.com/a.git/': gnutls_handshake() failed: An unexpected TLS packet was received.",
+            "fatal: unable to access 'https://git.example.com/a.git/': GnuTLS, handshake failed: An unexpected TLS packet was received.",
+            "fatal: unable to access 'https://git.example.com/a.git/': GnuTLS recv error (-54): Error in the pull function.",
+            "fatal: unable to access 'https://git.example.com/a.git/': The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://git.example.com/a.git/': Send failure: Broken pipe",
+            "fatal: unable to access 'https://git.example.com/a.git/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to git.example.com:443",
+            "fatal: unable to access 'https://git.example.com/a.git/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to git.example.com:443",
+            "fatal: unable to access 'https://git.example.com/a.git/': server certificate verification failed. CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none",
+            "fatal: unable to access 'https://git.example.com/a.git/': server verification failed: certificate signer not trusted. (CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none)",
+        ];
+        for stderr in cases {
+            let err = classify_failure(&failed_output(stderr));
+            assert!(
+                matches!(err, GitError::OriginUnreachable(_)),
+                "stderr {stderr:?} classified as {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transport_failure_after_the_origin_answered_stays_unexplained() {
+        let cases = [
+            "error: RPC failed; curl 56 Recv failure: Connection reset by peer\n\
+             fatal: early EOF",
+            "error: RPC failed; curl 52 Empty reply from server\n\
+             fatal: expected flush after ref listing",
+            "error: RPC failed; curl 56 OpenSSL SSL_read: error:0A000126:SSL routines::unexpected eof while reading, errno 0",
+            "error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.\n\
+             fatal: early EOF",
+            "error: RPC failed; curl 55 Send failure: Broken pipe\n\
+             fatal: the remote end hung up unexpectedly",
+        ];
+        for stderr in cases {
+            let err = classify_failure(&failed_output(stderr));
+            assert!(
+                matches!(err, GitError::Failed(_)),
+                "stderr {stderr:?} classified as {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_origin_answer_wins_over_a_transport_line() {
+        let cases: Vec<(&str, Check)> = vec![
+            (
+                "fatal: Authentication failed for 'https://x/'\n\
+                 fatal: unable to access 'https://x/': Failed to connect to x port 443: Couldn't connect to server",
+                |e| matches!(e, GitError::AuthRejected),
+            ),
+            (
+                "fatal: repository 'https://x/a.git/' not found\n\
+                 fatal: unable to access 'https://x/': Empty reply from server",
+                |e| matches!(e, GitError::NotFound),
+            ),
+            (
+                "fatal: unable to access 'https://x/': The requested URL returned error: 404\n\
+                 fatal: unable to access 'https://x/': Could not resolve host: x",
+                |e| matches!(e, GitError::NotFound),
+            ),
+        ];
+        for (stderr, check) in cases {
+            let err = classify_failure(&failed_output(stderr));
+            assert!(check(&err), "stderr {stderr:?} classified as {err:?}");
+        }
+    }
+
+    #[test]
+    fn unreachable_keeps_only_the_stderr_tail() {
+        let noise = format!(
+            "{}\nfatal: unable to access 'https://x/': Could not resolve host: x",
+            "x".repeat(10_000)
+        );
+        match classify_failure(&failed_output(&noise)) {
+            GitError::OriginUnreachable(tail) => assert!(tail.len() <= STDERR_TAIL_BYTES),
+            other => panic!("expected OriginUnreachable, got {other:?}"),
         }
     }
 
