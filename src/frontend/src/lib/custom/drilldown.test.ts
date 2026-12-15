@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { DrilldownColumn } from "@/api/custom-client";
-import { drawable, leading, namedColumn, pointText } from "./drilldown";
+import type { DrilldownColumn, Widget } from "@/api/custom-client";
+import {
+  detailMetrics,
+  drawable,
+  leading,
+  namedColumn,
+  pointText,
+} from "./drilldown";
 
 const column = (
   key: string,
@@ -204,4 +210,22 @@ describe("leading", () => {
       expect(keys(leading(columns, key))).toEqual(keys(columns));
     }
   );
+});
+
+describe("detailMetrics", () => {
+  const widget = (detail: Widget["detail"]): Widget => ({
+    type: "table",
+    metric: "per-team",
+    columns: [],
+    ...(detail === undefined ? {} : { detail }),
+  });
+
+  it.each<[string, Widget["detail"], string[]]>([
+    ["no detail", undefined, []],
+    ["a null detail", null, []],
+    ["one metric", "passed", ["passed"]],
+    ["a list", ["passed", "failed"], ["passed", "failed"]],
+  ])("reads %s", (_, detail, expected) => {
+    expect(detailMetrics(widget(detail))).toEqual(expected);
+  });
 });

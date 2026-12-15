@@ -3387,7 +3387,7 @@
                 }
               }
             },
-            "description": "Each widget's id, name and body, the clock, percent columns, duration units, column labels, the currency of each money column, the grain, the `top` and whether a measure orders the rows of the metric it draws, the clock of its detail metric, and whether its drilldown has records to show"
+            "description": "Each widget's id, name and body, the clock, percent columns, duration units, column labels, the currency of each money column, the grain, the `top` and whether a measure orders the rows of the metric it draws, whether each of its detail metrics reads a time window, and whether its drilldown has records to show"
           },
           "401": {
             "content": {
@@ -3560,7 +3560,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Read the rows behind a widget of a dashboard, one ordered page at a time: its detail metric, else the metric it draws",
+        "summary": "Read the rows behind a widget of a dashboard, one ordered page at a time: the rows of all its detail metrics in one list, else the rows of the metric it draws",
         "x-toolkit-visibility": "exposed"
       }
     },

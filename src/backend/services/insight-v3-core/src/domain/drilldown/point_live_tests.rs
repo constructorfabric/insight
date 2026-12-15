@@ -64,7 +64,7 @@ async fn labels(
         key: "label".to_owned(),
         descending: false,
     };
-    let order = OrderKey::build(&columns, &sort, compiled.hidden());
+    let order = OrderKey::build(&columns, &sort, compiled.identity());
 
     let (sql, binds) = wrap(
         &compiled,

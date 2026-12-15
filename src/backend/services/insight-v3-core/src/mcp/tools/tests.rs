@@ -354,6 +354,29 @@ fn put_widget_tells_a_client_the_options_of_a_chart_and_a_stat() {
 }
 
 #[test]
+fn put_widget_tells_a_client_how_to_list_the_records_behind_a_mark() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"detail\": [\"<metric id>\", \"<metric id>\"]"),
+        "{description}"
+    );
+    for told in [
+        "up to 4 plain metrics",
+        "the same columns in the same order, of the same kind and with the same `percent`, `exact`, `unit` and currency",
+    ] {
+        assert!(
+            description.contains(told),
+            "should tell {told:?}: {description}"
+        );
+    }
+}
+
+#[test]
 fn put_widget_tells_a_client_every_kind_of_widget() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {

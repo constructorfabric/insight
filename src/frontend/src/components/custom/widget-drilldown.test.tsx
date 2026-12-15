@@ -263,6 +263,33 @@ describe("<WidgetDrilldown>", () => {
     }, { timeout: 5000 });
   });
 
+  it("offers an admin the drawn metric and each metric of a detail list", async () => {
+    const names: Record<string, string> = {
+      m: "Deploys per day",
+      app: "App deploys",
+      api: "API deploys",
+    };
+    vi.mocked(customClient.fetchMetric).mockImplementation(async (id) => ({
+      ...CLOCKLESS,
+      name: names[id] ?? id,
+    }));
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([{ service: "example-api", commits: 96 }])
+    );
+
+    renderDrilldown({
+      type: "table",
+      metric: "m",
+      columns: ["service"],
+      detail: ["app", "api"],
+    });
+
+    for (const name of Object.values(names)) {
+      expect(await screen.findByRole("button", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByText("Metrics")).toBeInTheDocument();
+  });
+
   it("draws the rows for a viewer who is not an admin, with no way into the stored definitions", async () => {
     role.isAdmin = false;
     vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(

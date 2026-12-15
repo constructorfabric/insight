@@ -489,7 +489,7 @@ async fn a_column_carries_its_field_label_and_the_currency_of_its_money() -> R {
 const NO_ENGINE: &[u8] = b"\x01\x06engine\x06String";
 const NO_UUID: &[u8] = b"\x01\x04uuid\x06String";
 
-fn linked_to_the_example_host() -> RecordLinks {
+pub(crate) fn linked_to_the_example_host() -> RecordLinks {
     let sources = ExternalSourceRegistry::new(&[ExternalSourceConfig {
         id: "source-a".to_owned(),
         provider: ExternalSourceProvider::Github,
@@ -498,6 +498,19 @@ fn linked_to_the_example_host() -> RecordLinks {
     .unwrap_or_else(|error| panic!("the source must be valid: {error}"));
 
     RecordLinks::new(sources, "insight")
+}
+
+pub(crate) fn no_table_found(sql: &str) -> Option<axum::response::Response> {
+    if !sql.contains("system.tables") {
+        return None;
+    }
+    let empty = if sql.contains("toString(uuid)") {
+        NO_UUID
+    } else {
+        NO_ENGINE
+    };
+
+    Some(empty.to_vec().into_response())
 }
 
 /// Answers a per-record read with the keys it carried, and a grouped read
@@ -516,13 +529,8 @@ async fn pull_request_warehouse() -> (String, Seen) {
         post(move |sql: String| {
             let recorded = recorded.clone();
             async move {
-                if sql.contains("system.tables") {
-                    let empty = if sql.contains("toString(uuid)") {
-                        NO_UUID
-                    } else {
-                        NO_ENGINE
-                    };
-                    return empty.to_vec().into_response();
+                if let Some(empty) = no_table_found(&sql) {
+                    return empty;
                 }
                 let grouped = sql.contains(" GROUP BY ");
                 if let Ok(mut recorded) = recorded.lock() {

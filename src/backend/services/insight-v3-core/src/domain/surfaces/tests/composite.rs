@@ -432,7 +432,7 @@ async fn drilling_into_a_composite_is_refused() -> R {
     let refusal = fixture
         .metric_runs()
         .prepare(
-            &name(COMPOSITE),
+            &crate::domain::metric_run::Drilled::one(name(COMPOSITE)),
             &Window::legacy(),
             &crate::domain::record_link::RecordLinks::default(),
         )

@@ -13,7 +13,7 @@ use super::people::{People, PersonHandle};
 use super::{
     ColumnKind, CompiledQuery, FACT_ALIAS, FieldLabel, FillTo, GroupKey, MetricQuery,
     MetricQueryError, PersonalRead, RECORD_COLUMN, RECORD_DATE_LABEL, RECORD_NAME_LABEL,
-    RECORD_REF_COLUMN, RECORD_TIME_COLUMN, RecordKeys, RecordName, TWIN_COLUMN, UndatedQuery,
+    RECORD_REF_COLUMN, RECORD_TIME_COLUMN, RecordKeys, RecordName, RowIdentity, UndatedQuery,
     carried_column,
 };
 use crate::domain::access::PersonId;
@@ -451,8 +451,7 @@ impl MetricQuery {
 
         self.check_grouping(&as_names)?;
 
-        let (hidden, numbered) =
-            self.distinguished(bound, over.is_some(), qualifier, carried, &mut parts);
+        let identity = self.distinguished(bound, over.is_some(), qualifier, carried, &mut parts);
         let limit = self.row_limit();
         let grid = self.grid(window, bucket.is_some())?;
         let kept = grid.and_then(|grid| series_kept(grid, bound, limit));
@@ -500,8 +499,11 @@ impl MetricQuery {
         if self.top.is_some() {
             self.top_bounded(&mut sql, fill.is_some(), bucketed, bound)?;
         } else {
-            let carried: &[String] = if numbered { &[] } else { &hidden };
-            let ordered = self.shown_columns(bucketed, carried);
+            let record: &[&str] = match identity {
+                RowIdentity::Record => &[RECORD_COLUMN],
+                RowIdentity::Unkeyed | RowIdentity::Numbered { .. } => &[],
+            };
+            let ordered = self.shown_columns(bucketed, record);
             let cut = fill.is_none();
             bound_by(&mut sql, bound, limit, ordering, &groups, &ordered, cut);
         }
@@ -516,8 +518,7 @@ impl MetricQuery {
             units: self.units(),
             currencies: self.currencies(),
             days: Vec::new(),
-            hidden,
-            numbered,
+            identity,
             unfilled: grid.is_some() && fill.is_none(),
             grain: self.pinned_grain(),
         })
@@ -568,13 +569,13 @@ impl MetricQuery {
         Ok(series_by_name(&names))
     }
 
-    fn shown_columns(&self, bucketed: bool, carried: &[String]) -> Vec<String> {
+    fn shown_columns(&self, bucketed: bool, record: &[&str]) -> Vec<String> {
         let bucket = bucketed.then(|| BUCKET_COLUMN.to_owned());
 
         bucket
             .into_iter()
             .chain(self.fields.iter().map(|field| field.as_name.clone()))
-            .chain(carried.iter().cloned())
+            .chain(record.iter().map(|name| (*name).to_owned()))
             .collect()
     }
 
@@ -661,9 +662,9 @@ impl MetricQuery {
         qualifier: Option<&str>,
         carried: &[&str],
         parts: &mut Vec<String>,
-    ) -> (Vec<String>, bool) {
+    ) -> RowIdentity {
         if bound != Bound::Paged || self.groups_its_rows() {
-            return (Vec::new(), false);
+            return RowIdentity::Unkeyed;
         }
 
         identified(over_a_dataset, qualifier, carried, parts)
@@ -917,7 +918,7 @@ impl MetricQuery {
             days,
         } = selection;
 
-        let (hidden, numbered) = identified(over.is_some(), qualifier, &keys.carried, &mut parts);
+        let identity = identified(over.is_some(), qualifier, &keys.carried, &mut parts);
 
         let mut where_parts = Vec::with_capacity(self.filters.len() + 4);
         add_window_predicates(&window, time.as_deref(), &mut where_parts, &mut binds)?;
@@ -949,8 +950,7 @@ impl MetricQuery {
             units,
             currencies: BTreeMap::new(),
             days,
-            hidden,
-            numbered,
+            identity,
             unfilled: false,
             grain: None,
         })
@@ -1186,8 +1186,7 @@ impl MetricQuery {
                 .collect(),
             currencies: BTreeMap::new(),
             days: Vec::new(),
-            hidden: Vec::new(),
-            numbered: false,
+            identity: RowIdentity::Unkeyed,
             unfilled: false,
             grain: None,
         })
@@ -1581,9 +1580,9 @@ fn identified(
     qualifier: Option<&str>,
     carried: &[&str],
     parts: &mut Vec<String>,
-) -> (Vec<String>, bool) {
+) -> RowIdentity {
     if !over_a_dataset {
-        let mut hidden = Vec::with_capacity(carried.len() + 1);
+        let mut named = Vec::with_capacity(carried.len());
         for column in carried {
             let name = carried_column(column);
             let read = match qualifier {
@@ -1591,11 +1590,10 @@ fn identified(
                 None => format!("`{column}`"),
             };
             parts.push(format!("toString({read}) AS `{name}`"));
-            hidden.push(name);
+            named.push(name);
         }
-        hidden.push(TWIN_COLUMN.to_owned());
 
-        return (hidden, true);
+        return RowIdentity::Numbered { carried: named };
     }
 
     let id = match qualifier {
@@ -1604,7 +1602,7 @@ fn identified(
     };
     parts.push(format!("{id} AS `{RECORD_COLUMN}`"));
 
-    (vec![RECORD_COLUMN.to_owned()], false)
+    RowIdentity::Record
 }
 
 pub(crate) fn bound_by(

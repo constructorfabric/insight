@@ -24,6 +24,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import {
+  detailMetrics,
   drawable,
   leading,
   namedColumn,
@@ -174,10 +175,7 @@ function Definitions({
   name: string;
   onOpen: (view: View) => void;
 }) {
-  const metrics = [widget.metric, widget.detail].filter(
-    (metric, index, all): metric is string =>
-      Boolean(metric) && all.indexOf(metric) === index
-  );
+  const metrics = [...new Set([widget.metric, ...detailMetrics(widget)])];
 
   return (
     <div

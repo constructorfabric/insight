@@ -289,19 +289,32 @@ async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_t
     harness
         .stored(
             DefinitionKind::Metric,
+            "clocked-too",
+            &json!({ "table": "jobs", "time": { "column": "created_at" }, "fields": run_ids }),
+        )
+        .await?;
+    harness
+        .stored(
+            DefinitionKind::Metric,
             "clockless",
             &json!({ "table": "runs", "fields": run_ids }),
         )
         .await?;
     let cases = [
-        ("clocked-detail", Some("clocked"), true),
-        ("clockless-detail", Some("clockless"), false),
-        ("no-detail", None, false),
+        ("clocked-detail", json!("clocked"), true),
+        ("clockless-detail", json!("clockless"), false),
+        ("clocked-details", json!(["clocked", "clocked-too"]), true),
+        (
+            "one-clockless-detail",
+            json!(["clocked", "clockless"]),
+            false,
+        ),
+        ("no-detail", Value::Null, false),
     ];
     for (widget, detail, _) in &cases {
         let mut body = json!({ "type": "table", "metric": "clocked", "columns": [] });
-        if let Some(detail) = detail {
-            body["detail"] = json!(detail);
+        if !detail.is_null() {
+            body["detail"] = detail.clone();
         }
         harness
             .stored(DefinitionKind::Widget, widget, &body)
@@ -388,11 +401,11 @@ impl Harness {
         .await
     }
 
-    async fn board_drawing(&self, widgets: &[(&str, &str, Option<&str>)]) -> R {
+    async fn board_drawing(&self, widgets: &[(&str, &str, Option<Value>)]) -> R {
         for (widget, metric, detail) in widgets {
             let mut body = json!({ "type": "table", "metric": metric, "columns": [] });
             if let Some(detail) = detail {
-                body["detail"] = json!(detail);
+                body["detail"] = detail.clone();
             }
             self.stored(DefinitionKind::Widget, widget, &body).await?;
         }
@@ -421,17 +434,44 @@ async fn each_listed_widget_says_if_it_has_records_and_how_its_metric_ranks_and_
         (("dropped-widget", "dropped", None), true, dropped.clone()),
         (("combined-widget", "combined", None), false, Value::Null),
         (
-            ("combined-with-detail", "combined", Some("dropped")),
+            ("combined-with-detail", "combined", Some(json!("dropped"))),
             true,
             Value::Null,
         ),
         (
-            ("detail-combined", "dropped", Some("combined")),
+            (
+                "combined-with-details",
+                "combined",
+                Some(json!(["dropped", "folded"])),
+            ),
+            true,
+            Value::Null,
+        ),
+        (
+            ("detail-combined", "dropped", Some(json!("combined"))),
             false,
             dropped.clone(),
         ),
         (
-            ("detail-missing", "dropped", Some("never-stored")),
+            (
+                "details-with-a-composite",
+                "combined",
+                Some(json!(["dropped", "combined"])),
+            ),
+            false,
+            Value::Null,
+        ),
+        (
+            ("detail-missing", "dropped", Some(json!("never-stored"))),
+            false,
+            dropped.clone(),
+        ),
+        (
+            (
+                "details-with-a-missing-one",
+                "dropped",
+                Some(json!(["folded", "never-stored"])),
+            ),
             false,
             dropped,
         ),
@@ -439,7 +479,7 @@ async fn each_listed_widget_says_if_it_has_records_and_how_its_metric_ranks_and_
         (("by-group-widget", "by-group", None), true, Value::Null),
     ];
     let orders_by_measure = |widget: &str| widget == "by-measure-widget";
-    let widgets: Vec<_> = cases.iter().map(|(widget, ..)| *widget).collect();
+    let widgets: Vec<_> = cases.iter().map(|(widget, ..)| widget.clone()).collect();
     harness.board_drawing(&widgets).await?;
 
     let (status, listed) = harness.listed().await?;

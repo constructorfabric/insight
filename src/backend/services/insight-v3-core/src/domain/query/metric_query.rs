@@ -473,6 +473,28 @@ impl MetricQuery {
         kinds
     }
 
+    pub(crate) fn column_shapes(
+        &self,
+        declaration: Option<&Declaration>,
+        clocked: bool,
+    ) -> Vec<ColumnShape> {
+        self.column_kinds(declaration, clocked)
+            .into_iter()
+            .map(|(name, kind)| {
+                let field = self.fields.iter().find(|field| field.as_name == name);
+
+                ColumnShape {
+                    kind,
+                    percent: field.is_some_and(|field| field.percent),
+                    exact: field.is_some_and(|field| field.exact),
+                    unit: field.and_then(|field| field.unit),
+                    currency: self.currency_of(&name).cloned(),
+                    name,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn output<'a>(
         &'a self,
         as_name: &str,
@@ -547,6 +569,16 @@ fn read_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ColumnShape {
+    pub(crate) name: String,
+    kind: ColumnKind,
+    percent: bool,
+    exact: bool,
+    unit: Option<Unit>,
+    currency: Option<Currency>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Output<'a> {
     field: &'a Field,
@@ -592,6 +624,27 @@ pub(crate) struct UndatedQuery {
     binds: Vec<FilterBind>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RowIdentity {
+    Unkeyed,
+    Record,
+    Numbered { carried: Vec<String> },
+}
+
+impl RowIdentity {
+    pub(crate) fn columns(&self) -> Vec<&str> {
+        match self {
+            Self::Unkeyed => Vec::new(),
+            Self::Record => vec![RECORD_COLUMN],
+            Self::Numbered { carried } => carried
+                .iter()
+                .map(String::as_str)
+                .chain([TWIN_COLUMN])
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct CompiledQuery {
     sql: String,
@@ -602,8 +655,7 @@ pub(crate) struct CompiledQuery {
     units: BTreeMap<String, Unit>,
     currencies: BTreeMap<String, Currency>,
     days: Vec<String>,
-    hidden: Vec<String>,
-    numbered: bool,
+    identity: RowIdentity,
     unfilled: bool,
     grain: Option<Grain>,
 }
@@ -632,11 +684,54 @@ impl CompiledQuery {
             units,
             currencies,
             days: Vec::new(),
-            hidden: Vec::new(),
-            numbered: false,
+            identity: RowIdentity::Unkeyed,
             unfilled,
             grain: None,
         }
+    }
+
+    pub(crate) fn united(first: Self, rest: Vec<Self>, shown: &[&str], carried: &[&str]) -> Self {
+        if rest.is_empty() {
+            return first;
+        }
+
+        let carried: Vec<String> = carried.iter().map(|key| carried_column(key)).collect();
+        let projection = shown
+            .iter()
+            .map(|name| format!("toString(`{name}`) AS `{name}`"))
+            .chain(carried.iter().map(|name| format!("`{name}`")))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let select = |sql: &str| format!("SELECT {projection} FROM ({sql})");
+
+        let mut selects = vec![select(&first.sql)];
+        let mut binds = first.binds;
+        for part in rest {
+            selects.push(select(&part.sql));
+            binds.extend(part.binds);
+        }
+
+        Self {
+            sql: selects.join(" UNION ALL "),
+            binds,
+            identity: RowIdentity::Numbered { carried },
+            ..first
+        }
+    }
+
+    pub(crate) fn shapes(&self, kinds: &[(String, ColumnKind)]) -> Vec<ColumnShape> {
+        kinds
+            .iter()
+            .map(|(name, kind)| ColumnShape {
+                name: name.clone(),
+                kind: *kind,
+                percent: self.percents.contains(name),
+                exact: self.exacts.contains(name),
+                unit: self.units.get(name).copied(),
+                currency: self.currencies.get(name).cloned(),
+            })
+            .collect()
     }
 
     pub(crate) fn pinned(self, grain: Option<Grain>) -> Self {
@@ -679,12 +774,8 @@ impl CompiledQuery {
         &self.days
     }
 
-    pub(crate) fn hidden(&self) -> &[String] {
-        &self.hidden
-    }
-
-    pub(crate) fn numbered(&self) -> bool {
-        self.numbered
+    pub(crate) fn identity(&self) -> &RowIdentity {
+        &self.identity
     }
 
     pub(crate) fn column_type(&self, column: &str) -> Option<FieldType> {

@@ -438,7 +438,11 @@ fn a_detail_that_carries_the_column_a_bar_stands_for_is_accepted() {
         "x": "day", "y": "total_lines"
     }));
 
-    assert!(drawn.check_detail_against(&detail(), CLOCKLESS).is_ok());
+    assert!(
+        drawn
+            .check_detail_against("line_events", &detail(), CLOCKLESS)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -449,7 +453,7 @@ fn a_detail_without_the_column_a_bar_stands_for_is_refused() {
     }));
 
     assert!(matches!(
-        drawn.check_detail_against(&detail(), CLOCKLESS),
+        drawn.check_detail_against("line_events", &detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { ref column, ref detail, .. })
             if column == "author" && detail == "line_events"
     ));
@@ -482,7 +486,7 @@ fn a_widget_that_a_click_does_not_narrow_takes_any_detail() {
 
         assert!(
             widget(body.clone())
-                .check_detail_against(&bare_detail(), CLOCKLESS)
+                .check_detail_against("line_events", &bare_detail(), CLOCKLESS)
                 .is_ok(),
             "should accept: {body}"
         );
@@ -500,9 +504,13 @@ fn a_scatter_with_a_label_or_a_series_narrows_its_detail_by_those_alone() {
         "x": "total_lines", "y": "authors"
     }));
 
-    assert!(by_label.check_detail_against(&detail(), CLOCKLESS).is_ok());
+    assert!(
+        by_label
+            .check_detail_against("line_events", &detail(), CLOCKLESS)
+            .is_ok()
+    );
     assert!(matches!(
-        unnamed.check_detail_against(&detail(), CLOCKLESS),
+        unnamed.check_detail_against("line_events", &detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { ref column, .. }) if column == "total_lines"
     ));
 }
@@ -514,9 +522,13 @@ fn a_chart_over_time_needs_a_detail_a_window_can_bucket() {
         "x": "bucket", "y": "total_lines"
     }));
 
-    assert!(drawn.check_detail_against(&detail(), CLOCKED).is_ok());
+    assert!(
+        drawn
+            .check_detail_against("line_events", &detail(), CLOCKED)
+            .is_ok()
+    );
     assert!(matches!(
-        drawn.check_detail_against(&detail(), CLOCKLESS),
+        drawn.check_detail_against("line_events", &detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { .. })
     ));
 }
@@ -775,14 +787,14 @@ fn a_detail_must_hold_every_column_that_a_click_narrows_by() {
 
         assert!(
             matches!(
-                widget(lacking.clone()).check_detail_against(&detail(), CLOCKLESS),
+                widget(lacking.clone()).check_detail_against("line_events", &detail(), CLOCKLESS),
                 Err(WidgetError::DetailLacksColumn { ref column, .. }) if column == "author"
             ),
             "should refuse: {lacking}"
         );
         assert!(
             widget(holding.clone())
-                .check_detail_against(&detail(), CLOCKLESS)
+                .check_detail_against("line_events", &detail(), CLOCKLESS)
                 .is_ok(),
             "should accept: {holding}"
         );
@@ -1176,5 +1188,310 @@ async fn a_sparkline_draws_an_aggregated_field_of_a_metric_that_groups_its_rows(
         let checked = check(&body, &store, &datasets).await;
 
         assert_eq!(verdict_of(&checked), Some(expected), "{body}: {checked:?}");
+    }
+}
+
+fn deploys(fields: &serde_json::Value, repo: &str) -> serde_json::Value {
+    json!({
+        "table": "deploys",
+        "time": { "column": "created_at" },
+        "fields": fields,
+        "filters": [{ "column": "repo", "type": "string", "op": "eq", "value": repo }]
+    })
+}
+
+async fn stored_deploy_metrics() -> crate::store::definitions::memory::MemoryDefinitions {
+    let store = stored_team_metrics().await;
+    let repo = json!({ "column": "repo", "type": "string", "as_name": "repo" });
+    let environment =
+        json!({ "column": "environment", "type": "string", "as_name": "environment" });
+    let metrics = [
+        (
+            "daily_deploys",
+            json!({
+                "table": "deploys",
+                "time": { "column": "created_at" },
+                "fields": [{ "agg": "count", "type": "int", "as_name": "deploys" }]
+            }),
+        ),
+        (
+            "app_deploys",
+            deploys(&json!([repo, environment]), "example/app"),
+        ),
+        (
+            "api_deploys",
+            deploys(&json!([repo, environment]), "example/api"),
+        ),
+        (
+            "web_deploys",
+            deploys(&json!([repo, environment]), "example/web"),
+        ),
+        (
+            "reordered",
+            deploys(&json!([environment, repo]), "example/web"),
+        ),
+        (
+            "retyped",
+            deploys(
+                &json!([{ "column": "repo", "type": "int", "as_name": "repo" }, environment]),
+                "example/web",
+            ),
+        ),
+        ("narrower", deploys(&json!([repo]), "example/web")),
+        (
+            "undated",
+            json!({ "table": "deploys", "fields": [repo, environment] }),
+        ),
+        (
+            "per_team_combined",
+            json!({
+                "combine": { "a": "per_team", "b": "per_team_untimed" },
+                "group_by": ["team"],
+                "fields": [
+                    { "as_name": "a_commits", "field": "a.commits" },
+                    { "as_name": "b_commits", "field": "b.commits" }
+                ]
+            }),
+        ),
+    ];
+
+    for (named, body) in metrics {
+        let name =
+            DefinitionId::parse(named).unwrap_or_else(|error| panic!("the name parses: {error}"));
+        store
+            .seed(DefinitionKind::Metric, &name, &body)
+            .await
+            .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    }
+    store
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailVerdict<'a> {
+    Accepted,
+    Count(usize),
+    Repeated(&'a str),
+    Composite(&'a str),
+    Lacks(&'a str),
+    Differs {
+        first: &'a str,
+        other: &'a str,
+        column: &'a str,
+    },
+    Missing,
+    Shape,
+}
+
+fn detail_verdict(checked: &Result<(), KindError>) -> Option<DetailVerdict<'_>> {
+    Some(match checked {
+        Ok(()) => DetailVerdict::Accepted,
+        Err(KindError::Widget(WidgetError::DetailCount(count))) => DetailVerdict::Count(*count),
+        Err(KindError::Widget(WidgetError::RepeatedDetail(named))) => {
+            DetailVerdict::Repeated(named)
+        }
+        Err(KindError::Widget(WidgetError::CompositeDetail(named))) => {
+            DetailVerdict::Composite(named)
+        }
+        Err(KindError::Widget(WidgetError::DetailLacksColumn { detail, .. })) => {
+            DetailVerdict::Lacks(detail)
+        }
+        Err(KindError::Widget(WidgetError::DetailsDiffer(differ))) => DetailVerdict::Differs {
+            first: &differ.first,
+            other: &differ.other,
+            column: &differ.column,
+        },
+        Err(KindError::Widget(WidgetError::NoMetric(_))) => DetailVerdict::Missing,
+        Err(KindError::Widget(WidgetError::Shape(_))) => DetailVerdict::Shape,
+        Err(_) => return None,
+    })
+}
+
+#[tokio::test]
+async fn a_detail_names_one_to_four_plain_metrics_that_answer_the_same_columns() {
+    let store = stored_deploy_metrics().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let cases = [
+        (json!("app_deploys"), DetailVerdict::Accepted),
+        (json!(["app_deploys"]), DetailVerdict::Accepted),
+        (
+            json!(["app_deploys", "api_deploys"]),
+            DetailVerdict::Accepted,
+        ),
+        (
+            json!(["app_deploys", "api_deploys", "web_deploys", "reordered"]),
+            DetailVerdict::Differs {
+                first: "app_deploys",
+                other: "reordered",
+                column: "repo",
+            },
+        ),
+        (json!([]), DetailVerdict::Count(0)),
+        (
+            json!([
+                "app_deploys",
+                "api_deploys",
+                "web_deploys",
+                "narrower",
+                "undated"
+            ]),
+            DetailVerdict::Count(5),
+        ),
+        (
+            json!(["app_deploys", "api_deploys", "app_deploys"]),
+            DetailVerdict::Repeated("app_deploys"),
+        ),
+        (
+            json!(["app_deploys", "per_team_combined"]),
+            DetailVerdict::Composite("per_team_combined"),
+        ),
+        (
+            json!(["app_deploys", "undated"]),
+            DetailVerdict::Lacks("undated"),
+        ),
+        (
+            json!(["app_deploys", "retyped"]),
+            DetailVerdict::Differs {
+                first: "app_deploys",
+                other: "retyped",
+                column: "repo",
+            },
+        ),
+        (
+            json!(["app_deploys", "narrower"]),
+            DetailVerdict::Differs {
+                first: "app_deploys",
+                other: "narrower",
+                column: "environment",
+            },
+        ),
+        (
+            json!(["app_deploys", "never_stored"]),
+            DetailVerdict::Missing,
+        ),
+        (json!(["app_deploys", 7]), DetailVerdict::Shape),
+    ];
+
+    for (detail, expected) in cases {
+        let body = json!({
+            "type": "heatmap", "metric": "daily_deploys", "x": "bucket", "value": "deploys",
+            "detail": detail
+        });
+
+        let checked = check(&body, &store, &datasets).await;
+
+        assert_eq!(
+            detail_verdict(&checked),
+            Some(expected),
+            "{body}: {checked:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn detail_metrics_that_show_a_column_with_other_settings_are_refused() {
+    let store = stored_deploy_metrics().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let differs = |other| DetailVerdict::Differs {
+        first: "lead",
+        other,
+        column: "lead",
+    };
+    let cases = [
+        ("lead", json!({}), DetailVerdict::Repeated("lead")),
+        ("lead_twin", json!({}), DetailVerdict::Accepted),
+        (
+            "lead_in_hours",
+            json!({ "unit": "h" }),
+            differs("lead_in_hours"),
+        ),
+        (
+            "lead_as_percent",
+            json!({ "percent": true }),
+            differs("lead_as_percent"),
+        ),
+        (
+            "exact_lead",
+            json!({ "exact": true }),
+            differs("exact_lead"),
+        ),
+        (
+            "lead_in_euros",
+            json!({ "money": { "currency": "EUR" } }),
+            differs("lead_in_euros"),
+        ),
+    ];
+    for (named, settings, _) in &cases {
+        let mut field = json!({ "column": "lead_time", "type": "int", "as_name": "lead" });
+        if let (Some(field), Some(settings)) = (field.as_object_mut(), settings.as_object()) {
+            field.extend(settings.clone());
+        }
+        let name =
+            DefinitionId::parse(named).unwrap_or_else(|error| panic!("the name parses: {error}"));
+        store
+            .seed(
+                DefinitionKind::Metric,
+                &name,
+                &deploys(&json!([field]), "example/app"),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    }
+
+    for (named, _, expected) in cases {
+        let body = json!({
+            "type": "heatmap", "metric": "daily_deploys", "x": "bucket", "value": "deploys",
+            "detail": ["lead", named]
+        });
+
+        let checked = check(&body, &store, &datasets).await;
+
+        assert_eq!(
+            detail_verdict(&checked),
+            Some(expected),
+            "{body}: {checked:?}"
+        );
+    }
+}
+
+#[test]
+fn a_widget_names_every_metric_of_its_detail_list_once_and_renames_each() {
+    let listed = json!({
+        "type": "bar", "metric": "m", "detail": ["a", "m", "b"], "x": "x", "y": "y"
+    });
+
+    assert_eq!(
+        refers_to(&listed),
+        vec![
+            Reference::new(DefinitionKind::Metric, "m"),
+            Reference::new(DefinitionKind::Metric, "a"),
+            Reference::new(DefinitionKind::Metric, "b"),
+        ]
+    );
+
+    let renamed = rename_reference(listed, "b", "c");
+
+    assert_eq!(renamed["detail"], json!(["a", "m", "c"]));
+    assert_eq!(renamed["metric"], "m");
+    assert_eq!(
+        rename_reference(renamed, "m", "n")["detail"],
+        json!(["a", "n", "c"])
+    );
+}
+
+#[test]
+fn the_drilldown_reads_the_detail_list_else_the_drawn_metric() {
+    let cases = [
+        (json!({ "metric": "m" }), vec!["m"]),
+        (json!({ "metric": "m", "detail": "d" }), vec!["d"]),
+        (
+            json!({ "metric": "m", "detail": ["a", "b"] }),
+            vec!["a", "b"],
+        ),
+        (json!({ "metric": "m", "detail": [] }), vec!["m"]),
+        (json!({}), Vec::new()),
+    ];
+
+    for (body, expected) in cases {
+        assert_eq!(drilled_metrics(&body), expected, "{body}");
     }
 }

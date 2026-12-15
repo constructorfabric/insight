@@ -29,6 +29,10 @@ const ROUNDED = new Intl.NumberFormat("en", {
   signDisplay: "negative",
 });
 
+export function detailMetrics(widget: Widget): string[] {
+  return widget.detail == null ? [] : [widget.detail].flat();
+}
+
 export function drawable(
   row: DrilldownRow,
   columns: readonly DrilldownColumn[]

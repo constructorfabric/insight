@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 
 import type {
@@ -11,6 +11,7 @@ import { MetricName } from "@/components/custom/metric-name";
 import { Badge } from "@gears-frontx/ui-kit";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { valueColumns } from "@/lib/custom/draws-bucket";
+import { detailMetrics } from "@/lib/custom/drilldown";
 import { metricSource } from "@/lib/custom/metric-source";
 import { formatLevel } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -167,6 +168,8 @@ export function WidgetSummary({
   widget: Widget;
   linkMetric?: boolean;
 }) {
+  const details = detailMetrics(widget);
+
   return (
     <div className="flex flex-col gap-2">
       <Badge variant="secondary" className="w-fit font-mono">
@@ -186,9 +189,14 @@ export function WidgetSummary({
             <MetricName id={widget.metric} />
           )}
         </Row>
-        {widget.detail ? (
+        {details.length > 0 ? (
           <Row label="Rows behind it">
-            <MetricName id={widget.detail} />
+            {details.map((id, index) => (
+              <Fragment key={id}>
+                {index > 0 ? ", " : null}
+                <MetricName id={id} />
+              </Fragment>
+            ))}
           </Row>
         ) : null}
         <Row label={drawnLabel(widget)}>

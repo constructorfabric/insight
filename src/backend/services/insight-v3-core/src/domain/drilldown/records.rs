@@ -6,7 +6,7 @@ use crate::domain::access::PersonId;
 use crate::domain::personal::PersonalMetric;
 use crate::domain::query::metric_query::{MetricQuery, PersonalRead, RECORD_TIME_COLUMN};
 use crate::domain::query::time_window::Window;
-use crate::domain::record_link::{RecordLinks, RecordRelation};
+use crate::domain::record_link::RecordRelation;
 use crate::domain::surfaces::CustomError;
 
 const SELECTION: &str = "personal_records";
@@ -31,7 +31,7 @@ impl Drilldowns<'_> {
         let resume = asked.cursor.as_deref().map(cursor::decode).transpose()?;
         let query: MetricQuery = serde_json::from_value(personal_metric.body.clone())
             .map_err(|error| DrilldownError::Custom(CustomError::Body(error)))?;
-        let relation = relation_of(self.links, &query);
+        let relation = self.links.relation_read_by(&query);
         let keys = relation
             .map(RecordRelation::record_keys)
             .unwrap_or_default();
@@ -69,7 +69,7 @@ impl Drilldowns<'_> {
             compiled: &compiled,
             columns,
             sort,
-            source: &reading.source(&query),
+            sources: &[reading.source(&query)],
             window: &asked.window,
             fingerprint,
             resume,
@@ -80,14 +80,6 @@ impl Drilldowns<'_> {
         })
         .await
     }
-}
-
-pub(super) fn relation_of(links: &RecordLinks, query: &MetricQuery) -> Option<RecordRelation> {
-    if query.dataset().is_some() {
-        return None;
-    }
-
-    links.relation_of(query.database(), query.table_name())
 }
 
 pub(super) fn bound_to(

@@ -1,5 +1,6 @@
 mod chart;
 mod description;
+mod detail;
 mod table;
 
 use std::collections::BTreeMap;
@@ -16,11 +17,13 @@ use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::{ColumnKind, FieldLabel, MetricQuery};
+use crate::domain::query::metric_query::{ColumnKind, ColumnShape, FieldLabel, MetricQuery};
 
 pub(crate) use chart::SeriesNames;
 use chart::{Chart, Values};
 use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
+use detail::{Detail, MOST_DETAILS, check_details};
+pub(crate) use detail::{DetailsDiffer, detail_metrics, drilled_metrics, same_columns};
 use table::TableColumn;
 
 const FEWEST_STAGES: usize = 2;
@@ -142,7 +145,7 @@ enum Widget {
         #[serde(default)]
         columns: Vec<TableColumn>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -168,7 +171,7 @@ enum Widget {
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Bar {
         metric: String,
@@ -198,7 +201,7 @@ enum Widget {
         #[serde(default)]
         colors: BTreeMap<String, SeriesColor>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Area {
         metric: String,
@@ -218,7 +221,7 @@ enum Widget {
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Stat {
         metric: String,
@@ -231,7 +234,7 @@ enum Widget {
         #[serde(default)]
         sparkline: bool,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Pie {
         metric: String,
@@ -244,7 +247,7 @@ enum Widget {
         )]
         labels: bool,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Heatmap {
         metric: String,
@@ -259,7 +262,7 @@ enum Widget {
         )]
         labels: bool,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Funnel {
         metric: String,
@@ -271,7 +274,7 @@ enum Widget {
         )]
         labels: bool,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Treemap {
         metric: String,
@@ -280,7 +283,7 @@ enum Widget {
         #[serde(default)]
         group: Option<String>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
     Scatter {
         metric: String,
@@ -293,7 +296,7 @@ enum Widget {
         #[serde(default)]
         label: Option<String>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<Detail>,
     },
 }
 
@@ -313,7 +316,7 @@ impl Widget {
         }
     }
 
-    fn detail(&self) -> Option<&str> {
+    fn detail(&self) -> Option<&Detail> {
         match self {
             Self::Table { detail, .. }
             | Self::Line { detail, .. }
@@ -324,7 +327,7 @@ impl Widget {
             | Self::Heatmap { detail, .. }
             | Self::Funnel { detail, .. }
             | Self::Treemap { detail, .. }
-            | Self::Scatter { detail, .. } => detail.as_deref(),
+            | Self::Scatter { detail, .. } => detail.as_ref(),
         }
     }
 
@@ -567,14 +570,19 @@ impl Widget {
             .collect()
     }
 
-    fn check_detail_against(&self, detail: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
+    fn check_detail_against(
+        &self,
+        named: &str,
+        detail: &MetricQuery,
+        clocked: bool,
+    ) -> Result<(), WidgetError> {
         let available = detail.column_names(clocked);
 
         for (_, column) in self.pointed_roles() {
             if !available.iter().any(|name| name == column) {
                 return Err(WidgetError::DetailLacksColumn {
                     column: column.to_owned(),
-                    detail: self.detail().unwrap_or_default().to_owned(),
+                    detail: named.to_owned(),
                     available: available.join(", "),
                 });
             }
@@ -758,6 +766,19 @@ pub(crate) enum WidgetError {
         detail: String,
         available: String,
     },
+    #[error("a widget's `detail` names 1 to {MOST_DETAILS} metrics; this one names {0}")]
+    DetailCount(usize),
+    #[error("`{0}` is in the `detail` list twice; name each metric once")]
+    RepeatedDetail(String),
+    #[error(
+        "the drilldown lists the rows of all `detail` metrics under one set of columns, so each \
+         metric must answer the same columns in the same order, of the same kind and with the \
+         same `percent`, `exact`, `unit` and currency; `{}` is different from `{}` at `{}`",
+        .0.other,
+        .0.first,
+        .0.column
+    )]
+    DetailsDiffer(DetailsDiffer),
 }
 
 pub(crate) fn stored(body: &Value) -> Value {
@@ -795,19 +816,11 @@ pub(crate) async fn check(
         widget.check_kinds(&kinds).map_err(KindError::Widget)?;
     }
 
-    let Some(named) = widget.detail() else {
+    let Some(detail) = widget.detail() else {
         return Ok(());
     };
-    let Metric::Query(detail) = stored_metric(named, definitions).await? else {
-        return Err(KindError::Widget(WidgetError::CompositeDetail(
-            named.to_owned(),
-        )));
-    };
-    let dated = source_of(&detail, datasets).await?.clocked(&detail);
 
-    widget
-        .check_detail_against(&detail, dated)
-        .map_err(KindError::Widget)
+    check_details(&widget, detail.names(), definitions, datasets).await
 }
 
 async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<Metric, KindError> {
@@ -860,16 +873,20 @@ impl Source {
             Self::UnreadyDataset => None,
         }
     }
+
+    fn shapes(&self, metric: &MetricQuery, clocked: bool) -> Option<Vec<ColumnShape>> {
+        match self {
+            Self::Table => Some(metric.column_shapes(None, clocked)),
+            Self::Dataset(declaration) => Some(metric.column_shapes(Some(declaration), clocked)),
+            Self::UnreadyDataset => None,
+        }
+    }
 }
 
 const METRIC_KEYS: [&str; 2] = ["metric", "detail"];
 
 pub(crate) fn drawn_metric(body: &Value) -> Option<&str> {
     body.get("metric")?.as_str()
-}
-
-pub(crate) fn detail_metric(body: &Value) -> Option<&str> {
-    body.get("detail")?.as_str()
 }
 
 pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
@@ -901,17 +918,11 @@ pub(crate) fn draws_trends(body: &Value) -> bool {
     columns.iter().any(TableColumn::draws_a_sparkline)
 }
 
-pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {
-    detail_metric(body).or_else(|| drawn_metric(body))
-}
-
 pub(crate) fn refers_to(body: &Value) -> Vec<Reference> {
     let mut named = Vec::new();
 
-    for key in METRIC_KEYS {
-        let Some(metric) = body.get(key).and_then(Value::as_str) else {
-            continue;
-        };
+    let drawn = drawn_metric(body).map(str::to_owned);
+    for metric in drawn.into_iter().chain(detail_metrics(body)) {
         let reference = Reference::new(DefinitionKind::Metric, metric);
         if !named.contains(&reference) {
             named.push(reference);
@@ -923,8 +934,15 @@ pub(crate) fn refers_to(body: &Value) -> Vec<Reference> {
 
 pub(crate) fn rename_reference(mut body: Value, from: &str, to: &str) -> Value {
     for key in METRIC_KEYS {
-        if body.get(key).and_then(Value::as_str) == Some(from) {
-            body[key] = Value::String(to.to_owned());
+        let named = match body.get_mut(key) {
+            Some(Value::Array(named)) => named.iter_mut().collect(),
+            Some(named) => vec![named],
+            None => Vec::new(),
+        };
+        for metric in named {
+            if metric.as_str() == Some(from) {
+                *metric = Value::String(to.to_owned());
+            }
         }
     }
 

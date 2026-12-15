@@ -1,7 +1,7 @@
 use insight_external_sources::ExternalSourceRegistry;
 use serde_json::{Map, Value};
 
-use super::query::metric_query::{RecordKeys, RecordName, carried_column};
+use super::query::metric_query::{MetricQuery, RecordKeys, RecordName, carried_column};
 
 const SILVER_DATABASE: &str = "silver";
 const PROVIDER_COLUMN: &str = "data_source";
@@ -109,6 +109,14 @@ impl RecordLinks {
             sources,
             gold_database: gold_database.to_owned(),
         }
+    }
+
+    pub(crate) fn relation_read_by(&self, query: &MetricQuery) -> Option<RecordRelation> {
+        if query.dataset().is_some() {
+            return None;
+        }
+
+        self.relation_of(query.database(), query.table_name())
     }
 
     pub(crate) fn relation_of(

@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use axum::response::IntoResponse as _;
 use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{TimeZone as _, Utc};
@@ -10,12 +11,15 @@ use tower::ServiceExt as _;
 
 use crate::api::AppState;
 use crate::api::dashboard_widgets::register_routes;
+use crate::api::metric_drilldown::tests::no_table_found;
 use crate::chat::ChatClient;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::record_link::RecordLinks;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
+mod details;
 mod narrowing;
 mod window;
 
@@ -43,6 +47,9 @@ async fn warehouse() -> (String, Seen) {
         post(move |sql: String| {
             let recorded = recorded.clone();
             async move {
+                if let Some(empty) = no_table_found(&sql) {
+                    return empty;
+                }
                 if let Ok(mut recorded) = recorded.lock() {
                     recorded.push(sql);
                 }
@@ -53,7 +60,7 @@ async fn warehouse() -> (String, Seen) {
                         "__drilldown_tie0": team, "__drilldown_tie1": "pass", "__drilldown_tie2": "3"
                     })
                 };
-                Json(json!({ "meta": [], "data": [row("core"), row("web")] }))
+                Json(json!({ "meta": [], "data": [row("core"), row("web")] })).into_response()
             }
         }),
     );
@@ -188,19 +195,28 @@ fn widgets() -> [(&'static str, Value); 10] {
 
 impl Harness {
     async fn new(administrator: bool) -> Self {
+        Self::linked(administrator, RecordLinks::default()).await
+    }
+
+    async fn linked(administrator: bool, links: RecordLinks) -> Self {
         let (url, seen) = warehouse().await;
         let definitions = Arc::new(MemoryDefinitions::new());
-        let state = Arc::new(AppState::new(
-            MetricRunner::new(
-                insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "insight")),
-                People::new("identity"),
-            ),
-            definitions.clone(),
-            ChatClient::keyless(),
-            IdentityClient::fixed(administrator),
-            crate::api::Datasets::holding(&url, &[("commits", commits())]),
-            crate::store::catalog::Catalog::fixed(Vec::new()),
-        ));
+        let state = Arc::new(
+            AppState::new(
+                MetricRunner::new(
+                    insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                        &url, "insight",
+                    )),
+                    People::new("identity"),
+                ),
+                definitions.clone(),
+                ChatClient::keyless(),
+                IdentityClient::fixed(administrator),
+                crate::api::Datasets::holding(&url, &[("commits", commits())]),
+                crate::store::catalog::Catalog::fixed(Vec::new()),
+            )
+            .with_record_links(links),
+        );
         let openapi = toolkit::api::OpenApiRegistryImpl::new();
         let harness = Self {
             router: register_routes(Router::new(), &openapi, &state),

@@ -10,11 +10,10 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::definition::DefinitionId;
-use super::kinds::widget::Role;
-use super::metric_run::{MetricRuns, Source};
+use super::kinds::widget::{DetailsDiffer, Role, same_columns};
+use super::metric_run::{Drilled, MetricRuns, Part, Prepared, Source};
 use super::query::metric_query::{
-    ColumnKind, CompiledQuery, Currency, FieldLabel, MetricRunner, Unit,
+    ColumnKind, ColumnShape, CompiledQuery, Currency, FieldLabel, MetricRunner, Unit,
 };
 use super::query::time_window::{Grain, Window, WindowRequest};
 use super::record_link::{RecordLinks, RecordRelation};
@@ -89,6 +88,14 @@ pub(crate) enum DrilldownError {
     Reserved(String),
     #[error(transparent)]
     Point(#[from] PointError),
+    #[error(
+        "the drilldown lists the rows of all detail metrics under one set of columns; `{}` no \
+         longer answers the columns of `{}` at `{}`",
+        .0.other,
+        .0.first,
+        .0.column
+    )]
+    DetailsDiffer(DetailsDiffer),
 }
 
 #[derive(Debug)]
@@ -113,7 +120,7 @@ impl<'a> Drilldowns<'a> {
 
     pub(crate) async fn page(
         &self,
-        name: &DefinitionId,
+        drilled: &Drilled,
         asked: &Asked,
     ) -> Result<Page, DrilldownError> {
         page_size(asked.limit)?;
@@ -126,23 +133,41 @@ impl<'a> Drilldowns<'a> {
             }
         };
         let window = asked.point.window(window.grained(asked.grain))?;
-        let prepared = self
+        let Prepared {
+            first,
+            rest,
+            relation,
+        } = self
             .runs
-            .prepare(name, &window, self.links)
+            .prepare(drilled, &window, self.links)
             .await
             .map_err(DrilldownError::Custom)?;
-        let columns = columns_of(&prepared.kinds, &prepared.labels, &prepared.compiled);
-        let narrowing = asked
-            .point
-            .narrowing(&columns, &prepared.compiled, &window)?;
+        same_columns_of(&first, &rest).map_err(DrilldownError::DetailsDiffer)?;
 
+        let mut bodies = vec![(first.id, first.body)];
+        let mut sources = vec![first.source];
+        let mut others = Vec::with_capacity(rest.len());
+        for part in rest {
+            bodies.push((part.id, part.body));
+            sources.push(part.source);
+            others.push(part.compiled);
+        }
+        let shown: Vec<&str> = first.kinds.iter().map(|(name, _)| name.as_str()).collect();
+        let carried = relation.map(RecordRelation::keys).unwrap_or_default();
+        let compiled = CompiledQuery::united(first.compiled, others, &shown, &carried);
+
+        let columns = columns_of(&first.kinds, &first.labels, &compiled);
+        let narrowing = asked.point.narrowing(&columns, &compiled, &window)?;
         let sort = match &asked.sort {
             Some(sort) => sort.clone(),
-            None => default_sort(prepared.own_order.as_ref(), &columns),
+            None => default_sort(first.own_order.as_ref(), &columns),
         };
+        let read: Vec<(&str, &serde_json::Value)> = bodies
+            .iter()
+            .map(|(id, body)| (id.as_str(), body))
+            .collect();
         let fingerprint = cursor::fingerprint(&(
-            name.as_str(),
-            &prepared.body,
+            read,
             asked.range.as_deref(),
             asked.bucket,
             &window,
@@ -152,15 +177,15 @@ impl<'a> Drilldowns<'a> {
         ));
 
         self.ordered(Ordered {
-            compiled: &prepared.compiled,
+            compiled: &compiled,
             columns,
             sort,
-            source: &prepared.source,
+            sources: &sources,
             window: &window,
             fingerprint,
             resume,
             limit: asked.limit,
-            relation: prepared.relation,
+            relation,
             narrowing,
             search: None,
         })
@@ -168,11 +193,24 @@ impl<'a> Drilldowns<'a> {
     }
 }
 
+fn same_columns_of(first: &Part, rest: &[Part]) -> Result<(), DetailsDiffer> {
+    let shaped: Vec<(&str, Vec<ColumnShape>)> = std::iter::once(first)
+        .chain(rest)
+        .map(|part| (part.id.as_str(), part.compiled.shapes(&part.kinds)))
+        .collect();
+
+    same_columns(
+        shaped
+            .iter()
+            .map(|(named, shapes)| (*named, shapes.as_slice())),
+    )
+}
+
 struct Ordered<'o> {
     compiled: &'o CompiledQuery,
     columns: Vec<Column>,
     sort: Sort,
-    source: &'o Source,
+    sources: &'o [Source],
     window: &'o Window,
     fingerprint: String,
     resume: Option<cursor::Envelope>,
@@ -188,7 +226,7 @@ impl Drilldowns<'_> {
             compiled,
             columns,
             sort,
-            source,
+            sources,
             window,
             fingerprint,
             resume,
@@ -207,8 +245,8 @@ impl Drilldowns<'_> {
             return Err(DrilldownError::Sort(sort.key));
         }
 
-        let snapshot = self.snapshot_of(source).await?;
-        let order = order::OrderKey::build(&columns, &sort, compiled.hidden());
+        let snapshot = self.snapshot_of(sources).await?;
+        let order = order::OrderKey::build(&columns, &sort, compiled.identity());
 
         let resume = resume
             .map(|envelope| resumed(envelope, &fingerprint, &snapshot, &order))
@@ -247,7 +285,7 @@ impl Drilldowns<'_> {
             .into_iter()
             .map(|row| Row {
                 link: relation.and_then(|relation| self.links.link(relation, &row)),
-                values: order::presented(row, &columns, compiled.hidden()),
+                values: order::presented(row, &columns, compiled.identity()),
             })
             .collect();
 
@@ -260,7 +298,16 @@ impl Drilldowns<'_> {
         })
     }
 
-    async fn snapshot_of(&self, source: &Source) -> Result<String, DrilldownError> {
+    async fn snapshot_of(&self, sources: &[Source]) -> Result<String, DrilldownError> {
+        let mut snapshots = Vec::with_capacity(sources.len());
+        for source in sources {
+            snapshots.push(self.snapshot_one(source).await?);
+        }
+
+        Ok(snapshots.join(","))
+    }
+
+    async fn snapshot_one(&self, source: &Source) -> Result<String, DrilldownError> {
         match source {
             Source::Table { database, table } => Ok(self
                 .runner

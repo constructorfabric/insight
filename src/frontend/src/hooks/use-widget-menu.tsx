@@ -25,6 +25,7 @@ import {
   type ChartKind,
 } from "@/lib/custom/chart-types";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
+import { detailMetrics } from "@/lib/custom/drilldown";
 import { placeOf, resized, widgetSize } from "@/lib/custom/widget-size";
 import {
   dependentsQuery,
@@ -89,7 +90,7 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
 
   const open = shown?.open === true;
   const widget = shown?.target.widget;
-  const detail = widget?.body.detail;
+  const [detail] = widget ? detailMetrics(widget.body) : [];
   const detailMetric = useQuery({
     ...metricQuery(detail ?? ""),
     enabled: open && detail !== undefined,

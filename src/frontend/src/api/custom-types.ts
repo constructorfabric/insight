@@ -8,7 +8,7 @@ interface WidgetBase {
   metric: string;
   title?: string;
   description?: string;
-  detail?: string;
+  detail?: string | string[] | null;
 }
 
 export type TableColumn =

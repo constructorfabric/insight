@@ -1984,7 +1984,7 @@ fn a_paged_plain_read_over_a_dataset_carries_the_records_id_beside_the_columns()
         "{}",
         paged.sql
     );
-    assert_eq!(paged.hidden(), ["__drilldown_record"]);
+    assert_eq!(paged.identity(), &RowIdentity::Record);
 
     let whole = plain
         .compile_over(&people(), &Window::legacy(), over)
@@ -2000,7 +2000,7 @@ fn a_paged_plain_read_over_a_dataset_carries_the_records_id_beside_the_columns()
             &[],
         )
         .unwrap_or_else(|error| panic!("compiles: {error}"));
-    assert!(paged_grouped.hidden().is_empty());
+    assert_eq!(paged_grouped.identity(), &RowIdentity::Unkeyed);
 }
 
 #[test]
@@ -2052,7 +2052,7 @@ fn an_authored_limit_over_a_table_orders_by_its_columns_and_never_by_the_twin_nu
         "limit": 50
     }));
 
-    assert!(compiled.numbered());
+    assert!(matches!(compiled.identity(), RowIdentity::Numbered { .. }));
     assert!(
         compiled.sql.ends_with(" ORDER BY `day`, `total` LIMIT 50"),
         "{}",
@@ -2369,8 +2369,12 @@ fn personal_records_carry_the_identity_drilldown_pages_by() {
         )
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
-    assert!(over_a_table.numbered());
-    assert_eq!(over_a_table.hidden(), [TWIN_COLUMN]);
+    assert_eq!(
+        over_a_table.identity(),
+        &RowIdentity::Numbered {
+            carried: Vec::new()
+        }
+    );
 
     let declaration = reviews_declaration();
     let over = over::Over {
@@ -2392,8 +2396,7 @@ fn personal_records_carry_the_identity_drilldown_pages_by() {
         )
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
-    assert!(!over_a_dataset.numbered());
-    assert_eq!(over_a_dataset.hidden(), [RECORD_COLUMN]);
+    assert_eq!(over_a_dataset.identity(), &RowIdentity::Record);
     assert!(
         over_a_dataset
             .sql

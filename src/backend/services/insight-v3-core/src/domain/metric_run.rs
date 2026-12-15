@@ -45,14 +45,65 @@ impl RowCap {
 }
 
 #[derive(Debug)]
+pub(crate) struct Drilled {
+    first: DefinitionId,
+    rest: Vec<DefinitionId>,
+}
+
+impl Drilled {
+    pub(crate) fn one(metric: DefinitionId) -> Self {
+        Self {
+            first: metric,
+            rest: Vec::new(),
+        }
+    }
+
+    pub(crate) fn of(metrics: Vec<DefinitionId>) -> Option<Self> {
+        let mut metrics = metrics.into_iter();
+
+        Some(Self {
+            first: metrics.next()?,
+            rest: metrics.collect(),
+        })
+    }
+
+    pub(crate) fn first(&self) -> &DefinitionId {
+        &self.first
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Prepared {
+    pub(crate) first: Part,
+    pub(crate) rest: Vec<Part>,
+    pub(crate) relation: Option<RecordRelation>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Part {
+    pub(crate) id: DefinitionId,
     pub(crate) compiled: CompiledQuery,
     pub(crate) kinds: Vec<(String, ColumnKind)>,
     pub(crate) labels: BTreeMap<String, FieldLabel>,
     pub(crate) own_order: Option<(String, bool)>,
     pub(crate) source: Source,
     pub(crate) body: serde_json::Value,
-    pub(crate) relation: Option<RecordRelation>,
+}
+
+#[derive(Debug)]
+struct Plain {
+    id: DefinitionId,
+    body: serde_json::Value,
+    query: MetricQuery,
+    reading: Reading,
+}
+
+impl Plain {
+    fn relation(&self, links: &RecordLinks) -> Option<RecordRelation> {
+        links
+            .relation_read_by(&self.query)
+            .filter(|_| !self.query.groups_its_rows())
+    }
 }
 
 #[derive(Debug)]
@@ -89,6 +140,13 @@ pub(crate) struct Reading {
 impl Reading {
     pub(crate) fn declaration(&self) -> Option<&Declaration> {
         self.dataset.as_ref().map(|(declaration, _)| declaration)
+    }
+
+    fn clocked(&self, metric: &MetricQuery) -> bool {
+        match &self.dataset {
+            Some((declaration, _)) => answerable::effective_clock(metric, declaration).is_some(),
+            None => metric.has_clock().unwrap_or(false),
+        }
     }
 
     pub(crate) fn source(&self, metric: &MetricQuery) -> Source {
@@ -288,71 +346,74 @@ impl<'a> MetricRuns<'a> {
 
     pub(crate) async fn prepare(
         &self,
-        name: &DefinitionId,
+        drilled: &Drilled,
         window: &Window,
         links: &RecordLinks,
     ) -> Result<Prepared, CustomError> {
-        let body = self.body_of(name).await?;
-        let metric = match Metric::parse(body.clone()).map_err(CustomError::Body)? {
-            Metric::Query(query) => query,
-            Metric::Composite(_) => return Err(CustomError::Composite(CompositeError::NoRecords)),
-        };
-        let own_order = metric
-            .own_order()
-            .map(|(field, descending)| (field.to_owned(), descending));
+        let first = self.plain_of(&drilled.first).await?;
+        let mut rest = Vec::with_capacity(drilled.rest.len());
+        for name in &drilled.rest {
+            rest.push(self.plain_of(name).await?);
+        }
 
-        let Some(named) = metric.dataset() else {
-            metric.check_table().map_err(CustomError::Compile)?;
-            let engine = self
-                .metrics
-                .engine_of(metric.database(), metric.table_name())
-                .await
-                .map_err(CustomError::Run)?;
-            let relation = links
-                .relation_of(metric.database(), metric.table_name())
-                .filter(|_| !metric.groups_its_rows());
-            let carried = relation.map(RecordRelation::keys).unwrap_or_default();
-            let compiled = metric
-                .compile_paged(self.metrics.people(), window, engine, None, &carried)
-                .map_err(CustomError::Compile)?;
-            let bucketed = window.grain().is_some() && metric.has_clock().unwrap_or(false);
-
-            return Ok(Prepared {
-                kinds: metric.column_kinds(None, bucketed),
-                labels: metric.labels(),
-                compiled,
-                own_order,
-                source: Source::Table {
-                    database: metric.database().map(str::to_owned),
-                    table: metric.table_name().to_owned(),
-                },
-                body,
-                relation,
-            });
-        };
-
-        let (declaration, table) = self.ready_dataset(named).await?;
-        let over = self.over_of(&declaration, &table);
-        let compiled = metric
-            .compile_paged(
-                self.metrics.people(),
-                window,
-                TableEngine::Other,
-                Some(over),
-                &[],
-            )
-            .map_err(CustomError::Compile)?;
-        let bucketed = window.grain().is_some()
-            && answerable::effective_clock(&metric, &declaration).is_some();
+        let relation = first.relation(links).filter(|shared| {
+            rest.iter()
+                .all(|plain| plain.relation(links) == Some(*shared))
+        });
+        let carried = relation.map(RecordRelation::keys).unwrap_or_default();
 
         Ok(Prepared {
-            kinds: metric.column_kinds(Some(&declaration), bucketed),
-            labels: metric.labels(),
-            compiled,
-            own_order,
-            source: Source::Dataset { table },
+            first: self.part_of(first, window, &carried)?,
+            rest: rest
+                .into_iter()
+                .map(|plain| self.part_of(plain, window, &carried))
+                .collect::<Result<_, _>>()?,
+            relation,
+        })
+    }
+
+    async fn plain_of(&self, name: &DefinitionId) -> Result<Plain, CustomError> {
+        let body = self.body_of(name).await?;
+        let Metric::Query(query) = Metric::parse(body.clone()).map_err(CustomError::Body)? else {
+            return Err(CustomError::Composite(CompositeError::NoRecords));
+        };
+        let reading = self.reading(&query).await?;
+
+        Ok(Plain {
+            id: name.clone(),
             body,
-            relation: None,
+            query,
+            reading,
+        })
+    }
+
+    fn part_of(
+        &self,
+        plain: Plain,
+        window: &Window,
+        carried: &[&str],
+    ) -> Result<Part, CustomError> {
+        let Plain {
+            id,
+            body,
+            query,
+            reading,
+        } = plain;
+        let compiled = self.compile_read(&reading, |people, engine, over| {
+            query.compile_paged(people, window, engine, over, carried)
+        })?;
+        let bucketed = window.grain().is_some() && reading.clocked(&query);
+
+        Ok(Part {
+            id,
+            kinds: query.column_kinds(reading.declaration(), bucketed),
+            labels: query.labels(),
+            own_order: query
+                .own_order()
+                .map(|(field, descending)| (field.to_owned(), descending)),
+            source: reading.source(&query),
+            compiled,
+            body,
         })
     }
 

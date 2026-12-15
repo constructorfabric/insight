@@ -9,7 +9,7 @@ use crate::domain::kinds;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::kinds::widget::{Role, SeriesNames};
-use crate::domain::metric_run::RowCap;
+use crate::domain::metric_run::{Drilled, RowCap};
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::{CompiledQuery, Currency, FieldLabel, Unit};
 use crate::domain::query::time_window::Grain;
@@ -60,17 +60,17 @@ struct DrawnReading {
     groups: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reading {
-    Drawn,
-    Drilled,
-}
-
 #[derive(Debug)]
 pub(crate) struct Drawn {
     pub(crate) metric: DefinitionId,
-    pub(crate) roles: Vec<(Role, String)>,
     pub(crate) rows: RowCap,
+}
+
+#[derive(Debug)]
+pub(crate) struct DrilledWidget {
+    pub(crate) metrics: Drilled,
+    pub(crate) drawn: DefinitionId,
+    pub(crate) roles: Vec<(Role, String)>,
 }
 
 impl Surfaces<'_> {
@@ -94,13 +94,15 @@ impl Surfaces<'_> {
                 continue;
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
-            let detail = self.detail_of(&stored.body).await?;
-            // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
-            let detail_windowed = match &detail {
-                Some(body) => self.clock_of(DefinitionKind::Metric, body).await.is_some(),
-                None => false,
+            let detailed = !kinds::widget::detail_metrics(&stored.body).is_empty();
+            let drilled = self
+                .metric_bodies(&kinds::widget::drilled_metrics(&stored.body))
+                .await?;
+            let detail_windowed = match &drilled {
+                Some(bodies) if detailed => self.all_windowed(bodies).await,
+                _ => false,
             };
-            let records = self.has_records(&stored.body).await?;
+            let records = drilled.is_some_and(|bodies| !bodies.iter().any(Metric::combines));
             let (percents, units, currencies, grain) = reading
                 .compiled
                 .map(|compiled| {
@@ -140,8 +142,44 @@ impl Surfaces<'_> {
         &self,
         dashboard: &DefinitionId,
         widget: &DefinitionId,
-        reading: Reading,
     ) -> Result<Drawn, CustomError> {
+        let stored = self.widget_on(dashboard, widget).await?;
+        let metric = metric_id(kinds::widget::drawn_metric(&stored).unwrap_or_default())?;
+
+        let rows = if kinds::widget::draws_trends(&stored) {
+            RowCap::EachPeriod
+        } else {
+            RowCap::Default
+        };
+
+        Ok(Drawn { metric, rows })
+    }
+
+    pub(crate) async fn drilled_metrics(
+        &self,
+        dashboard: &DefinitionId,
+        widget: &DefinitionId,
+    ) -> Result<DrilledWidget, CustomError> {
+        let stored = self.widget_on(dashboard, widget).await?;
+        let drawn = metric_id(kinds::widget::drawn_metric(&stored).unwrap_or_default())?;
+        let details = kinds::widget::detail_metrics(&stored)
+            .iter()
+            .map(|named| metric_id(named))
+            .collect::<Result<_, _>>()?;
+        let metrics = Drilled::of(details).unwrap_or_else(|| Drilled::one(drawn.clone()));
+
+        Ok(DrilledWidget {
+            metrics,
+            drawn,
+            roles: kinds::widget::roles(&stored),
+        })
+    }
+
+    async fn widget_on(
+        &self,
+        dashboard: &DefinitionId,
+        widget: &DefinitionId,
+    ) -> Result<Value, CustomError> {
         let body = self.dashboard_body(dashboard).await?;
         let missing = || not_found(DefinitionKind::Widget, widget);
         if !kinds::dashboard::drawn(&body)
@@ -151,35 +189,11 @@ impl Surfaces<'_> {
             return Err(missing());
         }
 
-        let stored = self
-            .definitions
+        self.definitions
             .get(DefinitionKind::Widget, widget)
             .await
             .map_err(CustomError::Store)?
-            .ok_or_else(missing)?;
-        let named = match reading {
-            Reading::Drawn => kinds::widget::drawn_metric(&stored),
-            Reading::Drilled => kinds::widget::drilled_metric(&stored),
-        };
-
-        let metric = named
-            .and_then(|named| DefinitionId::parse(named).ok())
-            .ok_or_else(|| CustomError::NotFound {
-                kind: DefinitionKind::Metric,
-                id: named.unwrap_or_default().to_owned(),
-            })?;
-
-        let rows = if kinds::widget::draws_trends(&stored) {
-            RowCap::EachPeriod
-        } else {
-            RowCap::Default
-        };
-
-        Ok(Drawn {
-            metric,
-            roles: kinds::widget::roles(&stored),
-            rows,
-        })
+            .ok_or_else(missing)
     }
 
     async fn dashboard_body(&self, dashboard: &DefinitionId) -> Result<Value, CustomError> {
@@ -192,33 +206,38 @@ impl Surfaces<'_> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
     }
 
-    async fn detail_of(&self, widget: &Value) -> Result<Option<Value>, CustomError> {
-        let Some(detail) =
-            kinds::widget::detail_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
-        else {
+    async fn metric_bodies(&self, names: &[String]) -> Result<Option<Vec<Value>>, CustomError> {
+        if names.is_empty() {
             return Ok(None);
-        };
+        }
 
-        self.definitions
-            .get(DefinitionKind::Metric, &detail)
-            .await
-            .map_err(CustomError::Store)
+        let mut bodies = Vec::with_capacity(names.len());
+        for named in names {
+            let Ok(metric) = DefinitionId::parse(named) else {
+                return Ok(None);
+            };
+            let body = self
+                .definitions
+                .get(DefinitionKind::Metric, &metric)
+                .await
+                .map_err(CustomError::Store)?;
+            let Some(body) = body else {
+                return Ok(None);
+            };
+            bodies.push(body);
+        }
+
+        Ok(Some(bodies))
     }
 
-    // INVARIANT: the drilldown reads the metric that drilled_metric names, and a missing or composite metric has no records.
-    async fn has_records(&self, widget: &Value) -> Result<bool, CustomError> {
-        let Some(metric) =
-            kinds::widget::drilled_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
-        else {
-            return Ok(false);
-        };
-        let body = self
-            .definitions
-            .get(DefinitionKind::Metric, &metric)
-            .await
-            .map_err(CustomError::Store)?;
+    async fn all_windowed(&self, bodies: &[Value]) -> bool {
+        for body in bodies {
+            if self.clock_of(DefinitionKind::Metric, body).await.is_none() {
+                return false;
+            }
+        }
 
-        Ok(body.is_some_and(|body| !Metric::combines(&body)))
+        true
     }
 
     async fn drawn_reading(
@@ -288,4 +307,11 @@ impl Surfaces<'_> {
             groups,
         })
     }
+}
+
+fn metric_id(named: &str) -> Result<DefinitionId, CustomError> {
+    DefinitionId::parse(named).map_err(|_| CustomError::NotFound {
+        kind: DefinitionKind::Metric,
+        id: named.to_owned(),
+    })
 }

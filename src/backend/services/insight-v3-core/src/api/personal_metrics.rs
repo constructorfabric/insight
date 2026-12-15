@@ -323,7 +323,8 @@ fn records_error(caller: Caller, metric: &str, error: DrilldownError) -> Canonic
         DrilldownError::Sort(_)
         | DrilldownError::PageSize
         | DrilldownError::Reserved(_)
-        | DrilldownError::Point(_) => {
+        | DrilldownError::Point(_)
+        | DrilldownError::DetailsDiffer(_) => {
             tracing::error!(
                 said,
                 metric_id = metric,

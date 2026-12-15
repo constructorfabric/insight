@@ -6,7 +6,7 @@ use super::paged::wrap;
 use super::*;
 use crate::domain::query::metric_query::{
     ColumnKind, FieldLabel, FilterBind, MetricQuery, People, PersonalRead, RECORD_COLUMN,
-    TWIN_COLUMN, TableEngine, carried_column,
+    RowIdentity, TWIN_COLUMN, TableEngine, carried_column,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -52,7 +52,7 @@ fn a_key() -> CursorKey {
 
 #[test]
 fn the_key_leads_with_the_blank_flag_and_ends_with_every_column_as_text() {
-    let order = OrderKey::build(&columns(), &sort("day", false), &[]);
+    let order = OrderKey::build(&columns(), &sort("day", false), &RowIdentity::Unkeyed);
 
     let projection = order.projection();
     assert!(
@@ -82,7 +82,7 @@ fn the_key_leads_with_the_blank_flag_and_ends_with_every_column_as_text() {
 
 #[test]
 fn a_number_is_compared_as_a_number_and_a_downward_order_runs_every_element_down() {
-    let order = OrderKey::build(&columns(), &sort("total", true), &[]);
+    let order = OrderKey::build(&columns(), &sort("total", true), &RowIdentity::Unkeyed);
 
     let projection = order.projection();
     assert!(
@@ -107,7 +107,7 @@ fn a_number_is_compared_as_a_number_and_a_downward_order_runs_every_element_down
 
 #[test]
 fn a_hidden_column_the_query_carries_is_the_last_element_of_the_key() {
-    let order = OrderKey::build(&columns(), &sort("day", false), &[RECORD_COLUMN.to_owned()]);
+    let order = OrderKey::build(&columns(), &sort("day", false), &RowIdentity::Record);
 
     assert!(
         order.projection().contains(&format!(
@@ -120,7 +120,7 @@ fn a_hidden_column_the_query_carries_is_the_last_element_of_the_key() {
 
 #[test]
 fn the_cursor_predicate_binds_the_flag_the_key_and_every_tie_in_tuple_order() {
-    let order = OrderKey::build(&columns(), &sort("day", false), &[]);
+    let order = OrderKey::build(&columns(), &sort("day", false), &RowIdentity::Unkeyed);
     let mut binds = Vec::new();
 
     let predicate = order.cursor_predicate(&a_key(), &mut binds);
@@ -147,7 +147,7 @@ fn the_cursor_predicate_binds_the_flag_the_key_and_every_tie_in_tuple_order() {
 
 #[test]
 fn a_downward_order_resumes_past_the_cursor_with_the_opposite_comparison() {
-    let order = OrderKey::build(&columns(), &sort("total", true), &[]);
+    let order = OrderKey::build(&columns(), &sort("total", true), &RowIdentity::Unkeyed);
     let key = CursorKey {
         flag: false,
         value: KeyValue::Number(2.0),
@@ -165,8 +165,8 @@ fn a_downward_order_resumes_past_the_cursor_with_the_opposite_comparison() {
 
 #[test]
 fn a_key_that_does_not_fit_the_order_is_refused_before_it_is_bound() {
-    let by_text = OrderKey::build(&columns(), &sort("day", false), &[]);
-    let by_number = OrderKey::build(&columns(), &sort("total", false), &[]);
+    let by_text = OrderKey::build(&columns(), &sort("day", false), &RowIdentity::Unkeyed);
+    let by_number = OrderKey::build(&columns(), &sort("total", false), &RowIdentity::Unkeyed);
     let ties = |count: usize| vec![String::new(); count];
     let cases = [
         (
@@ -227,7 +227,7 @@ fn a_key_that_does_not_fit_the_order_is_refused_before_it_is_bound() {
 
 #[test]
 fn the_key_of_a_row_is_read_off_the_cells_the_query_projected() {
-    let order = OrderKey::build(&columns(), &sort("total", false), &[]);
+    let order = OrderKey::build(&columns(), &sort("total", false), &RowIdentity::Unkeyed);
     let row = json!({
         "day": "2026-09-01", "total": "2", "when": "2026-09-01 00:00:00",
         "__drilldown_flag": 0, "__drilldown_key": 2.0,
@@ -254,7 +254,7 @@ fn a_row_is_presented_without_the_working_cells_and_with_its_numbers_as_numbers(
     });
     let row = row.as_object().cloned().unwrap_or_default();
 
-    let shown = presented(row, &columns(), &[RECORD_COLUMN.to_owned()]);
+    let shown = presented(row, &columns(), &RowIdentity::Record);
 
     assert_eq!(
         serde_json::Value::Object(shown),
@@ -267,12 +267,33 @@ fn a_whole_number_above_i64_keeps_every_digit_when_presented() {
     let row = json!({ "day": "2026-09-01", "total": "18446744073709551615" });
     let row = row.as_object().cloned().unwrap_or_default();
 
-    let shown = presented(row, &columns(), &[]);
+    let shown = presented(row, &columns(), &RowIdentity::Unkeyed);
 
     assert_eq!(
         shown.get("total"),
         Some(&serde_json::Value::Number(u64::MAX.into()))
     );
+}
+
+#[test]
+fn a_number_whose_text_is_not_finite_is_presented_as_null() {
+    for (text, expected) in [
+        ("inf", serde_json::Value::Null),
+        ("-inf", serde_json::Value::Null),
+        ("nan", serde_json::Value::Null),
+        ("1.5", json!(1.5)),
+    ] {
+        let row = json!({ "day": "2026-09-01", "total": text });
+        let row = row.as_object().cloned().unwrap_or_default();
+
+        let shown = presented(row, &columns(), &RowIdentity::Unkeyed);
+
+        assert_eq!(
+            shown.get("total"),
+            Some(&expected),
+            "should present {text:?}"
+        );
+    }
 }
 
 #[test]
@@ -469,7 +490,7 @@ fn grouped_over_a_table() -> crate::domain::query::metric_query::CompiledQuery {
 #[test]
 fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
     let inner = grouped_over_a_table();
-    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
 
     let (sql, binds) = wrap(&inner, &order, &[], None, None, 2, &columns()[..2]);
 
@@ -489,7 +510,7 @@ fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
 #[test]
 fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
     let inner = grouped_over_a_table();
-    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
     let key = CursorKey {
         flag: false,
         value: KeyValue::Text("2026-09-01".to_owned()),
@@ -509,7 +530,7 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
 #[test]
 fn a_search_is_one_predicate_over_each_shown_column_bound_before_the_cursor() {
     let inner = grouped_over_a_table();
-    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
     let key = CursorKey {
         flag: false,
         value: KeyValue::Text("2026-09-01".to_owned()),
@@ -547,7 +568,7 @@ fn a_search_is_one_predicate_over_each_shown_column_bound_before_the_cursor() {
 #[test]
 fn a_read_with_no_search_has_no_search_predicate() {
     let inner = grouped_over_a_table();
-    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
 
     let (sql, _) = wrap(&inner, &order, &[], None, None, 2, &columns()[..2]);
 
@@ -598,15 +619,16 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
             { "column": "lines", "type": "int", "as_name": "total" }
         ]
     }));
-    assert!(inner.numbered());
-    assert_eq!(inner.hidden(), [TWIN_COLUMN]);
-    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    assert_eq!(inner.identity().columns(), [TWIN_COLUMN]);
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
 
     let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(
-            "FROM (SELECT __i.*, row_number() OVER (PARTITION BY __i.`day`, __i.`total`) \
+            "FROM (SELECT __i.*, row_number() OVER (PARTITION BY \
+             ifNull(toString(__i.`day`), ''), ifNull(toString(__i.`total`), '') \
+             ORDER BY isNull(__i.`day`), isNull(__i.`total`)) \
              AS `__drilldown_twin` FROM (SELECT "
         ),
         "{sql}"
@@ -618,8 +640,42 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     );
 
     let grouped = grouped_over_a_table();
-    assert!(!grouped.numbered());
-    assert!(grouped.hidden().is_empty());
+    assert_eq!(grouped.identity(), &RowIdentity::Unkeyed);
+}
+
+#[test]
+fn rows_the_cursor_compares_as_the_same_text_are_numbered_as_twins_in_a_stable_order() {
+    let inner = compiled(json!({
+        "table": "events",
+        "fields": [
+            { "column": "day", "type": "string", "as_name": "day" },
+            { "column": "lines", "type": "int", "as_name": "total" }
+        ]
+    }));
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
+
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
+
+    let window = &sql[sql.find("PARTITION BY").unwrap_or_default()..];
+    let (partition, numbered) = window.split_once(" ORDER BY ").unwrap_or((window, ""));
+    for (index, name) in ["day", "total"].into_iter().enumerate() {
+        let compared = format!("ifNull(toString(__m.`{name}`), '') AS `__drilldown_tie{index}`");
+        let counted = format!("ifNull(toString(__i.`{name}`), '')");
+        assert!(
+            sql.contains(&compared),
+            "the cursor compares `{name}` as text: {sql}"
+        );
+        assert!(
+            partition.contains(&counted),
+            "a null and an empty `{name}` share one count of twins: {sql}"
+        );
+    }
+    assert!(
+        numbered.starts_with(&format!(
+            "isNull(__i.`day`), isNull(__i.`total`)) AS `{TWIN_COLUMN}`"
+        )),
+        "a null and an empty value take the same twin number on every read: {sql}"
+    );
 }
 
 #[test]
@@ -637,7 +693,7 @@ fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidd
     let source = carried_column("insight_source_id");
     let hash = carried_column("commit_hash");
     assert_eq!(
-        inner.hidden(),
+        inner.identity().columns(),
         [source.as_str(), hash.as_str(), TWIN_COLUMN]
     );
     assert!(
@@ -647,13 +703,15 @@ fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidd
         "{}",
         inner.sql()
     );
-    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.identity());
 
     let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(&format!(
-            "PARTITION BY __i.`day`, __i.`total`, __i.`{source}`, __i.`{hash}`)"
+            "ifNull(toString(__i.`{source}`), ''), ifNull(toString(__i.`{hash}`), '') \
+             ORDER BY isNull(__i.`day`), isNull(__i.`total`), isNull(__i.`{source}`), \
+             isNull(__i.`{hash}`)) AS `{TWIN_COLUMN}`"
         )),
         "{sql}"
     );
@@ -703,7 +761,7 @@ fn a_grouped_read_carries_no_record_keys() {
         &["insight_source_id"],
     );
 
-    assert!(grouped.hidden().is_empty());
+    assert_eq!(grouped.identity(), &RowIdentity::Unkeyed);
     assert!(
         !grouped.sql().contains(&carried_column("insight_source_id")),
         "{}",
@@ -798,7 +856,7 @@ impl PersonalPage {
             .and_then(|range| range.resolve(now))
             .unwrap_or_else(|error| panic!("the window resolves: {error}"));
 
-        let relation = records::relation_of(links, query);
+        let relation = links.relation_read_by(query);
         let keys = relation
             .map(RecordRelation::record_keys)
             .unwrap_or_default();
@@ -849,7 +907,7 @@ impl PersonalPage {
         let link = self
             .relation
             .and_then(|relation| links.link(relation, &row));
-        let values = presented(row, &self.columns, self.compiled.hidden());
+        let values = presented(row, &self.columns, self.compiled.identity());
 
         (link, values.keys().cloned().collect())
     }
@@ -925,7 +983,7 @@ fn personal_records_over_a_linked_table_name_each_record_and_link_it() {
             .chain([TWIN_COLUMN.to_owned()])
             .collect();
         assert_eq!(
-            page.compiled.hidden(),
+            page.compiled.identity().columns(),
             hidden,
             "should carry the keys: {table}"
         );
@@ -948,7 +1006,7 @@ fn personal_records_page_by_the_carried_keys_of_a_linked_table() {
         &configured_links(),
         &counted_by_person("insight.task_issue_state"),
     );
-    let order = OrderKey::build(&page.columns, &sort("time", true), page.compiled.hidden());
+    let order = OrderKey::build(&page.columns, &sort("time", true), page.compiled.identity());
 
     let (sql, _) = wrap(
         &page.compiled,
@@ -963,7 +1021,7 @@ fn personal_records_page_by_the_carried_keys_of_a_linked_table() {
     let reference = carried_column("id_readable");
     assert!(
         sql.contains(&format!(
-            "__i.`person`, __i.`{}`",
+            "ifNull(toString(__i.`person`), ''), ifNull(toString(__i.`{}`), '')",
             carried_column("data_source")
         )),
         "{sql}"
@@ -1019,8 +1077,9 @@ fn personal_records_keep_a_column_the_metric_already_names_like_the_record() {
     assert_eq!(page.relation, Some(RecordRelation::Issue));
     assert!(
         page.compiled
-            .hidden()
-            .contains(&carried_column("id_readable"))
+            .identity()
+            .columns()
+            .contains(&carried_column("id_readable").as_str())
     );
 
     let counted: MetricQuery = serde_json::from_value(json!({
@@ -1111,7 +1170,7 @@ fn personal_records_over_a_source_with_no_relation_read_as_before() {
         page.columns.iter().all(|column| !column.day),
         "should show the full time"
     );
-    assert_eq!(page.compiled.hidden(), [TWIN_COLUMN]);
+    assert_eq!(page.compiled.identity().columns(), [TWIN_COLUMN]);
     let (link, values) = page.row(
         &links,
         json!({ "time": "2026-09-02 10:00:00", "person": "Alice Example", TWIN_COLUMN: "1" }),
@@ -1129,14 +1188,11 @@ fn personal_records_over_a_source_with_no_relation_read_as_before() {
         "group_by": ["author"]
     }))
     .unwrap_or_else(|error| panic!("valid metric: {error}"));
-    assert_eq!(records::relation_of(&links, &over_a_dataset), None);
+    assert_eq!(links.relation_read_by(&over_a_dataset), None);
 
     let unconfigured = RecordLinks::default();
     assert_eq!(
-        records::relation_of(
-            &unconfigured,
-            &counted_by_person("insight.task_issue_state")
-        ),
+        unconfigured.relation_read_by(&counted_by_person("insight.task_issue_state")),
         None
     );
 }

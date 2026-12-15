@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use super::cursor::{CursorError, CursorKey, KeyValue};
 use super::{Column, Sort};
 use crate::domain::query::metric_query::{
-    ColumnKind, FilterBind, RECORD_COLUMN, TWIN_COLUMN, is_carried,
+    ColumnKind, FilterBind, RECORD_COLUMN, RowIdentity, TWIN_COLUMN, is_carried,
 };
 
 pub(super) const INNER: &str = "__m";
@@ -20,6 +20,10 @@ pub(super) fn is_reserved(name: &str) -> bool {
         || is_carried(name)
 }
 
+pub(super) fn tie_text(layer: &str, name: &str) -> String {
+    format!("ifNull(toString({layer}.`{name}`), '')")
+}
+
 #[derive(Debug)]
 pub(super) struct OrderKey {
     key: String,
@@ -29,7 +33,7 @@ pub(super) struct OrderKey {
 }
 
 impl OrderKey {
-    pub(super) fn build(columns: &[Column], sort: &Sort, hidden: &[String]) -> Self {
+    pub(super) fn build(columns: &[Column], sort: &Sort, identity: &RowIdentity) -> Self {
         let kind = columns
             .iter()
             .find(|column| column.key == sort.key)
@@ -37,7 +41,7 @@ impl OrderKey {
         let ties = columns
             .iter()
             .map(|column| column.key.clone())
-            .chain(hidden.iter().cloned())
+            .chain(identity.columns().into_iter().map(str::to_owned))
             .collect();
 
         Self {
@@ -91,7 +95,7 @@ impl OrderKey {
     }
 
     fn tie_sql(name: &str) -> String {
-        format!("ifNull(toString({}), '')", Self::column(name))
+        tie_text(INNER, name)
     }
 
     pub(super) fn projection(&self) -> String {
@@ -190,12 +194,12 @@ impl OrderKey {
 pub(super) fn presented(
     mut row: serde_json::Map<String, serde_json::Value>,
     columns: &[Column],
-    hidden: &[String],
+    identity: &RowIdentity,
 ) -> serde_json::Map<String, serde_json::Value> {
     row.remove(BLANKS_LAST_FLAG);
     row.remove(KEY);
     row.retain(|name, _| !name.starts_with(TIE));
-    for name in hidden {
+    for name in identity.columns() {
         row.remove(name);
     }
 
@@ -214,9 +218,8 @@ pub(super) fn presented(
                         .ok()
                         .and_then(serde_json::Number::from_f64)
                 });
-            if let Some(number) = number {
-                row.insert(column.key.clone(), serde_json::Value::Number(number));
-            }
+            let value = number.map_or(serde_json::Value::Null, serde_json::Value::Number);
+            row.insert(column.key.clone(), value);
         }
     }
 

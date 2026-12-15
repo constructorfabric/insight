@@ -17,7 +17,7 @@ use super::errors::ApiErrors;
 use super::{metric_drilldown, metric_run};
 use crate::domain::access::Caller;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
-use crate::domain::surfaces::{CustomError, Reading};
+use crate::domain::surfaces::CustomError;
 
 pub(crate) const MAX_CONCURRENT_WIDGET_RUNS: usize = 32;
 pub(crate) const WIDGET_RUN_ACQUIRE_TIMEOUT_SECS: u64 = 2;
@@ -158,7 +158,7 @@ pub(crate) fn register_routes(
         .param(dashboard())
         .json_response(
             StatusCode::OK,
-            "Each widget's id, name and body, the clock, percent columns, duration units, column labels, the currency of each money column, the grain, the `top` and whether a measure orders the rows of the metric it draws, the clock of its detail metric, and whether its drilldown has records to show",
+            "Each widget's id, name and body, the clock, percent columns, duration units, column labels, the currency of each money column, the grain, the `top` and whether a measure orders the rows of the metric it draws, whether each of its detail metrics reads a time window, and whether its drilldown has records to show",
         )
         .error_401(openapi)
         .error_403(openapi)
@@ -190,7 +190,7 @@ pub(crate) fn register_routes(
 
     let drilldown = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/drilldown")
         .operation_id("insight_v3_core.dashboards.widgets.drilldown")
-        .summary("Read the rows behind a widget of a dashboard, one ordered page at a time: its detail metric, else the metric it draws")
+        .summary("Read the rows behind a widget of a dashboard, one ordered page at a time: the rows of all its detail metrics in one list, else the rows of the metric it draws")
         .authenticated_by_handler()
         .exposed()
         .param(dashboard())
@@ -247,7 +247,7 @@ async fn run_widget(
     let requested = metric_run::window(body)?;
     let drawn = state
         .surfaces(caller)
-        .drawn_metric(&dashboard, &widget, Reading::Drawn)
+        .drawn_metric(&dashboard, &widget)
         .await
         .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
 
@@ -284,22 +284,26 @@ async fn drill_widget(
     let (dashboard, widget) = ids(&id, &widget)?;
     let surfaces = state.surfaces(caller);
     let readying = |error| readying_error(caller, &dashboard, &widget, error);
-    let drawn = surfaces
-        .drawn_metric(&dashboard, &widget, Reading::Drilled)
+    let drilled = surfaces
+        .drilled_metrics(&dashboard, &widget)
         .await
         .map_err(&readying)?;
     // INVARIANT: a point names a bucket of the metric the widget draws, so the grain of that metric reads it.
-    let shown = surfaces
-        .drawn_metric(&dashboard, &widget, Reading::Drawn)
-        .await
-        .map_err(&readying)?;
     let grain = state
         .metric_runs()
-        .grain_of(&shown.metric)
+        .grain_of(&drilled.drawn)
         .await
         .map_err(&readying)?;
 
-    metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles, grain).await
+    metric_drilldown::read_page(
+        &state,
+        caller,
+        &drilled.metrics,
+        body,
+        &drilled.roles,
+        grain,
+    )
+    .await
 }
 
 #[cfg(test)]
