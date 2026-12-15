@@ -322,11 +322,27 @@ The operator adds a tenant and its first admins to `tenants:` (section 2). The t
 ### 5. Tenant lifecycle
 
 - **Create:** the operator adds the entry of the tenant to `tenants:` and deploys. The Keycloak config Job renders the realm and its identity providers, and the seed Job seeds the admins. This is one operation that can be verified.
-- **Suspend:** the operator sets `suspended` in the entry of the tenant and deploys. Nobody can sign in, and syncs are paused ([#4390](https://github.com/constructorfabric/insight/issues/4390)).
-- **Delete:** remove the tenant's data in every layer and store, its connectors and their Airbyte and Argo objects, and its Keycloak realm. This is one operation that can be verified and produces a report ([#4390](https://github.com/constructorfabric/insight/issues/4390)).
+- **Suspend** ([#4390](https://github.com/constructorfabric/insight/issues/4390), [#468](https://github.com/hello1101n/insight/pull/468), open): the operator sets `suspended: true` in the entry of the tenant in `tenants:` and deploys. No other step is necessary.
+  - The Keycloak realm of the tenant is disabled.
+  - The authenticator refuses each path that signs in or accepts a token: login, callback, authz, API token, refresh, MCP and token-login.
+  - When it starts, the authenticator revokes the sessions and the MCP grants of the tenant.
+  - The schedules of the connectors of the tenant pause. Connectors refuse a manual sync.
+  - A JWT that was issued before stays valid for 5 minutes or less. An MCP token stays valid for 10 minutes or less.
+  - Reconcile pauses only for the tenant of the install, until [#4385](https://github.com/constructorfabric/insight/issues/4385).
+  - The sweep of reconcile skips the connectors of a suspended tenant and records no history for them ([#487](https://github.com/hello1101n/insight/pull/487), open).
+  - The authenticator and connectors restart on their own. The authenticator Deployment has the annotation `checksum/hosts`. Connectors get the list of suspended tenants in their ConfigMap and restart on `checksum/config`.
+- **Delete** ([#4390](https://github.com/constructorfabric/insight/issues/4390), [#487](https://github.com/hello1101n/insight/pull/487), open): the target is to remove the data of the tenant in each store, its connectors and their Airbyte and Argo objects, and its Keycloak realm. The operation can be verified and gives a report.
   - A catalogue lists the stores that hold tenant data: `src/ingestion/config/tenant-stores.yaml`, with a CI guard ([#461](https://github.com/hello1101n/insight/pull/461), open).
-  - Delete drops `dbt_test__audit` whole.
-  - Delete is refused in an install with more than one tenant until insight-v3-core has a tenant model ([#4379](https://github.com/constructorfabric/insight/issues/4379)).
+  - A chart hook Job deletes the rows of the tenant in the ClickHouse and MariaDB stores of the catalogue. The values are `tenantDelete.tenantId` and `tenantDelete.apply`.
+  - The Job does a dry run by default and reports the number of rows in each store. With `apply`, it deletes the rows and reports the number of deleted rows.
+  - Before you set `apply`, wait until the running syncs of the tenant end.
+  - After the delete, the Job counts the rows of the tenant in each table again and deletes rows that arrived late. The Job fails if a row of the tenant stays.
+  - The Job refuses an unknown tenant and a tenant that is not suspended.
+  - The Job refuses an install with more than one tenant until insight-v3-core has a tenant model ([#4379](https://github.com/constructorfabric/insight/issues/4379)).
+  - The Job keeps each relation that has no tenant column, for example in `insight_v3`. The report names these relations under "Kept". They do not stop the delete.
+  - The Job drops `dbt_test__audit` whole. The next data quality run fills it again.
+  - The Job never changes built-in rows (NULL tenant) or rows of the install.
+  - Not done yet: the Keycloak realm, the Airbyte objects, the CronWorkflows and Redis. This work comes after [#4385](https://github.com/constructorfabric/insight/issues/4385) and [#4395](https://github.com/constructorfabric/insight/issues/4395).
 - There is no export of the data of a tenant. GDPR requests are a separate task, not planned.
 
 ### 6. Operations
@@ -334,13 +350,53 @@ The operator adds a tenant and its first admins to `tenants:` (section 2). The t
 - **No tenant, no access.** Without a tenant there is no sign-in, so no connectors and no work that could write a record without a tenant. A request, job or record that reaches the system with an empty tenant is a fatal error, never something to fall back from.
 - **Quotas and limits per tenant** ([#4391](https://github.com/constructorfabric/insight/issues/4391)). All tenants share the ClickHouse user of each service, so the scoped read sets the tenant as the quota key. Done.
   - A ClickHouse quota is keyed by the quota key and the user (`KEYED BY client_key, user_name`). A request over the quota gets 429 with `Retry-After`. PR to come.
+  - The gateway limits the API rate of each tenant ([#471](https://github.com/hello1101n/insight/pull/471), open):
+    - The key is the tenant that the token exchange verified.
+    - One value applies to all tenants: 100 requests per second, burst 200. There is no override for one tenant. The value 0 turns the limit off.
+    - Each gateway pod has its own limit. The cap for the install is the number of replicas multiplied by the rate.
+    - A request with no verified tenant has no tenant limit. Examples are an MCP OAuth bearer, an instance token, `/auth` and the SPA.
+    - A refused request gets 429 with the canonical code `resource_exhausted` and `Retry-After: 1`. A refused token exchange, for example for a suspended tenant, does not count.
+    - If the limiter fails, the gateway logs the error and lets the request pass.
   - Later, when ingestion serves many tenants ([#4385](https://github.com/constructorfabric/insight/issues/4385)): an Argo semaphore for each tenant, dbt locks for each tenant, and limits on connectors.
 - **Tenant in metrics, logs and alerts** ([#4392](https://github.com/constructorfabric/insight/issues/4392)):
   - The counter `http.server.tenant.requests` (Prometheus `http_server_tenant_requests_total`) has the labels `insight_tenant_id` and `http_response_status_class`. Anonymous requests are not counted. The latency histogram has no tenant label: tenant, route and buckets together pass the limit of 2000 series of the OTel SDK ([#462](https://github.com/hello1101n/insight/pull/462), open).
   - The access log of the gateway has `host` and `tenant_id`. The authenticator returns `X-Gateway-Tenant` ([#462](https://github.com/hello1101n/insight/pull/462), open).
+  - Background log lines name the tenant in the field `tenant_id` ([#472](https://github.com/hello1101n/insight/pull/472), open):
+    - Rust services put it in the `log_ctx` span.
+    - Python code puts it in `fields.tenant_id`.
+    - Reconcile puts it in a top-level field.
+    - Ingestion pods have the pod label `insight.cyberfabric.com/tenant`, which becomes the Loki stream label `tenant_id`. Airbyte connector pods have no tenant label yet.
+  - A data quality finding is for one check and one tenant. Each check gives a finding for each known tenant: the tenant of the install and each `tenantId` in `tenants:`. A tenant with no failed rows gets a pass finding, so its alert clears ([#472](https://github.com/hello1101n/insight/pull/472), open).
+  - The dashboards of the services have a `tenant` variable. Its values come from `http_server_tenant_requests_total` ([#472](https://github.com/hello1101n/insight/pull/472), open).
   - The alerts for stale and failed connector syncs fire for each tenant ([#460](https://github.com/hello1101n/insight/pull/460), open).
-- **Audit** ([#4393](https://github.com/constructorfabric/insight/issues/4393)): admin actions go out as events in one shared format, to Redpanda only. There is no consumer, no store and no read API yet.
-- **Settings for each tenant** ([#4394](https://github.com/constructorfabric/insight/issues/4394)): feature flags, including AI on or off, and branding, in `tenants[].settings`. The AI key belongs to the install. There is no AI billing or usage record for each tenant.
+- **Audit** ([#4393](https://github.com/constructorfabric/insight/issues/4393), [#469](https://github.com/hello1101n/insight/pull/469), [#473](https://github.com/hello1101n/insight/pull/473), open): admin actions go out as events to the Redpanda topic `insight.audit.events` only. There is no consumer, no store and no read API yet.
+  - Each event has the envelope `insight.audit.event.v1`. Its fields are `event_id` (UUIDv7), `timestamp`, `tenant_id`, `service`, `category`, `action`, `outcome`, `actor`, `impersonator`, `target`, `request_id` and `details`.
+  - Four services send events: the authenticator, identity-resolution, connectors and analytics. Each takes the tenant from the security context.
+  - `tenant_id` is required and is never the nil UUID. The message key is `tenant_id`.
+  - The library refuses an event with no tenant and counts it in `insight_audit_dropped_total` with `reason="missing_tenant"`.
+  - Two events have no tenant: a sign-in on an unknown host, and a token sign-in with a token that does not resolve. These events go to the structured log only.
+  - A back-channel logout sends one `back_channel_logout` event for each tenant that lost a session. The tenant comes from the revoked sessions, and `details.revoked` counts the sessions of that tenant only. When no session is revoked, only an issuer that is bound to a tenant sends an event, with `revoked` 0.
+  - In a view-as session, `actor` is the person that the session acts as. `impersonator` is the real admin. This applies also to the `login` event.
+  - In a view-as session, the gateway JWT has the RFC 8693 claim `act` with `{"sub": "<real person id>"}`. Services fill `impersonator` from it. A token with no `act` claim stays valid.
+  - MCP access tokens do not have the `act` claim. An event from an MCP request has `impersonator: null`, also in a view-as session.
+  - For a service caller, `actor.id` is the UUID of the service subject. The `service_token_issued` event puts the name of the service there.
+  - The umbrella values `audit.topicRetentionMs` (default 1 day) and `audit.topicReplicationFactor` (default 1) apply only when the topic is created.
+  - If the producer cannot create the topic at start-up, it logs the error and sends the events. A broker with auto-create then uses its own defaults. Examine the topic after the first deploy.
+  - The category `admin` has 25 actions. They cover roles, visibility and identity bindings in identity-resolution, schedules and syncs in connectors, and metrics and AI settings in analytics.
+  - A service sends an `admin` event only when the action succeeds. A successful action that changes nothing also sends an event.
+  - The catalogue of actions is in `docs/components/backend/audit/AUDIT-EVENTS.md`, which comes with the PR.
+- **Settings for each tenant** ([#4394](https://github.com/constructorfabric/insight/issues/4394), [#481](https://github.com/hello1101n/insight/pull/481), open):
+  - `tenants[].settings` accepts only these keys. The schema definition `tenantSettings` holds this list.
+    - For analytics: `metricCatalog.tenantMetricsEnabled`, `aiAssist.enabled` and `aiAssist.adminOnly`.
+    - For the frontend: `frontend.nav.hide` and `frontend.nav.planned`.
+  - For an analytics key, the install value under `analytics` is the default. The value in the entry of the tenant overrides it. A tenant can turn on AI when the install default is off.
+  - On the `autoGenerate` path of the chart, analytics does not restart on a change of `tenants[].settings`. The new settings take effect at the next restart of analytics.
+  - A frontend key replaces the install list `frontend.nav` for the tenant. If the key is not set, the tenant gets the install list. An empty list is a value. These keys change only what the portal shows; the API does its own authorization.
+  - `tenants[].displayName` is the title of the browser tab for the tenant. If it is not set, the title is "Insight".
+  - The frontend keys and the display name are in the host map of the authenticator, not in the analytics settings. `/auth/me` returns `tenant_display_name` and `tenant_settings.frontend` for the tenant of the session only. The authenticator finds them by the tenant of the session, not by the host.
+  - `/config.js` gives the install defaults on each host.
+  - The AI model and the AI keys belong to the install. There is no AI billing or usage record for each tenant.
+  - `values.schema.json` closes each entry of `tenants:` (`additionalProperties: false`). The chart refuses an unknown key.
 
 ## Not now
 
