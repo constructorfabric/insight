@@ -14,9 +14,11 @@ workspace = true
 [dependencies]
 axum = { workspace = true }
 opentelemetry = { workspace = true }
+toolkit-security = { workspace = true }
 tower = "0.5"
 
 [dev-dependencies]
 tokio = { workspace = true }
+uuid = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }

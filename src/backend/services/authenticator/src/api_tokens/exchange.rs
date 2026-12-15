@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::api::has_admin_role;
 use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
-use crate::api::handlers::{X_GATEWAY_JWT, build_response, cache_control_for};
+use crate::api::handlers::{X_GATEWAY_JWT, X_GATEWAY_TENANT, build_response, cache_control_for};
 use crate::audit::{AuditAction, AuditEmitter, AuditEvent, AuditOutcome};
 use crate::config::AuthenticatorConfig;
 use crate::identity::PersonResolver;
@@ -105,6 +105,7 @@ impl From<Rejected> for Refusal {
 struct Exchanged {
     jwt: String,
     exp: u64,
+    tenant_id: Uuid,
 }
 
 pub(crate) async fn respond(
@@ -118,6 +119,7 @@ pub(crate) async fn respond(
             StatusCode::OK,
             vec![
                 (X_GATEWAY_JWT.clone(), format!("Bearer {}", exchanged.jwt)),
+                (X_GATEWAY_TENANT.clone(), exchanged.tenant_id.to_string()),
                 (
                     CACHE_CONTROL.clone(),
                     cache_control_for(
@@ -161,6 +163,7 @@ async fn exchange(
 
     let claims = claims_for(env.cfg, &holder, asked.audience, seconds(now))?;
     let exp = claims.exp;
+    let tenant_id = claims.tenant_id;
     let jwt = env.keystore.sign(&claims).map_err(|error| {
         tracing::warn!(error = ?error, "API token exchange refused: JWT signing failed");
         Refusal::Unavailable
@@ -174,7 +177,11 @@ async fn exchange(
             .audit
             .emit(mcp_token_audit(&holder, &claims, env.correlation_id)),
     }
-    Ok(Exchanged { jwt, exp })
+    Ok(Exchanged {
+        jwt,
+        exp,
+        tenant_id,
+    })
 }
 
 fn mcp_token_audit(

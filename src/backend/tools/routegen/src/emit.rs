@@ -295,13 +295,15 @@ fn emit_http_runtime(
     c.push_str("        '{'\n");
     c.push_str("            '\"time\":\"$time_iso8601\",'\n");
     c.push_str("            '\"remote_addr\":\"$remote_addr\",'\n");
+    c.push_str("            '\"host\":\"$host\",'\n");
     c.push_str("            '\"method\":\"$request_method\",'\n");
     c.push_str("            '\"uri\":\"$uri\",'\n");
     c.push_str("            '\"status\":$status,'\n");
     c.push_str("            '\"request_time\":$request_time,'\n");
     c.push_str("            '\"upstream_time\":\"$upstream_response_time\",'\n");
     c.push_str("            '\"upstream_addr\":\"$upstream_addr\",'\n");
-    c.push_str("            '\"correlation_id\":\"$correlation_id\"'\n");
+    c.push_str("            '\"correlation_id\":\"$correlation_id\",'\n");
+    c.push_str("            '\"tenant_id\":\"$tenant_id\"'\n");
     c.push_str("        '}';\n");
     c.push_str("    access_log /dev/stdout gateway_json;\n\n");
 
@@ -338,7 +340,9 @@ fn emit_server(
     writeln!(c, "        listen {};", settings.listen)?;
     c.push_str("        server_name _;\n\n");
     c.push_str("        # correlation id is written per request by the Lua exchange\n");
-    c.push_str("        set $correlation_id \"-\";\n\n");
+    c.push_str("        set $correlation_id \"-\";\n");
+    c.push_str("        # the tenant of a verified gateway JWT; empty on every other request\n");
+    c.push_str("        set $tenant_id \"\";\n\n");
     c.push_str("        # the gateway owns security headers regardless of ingress (G9/DD-GW-04)\n");
     writeln!(
         c,

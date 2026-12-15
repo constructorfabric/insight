@@ -27,6 +27,7 @@ use crate::jwt::KeyStore;
 type R = Result<(), Box<dyn std::error::Error>>;
 
 const TENANT: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0010);
+const OTHER_TENANT: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0020);
 const PERSON: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0011);
 const TOKEN_ID: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0012);
 const ISSUER: &str = "https://gw.example";
@@ -84,9 +85,10 @@ impl PersonResolver for Roles {
     }
 
     async fn active_roles(&self, person_id: &str, tenant_id: &str) -> anyhow::Result<Vec<String>> {
-        assert_eq!(
-            (person_id, tenant_id),
-            (PERSON.to_string().as_str(), TENANT.to_string().as_str())
+        assert_eq!(person_id, PERSON.to_string());
+        assert!(
+            [TENANT.to_string(), OTHER_TENANT.to_string()].contains(&tenant_id.to_owned()),
+            "roles asked for an unknown tenant: {tenant_id}"
         );
         match self {
             Self::Admin => Ok(vec!["admin".to_owned()]),
@@ -434,6 +436,68 @@ fn jwt_of(response: &Response) -> Result<String, Box<dyn std::error::Error>> {
 fn payload(jwt: &str) -> Result<Value, Box<dyn std::error::Error>> {
     let segment = jwt.split('.').nth(1).ok_or("not a JWT")?;
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(segment)?)?)
+}
+
+fn gateway_tenant(response: &Response) -> Option<&str> {
+    response
+        .headers()
+        .get("x-gateway-tenant")
+        .and_then(|value| value.to_str().ok())
+}
+
+#[tokio::test]
+async fn the_gateway_tenant_header_names_the_tenant_of_each_exchanged_jwt() -> R {
+    let keystore = keystore()?;
+    let slots = Semaphore::new(8);
+
+    for tenant in [TENANT, OTHER_TENANT] {
+        let db = MockDatabase::new(DatabaseBackend::MySql)
+            .append_query_results([[api_tokens::Model {
+                insight_tenant_id: tenant,
+                ..row(now() + Duration::days(30))
+            }]])
+            .into_connection();
+
+        let response = answer(
+            &db,
+            &slots,
+            &config(),
+            &keystore,
+            Some(&bearer(&minted_token())),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let claims = payload(&jwt_of(&response)?)?;
+        assert_eq!(claims["tenant_id"], tenant.to_string());
+        assert_eq!(
+            gateway_tenant(&response),
+            Some(tenant.to_string().as_str()),
+            "the header must name the tenant of its own JWT, never another one"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_exchange_names_no_tenant() -> R {
+    let db = MockDatabase::new(DatabaseBackend::MySql)
+        .append_query_results([Vec::<api_tokens::Model>::new()])
+        .into_connection();
+    let slots = Semaphore::new(8);
+
+    let response = answer(
+        &db,
+        &slots,
+        &config(),
+        &keystore()?,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(gateway_tenant(&response), None);
+    Ok(())
 }
 
 #[tokio::test]

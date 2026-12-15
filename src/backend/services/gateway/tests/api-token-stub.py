@@ -2,14 +2,24 @@
 import json
 import sys
 import threading
-from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 KNOWN_SECRET = "known"
 SQL_ONLY_SECRET = "sqlonly"
 UNAVAILABLE_SECRET = "unavailable"
+TENANT_A = "00000000-0000-4000-8000-00000000000a"
+TENANT_B = "00000000-0000-4000-8000-00000000000b"
+TENANT_B_MARK = "tenantb"
+MALFORMED_TENANT_MARK = "badtenant"
 LOCK = threading.Lock()
 CALLS = {"total": 0, "by_token": {}, "resources": {}, "scopes": {}}
+
+
+def _tenant_of(secret):
+    if MALFORMED_TENANT_MARK in secret:
+        return "not-a-uuid"
+    return TENANT_B if TENANT_B_MARK in secret else TENANT_A
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -48,7 +58,11 @@ class Handler(BaseHTTPRequestHandler):
             jwt = f"stub-jwt-for.{token}" + (f".{resource}" if resource else "")
             return self._send(
                 200,
-                {"X-Gateway-Jwt": f"Bearer {jwt}", "Cache-Control": "max-age=30"},
+                {
+                    "X-Gateway-Jwt": f"Bearer {jwt}",
+                    "X-Gateway-Tenant": _tenant_of(secret),
+                    "Cache-Control": "max-age=30",
+                },
             )
         if secret.startswith(UNAVAILABLE_SECRET):
             return self._send(503, {"Cache-Control": "no-store"})

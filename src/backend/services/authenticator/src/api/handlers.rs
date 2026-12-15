@@ -31,6 +31,7 @@ pub(super) const MAX_HOST_CHARS: usize = 255;
 const MAX_EMAIL_CHARS: usize = 254;
 
 pub(crate) static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
+pub(crate) static X_GATEWAY_TENANT: HeaderName = HeaderName::from_static("x-gateway-tenant");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginParams {
@@ -867,14 +868,14 @@ pub async fn authz(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -
     let cache_control = cache_control_for(exp, now, state.cfg.authz_cache_max_age_seconds);
     let bearer = format!("Bearer {jwt}");
 
-    build_response(
-        StatusCode::OK,
-        vec![
-            (X_GATEWAY_JWT.clone(), bearer),
-            (CACHE_CONTROL.clone(), cache_control),
-        ],
-        Body::empty(),
-    )
+    let mut headers = vec![
+        (X_GATEWAY_JWT.clone(), bearer),
+        (CACHE_CONTROL.clone(), cache_control),
+    ];
+    if let Some(tenant) = jwt_tenant(&jwt) {
+        headers.push((X_GATEWAY_TENANT.clone(), tenant.to_string()));
+    }
+    build_response(StatusCode::OK, headers, Body::empty())
 }
 
 async fn reissue_jwt(
@@ -1642,6 +1643,11 @@ fn jitter_seconds(window: u64) -> i64 {
     rand::RngExt::random_range(&mut rand::rng(), -w..=w)
 }
 
+fn jwt_tenant(jwt: &str) -> Option<Uuid> {
+    let payload = crate::oidc::unverified_jwt_payload(jwt)?;
+    Uuid::parse_str(payload.get("tenant_id")?.as_str()?).ok()
+}
+
 fn jwt_exp(jwt: &str) -> Option<u64> {
     crate::oidc::unverified_jwt_payload(jwt)?
         .get("exp")?
@@ -1901,6 +1907,21 @@ mod tests {
         for _ in 0..200 {
             let at = refresh_at_for(&cfg, expires_at);
             assert!((expires_at - 150..=expires_at - 30).contains(&at), "{at}");
+        }
+    }
+
+    #[test]
+    fn jwt_tenant_reads_only_a_uuid_tenant_claim() {
+        let tenant = Uuid::from_u128(0xA);
+        let cases = [
+            (format!(r#"{{"tenant_id":"{tenant}"}}"#), Some(tenant)),
+            (r#"{"tenant_id":"not-a-uuid"}"#.to_owned(), None),
+            (r#"{"tenant_id":42}"#.to_owned(), None),
+            ("{}".to_owned(), None),
+        ];
+        for (payload, expected) in cases {
+            let token = format!("aGVhZGVy.{}.c2ln", B64.encode(payload.as_bytes()));
+            assert_eq!(jwt_tenant(&token), expected, "payload: {payload}");
         }
     }
 

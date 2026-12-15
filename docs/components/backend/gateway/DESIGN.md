@@ -477,7 +477,8 @@ Config-change audit events are emitted from CI/CD (the routes.yaml PR) rather th
 
 Edge observability is deliberately three sources (degraded against the deleted Router's in-process histograms -- accepted):
 
-- **JSON access logs** (status, duration, upstream time, route, correlation id) -- the per-request source of truth, shipped to the log pipeline. Never log cookie values or JWTs.
+- **JSON access logs** (status, duration, upstream time, route, host, correlation id, tenant id) -- the per-request source of truth, shipped to the log pipeline. Never log cookie values or JWTs.
+  The tenant id comes from the `X-Gateway-Tenant` header of the authenticator exchange and is cached with the JWT. It is empty on public routes and on MCP bearer routes, because the gateway does not verify those tokens. The tenant id is for the log only and never authorizes a request.
 - **nginx-prometheus-exporter** for basics (connections, requests, statuses).
 - **Authenticator metrics** -- which, behind the exchange cache, see only cache misses; per-request counters come from the access logs, not the authenticator.
 

@@ -4,12 +4,15 @@ use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
+use axum_extra::extract::cookie::{Cookie, CookieJar};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
-use super::{admin_revoke_user_sessions, revoke_by_sub_fallback};
-use crate::api::test_support::{seed_session, state};
+use super::{admin_revoke_user_sessions, authz, revoke_by_sub_fallback};
+use crate::api::test_support::{seed_session, seed_session_with_jwt, state};
 use crate::config::AuthenticatorConfig;
+use crate::cookie::COOKIE_NAME;
+use crate::jwt::GatewayClaims;
 
 type R = Result<(), Box<dyn Error>>;
 
@@ -111,5 +114,59 @@ async fn logout_everywhere_in_one_tenant_leaves_another_tenants_sessions_alone()
     assert_eq!(revoked, 1);
     assert!(state.sessions.load_session(&in_a).await?.is_none());
     assert!(state.sessions.load_session(&in_b).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+async fn authz_names_the_tenant_of_each_sessions_own_jwt() -> R {
+    let state = state(AuthenticatorConfig::default()).await?;
+    let now = u64::try_from(chrono::Utc::now().timestamp())?;
+    let (tenant_a, tenant_b, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+
+    for (tenant, issuer) in [(tenant_a, ISSUER_A), (tenant_b, ISSUER_B)] {
+        let jwt = state.keystore.sign(&GatewayClaims {
+            sub: person.to_string(),
+            tenant_id: tenant,
+            roles: vec![],
+            sub_type: "user".to_owned(),
+            sid: Uuid::now_v7().to_string(),
+            iss: "https://gw.example".to_owned(),
+            aud: "insight".to_owned(),
+            scope: None,
+            iat: now,
+            exp: now + 300,
+            jti: Uuid::now_v7().to_string(),
+        })?;
+        let seeded =
+            seed_session_with_jwt(&state.sessions, tenant, person, issuer, "sub", &jwt).await?;
+        let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, seeded.token));
+
+        let resp = authz(Extension(state.clone()), jar).await;
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let header = resp
+            .headers()
+            .get("x-gateway-tenant")
+            .ok_or("authz answered without X-Gateway-Tenant")?;
+        assert_eq!(
+            header.to_str()?,
+            tenant.to_string(),
+            "the header must name the tenant of this session's JWT, never another one"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+async fn authz_without_a_session_names_no_tenant() -> R {
+    let state = state(AuthenticatorConfig::default()).await?;
+    let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, Uuid::now_v7().to_string()));
+
+    let resp = authz(Extension(state), jar).await;
+
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert!(resp.headers().get("x-gateway-tenant").is_none());
     Ok(())
 }

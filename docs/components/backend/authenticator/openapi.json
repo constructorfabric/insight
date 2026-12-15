@@ -879,7 +879,7 @@
         ],
         "responses": {
           "200": {
-            "description": "JWT attached via X-Gateway-Jwt"
+            "description": "JWT in X-Gateway-Jwt, its tenant in X-Gateway-Tenant"
           },
           "400": {
             "content": {
@@ -934,7 +934,7 @@
         "operationId": "authenticator.authz",
         "responses": {
           "200": {
-            "description": "JWT attached via X-Gateway-Jwt"
+            "description": "JWT in X-Gateway-Jwt, its tenant in X-Gateway-Tenant"
           },
           "401": {
             "content": {

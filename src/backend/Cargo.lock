@@ -3846,10 +3846,12 @@ name = "insight-http-metrics"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cf-gears-toolkit-security",
  "opentelemetry 0.32.0",
  "opentelemetry_sdk 0.32.1",
  "tokio",
  "tower",
+ "uuid",
 ]
 
 [[package]]

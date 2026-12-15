@@ -60,6 +60,30 @@ local function strip_cookie(cookie)
     return table.concat(kept, "; ")
 end
 
+local UUID_PATTERN = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
+
+-- The tenant is for the access log only; it never authorizes anything.
+local function gateway_tenant(res)
+    local tenant = res.headers["X-Gateway-Tenant"]
+    if type(tenant) ~= "string" or not string.match(tenant, UUID_PATTERN) then
+        return ""
+    end
+    return tenant
+end
+
+-- INVARIANT: one shm value holds the JWT and its tenant, so LRU eviction can never split them.
+local function pack_grant(jwt, tenant)
+    return tenant .. "\n" .. jwt
+end
+
+local function unpack_grant(value)
+    if type(value) ~= "string" then
+        return nil
+    end
+    local tenant, jwt = string.match(value, "^([^\n]*)\n(.+)$")
+    return jwt, tenant
+end
+
 local function parse_max_age(cache_control)
     if not cache_control or string.find(cache_control, "no%-store") then
         return nil
@@ -70,9 +94,9 @@ end
 
 local function resolve_bearer(cookie, sid)
     local cache = ngx.shared[CACHE]
-    local bearer = cache:get(sid)
-    if bearer then
-        return bearer
+    local jwt, tenant = unpack_grant(cache:get(sid))
+    if jwt then
+        return jwt, nil, tenant
     end
 
     local httpc = http.new()
@@ -94,17 +118,18 @@ local function resolve_bearer(cookie, sid)
     if res.status ~= 200 then
         return nil, function() return errors.unavailable("authz status " .. tostring(res.status)) end
     end
-    bearer = res.headers["X-Gateway-Jwt"]
+    local bearer = res.headers["X-Gateway-Jwt"]
     if not bearer or bearer == "" then
         return nil, function() return errors.unavailable("authz 200 without X-Gateway-Jwt") end
     end
+    local tenant = gateway_tenant(res)
 
     -- Fixed-size shm with native LRU: set(), never safe_set() (DESIGN 3.11).
     local ttl = parse_max_age(res.headers["Cache-Control"])
     if ttl and ttl > 0 then
-        cache:set(sid, bearer, ttl)
+        cache:set(sid, pack_grant(bearer, tenant), ttl)
     end
-    return bearer
+    return bearer, nil, tenant
 end
 
 local function set_request_context()
@@ -124,12 +149,13 @@ function _M.exchange()
         return errors.unauthorized()
     end
 
-    local bearer, deny = resolve_bearer(cookie, sid)
+    local bearer, deny, tenant = resolve_bearer(cookie, sid)
     if not bearer then
         return deny()
     end
 
     ngx.req.set_header("Authorization", bearer)
+    ngx.var.tenant_id = tenant
 
     local remaining = strip_cookie(cookie)
     if remaining then
@@ -189,9 +215,9 @@ local function exchange_api_token(token, scope, resource)
     local cache = ngx.shared[API_TOKEN_CACHE]
     local key = "api_token:" .. scope .. ":" .. (resource or "") .. ":" .. key_id .. ":"
         .. sha256_hex(token)
-    local jwt = cache:get(key)
-    if jwt then
-        return jwt
+    local cached_jwt, cached_tenant = unpack_grant(cache:get(key))
+    if cached_jwt then
+        return cached_jwt, nil, cached_tenant
     end
 
     local delay, limit_err = api_token_miss_limiter():incoming(ngx.var.remote_addr, true)
@@ -225,16 +251,17 @@ local function exchange_api_token(token, scope, resource)
     if res.status ~= 200 then
         return nil, api_token_unavailable("authz status " .. tostring(res.status))
     end
-    jwt = res.headers["X-Gateway-Jwt"]
+    local jwt = res.headers["X-Gateway-Jwt"]
     if not jwt or jwt == "" then
         return nil, api_token_unavailable("authz 200 without X-Gateway-Jwt")
     end
+    local tenant = gateway_tenant(res)
 
     local ttl = parse_max_age(res.headers["Cache-Control"])
     if ttl and ttl > 0 then
-        cache:set(key, jwt, ttl)
+        cache:set(key, pack_grant(jwt, tenant), ttl)
     end
-    return jwt
+    return jwt, nil, tenant
 end
 
 local SQL_API_SCOPE = "sql:read"
@@ -276,8 +303,9 @@ local function presented_api_token()
     return token
 end
 
-local function forward_exchanged(jwt)
+local function forward_exchanged(jwt, tenant)
     ngx.req.set_header("Authorization", jwt)
+    ngx.var.tenant_id = tenant
     ngx.req.clear_header("Cookie")
     set_request_context()
 end
@@ -302,11 +330,11 @@ function _M.api_token()
         return _M.pass_instance_token()
     end
 
-    local jwt, failure = exchange_api_token(token, SQL_API_SCOPE)
+    local jwt, failure, tenant = exchange_api_token(token, SQL_API_SCOPE)
     if not jwt then
         return refuse_api_token(failure, SQL_API_SCOPE, errors.sql_api_unauthorized)
     end
-    forward_exchanged(jwt)
+    forward_exchanged(jwt, tenant)
 end
 
 function _M.session_or_api_token()
@@ -316,11 +344,11 @@ function _M.session_or_api_token()
     end
 
     local scope = v3_api_scope(ngx.req.get_method(), ngx.var.uri)
-    local jwt, failure = exchange_api_token(token, scope)
+    local jwt, failure, tenant = exchange_api_token(token, scope)
     if not jwt then
         return refuse_api_token(failure, scope, errors.api_token_unauthorized)
     end
-    forward_exchanged(jwt)
+    forward_exchanged(jwt, tenant)
 end
 
 function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
@@ -329,7 +357,7 @@ function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
         return _M.pass_bearer(resource_metadata_url, scope)
     end
 
-    local jwt, failure = exchange_api_token(token, V3_MCP_SCOPE, resource)
+    local jwt, failure, tenant = exchange_api_token(token, V3_MCP_SCOPE, resource)
     if not jwt then
         local metadata = resource_metadata_url
         if metadata == nil or metadata == "" then
@@ -339,7 +367,7 @@ function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
             return errors.bearer_unauthorized(metadata, scope)
         end)
     end
-    forward_exchanged(jwt)
+    forward_exchanged(jwt, tenant)
 end
 
 return _M
