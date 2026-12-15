@@ -37,6 +37,8 @@ on:
       # The guards job runs the reconcile renderer's contract tests.
       - "src/ingestion/reconcile-connectors/**"
       - "tests/fixtures/connector-resource-parameters.json"
+      # The connectors guards compare the sync-failed alert with the Connectors page.
+      - "deploy/gitops/system/grafana/values.yaml"
   push:
     branches: [main]
     paths:
@@ -56,6 +58,7 @@ on:
       - "src/ingestion/tools/mock-airbyte-api/**"
       - "src/ingestion/reconcile-connectors/**"
       - "tests/fixtures/connector-resource-parameters.json"
+      - "deploy/gitops/system/grafana/values.yaml"
   workflow_dispatch:
     inputs:
       full:

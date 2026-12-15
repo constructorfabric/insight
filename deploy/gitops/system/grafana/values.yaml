@@ -12027,7 +12027,7 @@ alerting:
             format: 1
             rawSql: |-
               WITH configured AS (
-                  SELECT DISTINCT connector FROM ingestion_history.sync_events
+                  SELECT DISTINCT connector, lower(tenant_id) AS tenant, source_id FROM ingestion_history.sync_events
                   WHERE event = 'connector.configured'
                     AND tick_id = (SELECT argMax(tick_id, ts) FROM ingestion_history.sync_events
                                    WHERE event = 'sweep.completed')
@@ -12039,6 +12039,8 @@ alerting:
                   SELECT multiIf(
                           (_database, _table) = ('bronze_zoom', 'joined_meetings'), 'bronze_zoom_joined',
                           _database) AS db,
+                      lower(ifNull(insight_tenant_id, '')) AS tenant,
+                      ifNull(insight_source_id, '') AS source_id,
                       max(_airbyte_extracted_at) AS last_row
                   FROM merge(REGEXP('^bronze_'), '.*')
                   -- Slack answers a refused admin.analytics.getFile day with HTTP 200
@@ -12049,17 +12051,22 @@ alerting:
                     -- and would hide a stalled Activity. `users_details` is the main stream on
                     -- B+ and Enterprise, `messages` on Free and Pro.
                     AND (_database != 'bronze_slack' OR _table IN ('users_details', 'messages'))
-                  GROUP BY db
+                  GROUP BY db, tenant, source_id
               ),
               first_seen AS (
-                  SELECT connector, min(ts) AS since FROM ingestion_history.sync_events
-                  WHERE event = 'connector.configured' GROUP BY connector
+                  SELECT connector, lower(tenant_id) AS tenant, source_id, min(ts) AS since
+                  FROM ingestion_history.sync_events
+                  WHERE event = 'connector.configured' GROUP BY connector, tenant, source_id
               )
               SELECT configured.connector AS connector,
+                  configured.tenant AS tenant_id,
+                  configured.source_id AS source_id,
                   dateDiff('hour', coalesce(landed.last_row, first_seen.since), now()) AS stale_hours
               FROM configured
               LEFT JOIN landed ON landed.db = concat('bronze_', replaceAll(configured.connector, '-', '_'))
+                  AND landed.tenant = configured.tenant AND landed.source_id = configured.source_id
               LEFT JOIN first_seen ON first_seen.connector = configured.connector
+                  AND first_seen.tenant = configured.tenant AND first_seen.source_id = configured.source_id
               SETTINGS join_use_nulls = 1
         - refId: C
           relativeTimeRange:
@@ -12082,9 +12089,62 @@ alerting:
           severity: warning
         annotations:
           summary: >-
-            {{ `{{ if $labels.connector }}{{ $labels.connector }} has no new bronze rows for over 26h —
-            Insight · Connectors{{ else }}Connector-stale rule could not evaluate (datasource error, see
-            Error){{ end }}` }}
+            {{ `{{ if $labels.connector }}{{ $labels.connector }} of tenant {{ $labels.tenant_id }} (source
+            {{ $labels.source_id }}) has no new bronze rows for over 26h — Insight · Connectors{{ else
+            }}Connector-stale rule could not evaluate (datasource error, see Error){{ end }}` }}
+      - uid: insight-connector-sync-failed
+        title: Connector's latest sync failed
+        condition: C
+        data:
+        - refId: A
+          relativeTimeRange:
+            from: 600
+            to: 0
+          datasourceUid: clickhouse
+          model:
+            refId: A
+            editorType: sql
+            format: 1
+            rawSql: |-
+              -- Newest job per instance, ordered like the Connectors page: a terminal row
+              -- outranks a provisional one of the same job.
+              WITH configured AS (
+                  SELECT DISTINCT connector, tenant_id, source_id FROM ingestion_history.sync_events
+                  WHERE event = 'connector.configured'
+                    AND tick_id = (SELECT argMax(tick_id, ts) FROM ingestion_history.sync_events
+                                   WHERE event = 'sweep.completed')
+              )
+              SELECT connector, tenant_id, source_id,
+                  toUInt8(argMax(status, (coalesce(job_updated_at, ts), toUInt64OrZero(job_id),
+                      status IN ('succeeded', 'failed', 'cancelled', 'incomplete'), ts)) = 'failed') AS failed
+              FROM ingestion_history.sync_events
+              WHERE event = 'sync.completed'
+                AND (connector, tenant_id, source_id) IN (SELECT connector, tenant_id, source_id FROM configured)
+              GROUP BY connector, tenant_id, source_id
+        - refId: C
+          relativeTimeRange:
+            from: 0
+            to: 0
+          datasourceUid: __expr__
+          model:
+            refId: C
+            type: threshold
+            expression: A
+            conditions:
+            - evaluator:
+                type: gt
+                params:
+                - 0
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ `{{ if $labels.connector }}{{ $labels.connector }} of tenant {{ $labels.tenant_id }} (source
+            {{ $labels.source_id }}): latest sync failed — Insight · Connectors{{ else }}Sync-failed rule
+            could not evaluate (datasource error, see Error){{ end }}` }}
       - uid: insight-sync-not-run
         title: Sync reported success but never ran
         condition: C

@@ -180,6 +180,7 @@ COMPONENTS = [
             "src/backend/services/connectors",
             "docs/components/backend/connectors/openapi.json",
             "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
+            "deploy/gitops/system/grafana/values.yaml",
             CONNECTOR_RESOURCE_FIXTURE,
         ],
         "triggered_by": ["insight-clickhouse", "insight-migration"],

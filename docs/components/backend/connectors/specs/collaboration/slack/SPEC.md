@@ -205,7 +205,7 @@ After a failure, the days before the failure keep their rows and their state. Th
 
 | Place | Data |
 |---|---|
-| Alert `insight-connector-sync-failed` (Grafana) | The connector and the `source_id`. No reason. |
+| Alert `insight-connector-sync-failed` (Grafana) | The connector, the `tenant_id` and the `source_id`. No reason. |
 | Airbyte UI, connection job history | The failure type and message, for example `Slack refused admin.analytics.getFile for 2026-10-17: file_not_found` |
 | Argo `ingestion-pipeline` workflow, log of the `sync` step | The event `sync.failure_reason` with the same type and message |
 | ClickHouse `ingestion_history.sync_events` | `status = 'failed'` for each job. No reason. |

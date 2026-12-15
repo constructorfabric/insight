@@ -371,6 +371,9 @@ mod guards {
     const MIGRATION: &str = include_str!(
         "../../../../../../ingestion/scripts/migrations/20260827000000_connector-sync-history.sql"
     );
+    const GRAFANA_VALUES: &str =
+        include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
+    const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
     fn statements() -> [(&'static str, &'static str); 6] {
         [
@@ -689,6 +692,19 @@ mod guards {
                 "{name} can return an unbounded number of rows",
             );
         }
+    }
+
+    #[test]
+    fn the_sync_failed_alert_picks_the_newest_job_like_the_page() {
+        let rule = GRAFANA_VALUES
+            .split_once(SYNC_FAILED_RULE)
+            .map_or("", |(_, rule)| rule);
+        let rule = rule.split_once("- uid: ").map_or(rule, |(body, _)| body);
+        let expected = format!("argmax(status, {})", normalised(&ROW_ORDER));
+        assert!(
+            normalised(rule).contains(&expected),
+            "the sync-failed alert must order jobs as {expected}"
+        );
     }
 
     #[test]
