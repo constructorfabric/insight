@@ -791,7 +791,7 @@ services:
       GATEWAY_MCP_PUBLIC_URL: "${MCP_PUBLIC_URL:-}"
       # The three frontend variants listen on three different ports — vite on
       # 5173, the local-dist nginx on 80, and the published image on 8080 since
-      # it began running as a non-root user (uid 101 cannot bind 80).
+      # it began running as a non-root user (the user in src/frontend/Dockerfile cannot bind 80).
       # dev-compose.sh sets this from FRONTEND_MODE; the default matches the
       # published image, which is what a bare `docker compose` most likely runs.
       GATEWAY_FRONT_URL: "http://insight-front:${FRONTEND_INTERNAL_PORT:-8080}"
@@ -881,12 +881,12 @@ services:
     # runs first. It copies the config into /etc/nginx/conf.d and execs this,
     # which patches what it produced and then execs nginx. Overriding the
     # entrypoint instead used to work, and stopped once the image began
-    # running as `nginx` (uid 101): the template directory it wrote to is
+    # running as the user in src/frontend/Dockerfile: the template directory it wrote to is
     # root-owned, so the patch died with "Permission denied" and the whole
     # container with it. See the script for the full account.
     command: ["/bin/sh", "/compose/front-ghcr-patch-conf.sh", "nginx", "-g", "daemon off;"]
     ports:
-      # 8080 inside, not 80: the image runs as uid 101, which cannot bind a
+      # 8080 inside, not 80: the user in src/frontend/Dockerfile cannot bind a
       # privileged port. The host side stays 3000 either way.
       - "${FRONTEND_PORT:-3000}:${FRONTEND_INTERNAL_PORT:-8080}"
 

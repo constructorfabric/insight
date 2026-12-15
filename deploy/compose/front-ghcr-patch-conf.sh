@@ -18,7 +18,7 @@
 # SERVED config rather than the template it is copied from. Both details are
 # load-bearing and both were learned the hard way:
 #
-#   * The image runs as `nginx` (uid 101) and ships /etc/nginx/templates
+#   * The image runs as the user in src/frontend/Dockerfile and ships /etc/nginx/templates
 #     root-owned 0755. Patching the template in place worked only while the
 #     image ran as root; afterwards it fails with "Permission denied", the
 #     container exits, and the sole visible symptom is the gateway reporting

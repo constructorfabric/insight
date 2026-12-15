@@ -8,6 +8,13 @@ on:
       - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
       - "src/backend/services/**/helm/**"
       - "src/frontend/helm/**"
+      - "src/frontend/Dockerfile"
+      - "src/backend/services/gateway/Dockerfile"
+      - "src/ingestion/reconcile-connectors/tests/live/clickhouse.yaml"
+      - "docker-compose.yml"
+      - "dev-compose.sh"
+      - "deploy/compose/front-ghcr-patch-conf.sh"
+      - "scripts/ci/test_high_uid.py"
       - "tests/fixtures/connector-resource-parameters.json"
       - ".github/workflows/insight-helm.yml"
   workflow_dispatch:
@@ -36,6 +43,8 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: pip install --quiet pytest pyyaml
+      - name: High uid contract
+        run: python3 -m unittest scripts/ci/test_high_uid.py
       - name: Helm lint
         run: |
           helm lint src/backend/services/connectors/helm

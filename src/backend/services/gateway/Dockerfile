@@ -41,9 +41,14 @@ RUN echo "security epoch ${SECURITY_EPOCH}" \
 COPY services/gateway/lua/ /etc/nginx/lua/
 COPY --from=routegen /build/out/routegen /usr/local/bin/routegen
 COPY services/gateway/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+# INVARIANT: this id matches the chart. The id stays above 10000.
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && addgroup -g 10002 -S gateway \
+    && adduser -S -D -H -u 10002 -G gateway -g gateway gateway \
+    && mkdir -p /tmp/logs \
+    && chown -R 10002:10002 /tmp
 
-USER 1000
+USER 10002
 
 EXPOSE 8080
 

@@ -38,7 +38,19 @@ RUN mkdir -p /etc/nginx/snippets
 COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 
-USER nginx
+# INVARIANT: this id matches the chart. The id stays above 10000.
+# INVARIANT: nginx writes its pid, its cache and its temp files as this user.
+RUN addgroup -g 10003 -S frontend \
+    && adduser -S -D -H -u 10003 -G frontend -g frontend frontend \
+    && mkdir -p /tmp/client_temp /tmp/proxy_temp /tmp/fastcgi_temp /tmp/uwsgi_temp /tmp/scgi_temp \
+    && chown -R 10003:10003 \
+        /usr/share/nginx/html \
+        /var/cache/nginx \
+        /var/log/nginx \
+        /etc/nginx/conf.d \
+        /tmp
+
+USER 10003
 
 EXPOSE 8080
 

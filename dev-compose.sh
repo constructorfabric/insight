@@ -822,7 +822,7 @@ YML
       case "$FRONTEND_MODE" in
         dev)   FRONTEND_INTERNAL_PORT=5173 ;;  # vite
         built) FRONTEND_INTERNAL_PORT=8080 ;;  # the mounted template declares `listen 8080`
-        ghcr)  FRONTEND_INTERNAL_PORT=8080 ;;  # published image, runs as uid 101
+        ghcr)  FRONTEND_INTERNAL_PORT=8080 ;;  # published image; its user is in src/frontend/Dockerfile
       esac
       export FRONTEND_INTERNAL_PORT
     fi
