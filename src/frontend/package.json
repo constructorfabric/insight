@@ -104,6 +104,7 @@
       "cross-spawn@7": ">=7.1.2 <8",
       "source-map-js@<1.2.2": "1.2.2",
       "glob": "14.0.6",
+      "minimatch@10": "11.0.10",
       "unzipper": "0.12.5",
       "ws": "8.23.0",
       "@gears-frontx/ui-kit": "0.7.1"
