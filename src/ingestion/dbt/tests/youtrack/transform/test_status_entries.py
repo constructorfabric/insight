@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from conftest import SOURCE, TENANT, Warehouse
 
 DAY_MS = 86_400_000
@@ -16,8 +18,8 @@ SECOND_USER = {"id": "user-2", "fullName": "Second User", "$type": "User"}
 def state_change(
     case: Warehouse,
     event_id: str,
-    before: dict[str, str],
-    after: dict[str, str],
+    before: dict[str, str | bool],
+    after: dict[str, str | bool],
     day: int,
     status_field: str = "field-state",
 ) -> None:
@@ -38,8 +40,12 @@ def state_change(
     )
 
 
-def status_values(case: Warehouse, status_field: str) -> None:
-    for value in (OPEN, PROGRESS, MERGED):
+def status_values(
+    case: Warehouse,
+    status_field: str,
+    values: tuple[dict[str, str], ...] = (OPEN, PROGRESS, MERGED),
+) -> None:
+    for value in values:
         case.insert(
             "youtrack_field_values",
             {
@@ -60,7 +66,7 @@ def bind_roles(case: Warehouse, status_field: str) -> None:
                ('{TENANT}', '{SOURCE}', 'youtrack', '{status_field}', toDateTime64(0, 3), now64(3), 'status')""")
 
 
-def state_field(status_field: str, value: dict[str, str]) -> dict[str, object]:
+def state_field(status_field: str, value: dict[str, str | bool]) -> dict[str, object]:
     return {
         "id": "issue-state",
         "name": "State",
@@ -149,3 +155,43 @@ def test_the_initial_status_entry_carries_the_initial_assignee_whatever_the_fiel
         {"status_name": "Open", "event_kind": "synthetic_initial", "entity_id": "user@example.com"},
         {"status_name": "In Progress", "event_kind": "changelog", "entity_id": "second@example.com"},
     ], f"should give the initial status entry the initial assignee: {rows!r}"
+
+
+@pytest.mark.parametrize(("is_resolved", "category"), [(False, "undefined"), (True, "done")])
+def test_a_status_only_the_history_shows_gets_one_name_and_the_category_of_its_snapshot_flag(
+    case: Warehouse, is_resolved: bool, category: str
+) -> None:
+    renamed = {**MERGED, "name": "Ready"}
+    current = {**MERGED, "isResolved": is_resolved}
+    bind_roles(case, "field-state")
+    status_values(case, "field-state", values=(OPEN, PROGRESS))
+    case.issue(FIRST_USER, "SingleUserIssueCustomField", extra_fields=[state_field("field-state", current)])
+    user(case, "user-1", "user@example.com", "Example User")
+    case.event("assign", None, FIRST_USER, at=CREATED_MS)
+    state_change(case, "to-progress", OPEN, PROGRESS, day=0)
+    state_change(case, "to-ready", PROGRESS, renamed, day=1)
+    state_change(case, "back-to-progress", renamed, PROGRESS, day=2)
+    state_change(case, "to-merged", PROGRESS, current, day=3)
+
+    build_entries(case)
+
+    statuses = list(
+        case.rows("""
+            SELECT status_id, status_name, status_category
+            FROM silver.class_task_statuses FINAL
+            ORDER BY status_id""")
+    )
+    assert {"status_id": "state-merged", "status_name": "Merged", "status_category": category} in statuses, (
+        f"should list a status only the history shows, with its latest name and {category}: {statuses!r}"
+    )
+    entries = list(
+        case.rows("""
+            SELECT status_id, status_name, status_category
+            FROM insight.task_status_entries
+            WHERE status_id = 'state-merged'
+            ORDER BY event_order""")
+    )
+    assert entries == [
+        {"status_id": "state-merged", "status_name": "Merged", "status_category": category},
+        {"status_id": "state-merged", "status_name": "Merged", "status_category": category},
+    ], f"should give each entry into that status one name and {category}: {entries!r}"
