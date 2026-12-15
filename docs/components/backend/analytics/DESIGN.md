@@ -394,10 +394,10 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 |--------|------|-------------|------|
 | `POST` | `/v1/metric-results` | Compute readings for people or the tenant | authenticated |
 | `GET` | `/v1/metric-definitions` | List every definition the tenant can read | authenticated |
-| `GET`, `POST` | `/v1/metrics` | List or create the tenant's custom metrics | authenticated |
-| `GET`, `PUT`, `DELETE` | `/v1/metrics/{metric_key}` | Read, replace or delete one custom metric | authenticated |
+| `GET`, `POST` | `/v1/metrics` | List or create the tenant's custom metrics | read authenticated; write admin |
+| `GET`, `PUT`, `DELETE` | `/v1/metrics/{metric_key}` | Read, replace or delete one custom metric | read authenticated; write admin |
 | `GET` | `/v1/metrics/export` | Export custom metrics | authenticated |
-| `POST` | `/v1/metrics/import` | Import custom metrics | authenticated |
+| `POST` | `/v1/metrics/import` | Import custom metrics | admin |
 | `POST` | `/v1/metric-drilldown` | Page the evidence behind a reading | authenticated |
 | `POST` | `/v1/metric-drilldown/export` | Export that evidence | authenticated |
 | `POST` | `/v1/reports/preview`, `/v1/reports/export` | Preview or export a metric report | authenticated |

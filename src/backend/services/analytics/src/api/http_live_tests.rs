@@ -15,6 +15,9 @@ use toolkit_security::SecurityContext;
 
 use crate::api::AppState;
 use crate::config::GearConfig;
+use crate::domain::metric_crud::{
+    CustomMetric, WriteOutcome, create_custom_metric, fetch_custom_metric,
+};
 use crate::domain::metric_definitions::test_fixture::DrilldownFixture;
 use crate::infra::identity::{ADMIN_ROLE_ID, IdentityClient};
 
@@ -1552,6 +1555,7 @@ async fn every_custom_metric_write_is_refused_without_the_admin_role() -> TestRe
     for (method, uri, body) in [
         ("POST", "/v1/metrics", metric.clone()),
         ("PUT", "/v1/metrics/custom.admin_only", metric.clone()),
+        ("DELETE", "/v1/metrics/custom.admin_only", json!({})),
         (
             "POST",
             "/v1/metrics/import",
@@ -1563,6 +1567,56 @@ async fn every_custom_metric_write_is_refused_without_the_admin_role() -> TestRe
         let resp = app.oneshot(json_req(method, uri, &body)?).await?;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{method} {uri}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
+async fn only_an_admin_of_the_owning_tenant_deletes_a_custom_metric() -> TestResult {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    let suffix = tenant.simple().to_string();
+    let metric_key = format!("custom.d{suffix}");
+    let metric: CustomMetric = serde_json::from_value(relabelling_custom_metric(
+        &metric_key,
+        &format!("custom_d{suffix}"),
+        "SELECT 1",
+    ))?;
+    let outcome = create_custom_metric(&db, tenant, &metric).await?;
+    assert!(matches!(outcome, WriteOutcome::Created), "seed the metric");
+
+    let admin = spawn_identity_me(&[ADMIN_ROLE_ID]).await?;
+    let non_admin = spawn_identity_me(&[SOME_OTHER_ROLE]).await?;
+    let metric_path = format!("/v1/metrics/{metric_key}");
+    let delete = || json_req("DELETE", &metric_path, &json!({}));
+
+    for (caller, tenant_of_caller, identity, status) in [
+        ("a non-admin", tenant, &non_admin, StatusCode::FORBIDDEN),
+        (
+            "an admin of another tenant",
+            other_tenant,
+            &admin,
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let app = app_with_identity(db.clone(), tenant_of_caller, identity.clone());
+        let resp = app.oneshot(delete()?).await?;
+        assert_eq!(resp.status(), status, "{caller}");
+        let kept = fetch_custom_metric(&db, tenant, &metric_key).await?;
+        assert!(kept.is_some(), "{caller} must not delete the metric");
+    }
+
+    let app = app_with_identity(db.clone(), tenant, admin);
+    let resp = app.oneshot(delete()?).await?;
+    assert_eq!(
+        resp.status(),
+        StatusCode::NO_CONTENT,
+        "the owning admin deletes"
+    );
+    let gone = fetch_custom_metric(&db, tenant, &metric_key).await?;
+    assert!(gone.is_none(), "the metric is gone after the delete");
     Ok(())
 }
 

@@ -5,8 +5,8 @@
     GET    /v1/metrics/export         200 · portable graphs, no tenant/origin
     POST   /v1/metrics/import         200 imported/skipped · 400 invalid
     GET    /v1/metrics/{metric_key}   200 · 404 unknown
-    PUT    /v1/metrics/{metric_key}   200 · 400 invalid · 404 unknown
-    DELETE /v1/metrics/{metric_key}   204 · 404 unknown
+    PUT    /v1/metrics/{metric_key}   200 · 400 invalid · 404 unknown · 409 source_key taken
+    DELETE /v1/metrics/{metric_key}   204 · 403 not admin · 404 unknown
 
 `metric_key` is a dotted `family.name`, not a UUID: an unknown one is 404, so
 these routes are deliberately absent from the non-uuid 400 sweep in
@@ -18,7 +18,7 @@ invisible here and reads back 404. Creating one requires observation SQL that
 passes the single-SELECT gate AND emits the observation contract columns under a
 ClickHouse LIMIT-0 probe — `scratch.SCRATCH_OBSERVATION_SQL` is one that does.
 
-Creating, updating and importing one needs the admin role, so this module runs
+Creating, updating, importing and deleting one needs the admin role, so this module runs
 as an admin; the refusal of an ordinary persona is its own case.
 
 The 401 half is in `test_gateway.py`, swept over every operation at once.
@@ -74,6 +74,20 @@ def test_custom_metric_writes_403_without_the_admin_role(lead_session: PersonaSe
         assert response.status_code == 403, (
             f"{method} {path} as a lead: {response.status_code} {response.text[:300]}"
         )
+
+
+def test_custom_metric_delete_403_without_the_admin_role(
+    api: ApiClient, lead_session: PersonaSession, scratch_custom_metric: CustomMetric
+) -> None:
+    """A lead may not delete a custom metric, and the metric stays."""
+    path = _metric_path(scratch_custom_metric.metric_key)
+
+    refused = lead_session.client.delete(path)
+    assert refused.status_code == 403, (
+        f"DELETE as a lead: {refused.status_code} {refused.text[:300]}"
+    )
+    kept = api.get(path)
+    assert kept.status_code == 200, f"after the refusal: {kept.status_code} {kept.text[:300]}"
 
 
 def _metric_path(metric_key: str) -> str:
@@ -199,8 +213,7 @@ def test_delete_metric_404_unknown(api: ApiClient) -> None:
 def test_create_metric_409_on_a_duplicate_key(api: ApiClient) -> None:
     """A second create of the same key conflicts rather than overwriting.
 
-    The one conflict path on this surface, and the reason `POST /v1/metrics`
-    does not block 409 in the coverage gate. Cleaned up in a `finally` so the
+    The reason `POST /v1/metrics` does not block 409 in the coverage gate. Cleaned up in a `finally` so the
     conflicting attempt cannot leak the row the first create made.
     """
     created = create_custom_metric(api, "conflict")
@@ -213,6 +226,25 @@ def test_create_metric_409_on_a_duplicate_key(api: ApiClient) -> None:
         assert again.parse(ProblemDocument).status == 409
     finally:
         api.delete(_metric_path(created.metric_key))
+
+
+def test_update_metric_409_on_a_source_key_of_another_metric(api: ApiClient) -> None:
+    """A replace may not take the `source_key` of another custom metric."""
+    first = create_custom_metric(api, "srcfirst")
+    second = create_custom_metric(api, "srcsecond")
+    body = custom_metric_body(first.metric_key, second.source_key)
+    try:
+        clash = api.put(_metric_path(first.metric_key), json_body=body)
+        assert clash.status_code == 409, (
+            f"a taken source_key was accepted ({clash.status_code}): {clash.text[:300]}"
+        )
+        assert clash.parse(ProblemDocument).status == 409
+        kept = api.get(_metric_path(first.metric_key))
+        assert kept.status_code == 200, f"after the conflict: {kept.status_code}"
+        assert kept.parse(CustomMetric).source_key == first.source_key
+    finally:
+        api.delete(_metric_path(first.metric_key))
+        api.delete(_metric_path(second.metric_key))
 
 
 @pytest.mark.parametrize(

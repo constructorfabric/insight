@@ -105,7 +105,9 @@ pub async fn delete_custom_metric_handler(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Path(metric_key): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
+    require_admin(&state, &headers, admin_only).await?;
     let deleted = delete_custom_metric(&state.db, ctx.subject_tenant_id(), &metric_key)
         .await
         .map_err(db_error)?;
