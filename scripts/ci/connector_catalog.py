@@ -25,7 +25,24 @@ REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/
 PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
-CREDENTIAL_WORDS = frozenset({"token", "secret", "password", "passwd", "key", "apikey"})
+CREDENTIAL_WORDS = frozenset(
+    {
+        "token",
+        "tokens",
+        "secret",
+        "secrets",
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
+        "key",
+        "apikey",
+        "apitoken",
+        "credential",
+        "credentials",
+        "cookie",
+    }
+)
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})

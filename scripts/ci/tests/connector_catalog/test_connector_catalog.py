@@ -564,6 +564,14 @@ def test_a_field_that_a_bundled_connector_requires_is_required_in_the_main_form(
         "apiKey",
         "example_apikey",
         "example-access-token",
+        "github_tokens",
+        "example_secrets",
+        "example_passwords",
+        "passphrase",
+        "example_credential",
+        "credentials_json",
+        "session_cookie",
+        "apitoken",
     ],
 )
 def test_a_credential_field_must_be_marked_secret(tmp_path: Path, key: str) -> None:
