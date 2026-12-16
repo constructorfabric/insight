@@ -151,6 +151,9 @@ fn a_whatwg_parser_reads_an_accepted_url_as_a_public_host() {
         let parsed = url::Url::parse(raw).map_err(|error| format!("{raw:?}: {error}"));
         let host = parsed.as_ref().ok().and_then(url::Url::host_str);
         let public = host.is_some_and(|host| check(Network::Host, host).is_ok());
-        assert!(public, "{raw:?} is accepted, but WHATWG reads the host {host:?}");
+        assert!(
+            public,
+            "{raw:?} is accepted, but WHATWG reads the host {host:?}"
+        );
     }
 }
