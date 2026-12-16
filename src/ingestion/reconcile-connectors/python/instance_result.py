@@ -46,8 +46,7 @@ PROVISIONING_FAILED = "The check passed, but the provisioning of the connector f
 
 REASON_MAX_CHARS = 1000
 REDACTED = "***"
-#: The fields that name the instance. Their values are no secrets.
-IDENTITY_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
+INSTANCE_ID_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
 
 
@@ -69,14 +68,13 @@ class Verdict(NamedTuple):
     reason: str
 
 
-def _values(config: JsonValue) -> set[str]:
-    """Each string and number of the config, also inside a string that holds JSON."""
+def _secret_values(config: JsonValue) -> set[str]:
     values: set[str] = set()
     pending: list[JsonValue] = [config]
     while pending:
         value = pending.pop()
         if isinstance(value, dict):
-            pending.extend(item for key, item in value.items() if key not in IDENTITY_FIELDS)
+            pending.extend(item for key, item in value.items() if key not in INSTANCE_ID_FIELDS)
         elif isinstance(value, list):
             pending.extend(value)
         elif isinstance(value, str):
@@ -90,8 +88,7 @@ def _values(config: JsonValue) -> set[str]:
     return {value for value in values if value.strip()}
 
 
-def _forms(value: str) -> set[str]:
-    """The spellings of a value that a message can carry, with whitespace collapsed."""
+def _spellings(value: str) -> set[str]:
     forms = {
         value,
         json.dumps(value)[1:-1],
@@ -116,7 +113,7 @@ def _decoded(token: str) -> str:
 def _spans(reason: str, values: set[str]) -> list[tuple[int, int]]:
     forms: set[str] = set()
     for value in values:
-        forms |= _forms(value)
+        forms |= _spellings(value)
     spans = []
     for form in forms:
         start = reason.find(form)
@@ -141,10 +138,9 @@ def _union(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 
 def scrub(reason: str, config: JsonValue) -> str:
-    """SAFETY: hides every spelling of every config value, before the cut."""
     reason = " ".join(reason.split())
     parts, end = [], 0
-    for start, stop in _union(_spans(reason, _values(config))):
+    for start, stop in _union(_spans(reason, _secret_values(config))):
         parts += [reason[end:start], REDACTED]
         end = stop
     parts.append(reason[end:])

@@ -71,8 +71,6 @@ elif command == "delete-source":
 json.dump(store, open(path, "w"))
 """
 
-#: Prints the fields of a `-o jsonpath` range over the stored CronWorkflows that
-#: match a `-l` selector, as kubectl does.
 LIST_CRONWORKFLOWS = r"""
 import pathlib, re, sys, yaml
 store, selector, template = sys.argv[1:]

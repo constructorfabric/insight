@@ -1620,8 +1620,6 @@ _reconcile_one_connector() {
     return 0
   fi
 
-  # INVARIANT: the revision, the cfg-hash and the config all come from this one
-  # read, so the check and the result are of the config that the run applies.
   local secret_json secret_revision="" cfg_hash="" secret_data_json="" managed_by=""
   if ! secret_json="$(disc_get_secret "${secret_name}" --ignore-not-found -o json 2>/dev/null)"; then
     reconcile__log ERROR "${name}" "The read of the Secret of instance ${source_id_label} failed. Nothing changed."
@@ -1801,8 +1799,6 @@ _reconcile_one_connector() {
     *) return 1 ;;
   esac
 
-  # INVARIANT: another run can configure this revision while the check runs
-  # outside the lock. A connection that holds this config now ends the failure.
   if [[ "${check}" != passed ]]; then
     reconcile__check_needed "${expected_source_name}" "${cfg_hash}" || needed=$?
   fi
@@ -2013,8 +2009,6 @@ _reconcile_provision_instance() {
 # Asks Airbyte to check the config. Prints `passed`, or `failed<TAB><reason>`.
 # Returns non-zero when the workspace read failed.
 # ---------------------------------------------------------------------------
-# INVARIANT: with the 300 s cap of one check (AB_CHECK_TIMEOUT_SECS), the
-# checks of a tick end within 600 s of its 1800 s deadline.
 RECONCILE_TICK_CHECK_BUDGET_SECS=300
 reconcile_check_instance() {
   local definition_id="$1" config="$2" workspace_id config_file verdict
@@ -2070,7 +2064,8 @@ reconcile_lock_instance() {
   python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold --connector "$1" --source-id "$2" \
     <"${fifos}/in" >"${fifos}/out" &
   _RECONCILE_LOCK_PID=$!
-  # INVARIANT: the same open order as the child, in first, so neither open waits forever.
+  # INVARIANT: open "in" first, as the child does. A FIFO open waits until the
+  # other end opens, so another order blocks both processes.
   exec {_RECONCILE_LOCK_FD}>"${fifos}/in" {reply_fd}<"${fifos}/out"
   rm -rf "${fifos}"
 
@@ -2544,9 +2539,8 @@ reconcile_run() {
 
 # _reconcile_remove_api_instances_without_secrets <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> <tenant>...
 # Removes each instance that the connectors API made and whose tenant is not in
-# <tenant>..., as the run for that instance after the delete of its Secret. So a
-# full run removes what a failed delete run left. Other objects of such a tenant
-# stay.
+# <tenant>..., as the run for that instance after the delete of its Secret.
+# Other objects of such a tenant stay.
 _reconcile_remove_api_instances_without_secrets() {
   local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
   shift 3

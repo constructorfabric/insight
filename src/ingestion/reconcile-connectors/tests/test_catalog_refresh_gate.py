@@ -24,8 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "collaboration" / "zoom"
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 SOURCE_NAME = f"zoom-main-{TENANT}"
-#: The cfg-hash of the Secret data the stub serves, `{}`.
-SECRET_HASH = hashlib.sha256(b"{}").hexdigest()
+EMPTY_DATA_CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
@@ -102,7 +101,7 @@ def seed(tmp_path: Path, *tags: str) -> None:
         "sourceId": "src-1",
         "destinationId": DESTINATION,
         "name": f"{SOURCE_NAME}-conn",
-        "tags": [{"name": name} for name in ("insight", f"cfg-hash:{SECRET_HASH[:12]}", *tags)],
+        "tags": [{"name": name} for name in ("insight", f"cfg-hash:{EMPTY_DATA_CFG_HASH[:12]}", *tags)],
     }
     (tmp_path / "connections.json").write_text(json.dumps([connection]), encoding="utf-8")
 

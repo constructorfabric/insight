@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -13,8 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-1111-4111-8111-111111111111"
-#: The cfg-hash of the Secret data the harness serves, `{}`.
-CFG_HASH = hashlib.sha256(b"{}").hexdigest()
+EMPTY_DATA_CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 SOURCE = f"example-connector-main-{TENANT}"
 
 HARNESS = r"""
@@ -85,7 +85,7 @@ class Run:
     def verdict(self, line: str) -> None:
         (self.state / "verdict").write_text(line + "\n")
 
-    def airbyte(self, *, source: bool, cfg_hash: str = CFG_HASH) -> None:
+    def airbyte(self, *, source: bool, cfg_hash: str = EMPTY_DATA_CFG_HASH) -> None:
         sources = [{"name": SOURCE, "sourceId": "example-source"}] if source else []
         connections = (
             [{"connectionId": "c", "sourceId": "example-source", "tags": ["insight", f"cfg-hash:{cfg_hash[:12]}"]}]
@@ -362,6 +362,20 @@ def test_a_tick_past_its_check_budget_leaves_the_check_to_the_next_tick(
     assert calls if checked else not calls
 
 
+def test_the_checks_of_a_tick_leave_two_thirds_of_its_deadline_to_the_rest_of_the_tick(tmp_path: Path) -> None:
+    cron = (ROOT.parents[2] / "charts/insight/templates/ingestion/reconcile-cron.yaml").read_text()
+    (deadline,) = re.findall(r"activeDeadlineSeconds: (\d+)", cron)
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://127.0.0.1:1
+    source "{ROOT}/lib/reconcile.sh"
+    printf '%s %s' "$RECONCILE_TICK_CHECK_BUDGET_SECS" "$AB_CHECK_TIMEOUT_SECS"
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    budget, last_check = map(int, result.stdout.split())
+
+    assert budget + last_check <= int(deadline) // 3
+
+
 def test_the_check_that_uses_up_the_budget_of_a_tick_names_its_instance(run: Run) -> None:
     slow_check = """
     RECONCILE_TICK_CHECK_BUDGET_SECS=1
@@ -530,7 +544,6 @@ def test_a_lease_that_never_answers_is_ended_and_the_run_holds_no_lock(tmp_path:
 
 
 def bash_interpreters() -> list[str]:
-    """The bash on PATH, and the one main.sh gets from the PATH of test_cli_scope."""
     found = {shutil.which("bash"), shutil.which("bash", path="/usr/bin:/bin")}
     return sorted(path for path in found if path)
 

@@ -191,7 +191,8 @@ row for the instance to `ingestion_history.sync_events`, with the
 - `connector.configured` when the check passed and the provisioning succeeded.
 - `connector.check_failed` with the `reason` when the check or the provisioning
   failed. After a failed check, the run changes nothing in Airbyte. The `reason`
-  shows `***` in place of each value of the Secret data, in each encoding.
+  shows `***` in place of each value of the Secret data, also in its
+  JSON-escaped, URL-quoted and base64 forms.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
@@ -199,9 +200,9 @@ failure removes the label. A tick writes a result row only for an instance whose
 label differs from the `resourceVersion` of its Secret, or whose run failed. So
 the tick checks a failed config again every 15 minutes.
 
-A tick spends at most 300 seconds on checks. When a check uses up this budget,
-the tick logs a WARN that names the instance. The tick does not check the later
-instances, and the next tick checks them. A run for one instance always checks.
+A tick starts no new check after its checks took 300 seconds. The tick logs a
+WARN that names the instance whose check used up this budget. The next tick
+checks the later instances. A run for one instance always checks.
 
 ## The sync-history sweep
 
