@@ -19,7 +19,7 @@ use crate::domain::connector_instances::dto::{
 };
 use crate::domain::connector_instances::store::ConnectorStore;
 use crate::domain::connector_instances::{self, Caller, Error, Revision};
-use crate::domain::connector_schedules::{self, Instance, Tenant};
+use crate::domain::connector_schedules::{Instance, Tenant};
 
 const LIST: &str = "/v1/connectors";
 const ONE: &str = "/v1/connectors/{connector}/{source_id}";
@@ -289,10 +289,7 @@ fn tagged(status: StatusCode, instance: ConnectorInstance) -> Response {
 }
 
 fn path_instance(connector: &str, source_id: &str) -> Result<Instance, CanonicalError> {
-    Instance::parse(connector, source_id).map_err(|error| match error {
-        connector_schedules::Error::Invalid(problem) => invalid(&problem.field, &problem.problem),
-        other => invalid("path", &other.to_string()),
-    })
+    Instance::parse(connector, source_id).map_err(|problem| invalid(&problem.field, &problem.problem))
 }
 
 fn if_match_revision(headers: &HeaderMap) -> Result<Revision, CanonicalError> {

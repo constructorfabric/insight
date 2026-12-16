@@ -62,7 +62,7 @@ impl Slug {
 }
 
 impl Instance {
-    pub(crate) fn parse(connector: &str, source_id: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(connector: &str, source_id: &str) -> Result<Self, Violation> {
         Ok(Self {
             connector: Slug::parse(connector)
                 .ok_or_else(|| Violation::new("connector", "invalid connector name"))?,

@@ -137,7 +137,15 @@ fn state(summary: Option<&ConnectorSummary>, secrets: &[&str]) -> State {
 fn failure(summary: &ConnectorSummary) -> &'static str {
     match summary.last_sync.as_ref().map(|sync| sync.status) {
         Some(SyncStatus::Incomplete) => "The last sync did not finish.",
-        _ => "The last sync failed.",
+        Some(
+            SyncStatus::Failed
+            | SyncStatus::Pending
+            | SyncStatus::Running
+            | SyncStatus::Succeeded
+            | SyncStatus::Cancelled
+            | SyncStatus::Unknown,
+        )
+        | None => "The last sync failed.",
     }
 }
 
