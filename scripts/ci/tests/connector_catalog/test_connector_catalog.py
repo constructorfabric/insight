@@ -1,0 +1,462 @@
+from __future__ import annotations
+
+import importlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import connector_catalog as catalog
+from connector_catalog import (
+    CatalogError,
+    CdkSpec,
+    ConnectionSpec,
+    Descriptor,
+    Items,
+    NocodeManifest,
+    NocodeSpec,
+    PlatformConfig,
+    Property,
+    SecretBlock,
+    SettingsBlock,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+RECONCILE_PYTHON = REPO_ROOT / "src/ingestion/reconcile-connectors/python"
+PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
+
+
+def descriptor(name: str = "example", **overrides: Any) -> Descriptor:
+    return Descriptor(name=name, version="1.0.0", title="Example", schedule=("0 4 * * *",), **overrides)
+
+
+def spec(properties: dict[str, Property], required: Sequence[str] = (), **overrides: Any) -> ConnectionSpec:
+    return ConnectionSpec(
+        properties={**PLATFORM_PROPERTIES, **properties},
+        required=("insight_tenant_id", "insight_source_id", *required),
+        **overrides,
+    )
+
+
+def write_connector(root: Path, desc: Descriptor, connection: ConnectionSpec, *, cdk: bool = False) -> Path:
+    directory = root / catalog.CONNECTORS_DIR / "example-area" / desc.name
+    directory.mkdir(parents=True)
+    if cdk:
+        desc = desc.model_copy(update={"type": "cdk"})
+        spec_file = directory / "source_example" / "spec.json"
+        spec_file.parent.mkdir()
+        document = CdkSpec(connection_specification=connection).model_dump(
+            mode="json", by_alias=True, exclude_none=True
+        )
+        spec_file.write_text(json.dumps(document), encoding="utf-8")
+    else:
+        manifest = NocodeManifest(spec=NocodeSpec(connection_specification=connection))
+        document = manifest.model_dump(mode="json", by_alias=True, exclude_none=True)
+        (directory / "connector.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    (directory / "descriptor.yaml").write_text(yaml.safe_dump(desc.model_dump(mode="json")), encoding="utf-8")
+    return directory
+
+
+def only_entry(root: Path) -> catalog.CatalogEntry:
+    (entry,) = catalog.build_catalog(root)
+    return entry
+
+
+def field(key: str, **overrides: Any) -> catalog.CatalogField:
+    values: dict[str, Any] = {
+        "title": None,
+        "description": None,
+        "type": "string",
+        "items": None,
+        "required": False,
+        "secret": False,
+        "default": None,
+        "order": None,
+        "format": None,
+        "pattern": None,
+        "network": None,
+    }
+    return catalog.CatalogField(key=key, **{**values, **overrides})
+
+
+@pytest.mark.parametrize(
+    ("git_proxy", "properties", "expected_keys"),
+    [
+        (
+            True,
+            {
+                "example_token": Property(type="string"),
+                "git_proxy_url": Property(type="string"),
+                "git_proxy_token": Property(type="string"),
+            },
+            ["example_token"],
+        ),
+        (
+            False,
+            {"example_token": Property(type="string"), "git_proxy_token": Property(type="string")},
+            ["example_token", "git_proxy_token"],
+        ),
+    ],
+)
+def test_the_form_leaves_out_the_fields_that_reconcile_injects(
+    tmp_path: Path, git_proxy: bool, properties: dict[str, Property], expected_keys: list[str]
+) -> None:
+    write_connector(tmp_path, descriptor(platform_config=PlatformConfig(git_proxy=git_proxy)), spec(properties))
+
+    keys = [form_field.key for form_field in only_entry(tmp_path).fields]
+
+    assert keys == expected_keys, f"git_proxy={git_proxy}"
+
+
+def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.MonkeyPatch) -> None:
+    injection = subprocess.run(
+        [
+            sys.executable,
+            str(RECONCILE_PYTHON / "git_proxy_injection.py"),
+            "00000000-0000-4000-8000-000000000001",
+            "main",
+        ],
+        env={"GIT_PROXY_URL": "https://git-proxy.example.com", "GIT_PROXY_TOKEN": "example-key"},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    monkeypatch.syspath_prepend(RECONCILE_PYTHON)
+    settings = importlib.import_module("connector_settings")
+
+    assert set(json.loads(injection.stdout)) == catalog.GIT_PROXY_FIELDS
+    assert settings.PLATFORM_FIELDS == catalog.PLATFORM_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("properties", "spec_required", "overrides", "expected"),
+    [
+        pytest.param(
+            {"example_token": Property(type="string", airbyte_secret=True, title="Token", description="An API token")},
+            (),
+            {},
+            field("example_token", secret=True, title="Token", description="An API token"),
+            id="secret",
+        ),
+        pytest.param(
+            {"example_name": Property(type="string")},
+            ("example_name",),
+            {},
+            field("example_name", required=True),
+            id="required by the spec",
+        ),
+        pytest.param(
+            {"example_name": Property(type="string", default="")},
+            (),
+            {"secret": SecretBlock(required_fields=("example_name",))},
+            field("example_name", required=True, default=""),
+            id="required by the descriptor",
+        ),
+        pytest.param(
+            {"example_orgs": Property(type="array", items=Items(type="string"))},
+            (),
+            {},
+            field("example_orgs", type="array", items="string"),
+            id="array of strings",
+        ),
+        pytest.param(
+            {"example_ids": Property(type="array", items=Items(type="integer"), default=[])},
+            (),
+            {},
+            field("example_ids", type="array", items="integer", default=[]),
+            id="array of integers",
+        ),
+        pytest.param(
+            {"example_flag": Property(type="boolean", default=True, order=4)},
+            (),
+            {},
+            field("example_flag", type="boolean", default=True, order=4),
+            id="boolean with a default",
+        ),
+        pytest.param(
+            {"example_since": Property(type="string", format="date", pattern="^[0-9-]+$")},
+            (),
+            {},
+            field("example_since", format="date", pattern="^[0-9-]+$"),
+            id="format and pattern",
+        ),
+        pytest.param(
+            {"example_url": Property(type="string")},
+            (),
+            {"egress_fields": {"example_url": "url"}},
+            field("example_url", network="url"),
+            id="url field",
+        ),
+        pytest.param(
+            {"example_domain": Property(type="string")},
+            (),
+            {"egress_fields": {"example_domain": "host"}},
+            field("example_domain", network="host"),
+            id="host field",
+        ),
+    ],
+)
+@pytest.mark.parametrize("cdk", [False, True], ids=["nocode", "cdk"])
+def test_a_form_field_carries_what_the_spec_and_descriptor_say(
+    tmp_path: Path,
+    cdk: bool,
+    properties: dict[str, Property],
+    spec_required: tuple[str, ...],
+    overrides: dict[str, Any],
+    expected: catalog.CatalogField,
+) -> None:
+    write_connector(tmp_path, descriptor(**overrides), spec(properties, spec_required), cdk=cdk)
+
+    assert only_entry(tmp_path).fields == (expected,)
+
+
+def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path: Path) -> None:
+    properties = {
+        "example_b": Property(type="string", order=3),
+        "example_a": Property(type="string"),
+        "example_d": Property(type="string", order=1),
+        "example_c": Property(type="string", order=2),
+    }
+    write_connector(tmp_path, descriptor(), spec(properties))
+
+    keys = [form_field.key for form_field in only_entry(tmp_path).fields]
+
+    assert keys == ["example_d", "example_c", "example_b", "example_a"]
+
+
+@pytest.mark.parametrize(
+    ("properties", "spec_overrides", "descriptor_overrides"),
+    [
+        pytest.param({}, {"one_of": [{"required": ["example_a"]}]}, {}, id="oneOf in the spec"),
+        pytest.param({}, {"any_of": [{"required": ["example_a"]}]}, {}, id="anyOf in the spec"),
+        pytest.param({}, {"all_of": [{"required": ["example_a"]}]}, {}, id="allOf in the spec"),
+        pytest.param(
+            {"example_b": Property(type="string", one_of=[{"format": "date"}, {"format": "date-time"}])},
+            {},
+            {},
+            id="oneOf in a field",
+        ),
+        pytest.param({"example_b": Property(type="object")}, {}, {}, id="nested object"),
+        pytest.param({"example_b": Property(type="array", items=Items(type="object"))}, {}, {}, id="array of objects"),
+        pytest.param({"example_b": Property(type="array")}, {}, {}, id="array without items"),
+        pytest.param({"example_b": Property(type="number")}, {}, {}, id="number type"),
+        pytest.param({"example_b": Property(type=("string", "null"))}, {}, {}, id="list of types"),
+        pytest.param(
+            {}, {}, {"settings": SettingsBlock(fields=("example_a",))}, id="settings fields in the descriptor"
+        ),
+    ],
+)
+def test_a_feature_a_flat_form_cannot_show_leaves_the_connector_to_the_operator(
+    tmp_path: Path,
+    properties: dict[str, Property],
+    spec_overrides: dict[str, Any],
+    descriptor_overrides: dict[str, Any],
+) -> None:
+    connection = spec({"example_a": Property(type="string"), **properties}, **spec_overrides)
+    write_connector(tmp_path, descriptor(**descriptor_overrides), connection)
+
+    entry = only_entry(tmp_path)
+
+    assert (entry.ui_supported, entry.fields) == (False, ())
+
+
+def test_a_flat_spec_gives_a_form(tmp_path: Path) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string")}))
+
+    entry = only_entry(tmp_path)
+
+    assert (entry.ui_supported, [form_field.key for form_field in entry.fields]) == (True, ["example_a"])
+
+
+@pytest.mark.parametrize(
+    ("key", "network_format"),
+    [("example_url", None), ("example_host", None), ("example_server", None), ("example_endpoint", "uri")],
+)
+def test_a_network_field_must_be_listed_in_egress_fields(tmp_path: Path, key: str, network_format: str | None) -> None:
+    write_connector(tmp_path, descriptor(), spec({key: Property(type="string", format=network_format)}))
+
+    with pytest.raises(CatalogError, match=f"list the network fields {key} in egress_fields"):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("properties", "overrides", "missing"),
+    [
+        ({"example_url": Property(type="string")}, {}, "missing_url"),
+        (
+            {"git_proxy_url": Property(type="string")},
+            {"platform_config": PlatformConfig(git_proxy=True)},
+            "git_proxy_url",
+        ),
+    ],
+)
+def test_egress_fields_must_name_a_field_of_the_form(
+    tmp_path: Path, properties: dict[str, Property], overrides: dict[str, Any], missing: str
+) -> None:
+    egress = {"example_url": "url", missing: "url"} if "example_url" in properties else {missing: "url"}
+    write_connector(tmp_path, descriptor(egress_fields=egress, **overrides), spec(properties))
+
+    with pytest.raises(CatalogError, match=f"egress_fields names {missing}"):
+        catalog.build_catalog(tmp_path)
+
+
+def test_an_optional_operator_field_stays_out_of_the_form(tmp_path: Path) -> None:
+    properties = {"example_a": Property(type="string"), "example_cert_path": Property(type="string")}
+    write_connector(tmp_path, descriptor(operator_fields=("example_cert_path",)), spec(properties))
+
+    assert [form_field.key for form_field in only_entry(tmp_path).fields] == ["example_a"]
+
+
+@pytest.mark.parametrize(
+    ("required", "operator_field", "message"),
+    [
+        (["example_cert_path"], "example_cert_path", "operator field example_cert_path is required"),
+        ([], "example_missing", "operator_fields names example_missing"),
+    ],
+)
+def test_an_operator_field_must_be_an_optional_field_of_the_spec(
+    tmp_path: Path, required: list[str], operator_field: str, message: str
+) -> None:
+    properties = {"example_a": Property(type="string"), "example_cert_path": Property(type="string")}
+    write_connector(tmp_path, descriptor(operator_fields=(operator_field,)), spec(properties, required))
+
+    with pytest.raises(CatalogError, match=message):
+        catalog.build_catalog(tmp_path)
+
+
+def test_a_bundled_connector_is_listed_by_its_main_connector_and_has_no_entry(tmp_path: Path) -> None:
+    properties = {"example_token": Property(type="string", airbyte_secret=True)}
+    write_connector(tmp_path, descriptor("example"), spec(properties, ["example_token"]))
+    bundled = descriptor(
+        "example-extra", secret=SecretBlock(from_connector="example", required_fields=("example_token",))
+    )
+    write_connector(tmp_path, bundled, spec(properties, ["example_token"]))
+
+    entries = catalog.build_catalog(tmp_path)
+
+    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [("example", ("example-extra",))]
+
+
+@pytest.mark.parametrize(
+    ("main_name", "main_secret", "bundled_required", "message"),
+    [
+        pytest.param(
+            "example",
+            SecretBlock(),
+            ("example_token", "example_extra_id"),
+            "required fields example_extra_id are not fields of main connector example",
+            id="field missing from the main form",
+        ),
+        pytest.param(
+            "example",
+            SecretBlock(),
+            ("insight_tenant_id",),
+            "required fields insight_tenant_id are not fields of main connector example",
+            id="injected field",
+        ),
+        pytest.param(
+            "other",
+            SecretBlock(),
+            ("example_token",),
+            "secret.from_connector names example, which has no descriptor",
+            id="unknown main connector",
+        ),
+        pytest.param(
+            "example",
+            SecretBlock(from_connector="example-extra"),
+            ("example_token",),
+            "is also a bundled connector",
+            id="main connector is bundled",
+        ),
+    ],
+)
+def test_a_bundled_connector_needs_a_main_connector_that_gives_its_required_fields(
+    tmp_path: Path, main_name: str, main_secret: SecretBlock, bundled_required: tuple[str, ...], message: str
+) -> None:
+    properties = {"example_token": Property(type="string")}
+    write_connector(tmp_path, descriptor(main_name, secret=main_secret), spec(properties))
+    bundled = descriptor(
+        "example-extra", secret=SecretBlock(from_connector="example", required_fields=bundled_required)
+    )
+    write_connector(tmp_path, bundled, spec({**properties, "example_extra_id": Property(type="string")}))
+
+    with pytest.raises(CatalogError, match=message):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("schedule", "expected"),
+    [("0 4 * * *", ("0 4 * * *",)), (["50 23 * * *", "0 9 28-31 * *"], ("50 23 * * *", "0 9 28-31 * *"))],
+)
+def test_an_entry_names_its_area_readme_and_default_schedule(
+    tmp_path: Path, schedule: str | list[str], expected: tuple[str, ...]
+) -> None:
+    directory = write_connector(tmp_path, descriptor(), spec({}))
+    document = yaml.safe_load((directory / "descriptor.yaml").read_text(encoding="utf-8"))
+    (directory / "descriptor.yaml").write_text(yaml.safe_dump({**document, "schedule": schedule}), encoding="utf-8")
+    (directory / "README.md").write_text("# Example\n", encoding="utf-8")
+
+    entry = only_entry(tmp_path)
+
+    assert (entry.area, entry.readme, entry.schedule) == (
+        "example-area",
+        "src/ingestion/connectors/example-area/example/README.md",
+        expected,
+    )
+
+
+def test_an_entry_without_a_readme_has_no_readme_link(tmp_path: Path) -> None:
+    write_connector(tmp_path, descriptor(), spec({}))
+
+    assert only_entry(tmp_path).readme is None
+
+
+def _committed_catalog(root: Path) -> Path:
+    path = root / catalog.CATALOG_PATH
+    path.parent.mkdir(parents=True)
+    write_connector(root, descriptor(), spec({"example_a": Property(type="string", title="A")}))
+    assert catalog.main(["--repo-root", str(root)]) == 0
+    return path
+
+
+def test_check_passes_on_the_catalog_the_generator_wrote(tmp_path: Path) -> None:
+    _committed_catalog(tmp_path)
+
+    assert catalog.main(["--check", "--repo-root", str(tmp_path)]) == 0
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        pytest.param("descriptor", "connector-catalog.json is stale at line", id="changed descriptor"),
+        pytest.param("crlf", "differs only in line terminators", id="CRLF line endings"),
+        pytest.param("no final newline", "differs only in line terminators", id="no final newline"),
+    ],
+)
+def test_check_fails_on_a_stale_catalog_and_names_the_regenerate_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], change: str, message: str
+) -> None:
+    path = _committed_catalog(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    match change:
+        case "descriptor":
+            descriptor_path = tmp_path / catalog.CONNECTORS_DIR / "example-area/example/descriptor.yaml"
+            document = yaml.safe_load(descriptor_path.read_text(encoding="utf-8"))
+            descriptor_path.write_text(yaml.safe_dump({**document, "title": "Renamed"}), encoding="utf-8")
+        case "crlf":
+            path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        case _:
+            path.write_text(text.rstrip("\n"), encoding="utf-8")
+
+    assert catalog.main(["--check", "--repo-root", str(tmp_path)]) == 1
+    error = capsys.readouterr().err
+    assert message in error and f"Regenerate: {catalog.REGENERATE}" in error, error

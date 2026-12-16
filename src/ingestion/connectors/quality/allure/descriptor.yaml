@@ -1,4 +1,5 @@
 name: allure
+title: "Allure TestOps"
 type: nocode
 # 3.1.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
 # MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
@@ -18,3 +19,5 @@ secret:
   required_fields:
     - allure_url
     - allure_api_token
+egress_fields:
+  allure_url: url

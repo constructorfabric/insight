@@ -1,4 +1,5 @@
 name: claude-team
+title: "Claude Team"
 # Strict semver per ADR-0015. 1.2.0: split the proxy out of this repo into
 # a customer-deployed Docker container (secure-enclave/proxies/claude_team).
 # Connector now requires `proxy_url` (no default) and `proxy_auth_token`
@@ -175,3 +176,5 @@ secret:
     - claude_org_id
     - proxy_url
     - proxy_auth_token
+egress_fields:
+  proxy_url: url

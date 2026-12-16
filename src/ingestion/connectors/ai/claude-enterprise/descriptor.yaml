@@ -1,4 +1,5 @@
 name: claude-enterprise
+title: "Claude Enterprise"
 # 3.0.0: dbt staging maps code_session_count / chat_conversation_count into
 #   class-contract conversation_count and declares tool_label /
 #   surface_label — MAJOR per ADR-0015: pre-existing rows must
@@ -40,3 +41,5 @@ connection:
 secret:
   required_fields:
     - analytics_api_key
+egress_fields:
+  base_url: url

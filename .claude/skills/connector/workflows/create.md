@@ -217,6 +217,7 @@ See `src/ingestion/tools/declarative-connector/README.md` for the full Builder-U
 
 ```yaml
 name: <connector_name>
+title: "<Display Name>"            # the name the portal catalog shows
 version: "1.0.0"                   # THREE components — see the warning below
 schedule: "0 2 * * *"
 dbt_select: "tag:<slug>+"          # <slug> = this descriptor's `name`, hyphen and all (see §3.5 NAMING)
@@ -237,6 +238,17 @@ connection:
 > undeployable. Run the local guard in §3.8 before opening the PR.
 
 All streams from the manifest are synced. Sync mode is auto-detected by Airbyte discover (`incremental` if supported, otherwise `full_refresh`).
+
+The portal catalog (`scripts/ci/connector_catalog.py`) reads three more descriptor keys:
+
+- `title` is required.
+- `egress_fields` maps each config field that names a network address to `url` or `host`. The generator fails when a key ends in `_url`, `_host` or `_server`, or has `format: uri`, and `egress_fields` does not list it.
+- `operator_fields` lists optional config fields that the portal form must not show, for example a file path inside the pod.
+
+```yaml
+egress_fields:
+  <prefix>_base_url: url
+```
 
 #### 3.3 K8s Secret example — `src/ingestion/secrets/connectors/<name>.yaml.example`
 
@@ -783,7 +795,12 @@ connector's checks on every connector's sync.
 
 ```bash
 python3 scripts/ci/connector_wiring.py
+python3 scripts/ci/connector_catalog.py
 ```
+
+The second command writes `src/backend/services/connectors/connector-catalog.json`.
+Commit that file with the connector. CI runs `connector_catalog.py --check` and
+fails when the committed catalog is not current.
 
 Checks strict semver on image-bearing descriptors, `connectors-config.yaml`
 registration, the `class_<X>.sql` `depends_on` edge, and cross-source column-type
@@ -1080,6 +1097,7 @@ Repo-wide wiring (EVERY connector — per Phase 3.8):
        untagged, which runs nowhere. Selector verified in both directions with
        `dbt ls` (resolves for this connector, resolves to nothing for another)
   ✓ `python3 scripts/ci/connector_wiring.py` exits 0
+  ✓ `python3 scripts/ci/connector_catalog.py --check` exits 0
 
 If your connector ships a Dockerfile (CDK or enrich sidecar), also verify
 the descriptor wiring (per Phase 3.7):

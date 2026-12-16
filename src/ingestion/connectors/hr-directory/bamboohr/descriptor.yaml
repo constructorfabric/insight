@@ -1,4 +1,5 @@
 name: bamboohr
+title: "BambooHR"
 type: cdk
 # 2.9.0: connections carry destinationSyncMode append_dedup with
 #   primaryKey unique_key, so the Airbyte destination owns the bronze table
@@ -27,3 +28,5 @@ secret:
   required_fields:
     - bamboohr_api_key
     - bamboohr_domain
+egress_fields:
+  bamboohr_domain: host
