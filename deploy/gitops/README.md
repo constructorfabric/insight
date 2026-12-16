@@ -466,6 +466,33 @@ listener a certificate for `*.insight.example`, for example a cert-manager
 issuer. Add a DNS record for `*.insight.example` that points to the
 Gateway.
 
+### Suspend a tenant
+
+Set `suspended: true` on the tenant in `tenants` and deploy (#4390). The
+data stays. The other tenants do not change.
+
+- The realm of the tenant is disabled in Keycloak.
+- The authenticator refuses every sign-in of the tenant: `/auth/login`,
+  the callback, `/auth/token-login`, personal API tokens and MCP tokens.
+  A session or MCP refresh grant of the tenant is revoked when it is
+  used. When the authenticator starts, it revokes all of them.
+- Connector schedules of the tenant pause. The reconcile loop sets
+  `spec.suspend` on its CronWorkflows at its next run. A manual sync
+  returns `409` (paused). Reconcile serves one tenant per install
+  (`authenticator.oidc.defaultTenantId`, #4385), so only the schedules
+  of that tenant pause there; the connectors service refuses manual syncs
+  of every suspended tenant.
+
+The deploy restarts the authenticator and the connectors service by
+itself: the host map is in a checksum of the authenticator pods, and the
+list of suspended tenants is in the connectors config. A gateway JWT or
+an MCP access token that was issued before the restart stays valid until
+it expires (5 and 10 minutes by default).
+
+To resume, set `suspended: false` or remove the key, and deploy. The
+users sign in again. The schedules run again, unless a schedule has its
+own pause.
+
 ### Move a one-realm install to tenants
 
 Do these steps in one change. If you skip one, the upgrade hook fails or

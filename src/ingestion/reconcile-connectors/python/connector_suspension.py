@@ -5,9 +5,10 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymysql
 from instance_resources import AIRBYTE_MANAGED, DEPLOYMENT_RESOURCES
@@ -26,10 +27,20 @@ class Suspension:
     legacy: bool
     technical: bool
     choice: str
+    tenant: bool = False
 
     @property
     def effective(self) -> bool:
-        return self.manual or self.legacy or self.technical
+        return self.manual or self.legacy or self.technical or self.tenant
+
+    @property
+    def blocks_runs(self) -> bool:
+        return self.technical or self.tenant
+
+
+def suspended_tenants(env: Mapping[str, str]) -> frozenset[bytes]:
+    """Tenants with tenants[].suspended in the chart (#4390): a JSON list of UUIDs."""
+    return frozenset(UUID(value).bytes for value in json.loads(env.get("INSIGHT_SUSPENDED_TENANTS") or "[]"))
 
 
 def read(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> Suspension:
@@ -46,7 +57,7 @@ def read(connection: pymysql.Connection, tenant: bytes, connector: str, source_i
             (tenant, connector, source_id),
         )
         manual, legacy, technical, choice = cursor.fetchone()
-    return Suspension(bool(manual), bool(legacy), bool(technical), choice)
+    return Suspension(bool(manual), bool(legacy), bool(technical), choice, tenant in suspended_tenants(os.environ))
 
 
 def catalog_generation(connection: pymysql.Connection) -> str | None:

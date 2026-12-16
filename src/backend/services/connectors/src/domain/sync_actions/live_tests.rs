@@ -385,3 +385,52 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_suspended_tenant_gets_paused_and_another_tenant_starts_its_sync() -> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let neighbour = "20000000-0000-4000-8000-000000000002";
+    let runs = Workflows::default();
+    let (mut cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT, neighbour]).await?;
+    cluster.suspended_tenants = Arc::new([Uuid::parse_str(TENANT)?].into_iter().collect());
+    let warehouse = Mock::new();
+    let app = register_routes(
+        Router::new(),
+        &OpenApiRegistryImpl::new(),
+        Arc::new(AppState {
+            identity: IdentityClient::new(&url)?,
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                warehouse.url(),
+                "example",
+            )),
+            schedule_slots: tokio::sync::Semaphore::new(2),
+            ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
+            cluster,
+            db: db.clone(),
+        }),
+    );
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let paused = request_as(&app, TENANT, START, Uuid::now_v7(), Value::Null).await?;
+    assert_eq!(paused.0, StatusCode::CONFLICT, "{paused:?}");
+    assert!(runs.lock().await.is_empty());
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let key = Uuid::now_v7();
+    let started = request_as(&app, neighbour, START, key, Value::Null).await?;
+    assert_eq!(started.0, StatusCode::ACCEPTED, "{started:?}");
+    let run = runs.lock().await[&format!("manual-sync-{}", key.simple())].clone();
+    assert_eq!(
+        run["metadata"]["labels"]["insight.cyberfabric.com/tenant"],
+        neighbour
+    );
+    server.abort();
+    Ok(())
+}

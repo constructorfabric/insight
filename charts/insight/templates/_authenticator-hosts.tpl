@@ -5,8 +5,10 @@
 insight.authenticatorHosts returns the authenticator idp.hosts map as JSON:
 one entry per `tenants` entry, keyed by the tenant host without
 its port. Each entry names the issuer of the tenant realm, the callback on the
-tenant host and the tenant UUID. The authenticator refuses a sign-in whose
-token tenant is not the tenant of the host. Empty map: no tenants.
+tenant host and the tenant UUID; a suspended tenant also gets suspended: true.
+The authenticator refuses a sign-in whose token tenant is not the tenant of
+the host, and every sign-in and token of a suspended tenant. Empty map: no
+tenants.
 */}}
 {{- define "insight.authenticatorHosts" -}}
 {{- $tenants := include "insight.tenants" . | fromYamlArray -}}
@@ -24,6 +26,9 @@ token tenant is not the tenant of the host. Empty map: no tenants.
         "client_id" "insight-authenticator"
         "redirect_uri" (printf "https://%s/auth/callback" $t.host)
         "tenant_id" $t.tenantId -}}
+  {{- if $t.suspended -}}
+    {{- $_ := set $entry "suspended" true -}}
+  {{- end -}}
   {{- $secretEnv := $t.clientSecretEnv | default "INSIGHT_AUTHENTICATOR_CLIENT_SECRET" -}}
   {{- if ne $secretEnv "INSIGHT_AUTHENTICATOR_CLIENT_SECRET" -}}
     {{- $fromSecret := false -}}

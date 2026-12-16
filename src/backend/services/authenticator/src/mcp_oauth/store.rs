@@ -216,6 +216,29 @@ impl McpOAuthStore {
         Ok(rotated == 1)
     }
 
+    /// Deletes every MCP refresh grant of the tenant. A grant that does not parse stays:
+    /// the refresh path deletes it.
+    pub async fn delete_tenant_refresh_grants(
+        &self,
+        tenant_id: uuid::Uuid,
+    ) -> Result<u64, McpOAuthStoreError> {
+        let mut conn = self.conn.clone();
+        let keys = crate::session::scan_keys(&mut conn, &refresh_key("*")).await?;
+        let mut deleted = 0u64;
+        for key in &keys {
+            let Some(raw) = conn.get::<_, Option<String>>(key).await? else {
+                continue;
+            };
+            let Ok(grant) = serde_json::from_str::<RefreshGrant>(&raw) else {
+                continue;
+            };
+            if grant.tenant_id == tenant_id {
+                deleted += conn.del::<_, u64>(key).await?;
+            }
+        }
+        Ok(deleted)
+    }
+
     async fn set_json_ex<T: serde::Serialize>(
         &self,
         key: String,

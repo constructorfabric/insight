@@ -46,6 +46,8 @@ impl Gear for ConnectorsGear {
         cluster.airbyte_namespace = config.airbyte_namespace;
         cluster.airbyte_placement = config.airbyte_placement;
         cluster.airbyte_reader = config.airbyte_reader;
+        cluster.suspended_tenants =
+            std::sync::Arc::new(config.suspended_tenants.into_iter().collect());
         let audit = insight_audit::Emitter::start(api::AUDIT_SERVICE, &config.audit)?;
         let state = api::AppState {
             audit,

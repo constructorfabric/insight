@@ -137,6 +137,7 @@ data:
             brokers: {{ .Values.audit.brokers | default "" | quote }}
             retention_ms: {{ .Values.audit.topicRetentionMs | int64 }}
             replication_factor: {{ .Values.audit.topicReplicationFactor | int }}
+          suspended_tenants: {{ .Values.suspendedTenants | default list | toJson }}
           {{- if .Values.cluster.enabled }}
           tenant_id: {{ required "tenantId is required" .Values.tenantId | quote }}
           {{- end }}

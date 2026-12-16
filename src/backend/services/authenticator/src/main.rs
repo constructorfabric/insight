@@ -21,6 +21,7 @@ mod ratelimit;
 mod refresher;
 mod service_token;
 mod session;
+mod suspension;
 
 // System gears — linked via inventory for the REST host + auth pipeline.
 use api_gateway as _;

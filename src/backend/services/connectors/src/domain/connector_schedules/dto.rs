@@ -83,7 +83,10 @@ pub(crate) struct ScheduleResponse {
 )]
 pub(crate) struct SuspensionState {
     pub manual: bool,
+    /// The platform pauses the schedule during a connector cutover.
     pub technical: bool,
+    /// The tenant is suspended in the chart (`tenants[].suspended`).
+    pub tenant: bool,
     pub legacy: bool,
     pub etag: String,
     pub pending: bool,
