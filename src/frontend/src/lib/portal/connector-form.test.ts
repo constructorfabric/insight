@@ -6,14 +6,17 @@ import type {
   ConnectorInstance,
 } from "@/api/connector-instances-client";
 import { ConnectorsApiError } from "@/api/connectors-client";
+import i18n from "@/i18n";
 
 import {
   createFields,
   initialDrafts,
+  limitProblems,
   orderedFields,
   patchFields,
   saveRefusal,
   type Drafts,
+  type FieldDraft,
 } from "./connector-form";
 
 const field = (
@@ -142,6 +145,80 @@ describe("createFields", () => {
       note: " as typed ",
     });
   });
+});
+
+describe("limitProblems", () => {
+  const LIMITED: CatalogEntry = {
+    ...ENTRY,
+    fields: [
+      field("size", { type: "integer", minimum: 1, maximum: 300 }),
+      field("domain", {
+        min_length: 3,
+        max_length: 5,
+        pattern: "[a-z\\-]+",
+      }),
+      field("key", { secret: true, max_length: 4 }),
+      field("orgs", { type: "array", min_items: 2, max_items: 3 }),
+    ],
+  };
+  const check = (key: string, draft: FieldDraft) =>
+    limitProblems(i18n.t, LIMITED, {
+      ...initialDrafts(LIMITED),
+      [key]: draft,
+    })[key];
+  const text = (value: string): FieldDraft => ({ kind: "text", value });
+  const list = (...value: string[]): FieldDraft => ({ kind: "list", value });
+  const secret = (value: string): FieldDraft => ({
+    kind: "secret",
+    set: true,
+    action: { kind: "replace", value },
+  });
+
+  it.each([
+    ["size", { kind: "number", value: "0" }, "Enter a number of 1 or more."],
+    [
+      "size",
+      { kind: "number", value: "301" },
+      "Enter a number of 300 or less.",
+    ],
+    ["domain", text("ab"), "Enter 3 characters or more."],
+    ["domain", text("abcdef"), "Enter 5 characters or fewer."],
+    [
+      "domain",
+      text("ab_c"),
+      "Enter a value in the form that the connector accepts.",
+    ],
+    [
+      "domain",
+      text("abc\nd"),
+      "Enter a value in the form that the connector accepts.",
+    ],
+    ["key", secret("12345"), "Enter 4 characters or fewer."],
+    ["orgs", list("a"), "Enter 2 items or more."],
+    ["orgs", list("a", "b", "c", "d"), "Enter 3 items or fewer."],
+  ] satisfies [string, FieldDraft, string][])(
+    "refuses %s = %j past its limit",
+    (key, draft, problem) => {
+      expect(check(key, draft)).toBe(problem);
+    }
+  );
+
+  it.each([
+    ["size", { kind: "number", value: "300" }],
+    ["size", { kind: "number", value: "" }],
+    ["domain", text("a-b")],
+    ["key", secret("\u{1F600}\u{1F600}\u{1F600}\u{1F600}")],
+    ["domain", text("  ")],
+    ["key", secret("1234")],
+    ["key", { kind: "secret", set: true, action: { kind: "keep" } }],
+    ["orgs", list("a", "b", "c")],
+    ["orgs", list()],
+  ] satisfies [string, FieldDraft][])(
+    "accepts %s = %j inside its limits or left empty",
+    (key, draft) => {
+      expect(check(key, draft)).toBeUndefined();
+    }
+  );
 });
 
 describe("patchFields", () => {

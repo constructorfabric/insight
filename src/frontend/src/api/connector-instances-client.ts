@@ -17,6 +17,12 @@ export interface CatalogField {
   format?: string | null;
   pattern?: string | null;
   network?: "url" | "host" | null;
+  minimum?: number;
+  maximum?: number;
+  min_length?: number;
+  max_length?: number;
+  min_items?: number;
+  max_items?: number;
 }
 
 export interface CatalogEntry {

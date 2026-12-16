@@ -137,6 +137,93 @@ export function patchFields(
   return fields;
 }
 
+export function limitProblems(
+  t: TFunction,
+  entry: CatalogEntry,
+  drafts: Drafts
+): Record<string, string> {
+  const problems: Record<string, string> = {};
+  for (const field of entry.fields) {
+    const problem = limitProblem(t, field, drafts[field.key]);
+    if (problem !== null) problems[field.key] = problem;
+  }
+  return problems;
+}
+
+function limitProblem(
+  t: TFunction,
+  field: CatalogField,
+  draft: FieldDraft
+): string | null {
+  switch (draft.kind) {
+    case "number":
+      return draft.value === ""
+        ? null
+        : rangeProblem(t, field, Number(draft.value));
+    case "text":
+    case "date":
+      return textProblem(t, field, draft.value);
+    case "secret":
+      return draft.action.kind === "replace"
+        ? textProblem(t, field, draft.action.value)
+        : null;
+    case "list":
+      return draft.value.length === 0
+        ? null
+        : countProblem(t, field, draft.value.length);
+    case "checkbox":
+      return null;
+  }
+}
+
+function rangeProblem(
+  t: TFunction,
+  { minimum, maximum }: CatalogField,
+  value: number
+): string | null {
+  if (minimum !== undefined && value < minimum)
+    return t("connectors.manage.limits.too_small", { minimum });
+  if (maximum !== undefined && value > maximum)
+    return t("connectors.manage.limits.too_large", { maximum });
+  return null;
+}
+
+function textProblem(
+  t: TFunction,
+  { min_length, max_length, pattern }: CatalogField,
+  text: string
+): string | null {
+  if (text.trim() === "") return null;
+  const length = [...text].length;
+  if (min_length !== undefined && length < min_length)
+    return t("connectors.manage.limits.too_short", { count: min_length });
+  if (max_length !== undefined && length > max_length)
+    return t("connectors.manage.limits.too_long", { count: max_length });
+  if (pattern && !matchesWhole(pattern, text))
+    return t("connectors.manage.limits.pattern");
+  return null;
+}
+
+function countProblem(
+  t: TFunction,
+  { min_items, max_items }: CatalogField,
+  count: number
+): string | null {
+  if (min_items !== undefined && count < min_items)
+    return t("connectors.manage.limits.too_few", { count: min_items });
+  if (max_items !== undefined && count > max_items)
+    return t("connectors.manage.limits.too_many", { count: max_items });
+  return null;
+}
+
+function matchesWhole(pattern: string, text: string): boolean {
+  try {
+    return new RegExp(`^(?:${pattern})$`, "v").test(text);
+  } catch {
+    return true;
+  }
+}
+
 interface Violation {
   field?: string;
   description?: string;

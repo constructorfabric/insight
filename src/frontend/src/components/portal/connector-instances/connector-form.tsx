@@ -23,6 +23,7 @@ import type {
 import {
   createFields,
   initialDrafts,
+  limitProblems,
   orderedFields,
   patchFields,
   refusalText,
@@ -65,6 +66,11 @@ export function ConnectorForm({
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    const limits = limitProblems(t, entry, drafts);
+    if (Object.keys(limits).length > 0) {
+      setRefusal({ kind: "fields", problems: limits });
+      return;
+    }
     setRefusal(null);
     const displayName = name.trim();
     const write: InstanceWrite = instance

@@ -59,6 +59,35 @@ describe("ConnectorField", () => {
     expect(input).toHaveAccessibleDescription("Read from this date.");
   });
 
+  it.each([
+    {
+      of: field({ min_length: 2, max_length: 8, pattern: "[a-z]+" }),
+      initial: { kind: "text", value: "" },
+      role: "textbox",
+      limits: { minlength: "2", maxlength: "8", pattern: "[a-z]+" },
+    },
+    {
+      of: field({ type: "integer", minimum: 1, maximum: 300 }),
+      initial: { kind: "number", value: "" },
+      role: "spinbutton",
+      limits: { min: "1", max: "300" },
+    },
+  ] satisfies {
+    of: CatalogField;
+    initial: FieldDraft;
+    role: string;
+    limits: Record<string, string>;
+  }[])(
+    "gives the $role input the native limits of the field",
+    ({ of, initial, role, limits }) => {
+      render(<Harness of={of} initial={initial} seen={[]} />);
+
+      const input = screen.getByRole(role, { name: "Example" });
+      for (const [name, value] of Object.entries(limits))
+        expect(input).toHaveAttribute(name, value);
+    }
+  );
+
   it("shows the problem the service named for the field", () => {
     render(
       <Harness

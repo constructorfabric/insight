@@ -98,6 +98,7 @@ export function ConnectorField({
       ) : draft.kind === "secret" ? (
         <SecretInput
           {...control}
+          {...nativeLimits(field)}
           autoFocus={chosen}
           draft={draft}
           onChange={choose}
@@ -105,6 +106,7 @@ export function ConnectorField({
       ) : (
         <Input
           {...control}
+          {...nativeLimits(field)}
           type={INPUT_TYPE[draft.kind]}
           inputMode={draft.kind === "number" ? "numeric" : undefined}
           value={draft.value}
@@ -119,6 +121,18 @@ export function ConnectorField({
 }
 
 const INPUT_TYPE = { text: "text", date: "date", number: "number" } as const;
+
+type NativeLimits = ReturnType<typeof nativeLimits>;
+
+function nativeLimits(field: CatalogField) {
+  return {
+    min: field.minimum,
+    max: field.maximum,
+    minLength: field.min_length,
+    maxLength: field.max_length,
+    pattern: field.pattern ?? undefined,
+  };
+}
 
 function Help({
   id,
@@ -143,11 +157,12 @@ function SecretInput({
   draft,
   onChange,
   ...control
-}: Control & {
-  autoFocus: boolean;
-  draft: Draft<"secret">;
-  onChange: (draft: FieldDraft) => void;
-}) {
+}: Control &
+  NativeLimits & {
+    autoFocus: boolean;
+    draft: Draft<"secret">;
+    onChange: (draft: FieldDraft) => void;
+  }) {
   const { t } = useTranslation();
   const value = draft.action.kind === "replace" ? draft.action.value : "";
   const choose = (action: SecretAction) => onChange({ ...draft, action });
