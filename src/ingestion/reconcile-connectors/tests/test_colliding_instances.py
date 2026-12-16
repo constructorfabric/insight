@@ -1,10 +1,10 @@
 """Two instances that name one CronWorkflow stop the connector, not the tick.
 
-The instance label drops a source id's repeat of its connector, so `main` and
-`claude-team-main` collapse onto the same name. Applied one after the other,
-both applies succeed and the second replaces the first's schedule under the same
-object: the connector reads as scheduled while one of its instances has silently
-stopped syncing.
+The name holds a 10-character prefix of a hash of the instance, so two
+instances can collide. Applied one after the other, both applies succeed and
+the second replaces the first's schedule under the same object: the connector
+reads as scheduled while one of its instances has silently stopped syncing.
+The tests force a collision with a constant key.
 
 A guard that is only defined is not a guard. What is pinned here is that it runs
 across a connector's whole instance set BEFORE any instance of it is applied,
@@ -40,7 +40,10 @@ _reconcile_one_connector()          { printf 'RECONCILE %s %s\\n' "$1" "$8" >> "
 """
 
 
-def run_tick(rows: list[str], tmp_path: Path) -> tuple[int, list[str], str]:
+COLLIDING_KEY = "argo_instance_key() { printf 0000000000; }"
+
+
+def run_tick(rows: list[str], tmp_path: Path, stubs: str = "") -> tuple[int, list[str], str]:
     calls = tmp_path / "calls"
     # The plan reaches bash through `printf '%b'`, so its tabs travel as the
     # two characters `\t` and are interpreted there.
@@ -54,6 +57,7 @@ def run_tick(rows: list[str], tmp_path: Path) -> tuple[int, list[str], str]:
     export CALLS="{calls}"
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {stubs}
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ printf '%b\\n' '{plan}'; }}
     reconcile_run 0 1 0 "" ""
@@ -66,12 +70,13 @@ def run_tick(rows: list[str], tmp_path: Path) -> tuple[int, list[str], str]:
 class TestACollapsedPairIsRefusedBeforeAnythingIsApplied:
     def test_neither_instance_reaches_the_loop(self, tmp_path: Path) -> None:
         code, calls, stderr = run_tick(
-            [plan_row("claude-team", "main", "secret-a"), plan_row("claude-team", "claude-team-main", "secret-b")],
+            [plan_row("claude-team", "main", "secret-a"), plan_row("claude-team", "claude-team-second", "secret-b")],
             tmp_path,
+            COLLIDING_KEY,
         )
 
         assert "RECONCILE claude-team main" not in calls
-        assert "RECONCILE claude-team claude-team-main" not in calls
+        assert "RECONCILE claude-team claude-team-second" not in calls
         assert code == 2, "the connector must be reported failed, not quietly skipped"
         assert "both name their CronWorkflow" in stderr
 
@@ -81,10 +86,11 @@ class TestACollapsedPairIsRefusedBeforeAnythingIsApplied:
         code, calls, _ = run_tick(
             [
                 plan_row("claude-team", "main", "secret-a"),
-                plan_row("claude-team", "claude-team-main", "secret-b"),
+                plan_row("claude-team", "claude-team-second", "secret-b"),
                 plan_row("gitlab", "gitlab-main", "secret-c"),
             ],
             tmp_path,
+            COLLIDING_KEY,
         )
 
         assert "RECONCILE gitlab gitlab-main" in calls
@@ -110,6 +116,15 @@ class TestDistinctInstancesAreLeftAlone:
             "PRUNE",
             "GC",
         ]
+
+    def test_a_source_id_that_repeats_the_connector_does_not_collide_with_main(self, tmp_path: Path) -> None:
+        code, calls, stderr = run_tick(
+            [plan_row("claude-team", "claude-team-main", "secret-a"), plan_row("claude-team", "main", "secret-b")],
+            tmp_path,
+        )
+
+        assert code == 0, stderr
+        assert calls == ["RECONCILE claude-team claude-team-main", "RECONCILE claude-team main", "PRUNE", "GC"]
 
     def test_a_descriptor_with_no_secret_is_not_a_collision(self, tmp_path: Path) -> None:
         """Its three instance columns are empty, and two empty source ids are

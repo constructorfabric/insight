@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::dto::{InheritedSchedule, LiveSchedule, ScheduleOrigin};
-use super::{Error, Instance, Resources, resources, validation::Crons};
+use super::{Error, Instance, Resources, Tenant, resources, validation::Crons};
 
 #[cfg(test)]
 mod tests;
@@ -18,7 +18,7 @@ pub(crate) fn identity_matches(
     object: &DynamicObject,
     instance: &Instance,
     namespace: &str,
-    tenant_id: &str,
+    tenant: Tenant,
 ) -> bool {
     let metadata = &object.metadata;
     let Some(labels) = &metadata.labels else {
@@ -38,7 +38,7 @@ pub(crate) fn identity_matches(
         .iter()
         .filter(|p| p["name"] == "insight_source_id")
         .collect();
-    metadata.name.as_deref() == instance.workflow_name(tenant_id).ok().as_deref()
+    metadata.name.as_deref() == instance.workflow_name(tenant).ok().as_deref()
         && metadata.namespace.as_deref() == Some(namespace)
         && labels
             .get("insight.cyberfabric.com/connector")
@@ -47,7 +47,7 @@ pub(crate) fn identity_matches(
         && labels
             .get("insight.cyberfabric.com/tenant")
             .map(String::as_str)
-            == Some(tenant_id)
+            == Some(tenant.to_string().as_str())
         && labels
             .get("app.kubernetes.io/component")
             .map(String::as_str)

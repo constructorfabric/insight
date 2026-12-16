@@ -201,8 +201,12 @@ class ApiClient:
     def _transport(self) -> httpx.Client:
         import httpx
 
+        from .transport import RetryResetTransport
+
         if self._http is None:
-            self._http = httpx.Client(timeout=self.timeout_s, follow_redirects=False)
+            self._http = httpx.Client(
+                timeout=self.timeout_s, follow_redirects=False, transport=RetryResetTransport()
+            )
             atexit.register(self._http.close)
         return self._http
 

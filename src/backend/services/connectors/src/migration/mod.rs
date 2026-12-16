@@ -4,6 +4,7 @@ mod m20261124_000001_ingestion_history;
 mod m20261125_000001_history_retention;
 mod m20261130_000001_connector_suspensions;
 pub(crate) mod m20261211_000001_connector_tenant;
+mod m20261216_000001_ingestion_runs_tenant;
 
 use sea_orm_migration::prelude::*;
 
@@ -19,6 +20,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261125_000001_history_retention::Migration),
             Box::new(m20261130_000001_connector_suspensions::Migration),
             Box::new(m20261211_000001_connector_tenant::Migration),
+            Box::new(m20261216_000001_ingestion_runs_tenant::Migration),
         ]
     }
 }

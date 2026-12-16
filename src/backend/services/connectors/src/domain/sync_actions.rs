@@ -88,16 +88,16 @@ async fn submit(
     let name = format!("manual-sync-{}", request_id.simple());
     let label = tenant.to_string();
     if let Some(existing) = tokio::time::timeout(CALL_TIMEOUT, api.get_opt(&name)).await?? {
-        return receipt_for(&existing, instance, &label);
+        return receipt_for(&existing, instance, tenant);
     }
 
-    let cron_name = instance.workflow_name(&label)?;
+    let cron_name = instance.workflow_name(tenant)?;
     let cron = state
         .cluster
         .get(&cron_name)
         .await?
         .ok_or(Error::NotFound)?;
-    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, &label) {
+    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
         return Err(Error::NotFound);
     }
     if connector_schedules::is_paused(&state.db, &state.cluster, tenant, instance).await?
@@ -108,20 +108,20 @@ async fn submit(
     {
         return Err(Error::Paused);
     }
-    if has_active_run(api, instance, &label).await? {
+    if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
 
     let object = manual_workflow(&cron, instance, &name, &cron_name, &label)?;
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
-    receipt_for(&created, instance, &label)
+    receipt_for(&created, instance, tenant)
 }
 
 fn receipt_for(
     object: &DynamicObject,
     instance: &Instance,
-    tenant: &str,
+    tenant: Tenant,
 ) -> Result<Receipt, Error> {
     let run = observer::identify(object).ok_or(Error::InvalidWorkflow)?;
     if run.tenant != tenant || !instance.matches(&run.connector, &run.source) {
@@ -134,7 +134,7 @@ fn receipt_for(
 async fn has_active_run(
     api: &Api<DynamicObject>,
     instance: &Instance,
-    tenant: &str,
+    tenant: Tenant,
 ) -> Result<bool, Error> {
     let mut params = ListParams::default()
         .labels("workflows.argoproj.io/completed!=true")
@@ -244,10 +244,9 @@ pub(crate) async fn cancel(
         .try_acquire()
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
-    let label = tenant.to_string();
-    let name = workflow_name(state, &label, instance, sync_id).await?;
+    let name = workflow_name(state, tenant, instance, sync_id).await?;
     for _ in 0..3 {
-        match cancel_current(&api, &name, &label, instance, sync_id, &request).await {
+        match cancel_current(&api, &name, tenant, instance, sync_id, &request).await {
             Err(Error::Kubernetes(kube::Error::Api(error))) if error.code == 409 => {}
             result => return result,
         }
@@ -258,7 +257,7 @@ pub(crate) async fn cancel(
 async fn cancel_current(
     api: &Api<DynamicObject>,
     name: &str,
-    tenant: &str,
+    tenant: Tenant,
     instance: &Instance,
     sync_id: Uuid,
     request: &CancelRequest,
@@ -293,17 +292,17 @@ async fn cancel_current(
 
 async fn workflow_name(
     state: &AppState,
-    tenant: &str,
+    tenant: Tenant,
     instance: &Instance,
     sync_id: Uuid,
 ) -> Result<String, Error> {
     let row = state.db.query_one_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "SELECT workflow_name FROM ingestion_runs WHERE sync_id=? AND stand=? AND tenant=? AND connector=? AND source_id=?",
+        "SELECT workflow_name FROM ingestion_runs WHERE sync_id=? AND stand=? AND insight_tenant_id=? AND connector=? AND source_id=?",
         [
             sync_id.to_string().into(),
             state.cluster.namespace.as_str().into(),
-            tenant.into(),
+            tenant.id().into(),
             instance.connector().into(),
             instance.source_id().into(),
         ],
