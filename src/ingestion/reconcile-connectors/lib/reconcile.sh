@@ -1988,9 +1988,9 @@ reconcile_check_instance() {
 
 # reconcile__check_needed <source_name> <cfg_hash>
 # Returns 0 when the source has no connection or its cfg-hash tag differs,
-# 1 when the connection holds this config, 2 when Airbyte could not be read.
+# 1 when the connection holds this config, 2 when a read or the comparison failed.
 reconcile__check_needed() {
-  local source_name="$1" cfg_hash="$2" workspace_id sources source_id connections connection
+  local source_name="$1" cfg_hash="$2" workspace_id sources source_id connections connection drift
   workspace_id="$(ab_workspace_id)" || return 2
   sources="$(ab_list_sources "${workspace_id}")" || return 2
   source_id="$(jq -r --arg name "${source_name}" 'first(.[] | select(.name == $name) | .sourceId) // ""' \
@@ -2000,8 +2000,13 @@ reconcile__check_needed() {
   connection="$(python3 "${_RECONCILE_PY_DIR}/select_connections_by_source.py" "${source_id}" \
     <<<"${connections}")" || return 2
   [[ -n "${connection}" ]] || return 0
-  [[ "$(python3 "${_RECONCILE_PY_DIR}/tag_drift_check.py" \
-        "$(jq -c '.tags // []' <<<"${connection%%$'\n'*}")" "${cfg_hash}")" == patch_tags ]] || return 1
+  drift="$(python3 "${_RECONCILE_PY_DIR}/tag_drift_check.py" \
+    "$(jq -c '.tags // []' <<<"${connection%%$'\n'*}")" "${cfg_hash}")" || return 2
+  case "${drift}" in
+    patch_tags) return 0 ;;
+    noop) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------

@@ -216,6 +216,18 @@ def test_a_result_the_ledger_did_not_take_leaves_the_label_for_the_next_tick(run
     assert not [call for call in calls if call.startswith("LABEL")]
 
 
+def test_an_unreadable_config_hash_comparison_checks_nothing_and_changes_nothing(run: Run) -> None:
+    run.airbyte(source=True)
+    failing_drift = """
+    python3() { [[ "$1" != *tag_drift_check.py ]] || return 1; command python3 "$@"; }
+    """
+
+    code, calls = run(stubs=failing_drift)
+
+    assert code == 1
+    assert calls == []
+
+
 def test_a_failed_provisioning_records_a_failure_and_clears_the_applied_revision(run: Run) -> None:
     run.airbyte(source=True)
     run.cronworkflow("4711")
