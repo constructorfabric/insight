@@ -4,7 +4,6 @@ use anyhow::Context as _;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::audit::AuditEmitter;
 use crate::config::AuthenticatorConfig;
 use crate::session::{NewSession, SessionManager, SessionRecord};
 
@@ -14,7 +13,7 @@ pub(crate) async fn state(cfg: AuthenticatorConfig) -> anyhow::Result<Arc<AppSta
         &url,
         "http://127.0.0.1:9",
         cfg,
-        AuditEmitter::disabled(),
+        insight_audit::Emitter::disabled(crate::gear::AUDIT_SERVICE),
         None,
     )
     .await

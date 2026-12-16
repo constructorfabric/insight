@@ -177,24 +177,6 @@ impl Default for ServiceTokensConfig {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct AuditConfig {
-    pub brokers: String,
-    pub topic: String,
-    pub retention_ms: u64,
-}
-
-impl Default for AuditConfig {
-    fn default() -> Self {
-        Self {
-            brokers: String::new(),
-            topic: "insight.audit.events".to_owned(),
-            retention_ms: 86_400_000,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
 pub struct RateLimitConfig {
     pub login_state_max: u64,
     pub refresh_burst: u32,
@@ -264,7 +246,7 @@ pub struct AuthenticatorConfig {
     pub csrf_origins: Vec<String>,
     pub janitor_interval_seconds: u64,
     pub rate_limit: RateLimitConfig,
-    pub audit: AuditConfig,
+    pub audit: insight_audit::AuditConfig,
     pub backchannel_clock_skew_seconds: u64,
     pub backchannel_token_max_age_seconds: u64,
     pub admin_revoke_roles: Vec<String>,
@@ -389,7 +371,7 @@ impl Default for AuthenticatorConfig {
             csrf_origins: Vec::new(),
             janitor_interval_seconds: 30,
             rate_limit: RateLimitConfig::default(),
-            audit: AuditConfig::default(),
+            audit: insight_audit::AuditConfig::default(),
             backchannel_clock_skew_seconds: 60,
             backchannel_token_max_age_seconds: 300,
             admin_revoke_roles: vec!["session_admin".to_owned()],

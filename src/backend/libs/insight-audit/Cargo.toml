@@ -1,0 +1,30 @@
+[package]
+name = "insight-audit"
+version = "0.1.0"
+description = "Audit event envelope v1 and the fire-and-forget producer to the platform Redpanda audit topic"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+chrono = { workspace = true }
+opentelemetry = { workspace = true }
+rdkafka = { version = "0.39", features = ["cmake-build", "tokio"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+toolkit-security = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

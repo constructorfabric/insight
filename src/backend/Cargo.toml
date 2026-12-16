@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "libs/insight-audit",
     "libs/insight-clickhouse",
     "libs/insight-external-sources",
     "libs/insight-http-client",
@@ -138,6 +139,7 @@ insight-external-sources = { path = "libs/insight-external-sources" }
 insight-http-metrics = { path = "libs/insight-http-metrics" }
 insight-http-retry-after = { path = "libs/insight-http-retry-after" }
 insight-http-client = { path = "libs/insight-http-client" }
+insight-audit = { path = "libs/insight-audit" }
 insight-log-context = { path = "libs/insight-log-context" }
 insight-migration = { path = "libs/insight-migration" }
 insight-openapi = { path = "libs/insight-openapi" }

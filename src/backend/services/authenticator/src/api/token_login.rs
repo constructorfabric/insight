@@ -6,17 +6,17 @@ use axum::http::header::{AUTHORIZATION, CACHE_CONTROL};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum_extra::extract::cookie::CookieJar;
+use insight_audit::{Actor, Outcome};
 
 use super::AppState;
 use super::error::OidcError;
 use super::handlers::{
-    ClientInfo, MAX_HOST_CHARS, SessionIdentity, build_response, correlation_id, internal_problem,
+    ClientInfo, MAX_HOST_CHARS, SessionIdentity, build_response, internal_problem, login_audit,
     mint_and_store_session, request_host, revoke_presented_session, sanitize_for_log,
     unauthenticated,
 };
 use crate::api_tokens::TokenHolder;
 use crate::api_tokens::exchange::{Rejected, authenticate};
-use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 use crate::cookie;
 
 const LOGIN_METHOD: &str = "api_token";
@@ -81,20 +81,20 @@ async fn sign_in(
         Err(e) => return internal_problem("create_session", &e),
     };
 
-    state.audit.emit(AuditEvent {
-        action: AuditAction::Login,
-        outcome: AuditOutcome::Success,
-        tenant_id: identity.tenant_id,
-        actor_person_id: identity.person_id,
-        actor_ip: client.ip,
-        actor_user_agent: client.user_agent,
-        correlation_id: correlation_id(headers),
-        resource_type: "session",
-        resource_id: session_id,
-        details: serde_json::json!({
+    state.audit.emit_for(holder.tenant_id, |tenant| {
+        let actor = Actor::person(&identity.person_id);
+        login_audit(
+            tenant,
+            Outcome::Success,
+            actor,
+            &client,
+            headers,
+            &session_id,
+        )
+        .details(serde_json::json!({
             "method": LOGIN_METHOD,
             "token_id": holder.token_id,
-        }),
+        }))
     });
     let jar = jar.add(cookie::session_cookie(
         &token,
@@ -131,23 +131,18 @@ fn audit_failure(
     holder: Option<&TokenHolder>,
     reason: &'static str,
 ) {
+    let Some(holder) = holder else { return };
     let host = sanitize_for_log(&request_host(headers), MAX_HOST_CHARS);
     let client = ClientInfo::from_headers(headers);
-    state.audit.emit(AuditEvent {
-        action: AuditAction::Login,
-        outcome: AuditOutcome::Failure,
-        tenant_id: holder.map(|h| h.tenant_id.to_string()).unwrap_or_default(),
-        actor_person_id: holder.map(|h| h.person_id.to_string()).unwrap_or_default(),
-        actor_ip: client.ip,
-        actor_user_agent: client.user_agent,
-        correlation_id: correlation_id(headers),
-        resource_type: "session",
-        resource_id: String::new(),
-        details: serde_json::json!({
-            "method": LOGIN_METHOD,
-            "reason": reason,
-            "host": host,
-        }),
+    state.audit.emit_for(holder.tenant_id, |tenant| {
+        let actor = Actor::person(holder.person_id.to_string());
+        login_audit(tenant, Outcome::Failure, actor, &client, headers, "").details(
+            serde_json::json!({
+                "method": LOGIN_METHOD,
+                "reason": reason,
+                "host": host,
+            }),
+        )
     });
 }
 

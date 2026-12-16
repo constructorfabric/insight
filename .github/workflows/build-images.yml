@@ -245,6 +245,7 @@ jobs:
               - 'src/backend/Dockerfile'
               - 'src/backend/.dockerignore'
               - 'src/backend/libs/authenticator-sdk/**'
+              - 'src/backend/libs/insight-audit/**'
               - 'src/backend/libs/insight-print-config/**'
               - 'src/backend/Cargo.toml'
               - 'src/backend/Cargo.lock'

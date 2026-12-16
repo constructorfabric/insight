@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
+use insight_audit::{Action, Actor, Emitter, Event, Outcome, Target, TenantId};
 use sea_orm::DatabaseConnection;
 use secrecy::{ExposeSecret as _, SecretString};
 use tokio::sync::Semaphore;
@@ -14,7 +15,6 @@ use super::api::has_admin_role;
 use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, X_GATEWAY_TENANT, build_response, cache_control_for};
-use crate::audit::{AuditAction, AuditEmitter, AuditEvent, AuditOutcome};
 use crate::config::AuthenticatorConfig;
 use crate::identity::PersonResolver;
 use crate::jwt::{GatewayClaims, KeyStore};
@@ -76,7 +76,7 @@ pub(crate) struct ExchangeEnv<'a> {
     pub(crate) keystore: &'a KeyStore,
     pub(crate) cfg: &'a AuthenticatorConfig,
     pub(crate) resolver: &'a dyn PersonResolver,
-    pub(crate) audit: &'a AuditEmitter,
+    pub(crate) audit: &'a Emitter,
     pub(crate) correlation_id: &'a str,
 }
 
@@ -173,9 +173,9 @@ async fn exchange(
         Audience::Gateway => {
             tracing::debug!(person_id = %holder.person_id, "personal API token exchanged");
         }
-        Audience::Mcp(_) => env
-            .audit
-            .emit(mcp_token_audit(&holder, &claims, env.correlation_id)),
+        Audience::Mcp(_) => env.audit.emit_for(holder.tenant_id, |tenant| {
+            mcp_token_audit(tenant, &holder, &claims, env.correlation_id)
+        }),
     }
     Ok(Exchanged {
         jwt,
@@ -185,30 +185,28 @@ async fn exchange(
 }
 
 fn mcp_token_audit(
+    tenant: TenantId,
     holder: &TokenHolder,
     claims: &GatewayClaims,
     correlation_id: &str,
-) -> AuditEvent {
+) -> Event {
     tracing::info!(
         target: "audit",
-        event = AuditAction::McpTokenIssued.as_str(),
+        event = Action::McpTokenIssued.as_str(),
         token_id = %holder.token_id,
         person_id = %holder.person_id,
         resource = %claims.aud,
         "personal API token exchanged for an MCP access token"
     );
-    AuditEvent {
-        action: AuditAction::McpTokenIssued,
-        outcome: AuditOutcome::Success,
-        tenant_id: holder.tenant_id.to_string(),
-        actor_person_id: holder.person_id.to_string(),
-        actor_ip: String::new(),
-        actor_user_agent: String::new(),
-        correlation_id: correlation_id.to_owned(),
-        resource_type: "api_token",
-        resource_id: holder.token_id.to_string(),
-        details: serde_json::json!({ "resource": claims.aud }),
-    }
+    Event::new(
+        tenant,
+        Action::McpTokenIssued,
+        Outcome::Success,
+        Actor::person(holder.person_id.to_string()),
+        Target::new("api_token", holder.token_id.to_string()),
+    )
+    .request_id(correlation_id)
+    .details(serde_json::json!({ "resource": claims.aud }))
 }
 
 fn claims_for(

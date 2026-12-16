@@ -141,6 +141,8 @@ data:
           audit:
             brokers: {{ .Values.audit.brokers | quote }}
             topic: {{ .Values.audit.topic | quote }}
+            retention_ms: {{ .Values.audit.retentionMs | int64 }}
+            replication_factor: {{ .Values.audit.replicationFactor | int }}
           # CSRF Origin-allowlist fallback for state-changing /auth/* requests;
           # empty = fail closed (X-CSRF-Token required).
           {{- with .Values.csrfOrigins }}

@@ -5,6 +5,7 @@ use axum::extract::{Extension, Path, Query};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
+use insight_audit::{Action, Actor, Event, Outcome, Target, TenantId};
 use sea_orm::{DatabaseConnection, DbErr};
 use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,6 @@ use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
 use crate::api::handlers::correlation_id;
-use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -160,7 +160,7 @@ pub async fn create_api_token(
         &state,
         &ctx,
         &headers,
-        AuditAction::ApiTokenCreated,
+        Action::ApiTokenCreated,
         minted.token_id,
         serde_json::json!({ "scopes": scope_names(&scopes) }),
     );
@@ -200,7 +200,7 @@ pub async fn revoke_api_token(
         &state,
         &ctx,
         &headers,
-        AuditAction::ApiTokenRevoked,
+        Action::ApiTokenRevoked,
         token_id,
         details,
     );
@@ -249,7 +249,7 @@ fn record(
     state: &AppState,
     ctx: &SecurityContext,
     headers: &HeaderMap,
-    action: AuditAction,
+    action: Action,
     token_id: Uuid,
     details: serde_json::Value,
 ) {
@@ -260,30 +260,28 @@ fn record(
         person_id = %ctx.subject_id(),
         "personal API token changed"
     );
-    state
-        .audit
-        .emit(token_audit(action, ctx, token_id, details, headers));
+    state.audit.emit_for(ctx, |tenant| {
+        token_audit(tenant, action, ctx, token_id, details, headers)
+    });
 }
 
 fn token_audit(
-    action: AuditAction,
+    tenant: TenantId,
+    action: Action,
     ctx: &SecurityContext,
     token_id: Uuid,
     details: serde_json::Value,
     headers: &HeaderMap,
-) -> AuditEvent {
-    AuditEvent {
+) -> Event {
+    Event::new(
+        tenant,
         action,
-        outcome: AuditOutcome::Success,
-        tenant_id: ctx.subject_tenant_id().to_string(),
-        actor_person_id: ctx.subject_id().to_string(),
-        actor_ip: String::new(),
-        actor_user_agent: String::new(),
-        correlation_id: correlation_id(headers),
-        resource_type: "api_token",
-        resource_id: token_id.to_string(),
-        details,
-    }
+        Outcome::Success,
+        Actor::from_context(ctx),
+        Target::new("api_token", token_id.to_string()),
+    )
+    .request_id(&correlation_id(headers))
+    .details(details)
 }
 
 async fn authorize<'a>(
@@ -374,37 +372,55 @@ mod tests {
     use toolkit_security::SecurityContext;
     use uuid::Uuid;
 
-    use super::{AuditAction, AuditOutcome, CreatedApiToken, token_audit};
+    use insight_audit::{Action, Outcome, SubjectType, TenantId};
+
+    use super::{CreatedApiToken, token_audit};
 
     #[test]
     fn a_token_audit_event_names_the_token_the_owner_and_the_tenant()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (tenant, admin, token_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-        let ctx = SecurityContext::builder()
-            .subject_id(admin)
-            .subject_type("user")
-            .subject_tenant_id(tenant)
-            .build()?;
         let mut headers = HeaderMap::new();
         headers.insert("x-correlation-id", HeaderValue::from_static("corr-7"));
-
         let details = json!({ "reason": "superseded" });
-        let event = token_audit(
-            AuditAction::ApiTokenRevoked,
-            &ctx,
-            token_id,
-            details.clone(),
-            &headers,
-        );
 
-        assert_eq!(event.action, AuditAction::ApiTokenRevoked);
-        assert_eq!(event.outcome, AuditOutcome::Success);
-        assert_eq!(event.tenant_id, tenant.to_string());
-        assert_eq!(event.actor_person_id, admin.to_string());
-        assert_eq!(event.correlation_id, "corr-7");
-        assert_eq!(event.resource_type, "api_token");
-        assert_eq!(event.resource_id, token_id.to_string());
-        assert_eq!(event.details, details);
+        let mut tenants_seen = Vec::new();
+        for _ in 0..2 {
+            let (tenant, owner, token_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+            let ctx = SecurityContext::builder()
+                .subject_id(owner)
+                .subject_type("user")
+                .subject_tenant_id(tenant)
+                .build()?;
+
+            let event = token_audit(
+                TenantId::try_from(&ctx)?,
+                Action::ApiTokenRevoked,
+                &ctx,
+                token_id,
+                details.clone(),
+                &headers,
+            )
+            .into_envelope("authenticator", Uuid::now_v7(), chrono::Utc::now());
+
+            assert_eq!(event.action, Action::ApiTokenRevoked);
+            assert_eq!(event.outcome, Outcome::Success);
+            assert_eq!(
+                event.tenant_id.as_uuid(),
+                tenant,
+                "the event keeps its own tenant"
+            );
+            assert_eq!(event.actor.subject_type, SubjectType::Person);
+            assert_eq!(event.actor.id, owner.to_string());
+            assert_eq!(event.request_id, "corr-7");
+            assert_eq!(event.target.target_type, "api_token");
+            assert_eq!(event.target.id, token_id.to_string());
+            assert_eq!(event.details, details);
+            tenants_seen.push(event.tenant_id);
+        }
+        assert_ne!(
+            tenants_seen[0], tenants_seen[1],
+            "two callers of two tenants never share an event tenant"
+        );
         Ok(())
     }
 

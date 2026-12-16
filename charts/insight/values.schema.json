@@ -228,6 +228,14 @@
     "mariadb":    { "$ref": "#/definitions/infraDep" },
     "redis":      { "$ref": "#/definitions/infraDep" },
     "redpanda":   { "$ref": "#/definitions/infraDep" },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topicRetentionMs":       { "type": "integer", "minimum": 0 },
+        "topicReplicationFactor": { "type": "integer", "minimum": 1 }
+      }
+    },
 
     "apiGateway": {
       "allOf": [
