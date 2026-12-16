@@ -151,9 +151,11 @@ impl GearConfig {
         if self.clickhouse_database.trim().is_empty() {
             return Err(config_error("clickhouse_database", "is empty"));
         }
-        if !self.connector_secrets_namespace.bytes().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'
-        }) {
+        if !self
+            .connector_secrets_namespace
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
             return Err(config_error(
                 "connector_secrets_namespace",
                 "must be empty or a namespace name",

@@ -67,7 +67,10 @@ fn permitted_host(host: &str) -> bool {
     }
     // A name with no dot is a cluster-internal service; the reserved suffixes
     // are the ones Kubernetes and mDNS put on the pod's own resolver path.
-    host.contains('.') && !INTERNAL_SUFFIXES.iter().any(|suffix| host.ends_with(suffix))
+    host.contains('.')
+        && !INTERNAL_SUFFIXES
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
 }
 
 // SAFETY: a client connects to an IPv6 literal with a zone id, to IPv4 shorthand

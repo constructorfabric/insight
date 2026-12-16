@@ -17,7 +17,10 @@ fn tenant(id: u128) -> Result<Tenant, &'static str> {
     Tenant::parse(Uuid::from_u128(id)).ok_or("tenant")
 }
 
-fn github(catalog: &ConnectorCatalog, source_id: &str) -> Result<Stored, Box<dyn std::error::Error>> {
+fn github(
+    catalog: &ConnectorCatalog,
+    source_id: &str,
+) -> Result<Stored, Box<dyn std::error::Error>> {
     let entry = catalog.entry("github").ok_or("github")?;
     let form = json!({
         "github_token": TOKEN,
@@ -66,8 +69,13 @@ fn summary(
     }
 }
 
-fn find<'a>(rows: &'a [ConnectorInstance], connector: &str, source_id: &str) -> Option<&'a ConnectorInstance> {
-    rows.iter().find(|row| row.connector == connector && row.source_id == source_id)
+fn find<'a>(
+    rows: &'a [ConnectorInstance],
+    connector: &str,
+    source_id: &str,
+) -> Option<&'a ConnectorInstance> {
+    rows.iter()
+        .find(|row| row.connector == connector && row.source_id == source_id)
 }
 
 #[test]
@@ -75,16 +83,41 @@ fn an_instance_is_pending_until_health_records_it_as_configured() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
     let health = [
-        summary(owner, "github", "configured", true, Some(SyncStatus::Succeeded)),
+        summary(
+            owner,
+            "github",
+            "configured",
+            true,
+            Some(SyncStatus::Succeeded),
+        ),
         summary(owner, "github", "never-ran", true, None),
         summary(owner, "github", "failing", true, Some(SyncStatus::Failed)),
-        summary(owner, "github", "incomplete", true, Some(SyncStatus::Incomplete)),
-        summary(owner, "github", "unconfigured", false, Some(SyncStatus::Succeeded)),
+        summary(
+            owner,
+            "github",
+            "incomplete",
+            true,
+            Some(SyncStatus::Incomplete),
+        ),
+        summary(
+            owner,
+            "github",
+            "unconfigured",
+            false,
+            Some(SyncStatus::Succeeded),
+        ),
     ];
-    let stored = ["configured", "never-ran", "failing", "incomplete", "unconfigured", "new"]
-        .into_iter()
-        .map(|source_id| github(&catalog, source_id))
-        .collect::<Result<Vec<_>, _>>()?;
+    let stored = [
+        "configured",
+        "never-ran",
+        "failing",
+        "incomplete",
+        "unconfigured",
+        "new",
+    ]
+    .into_iter()
+    .map(|source_id| github(&catalog, source_id))
+    .collect::<Result<Vec<_>, _>>()?;
 
     let rows = rows(&catalog, owner, stored, &health);
 
@@ -98,7 +131,11 @@ fn an_instance_is_pending_until_health_records_it_as_configured() -> R {
     ] {
         let row = find(&rows, "github", source_id).ok_or(source_id)?;
         assert_eq!(row.state, state, "{source_id}");
-        assert_eq!(row.reason.is_some(), state == InstanceState::Failing, "{source_id}");
+        assert_eq!(
+            row.reason.is_some(),
+            state == InstanceState::Failing,
+            "{source_id}"
+        );
     }
     Ok(())
 }
@@ -108,7 +145,12 @@ fn a_row_shows_plain_values_and_only_whether_each_secret_is_set() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
 
-    let rows = rows(&catalog, owner, vec![github(&catalog, "github-example")?], &[]);
+    let rows = rows(
+        &catalog,
+        owner,
+        vec![github(&catalog, "github-example")?],
+        &[],
+    );
 
     let row = find(&rows, "github", "github-example").ok_or("row")?;
     assert_eq!(row.revision.as_deref(), Some("7"));
@@ -133,7 +175,12 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
         summary(other, "jira", "other-tenant", true, None),
     ];
 
-    let rows = rows(&catalog, owner, vec![github(&catalog, "github-example")?], &health);
+    let rows = rows(
+        &catalog,
+        owner,
+        vec![github(&catalog, "github-example")?],
+        &health,
+    );
 
     let names: Vec<(&str, &str)> = rows
         .iter()
@@ -141,13 +188,20 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
         .collect();
     assert_eq!(
         names,
-        [("github", "github-example"), ("jira", "jira-main"), ("zoom", "zoom-main")]
+        [
+            ("github", "github-example"),
+            ("jira", "jira-main"),
+            ("zoom", "zoom-main")
+        ]
     );
     let jira = find(&rows, "jira", "jira-main").ok_or("jira")?;
     assert_eq!(jira.managed_by, ManagedBy::Operator);
     assert!(jira.read_only);
     assert_eq!(jira.revision, None);
     assert_eq!(jira.state, InstanceState::Failing);
-    assert_eq!(find(&rows, "zoom", "zoom-main").ok_or("zoom")?.bundled, ["zoom-joined"]);
+    assert_eq!(
+        find(&rows, "zoom", "zoom-main").ok_or("zoom")?.bundled,
+        ["zoom-joined"]
+    );
     Ok(())
 }

@@ -23,8 +23,7 @@ use store::{ConnectorStore, StoreError, Stored, Write};
 
 const INSTANCE_LIMIT: usize = 20;
 const DISPLAY_NAME: &str = "Enter a name of 1 to 100 characters.";
-const SOURCE_ID: &str =
-    "Enter lowercase letters, digits and hyphens, 63 characters or fewer, that start and end with a letter or a digit.";
+const SOURCE_ID: &str = "Enter lowercase letters, digits and hyphens, 63 characters or fewer, that start and end with a letter or a digit.";
 const UNKNOWN_CONNECTOR: &str = "Choose a connector from the catalog.";
 const OPERATOR_ONLY: &str = "Only an operator can add this connector.";
 
@@ -54,7 +53,9 @@ pub(crate) enum Conflict {
     NameInUse,
     #[error("The tenant has the largest number of connector instances it can have.")]
     Limit,
-    #[error("An operator manages this connector instance. Only an operator can change or delete it.")]
+    #[error(
+        "An operator manages this connector instance. Only an operator can change or delete it."
+    )]
     ReadOnly,
 }
 
@@ -96,10 +97,18 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
     let store = caller.store.ok_or(Error::Unavailable)?;
     let stored = store.list(caller.tenant).await?;
     let health = read_health(caller.ledger).await?;
-    Ok(rows::rows(caller.catalog, caller.tenant, stored, &health.summaries))
+    Ok(rows::rows(
+        caller.catalog,
+        caller.tenant,
+        stored,
+        &health.summaries,
+    ))
 }
 
-pub(crate) async fn get(caller: &Caller<'_>, instance: &Instance) -> Result<ConnectorInstance, Error> {
+pub(crate) async fn get(
+    caller: &Caller<'_>,
+    instance: &Instance,
+) -> Result<ConnectorInstance, Error> {
     list(caller)
         .await?
         .into_iter()
@@ -107,12 +116,18 @@ pub(crate) async fn get(caller: &Caller<'_>, instance: &Instance) -> Result<Conn
         .ok_or(Error::NotFound)
 }
 
-pub(crate) async fn create(caller: &Caller<'_>, request: CreateRequest) -> Result<ConnectorInstance, Error> {
+pub(crate) async fn create(
+    caller: &Caller<'_>,
+    request: CreateRequest,
+) -> Result<ConnectorInstance, Error> {
     let form = NewInstance::parse(caller.catalog, &request).map_err(Error::Invalid)?;
     let store = caller.store.ok_or(Error::Unavailable)?;
 
     let existing = list(caller).await?;
-    if existing.iter().any(|row| row.source_id == form.instance.source_id()) {
+    if existing
+        .iter()
+        .any(|row| row.source_id == form.instance.source_id())
+    {
         return Err(Conflict::SourceIdInUse.into());
     }
     if existing.len() >= INSTANCE_LIMIT {
@@ -147,7 +162,12 @@ pub(crate) async fn update(
         .entry(instance.connector())
         .ok_or(Conflict::ReadOnly)?;
 
-    let display_name = DisplayName::parse(patch.display_name.as_deref().unwrap_or(&stored.display_name));
+    let display_name = DisplayName::parse(
+        patch
+            .display_name
+            .as_deref()
+            .unwrap_or(&stored.display_name),
+    );
     let fields = Fields::validate(entry, &stored.data.merged(entry, &patch.fields));
     let (Some(display_name), Ok(fields)) = (&display_name, &fields) else {
         let mut violations = Vec::new();
@@ -176,7 +196,11 @@ pub(crate) async fn update(
     Ok(rows::pending(caller.catalog, changed))
 }
 
-pub(crate) async fn delete(caller: &Caller<'_>, instance: &Instance, revision: &Revision) -> Result<(), Error> {
+pub(crate) async fn delete(
+    caller: &Caller<'_>,
+    instance: &Instance,
+    revision: &Revision,
+) -> Result<(), Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     editable(caller, store, instance).await?;
     store.delete(caller.tenant, instance, revision).await?;
@@ -186,20 +210,32 @@ pub(crate) async fn delete(caller: &Caller<'_>, instance: &Instance, revision: &
 
 /// The Secret of an instance that the API manages. An instance that only an
 /// operator manages is read-only; one of another tenant is not found.
-async fn editable(caller: &Caller<'_>, store: &dyn ConnectorStore, instance: &Instance) -> Result<Stored, Error> {
+async fn editable(
+    caller: &Caller<'_>,
+    store: &dyn ConnectorStore,
+    instance: &Instance,
+) -> Result<Stored, Error> {
     match store.get(caller.tenant, instance).await? {
         Some(stored) if stored.managed_by == ManagedBy::ConnectorsApi => Ok(stored),
         Some(_) => Err(Conflict::ReadOnly.into()),
         None => {
             let listed = list(caller).await?;
-            let known = listed.iter().any(|row| instance.matches(&row.connector, &row.source_id));
-            Err(if known { Conflict::ReadOnly.into() } else { Error::NotFound })
+            let known = listed
+                .iter()
+                .any(|row| instance.matches(&row.connector, &row.source_id));
+            Err(if known {
+                Conflict::ReadOnly.into()
+            } else {
+                Error::NotFound
+            })
         }
     }
 }
 
 async fn submit_run(caller: &Caller<'_>, instance: &Instance) {
-    if let Err(error) = reconcile_run::start(caller.cluster, caller.slots, caller.tenant, instance).await {
+    if let Err(error) =
+        reconcile_run::start(caller.cluster, caller.slots, caller.tenant, instance).await
+    {
         tracing::warn!(
             connector = instance.connector(),
             source_id = instance.source_id(),
@@ -244,7 +280,8 @@ impl NewInstance {
             None => None,
         };
 
-        let (Some(display_name), Some(source_id), Some(fields)) = (display_name, source_id, fields) else {
+        let (Some(display_name), Some(source_id), Some(fields)) = (display_name, source_id, fields)
+        else {
             return Err(violations);
         };
         let instance = Instance::parse(&request.connector, source_id.as_str())
@@ -259,7 +296,10 @@ impl NewInstance {
 
 fn addable<'a>(catalog: &'a ConnectorCatalog, connector: &str) -> Result<&'a CatalogEntry, String> {
     if let Some(main) = catalog.main_of(connector) {
-        return Err(format!("This connector comes with {0}. Add {0}.", main.name));
+        return Err(format!(
+            "This connector comes with {0}. Add {0}.",
+            main.name
+        ));
     }
     let entry = catalog.entry(connector).ok_or(UNKNOWN_CONNECTOR)?;
     if !entry.ui_supported {

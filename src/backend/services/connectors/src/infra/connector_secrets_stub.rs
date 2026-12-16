@@ -36,7 +36,9 @@ pub(crate) struct SecretsStub {
 
 impl std::fmt::Debug for SecretsStub {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("SecretsStub").finish_non_exhaustive()
+        formatter
+            .debug_struct("SecretsStub")
+            .finish_non_exhaustive()
     }
 }
 
@@ -53,8 +55,14 @@ impl SecretsStub {
         let argo = format!("/apis/argoproj.io/v1alpha1/namespaces/{NAMESPACE}");
         let app = Router::new()
             .route(&secrets, get(list).post(create))
-            .route(&format!("{secrets}/{{name}}"), get(read).put(replace).delete(delete))
-            .route(&format!("{argo}/cronworkflows/{{name}}"), get(reconcile_loop))
+            .route(
+                &format!("{secrets}/{{name}}"),
+                get(read).put(replace).delete(delete),
+            )
+            .route(
+                &format!("{argo}/cronworkflows/{{name}}"),
+                get(reconcile_loop),
+            )
             .route(&format!("{argo}/workflows"), axum::routing::post(submit))
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -75,7 +83,8 @@ impl SecretsStub {
     }
 
     pub(crate) fn cluster(&self) -> Cluster {
-        Cluster::new(self.client.clone(), NAMESPACE).with_reconcile_workflow(RECONCILE_LOOP.to_owned())
+        Cluster::new(self.client.clone(), NAMESPACE)
+            .with_reconcile_workflow(RECONCILE_LOOP.to_owned())
     }
 
     pub(crate) async fn secrets(&self) -> Vec<Value> {
@@ -86,7 +95,10 @@ impl SecretsStub {
         let mut state = self.state.lock().await;
         state.version += 1;
         secret["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        let name = secret["metadata"]["name"].as_str().unwrap_or_default().to_owned();
+        let name = secret["metadata"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         state.secrets.insert(name, secret);
     }
 
@@ -115,13 +127,19 @@ struct ListQuery {
 }
 
 fn selected(secret: &Value, selector: &str) -> bool {
-    selector.split(',').filter(|term| !term.is_empty()).all(|term| {
-        let (key, value) = term.split_once('=').unwrap_or((term, ""));
-        secret["metadata"]["labels"][key] == value
-    })
+    selector
+        .split(',')
+        .filter(|term| !term.is_empty())
+        .all(|term| {
+            let (key, value) = term.split_once('=').unwrap_or((term, ""));
+            secret["metadata"]["labels"][key] == value
+        })
 }
 
-async fn list(State(state): State<Arc<Mutex<StubState>>>, Query(query): Query<ListQuery>) -> Json<Value> {
+async fn list(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Query(query): Query<ListQuery>,
+) -> Json<Value> {
     let state = state.lock().await;
     let selector = query.label_selector.unwrap_or_default();
     let items: Vec<Value> = state
@@ -135,15 +153,21 @@ async fn list(State(state): State<Arc<Mutex<StubState>>>, Query(query): Query<Li
 
 async fn read(State(state): State<Arc<Mutex<StubState>>>, Path(name): Path<String>) -> Response {
     let state = state.lock().await;
-    state
-        .secrets
-        .get(&name)
-        .map_or_else(|| status(404, "NotFound"), |secret| Json(secret.clone()).into_response())
+    state.secrets.get(&name).map_or_else(
+        || status(404, "NotFound"),
+        |secret| Json(secret.clone()).into_response(),
+    )
 }
 
-async fn create(State(state): State<Arc<Mutex<StubState>>>, Json(mut secret): Json<Value>) -> Response {
+async fn create(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Json(mut secret): Json<Value>,
+) -> Response {
     let mut state = state.lock().await;
-    let name = secret["metadata"]["name"].as_str().unwrap_or_default().to_owned();
+    let name = secret["metadata"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     if state.secrets.contains_key(&name) {
         return status(409, "AlreadyExists");
     }
@@ -185,7 +209,9 @@ async fn delete(
         return status(404, "NotFound");
     };
     let expected = body.map(|Json(body)| body["preconditions"]["resourceVersion"].clone());
-    if expected.is_some_and(|expected| !expected.is_null() && expected != current["metadata"]["resourceVersion"]) {
+    if expected.is_some_and(|expected| {
+        !expected.is_null() && expected != current["metadata"]["resourceVersion"]
+    }) {
         return status(409, "Conflict");
     }
     let removed = state.secrets.remove(&name).unwrap_or_default();
@@ -207,7 +233,10 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
     .into_response()
 }
 
-async fn submit(State(state): State<Arc<Mutex<StubState>>>, Json(mut workflow): Json<Value>) -> Response {
+async fn submit(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Json(mut workflow): Json<Value>,
+) -> Response {
     let mut state = state.lock().await;
     if state.refuse_workflows {
         return status(403, "Forbidden");

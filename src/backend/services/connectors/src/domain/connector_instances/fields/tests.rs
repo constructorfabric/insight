@@ -69,7 +69,9 @@ fn problems(raw: &Map<String, Value>) -> Result<Vec<String>, Box<dyn std::error:
 fn a_valid_form_is_stored_in_the_string_encoding_reconcile_reads() -> R {
     let entry = entry()?;
 
-    let data = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let data = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
 
     let expected = [
         ("example_domain", "example-domain"),
@@ -93,7 +95,10 @@ fn a_valid_form_is_stored_in_the_string_encoding_reconcile_reads() -> R {
 #[test]
 fn only_the_fields_of_the_catalog_entry_are_accepted() -> R {
     let mut raw = complete();
-    raw.insert("insight_tenant_id".to_owned(), json!("0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"));
+    raw.insert(
+        "insight_tenant_id".to_owned(),
+        json!("0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"),
+    );
     raw.insert("example_unknown".to_owned(), json!("x"));
 
     assert_eq!(problems(&raw)?, ["example_unknown", "insight_tenant_id"]);
@@ -153,7 +158,7 @@ fn a_pattern_a_date_format_and_a_network_address_are_checked() -> R {
         let mut raw = complete();
         raw.insert(key.to_owned(), value.clone());
 
-        assert_eq!(problems(&raw)?, [format!("{key}")], "{key}={value}");
+        assert_eq!(problems(&raw)?, [key], "{key}={value}");
     }
     Ok(())
 }
@@ -166,7 +171,9 @@ fn an_empty_optional_field_is_left_out_of_the_secret() -> R {
     raw.insert("example_project_ids".to_owned(), json!([]));
     raw.insert("example_page_size".to_owned(), Value::Null);
 
-    let data = Fields::validate(&entry, &raw).map_err(|v| format!("{v:?}"))?.encode();
+    let data = Fields::validate(&entry, &raw)
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
 
     for key in ["example_domain", "example_project_ids", "example_page_size"] {
         assert!(!data.entries().contains_key(key), "{key} is stored");
@@ -178,11 +185,16 @@ fn an_empty_optional_field_is_left_out_of_the_secret() -> R {
 fn a_problem_never_repeats_the_value_it_refuses() -> R {
     let entry = entry()?;
     let mut raw = complete();
-    raw.insert("example_url".to_owned(), json!(format!("https://{TOKEN}@10.0.0.5")));
+    raw.insert(
+        "example_url".to_owned(),
+        json!(format!("https://{TOKEN}@10.0.0.5")),
+    );
     raw.insert("example_domain".to_owned(), json!(format!("-{TOKEN}")));
     raw.insert("example_token".to_owned(), json!([TOKEN]));
 
-    let violations = Fields::validate(&entry, &raw).err().ok_or("the form must be refused")?;
+    let violations = Fields::validate(&entry, &raw)
+        .err()
+        .ok_or("the form must be refused")?;
 
     assert_eq!(violations.len(), 3);
     for violation in violations {
@@ -194,7 +206,9 @@ fn a_problem_never_repeats_the_value_it_refuses() -> R {
 #[test]
 fn a_stored_secret_shows_its_plain_fields_and_only_whether_each_secret_is_set() -> R {
     let entry = entry()?;
-    let written = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
     let stored = StoredData::new(written.entries().clone());
 
     let plain = stored.plain_fields(&entry);
@@ -214,7 +228,10 @@ fn a_stored_secret_shows_its_plain_fields_and_only_whether_each_secret_is_set() 
     );
     assert_eq!(
         secrets.into_iter().collect::<Vec<_>>(),
-        [("example_spare_token".to_owned(), false), ("example_token".to_owned(), true)]
+        [
+            ("example_spare_token".to_owned(), false),
+            ("example_token".to_owned(), true)
+        ]
     );
     Ok(())
 }
@@ -222,14 +239,18 @@ fn a_stored_secret_shows_its_plain_fields_and_only_whether_each_secret_is_set() 
 #[test]
 fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R {
     let entry = entry()?;
-    let written = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
     let stored = StoredData::new(written.entries().clone());
 
     let merged = stored.merged(
         &entry,
         &form(json!({"example_token": "example-new-token", "example_page_size": null})),
     );
-    let data = Fields::validate(&entry, &merged).map_err(|v| format!("{v:?}"))?.encode();
+    let data = Fields::validate(&entry, &merged)
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
 
     assert_eq!(data.entries()["example_token"], "example-new-token");
     assert_eq!(data.entries()["example_url"], "https://tracker.example.com");
@@ -241,7 +262,9 @@ fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R
 #[test]
 fn a_cleared_required_secret_is_refused() -> R {
     let entry = entry()?;
-    let written = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
     let stored = StoredData::new(written.entries().clone());
 
     let merged = stored.merged(&entry, &form(json!({"example_token": null})));
@@ -256,7 +279,8 @@ fn every_pattern_of_the_catalog_can_be_checked() -> R {
     for entry in &catalog.connectors {
         for field in &entry.fields {
             if let Some(pattern) = &field.pattern {
-                regex::Regex::new(pattern).map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
+                regex::Regex::new(pattern)
+                    .map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
             }
         }
     }

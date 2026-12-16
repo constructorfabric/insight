@@ -37,10 +37,13 @@ pub(crate) fn rows(
         .collect();
     let operator_rows: Vec<ConnectorInstance> = health
         .iter()
-        .filter(|summary| summary.configured && catalog.main_of(&summary.instance.connector).is_none())
+        .filter(|summary| {
+            summary.configured && catalog.main_of(&summary.instance.connector).is_none()
+        })
         .filter(|summary| {
             !rows.iter().any(|row| {
-                row.connector == summary.instance.connector && row.source_id == summary.instance.source_id
+                row.connector == summary.instance.connector
+                    && row.source_id == summary.instance.source_id
             })
         })
         .map(|summary| operator_row(catalog, summary))
@@ -63,29 +66,35 @@ fn secret_row(
     summary: Option<&ConnectorSummary>,
 ) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
-    let secrets = entry.map(|entry| stored.data.secret_values(entry)).unwrap_or_default();
+    let secrets = entry
+        .map(|entry| stored.data.secret_values(entry))
+        .unwrap_or_default();
     let (state, reason) = dto_state(state(summary, &secrets));
     let read_only = stored.managed_by == ManagedBy::Operator;
     ConnectorInstance {
         connector: stored.instance.connector().to_owned(),
         source_id: stored.instance.source_id().to_owned(),
-        display_name: stored.display_name.clone(),
+        display_name: stored.display_name,
         managed_by: stored.managed_by,
         read_only,
         revision: (!read_only).then(|| stored.revision.as_str().to_owned()),
-        fields: entry.map(|entry| stored.data.plain_fields(entry)).unwrap_or_default(),
+        fields: entry
+            .map(|entry| stored.data.plain_fields(entry))
+            .unwrap_or_default(),
         secret_fields: entry
             .map(|entry| stored.data.secret_fields(entry))
             .unwrap_or_default()
             .into_iter()
             .map(|(key, set)| (key, SecretFieldState { set }))
             .collect(),
-        bundled: entry.map(|entry| entry.bundled_connectors.clone()).unwrap_or_default(),
+        bundled: entry
+            .map(|entry| entry.bundled_connectors.clone())
+            .unwrap_or_default(),
         state,
         reason,
-        created_by: stored.created_by.clone(),
+        created_by: stored.created_by,
         created_at: stored.created_at.map(stamp),
-        updated_by: stored.updated_by.clone(),
+        updated_by: stored.updated_by,
         updated_at: stored.updated_at.map(stamp),
     }
 }

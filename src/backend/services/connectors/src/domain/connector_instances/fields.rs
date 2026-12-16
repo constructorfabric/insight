@@ -59,7 +59,9 @@ impl Fields {
                 Ok(Some(value)) => {
                     fields.insert(field.key.clone(), value);
                 }
-                Ok(None) if field.required => violations.push(Violation::new(field.key.clone(), REQUIRED)),
+                Ok(None) if field.required => {
+                    violations.push(Violation::new(field.key.clone(), REQUIRED));
+                }
                 Ok(None) => {}
                 Err(problem) => violations.push(Violation::new(field.key.clone(), problem)),
             }
@@ -69,10 +71,6 @@ impl Fields {
         }
         violations.sort_by(|left, right| left.field.cmp(&right.field));
         Err(violations)
-    }
-
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
     }
 
     pub(crate) fn encode(&self) -> SecretData {
@@ -111,7 +109,10 @@ impl StoredData {
             .iter()
             .filter(|field| field.secret)
             .map(|field| {
-                let set = self.0.get(&field.key).is_some_and(|value| !value.is_empty());
+                let set = self
+                    .0
+                    .get(&field.key)
+                    .is_some_and(|value| !value.is_empty());
                 (field.key.clone(), set)
             })
             .collect()
@@ -128,7 +129,11 @@ impl StoredData {
 
     /// The form a merge patch gives: an absent key keeps its stored value, a
     /// value replaces it, and `null` clears it.
-    pub(crate) fn merged(&self, entry: &CatalogEntry, patch: &Map<String, Value>) -> Map<String, Value> {
+    pub(crate) fn merged(
+        &self,
+        entry: &CatalogEntry,
+        patch: &Map<String, Value>,
+    ) -> Map<String, Value> {
         let mut merged: Map<String, Value> = entry
             .fields
             .iter()

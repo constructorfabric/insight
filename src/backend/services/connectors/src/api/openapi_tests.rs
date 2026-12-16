@@ -10,19 +10,6 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paths object missing"))?;
     assert_eq!(paths.len(), 10);
-    for (method, path, operation) in [
-        ("get", "/v1/connectors", "list"),
-        ("post", "/v1/connectors", "create"),
-        ("get", "/v1/connectors/{connector}/{source_id}", "get"),
-        ("patch", "/v1/connectors/{connector}/{source_id}", "update"),
-        ("delete", "/v1/connectors/{connector}/{source_id}", "delete"),
-    ] {
-        assert_eq!(
-            paths[path][method]["operationId"],
-            format!("connectors_api.instances.{operation}"),
-            "{method} {path}"
-        );
-    }
     for (path, operation_id) in [
         (
             "/v1/connector-health",
@@ -161,5 +148,24 @@ fn openapi_registers_the_connector_catalog() -> anyhow::Result<()> {
         json["components"]["schemas"]["FieldType"]["enum"],
         serde_json::json!(["string", "integer", "boolean", "array"])
     );
+    Ok(())
+}
+
+#[test]
+fn openapi_document_names_the_connector_instance_operations() -> anyhow::Result<()> {
+    let json = serde_json::to_value(openapi_document()?)?;
+    for (method, path, operation) in [
+        ("get", "/v1/connectors", "list"),
+        ("post", "/v1/connectors", "create"),
+        ("get", "/v1/connectors/{connector}/{source_id}", "get"),
+        ("patch", "/v1/connectors/{connector}/{source_id}", "update"),
+        ("delete", "/v1/connectors/{connector}/{source_id}", "delete"),
+    ] {
+        assert_eq!(
+            json["paths"][path][method]["operationId"],
+            format!("connectors_api.instances.{operation}"),
+            "{method} {path}"
+        );
+    }
     Ok(())
 }

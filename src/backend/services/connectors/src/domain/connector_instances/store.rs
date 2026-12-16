@@ -50,9 +50,11 @@ pub(crate) trait ConnectorStore: Send + Sync + std::fmt::Debug {
 
     async fn get(&self, tenant: Tenant, instance: &Instance) -> Result<Option<Stored>, StoreError> {
         let stored = self.list(tenant).await?;
-        Ok(stored
-            .into_iter()
-            .find(|stored| stored.instance.matches(instance.connector(), instance.source_id())))
+        Ok(stored.into_iter().find(|stored| {
+            stored
+                .instance
+                .matches(instance.connector(), instance.source_id())
+        }))
     }
 
     async fn create(&self, write: &Write<'_>) -> Result<Stored, StoreError>;

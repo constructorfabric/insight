@@ -71,10 +71,7 @@ impl Revision {
 
     pub(crate) fn from_if_match(raw: &str) -> Option<Self> {
         let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
-        let valid = !inner.is_empty()
-            && inner
-                .chars()
-                .all(|c| c.is_ascii_graphic() && c != '"');
+        let valid = !inner.is_empty() && inner.chars().all(|c| c.is_ascii_graphic() && c != '"');
         valid.then(|| Self(inner.to_owned()))
     }
 
@@ -105,7 +102,8 @@ pub(crate) struct Reason(String);
 
 impl Reason {
     pub(crate) fn scrubbed(text: &str, secrets: &[&str]) -> Self {
-        let mut longest_first: Vec<&str> = secrets.iter().copied().filter(|s| !s.is_empty()).collect();
+        let mut longest_first: Vec<&str> =
+            secrets.iter().copied().filter(|s| !s.is_empty()).collect();
         longest_first.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
         let scrubbed = longest_first
             .into_iter()

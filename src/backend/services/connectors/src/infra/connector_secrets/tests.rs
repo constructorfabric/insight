@@ -27,7 +27,9 @@ fn github_data() -> Result<SecretData, Box<dyn std::error::Error>> {
         "github_start_date": "2026-01-15",
     });
     let form = form.as_object().ok_or("form")?;
-    Ok(Fields::validate(entry, form).map_err(|v| format!("{v:?}"))?.encode())
+    Ok(Fields::validate(entry, form)
+        .map_err(|v| format!("{v:?}"))?
+        .encode())
 }
 
 async fn write(
@@ -106,8 +108,14 @@ async fn a_change_or_a_delete_needs_the_current_revision() -> R {
 
     assert_eq!(changed.display_name, "Renamed");
     assert_ne!(changed.revision, created.revision);
-    assert!(matches!(stale_change, Err(StoreError::Stale)), "{stale_change:?}");
-    assert!(matches!(stale_delete, Err(StoreError::Stale)), "{stale_delete:?}");
+    assert!(
+        matches!(stale_change, Err(StoreError::Stale)),
+        "{stale_change:?}"
+    );
+    assert!(
+        matches!(stale_delete, Err(StoreError::Stale)),
+        "{stale_delete:?}"
+    );
     assert!(stub.secrets().await.is_empty());
     Ok(())
 }
@@ -153,16 +161,20 @@ fn vectors() -> serde_json::Result<Vec<Vector>> {
 }
 
 fn subset(expected: &Value, actual: &Value) -> bool {
-    expected
-        .as_object()
-        .is_some_and(|expected| expected.iter().all(|(key, value)| actual.get(key) == Some(value)))
+    expected.as_object().is_some_and(|expected| {
+        expected
+            .iter()
+            .all(|(key, value)| actual.get(key) == Some(value))
+    })
 }
 
 #[test]
 fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
     let catalog = load(false)?;
     for vector in vectors()? {
-        let entry = catalog.entry(&vector.connector).ok_or(vector.case.clone())?;
+        let entry = catalog
+            .entry(&vector.connector)
+            .ok_or(vector.case.clone())?;
         let data = Fields::validate(entry, &vector.fields)
             .map_err(|violations| format!("{}: {violations:?}", vector.case))?
             .encode();
@@ -177,13 +189,20 @@ fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
             data: &data,
             created_by: "00000000-0000-4000-8000-000000000001",
             author: "00000000-0000-4000-8000-000000000001",
-            at: Utc.with_ymd_and_hms(2026, 12, 16, 10, 0, 0).single().ok_or("time")?,
+            at: Utc
+                .with_ymd_and_hms(2026, 12, 16, 10, 0, 0)
+                .single()
+                .ok_or("time")?,
         }))?;
 
         let expected = &vector.secret;
         assert_eq!(written["data"], expected["data"], "{}", vector.case);
         assert_eq!(written["type"], expected["type"], "{}", vector.case);
-        assert_eq!(written["metadata"]["name"], expected["metadata"]["name"], "{}", vector.case);
+        assert_eq!(
+            written["metadata"]["name"], expected["metadata"]["name"],
+            "{}",
+            vector.case
+        );
         for part in ["labels", "annotations"] {
             assert!(
                 subset(&expected["metadata"][part], &written["metadata"][part]),

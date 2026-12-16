@@ -48,7 +48,9 @@ impl KubernetesStore {
 
 impl std::fmt::Debug for KubernetesStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("KubernetesStore").finish_non_exhaustive()
+        formatter
+            .debug_struct("KubernetesStore")
+            .finish_non_exhaustive()
     }
 }
 
@@ -69,7 +71,10 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
     let annotations = BTreeMap::from([
         (CONNECTOR.to_owned(), write.instance.connector().to_owned()),
         (SOURCE_ID.to_owned(), write.instance.source_id().to_owned()),
-        (DISPLAY_NAME.to_owned(), write.display_name.as_str().to_owned()),
+        (
+            DISPLAY_NAME.to_owned(),
+            write.display_name.as_str().to_owned(),
+        ),
         (CREATED_BY.to_owned(), write.created_by.to_owned()),
         (UPDATED_BY.to_owned(), write.author.to_owned()),
         (
@@ -99,7 +104,11 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
 fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
     let metadata = secret.metadata;
     let labels = metadata.labels.unwrap_or_default();
-    if labels.get(TENANT).and_then(|label| Tenant::parse_label(label)) != Some(tenant) {
+    if labels
+        .get(TENANT)
+        .and_then(|label| Tenant::parse_label(label))
+        != Some(tenant)
+    {
         return None;
     }
     let annotations = metadata.annotations.unwrap_or_default();
@@ -133,7 +142,10 @@ fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
         data: StoredData::new(data),
         revision: Revision::new(metadata.resource_version?),
         created_by: annotations.get(CREATED_BY).cloned(),
-        created_at: metadata.creation_timestamp.as_ref().and_then(kubernetes_time),
+        created_at: metadata
+            .creation_timestamp
+            .as_ref()
+            .and_then(kubernetes_time),
         updated_by: annotations.get(UPDATED_BY).cloned(),
         updated_at: annotations
             .get(UPDATED_AT)
@@ -180,7 +192,11 @@ impl ConnectorStore for KubernetesStore {
         let mut instances = Vec::new();
         loop {
             let page = call(self.api.list(&params)).await?;
-            instances.extend(page.items.into_iter().filter_map(|secret| stored(tenant, secret)));
+            instances.extend(
+                page.items
+                    .into_iter()
+                    .filter_map(|secret| stored(tenant, secret)),
+            );
             if instances.len() > MAX_SECRETS {
                 return Err(StoreError::Unavailable(
                     "the tenant has too many connector Secrets".into(),

@@ -25,7 +25,10 @@ async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
     let request = name
         .strip_prefix(&format!("reconcile-{KEY}-"))
         .ok_or(format!("name {name} lacks the instance key"))?;
-    assert!(request.len() == 32 && request.bytes().all(|c| c.is_ascii_hexdigit()), "{name}");
+    assert!(
+        request.len() == 32 && request.bytes().all(|c| c.is_ascii_hexdigit()),
+        "{name}"
+    );
     assert!(name.len() <= 63, "{name}");
     assert_eq!(workflow["metadata"]["name"], name.as_str());
     assert_eq!(

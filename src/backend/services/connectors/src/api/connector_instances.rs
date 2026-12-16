@@ -66,6 +66,10 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         .handler(create)
         .register(router, openapi);
 
+    register_instance(router, openapi)
+}
+
+fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     router = OperationBuilder::get(ONE)
         .operation_id("connectors_api.instances.get")
         .summary("One connector instance of the caller's tenant (admin)")
@@ -100,8 +104,16 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         .response_header(etag())
         .standard_errors(openapi)
         .error_503(openapi)
-        .problem_response(openapi, StatusCode::PRECONDITION_FAILED, "If-Match is stale")
-        .problem_response(openapi, StatusCode::PRECONDITION_REQUIRED, "If-Match required")
+        .problem_response(
+            openapi,
+            StatusCode::PRECONDITION_FAILED,
+            "If-Match is stale",
+        )
+        .problem_response(
+            openapi,
+            StatusCode::PRECONDITION_REQUIRED,
+            "If-Match required",
+        )
         .problem_response(
             openapi,
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -124,8 +136,16 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         )
         .standard_errors(openapi)
         .error_503(openapi)
-        .problem_response(openapi, StatusCode::PRECONDITION_FAILED, "If-Match is stale")
-        .problem_response(openapi, StatusCode::PRECONDITION_REQUIRED, "If-Match required")
+        .problem_response(
+            openapi,
+            StatusCode::PRECONDITION_FAILED,
+            "If-Match is stale",
+        )
+        .problem_response(
+            openapi,
+            StatusCode::PRECONDITION_REQUIRED,
+            "If-Match required",
+        )
         .handler(delete)
         .register(router, openapi)
 }
@@ -153,7 +173,9 @@ async fn list(
 ) -> Result<Json<InstanceList>, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
-    let instances = connector_instances::list(&caller).await.map_err(domain_error)?;
+    let instances = connector_instances::list(&caller)
+        .await
+        .map_err(domain_error)?;
     Ok(Json(InstanceList { instances }))
 }
 
@@ -256,7 +278,10 @@ fn caller<'a>(
 }
 
 fn tagged(status: StatusCode, instance: ConnectorInstance) -> Response {
-    let etag = instance.revision.clone().map(|revision| Revision::new(revision).etag());
+    let etag = instance
+        .revision
+        .clone()
+        .map(|revision| Revision::new(revision).etag());
     let response = (status, Json(instance)).into_response();
     match etag {
         Some(etag) => ([(header::ETAG, etag)], response).into_response(),
@@ -274,7 +299,11 @@ fn path_instance(connector: &str, source_id: &str) -> Result<Instance, Canonical
 fn if_match_revision(headers: &HeaderMap) -> Result<Revision, CanonicalError> {
     let Some(raw) = headers.get(IF_MATCH) else {
         return Err(ConnectorInstanceError::failed_precondition()
-            .with_precondition_violation(IF_MATCH, "Send the ETag of the instance in If-Match.", "REQUIRED")
+            .with_precondition_violation(
+                IF_MATCH,
+                "Send the ETag of the instance in If-Match.",
+                "REQUIRED",
+            )
             .with_override(Http::status_code(428))
             .create());
     };
@@ -291,7 +320,10 @@ fn rejection(error: &JsonRejection) -> CanonicalError {
             .with_override(Http::status_code(415))
             .create();
     }
-    invalid("body", "Send a JSON object with only the keys of this operation.")
+    invalid(
+        "body",
+        "Send a JSON object with only the keys of this operation.",
+    )
 }
 
 fn invalid(field: &str, problem: &str) -> CanonicalError {
@@ -330,7 +362,11 @@ fn domain_error(error: Error) -> CanonicalError {
                 .create()
         }
         Error::Conflict(conflict) => ConnectorInstanceError::failed_precondition()
-            .with_precondition_violation("connector instance", conflict.to_string(), conflict.code())
+            .with_precondition_violation(
+                "connector instance",
+                conflict.to_string(),
+                conflict.code(),
+            )
             .with_override(Http::status_code(409))
             .create(),
         Error::Stale => ConnectorInstanceError::failed_precondition()
