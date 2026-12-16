@@ -54,11 +54,13 @@ export function ConnectorInstances() {
   const entries = catalog.data ?? [];
   const entryOf = (name: string) =>
     entries.find((entry) => entry.name === name);
-  const bundled = new Set(entries.flatMap((entry) => entry.bundled_connectors));
+  const listed = instances.data ?? [];
+  const bundled = new Set([
+    ...entries.flatMap((entry) => entry.bundled_connectors),
+    ...listed.flatMap((row) => row.bundled),
+  ]);
   const addable = entries.filter((entry) => !bundled.has(entry.name));
-  const rows = (instances.data ?? []).filter(
-    (row) => !bundled.has(row.connector)
-  );
+  const rows = listed.filter((row) => !bundled.has(row.connector));
   const removeRefusal = remove.error && saveRefusal(remove.error, NO_FIELDS);
   const removal =
     removeRefusal &&

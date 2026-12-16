@@ -96,24 +96,37 @@ describe("ConnectorInstances", () => {
     expect(within(operator).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("never shows a bundled instance as a row of its own", async () => {
-    const listed = await listConnectorInstances();
-    const bundled: ConnectorInstance = {
-      ...listed[0]!,
-      connector: "github-directory",
-    };
-    server.use(
-      http.get(`${CONNECTORS_BASE}/connectors`, () =>
-        HttpResponse.json({ instances: [...listed, bundled] })
-      )
-    );
-    renderSection();
+  it.each([
+    { catalog: "loaded", status: 200 },
+    { catalog: "failed", status: 500 },
+  ])(
+    "never shows a bundled instance as a row of its own when the catalog $catalog",
+    async ({ status }) => {
+      const listed = await listConnectorInstances();
+      const bundled: ConnectorInstance = {
+        ...listed[0]!,
+        connector: "github-directory",
+      };
+      server.use(
+        http.get(`${CONNECTORS_BASE}/connectors`, () =>
+          HttpResponse.json({ instances: [...listed, bundled] })
+        )
+      );
+      if (status !== 200)
+        server.use(
+          http.get(
+            `${CONNECTORS_BASE}/connector-catalog`,
+            () => new HttpResponse(null, { status })
+          )
+        );
+      renderSection();
 
-    await rowOf(/Jira/);
-    expect(
-      screen.queryByRole("cell", { name: /github-directory/ })
-    ).not.toBeInTheDocument();
-  });
+      await rowOf(/jira/i);
+      expect(
+        screen.queryByRole("cell", { name: /github-directory/ })
+      ).not.toBeInTheDocument();
+    }
+  );
 
   it("adds a connector from the catalog and shows it as checking", async () => {
     const user = userEvent.setup();
