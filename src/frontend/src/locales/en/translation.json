@@ -1399,6 +1399,60 @@
         "month": "month",
         "day_of_week": "day of week"
       }
+    },
+    "manage": {
+      "add": "Add connector",
+      "pick_title": "Add connector",
+      "pick_description": "Pick the source to connect.",
+      "operator_only": "Operator only",
+      "ask_operator": "Ask your operator to add it",
+      "add_title": "Add {{connector}}",
+      "edit_title": "{{connector}} · {{name}}",
+      "name": "Name",
+      "required": "Required",
+      "set": "Set",
+      "not_set": "Not set",
+      "clears_on_save": "Cleared when you save",
+      "replace": "Replace",
+        "clear": "Clear",
+      "keep": "Keep",
+      "add_item": "Add",
+      "remove_item": "Remove {{item}}",
+      "fix": "Fix",
+      "remove": "Remove",
+      "remove_title": "Remove {{connector}} · {{name}}?",
+      "remove_description": "Syncs stop. The data already loaded stays.",
+      "operator_managed": "Your operator manages it",
+      "saved": "Saved. Not confirmed yet.",
+      "saved_detail": "The connection check runs now.",
+      "stale": "Someone changed this connector after you opened it. Close it and open it again.",
+      "failed": "Could not save. Try again.",
+      "remove_failed": "Could not remove. Try again.",
+      "catalog_failed": "Could not load the connectors you can add.",
+      "list_failed": "Could not load your connectors.",
+      "empty": "No connectors yet.",
+      "state": {
+        "pending": "Checking",
+        "configured": "Working",
+        "failing": "Failing"
+      },
+      "bundled": {
+        "github-directory": "Also brings in the people of these organizations.",
+        "zoom-joined": "Also brings in the meetings that people join in other Zoom accounts."
+      },
+      "areas": {
+        "ai": "AI tools",
+        "collaboration": "Collaboration",
+        "crm": "CRM",
+        "dev-portal": "Developer portal",
+        "git": "Git",
+        "hr-directory": "People directory",
+        "quality": "Quality",
+        "support": "Support",
+        "task-tracking": "Task tracking",
+        "testing": "Testing",
+        "wiki": "Wiki"
+      }
     }
   },
   "directions": {

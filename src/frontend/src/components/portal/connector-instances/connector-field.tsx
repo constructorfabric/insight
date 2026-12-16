@@ -1,0 +1,262 @@
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import {
+  Button,
+  Checkbox,
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@gears-frontx/ui-kit";
+import type { CatalogField } from "@/api/connector-instances-client";
+import type { FieldDraft, SecretAction } from "@/lib/portal/connector-form";
+
+type Draft<K extends FieldDraft["kind"]> = Extract<FieldDraft, { kind: K }>;
+
+export function ConnectorField({
+  field,
+  draft,
+  problem,
+  onChange,
+}: {
+  field: CatalogField;
+  draft: FieldDraft;
+  problem?: string;
+  onChange: (draft: FieldDraft) => void;
+}) {
+  const id = useId();
+  const label = field.title ?? field.key;
+  const describedBy = field.description ? `${id}-help` : undefined;
+  const control = {
+    id,
+    "aria-describedby": describedBy,
+    "aria-invalid": problem ? true : undefined,
+    required: field.required,
+  };
+
+  if (draft.kind === "checkbox")
+    return (
+      <Field orientation="horizontal" data-invalid={problem ? true : undefined}>
+        <Checkbox
+          {...control}
+          checked={draft.value}
+          onCheckedChange={(value) => onChange({ kind: "checkbox", value })}
+        />
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <Help id={describedBy} field={field} problem={problem} />
+      </Field>
+    );
+
+  if (draft.kind === "secret" && draft.action.kind !== "replace")
+    return (
+      <SetSecret
+        field={field}
+        draft={draft}
+        problem={problem}
+        onChange={onChange}
+      />
+    );
+
+  return (
+    <Field data-invalid={problem ? true : undefined}>
+      <FieldLabel htmlFor={id}>
+        {label}
+        {field.required && <span aria-hidden="true">*</span>}
+      </FieldLabel>
+      {draft.kind === "list" ? (
+        <ListInput
+          {...control}
+          integers={field.items === "integer"}
+          draft={draft}
+          onChange={onChange}
+        />
+      ) : draft.kind === "secret" ? (
+        <SecretInput {...control} draft={draft} onChange={onChange} />
+      ) : (
+        <Input
+          {...control}
+          type={INPUT_TYPE[draft.kind]}
+          inputMode={draft.kind === "number" ? "numeric" : undefined}
+          value={draft.value}
+          onChange={(event) => onChange({ ...draft, value: event.target.value })}
+        />
+      )}
+      <Help id={describedBy} field={field} problem={problem} />
+    </Field>
+  );
+}
+
+const INPUT_TYPE = { text: "text", date: "date", number: "number" } as const;
+
+function Help({
+  id,
+  field,
+  problem,
+}: {
+  id: string | undefined;
+  field: CatalogField;
+  problem: string | undefined;
+}) {
+  return (
+    <>
+      {field.description && (
+        <FieldDescription id={id}>{field.description}</FieldDescription>
+      )}
+      {problem && <FieldError>{problem}</FieldError>}
+    </>
+  );
+}
+
+function SecretInput({
+  draft,
+  onChange,
+  ...control
+}: {
+  id: string;
+  "aria-describedby": string | undefined;
+  "aria-invalid": true | undefined;
+  required: boolean;
+  draft: Draft<"secret">;
+  onChange: (draft: FieldDraft) => void;
+}) {
+  const { t } = useTranslation();
+  const value = draft.action.kind === "replace" ? draft.action.value : "";
+  const choose = (action: SecretAction) => onChange({ ...draft, action });
+
+  return (
+    <div className="flex items-center gap-2">
+      <Input
+        {...control}
+        type="password"
+        autoComplete="off"
+        value={value}
+        onChange={(event) => choose({ kind: "replace", value: event.target.value })}
+      />
+      {draft.set && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => choose({ kind: "keep" })}
+        >
+          {t("connectors.manage.keep")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function SetSecret({
+  field,
+  draft,
+  problem,
+  onChange,
+}: {
+  field: CatalogField;
+  draft: Draft<"secret">;
+  problem: string | undefined;
+  onChange: (draft: FieldDraft) => void;
+}) {
+  const { t } = useTranslation();
+  const choose = (action: SecretAction) => onChange({ ...draft, action });
+  const clearing = draft.action.kind === "clear";
+  const action = (name: string, next: SecretAction): ReactNode => (
+    <Button type="button" variant="outline" size="sm" onClick={() => choose(next)}>
+      {t(`connectors.manage.${name}`)}
+    </Button>
+  );
+
+  return (
+    <Field data-invalid={problem ? true : undefined}>
+      <Item variant="outline" size="sm">
+        <ItemContent>
+          <ItemTitle>{field.title ?? field.key}</ItemTitle>
+          <ItemDescription>
+            {t(clearing ? "connectors.manage.clears_on_save" : "connectors.manage.set")}
+          </ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          {clearing ? (
+            action("keep", { kind: "keep" })
+          ) : (
+            <>
+              {action("replace", { kind: "replace", value: "" })}
+              {!field.required && action("clear", { kind: "clear" })}
+            </>
+          )}
+        </ItemActions>
+      </Item>
+      {problem && <FieldError>{problem}</FieldError>}
+    </Field>
+  );
+}
+
+const ADDING_KEYS = new Set(["Enter", ","]);
+
+function ListInput({
+  integers,
+  draft,
+  onChange,
+  required: _required,
+  ...control
+}: {
+  id: string;
+  "aria-describedby": string | undefined;
+  "aria-invalid": true | undefined;
+  required: boolean;
+  integers: boolean;
+  draft: Draft<"list">;
+  onChange: (draft: FieldDraft) => void;
+}) {
+  const { t } = useTranslation();
+  const [typed, setTyped] = useState("");
+
+  function add(event: KeyboardEvent<HTMLInputElement>) {
+    if (!ADDING_KEYS.has(event.key)) return;
+    event.preventDefault();
+    (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+    const item = typed.trim();
+    if (item === "" || draft.value.includes(item)) return;
+    if (integers && !/^\d+$/.test(item)) return;
+    onChange({ kind: "list", value: [...draft.value, item] });
+    setTyped("");
+  }
+
+  return (
+    <Combobox<string, true>
+      multiple
+      open={false}
+      value={draft.value}
+      inputValue={typed}
+      onValueChange={(value) => onChange({ kind: "list", value })}
+      onInputValueChange={setTyped}
+    >
+      <ComboboxChips>
+        {draft.value.map((item) => (
+          <ComboboxChip
+            key={item}
+            removeLabel={t("connectors.manage.remove_item", { item })}
+          >
+            {item}
+          </ComboboxChip>
+        ))}
+        <ComboboxChipsInput
+          {...control}
+          inputMode={integers ? "numeric" : undefined}
+          onKeyDown={add}
+        />
+      </ComboboxChips>
+    </Combobox>
+  );
+}
