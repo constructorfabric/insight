@@ -111,11 +111,14 @@ fn a_required_field_must_be_present_and_not_empty() -> R {
     raw.remove("example_token");
     raw.insert("example_url".to_owned(), json!(""));
     raw.insert("example_organizations".to_owned(), json!([]));
+    let mut blank = complete();
+    blank.insert("example_token".to_owned(), json!(" \t\n "));
 
     assert_eq!(
         problems(&raw)?,
         ["example_organizations", "example_token", "example_url"]
     );
+    assert_eq!(problems(&blank)?, ["example_token"]);
     Ok(())
 }
 
@@ -260,7 +263,7 @@ fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R
 }
 
 #[test]
-fn a_cleared_required_secret_is_refused() -> R {
+fn a_merge_patch_cannot_clear_a_required_secret_or_name_an_unknown_key() -> R {
     let entry = entry()?;
     let written = Fields::validate(&entry, &complete())
         .map_err(|v| format!("{v:?}"))?
@@ -268,8 +271,10 @@ fn a_cleared_required_secret_is_refused() -> R {
     let stored = StoredData::new(written.entries().clone());
 
     let merged = stored.apply_merge_patch(&entry, &form(json!({"example_token": null})));
+    let unknown = stored.apply_merge_patch(&entry, &form(json!({"example_unknown": null})));
 
     assert_eq!(problems(&merged)?, ["example_token"]);
+    assert_eq!(problems(&unknown)?, ["example_unknown"]);
     Ok(())
 }
 

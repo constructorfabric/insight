@@ -83,7 +83,7 @@ class Network(StrEnum):
 
 class PatchRequest(BaseModel):
     """
-    A JSON merge patch: an absent key keeps its value, a value replaces it, `null` clears it.
+    A JSON merge patch: an absent key keeps its value, a value replaces it, and `null` clears an optional field.
     """
     model_config = ConfigDict(
         extra='forbid',

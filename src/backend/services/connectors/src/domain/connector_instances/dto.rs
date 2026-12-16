@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use super::model::ManagedBy;
@@ -63,13 +63,20 @@ pub(crate) struct CreateRequest {
 }
 impl toolkit::api::api_dto::RequestApiDto for CreateRequest {}
 
-/// A JSON merge patch: an absent key keeps its value, a value replaces it, `null` clears it.
+/// A JSON merge patch: an absent key keeps its value, a value replaces it, and `null` clears an optional field.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PatchRequest {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_is_a_blank_name")]
+    #[schema(value_type = String, required = false)]
     pub(crate) display_name: Option<String>,
     #[serde(default)]
     pub(crate) fields: Map<String, Value>,
 }
 impl toolkit::api::api_dto::RequestApiDto for PatchRequest {}
+
+fn null_is_a_blank_name<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(|name| Some(name.unwrap_or_default()))
+}

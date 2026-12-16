@@ -674,3 +674,41 @@ async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
     assert_eq!(harness.stub.workflows().await.len(), 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_merge_patch_cannot_clear_a_required_value_or_name_an_unknown_key() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let url = "/v1/connectors/github/github-example-org";
+
+    for (patch, expected) in [
+        (json!({"display_name": null}), "display_name"),
+        (json!({"display_name": "  "}), "display_name"),
+        (json!({"fields": {"no_such_key": null}}), "no_such_key"),
+        (json!({"fields": {"github_token": null}}), "github_token"),
+        (json!({"fields": {"github_token": " \t "}}), "github_token"),
+        (
+            json!({"fields": {"github_start_date": "   "}}),
+            "github_start_date",
+        ),
+    ] {
+        let (status, _, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+        assert_eq!(violations(&body), [expected], "{patch}");
+    }
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(
+        secrets[0]["metadata"]["resourceVersion"],
+        created["revision"]
+    );
+    Ok(())
+}

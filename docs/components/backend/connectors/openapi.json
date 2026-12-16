@@ -764,13 +764,10 @@
       },
       "PatchRequest": {
         "additionalProperties": false,
-        "description": "A JSON merge patch: an absent key keeps its value, a value replaces it, `null` clears it.",
+        "description": "A JSON merge patch: an absent key keeps its value, a value replaces it, and `null` clears an optional field.",
         "properties": {
           "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "fields": {
             "additionalProperties": {},

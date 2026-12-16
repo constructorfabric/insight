@@ -136,7 +136,8 @@ impl StoredData {
             .filter_map(|field| Some((field.key.clone(), decode(field, self.0.get(&field.key)?))))
             .collect();
         for (key, value) in patch {
-            if value.is_null() {
+            let known = entry.fields.iter().any(|field| &field.key == key);
+            if known && value.is_null() {
                 merged.remove(key);
             } else {
                 merged.insert(key.clone(), value.clone());
@@ -153,7 +154,7 @@ fn parse(field: &CatalogField, value: &Value) -> Result<Option<FieldValue>, &'st
     let parsed = match field.field_type {
         FieldType::String => {
             let text = value.as_str().ok_or(TEXT)?;
-            if text.is_empty() {
+            if text.trim().is_empty() {
                 return Ok(None);
             }
             check_text(field, text)?;
