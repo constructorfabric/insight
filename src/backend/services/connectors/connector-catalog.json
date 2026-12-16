@@ -1449,7 +1449,7 @@
       "fields": [
         {
           "default": null,
-          "description": "Root URL of the Zulip-aggregating proxy. Must include scheme + host + API root (e.g. http://10.0.0.1:9999/api). No trailing slash.",
+          "description": "Root URL of the Zulip-aggregating proxy. Must include scheme + host + API root (e.g. https://zulip.example.com/api). No trailing slash.",
           "format": null,
           "items": null,
           "key": "zulip_proxy_base_url",

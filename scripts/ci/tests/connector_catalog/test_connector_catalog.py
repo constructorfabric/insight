@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib
+import ipaddress
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -443,6 +445,27 @@ def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: 
     (proxy_url,) = (form_field for form_field in entries[connector].fields if form_field.key == "proxy_url")
 
     assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
+
+
+def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
+    refused = [
+        f"{entry.name}.{form_field.key}: {address}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.network
+        for address in re.findall(r"\w+://[^\s/:)]+", form_field.description or "")
+        if not address.startswith("https://") or _is_ip_literal(address.removeprefix("https://"))
+    ]
+
+    assert refused == [], "the portal refuses http and IP literals in a network field"
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 @pytest.mark.parametrize(
