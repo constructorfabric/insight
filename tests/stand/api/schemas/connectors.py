@@ -20,6 +20,16 @@ class CancelRequest(BaseModel):
     execution_started_at: AwareDatetime
 
 
+class CreateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    connector: str
+    display_name: str
+    fields: dict[str, Any] | None = None
+    source_id: str | None = Field(None, description='Omit it to get `<connector>-<slug of display_name>`.')
+
+
 class FieldType(StrEnum):
     string = 'string'
     integer = 'integer'
@@ -46,6 +56,12 @@ class IngestionPoint(BaseModel):
     rows: int = Field(..., ge=0)
 
 
+class InstanceState(StrEnum):
+    pending = 'pending'
+    configured = 'configured'
+    failing = 'failing'
+
+
 class ItemType(StrEnum):
     string = 'string'
     integer = 'integer'
@@ -55,9 +71,25 @@ class LockWaitKind(StrEnum):
     lock = 'lock'
 
 
+class ManagedBy(StrEnum):
+    connectors_api = 'connectors-api'
+    operator = 'operator'
+
+
 class Network(StrEnum):
     url = 'url'
     host = 'host'
+
+
+class PatchRequest(BaseModel):
+    """
+    A JSON merge patch: an absent key keeps its value, a value replaces it, `null` clears it.
+    """
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    display_name: str | None = None
+    fields: dict[str, Any] | None = None
 
 
 class PendingReason(StrEnum):
@@ -136,6 +168,13 @@ class ScheduleStatus(StrEnum):
     paused = 'paused'
 
 
+class SecretFieldState(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    set: bool = Field(..., description='Whether the Secret holds a value for the field. The value itself is never served.')
+
+
 class Series(StrEnum):
     """
     What one plotted band counts. `Total` exists because the full-period trend
@@ -206,6 +245,27 @@ class CatalogField(BaseModel):
     type: FieldType
 
 
+class ConnectorInstance(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
+    connector: str
+    created_at: str | None = None
+    created_by: str | None = None
+    display_name: str
+    fields: dict[str, Any] = Field(..., description='The plain catalog fields with their values.')
+    managed_by: ManagedBy
+    read_only: bool = Field(..., description='True for an instance that only an operator can change.')
+    reason: str | None = Field(None, description='Why the instance is failing. Never holds a secret value.')
+    revision: str | None = Field(None, description='The Secret `resourceVersion`, also sent as the `ETag`. Absent for an operator instance.')
+    secret_fields: dict[str, SecretFieldState]
+    source_id: str
+    state: InstanceState
+    updated_at: str | None = None
+    updated_by: str | None = None
+
+
 class IngestionIntensityResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -225,6 +285,13 @@ class InheritedSchedule(BaseModel):
     )
     crons: list[str]
     origin: ScheduleOrigin
+
+
+class InstanceList(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    instances: list[ConnectorInstance]
 
 
 class LiveSchedule(BaseModel):
