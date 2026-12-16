@@ -59,6 +59,30 @@ fn zoom_brings_zoom_joined_which_has_no_entry_of_its_own() -> R {
 }
 
 #[test]
+fn a_field_serves_the_limits_its_connector_enforces_and_omits_the_absent_ones() -> R {
+    let catalog = load(true)?;
+    let zoom = catalog
+        .connectors
+        .iter()
+        .find(|entry| entry.name == "zoom")
+        .ok_or("zoom has no entry")?;
+    let page_size = zoom
+        .fields
+        .iter()
+        .find(|field| field.key == "page_size")
+        .ok_or("zoom has no page_size field")?;
+
+    let served = serde_json::to_value(page_size)?;
+
+    assert_eq!(served["minimum"], 1);
+    assert_eq!(served["maximum"], 300);
+    for absent in ["min_length", "max_length", "min_items", "max_items"] {
+        assert!(served.get(absent).is_none(), "page_size serves {absent}");
+    }
+    Ok(())
+}
+
+#[test]
 fn the_mock_connector_is_offered_only_with_the_dev_flag() -> R {
     for (show_mock, offered) in [(false, false), (true, true)] {
         let catalog = load(show_mock)?;

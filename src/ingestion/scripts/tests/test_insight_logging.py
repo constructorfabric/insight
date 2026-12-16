@@ -150,3 +150,43 @@ def test_reconfiguring_never_doubles_a_line(capsys) -> None:
     log.info("once")
 
     assert len(emitted_lines(capsys)) == 1
+
+
+TENANT_A = "00000000-0000-4000-8000-00000000000a"
+TENANT_B = "00000000-0000-4000-8000-00000000000b"
+
+
+@pytest.mark.parametrize(("own", "other"), [(TENANT_A, TENANT_B), (TENANT_B, TENANT_A)])
+def test_every_line_of_a_job_names_its_own_tenant_and_never_another(capsys, monkeypatch, own, other) -> None:
+    monkeypatch.setenv("INSIGHT_LOG_LEVEL", "debug")
+    monkeypatch.setenv("INSIGHT_TENANT_ID", other)
+    insight_logging.configure("job").info("the job of the other tenant")
+    monkeypatch.setenv("INSIGHT_TENANT_ID", own)
+    log = insight_logging.configure("job", run_id="tick-1")
+
+    log.debug("first")
+    log.warning("second", extra={"event": "sync.completed"})
+
+    lines = emitted_lines(capsys)[1:]
+    assert [line["fields"]["tenant_id"] for line in lines] == [own, own], f"should name only {own}: {lines!r}"
+    assert other not in json.dumps(lines)
+
+
+def test_a_line_about_one_tenant_overrides_the_job_tenant(capsys, monkeypatch) -> None:
+    monkeypatch.setenv("INSIGHT_TENANT_ID", TENANT_A)
+    log = insight_logging.configure("job")
+
+    log.info("finding", extra={"tenant_id": TENANT_B})
+
+    assert one_line(capsys)["fields"]["tenant_id"] == TENANT_B
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_a_step_without_a_tenant_adds_no_tenant_field(capsys, monkeypatch, value) -> None:
+    if value is None:
+        monkeypatch.delenv("INSIGHT_TENANT_ID", raising=False)
+    else:
+        monkeypatch.setenv("INSIGHT_TENANT_ID", value)
+    insight_logging.configure("job").info("line")
+
+    assert "tenant_id" not in one_line(capsys)["fields"], f"should add none for: {value!r}"

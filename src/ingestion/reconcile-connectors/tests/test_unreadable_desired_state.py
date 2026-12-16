@@ -89,12 +89,12 @@ class TestAReadableDesiredStateIsActedOn:
         """The other half of the guard: a plan that read fine is not skipped."""
         plan = "\\n".join(
             [
-                "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tmain\\tsecret-a\\thash",
-                "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tsecond\\tsecret-b\\thash",
-                "beta\\tdir\\t1\\tnocode\\t\\t\\tbronze_beta\\t\\t\\t",
+                "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tmain\\tsecret-a\\thash\\texample-tenant",
+                "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tsecond\\tsecret-b\\thash\\texample-tenant",
+                "beta\\tdir\\t1\\tnocode\\t\\t\\tbronze_beta\\t\\t\\t\\texample-tenant",
             ]
         )
-        code, calls, stderr = run_tick(f"printf '%b\\\\n' '{plan}'", tmp_path)
+        code, calls, stderr = run_tick(f"printf '%b\\n' '{plan}'", tmp_path)
 
         assert code == 0, stderr
         assert calls == ["RECONCILE alpha", "RECONCILE alpha", "RECONCILE beta", "PRUNE", "SCHEDULE SWEEP", "GC"]

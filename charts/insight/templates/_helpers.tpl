@@ -367,6 +367,19 @@ a key that used to carry a copy of it fails the render instead of being ignored.
 {{- end -}}
 
 {{/*
+insight.knownTenants is a JSON list of every tenant of the install: the install
+tenant and each tenants[].tenantId, sorted and without repeats. A data-quality
+run writes a finding for each of them, so each per-tenant alert can resolve.
+*/}}
+{{- define "insight.knownTenants" -}}
+{{- $ids := list (include "insight.tenantId" .) -}}
+{{- range $t := include "insight.tenants" . | fromYamlArray -}}
+{{- $ids = append $ids $t.tenantId -}}
+{{- end -}}
+{{- $ids | uniq | sortAlpha | toJson -}}
+{{- end -}}
+
+{{/*
 ==============================================================================
  APP SERVICE HOSTS
 ==============================================================================

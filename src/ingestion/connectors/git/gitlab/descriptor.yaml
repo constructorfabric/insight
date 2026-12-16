@@ -48,3 +48,4 @@ connection:
   namespace: bronze_gitlab
 egress_fields:
   gitlab_url: url
+  gitlab_commit_email_hostname: host

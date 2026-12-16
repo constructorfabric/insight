@@ -30,6 +30,8 @@ STUBS = """
 kubectl() {
   if [[ "$*" == 'apply -f -' ]]; then
     cat > "$APPLIED_YAML"
+  elif [[ "$*" == *' get cronworkflow.argoproj.io/'* ]]; then
+    :
   else
     printf '{"stringData": {"bitbucket_token": "t", "bitbucket_workspaces": "example-workspace"}}'
   fi

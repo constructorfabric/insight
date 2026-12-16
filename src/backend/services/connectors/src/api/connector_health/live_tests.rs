@@ -120,12 +120,12 @@ async fn seed_runs(db: &DatabaseConnection, stand: &str, connector: &str) -> R {
     ] {
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
-            "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,\
+            "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,\
              started_at,execution,finished_at,status) VALUES (?,?,?,?,?,'example',?,?,?,'succeeded')",
             vec![
                 sync_id.into(),
                 stand.into(),
-                tenant.to_string().into(),
+                tenant.into(),
                 connector.into(),
                 SOURCE.into(),
                 started.into(),

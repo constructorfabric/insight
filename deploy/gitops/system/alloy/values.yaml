@@ -80,6 +80,12 @@ alloy:
           source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_component"]
           target_label  = "component"
         }
+        // The tenant of a background job pod (fewer than 100 per install).
+        // dbt and shell lines carry no tenant of their own.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_insight_cyberfabric_com_tenant"]
+          target_label  = "tenant_id"
+        }
       }
 
       loki.source.kubernetes "pods" {

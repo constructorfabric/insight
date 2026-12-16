@@ -6,7 +6,9 @@ Single entrypoint for the Airbyte connector reconcile loop.
 
 ```
 bash src/ingestion/reconcile-connectors/main.sh [adopt | reconcile (default)]
+                                                [--tenant <id>]
                                                 [--connector <name>]
+                                                [--source-id <id>]
                                                 [--dry-run]
                                                 [--no-gc]
                                                 [--no-sync-trigger]
@@ -43,7 +45,9 @@ A connector descriptor can list non-secret source config fields under
 `settings.fields`. For such a connector, reconcile reads the settings ConfigMap
 of each instance. The ConfigMap has the label `app.kubernetes.io/part-of=insight`
 and the same two annotations as the Secret: `insight.cyberfabric.com/connector`
-and `insight.cyberfabric.com/source-id`.
+and `insight.cyberfabric.com/source-id`. Reconcile reads a ConfigMap only for
+the tenant in its `insight.cyberfabric.com/tenant` label. A ConfigMap without
+that label belongs to the install tenant only.
 
 Reconcile adds the `data` fields of the ConfigMap to the source config and to the
 cfg-hash (`python/connector_settings.py`). A changed ConfigMap moves the cfg-hash,
@@ -54,28 +58,97 @@ The chart renders the settings ConfigMaps from `ingestion.reconcile.connectorSet
 Helm deletes a ConfigMap when its entry leaves the values.
 
 Reconcile refuses a ConfigMap with a field that `settings.fields` does not list,
-a field that the Secret or the platform also sets, or a second ConfigMap for the
-same instance. The source then stays as it is, and the run counts the instance
+a field that the Secret or the platform also sets, a tenant label that is not a
+UUID, or a second ConfigMap for the same instance. The source then stays as it is, and the run counts the instance
 as failed.
 
 ## Tenants
 
-One reconcile run serves one tenant: `INSIGHT_TENANT_ID`. The run stops when
-the value is empty. Reconcile never reads a tenant from a connector Secret.
+Each connector Secret holds its tenant in the `insight.cyberfabric.com/tenant`
+label. The value is a UUID. Reconcile reads each tenant, from a label,
+`INSIGHT_TENANT_ID` or `--tenant`, in one form: lowercase, with hyphens. A Secret
+in the app namespace (`INSIGHT_NAMESPACE`) with no label belongs to the install
+tenant, `INSIGHT_TENANT_ID`. The migration of the legacy Secrets (#4451) removes
+this rule. The run stops when `INSIGHT_TENANT_ID` is empty or is not a UUID.
 
-Sources, connections and CronWorkflows are named `{connector}-{source_id}-{tenant}`
-(`-conn`, and a bounded `-sync` form for the schedule). Each source holds its
+Reconcile logs a WARN for every other Secret without a valid label and does not
+apply it. That Secret can be of any tenant. So in that run, no tenant removes an
+instance of its connector.
+
+The `insight.cyberfabric.com/connector` and `insight.cyberfabric.com/source-id`
+annotations of a Secret must be slugs: 1 to 64 lowercase letters, digits and
+hyphens, with no hyphen at the start or the end. Reconcile skips a Secret with
+another connector value. It holds a Secret with another source id in the same
+way as a Secret without a valid label.
+
+Two Secrets of one tenant can claim the same instance. Reconcile then logs an
+ERROR that names the Secrets and does not reconcile that tenant in that run.
+The other tenants continue.
+
+A run reconciles each tenant in turn: the tenants of the Secrets and the install
+tenant. A tenant pass sees only the instances of its own Secrets and the
+Airbyte sources whose `insight_tenant_id` is that tenant. It prunes only inside
+the tenant. Before it deletes a CronWorkflow by name, it reads the tenant label
+of that CronWorkflow and skips a CronWorkflow of another tenant. Before it
+applies a CronWorkflow by name, it reads the same label. When the CronWorkflow
+belongs to another tenant, the pass does not apply it and logs an ERROR for the
+instance. A tenant pass
+that fails or stops does not stop the passes of the other tenants.
+
+`--tenant` limits the run to one tenant. Two tenants can have the same connector
+and source id, so `--source-id` without `--tenant` names the instance of the
+install tenant.
+
+A run with `--connector` and `--source-id` changes only that instance. When no
+Secret names the instance, the run deletes its sources, their connections and
+its sync CronWorkflow. It also deletes the instance with the same source id of
+each connector that uses the Secret of this connector (`secret.from_connector`). The API starts this run after it deletes the Secret. The
+run removes the instance also when its tenant has no Secret left.
+
+All tenants share one Airbyte source definition for each connector. A definition
+that must move to another image repository moves only in a full run: once,
+before the tenant passes. The migration deletes the source of every tenant, and
+each tenant pass then creates its own source again. A run with `--tenant`,
+`--connector` or `--source-id` does not migrate a definition. It logs a WARN and
+skips that connector.
+
+A full run does not reconcile a tenant that no Secret names, and does not delete
+its objects. When the last Secret of a tenant is deleted, only the run for that
+instance removes them.
+
+Sources and connections are named `{connector}-{source_id}-{tenant}` and
+`{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named
+`{connector}-{key}-sync`. The `key` is the first 20 hex characters of the SHA-256
+of `{tenant}/{connector}/{source_id}`. The labels of the CronWorkflow hold the
+full tenant, connector and source id. `testdata/object-names.json` holds the
+test vectors of this rule. Each source holds its
 tenant in `insight_tenant_id`, which every connector spec requires. The removal
 passes (cascade, removed instances, orphan GC) skip a source of another tenant.
 A source with no `insight_tenant_id` stops the pass, and the pass deletes nothing.
 `tests/live` proves that a neighbour tenant does not change these objects.
 
+An earlier release named the sync CronWorkflow differently. When reconcile
+applies the CronWorkflow under the current name, it deletes the CronWorkflow of
+each earlier name, together with its Workflows. If a Workflow of that
+CronWorkflow runs, reconcile suspends the CronWorkflow and adds the annotation
+`insight.cyberfabric.com/retired`. The Workflow continues until it ends. The
+first reconcile run after that deletes the CronWorkflow and its Workflows.
+
+The new CronWorkflow keeps the
+`insight.cyberfabric.com/airbyte-resources-managed` annotation of the earlier
+one. If an operator paused the earlier one, the new one stays paused. Reconcile
+reads that pause before it suspends the earlier one, and it does not read the
+suspend of a retired CronWorkflow as a pause. Without the schedules database,
+reconcile creates the new CronWorkflow with `spec.suspend: true` and does not
+apply it, so the next apply keeps the pause.
+
 ### A tenant change
 
-Reconcile does not support a change of `INSIGHT_TENANT_ID`. It creates new
-objects for the new tenant and does not change the objects of the former tenant.
-The CronWorkflows of the former tenant continue to sync. Each reconcile run logs
-a WARN for every CronWorkflow with a tenant label other than its own.
+Reconcile does not support a change of the tenant of a Secret or of
+`INSIGHT_TENANT_ID`. It creates new objects for the new tenant and does not
+change the objects of the former tenant. The CronWorkflows of the former tenant
+continue to sync. Each reconcile run logs a WARN for every CronWorkflow of a
+tenant that the run does not reconcile.
 
 To change the tenant of an install:
 
@@ -97,7 +170,8 @@ Each `connector.configured` row carries `schedules`, `schedule_timezone`,
 `schedule_origin` and `schedule_suspended` from its live CronWorkflow's
 `spec.schedules`, `spec.timezone`, `insight.cyberfabric.com/schedule-origin`
 annotation and `spec.suspend`. The sweep lists connector
-CronWorkflows once per tick and matches each instance by the name reconcile uses.
+CronWorkflows once per tick and matches each instance by its tenant, connector
+and source-id labels.
 Missing or unreadable CronWorkflows leave the expressions, timezone and origin empty;
 absent timezone and origin fields are empty too. Suspension defaults to false when absent,
 unreadable or missing. These values are never recomputed from desired inputs.
@@ -127,14 +201,16 @@ Spec: `docs/components/backend/connectors/specs/connector-health`.
 ## Logging
 
 Structured JSON to stdout, one object per line (`lib/log.sh`): fields
-`ts`, `level`, `component:"reconcile"`, `msg`, optional `event` and
-`run_id`. The cluster's log collector (Alloy → Loki) is the durable
-destination — there is no file/PVC logging anymore.
+`ts`, `level`, `component:"reconcile"`, `msg`, optional `event`, `run_id`
+and `tenant_id`. A line written in a tenant pass carries the tenant of that
+pass. Every other line carries the install tenant (`INSIGHT_TENANT_ID`). The
+cluster's log collector (Alloy → Loki) is the durable destination — there is no
+file/PVC logging anymore.
 
 Lifecycle events, emitted on EVERY run (including no-op ticks, so a
 missing event means the loop did not run):
 
-- `reconcile.started`  — tenant, subcommand, dry_run, connector scope
+- `reconcile.started`  — subcommand, dry_run, tenant and connector scope
 - `reconcile.completed` — status, changes, errors, duration_ms
 - `reconcile.failed`   — abnormal abort (set -e path), exit_code
 

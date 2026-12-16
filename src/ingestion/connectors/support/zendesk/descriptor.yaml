@@ -12,7 +12,9 @@ title: "Zendesk"
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
 # 3.2.1: `zendesk_subdomain` accepts one DNS label only, so a value cannot name
-#   another host. PATCH per ADR-0015: reconcile republishes the manifest.
+#   another host. The pattern escapes the hyphen in its character class, so a
+#   browser form can compile it. PATCH per ADR-0015: reconcile republishes the
+#   manifest.
 version: "3.2.1"
 type: nocode
 schedule: "0 5 * * *"

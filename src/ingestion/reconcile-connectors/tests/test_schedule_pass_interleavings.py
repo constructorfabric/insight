@@ -79,8 +79,10 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
     directory = tmp_path / "area" / "example-connector"
     directory.mkdir(parents=True)
     (directory / "descriptor.yaml").write_text("name: example-connector\nschedule: '0 2 * * *'\n")
-    plan = f"example-connector\t{directory}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash"
-    removed = "" if second != "deleted" else "example-connector\tdir\t1\tnocode\t\t\tbronze_example\t\t\t"
+    plan = f"example-connector\t{directory}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash\texample-tenant"
+    removed = (
+        "" if second != "deleted" else "example-connector\tdir\t1\tnocode\t\t\tbronze_example\t\t\t\texample-tenant"
+    )
     definitions = listing([Definition("example-connector", "definition")])
     sources_list = [Source("example-connector-main-example-tenant", "source", "definition", tenant="example-tenant")]
     if second == "failed":
@@ -111,7 +113,6 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
           else
             printf '%s\n' {shlex.quote(plan)}
           fi
-          cp '{following_path}' '{endpoint}'
         }}
         disc_load_descriptors() {{ printf '%s\n' {shlex.quote(plan)}; }}
         reconcile_definitions() {{ printf 'noop\tnone\tdefinition\n'; }}
@@ -123,11 +124,14 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
         argo_apply_cronworkflow() {{
           printf '%s|%s|%s\n' "$1" "$5" "$7" >> '{calls}'
           printf '%s' "$3" > '{state}'
+          cp '{following_path}' '{endpoint}'
         }}
         reconcile_gc_orphans() {{ :; }}
         sweep_run() {{ :; }}
         kubectl() {{
-          if [[ "$*" == *' delete '* ]]; then
+          if [[ "$*" == *' get cronworkflow.argoproj.io/'* ]]; then
+            printf 'example-tenant'
+          elif [[ "$*" == *' delete '* ]]; then
             printf 'delete %s\n' "$4" >> '{calls}'
             if [[ '{second}' == deleted ]]; then rm -f '{state}'; fi
           elif [[ "$*" == *' -o json' ]]; then

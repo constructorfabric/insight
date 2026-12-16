@@ -7,7 +7,10 @@ type: nocode
 # 3.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "3.2.0"
+# 3.2.1: the `allure_url` pattern escapes the slash in its character class, so
+#   a browser form can compile it. PATCH per ADR-0015: the accepted values do
+#   not change; reconcile republishes the manifest.
+version: "3.2.1"
 schedule: "0 4 * * *"
 workflow: sync
 dbt_select: "tag:allure+"
