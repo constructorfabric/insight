@@ -4,8 +4,10 @@
 -- `presentation` is swept by metric exports and customer extracts, which must
 -- never carry service rows.
 --
--- Three row classes share the table, told apart by `event`. Every column has a
--- defined value on every class — see the design's domain model. Columns are
+-- Four row classes share the table, told apart by `event` and `secret_revision`.
+-- Every column has a defined value on every class — see the design's domain
+-- model. A result row records how a reconcile run for one instance ended, for
+-- the revision of the connector Secret that the run read. Columns are
 -- nullable only where "nobody measured" and "measured zero" are different
 -- answers; `job_updated_at` is nullable because snapshot rows are not about a
 -- job at all, and is never NULL on a sync row — the read surface orders jobs
@@ -42,7 +44,9 @@ CREATE TABLE IF NOT EXISTS ingestion_history.sync_events (
     schedules          Array(String) DEFAULT [],
     schedule_timezone  LowCardinality(String) DEFAULT '',
     schedule_origin    LowCardinality(String) DEFAULT '',
-    schedule_suspended Bool DEFAULT false
+    schedule_suspended Bool DEFAULT false,
+    secret_revision    String DEFAULT '',
+    reason             String DEFAULT ''
 ) ENGINE = /*@@REPLICATED@@*/MergeTree
 PARTITION BY toYYYYMM(ts)
 ORDER BY (event, connector, ts, event_id)
@@ -77,3 +81,9 @@ ALTER TABLE ingestion_history.sync_events
 
 ALTER TABLE ingestion_history.sync_events
     ADD COLUMN IF NOT EXISTS schedule_suspended Bool DEFAULT false AFTER schedule_origin;
+
+ALTER TABLE ingestion_history.sync_events
+    ADD COLUMN IF NOT EXISTS secret_revision String DEFAULT '' AFTER schedule_suspended;
+
+ALTER TABLE ingestion_history.sync_events
+    ADD COLUMN IF NOT EXISTS reason String DEFAULT '' AFTER secret_revision;
