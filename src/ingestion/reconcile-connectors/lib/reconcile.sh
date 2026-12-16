@@ -2550,16 +2550,18 @@ reconcile_run() {
 _reconcile_remove_api_instances_without_secrets() {
   local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
   shift 3
-  local secret_tenants=" $* " listed tenant connector source_id
-  if ! listed="$(argo_list_api_instances 2>&1)"; then
+  local secret_tenants=" $* " listed tenant connector source_id without_instances
+  if ! listed="$(argo_list_api_instances 2>/dev/null)"; then
     log_line WARN "The listing of the CronWorkflows of the connectors API failed. This run removes no instance of a tenant without a Secret."
     return 0
   fi
+  without_instances="$(printf '%s\n' "${plan_tsv}" \
+    | awk -F'\t' -v OFS='\t' '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "" }')"
+
   while IFS=$'\t' read -r tenant connector source_id; do
     [[ -n "${connector}" && -n "${source_id}" && "${secret_tenants}" != *" ${tenant} "* ]] || continue
     [[ "${tenant}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
-    _reconcile_isolated_tenant "${tenant}" \
-      "$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v OFS='\t' '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "" }')" \
+    _reconcile_isolated_tenant "${tenant}" "${without_instances}" \
       "${opt_dry_run}" "${opt_no_sync_trigger}" "${connector}" "${source_id}"
   done <<<"${listed}"
 }
