@@ -184,9 +184,12 @@ eval "$(declare -f kubectl | sed '1s/^kubectl /harness_kubectl /')"
 )
 def test_a_secret_the_run_cannot_read_whole_changes_nothing(run: Run, answer: str, code: int) -> None:
     run.airbyte(source=True)
-    stub = HARNESS_KUBECTL + f"""
+    stub = (
+        HARNESS_KUBECTL
+        + f"""
     kubectl() {{ case "$*" in *' get secret '*) {answer} ;; *) harness_kubectl "$@" ;; esac; }}
     """
+    )
 
     result, calls = run(source_id="", stubs=stub)
 
@@ -196,7 +199,9 @@ def test_a_secret_the_run_cannot_read_whole_changes_nothing(run: Run, answer: st
 def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run) -> None:
     run.airbyte(source=True)
     run.cronworkflow("4711")
-    rewritten = HARNESS_KUBECTL + """
+    rewritten = (
+        HARNESS_KUBECTL
+        + """
     kubectl() {
       case "$*" in
         *' get secret '*) printf '{"metadata": {"resourceVersion": "4712"}, "data": {"token": "bmV3"}}' ;;
@@ -204,6 +209,7 @@ def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run)
       esac
     }
     """
+    )
 
     _, calls = run(source_id="", stubs=rewritten)
 
@@ -212,7 +218,9 @@ def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run)
 
 
 def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run: Run) -> None:
-    in_namespace = HARNESS_KUBECTL + """
+    in_namespace = (
+        HARNESS_KUBECTL
+        + """
     kubectl() {
       case "$*" in
         '-n example-secrets get secret example-secret '*) harness_kubectl "$@" ;;
@@ -221,11 +229,13 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
       esac
     }
     """
+    )
 
     code, calls = run(stubs=in_namespace, secret="example-secrets/example-secret")
 
     assert code == 0
     assert calls[-3:] == ["RESULT 4711 configured", "LABEL insight.cyberfabric.com/secret-revision=4711", "UNLOCK"]
+
 
 @pytest.mark.parametrize(
     ("stub", "code", "reason"),
@@ -257,13 +267,18 @@ def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: R
 
     _, calls = run(stubs="unset GIT_PROXY_URL GIT_PROXY_TOKEN")
 
-    assert calls == ["LOCK", "RESULT 4711 check_failed This install has no git proxy, and the connector needs it.", "UNLOCK"]
+    assert calls == [
+        "LOCK",
+        "RESULT 4711 check_failed This install has no git proxy, and the connector needs it.",
+        "UNLOCK",
+    ]
 
 
 def test_a_settings_read_that_failed_records_no_result(run: Run) -> None:
     code, calls = run(stubs="reconcile_instance_settings() { return 1; }")
 
     assert (code, calls) == (1, [])
+
 
 @pytest.mark.parametrize(
     ("source_id", "tail"),
@@ -281,7 +296,9 @@ def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_c
         (run.state / name).rename(configured / name)
     run.airbyte(source=False)
     run.verdict("failed\tThe check did not finish")
-    other_run_configures = 'ab_check_source() { calls "CHECK"; cp "$STATE/configured/"* "$STATE/"; cat "$STATE/verdict"; }'
+    other_run_configures = (
+        'ab_check_source() { calls "CHECK"; cp "$STATE/configured/"* "$STATE/"; cat "$STATE/verdict"; }'
+    )
 
     code, calls = run(source_id=source_id, stubs=other_run_configures)
 
@@ -299,6 +316,7 @@ def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) ->
     code, calls = run(stubs=unreadable_after_check)
 
     assert (code, calls) == (1, ["CHECK", "LOCK", "UNLOCK"])
+
 
 @pytest.mark.parametrize(("source_id", "checked"), [("", False), ("main", True)], ids=["tick", "run-for-one-instance"])
 def test_a_tick_past_its_check_budget_leaves_the_check_to_the_next_tick(
@@ -339,6 +357,7 @@ def test_the_check_budget_spans_every_tenant_of_a_tick(tmp_path: Path) -> None:
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
 
     assert result.stdout == "240", result.stderr
+
 
 @pytest.mark.parametrize("rc", [3, 1], ids=["busy", "unreachable"])
 def test_a_run_without_the_lock_ends_without_a_result(run: Run, rc: int) -> None:
@@ -487,13 +506,19 @@ def bash_interpreters() -> list[str]:
 def test_the_library_sources_under_each_bash_that_runs_it(bash: str) -> None:
     result = subprocess.run(
         [bash, "-c", f'source "{ROOT}/lib/reconcile.sh"'],
-        env={**os.environ, "INSIGHT_NAMESPACE": "example", "CONNECTORS_DIR": str(ROOT), "AIRBYTE_URL": "http://127.0.0.1:1"},
+        env={
+            **os.environ,
+            "INSIGHT_NAMESPACE": "example",
+            "CONNECTORS_DIR": str(ROOT),
+            "AIRBYTE_URL": "http://127.0.0.1:1",
+        },
         capture_output=True,
         text=True,
         check=False,
     )
 
     assert (result.returncode, result.stderr) == (0, "")
+
 
 CURL = r"""#!/usr/bin/env bash
 printf '%s\n' "$@" > "$STATE/curl.args"
