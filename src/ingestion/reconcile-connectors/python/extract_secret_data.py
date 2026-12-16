@@ -31,7 +31,7 @@ def main() -> int:
         try:
             parsed = json.loads(decoded)
             out[k] = parsed if isinstance(parsed, (list, dict)) else decoded
-        except json.JSONDecodeError:
+        except ValueError:
             out[k] = decoded
     json.dump(out, sys.stdout)
     return 0
