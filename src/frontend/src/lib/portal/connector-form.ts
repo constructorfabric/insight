@@ -199,7 +199,7 @@ function textProblem(
     return t("connectors.manage.limits.too_short", { count: min_length });
   if (max_length !== undefined && length > max_length)
     return t("connectors.manage.limits.too_long", { count: max_length });
-  if (pattern && !matchesWhole(pattern, text))
+  if (pattern && !matchesInputPattern(pattern, text))
     return t("connectors.manage.limits.pattern");
   return null;
 }
@@ -216,12 +216,8 @@ function countProblem(
   return null;
 }
 
-function matchesWhole(pattern: string, text: string): boolean {
-  try {
-    return new RegExp(`^(?:${pattern})$`, "v").test(text);
-  } catch {
-    return true;
-  }
+function matchesInputPattern(pattern: string, text: string): boolean {
+  return new RegExp(`^(?:${pattern})$`, "v").test(text);
 }
 
 interface Violation {

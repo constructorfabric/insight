@@ -61,10 +61,10 @@ describe("ConnectorField", () => {
 
   it.each([
     {
-      of: field({ min_length: 2, max_length: 8, pattern: "[a-z]+" }),
+      of: field({ pattern: "[a-z]+" }),
       initial: { kind: "text", value: "" },
       role: "textbox",
-      limits: { minlength: "2", maxlength: "8", pattern: "[a-z]+" },
+      limits: { pattern: "[a-z]+" },
     },
     {
       of: field({ type: "integer", minimum: 1, maximum: 300 }),

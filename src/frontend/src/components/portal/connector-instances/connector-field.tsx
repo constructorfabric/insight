@@ -128,8 +128,6 @@ function nativeLimits(field: CatalogField) {
   return {
     min: field.minimum,
     max: field.maximum,
-    minLength: field.min_length,
-    maxLength: field.max_length,
     pattern: field.pattern ?? undefined,
   };
 }

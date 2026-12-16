@@ -53,7 +53,7 @@ function isEmpty(value: JsonValue | undefined): boolean {
   );
 }
 
-function readsAsListOrObject(text: string): boolean {
+function reconcileReadsAsListOrObject(text: string): boolean {
   try {
     const value: unknown = JSON.parse(text);
     return typeof value === "object" && value !== null;
@@ -69,7 +69,7 @@ function typeProblem(
   switch (field.type) {
     case "string":
       if (typeof value !== "string") return "Enter text.";
-      if (readsAsListOrObject(value))
+      if (reconcileReadsAsListOrObject(value))
         return "Enter text that is not a JSON list or object.";
       if (field.format === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(value))
         return "Enter a date.";

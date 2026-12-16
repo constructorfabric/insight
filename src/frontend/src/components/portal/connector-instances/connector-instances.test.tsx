@@ -1,11 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
@@ -250,9 +244,8 @@ describe("ConnectorInstances", () => {
       limit: "max_length",
       connector: "BambooHR",
       label: /BambooHR Domain/,
-      fill: async (_: UserEvent, input: HTMLElement) => {
-        fireEvent.change(input, { target: { value: "a".repeat(64) } });
-      },
+      fill: (user: UserEvent, input: HTMLElement) =>
+        user.type(input, "a".repeat(64)),
       problem: "Enter 63 characters or fewer.",
     },
     {
