@@ -411,7 +411,7 @@
         },
         {
           "default": null,
-          "description": "Base URL of the customer-deployed chatgpt-team-proxy\n(https://gitlab.constr.dev/insight/secure-enclave →\nproxies/chatgpt_team). The customer hosts this proxy themselves.\nNo default — operator MUST set per installation.\n",
+          "description": "Base URL of the chatgpt-team-proxy. The customer deploys and hosts this proxy, and Insight reaches it over the network. There is no default.",
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -491,20 +491,6 @@
           "secret": false,
           "title": "Start Date",
           "type": "string"
-        },
-        {
-          "default": "https://api.anthropic.com",
-          "description": "Optional API base URL override for development against a stub service. Defaults to https://api.anthropic.com — production deployments should leave the default in place.",
-          "format": null,
-          "items": null,
-          "key": "base_url",
-          "network": "url",
-          "order": 4,
-          "pattern": null,
-          "required": false,
-          "secret": false,
-          "title": "API Base URL (override)",
-          "type": "string"
         }
       ],
       "name": "claude-enterprise",
@@ -535,7 +521,7 @@
         },
         {
           "default": null,
-          "description": "Base URL of the customer-deployed claude-team-proxy\n(https://gitlab.constr.dev/insight/secure-enclave →\nproxies/claude_team). The customer hosts this proxy themselves\nand exposes it over the network to Insight. No default —\noperator MUST set per installation.\n",
+          "description": "Base URL of the claude-team-proxy. The customer deploys and hosts this proxy, and Insight reaches it over the network. There is no default.",
           "format": null,
           "items": null,
           "key": "proxy_url",

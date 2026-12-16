@@ -872,12 +872,10 @@ spec:
       proxy_url:
         type: string
         title: Proxy URL
-        description: |
-          Base URL of the customer-deployed claude-team-proxy
-          (https://gitlab.constr.dev/insight/secure-enclave →
-          proxies/claude_team). The customer hosts this proxy themselves
-          and exposes it over the network to Insight. No default —
-          operator MUST set per installation.
+        description: >-
+          Base URL of the claude-team-proxy. The customer deploys and hosts
+          this proxy, and Insight reaches it over the network. There is no
+          default.
         order: 2
       proxy_auth_token:
         type: string

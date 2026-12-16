@@ -407,6 +407,23 @@ def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pat
         catalog.build_catalog(tmp_path)
 
 
+def test_the_claude_enterprise_stub_override_stays_out_of_the_form() -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+
+    keys = [form_field.key for form_field in entries["claude-enterprise"].fields]
+
+    assert "base_url" not in keys, "base_url points the connector at a development stub"
+
+
+@pytest.mark.parametrize("connector", ["claude-team", "chatgpt-team", "claude-team-invoices"])
+def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: str) -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+
+    (proxy_url,) = (form_field for form_field in entries[connector].fields if form_field.key == "proxy_url")
+
+    assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
+
+
 @pytest.mark.parametrize(
     ("properties", "overrides", "missing"),
     [
