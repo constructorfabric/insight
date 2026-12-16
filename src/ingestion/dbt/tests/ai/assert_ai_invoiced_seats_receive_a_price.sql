@@ -7,7 +7,7 @@
         'domain': 'ai',
         'category': 'coverage',
         'tier': 'error',
-        'remediation': 'A row here is a month whose vendor invoice priced a seat while some seat got no fee, so that money sits on the ledger and ai.seat_cost serves nothing for those people. The finding column says which of the two states it is, and they are fixed in different places. no_tiered_seats: the invoice priced seats and the month holds no seat a fee can reach, so no binding can help. Check whether seat rows arrived for that month at all and whether they carry ceiling and tier data: absent rows point at the seat connector and its last sync, while rows present without a ceiling point at what the vendor reported for them, since the ceiling is what makes a seat priceable. unpriced_seats is 0 there because there is no seat to count. The check does not report a month before the first sync of the seat population, because a later sync cannot add seats to an earlier month. The first sync is the earlier of the first seat row and the first successful sync in ingestion_history.sync_events. seats_unpriced: that many seats of this tier exist and took no fee, so the binding is what is missing or wrong. Add or correct a row in config.ai_seat_tier_map, which dbt does not own, naming insight_tenant_id, the invoice connector instance in insight_source_id, the class source, the vendor catalogue identifier in tier_ref, and the seat_tier those seats carry. Where the count is short of the tier total rather than equal to it, a SECOND seat population is the one left out: the tenant runs two connector instances, and each needs its own row naming its population in seat_source_id — an unbound price reaches neither. In neither state is the transformation at fault: gold declines to price a seat it cannot attribute rather than guessing. A month whose only priced tier is unambiguous needs no binding at all, and for such an installation an empty map is the correct state.'
+        'remediation': 'A row here is a month whose vendor invoice priced a seat while some seat got no fee, so that money sits on the ledger and ai.seat_cost serves nothing for those people. The finding column says which of the two states it is, and they are fixed in different places. no_tiered_seats: the invoice priced seats and the month holds no seat a fee can reach, so no binding can help. Check whether seat rows arrived for that month at all and whether they carry ceiling and tier data: absent rows point at the seat connector and its last sync, while rows present without a ceiling point at what the vendor reported for them, since the ceiling is what makes a seat priceable. unpriced_seats is 0 there because there is no seat to count. The check skips a month before the first seat row of a population, because a later sync cannot add seats to an earlier month. seats_unpriced: that many seats of this tier exist and took no fee, so the binding is what is missing or wrong. Add or correct a row in config.ai_seat_tier_map, which dbt does not own, naming insight_tenant_id, the invoice connector instance in insight_source_id, the class source, the vendor catalogue identifier in tier_ref, and the seat_tier those seats carry. Where the count is short of the tier total rather than equal to it, a SECOND seat population is the one left out: the tenant runs two connector instances, and each needs its own row naming its population in seat_source_id — an unbound price reaches neither. In neither state is the transformation at fault: gold declines to price a seat it cannot attribute rather than guessing. A month whose only priced tier is unambiguous needs no binding at all, and for such an installation an empty map is the correct state.'
     }
 ) }}
 {#- Reports two observable states and deliberately does NOT reproduce the
@@ -151,46 +151,16 @@ served_seats AS (
     GROUP BY insight_tenant_id, tool, period_month, seat_tier
 ),
 
-seat_population_months AS (
-    SELECT
-        insight_tenant_id,
-        source,
-        insight_source_id                       AS seat_source_id,
-        period_month                            AS history_month
-    FROM {{ ref('class_ai_overage') }} FINAL
-),
-
--- INVARIANT: a rebuild of the staging model loses the seat rows of past months.
--- The sync history keeps those months, so it can only move a first month earlier.
-synced_months AS (
-    SELECT
-        population.insight_tenant_id            AS insight_tenant_id,
-        population.source                       AS source,
-        population.seat_source_id               AS seat_source_id,
-        toStartOfMonth(sync.job_updated_at)     AS history_month
-    FROM (
-        SELECT DISTINCT insight_tenant_id, source, seat_source_id
-        FROM seat_population_months
-    ) AS population
-    INNER JOIN {{ source('ingestion_history', 'sync_events') }} AS sync
-        ON  sync.tenant_id = population.insight_tenant_id
-        AND sync.source_id = population.seat_source_id
-    WHERE sync.event = 'sync.completed'
-      AND sync.status = 'succeeded'
-),
-
+-- INVARIANT: the first seat row does not move while claude_team__ai_overage keeps
+-- full_refresh=false and Bronze keeps a row per seat per day.
 seat_history_per_population AS (
     SELECT
         insight_tenant_id,
         source,
-        seat_source_id,
-        min(history_month)                      AS first_month
-    FROM (
-        SELECT insight_tenant_id, source, seat_source_id, history_month FROM seat_population_months
-        UNION ALL
-        SELECT insight_tenant_id, source, seat_source_id, history_month FROM synced_months
-    )
-    GROUP BY insight_tenant_id, source, seat_source_id
+        insight_source_id                       AS seat_source_id,
+        min(period_month)                       AS first_month
+    FROM {{ ref('class_ai_overage') }} FINAL
+    GROUP BY insight_tenant_id, source, insight_source_id
 ),
 
 seat_history_starts AS (

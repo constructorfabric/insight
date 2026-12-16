@@ -16,10 +16,6 @@ description: >
     Nov    claude-team-gap     Oct and Dec      Nov      yes — no seats after its first sync
     Dec    claude-team-never   none             Dec      yes — it never reported a seat
 
-  The last test adds an October sync of claude-team-late to the sync history. That
-  is the state after a rebuild of the staging model drops a past month's seat
-  rows, and October is then reported.
-
 bronze:
   bronze_bamboohr.employees:
     - $ref: ../templates/people.yaml#/templates/alice
@@ -42,6 +38,3 @@ bronze:
     - { insight_tenant_id: "{{ tenant }}", insight_source_id: claude-team-invoices-late,  source: claude_team, tier_ref: prod_LATE,  unique_key: bind-late,  seat_source_id: claude-team-late,  seat_tier: team_standard, is_deleted: 0, note: "", recorded_by: "", _version: "2026-12-01T00:00:00.000Z" }
     - { insight_tenant_id: "{{ tenant }}", insight_source_id: claude-team-invoices-gap,   source: claude_team, tier_ref: prod_GAP,   unique_key: bind-gap,   seat_source_id: claude-team-gap,   seat_tier: team_standard, is_deleted: 0, note: "", recorded_by: "", _version: "2026-12-01T00:00:00.000Z" }
     - { insight_tenant_id: "{{ tenant }}", insight_source_id: claude-team-invoices-never, source: claude_team, tier_ref: prod_NEVER, unique_key: bind-never, seat_source_id: claude-team-never, seat_tier: team_standard, is_deleted: 0, note: "", recorded_by: "", _version: "2026-12-01T00:00:00.000Z" }
-
-  # Empty here; the last test adds the sync that a rebuild of staging leaves behind.
-  ingestion_history.sync_events: []

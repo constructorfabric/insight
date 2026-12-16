@@ -42,24 +42,3 @@ def test_the_check_skips_only_months_before_a_populations_first_sync(
         ("2026-11-01", "no_tiered_seats"),
         ("2026-12-01", "no_tiered_seats"),
     ]
-
-
-def test_a_sync_the_seat_rows_lost_still_dates_the_first_sync(
-    spec: SpecRun, dbt_runner: DbtRunner, instance_cfg: InstanceConfig
-) -> None:
-    """A rebuild of staging drops October's seat rows, and the sync history keeps
-    October's sync, so October is reported. The spec seeds the table empty, which
-    puts it in the ledger that clears it after this module."""
-    clickhouse.execute(
-        instance_cfg,
-        "INSERT INTO ingestion_history.sync_events"
-        " (connector, tenant_id, source_id, event, status, job_updated_at) VALUES"
-        f" ('claude-team', {clickhouse.literal(spec.tenant)}, 'claude-team-late',"
-        " 'sync.completed', 'succeeded', '2026-10-10 00:00:00')",
-    )
-
-    assert _findings(dbt_runner, instance_cfg) == [
-        ("2026-10-01", "no_tiered_seats"),
-        ("2026-11-01", "no_tiered_seats"),
-        ("2026-12-01", "no_tiered_seats"),
-    ]
