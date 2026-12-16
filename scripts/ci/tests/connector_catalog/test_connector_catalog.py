@@ -288,6 +288,15 @@ def test_a_network_field_must_be_listed_in_egress_fields(tmp_path: Path, key: st
         catalog.build_catalog(tmp_path)
 
 
+@pytest.mark.parametrize(("connector", "key"), [("zendesk", "zendesk_subdomain"), ("bamboohr", "bamboohr_domain")])
+def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str) -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+
+    (subdomain,) = (form_field for form_field in entries[connector].fields if form_field.key == key)
+
+    assert subdomain.network is None, f"{connector}.{key}: the host check refuses a value without a dot"
+
+
 @pytest.mark.parametrize(
     ("properties", "overrides", "missing"),
     [
