@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -284,6 +285,40 @@ def test_the_lease_holds_the_lock_until_the_run_releases_it(tmp_path: Path, repl
         f"session= released={'released' if held else ''}",
     ], result.stderr
 
+
+def test_a_lease_that_never_answers_is_ended_and_the_run_holds_no_lock(tmp_path: Path) -> None:
+    (tmp_path / "schedule_lock.py").write_text("import time\ntime.sleep(60)\n")
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))}
+    export AIRBYTE_URL=http://127.0.0.1:1 CONNECTOR_SCHEDULES_DB_NAME=example
+    source "{ROOT}/lib/reconcile.sh"
+    _RECONCILE_PY_DIR={shlex.quote(str(tmp_path))} RECONCILE_LOCK_REPLY_SECS=1
+    rc=0
+    reconcile_lock_instance example-connector main || rc=$?
+    printf 'rc=%s holder=%s\\n' "$rc" "${{_RECONCILE_LOCK_PID:-}}"
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False, timeout=30)
+
+    assert result.stdout == "rc=1 holder=\n", result.stderr
+
+
+def bash_interpreters() -> list[str]:
+    """The bash on PATH, and the one main.sh gets from the PATH of test_cli_scope."""
+    found = {shutil.which("bash"), shutil.which("bash", path="/usr/bin:/bin")}
+    return sorted(path for path in found if path)
+
+
+@pytest.mark.parametrize("bash", bash_interpreters())
+def test_the_library_sources_under_each_bash_that_runs_it(bash: str) -> None:
+    result = subprocess.run(
+        [bash, "-c", f'source "{ROOT}/lib/reconcile.sh"'],
+        env={**os.environ, "INSIGHT_NAMESPACE": "example", "CONNECTORS_DIR": str(ROOT), "AIRBYTE_URL": "http://127.0.0.1:1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (result.returncode, result.stderr) == (0, "")
 
 CURL = r"""#!/usr/bin/env bash
 printf '%s\n' "$@" > "$STATE/curl.args"

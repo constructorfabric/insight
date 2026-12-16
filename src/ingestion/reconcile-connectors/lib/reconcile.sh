@@ -2013,18 +2013,34 @@ reconcile__check_needed() {
 # reconcile_lock_instance <connector> <source_id>
 # Takes the instance lock of INSIGHT_TENANT_ID that the schedules and the sync
 # actions use (python/schedule_lock.py hold). A child process holds it until
-# reconcile_unlock_instance. Returns 0 when the run holds it or no schedule
-# database is configured, 3 when it stayed busy for 60 s, 1 on an error.
+# reconcile_unlock_instance closes its stdin. Returns 0 when the run holds it or
+# no schedule database is configured, 3 when it stayed busy for 60 s, 1 on an
+# error.
 # ---------------------------------------------------------------------------
 RECONCILE_LOCK_REPLY_SECS=90
 reconcile_lock_instance() {
   [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
-  coproc _RECONCILE_LOCK { python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold --connector "$1" --source-id "$2"; }
-  local reply=""
-  IFS= read -r -t "${RECONCILE_LOCK_REPLY_SECS}" reply <&"${_RECONCILE_LOCK[0]}" || true
+  local fifos reply_fd reply=""
+  fifos="$(mktemp -d -t insight-lock.XXXXXX)" || return 1
+  if ! mkfifo "${fifos}/in" "${fifos}/out"; then
+    rm -rf "${fifos}"
+    return 1
+  fi
+  python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold --connector "$1" --source-id "$2" \
+    <"${fifos}/in" >"${fifos}/out" &
+  _RECONCILE_LOCK_PID=$!
+  # INVARIANT: the same open order as the child, in first, so neither open waits forever.
+  exec {_RECONCILE_LOCK_FD}>"${fifos}/in" {reply_fd}<"${fifos}/out"
+  rm -rf "${fifos}"
+
+  IFS= read -r -t "${RECONCILE_LOCK_REPLY_SECS}" reply <&"${reply_fd}" || true
+  exec {reply_fd}<&-
   if [[ "${reply}" == "held "* ]]; then
     export RECONCILE_INSTANCE_LOCK_SESSION="${reply#held }"
     return 0
+  fi
+  if [[ -z "${reply}" ]]; then
+    kill "${_RECONCILE_LOCK_PID}" 2>/dev/null || true
   fi
   reconcile_unlock_instance
   [[ "${reply}" != busy ]] || return 3
@@ -2034,9 +2050,9 @@ reconcile_lock_instance() {
 reconcile_unlock_instance() {
   unset RECONCILE_INSTANCE_LOCK_SESSION
   [[ -n "${_RECONCILE_LOCK_PID:-}" ]] || return 0
-  local holder="${_RECONCILE_LOCK_PID}" input="${_RECONCILE_LOCK[1]}"
-  exec {input}>&-
-  wait "${holder}" 2>/dev/null || true
+  exec {_RECONCILE_LOCK_FD}>&-
+  wait "${_RECONCILE_LOCK_PID}" 2>/dev/null || true
+  unset _RECONCILE_LOCK_PID _RECONCILE_LOCK_FD
 }
 
 # ---------------------------------------------------------------------------
