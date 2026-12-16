@@ -204,6 +204,7 @@ describe("limitProblems", () => {
   );
 
   it.each([
+    ["size", { kind: "number", value: "1" }],
     ["size", { kind: "number", value: "300" }],
     ["size", { kind: "number", value: "" }],
     ["domain", text("a-b")],
