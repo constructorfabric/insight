@@ -53,6 +53,10 @@ spec:
             - name: GATEWAY_SET_REAL_IP_FROM
               value: {{ join "," . | quote }}
             {{- end }}
+            - name: GATEWAY_TENANT_RATE_LIMIT
+              value: {{ int .Values.gateway.tenantRateLimit.requestsPerSecond | quote }}
+            - name: GATEWAY_TENANT_RATE_BURST
+              value: {{ int .Values.gateway.tenantRateLimit.burst | quote }}
             {{- with .Values.gateway.jwtCacheSize }}
             - name: GATEWAY_JWT_CACHE_SIZE
               value: {{ . | quote }}

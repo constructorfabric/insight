@@ -29,6 +29,8 @@ pub struct Settings {
     pub set_real_ip_from: Vec<String>,
     pub hsts: String,
     pub error_log_level: String,
+    pub tenant_rate_limit: u32,
+    pub tenant_rate_burst: u32,
 }
 
 impl Default for Settings {
@@ -47,6 +49,8 @@ impl Default for Settings {
             set_real_ip_from: Vec::new(),
             hsts: "max-age=31536000; includeSubDomains; preload".to_owned(),
             error_log_level: "info".to_owned(),
+            tenant_rate_limit: 0,
+            tenant_rate_burst: 0,
         }
     }
 }
@@ -262,6 +266,7 @@ fn emit_http_runtime(
         c,
         "    lua_shared_dict api_token_misses {API_TOKEN_MISSES_SIZE};"
     )?;
+    c.push_str("    lua_shared_dict tenant_requests 1m;\n");
     // local=on reads nameservers from /etc/resolv.conf -- one config for
     // in-cluster (kube-dns) and compose (docker DNS), no per-cluster address.
     c.push_str("    resolver local=on ipv6=off;\n");
@@ -287,6 +292,10 @@ fn emit_http_runtime(
         "            authz_read_timeout_ms = {},",
         settings.authz_read_timeout_ms
     )?;
+    let rate = settings.tenant_rate_limit;
+    let burst = settings.tenant_rate_burst;
+    writeln!(c, "            tenant_rate_limit = {rate},")?;
+    writeln!(c, "            tenant_rate_burst = {burst},")?;
     c.push_str("        })\n");
     c.push_str("    }\n\n");
 

@@ -116,6 +116,12 @@ gateway:
   setRealIpFrom: []
   # lua_shared_dict exchange-cache size (empty = routegen default 64m).
   jwtCacheSize: ""
+  # API requests of one tenant through one gateway pod. Each replica counts
+  # alone, so the install-wide limit is replicas x requestsPerSecond.
+  # requestsPerSecond 0 turns the limit off. More requests get 429.
+  tenantRateLimit:
+    requestsPerSecond: 100
+    burst: 200
 
 # nginx-prometheus-exporter sidecar serving stub_status as /metrics.
 metrics:
