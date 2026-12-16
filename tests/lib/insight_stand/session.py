@@ -138,8 +138,13 @@ class LoginSession:
         """
         import httpx
 
+        from .transport import RetryResetTransport
+
         with httpx.Client(
-            base_url=self.base_url, timeout=self.timeout_s, follow_redirects=False
+            base_url=self.base_url,
+            timeout=self.timeout_s,
+            follow_redirects=False,
+            transport=RetryResetTransport(),
         ) as client:
             authorize_url = self._start(client)
             form_action, page = self._fetch_login_form(client, authorize_url)
@@ -297,8 +302,13 @@ class TokenLoginSession:
     def login(self) -> None:
         import httpx
 
+        from .transport import RetryResetTransport
+
         with httpx.Client(
-            base_url=self.base_url, timeout=self.timeout_s, follow_redirects=False
+            base_url=self.base_url,
+            timeout=self.timeout_s,
+            follow_redirects=False,
+            transport=RetryResetTransport(),
         ) as client:
             response = client.post(
                 self.login_path, headers={"Authorization": f"Bearer {self.token}"}
