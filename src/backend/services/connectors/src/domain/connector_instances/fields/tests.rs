@@ -30,6 +30,8 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
             field("example_organizations", "array", true,
                   json!({"items": "string", "min_items": 1, "max_items": 3})),
             field("example_project_ids", "array", false, json!({"items": "integer"})),
+            field("example_board_ids", "array", false,
+                  json!({"items": "integer", "max_items": 5_000})),
             field("example_page_size", "integer", false, json!({"minimum": 1, "maximum": 300})),
             field("example_use_tls", "boolean", false, json!({})),
             field("example_start_date", "string", false, json!({"format": "date"})),
@@ -354,14 +356,27 @@ fn a_value_must_stay_inside_the_limits_of_its_catalog_field() -> R {
 #[test]
 fn a_value_and_a_list_stay_inside_what_one_secret_can_store() -> R {
     let long_text = "x".repeat(64 * 1024);
+    let long_two_byte_text = "é".repeat(32 * 1024);
     let many_ids: Vec<u32> = (0..1_000).collect();
     for (key, value, accepted) in [
         ("example_filter", json!(long_text), true),
         ("example_filter", json!(format!("{long_text}x")), false),
+        ("example_filter", json!(long_two_byte_text), true),
+        (
+            "example_filter",
+            json!(format!("{long_two_byte_text}é")),
+            false,
+        ),
         ("example_token", json!(format!("{long_text}x")), false),
         ("example_project_ids", json!(many_ids), true),
         (
             "example_project_ids",
+            json!([many_ids.clone(), vec![1_000]].concat()),
+            false,
+        ),
+        ("example_board_ids", json!(many_ids), true),
+        (
+            "example_board_ids",
             json!([many_ids, vec![1_000]].concat()),
             false,
         ),
