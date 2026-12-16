@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 CONNECTORS_DIR = Path("src/ingestion/connectors")
 CATALOG_PATH = Path("src/backend/services/connectors/connector-catalog.json")
-REGENERATE = "python3 scripts/ci/connector_catalog.py"
+REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py"
 
 PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
