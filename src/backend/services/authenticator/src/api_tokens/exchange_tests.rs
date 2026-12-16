@@ -7,6 +7,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, TimeZone as _, Utc};
+use insight_audit::{Action, Emitter};
 use p256::elliptic_curve::Generate as _;
 use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
 use sea_orm::{DatabaseBackend, DbErr, MockDatabase};
@@ -19,8 +20,8 @@ use super::entity::api_tokens;
 use super::exchange::{Asked, Audience, ExchangeEnv, respond};
 use super::scope::TokenScope;
 use super::{TokenHash, mint};
-use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
+use crate::gear::AUDIT_SERVICE;
 use crate::identity::{IdpIdentity, PersonResolution, PersonResolver};
 use crate::jwt::KeyStore;
 
@@ -150,7 +151,7 @@ async fn answer_for(
             keystore,
             cfg,
             resolver,
-            audit: &AuditEmitter::disabled(),
+            audit: &Emitter::disabled(AUDIT_SERVICE),
             correlation_id: "",
         },
         authorization,
@@ -248,7 +249,7 @@ async fn an_mcp_exchange_is_audited_as_an_issued_mcp_token() -> R {
     let slots = Semaphore::new(8);
     let keystore = keystore()?;
     let cfg = mcp_config();
-    let (audit, mut events) = AuditEmitter::recording();
+    let (audit, mut events) = Emitter::recording(AUDIT_SERVICE);
 
     let response = respond(
         &ExchangeEnv {
@@ -267,13 +268,19 @@ async fn an_mcp_exchange_is_audited_as_an_issued_mcp_token() -> R {
     .await;
 
     assert_eq!(response.status(), StatusCode::OK);
-    let event = events.try_recv()?;
-    assert_eq!(event.action, AuditAction::McpTokenIssued);
-    assert_eq!(event.resource_type, "api_token");
-    assert_eq!(event.resource_id, TOKEN_ID.to_string());
-    assert_eq!(event.actor_person_id, PERSON.to_string());
-    assert_eq!(event.tenant_id, TENANT.to_string());
-    assert_eq!(event.correlation_id, "corr-1");
+    let record = events.try_recv()?;
+    let event = record.envelope()?;
+    assert_eq!(event.action, Action::McpTokenIssued);
+    assert_eq!(event.target.target_type, "api_token");
+    assert_eq!(event.target.id, TOKEN_ID.to_string());
+    assert_eq!(event.actor.id, PERSON.to_string());
+    assert_eq!(event.tenant_id.to_string(), TENANT.to_string());
+    assert_eq!(
+        record.key,
+        TENANT.to_string(),
+        "the message key is the tenant"
+    );
+    assert_eq!(event.request_id, "corr-1");
     assert_eq!(event.details["resource"], format!("{MCP_ORIGIN}/mcp/v3"));
     Ok(())
 }
@@ -284,7 +291,7 @@ async fn a_gateway_exchange_writes_no_audit_event() -> R {
     let slots = Semaphore::new(8);
     let keystore = keystore()?;
     let cfg = mcp_config();
-    let (audit, mut events) = AuditEmitter::recording();
+    let (audit, mut events) = Emitter::recording(AUDIT_SERVICE);
 
     let response = respond(
         &ExchangeEnv {

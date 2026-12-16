@@ -10,6 +10,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::DateTime;
+use insight_audit::{Action, Emitter};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use toolkit::api::OpenApiRegistryImpl;
@@ -19,8 +20,8 @@ use uuid::Uuid;
 
 use super::{MAX_LIFETIME_DAYS, Owner, store};
 use crate::api::AppState;
-use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
+use crate::gear::AUDIT_SERVICE;
 use crate::migration::api_token_schema;
 
 const REDIS_VAR: &str = "INTEGRATION_TESTS_REDIS_URL";
@@ -116,7 +117,7 @@ pub(crate) async fn app(
     identity_url: &str,
     tokens_db: Option<DatabaseConnection>,
     tenant: Uuid,
-    audit: AuditEmitter,
+    audit: Emitter,
 ) -> Result<Router, Box<dyn Error>> {
     app_for(redis_url, identity_url, tokens_db, (tenant, ADMIN), audit).await
 }
@@ -126,7 +127,7 @@ pub(crate) async fn app_for(
     identity_url: &str,
     tokens_db: Option<DatabaseConnection>,
     caller: (Uuid, Uuid),
-    audit: AuditEmitter,
+    audit: Emitter,
 ) -> Result<Router, Box<dyn Error>> {
     let cfg = AuthenticatorConfig::default();
     let state = AppState::for_test(redis_url, identity_url, cfg, audit, tokens_db).await?;
@@ -281,7 +282,7 @@ async fn a_refused_request_stores_no_token() -> R {
             &identity,
             Some(env.db.clone()),
             tenant,
-            AuditEmitter::disabled(),
+            Emitter::disabled(AUDIT_SERVICE),
         )
         .await?;
         let route = format!("{} {}", request.method(), request.uri());
@@ -306,7 +307,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     };
     let identity = spawn_identity(StubSpec::default()).await?;
     let tenant = Uuid::now_v7();
-    let (audit, mut events) = AuditEmitter::recording();
+    let (audit, mut events) = Emitter::recording(AUDIT_SERVICE);
     let app = app(
         &env.redis_url,
         &identity,
@@ -367,10 +368,16 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
         "a read must never carry the token: {read}"
     );
 
-    let event = events.try_recv()?;
+    let record = events.try_recv()?;
+    let event = record.envelope()?;
     assert_eq!(
-        (event.action, event.resource_id),
-        (AuditAction::ApiTokenCreated, token_id)
+        (event.action, event.target.id),
+        (Action::ApiTokenCreated, token_id)
+    );
+    assert_eq!(
+        (record.key, event.tenant_id.as_uuid()),
+        (tenant.to_string(), tenant),
+        "the event carries the tenant of the caller"
     );
     Ok(())
 }
@@ -383,7 +390,7 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
     };
     let identity = spawn_identity(StubSpec::default()).await?;
     let tenant = Uuid::now_v7();
-    let (audit, mut events) = AuditEmitter::recording();
+    let (audit, mut events) = Emitter::recording(AUDIT_SERVICE);
     let app = app(
         &env.redis_url,
         &identity,
@@ -435,13 +442,12 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
         "a revoked token frees its label"
     );
 
-    for action in [AuditAction::ApiTokenCreated, AuditAction::ApiTokenRevoked] {
-        let event = events.try_recv()?;
-        assert_eq!(
-            (event.action, event.resource_id),
-            (action, token_id.clone())
-        );
-        if action == AuditAction::ApiTokenRevoked {
+    for action in [Action::ApiTokenCreated, Action::ApiTokenRevoked] {
+        let record = events.try_recv()?;
+        let event = record.envelope()?;
+        assert_eq!((event.action, event.target.id), (action, token_id.clone()));
+        assert_eq!(record.key, tenant.to_string());
+        if action == Action::ApiTokenRevoked {
             assert_eq!(event.details, json!({"reason": "key_compromise"}));
         }
     }
@@ -462,7 +468,7 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
         &identity,
         Some(env.db.clone()),
         tenant,
-        AuditEmitter::disabled(),
+        Emitter::disabled(AUDIT_SERVICE),
     )
     .await?;
     let (_, created) = answer_json(
@@ -478,7 +484,7 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
             &identity,
             Some(env.db.clone()),
             caller,
-            AuditEmitter::disabled(),
+            Emitter::disabled(AUDIT_SERVICE),
         )
         .await?;
 
@@ -517,7 +523,7 @@ async fn the_list_pages_newest_first_and_the_cursor_continues_it() -> R {
         &identity,
         Some(env.db.clone()),
         tenant,
-        AuditEmitter::disabled(),
+        Emitter::disabled(AUDIT_SERVICE),
     )
     .await?;
     let mut created = Vec::new();

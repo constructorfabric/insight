@@ -8,7 +8,10 @@ use axum_extra::extract::cookie::{Cookie, CookieJar};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
-use super::{admin_revoke_user_sessions, authz, revoke_by_sub_fallback};
+use super::{
+    RevokedByTenant, admin_revoke_user_sessions, authz, back_channel_audit_tenants,
+    revoke_by_sub_fallback,
+};
 use crate::api::test_support::{seed_session, seed_session_with_jwt, state};
 use crate::config::AuthenticatorConfig;
 use crate::cookie::COOKIE_NAME;
@@ -79,13 +82,70 @@ async fn back_channel_logout_in_one_tenant_leaves_another_tenants_sessions_alone
 
     let revoked = revoke_by_sub_fallback(&state, ISSUER_A, &sub).await?;
 
-    assert_eq!(revoked, 1);
+    assert_eq!(revoked, RevokedByTenant::from([(tenant_a.to_string(), 1)]));
     assert!(state.sessions.load_session(&in_a).await?.is_none());
     assert!(
         state.sessions.load_session(&in_b).await?.is_some(),
         "a logout from tenant A's IdP must not end the tenant B session"
     );
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires E2E_REDIS_URL pointing at a Redis (run-e2e.sh)"]
+async fn back_channel_logout_from_a_shared_issuer_counts_each_tenant_on_its_own() -> R {
+    let state = state(AuthenticatorConfig::default()).await?;
+    let (tenant_a, tenant_b) = (Uuid::now_v7(), Uuid::now_v7());
+    let sub = Uuid::now_v7().to_string();
+    for (tenant, sessions) in [(tenant_a, 2), (tenant_b, 1)] {
+        let person = Uuid::now_v7();
+        for _ in 0..sessions {
+            seed_session(&state.sessions, tenant, person, ISSUER_A, &sub).await?;
+        }
+    }
+
+    let revoked = revoke_by_sub_fallback(&state, ISSUER_A, &sub).await?;
+
+    assert_eq!(
+        revoked,
+        RevokedByTenant::from([(tenant_a.to_string(), 2), (tenant_b.to_string(), 1)]),
+        "each tenant reports only its own revoked sessions"
+    );
+    Ok(())
+}
+
+#[test]
+fn back_channel_audit_names_each_tenant_and_never_an_empty_one() {
+    let (tenant_a, tenant_b) = (Uuid::now_v7(), Uuid::now_v7());
+    let two = RevokedByTenant::from([(tenant_a.to_string(), 2), (tenant_b.to_string(), 1)]);
+
+    for (case, revoked, host, expected) in [
+        ("shared issuer, two tenants", two.clone(), None, two.clone()),
+        (
+            "bound issuer keeps the session tenants",
+            two.clone(),
+            Some(tenant_a),
+            two.clone(),
+        ),
+        (
+            "bound issuer, nothing revoked",
+            RevokedByTenant::new(),
+            Some(tenant_b),
+            RevokedByTenant::from([(tenant_b.to_string(), 0)]),
+        ),
+        (
+            "shared issuer, nothing revoked",
+            RevokedByTenant::new(),
+            None,
+            RevokedByTenant::new(),
+        ),
+    ] {
+        assert_eq!(
+            back_channel_audit_tenants(revoked, host),
+            expected,
+            "case: {case}"
+        );
+    }
 }
 
 #[tokio::test]

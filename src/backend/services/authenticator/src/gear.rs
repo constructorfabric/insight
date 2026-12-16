@@ -20,6 +20,8 @@ use crate::mcp_oauth::McpOAuthStore;
 use crate::service_token::{self, ServiceRegistry};
 use crate::session::SessionManager;
 
+pub(crate) const AUDIT_SERVICE: &str = "authenticator";
+
 #[toolkit::gear(
     name = "authenticator",
     deps = [types_registry],
@@ -81,11 +83,7 @@ impl Gear for AuthenticatorGear {
         ctx.client_hub()
             .register::<dyn AuthenticatorClientV1>(authn_client.clone());
 
-        let audit = crate::audit::AuditEmitter::new(
-            &cfg.audit.brokers,
-            &cfg.audit.topic,
-            cfg.audit.retention_ms,
-        )?;
+        let audit = insight_audit::Emitter::start(AUDIT_SERVICE, &cfg.audit)?;
 
         let api_tokens_db = connect_api_tokens_db(&cfg).await?;
 

@@ -15,7 +15,6 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::audit::AuditEmitter;
 use crate::config::AuthenticatorConfig;
 use crate::session::SessionRecord;
 
@@ -97,7 +96,14 @@ async fn state(redis_url: &str, identity_url: &str) -> Result<Arc<AppState>, Box
     let mut cfg = AuthenticatorConfig::default();
     cfg.mcp_oauth.enabled = true;
     cfg.mcp_oauth.public_url = "https://example.com".to_owned();
-    AppState::for_test(redis_url, identity_url, cfg, AuditEmitter::disabled(), None).await
+    AppState::for_test(
+        redis_url,
+        identity_url,
+        cfg,
+        insight_audit::Emitter::disabled(crate::gear::AUDIT_SERVICE),
+        None,
+    )
+    .await
 }
 
 #[tokio::test]

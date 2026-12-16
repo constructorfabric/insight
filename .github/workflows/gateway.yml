@@ -37,6 +37,7 @@ on:
       - "src/backend/services/analytics/**"
       - "src/backend/services/identity-resolution/**"
       - "src/backend/libs/authenticator-sdk/**"
+      - "src/backend/libs/insight-audit/**"
       - "src/backend/Dockerfile"
       - "src/backend/.dockerignore"
       - "src/backend/Cargo.toml"
