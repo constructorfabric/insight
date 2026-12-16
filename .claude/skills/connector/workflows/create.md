@@ -1097,7 +1097,7 @@ Repo-wide wiring (EVERY connector — per Phase 3.8):
        untagged, which runs nowhere. Selector verified in both directions with
        `dbt ls` (resolves for this connector, resolves to nothing for another)
   ✓ `python3 scripts/ci/connector_wiring.py` exits 0
-  ✓ `python3 scripts/ci/connector_catalog.py --check` exits 0
+  ✓ `uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py --check` exits 0
 
 If your connector ships a Dockerfile (CDK or enrich sidecar), also verify
 the descriptor wiring (per Phase 3.7):

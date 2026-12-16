@@ -449,7 +449,18 @@ def test_a_field_that_a_bundled_connector_requires_is_required_in_the_main_form(
         catalog.build_catalog(tmp_path)
 
 
-@pytest.mark.parametrize("key", ["example_api_token", "example_password", "example_client_secret", "example_api_key"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "example_api_token",
+        "example_password",
+        "example_client_secret",
+        "example_api_key",
+        "password",
+        "token",
+        "secret",
+    ],
+)
 def test_a_credential_field_must_be_marked_secret(tmp_path: Path, key: str) -> None:
     write_connector(tmp_path, descriptor(), spec({key: Property(type="string")}))
 

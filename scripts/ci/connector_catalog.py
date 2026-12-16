@@ -24,6 +24,7 @@ PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_KEY_SUFFIXES = ("_url", "_host", "_server")
 CREDENTIAL_KEY_SUFFIXES = ("_token", "_secret", "_password", "_key")
+CREDENTIAL_KEYS = frozenset({"password", "token", "secret"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
 IGNORED_KEYWORDS = frozenset(
@@ -244,7 +245,9 @@ def check_connector(connector: Connector) -> None:
         raise CatalogError(f"{descriptor.name}: list the network fields {', '.join(unlisted)} in egress_fields")
 
     plain = sorted(
-        key for key, field in form.items() if key.endswith(CREDENTIAL_KEY_SUFFIXES) and not field.airbyte_secret
+        key
+        for key, field in form.items()
+        if (key in CREDENTIAL_KEYS or key.endswith(CREDENTIAL_KEY_SUFFIXES)) and not field.airbyte_secret
     )
     if plain:
         raise CatalogError(f"{descriptor.name}: mark the credential fields {', '.join(plain)} airbyte_secret")
