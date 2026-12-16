@@ -1001,15 +1001,17 @@ reconcile_restore_state_backup() {
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_connections <connector_name> <source_id> <secret_cfg_hash>
+# reconcile_connections <connector_name> <source_id> <secret_cfg_hash> \
+#                       <namespace> [source_name [source_cfg_json]]
 # diff-connection-tags algorithm. PATCHes connection tags so the set
 # contains `insight` and a single `cfg-hash:<hash>` entry. Idempotent.
 # Tag-only changes do NOT set data_changed (per ADR-0008).
+# On cfg-hash drift it first updates the source with <source_cfg_json>.
 # ---------------------------------------------------------------------------
 reconcile_connections() {
   local connector_name="$1" source_id="$2" secret_cfg_hash="$3"
   local namespace_format="${4:?reconcile_connections: namespace_format (arg 4) required — from descriptor.connection.namespace, no fallback}"
-  local source_name="${5:-}"
+  local source_name="${5:-}" source_cfg_json="${6:-}" rotated=0
   local workspace_id connections_json filtered
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-connection-tags:p2:inst-dct-find-tag
@@ -1173,9 +1175,25 @@ print("\n".join(sorted(i for i in ids if i)))')"
       "${existing_tags_json}" "${secret_cfg_hash}")"
     if [[ "${desired_action}" == "patch_tags" ]]; then
       if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+        reconcile__log CHANGE "${connector_name}" "would rotate source ${source_id} credentials (cfg-hash drift)"
         reconcile__log CHANGE "${connector_name}" \
           "would tag connection ${connection_id} as managed by Insight (cfg-hash ${secret_cfg_hash})"
       else
+        # classify_change cannot see a rotated secret (Airbyte masks it on
+        # read), so the cfg-hash tag is the rotation signal.
+        # INVARIANT: ab_update_source only on cfg-hash drift — every update
+        # retires the previous secret version, and a sync still hydrating it
+        # fails. The tag follows the update, so it names the config that
+        # Airbyte holds.
+        if [[ "${rotated}" -eq 0 ]]; then
+          if ! ab_update_source "${source_id}" "${source_cfg_json}" "${source_name}" >/dev/null; then
+            reconcile__log ERROR "${connector_name}" \
+              "ab_update_source failed during rotation for ${source_id}. The cfg-hash tag stays as it is."
+            return 1
+          fi
+          reconcile__log INFO "${connector_name}" "rotated source ${source_id} credentials (cfg-hash drift)"
+          rotated=1
+        fi
         adopt_tag_connection "${connection_id}" "${secret_cfg_hash}" "${existing_tags_json}"
         reconcile__log CHANGE "${connector_name}" \
           "connection ${connection_id} tags updated"
@@ -1877,7 +1895,8 @@ _reconcile_provision_instance() {
   #      a credential rotation is still a genuine reason to re-sync (the new
   #      credentials may scope to a different account / dataset).
   local conn_result conn_action conn_id
-  if ! conn_result="$(reconcile_connections "${name}" "${src_id}" "${cfg_hash}" "${ns_format}" "${expected_source_name}")"; then
+  if ! conn_result="$(reconcile_connections "${name}" "${src_id}" "${cfg_hash}" "${ns_format}" "${expected_source_name}" \
+                        "${source_cfg_json}")"; then
     log_line ERROR "${name}: failed to reconcile connection"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 1
@@ -1889,23 +1908,6 @@ _reconcile_provision_instance() {
       data_changed=1
       ;;
     patch_tags)
-      # classify_change cannot see a rotated secret (Airbyte masks it on
-      # read), so the cfg-hash tag is the rotation signal; push the config
-      # now so the sync we are about to trigger uses fresh credentials.
-      # INVARIANT: ab_update_source only on cfg-hash drift — every update
-      # retires the previous secret version, and a sync still hydrating it
-      # fails.
-      if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
-        reconcile__log CHANGE "${name}" "would rotate source ${src_id} credentials (cfg-hash drift)"
-      elif ab_update_source "${src_id}" "${source_cfg_json}" \
-            "${expected_source_name}" >/dev/null; then
-        reconcile__log INFO "${name}" \
-          "rotated source ${src_id} credentials (cfg-hash drift)"
-      else
-        reconcile__log ERROR "${name}" \
-          "ab_update_source failed during rotation for ${src_id}"
-        rc=1
-      fi
       data_changed=1
       ;;
   esac
