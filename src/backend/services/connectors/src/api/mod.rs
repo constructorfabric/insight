@@ -14,11 +14,14 @@ use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
 use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 
 use crate::domain::connector_health as connector_health_domain;
 use crate::infra::identity::IdentityClient;
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
+pub(crate) const AUDIT_SERVICE: &str = "connectors";
+const AUDIT_TARGET: &str = "connector_instance";
 
 pub(crate) struct AppState {
     pub(crate) db: DatabaseConnection,
@@ -27,12 +30,31 @@ pub(crate) struct AppState {
     pub(crate) cluster: crate::infra::cluster::Cluster,
     pub(crate) schedule_slots: tokio::sync::Semaphore,
     pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
+    pub(crate) audit: insight_audit::Emitter,
 }
 
 impl std::fmt::Debug for AppState {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("AppState").finish_non_exhaustive()
     }
+}
+
+fn audit_instance(
+    state: &AppState,
+    ctx: &SecurityContext,
+    headers: &HeaderMap,
+    action: insight_audit::Action,
+    instance: (&str, &str),
+    details: serde_json::Value,
+) {
+    let (connector, source_id) = instance;
+    state.audit.emit_request(
+        ctx,
+        insight_log_context::correlation_id(headers),
+        action,
+        insight_audit::Target::new(AUDIT_TARGET, format!("{connector}/{source_id}")),
+        details,
+    );
 }
 
 pub(crate) async fn require_admin(

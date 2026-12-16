@@ -1,3 +1,6 @@
+mod audit;
+#[cfg(test)]
+mod audit_live_tests;
 pub(crate) mod canonical_json;
 pub(crate) mod comma_list;
 pub(crate) mod datetime;
@@ -36,6 +39,7 @@ use crate::domain::profile;
 pub struct AppState {
     pub db: DatabaseConnection,
     pub config: GearConfig,
+    pub audit: insight_audit::Emitter,
 }
 
 pub fn register_routes(

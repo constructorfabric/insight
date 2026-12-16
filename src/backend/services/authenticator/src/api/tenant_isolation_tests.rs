@@ -197,6 +197,7 @@ async fn authz_names_the_tenant_of_each_sessions_own_jwt() -> R {
             iat: now,
             exp: now + 300,
             jti: Uuid::now_v7().to_string(),
+            act: None,
         })?;
         let seeded =
             seed_session_with_jwt(&state.sessions, tenant, person, issuer, "sub", &jwt).await?;

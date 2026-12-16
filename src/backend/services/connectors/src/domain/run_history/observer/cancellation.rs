@@ -356,6 +356,7 @@ mod tests {
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(1),
             ingestion_read_slots: tokio::sync::Semaphore::new(1),
+            audit: insight_audit::Emitter::disabled("connectors"),
         };
         let api = super::super::workflow_api(&state.cluster).context("missing workflow API")?;
         let http = insight_http_client::client_builder()?.build()?;

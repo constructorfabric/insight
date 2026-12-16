@@ -81,6 +81,7 @@ fn build_state_with_ch(
         )),
         config: GearConfig::default(),
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
+        audit: insight_audit::Emitter::disabled("analytics"),
     }
 }
 
@@ -1323,6 +1324,7 @@ fn app_with_usage_collection_off(db: DatabaseConnection, tenant: Uuid) -> Router
         )),
         config,
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
+        audit: insight_audit::Emitter::disabled("analytics"),
     });
     super::register_routes(Router::new(), &openapi, state)
         .layer(from_fn_with_state(tenant, inject_host_context))
@@ -1946,3 +1948,6 @@ async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_a
         .await;
     result.map_err(Into::into)
 }
+
+#[cfg(test)]
+mod audit;

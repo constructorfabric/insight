@@ -12,6 +12,7 @@ use super::support::*;
 use crate::infra::cluster_stub::TENANT;
 use crate::infra::db::entities::connector_schedules::{Column, Entity};
 
+mod audit;
 mod budgets;
 mod cancellation;
 mod cluster;

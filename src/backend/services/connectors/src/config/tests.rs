@@ -182,3 +182,23 @@ fn cluster_configuration_requires_identity() {
         );
     }
 }
+
+#[test]
+fn the_audit_section_of_the_chart_loads_and_an_absent_one_keeps_the_producer_off() -> R {
+    let absent = extract_gear_config(&app(valid_config()))?;
+    assert!(absent.audit.brokers.is_empty());
+
+    let mut config = valid_config();
+    config["audit"] = serde_json::json!({
+        "brokers": "redpanda.example:9092",
+        "retention_ms": 0,
+        "replication_factor": 3
+    });
+    let rendered = extract_gear_config(&app(config.clone()))?;
+    assert_eq!(rendered.audit.brokers, "redpanda.example:9092");
+    assert_eq!(rendered.audit.replication_factor, 3);
+
+    config["audit"]["unknown"] = serde_json::json!(true);
+    assert!(extract_gear_config(&app(config)).is_err());
+    Ok(())
+}

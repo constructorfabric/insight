@@ -416,6 +416,8 @@ The SQL explorer listens separately: an MCP tool authenticated by an OAuth acces
 
 **Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for a missing custom metric, and for AI routes while the feature is off; 409 for a custom metric key already taken; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
 
+**Audit events**: a successful write to a custom metric, to `/v1/ai/settings` or to a tenant-scope entry of `/v1/ai/context` emits one event to the Redpanda topic `insight.audit.events` through the shared crate `insight-audit`. A refused or failed write emits nothing. The tenant, the actor and the view-as impersonator come from the caller's `SecurityContext`, never from the request body. An import emits one event with an empty target id; its details give the counts and at most 50 imported keys. Details never hold a system prompt or the text of a context entry, only their lengths. [Audit events](../audit/AUDIT-EVENTS.md) gives the envelope and the action names. `/v1/ai/credentials` and person-scope context entries emit no event.
+
 ### 3.4 Internal Dependencies
 
 | Dependency Module | Interface Used | Purpose |

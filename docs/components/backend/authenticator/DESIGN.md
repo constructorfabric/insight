@@ -880,6 +880,7 @@ Technical specification of `cpt-insightspec-contract-auth-gateway-jwt` ([PRD sec
 | `aud` | String | `internal-services` |
 | `iat` / `exp` | Int | `exp = iat + 60..300 s` (default TTL 300 s) |
 | `jti` | String | UUIDv7 |
+| `act` | Object, optional | RFC 8693 actor claim. Only a view-as session has it: `{ "sub": "<person id>" }` names the real person, and `sub` is the person the session acts as. Other tokens have no `act`. The claim mapper does not read it; audit emitters read it from the bearer token (`insight_audit::Impersonator::from_context`). |
 
 **SecurityContext alignment (load-bearing).** Downstream gears construct caller identity from claims via the `cf-gears-oidc-authn-plugin` claim mapper into `toolkit_security::SecurityContext`, configured by `claim_mapping`. The claims map 1:1: `sub` → `subject_id` (parsed as a UUID), `tenant_id` → `subject_tenant_id` (**required**), `sub_type` → `subject_type`, `roles` → `token_scopes`. `SecurityContext` is single-tenant by design, which now matches the token exactly: one signed `tenant_id`, no authority/selection split, no bespoke mapping layer.
 

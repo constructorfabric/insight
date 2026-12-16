@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Extension, Path};
-use axum::http::StatusCode;
 use axum::http::header::LOCATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use insight_audit::Action;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -12,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::error::RoleError;
 use super::gate::Operator;
@@ -57,6 +59,7 @@ pub async fn create_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(author): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<CreateRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let name = req.name.trim().to_owned();
@@ -89,6 +92,14 @@ pub async fn create_role(
         }
     }
     tracing::info!(%role_id, %name, author_person_id = %author.person_id(), "roles.create");
+    audit::record(
+        &state,
+        &ctx,
+        &headers,
+        Action::RoleCreated,
+        (audit::ROLE, role_id),
+        serde_json::json!({ "name": name }),
+    );
 
     let location = format!("/v1/roles/{role_id}");
     let body = RoleResponse { role_id, name };
@@ -114,6 +125,7 @@ pub async fn delete_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(author): Extension<Operator>,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let existing = roles_repo::get_by_id(&state.db, &ctx, id)
@@ -133,6 +145,14 @@ pub async fn delete_role(
         })?;
     if deleted == 1 {
         tracing::info!(role_id = %id, name = %existing.name, author_person_id = %author.person_id(), "roles.delete");
+        audit::record(
+            &state,
+            &ctx,
+            &headers,
+            Action::RoleDeleted,
+            (audit::ROLE, id),
+            serde_json::json!({ "name": existing.name }),
+        );
         return Ok(StatusCode::NO_CONTENT);
     }
 

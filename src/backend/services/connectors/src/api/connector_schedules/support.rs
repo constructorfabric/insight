@@ -78,6 +78,19 @@ pub(super) async fn harness_with_client(
     workflow: crate::infra::cluster_stub::Stub,
     cluster: crate::infra::cluster::Cluster,
 ) -> Result<Harness, Box<dyn std::error::Error>> {
+    let audit = insight_audit::Emitter::disabled(crate::api::AUDIT_SERVICE);
+    harness_with_audit(db, ch_url, ctx, admin, workflow, cluster, audit).await
+}
+
+pub(super) async fn harness_with_audit(
+    db: DatabaseConnection,
+    ch_url: &str,
+    ctx: SecurityContext,
+    admin: bool,
+    workflow: crate::infra::cluster_stub::Stub,
+    cluster: crate::infra::cluster::Cluster,
+    audit: insight_audit::Emitter,
+) -> Result<Harness, Box<dyn std::error::Error>> {
     let roles = if admin {
         json!([{"role_id": "a4d11000-0000-4000-8000-000000000001"}])
     } else {
@@ -93,7 +106,9 @@ pub(super) async fn harness_with_client(
         let _ = axum::serve(listener, identity_app).await;
     });
     let mut state = state(db, ch_url, identity);
-    Arc::get_mut(&mut state).ok_or("shared state")?.cluster = cluster;
+    let shared = Arc::get_mut(&mut state).ok_or("shared state")?;
+    shared.cluster = cluster;
+    shared.audit = audit;
     let app = router(Arc::clone(&state), ctx);
     Ok(Harness {
         app,
@@ -115,6 +130,7 @@ pub(super) fn state(
         cluster: crate::infra::cluster::Cluster::disabled(),
         schedule_slots: tokio::sync::Semaphore::new(4),
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
+        audit: insight_audit::Emitter::disabled("connectors"),
     })
 }
 
