@@ -1345,7 +1345,7 @@ seed_connector_schedules() {
     return 1
   }
   {
-    printf "ALTER TABLE ingestion_history.sync_events UPDATE tenant_id = '%s' WHERE tick_id = 'stand-scratch-connector-schedules' AND tenant_id = 'example-tenant' SETTINGS mutations_sync = 1;\n" "$tenant"
+    printf "ALTER TABLE ingestion_history.sync_events UPDATE insight_tenant_id = '%s' WHERE tick_id = 'stand-scratch-connector-schedules' AND insight_tenant_id = 'example-tenant' SETTINGS mutations_sync = 1;\n" "$tenant"
     sed "s/'example-tenant'/'${tenant}'/g" "$ROOT_DIR/tests/stand/fixtures/connector-schedules.sql"
   } | docker exec -i "${COMPOSE_PROJECT_NAME}-clickhouse" clickhouse-client \
     -u "$user" --password "$password" --multiquery

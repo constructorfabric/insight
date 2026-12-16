@@ -256,7 +256,7 @@ def test_each_bad_schedule_shape_keeps_the_instance_configured_and_seals(
     assert run(io.StringIO(json.dumps(work))) == 0
     assert [row["event"] for row in ledger_rows] == ["connector.configured", "sweep.completed"]
     configured = ledger_rows[0]
-    assert (configured["connector"], configured["tenant_id"], configured["source_id"]) == (
+    assert (configured["connector"], configured["insight_tenant_id"], configured["source_id"]) == (
         "example",
         "example-tenant",
         "main",

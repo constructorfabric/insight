@@ -196,7 +196,7 @@ column the reader and the writer will disagree about.
 | `tick_id` | the tick that recorded it | the tick | the tick |
 | `job_id` | the mover's job identity | empty | empty |
 | `connector` | the synced connector | the member connector | empty |
-| `tenant_id` | the instance's tenant | the instance's tenant | empty |
+| `insight_tenant_id` | the instance's tenant | the instance's tenant | empty |
 | `source_id` | the instance's source id | the instance's source id | empty |
 | `status` | the mapped outcome | empty | empty |
 | `started_at` | the job's own start, else its first attempt's; NULL if not started | NULL | NULL |
@@ -226,7 +226,7 @@ absent, and a job carrying no usable moment at all is not recorded.
 **The unit is the connector instance, not the connector.** One connector can be configured
 more than once — a second Secret naming its own source id, reading a different account of the
 same vendor — so its name identifies the software, not the thing that synced. Every read
-therefore keys on `(connector, tenant_id, source_id)`. Keyed on the name alone, two instances
+therefore keys on `(connector, insight_tenant_id, source_id)`. Keyed on the name alone, two instances
 resolve to a single newest sync and whichever ran last stands for the pair, so a failing
 instance reads as healthy because its sibling succeeded.
 
@@ -747,7 +747,7 @@ customer extracts, which must never carry service rows.
 | `tick_id` | `String` | the sweep tick that wrote the row; what a sealed snapshot is keyed on |
 | `job_id` | `String` | the mover's job identity; empty on rows that are not about a job |
 | `connector` | `LowCardinality(String)` | hyphenated connector name; empty on the seal row |
-| `tenant_id` | `LowCardinality(String)` | the instance's tenant; empty on the seal row, and on history no instance can be shown to own |
+| `insight_tenant_id` | `LowCardinality(String)` | the instance's tenant; empty on the seal row, and on history no instance can be shown to own |
 | `source_id` | `LowCardinality(String)` | the instance's own id within that tenant; empty on the same rows |
 | `event` | `LowCardinality(String)` | `sync.completed` \| `connector.configured` \| `sweep.completed` |
 | `status` | `LowCardinality(String)` | on a sync row, the mover's own word or `unknown`; empty elsewhere |

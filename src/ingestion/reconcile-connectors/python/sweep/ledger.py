@@ -235,9 +235,9 @@ class Ledger:
         if watermark is None:
             return []
         return self._select(
-            "SELECT job_id, connector, tenant_id, source_id, "
+            "SELECT job_id, connector, insight_tenant_id, source_id, "
             "       toString(job_updated_at) AS updated FROM ("
-            "  SELECT job_id, connector, tenant_id, source_id, "
+            "  SELECT job_id, connector, insight_tenant_id, source_id, "
             "         job_updated_at, status "
             f"  FROM {TABLE} WHERE event = '{SYNC_COMPLETED}' "
             "    AND job_updated_at IS NOT NULL "
@@ -260,7 +260,7 @@ class Ledger:
         rows = self._select(
             "SELECT connector, countIf(event = "
             f"'{SYNC_COMPLETED}') > 0 AS has_syncs FROM {TABLE} "
-            "WHERE connector != '' AND (tenant_id = '' OR source_id = '') "
+            "WHERE connector != '' AND (insight_tenant_id = '' OR source_id = '') "
             "GROUP BY connector"
         )
         return [(str(row["connector"]), bool(int(row["has_syncs"]))) for row in rows]
@@ -308,19 +308,18 @@ class Ledger:
         # replica too: one still fetching could answer with half of them.
         if self._cluster is None:
             found = self._select(
-                "SELECT DISTINCT insight_tenant_id AS tenant_id, insight_source_id AS source_id "
-                f"FROM {namespace}.{table} LIMIT 2"
+                f"SELECT DISTINCT insight_tenant_id, insight_source_id FROM {namespace}.{table} LIMIT 2"
             )
         else:
             found = self._select(
-                f"SELECT insight_tenant_id AS tenant_id, insight_source_id AS source_id "
+                f"SELECT insight_tenant_id, insight_source_id "
                 f"FROM clusterAllReplicas({_quote(self._cluster)}, {namespace}.{table}) "
-                f"GROUP BY tenant_id, source_id LIMIT 2 {_SKIP_UNAVAILABLE_REPLICAS}"
+                f"GROUP BY insight_tenant_id, insight_source_id LIMIT 2 {_SKIP_UNAVAILABLE_REPLICAS}"
             )
         if len(found) != 1:
             return None
-        tenant_id = str(found[0].get("tenant_id") or "")
-        source_id = str(found[0].get("source_id") or "")
+        tenant_id = str(found[0].get("insight_tenant_id") or "")
+        source_id = str(found[0].get("insight_source_id") or "")
         if not tenant_id or not source_id:
             return None
         return tenant_id, source_id
@@ -343,10 +342,10 @@ class Ledger:
         self._post(
             (
                 f"ALTER TABLE {TABLE} "
-                f"UPDATE tenant_id = {_quote(instance.tenant_id)}, "
+                f"UPDATE insight_tenant_id = {_quote(instance.tenant_id)}, "
                 f"source_id = {_quote(instance.source_id)} "
                 f"WHERE connector = {_quote(instance.connector)} "
-                "AND (tenant_id = '' OR source_id = '')"
+                "AND (insight_tenant_id = '' OR source_id = '')"
             ).encode(),
             timeout=_MUTATION_TIMEOUT_SECS,
             settings={"mutations_sync": self._mutation_wait},
