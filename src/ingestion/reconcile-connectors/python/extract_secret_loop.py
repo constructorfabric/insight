@@ -36,8 +36,6 @@ loop deletes.
 
 The cfg-hash is computed as a canonical SHA-256 of the secret's `.data` map
 matching `compute_cfg_hash.py` byte-for-byte (keys sorted, base64 verbatim).
-It does not depend on the namespace, so a Secret that moves to the preferred
-namespace with the same data keeps its cfg-hash.
 """
 
 import argparse
@@ -82,8 +80,6 @@ def _borrowers(pairs: list[str]) -> dict[str, list[str]]:
 
 @dataclass(frozen=True)
 class Claim:
-    """One connector Secret as one TSV row. An empty tenant configures nothing."""
-
     connector: str
     source_id: str
     secret: str

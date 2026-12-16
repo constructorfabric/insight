@@ -1,9 +1,3 @@
-"""Connector Secrets live in their own namespace, and only two accounts reach them (#4448).
-
-The RBAC that a render grants is read like `kubectl auth can-i`: every Role and
-ClusterRole that a binding gives a ServiceAccount, for one namespace.
-"""
-
 from __future__ import annotations
 
 import subprocess
@@ -49,7 +43,6 @@ def namespace_of(document: dict) -> str:
 
 
 def secret_verbs(documents: list[dict], account: str, namespace: str) -> dict[str, set[str]]:
-    """The Secret verbs that `account` of the app namespace holds in `namespace`, by Secret name."""
     roles = {(namespace_of(doc), doc["metadata"]["name"]): doc for doc in documents if doc["kind"] == "Role"}
     cluster_roles = {doc["metadata"]["name"]: doc for doc in documents if doc["kind"] == "ClusterRole"}
     granted: list[dict] = []

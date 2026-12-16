@@ -1,11 +1,3 @@
-"""Reconcile reads connector Secrets from the app namespace and the connector-secrets namespace.
-
-Drives `reconcile_run` as `test_tenants_reconcile_apart` does, with one Secret
-listing per namespace. A namespace without a listing file fails to list.
-
-Run: pytest src/ingestion/reconcile-connectors/tests
-"""
-
 from __future__ import annotations
 
 import base64
@@ -20,8 +12,6 @@ from test_tenants_reconcile_apart import NEIGHBOUR, ROOT, TENANT, TENANT_LABEL, 
 APP_NAMESPACE = "insight"
 SECRETS_NAMESPACE = "example-connector-secrets"
 
-#: Secret calls read the listing of their namespace. Other calls go to the fake
-#: of `test_tenants_reconcile_apart`.
 KUBECTL = r"""#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == -n && "$3" == get && "$4" == secret ]]; then
@@ -47,17 +37,16 @@ fi
 exec "$KUBECTL_BASE" "$@"
 """
 
-#: The real Secret check, so the read of the Secret data is under test too.
 REAL_CHECK = f"""
 eval "$(bash -c 'source "{ROOT}/lib/validate.sh"; declare -f valsec_check_secret')"
 """
 
 
-def connector_secret(name: str, token: str, tenant: str | None) -> dict[str, object]:
-    metadata: dict[str, object] = {
-        "name": name,
-        "annotations": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": "main"},
-    }
+def connector_secret(name: str, token: str, tenant: str | None, schedule: str = "") -> dict[str, object]:
+    annotations = {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": "main"}
+    if schedule:
+        annotations["insight.cyberfabric.com/schedule"] = schedule
+    metadata: dict[str, object] = {"name": name, "annotations": annotations}
     if tenant is not None:
         metadata["labels"] = {TENANT_LABEL: tenant}
     return {"metadata": metadata, "data": {"jira_token": base64.b64encode(token.encode()).decode()}}
@@ -189,9 +178,9 @@ def test_without_the_namespace_setting_reconcile_reads_the_app_namespace_alone(i
 
 
 def test_the_schedule_annotation_is_read_from_the_namespace_of_the_secret(install: TwoNamespaces) -> None:
-    secret = connector_secret(f"insight-c-{TENANT}-jira-main", "new-token", TENANT)
-    secret["metadata"]["annotations"]["insight.cyberfabric.com/schedule"] = "0 5 * * *"  # type: ignore[index]
-    install.listing(SECRETS_NAMESPACE, secret)
+    install.listing(
+        SECRETS_NAMESPACE, connector_secret(f"insight-c-{TENANT}-jira-main", "new-token", TENANT, "0 5 * * *")
+    )
     script = f"""
     source "{ROOT}/lib/connector-naming.sh"
     disc_secret_borrowers() {{ :; }}
