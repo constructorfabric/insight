@@ -81,8 +81,8 @@ def adopt(secret_rows: list[str], tmp_path: Path) -> tuple[int, list[str], str]:
     return result.returncode, recorded, result.stderr
 
 
-def secret_row(source_id: str, name: str, cfg_hash: str = "hash") -> str:
-    return f"{CONNECTOR}\\t{source_id}\\t{name}\\t{cfg_hash}"
+def secret_row(source_id: str, name: str, cfg_hash: str = "hash", tenant: str = "example-tenant") -> str:
+    return f"{CONNECTOR}\\t{source_id}\\t{name}\\t{cfg_hash}\\t{tenant}"
 
 
 class TestTwoSecretsStopAdoption:
@@ -108,6 +108,15 @@ class TestOneSecretStillAdopts:
         """The other half of the guard: refusing must depend on the count, not
         be the only thing this path does now."""
         code, calls, stderr = adopt([secret_row("claude-team-main", "secret-main")], tmp_path)
+
+        assert code == 0, stderr
+        assert calls == [f"DEFINITION {DEFINITION}", f"TAG-CONNECTION {CONNECTION} hash", "APPLY-CRONWORKFLOW"]
+
+    def test_a_secret_of_another_tenant_is_not_a_second_instance(self, tmp_path: Path) -> None:
+        code, calls, stderr = adopt(
+            [secret_row("main", "secret-main"), secret_row("main", "secret-neighbour", tenant="neighbour-tenant")],
+            tmp_path,
+        )
 
         assert code == 0, stderr
         assert calls == [f"DEFINITION {DEFINITION}", f"TAG-CONNECTION {CONNECTION} hash", "APPLY-CRONWORKFLOW"]

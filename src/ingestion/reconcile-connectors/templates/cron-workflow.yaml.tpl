@@ -39,6 +39,7 @@ metadata:
     app.kubernetes.io/component: connector-sync
     insight.cyberfabric.com/connector: ${CONNECTOR}
     insight.cyberfabric.com/tenant: ${TENANT}
+    insight.cyberfabric.com/source-id: "${INSIGHT_SOURCE_ID}"
     workflows.argoproj.io/controller-instanceid: ${ARGO_INSTANCE_ID}
 spec:
   # `schedules:` (array) is the Argo Workflows >=3.5 schema. The legacy

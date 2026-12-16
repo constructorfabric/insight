@@ -50,8 +50,12 @@ async fn cluster(
     cluster_of(workflows, &[TENANT]).await
 }
 
+fn parse_tenant(raw: &str) -> anyhow::Result<Tenant> {
+    Tenant::parse(Uuid::parse_str(raw)?).ok_or_else(|| anyhow::anyhow!("nil tenant"))
+}
+
 fn cron(tenant: &str) -> anyhow::Result<(String, Value)> {
-    let cron_name = Instance::parse("example", "main")?.workflow_name(tenant)?;
+    let cron_name = Instance::parse("example", "main")?.workflow_name(parse_tenant(tenant)?)?;
     let cron = json!({
         "apiVersion":"argoproj.io/v1alpha1",
         "kind":"CronWorkflow",
@@ -338,7 +342,7 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
     );
     assert_eq!(
         run["metadata"]["labels"][INSTANCE_LABEL],
-        Instance::parse("example", "main")?.workflow_name(neighbour)?
+        Instance::parse("example", "main")?.workflow_name(parse_tenant(neighbour)?)?
     );
     let connection = run["spec"]["arguments"]["parameters"]
         .as_array()

@@ -48,7 +48,7 @@ def prune(tmp_path: Path, env: Mapping[str, str], *, mode: str = "full") -> subp
     RECONCILE_NO_GC={"1" if mode == "no-gc" else "0"}
     RECONCILE_DRY_RUN={"1" if mode == "dry-run" else "0"}
     reconcile__log() {{ printf '%s\\n' "$*"; }}
-    disc_load_secrets() {{ printf 'example\tmain\texample-secret\thash\n'; }}
+    disc_load_secrets() {{ printf 'example\tmain\texample-secret\thash\t{TENANT}\n'; }}
     ab_workspace_id() {{ printf workspace; }}
     ab_list_sources() {{ printf '%s' {shlex.quote(sources)}; }}
     ab_list_definitions() {{ printf '%s' {shlex.quote(definitions)}; }}
@@ -124,7 +124,7 @@ def test_sweep_covers_siblings_removed_connectors_and_recreated_rows(
     delete = MagicMock(side_effect=RuntimeError("synthetic failure") if failure else None)
     monkeypatch.setattr(sweeper, "delete", delete)
     expected = [("example", "gone")] if connector else rows[1:]
-    secrets_tsv = "example\tmain\texample-secret\thash"
+    secrets_tsv = f"example\tmain\texample-secret\thash\t{TENANT}\nexample\tgone\tneighbour-secret\thash\t{NEIGHBOUR}"
     for _ in range(2):
         assert sweeper.run(ENV, secrets_tsv, connector) == (len(expected) if failure else 0)
     assert [call.args[1:] for call in delete.call_args_list] == expected * 2
@@ -136,6 +136,18 @@ def test_sweep_covers_siblings_removed_connectors_and_recreated_rows(
         assert (f"schedule orphan delete failed for {name}/{source_id}: RuntimeError" in error) == failure
 
 
+def test_a_secret_without_a_tenant_keeps_the_schedules_of_its_connector(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.fetchall.return_value = [("example", "main"), ("example", "gone"), ("other", "gone")]
+    delete = MagicMock()
+    monkeypatch.setattr(sweeper, "delete", delete)
+    secrets_tsv = f"example\tmain\texample-secret\thash\t{TENANT}\nexample\tgone\tunlabelled-secret\t\t\n"
+
+    assert sweeper.run(ENV, secrets_tsv) == 0
+    assert [call.args[1:] for call in delete.call_args_list] == [("other", "gone")]
+
+
 @pytest.mark.parametrize("descriptor", ["unshipped", "invalid"])
 def test_secrets_keep_schedules_even_when_the_descriptor_cannot_be_used(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, descriptor: str
@@ -144,7 +156,7 @@ def test_secrets_keep_schedules_even_when_the_descriptor_cannot_be_used(
         (tmp_path / "descriptor.yaml").write_text("name: [\n")
     secret = {"metadata": {"name": "example-secret", "annotations": {"insight.cyberfabric.com/connector": "example"}}}
     script = f"""
-    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))}
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} INSIGHT_TENANT_ID={TENANT}
     source {shlex.quote(str(ROOT / "lib/discover.sh"))}
     kubectl() {{ printf '%s' {shlex.quote(json.dumps({"items": [secret]}))}; }}
     disc_load_instances >/dev/null || exit 1
@@ -310,7 +322,7 @@ def test_live_sweep_deletes_orphans_and_resource_removal_survives_database_failu
 
 
 def test_live_sweep_retries_rows_recreated_after_resource_deletion(live_schedules: dict[str, str]) -> None:
-    secrets_tsv = "example\tmain\texample-secret\thash"
+    secrets_tsv = f"example\tmain\texample-secret\thash\t{TENANT}"
     for _ in range(2):
         assert sweeper.run(live_schedules, secrets_tsv) == 0
         with connect(live_schedules) as connection, connection.cursor() as cursor:

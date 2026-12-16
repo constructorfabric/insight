@@ -1,0 +1,44 @@
+[
+  {
+    "case": "the first instance of a tenant",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "connector": "jira",
+    "source_id": "main",
+    "cron_workflow": "jira-9df6d4da4e9c9141d4f6-sync"
+  },
+  {
+    "case": "a source id that repeats the connector is a different instance from main",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "connector": "jira",
+    "source_id": "jira-main",
+    "cron_workflow": "jira-5b90714af766ace1ca4d-sync"
+  },
+  {
+    "case": "a tenant that has the same first 8 characters as another tenant",
+    "tenant": "0f6b3c2e-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+    "connector": "jira",
+    "source_id": "main",
+    "cron_workflow": "jira-208cc5fa70b80a55070e-sync"
+  },
+  {
+    "case": "a source id of 63 characters, the limit of a label value",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "connector": "claude-team-invoices",
+    "source_id": "claude-team-invoices-a-source-id-as-long-as-a-label-value-may-b",
+    "cron_workflow": "claude-team-invoices-0ba1ec0813222b9a6791-sync"
+  },
+  {
+    "case": "a connector of 26 characters gives a name of 52 characters, the Argo limit",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "connector": "cccccccccccccccccccccccccc",
+    "source_id": "main",
+    "cron_workflow": "cccccccccccccccccccccccccc-95e73332111f84861d94-sync"
+  },
+  {
+    "case": "a connector of 27 characters gives a name over the Argo limit",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "connector": "ccccccccccccccccccccccccccc",
+    "source_id": "main",
+    "cron_workflow": null
+  }
+]

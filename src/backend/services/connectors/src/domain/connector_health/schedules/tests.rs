@@ -247,11 +247,7 @@ fn recorded_schedules_preserve_api_origin() -> R {
 
 #[tokio::test]
 async fn invalid_instances_only_hide_their_own_schedule_status() -> R {
-    for invalid in [
-        "bad_source",
-        "a-source-name-that-makes-the-job-name-exceed-its-limit",
-        "identity",
-    ] {
+    for invalid in ["bad_source", "long_connector", "identity"] {
         let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
         if invalid == "identity" {
             let mut object = stub.object().await;
@@ -259,8 +255,10 @@ async fn invalid_instances_only_hide_their_own_schedule_status() -> R {
             stub.replace(object, Scenario::Accept).await;
         }
         let mut rows = response();
-        if invalid != "identity" {
-            rows.connectors[0].source_id = Some(invalid.to_owned());
+        match invalid {
+            "bad_source" => rows.connectors[0].source_id = Some(invalid.to_owned()),
+            "long_connector" => rows.connectors[0].connector = "c".repeat(37),
+            _ => {}
         }
         let db = MockDatabase::new(DatabaseBackend::MySql)
             .append_query_results([

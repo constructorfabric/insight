@@ -130,7 +130,8 @@ reconcile_resolve_deployment_schedule() {
 
 # ---------------------------------------------------------------------------
 # reconcile_compute_tenant <connector_name>
-# The install's tenant: env INSIGHT_TENANT_ID. A Secret never names it.
+# The tenant of this pass: env INSIGHT_TENANT_ID. reconcile_run sets it to each
+# tenant of the connector Secrets in turn.
 # ---------------------------------------------------------------------------
 reconcile_compute_tenant() {
   if [[ -z "${INSIGHT_TENANT_ID:-}" ]]; then

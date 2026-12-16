@@ -60,11 +60,10 @@ async fn read(
     if !cluster.enabled() {
         return Err(crate::infra::cluster::Error::Disabled.into());
     }
-    let tenant = tenant.to_string();
-    let object = cluster.get(&instance.workflow_name(&tenant)?).await?;
+    let object = cluster.get(&instance.workflow_name(tenant)?).await?;
     if object
         .as_ref()
-        .is_some_and(|o| !workflow::identity_matches(o, instance, &cluster.namespace, &tenant))
+        .is_some_and(|o| !workflow::identity_matches(o, instance, &cluster.namespace, tenant))
     {
         return Err(Error::ClusterIdentity);
     }
@@ -93,7 +92,7 @@ pub(super) async fn confirm_suspension(
     let expected_etag = initial.suspension_etag.as_deref();
     let uid = object.metadata.uid.clone();
     let revision = Uuid::now_v7();
-    let name = instance.workflow_name(&tenant.to_string())?;
+    let name = instance.workflow_name(tenant)?;
     let changed = initial.suspended != suspended;
 
     for attempt in 0..=1 {

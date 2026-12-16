@@ -25,7 +25,7 @@ Checks
                   silver models drop out of any regenerated DDL snapshot.
   3. depends_on — that same connector MUST be declared in class_people.sql's
                   `depends_on` list, per the convention stated in that file.
-  4. name-shape — a connector name MUST be non-empty, at most 64 characters,
+  4. name-shape — a connector name MUST be non-empty, at most 26 characters,
                   built only of lowercase letters, digits and hyphens, and must
                   neither start nor end with a hyphen. That is the vocabulary
                   the connector-health route's own parser accepts
@@ -87,8 +87,9 @@ def _class_people_models(connector_dir: Path) -> list[Path]:
     return [p for p in sorted(dbt_dir.glob("*.sql")) if CLASS_PEOPLE_TAG in p.read_text()]
 
 
-#: The route's parser budget, in characters.
-MAX_CONNECTOR_NAME = 64
+#: INVARIANT: `<name>-<20 hex key>-sync` must fit the 52 characters Argo allows
+#: (lib/argo.sh). The route's parser allows 64.
+MAX_CONNECTOR_NAME = 26
 
 
 def _name_complaints(name: str) -> list[str]:

@@ -11,7 +11,10 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "main.sh"
@@ -20,7 +23,7 @@ MAIN = ROOT / "main.sh"
 #: on purpose: arguments are settled before the endpoint is probed, so a usage
 #: error must not depend on this address answering.
 ENV = {
-    "PATH": "/usr/bin:/bin",
+    "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
     "AIRBYTE_URL": "http://127.0.0.1:1",
     "ARGO_SERVICE_ACCOUNT": "insight-reconcile",
     "INSIGHT_NAMESPACE": "insight",
@@ -29,9 +32,7 @@ ENV = {
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["bash", str(MAIN), *args], capture_output=True, text=True, check=False, env=ENV
-    )
+    return subprocess.run(["bash", str(MAIN), *args], capture_output=True, text=True, check=False, env=ENV)
 
 
 class TestTheScopeFlags:
@@ -84,6 +85,49 @@ class TestTheScopeFlags:
 
         assert result.returncode == 64
         assert "--source-id applies to reconcile only" in result.stderr
+
+    def test_a_tenant_with_no_value_is_a_usage_error(self) -> None:
+        result = run("reconcile", "--tenant")
+
+        assert result.returncode == 64, result.stderr
+        assert "--tenant requires ID" in result.stderr
+
+    def test_tenant_with_adopt_is_a_usage_error(self) -> None:
+        result = run("adopt", "--tenant", "a0000000-0000-4000-8000-000000000001")
+
+        assert result.returncode == 64
+        assert "--tenant applies to reconcile only" in result.stderr
+
+    def test_a_tenant_that_is_not_a_uuid_is_a_usage_error(self) -> None:
+        result = run("reconcile", "--tenant", "example-tenant", "--connector", "jira", "--source-id", "main")
+
+        assert result.returncode == 64, result.stderr
+        assert "--tenant requires a UUID" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("A0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000001"),
+            ("a00000000000400080000000000000001", None),
+            ("example-tenant", None),
+            ("00000000-0000-0000-0000-000000000000", None),
+        ],
+        ids=["uppercase", "too-long", "not-a-uuid", "nil"],
+    )
+    def test_the_install_tenant_is_read_as_a_canonical_uuid(self, value: str, expected: str | None) -> None:
+        script = f'source "{MAIN}"\nresolve_tenant_id'
+
+        result = subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, check=False, env={**ENV, "INSIGHT_TENANT_ID": value}
+        )
+
+        assert (result.returncode, result.stdout) == ((0, expected) if expected else (1, "")), f"should read {value!r}"
+
+    def test_a_tenant_scoped_run_gets_as_far_as_reaching_for_the_mover(self) -> None:
+        tenant = "a0000000-0000-4000-8000-000000000001"
+        result = run("reconcile", "--tenant", tenant, "--connector", "jira", "--source-id", "main")
+
+        assert result.returncode != 64, result.stderr
 
     def test_a_scoped_run_gets_as_far_as_reaching_for_the_mover(self) -> None:
         """The pair is accepted, so the run fails where a run with no mover

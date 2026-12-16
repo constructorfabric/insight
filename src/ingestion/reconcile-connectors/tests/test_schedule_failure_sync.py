@@ -26,7 +26,7 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
     calls.touch()
     summary = tmp_path / "summary"
     snapshot = "invalid JSON" if failure == "saved" else '{"schedules": []}'
-    plan = f"example-connector\t{directory}\t2.0.0\tnocode\t\ttag:example\tbronze_example\tmain\texample-secret\thash"
+    plan = f"example-connector\t{directory}\t2.0.0\tnocode\t\ttag:example\tbronze_example\tmain\texample-secret\thash\texample-tenant"
     dry_run = int(trigger_mode == "dry-run")
     no_sync_trigger = int(trigger_mode == "disabled")
     result = bash(

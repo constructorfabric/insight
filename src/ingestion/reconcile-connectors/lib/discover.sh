@@ -83,9 +83,13 @@ PY
 # ---------------------------------------------------------------------------
 # disc_load_secrets [namespace]
 # `kubectl get secret -n NS -l SECRET_LABEL_SELECTOR -o json` and emits TSV:
-#   connector_label<TAB>source_id<TAB>secret_name<TAB>cfg_hash
+#   connector_label<TAB>source_id<TAB>secret_name<TAB>cfg_hash<TAB>tenant
 # Secrets without the `insight.cyberfabric.com/connector` annotation are
 # skipped with a WARN to stderr (Decision #8: bad/unlabelled → WARN+skip).
+# The tenant is the `insight.cyberfabric.com/tenant` label. A Secret without
+# it takes the install tenant only in the app namespace (INSIGHT_NAMESPACE).
+# Elsewhere, and for a bad label, the row has an empty cfg_hash and tenant, and
+# stderr gets a WARN.
 # A connector whose descriptor sets `secret.from_connector` gets one row per
 # Secret of that connector (see disc_secret_borrowers).
 # ---------------------------------------------------------------------------
@@ -102,10 +106,14 @@ disc_load_secrets() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
   # Canonical hash routine lives in python/extract_secret_loop.py and reuses
   # the same SHA-256 policy as compute_cfg_hash.py — keep them in lockstep.
-  local borrowers
+  local borrowers legacy_tenant=()
   borrowers="$(disc_secret_borrowers)" || return 1
+  local install_tenant="${RECONCILE_INSTALL_TENANT_ID:-${INSIGHT_TENANT_ID:-}}"
+  if [[ "${namespace}" == "${INSIGHT_NAMESPACE}" && -n "${install_tenant}" ]]; then
+    legacy_tenant=(--legacy-tenant "${install_tenant}")
+  fi
   # shellcheck disable=SC2086 # one CONNECTOR=OWNER word per borrower
-  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" ${borrowers}
+  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" "${legacy_tenant[@]}" ${borrowers}
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
 }
 
@@ -149,10 +157,12 @@ disc_secret_owner() {
 # ---------------------------------------------------------------------------
 # disc_load_instances [namespace]
 # The desired state as one relation: every descriptor this build ships, joined
-# with every instance of it this install configures. Emits TSV
+# with every instance of it this install configures, once for each tenant.
+# Emits TSV
 #   name  connector_dir  version  type  cdk_image  dbt_select  namespace \
-#   source_id  secret_name  cfg_hash
-# with the last three empty for a descriptor no Secret names.
+#   source_id  secret_name  cfg_hash  tenant
+# with source_id, secret_name and cfg_hash empty for a descriptor no Secret of
+# the tenant names. The tenants are those of the Secrets and INSIGHT_TENANT_ID.
 #
 # INVARIANT: one Secret listing per tick, and a failed listing fails this
 # function. Asking per connector lets a transient API error answer "no Secret"
@@ -177,15 +187,15 @@ disc_load_instances() {
   fi
 
   python3 "${_DISC_LIB_DIR}/../python/plan_instances.py" \
-    "${descriptors_file}" "${secrets_file}" || rc=$?
+    "${descriptors_file}" "${secrets_file}" "${INSIGHT_TENANT_ID:-}" || rc=$?
   rm -f "${descriptors_file}" "${secrets_file}"
   return "${rc}"
 }
 
 # ---------------------------------------------------------------------------
 # disc_instances_of <connector> [namespace]
-# Every instance of ONE connector: TSV `source_id  secret_name  cfg_hash`, one
-# line each, empty when the connector has none.
+# Every instance of ONE connector for INSIGHT_TENANT_ID: TSV
+# `source_id  secret_name  cfg_hash`, one line each, empty when it has none.
 #
 # INVARIANT: returns non-zero when the Secrets could not be read, and callers
 # MUST tell that from an empty list. "This connector has no instance" and "the
@@ -197,7 +207,8 @@ disc_instances_of() {
   local secrets
   secrets="$(disc_load_secrets "${namespace}")" || return 1
   printf '%s\n' "${secrets}" \
-    | awk -F'\t' -v connector="${connector}" '$1 == connector { print $2 "\t" $3 "\t" $4 }'
+    | awk -F'\t' -v connector="${connector}" -v tenant="${INSIGHT_TENANT_ID:-}" \
+        '$1 == connector && $5 == tenant { print $2 "\t" $3 "\t" $4 }'
 }
 
 # ---------------------------------------------------------------------------

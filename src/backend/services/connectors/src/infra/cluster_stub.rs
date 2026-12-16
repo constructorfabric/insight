@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::domain::connector_schedules::Tenant;
+use crate::domain::connector_schedules::{Instance, Tenant};
 
 pub(crate) const TENANT: Tenant = match Tenant::parse(Uuid::from_u128(2)) {
     Some(tenant) => tenant,
@@ -70,22 +70,17 @@ impl Stub {
         connector: &str,
         source: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::start_in(&TENANT.to_string(), scenario, connector, source).await
+        Self::start_in(TENANT, scenario, connector, source).await
     }
 
     pub(crate) async fn start_in(
-        tenant: &str,
+        tenant: Tenant,
         scenario: Scenario,
         connector: &str,
         source: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let prefix: String = tenant.chars().take(8).collect();
-        let name = format!(
-            "{connector}-{}-{prefix}-sync",
-            source
-                .strip_prefix(&format!("{connector}-"))
-                .unwrap_or(source)
-        );
+        let name = Instance::parse(connector, source)?.workflow_name(tenant)?;
+        let tenant = tenant.to_string();
         let mut object = json!({"apiVersion":"argoproj.io/v1alpha1", "kind":"CronWorkflow",
             "metadata":{"name":name, "namespace":"example", "uid":"example-uid", "resourceVersion":"7", "generation":1,
                 "labels":{"insight.cyberfabric.com/connector":connector, "insight.cyberfabric.com/tenant":tenant, "app.kubernetes.io/component":"connector-sync"},

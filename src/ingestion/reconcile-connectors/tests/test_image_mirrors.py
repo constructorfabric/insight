@@ -65,9 +65,10 @@ class TestConnectorImageMirrors:
         assert image == "harbor.example.com/proxy-ghcr.io/x:1"
 
 
-#: The Airbyte calls `reconcile_definitions` makes for a CDK connector whose
-#: definition already exists, answered from env; the migration is replaced by a
-#: record of its arguments, which is the decision under test.
+#: The Airbyte calls `reconcile_definitions` and `reconcile_migrate_definitions`
+#: make for a CDK connector whose definition already exists, answered from env;
+#: the migration is replaced by a record of its arguments, which is the decision
+#: under test.
 DEFINITION_STUBS = """
 log_line()  { :; }
 log_event() { :; }
@@ -84,7 +85,7 @@ reconcile_migrate_definition_kind() { printf 'MIGRATE %s\\n' "$*" > "$MIGRATED";
 
 
 def definitions_decision(tmp_path: Path, current_repo: str, desired: str, mirrors: dict[str, str]) -> tuple[str, str]:
-    """`reconcile_definitions` output and the migration it asked for, if any."""
+    """`reconcile_definitions` output, and the migration the full tick runs, if any."""
     migrated = tmp_path / "migrated"
     script = f"""
     set -uo pipefail
@@ -96,7 +97,9 @@ def definitions_decision(tmp_path: Path, current_repo: str, desired: str, mirror
     export CURRENT_REPO="{current_repo}" MIGRATED="{migrated}"
     source "{ROOT}/lib/reconcile.sh"
     {DEFINITION_STUBS}
-    reconcile_definitions alpha 1.0.0 cdk "{tmp_path}" "{desired}"
+    decision="$(reconcile_definitions alpha 1.0.0 cdk "{tmp_path}" "{desired}")" || exit 1
+    reconcile_migrate_definitions $'alpha\\tdir\\t1.0.0\\tcdk\\t{desired}\\t\\tbronze_alpha\\tmain\\tsecret\\thash\\ttenant' ' '
+    printf '%s' "$decision"
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
@@ -114,7 +117,7 @@ class TestAnExistingDefinitionFollowsTheMirror:
         out, migration = definitions_decision(tmp_path, "ghcr.io/example-org/source-alpha", self.MIRRORED, self.MIRRORS)
 
         assert migration == f"MIGRATE alpha def-1 {self.MIRRORED}"
-        assert out == "republish\tpatch\tdef-2"
+        assert out == "migrate\tnone\tdef-1", "a tenant pass leaves the migration to the full tick"
 
     def test_any_other_repository_change_is_left_to_an_operator(self, tmp_path: Path) -> None:
         out, migration = definitions_decision(tmp_path, "ghcr.io/other-org/source-alpha", self.MIRRORED, self.MIRRORS)

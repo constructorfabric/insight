@@ -81,7 +81,7 @@ pub(crate) enum Error {
     SuspensionUnconfirmed,
     #[error("schedule save task failed")]
     Task(#[from] tokio::task::JoinError),
-    #[error("sync job name requires a tenant prefix and must be at most 52 characters")]
+    #[error("sync job name must be at most 52 characters")]
     WorkflowName,
     #[error("CronWorkflow identity does not match")]
     ClusterIdentity,

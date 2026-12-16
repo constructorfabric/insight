@@ -331,7 +331,7 @@ async fn missing_jobs_keep_requests_and_only_resets_require_the_annotation() -> 
         assert_eq!(
             error.is_some(),
             stub.cluster
-                .get(&instance.workflow_name(&TENANT.to_string())?)
+                .get(&instance.workflow_name(TENANT)?)
                 .await?
                 .is_some()
         );

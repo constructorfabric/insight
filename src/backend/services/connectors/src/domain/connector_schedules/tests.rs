@@ -102,37 +102,37 @@ fn status_requires_live_evidence_before_reporting_applied_or_inherited() {
 }
 
 #[test]
-fn workflow_names_follow_the_shell_instance_label_and_tenant_prefix_rules() -> R {
-    for (connector, source, tenant, expected) in [
-        (
-            "jira",
-            "jira-main",
-            "00000000-1111",
-            "jira-main-00000000-sync",
-        ),
-        ("jira", "main", "abcdef-.123", "jira-main-abcdef-sync"),
-        ("mock", "mock-a", "00000000-0000", "mock-a-00000000-sync"),
-        ("jira", "jira", "tenant01", "jira-jira-tenant01-sync"),
-        ("jira", "jira-cloud", "tenant01", "jira-cloud-tenant01-sync"),
-    ] {
-        assert_eq!(
-            Instance::parse(connector, source)?.workflow_name(tenant)?,
-            expected
-        );
+fn workflow_names_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, serde::Deserialize)]
+    struct Vector {
+        case: String,
+        tenant: uuid::Uuid,
+        connector: String,
+        source_id: String,
+        cron_workflow: Option<String>,
     }
-    assert!(
-        Instance::parse(&"a".repeat(50), "main")?
-            .workflow_name("tenant01")
-            .is_err()
-    );
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/object-names.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let tenant = Tenant::parse(vector.tenant).ok_or("nil tenant")?;
+        let name = Instance::parse(&vector.connector, &vector.source_id)?
+            .workflow_name(tenant)
+            .ok();
+        assert_eq!(name, vector.cron_workflow, "{}", vector.case);
+    }
     Ok(())
 }
+
+const TENANT: &str = "00000000-0000-0000-0000-000000000002";
 
 pub(super) fn object() -> Result<DynamicObject, serde_json::Error> {
     serde_json::from_value(json!({
         "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
-        "metadata": {"name": "jira-main-tenant01-sync", "namespace": "example", "uid": "example-uid", "resourceVersion": "7",
-            "labels": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/tenant": "tenant01", "app.kubernetes.io/component": "connector-sync"},
+        "metadata": {"name": "jira-82e47bd48a336af9681e-sync", "namespace": "example", "uid": "example-uid", "resourceVersion": "7",
+            "labels": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/tenant": TENANT, "app.kubernetes.io/component": "connector-sync"},
             "annotations": {workflow::ORIGIN: "descriptor", workflow::DEPLOYMENT: "{\"origin\":\"descriptor\",\"crons\":[\"0 4 * * *\"]}", "example.test/unrelated": "retained"}},
         "spec": {"schedules": ["0 4 * * *"], "timezone": "UTC", "suspend": true,
             "workflowSpec": {"arguments": {"parameters": [{"name": "insight_source_id", "value": "jira-main"}]}}}
@@ -142,9 +142,10 @@ pub(super) fn object() -> Result<DynamicObject, serde_json::Error> {
 #[test]
 fn identity_requires_all_labels_namespace_name_and_exactly_one_source_parameter() -> R {
     let instance = Instance::parse("jira", "jira-main")?;
+    let tenant = Tenant::parse(uuid::Uuid::parse_str(TENANT)?).ok_or("nil tenant")?;
     let object = object()?;
     assert!(workflow::identity_matches(
-        &object, &instance, "example", "tenant01"
+        &object, &instance, "example", tenant
     ));
     for pointer in [
         "/metadata/name",
@@ -158,7 +159,7 @@ fn identity_requires_all_labels_namespace_name_and_exactly_one_source_parameter(
         *value.pointer_mut(pointer).ok_or("missing fixture field")? = json!("wrong");
         let changed = serde_json::from_value(value)?;
         assert!(
-            !workflow::identity_matches(&changed, &instance, "example", "tenant01"),
+            !workflow::identity_matches(&changed, &instance, "example", tenant),
             "{pointer}"
         );
     }
@@ -168,7 +169,7 @@ fn identity_requires_all_labels_namespace_name_and_exactly_one_source_parameter(
         .ok_or("parameters")?
         .push(json!({"name":"insight_source_id", "value":"jira-main"}));
     assert!(!workflow::identity_matches(
-        &duplicate, &instance, "example", "tenant01"
+        &duplicate, &instance, "example", tenant
     ));
     Ok(())
 }
