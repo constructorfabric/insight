@@ -74,3 +74,48 @@ def test_instance_run_stops_after_ten_minutes_and_the_tick_after_thirty(chart: d
 
 def test_instance_run_follows_the_ingestion_templates_switch() -> None:
     assert INSTANCE not in render("--set", "ingestion.templates.enabled=false")
+
+
+def create_rules(chart: dict[tuple[str, str], dict]) -> list[str]:
+    policy = chart["ValidatingAdmissionPolicy", "contract-connectors-workflows.default"]["spec"]
+    rules = [" ".join(rule["expression"].split()) for rule in policy["validations"]]
+    return [rule for rule in rules if rule.startswith("request.operation != 'CREATE' || ")]
+
+
+def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(
+    chart: dict[tuple[str, str], dict],
+) -> None:
+    (reconcile,) = (rule for rule in create_rules(chart) if "variables.template != " in rule)
+
+    assert reconcile.startswith(
+        "request.operation != 'CREATE' || variables.template != {'name': 'reconcile-instance'} || ("
+    )
+    for clause in (
+        "object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments'])",
+        'object.spec.serviceAccountName == "contract-reconcile"',
+        "object.spec.ttlStrategy == {'secondsAfterCompletion': 86400}",
+        "object.spec.arguments == {'parameters': variables.parameters}",
+        "object.?status.orValue({}) == {}",
+        "size(variables.parameters) == 3",
+        "p == {'name': p.name, 'value': p.value}",
+        "variables.parameters.exists_one(candidate, candidate.name == p.name)",
+        "(p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :"
+        " p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9-]+$'))",
+    ):
+        assert clause in reconcile, f"the reconcile shape should require: {clause}"
+
+
+def test_every_workflow_that_is_not_a_reconcile_run_keeps_the_ingestion_rules(
+    chart: dict[tuple[str, str], dict],
+) -> None:
+    rules = create_rules(chart)
+    ingestion = [rule for rule in rules if "variables.template != " not in rule]
+
+    assert len(ingestion) == 2
+    for rule in ingestion:
+        assert rule.startswith(
+            "request.operation != 'CREATE' || variables.template == {'name': 'reconcile-instance'} || ("
+        )
+    assert "object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'}" in ingestion[0]
+    policy = chart["ValidatingAdmissionPolicy", "contract-connectors-workflows.default"]["spec"]
+    assert {"name": "template", "expression": "object.spec.?workflowTemplateRef.orValue({})"} in policy["variables"]
