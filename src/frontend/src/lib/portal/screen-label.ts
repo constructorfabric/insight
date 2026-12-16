@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import { resolveText, type DisplayText } from "@/i18n/localized-text";
 import { GROUPS } from "@/lib/insight/groups";
-import { MODE_LABELS } from "@/lib/portal/identity-modes";
+import { parseScope } from "@/lib/portal/identity-scopes";
 import {
   DIRECTIONS,
   MANAGE_ITEMS,
@@ -20,6 +20,11 @@ import {
 } from "@/lib/portal/portal-routes";
 
 const SEPARATOR = " › ";
+
+function scopeLabel(raw: string): string {
+  const scope = parseScope(raw);
+  return scope ? resolveText(i18n.t, { key: `identities.scopes.${scope}` }) : raw;
+}
 
 const DASHBOARD_PAGES: Record<string, DisplayText> = {
   dashboards: { key: "nav.rail.dashboards" },
@@ -82,7 +87,7 @@ function detailLabel(zone: string, detail: string[]): string {
   if (zone === "custom") return customLabel(detail);
   const item = itemLabel(zone, third);
   if (zone === "manage" && third === "identities" && fourth) {
-    return `${item}${SEPARATOR}${MODE_LABELS[fourth] ?? fourth}`;
+    return `${item}${SEPARATOR}${scopeLabel(fourth)}`;
   }
   return item;
 }
@@ -115,7 +120,7 @@ export function screenLabel(path: string): string {
       return under(zone("reports"), second && itemLabel("reports", reportItem(second) ?? second));
     case "manage": {
       const item = second && itemLabel("manage", manageItem(second) ?? second);
-      if (second === "identities") return under(under(zone("manage"), item), third && (MODE_LABELS[third] ?? third));
+      if (second === "identities") return under(under(zone("manage"), item), third && scopeLabel(third));
       if (second === "ingestion") return under(under(zone("manage"), item), third);
       return under(zone("manage"), item);
     }

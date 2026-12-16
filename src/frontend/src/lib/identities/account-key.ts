@@ -1,5 +1,3 @@
-import type { AttentionItem } from "@/api/identity-client";
-
 const SEPARATOR = ":";
 
 export interface AccountRef {
@@ -24,8 +22,4 @@ export function parseAccountKey(key: string | undefined): AccountRef | null {
   } catch {
     return null;
   }
-}
-
-export function itemKey(item: AttentionItem): string {
-  return accountKey(item);
 }

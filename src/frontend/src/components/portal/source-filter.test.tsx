@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -25,20 +25,20 @@ function setup(
 }
 
 describe("SourceFilter", () => {
-  it("labels the button Sources and never shows a number", () => {
-    setup(["github", "gitlab"]);
+  it.each([
+    ["no source", [], "Sources"],
+    ["two sources", ["github", "gitlab"], "Sources · 2"],
+  ])("labels the button with how many sources are picked: %s", (_case, picked, text) => {
+    setup(picked);
 
-    const button = screen.getByRole("button", { name: /sources/i });
-
-    expect(button).toHaveTextContent(/^Sources$/);
-    expect(button.textContent).not.toMatch(/\d/);
+    expect(screen.getByRole("button", { name: /sources/i }).textContent).toBe(text);
   });
 
-  it("names the picked sources for assistive tech when a filter is active", () => {
+  it("names the picked sources after the visible text for assistive tech when a filter is active", () => {
     setup(["github", "gitlab"]);
 
     expect(
-      screen.getByRole("button", { name: "Sources: github, gitlab" })
+      screen.getByRole("button", { name: "Sources · 2: github, gitlab" })
     ).toBeVisible();
   });
 
@@ -106,5 +106,13 @@ describe("SourceFilter", () => {
     );
 
     expect(screen.getByText("No source matches")).toBeVisible();
+  });
+
+  it("opens with the focus in the search, so the admin can type a source at once", async () => {
+    const { user } = setup();
+
+    await user.click(screen.getByRole("button", { name: "Sources" }));
+
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Find a source" })).toHaveFocus());
   });
 });

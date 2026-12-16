@@ -96,9 +96,9 @@ describe.each([
   ["/manage/assistant", "./_shell.manage.$surface.tsx", ["manage", { item: "ai-assistant" }]],
   ["/manage/identities", "./_shell.manage.identities.index.tsx", ["manage", { item: "identities" }]],
   [
-    "/manage/identities/person",
+    "/manage/identities/find",
     "./_shell.manage.identities.$mode.tsx",
-    ["manage", { item: "identities", mode: "person" }],
+    ["manage", { item: "identities", mode: "find" }],
   ],
   [
     "/manage/ingestion/bamboohr",
@@ -114,5 +114,37 @@ describe.each([
     render(<Page />);
 
     expect(JSON.parse(screen.getByRole("status").textContent ?? "null"), path).toEqual(expected);
+  });
+});
+
+describe("an identities scope in the path", () => {
+  const route = routes["./_shell.manage.identities.$mode.tsx"] as {
+    beforeLoad: (context: { params: { mode: string }; search: object }) => void;
+  };
+  const search = { acct: "github:1:dev-1" };
+  const redirectOf = (mode: string) => {
+    try {
+      route.beforeLoad({ params: { mode }, search });
+    } catch (thrown) {
+      return (thrown as { redirect: unknown }).redirect;
+    }
+    return null;
+  };
+
+  it("opens the find scope where it stands", () => {
+    expect(redirectOf("find")).toBeNull();
+  });
+
+  it.each(["review", "queue", "nope"])("sends %s to the review list and keeps the search", (mode) => {
+    expect(redirectOf(mode)).toEqual({ to: "/manage/identities", search, replace: true });
+  });
+
+  it.each(["accounts", "people", "person"])("sends the old %s path to find and keeps the search", (mode) => {
+    expect(redirectOf(mode)).toEqual({
+      to: "/manage/identities/$mode",
+      params: { mode: "find" },
+      search,
+      replace: true,
+    });
   });
 });
