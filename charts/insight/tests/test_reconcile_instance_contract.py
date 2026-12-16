@@ -43,9 +43,7 @@ def test_instance_run_and_tick_run_the_same_pod(chart: dict[tuple[str, str], dic
     assert "GIT_PROXY_TOKEN" in {entry["name"] for entry in instance_run["container"]["env"]}
 
 
-def test_instance_run_passes_each_parameter_as_one_argument_without_a_shell(
-    chart: dict[tuple[str, str], dict],
-) -> None:
+def test_instance_run_passes_each_parameter_as_one_argument_without_a_shell(chart: dict[tuple[str, str], dict]) -> None:
     instance = chart[INSTANCE]["spec"]
     (container,) = (template["container"] for template in instance["templates"])
 
@@ -82,9 +80,7 @@ def create_rules(chart: dict[tuple[str, str], dict]) -> list[str]:
     return [rule for rule in rules if rule.startswith("request.operation != 'CREATE' || ")]
 
 
-def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(
-    chart: dict[tuple[str, str], dict],
-) -> None:
+def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(chart: dict[tuple[str, str], dict]) -> None:
     (reconcile,) = (rule for rule in create_rules(chart) if "variables.template != " in rule)
 
     assert reconcile.startswith(
@@ -99,8 +95,10 @@ def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(
         "size(variables.parameters) == 3",
         "p == {'name': p.name, 'value': p.value}",
         "variables.parameters.exists_one(candidate, candidate.name == p.name)",
-        "(p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :"
-        " p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9-]+$'))",
+        (
+            "(p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :"
+            " p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9-]+$'))"
+        ),
     ):
         assert clause in reconcile, f"the reconcile shape should require: {clause}"
 
