@@ -11,6 +11,8 @@ use insight_external_sources::ExternalSourceRegistry;
 use crate::config::GearConfig;
 use crate::{api, infra};
 
+const AUDIT_SERVICE: &str = "analytics";
+
 #[toolkit::gear(
     name = "analytics",
     capabilities = [rest],
@@ -44,6 +46,7 @@ impl Gear for AnalyticsApiGear {
         })
         .await??;
         let external_links = ExternalSourceRegistry::new(&cfg.external_sources)?;
+        let audit = insight_audit::Emitter::start(AUDIT_SERVICE, &cfg.audit)?;
         tracing::info!("starting analytics gear");
 
         let db = infra::db::connect(&cfg.database_url).await?;
@@ -95,6 +98,7 @@ impl Gear for AnalyticsApiGear {
             drilldown_exports: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_EXPORTS)),
             config: cfg,
             external_links,
+            audit,
         };
 
         self.state

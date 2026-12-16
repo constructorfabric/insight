@@ -279,6 +279,7 @@ services:
       APP__gears__analytics__config__clickhouse_user: "presentation"
       APP__gears__analytics__config__clickhouse_password: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
       APP__gears__analytics__config__identity_url: "http://identity-resolution:8082"
+      APP__gears__analytics__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
       APP__gears__analytics__config__metric_catalog__periodic_validation_enabled: "${ANALYTICS_PERIODIC_VALIDATION_ENABLED:-true}"
       APP__gears__analytics__config__reports__temp_dir: "/tmp/insight-reports"
       # Explaining a metric with an LLM. Off unless .env.compose turns it on;
@@ -409,6 +410,7 @@ services:
       # caller context to infer a tenant from (the login bootstrap) checks the
       # asserted one against this rather than trusting it.
       APP__gears__identity_resolution__config__tenant_default_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
+      APP__gears__identity_resolution__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
     volumes:
       - type: bind
         source: ./deploy/compose/build/identity-resolution/identity-resolution
@@ -473,6 +475,7 @@ services:
       APP__gears__connectors__config__clickhouse_user: "insight_connectors"
       APP__gears__connectors__config__clickhouse_password: "${CLICKHOUSE_CONNECTORS_PASSWORD:-connectors-local}"
       APP__gears__connectors__config__identity_url: "http://identity-resolution:8082"
+      APP__gears__connectors__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
     volumes:
       - ./deploy/compose/connectors-fullauth.yaml:/app/config/insight.yaml:ro
       - ./deploy/compose/authn-tls-certs:/certs:ro

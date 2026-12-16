@@ -127,23 +127,127 @@ fn an_envelope_with_no_tenant_does_not_parse() -> R {
     Ok(())
 }
 
+const ACTIONS: [(Action, &str, Category); 37] = [
+    (Action::Login, "login", Category::Auth),
+    (Action::Logout, "logout", Category::Auth),
+    (Action::SessionRefresh, "session_refresh", Category::Auth),
+    (Action::SessionRevoke, "session_revoke", Category::Auth),
+    (
+        Action::BackChannelLogout,
+        "back_channel_logout",
+        Category::Auth,
+    ),
+    (
+        Action::IdpRefreshInvalidGrant,
+        "idp_refresh_invalid_grant",
+        Category::Auth,
+    ),
+    (
+        Action::ServiceTokenIssued,
+        "service_token_issued",
+        Category::Auth,
+    ),
+    (
+        Action::McpAuthorization,
+        "mcp_authorization",
+        Category::Auth,
+    ),
+    (Action::McpTokenIssued, "mcp_token_issued", Category::Auth),
+    (
+        Action::McpTokenRefreshed,
+        "mcp_token_refreshed",
+        Category::Auth,
+    ),
+    (Action::ApiTokenCreated, "api_token_created", Category::Auth),
+    (Action::ApiTokenRevoked, "api_token_revoked", Category::Auth),
+    (Action::RoleCreated, "role_created", Category::Admin),
+    (Action::RoleDeleted, "role_deleted", Category::Admin),
+    (
+        Action::PersonRoleCreated,
+        "person_role_created",
+        Category::Admin,
+    ),
+    (
+        Action::PersonRoleDeleted,
+        "person_role_deleted",
+        Category::Admin,
+    ),
+    (
+        Action::VisibilityCreated,
+        "visibility_created",
+        Category::Admin,
+    ),
+    (
+        Action::VisibilityDeleted,
+        "visibility_deleted",
+        Category::Admin,
+    ),
+    (Action::IdentityBound, "identity_bound", Category::Admin),
+    (Action::IdentityMerged, "identity_merged", Category::Admin),
+    (
+        Action::IdentityDetached,
+        "identity_detached",
+        Category::Admin,
+    ),
+    (
+        Action::IdentityExcluded,
+        "identity_excluded",
+        Category::Admin,
+    ),
+    (Action::ScheduleSaved, "schedule_saved", Category::Admin),
+    (Action::ScheduleDeleted, "schedule_deleted", Category::Admin),
+    (
+        Action::ScheduleSuspensionSaved,
+        "schedule_suspension_saved",
+        Category::Admin,
+    ),
+    (
+        Action::ScheduleResourcesSaved,
+        "schedule_resources_saved",
+        Category::Admin,
+    ),
+    (Action::SyncStarted, "sync_started", Category::Admin),
+    (Action::SyncCancelled, "sync_cancelled", Category::Admin),
+    (Action::MetricCreated, "metric_created", Category::Admin),
+    (Action::MetricReplaced, "metric_replaced", Category::Admin),
+    (Action::MetricsImported, "metrics_imported", Category::Admin),
+    (Action::MetricDeleted, "metric_deleted", Category::Admin),
+    (
+        Action::AiSettingsSaved,
+        "ai_settings_saved",
+        Category::Admin,
+    ),
+    (
+        Action::AiSettingsDeleted,
+        "ai_settings_deleted",
+        Category::Admin,
+    ),
+    (
+        Action::AiContextCreated,
+        "ai_context_created",
+        Category::Admin,
+    ),
+    (
+        Action::AiContextUpdated,
+        "ai_context_updated",
+        Category::Admin,
+    ),
+    (
+        Action::AiContextDeleted,
+        "ai_context_deleted",
+        Category::Admin,
+    ),
+];
+
 #[test]
-fn action_and_outcome_wire_names_stay_stable() -> R {
-    for (action, wire) in [
-        (Action::Login, "login"),
-        (Action::Logout, "logout"),
-        (Action::SessionRefresh, "session_refresh"),
-        (Action::SessionRevoke, "session_revoke"),
-        (Action::BackChannelLogout, "back_channel_logout"),
-        (Action::IdpRefreshInvalidGrant, "idp_refresh_invalid_grant"),
-        (Action::ServiceTokenIssued, "service_token_issued"),
-        (Action::McpAuthorization, "mcp_authorization"),
-        (Action::McpTokenIssued, "mcp_token_issued"),
-        (Action::McpTokenRefreshed, "mcp_token_refreshed"),
-        (Action::ApiTokenCreated, "api_token_created"),
-        (Action::ApiTokenRevoked, "api_token_revoked"),
-    ] {
+fn action_wire_names_and_categories_stay_stable() -> R {
+    for (action, wire, category) in ACTIONS {
         assert_eq!(action.as_str(), wire, "as_str changed for {action:?}");
+        assert_eq!(
+            action.category(),
+            category,
+            "category changed for {action:?}"
+        );
         assert_eq!(
             serde_json::to_value(action)?,
             wire,

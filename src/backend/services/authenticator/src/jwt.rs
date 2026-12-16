@@ -29,6 +29,14 @@ pub struct GatewayClaims {
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
+    /// RFC 8693 actor: the real person behind a view-as session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActClaim>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActClaim {
+    pub sub: String,
 }
 
 pub(crate) fn signable_tenant(stored: &str) -> anyhow::Result<Uuid> {
@@ -205,6 +213,7 @@ mod tests {
             iat: 1_000,
             exp: 4_000_000_000,
             jti: "jti-1".to_owned(),
+            act: None,
         }
     }
 
@@ -253,6 +262,54 @@ mod tests {
 
         let back: GatewayClaims = serde_json::from_value(json).unwrap();
         assert_eq!(back.roles, vec!["user", "admin"]);
+    }
+
+    #[test]
+    fn a_view_as_token_names_the_real_person_in_the_act_claim() {
+        let store = KeyStore::from_pem_for_test(&gen_pem()).unwrap();
+        let view_as = GatewayClaims {
+            act: Some(ActClaim {
+                sub: "admin-1".to_owned(),
+            }),
+            ..sample_claims()
+        };
+        let jwt = store.sign(&view_as).unwrap();
+
+        let claims = store.verify(&jwt, "internal-services").unwrap();
+        assert_eq!(claims.sub, "person-123");
+        assert_eq!(claims.act.map(|a| a.sub).as_deref(), Some("admin-1"));
+
+        let ctx = toolkit_security::SecurityContext::builder()
+            .subject_id(Uuid::now_v7())
+            .subject_type("user")
+            .subject_tenant_id(claims.tenant_id)
+            .bearer_token(jwt)
+            .build()
+            .unwrap();
+        let impersonator = insight_audit::Impersonator::from_context(&ctx).unwrap();
+        assert_eq!(impersonator.person_id, "admin-1");
+    }
+
+    #[test]
+    fn a_token_without_the_act_claim_stays_valid() {
+        let own = serde_json::to_value(sample_claims()).unwrap();
+        assert!(
+            own.get("act").is_none(),
+            "an own session must not carry act"
+        );
+
+        let back: GatewayClaims = serde_json::from_value(own).unwrap();
+        assert!(back.act.is_none());
+
+        let store = KeyStore::from_pem_for_test(&gen_pem()).unwrap();
+        let jwt = store.sign(&sample_claims()).unwrap();
+        assert!(
+            store
+                .verify(&jwt, "internal-services")
+                .unwrap()
+                .act
+                .is_none()
+        );
     }
 
     #[test]

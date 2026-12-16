@@ -56,6 +56,15 @@ pub struct Impersonator {
     pub email: String,
 }
 
+impl Impersonator {
+    #[must_use]
+    pub fn act_claim(&self) -> crate::jwt::ActClaim {
+        crate::jwt::ActClaim {
+            sub: self.person_id.clone(),
+        }
+    }
+}
+
 impl std::fmt::Debug for Impersonator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Impersonator")

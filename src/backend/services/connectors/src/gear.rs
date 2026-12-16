@@ -46,7 +46,9 @@ impl Gear for ConnectorsGear {
         cluster.airbyte_namespace = config.airbyte_namespace;
         cluster.airbyte_placement = config.airbyte_placement;
         cluster.airbyte_reader = config.airbyte_reader;
+        let audit = insight_audit::Emitter::start(api::AUDIT_SERVICE, &config.audit)?;
         let state = api::AppState {
+            audit,
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(4),
             ingestion_read_slots: tokio::sync::Semaphore::new(api::MAX_CONCURRENT_READS),

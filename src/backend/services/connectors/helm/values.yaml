@@ -52,6 +52,12 @@ readinessProbe:
 
 tenantId: "00000000-0000-0000-0000-000000000000"
 
+# Redpanda topic of the audit events. Empty brokers turn the producer off.
+audit:
+  brokers: ""
+  topicRetentionMs: 86400000
+  topicReplicationFactor: 1
+
 airbytePlacement: {}
 runHistory:
   runsPerInstance: 100

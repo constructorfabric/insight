@@ -48,6 +48,7 @@ base64 = { workspace = true }
 
 # `insight-clickhouse` wraps the client; the direct `clickhouse` dep is for the
 # `Row` derive on the query row struct.
+insight-audit = { workspace = true }
 insight-clickhouse = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-http-retry-after = { workspace = true }
@@ -66,6 +67,7 @@ toolkit-canonical-errors = { workspace = true }
 utoipa = { workspace = true, features = ["chrono", "uuid"] }
 
 [dev-dependencies]
+insight-audit = { workspace = true, features = ["test-support"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 insight-clickhouse = { workspace = true, features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }

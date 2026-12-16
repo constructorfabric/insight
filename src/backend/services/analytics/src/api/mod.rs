@@ -61,6 +61,7 @@ pub struct AppState {
     pub drilldown_exports: Arc<Semaphore>,
     pub config: GearConfig,
     pub external_links: ExternalSourceRegistry,
+    pub audit: insight_audit::Emitter,
 }
 
 pub(crate) async fn is_admin_caller(

@@ -123,6 +123,9 @@ CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_r
 # (constructorfabric/insight#1602). The AUTHENTICATOR does NOT use this —
 # see AUTHENTICATOR_IDENTITY_URL below.
 IDENTITY_URL=$(yq -r '.identityUrl // ""' "$VALUES")
+AUDIT_BROKERS=$(yq -r '.redpanda.brokers // ""' "$VALUES")
+AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 86400000' "$VALUES")
+AUDIT_REPLICATION_FACTOR=$(yq -r '.audit.topicReplicationFactor // 1' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
 ANALYTICS_URL="http://${RELEASE}-analytics:8081"
 
@@ -463,6 +466,9 @@ stringData:
   APP__gears__analytics__config__ai_assist__enabled: "${AI_ASSIST_ENABLED}"
   APP__gears__analytics__config__ai_assist__admin_only: "${AI_ASSIST_ADMIN_ONLY}"
   APP__gears__analytics__config__ai_assist__model: "${AI_ASSIST_MODEL}"
+  APP__gears__analytics__config__audit__brokers: "${AUDIT_BROKERS}"
+  APP__gears__analytics__config__audit__retention_ms: "${AUDIT_RETENTION_MS}"
+  APP__gears__analytics__config__audit__replication_factor: "${AUDIT_REPLICATION_FACTOR}"
 EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
@@ -567,6 +573,9 @@ stringData:
   APP__gears__identity_resolution__config__clickhouse_database: "${CH_DB}"
   APP__gears__identity_resolution__config__clickhouse_cluster_mode: "${CH_CLUSTER_MODE}"
   APP__gears__identity_resolution__config__clickhouse_cluster_name: "${CH_CLUSTER_NAME}"
+  APP__gears__identity_resolution__config__audit__brokers: "${AUDIT_BROKERS}"
+  APP__gears__identity_resolution__config__audit__retention_ms: "${AUDIT_RETENTION_MS}"
+  APP__gears__identity_resolution__config__audit__replication_factor: "${AUDIT_REPLICATION_FACTOR}"
 EOF
   echo "  APP__gears__identity_resolution__config__tenant_default_id: \"${TENANT_ID}\""
 } | put_secret insight-identity-resolution-config

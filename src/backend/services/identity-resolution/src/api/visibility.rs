@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Extension, Path, Query};
-use axum::http::StatusCode;
 use axum::http::header::LOCATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use insight_audit::Action;
 use sea_orm::prelude::DateTime;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
@@ -13,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::error::VisibilityError;
 use super::gate::Operator;
@@ -100,6 +102,7 @@ pub async fn create_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(author): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<CreateVisibilityRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     if req.viewer_person_id.is_nil() {
@@ -141,6 +144,14 @@ pub async fn create_visibility(
         CanonicalError::internal("failed to create grant").create()
     })?;
     tracing::info!(%visibility_id, viewer = %req.viewer_person_id, author_person_id = %author.person_id(), "visibility.create");
+    audit::record(
+        &state,
+        &ctx,
+        &headers,
+        Action::VisibilityCreated,
+        (audit::VISIBILITY, visibility_id),
+        serde_json::json!({ "viewer_person_id": req.viewer_person_id, "viewed_person_id": req.viewed_person_id }),
+    );
 
     let created = visibility_repo::get_by_id(&state.db, &ctx, visibility_id)
         .await
@@ -183,6 +194,7 @@ pub async fn delete_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(author): Extension<Operator>,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
@@ -191,15 +203,14 @@ pub async fn delete_visibility(
         return Err(reason_too_long());
     }
 
-    if visibility_repo::get_by_id(&state.db, &ctx, id)
+    let Some(existing) = visibility_repo::get_by_id(&state.db, &ctx, id)
         .await
         .map_err(read_err)?
-        .is_none()
-    {
+    else {
         return Err(VisibilityError::not_found("visibility not found")
             .with_resource(id.to_string())
             .create());
-    }
+    };
 
     let rows = visibility_repo::soft_delete(&state.db, &ctx, id, reason.as_deref())
         .await
@@ -208,6 +219,16 @@ pub async fn delete_visibility(
             CanonicalError::internal("failed to revoke grant").create()
         })?;
     tracing::info!(visibility_id = %id, rows_affected = rows, author_person_id = %author.person_id(), "visibility.revoke");
+    if rows > 0 {
+        audit::record(
+            &state,
+            &ctx,
+            &headers,
+            Action::VisibilityDeleted,
+            (audit::VISIBILITY, id),
+            serde_json::json!({ "viewer_person_id": existing.viewer_person_id, "viewed_person_id": existing.viewed_person_id }),
+        );
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

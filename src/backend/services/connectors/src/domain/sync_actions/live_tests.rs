@@ -31,6 +31,8 @@ const CREATED: &str = "2026-01-15T12:00:00Z";
 const START: &str = "/v1/connectors/example/main/syncs";
 const KUBE: &str = "/apis/argoproj.io/v1alpha1/namespaces/example";
 
+mod audit;
+
 type Workflows = Arc<Mutex<BTreeMap<String, Value>>>;
 
 #[derive(Debug, Serialize, clickhouse::Row)]
@@ -216,6 +218,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
             cluster,
             db: db.clone(),
         }),
@@ -316,6 +319,7 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
             cluster,
             db: db.clone(),
         }),

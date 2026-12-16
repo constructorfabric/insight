@@ -229,6 +229,7 @@ fn claims_for(
             iat,
             exp: (iat + cfg.jwt_ttl_seconds).min(expires_at),
             jti: Uuid::now_v7().to_string(),
+            act: None,
         });
     };
 

@@ -40,6 +40,15 @@ pub fn init_identity(service: &str, version: Option<&str>) {
 #[derive(Debug, Clone, Default)]
 pub struct LogContextLayer;
 
+/// The `X-Correlation-Id` of a request, else its `X-Request-Id`, else empty.
+#[must_use]
+pub fn correlation_id(headers: &axum::http::HeaderMap) -> &str {
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    header(CORRELATION_ID_HEADER)
+        .or_else(|| header(REQUEST_ID_HEADER))
+        .unwrap_or_default()
+}
+
 impl LogContextLayer {
     #[must_use]
     pub fn new() -> Self {
@@ -73,14 +82,7 @@ where
     }
 
     fn call(&mut self, req: Request<B>) -> Self::Future {
-        let header = |name: &str| {
-            req.headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-        };
-        let correlation_id = header(CORRELATION_ID_HEADER)
-            .or_else(|| header(REQUEST_ID_HEADER))
-            .unwrap_or_default();
+        let correlation_id = correlation_id(req.headers());
 
         let span = tracing::info_span!(
             "log_ctx",

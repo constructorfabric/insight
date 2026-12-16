@@ -8,6 +8,8 @@ use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, body::Bytes};
+use insight_audit::Action;
+use serde_json::{Value, json};
 use toolkit::api::OpenApiRegistry;
 use toolkit_security::SecurityContext;
 
@@ -63,6 +65,18 @@ async fn put(
     )
     .await
     .map_err(domain_error)?;
+    let crons = response
+        .requested
+        .as_ref()
+        .map(|requested| &requested.crons);
+    audit(
+        &state,
+        &ctx,
+        &headers,
+        Action::ScheduleSaved,
+        &response,
+        json!({"crons": crons}),
+    );
     Ok(reply(response))
 }
 
@@ -100,6 +114,14 @@ async fn patch(
         )),
         error => domain_error(error),
     })?;
+    audit(
+        &state,
+        &ctx,
+        &headers,
+        Action::ScheduleResourcesSaved,
+        &response,
+        json!({"resources": response.resources.requested}),
+    );
     Ok(reply(response))
 }
 
@@ -123,6 +145,14 @@ async fn delete(
     )
     .await
     .map_err(domain_error)?;
+    audit(
+        &state,
+        &ctx,
+        &headers,
+        Action::ScheduleDeleted,
+        &response,
+        json!({}),
+    );
     Ok(reply(response))
 }
 
@@ -149,16 +179,43 @@ async fn put_suspension(
     )
     .await
     .map_err(domain_error)?;
-    let status = if response
+    let pending = response
         .suspension
         .as_ref()
-        .is_some_and(|pause| pause.pending)
-    {
+        .is_some_and(|pause| pause.pending);
+    audit(
+        &state,
+        &ctx,
+        &headers,
+        Action::ScheduleSuspensionSaved,
+        &response,
+        json!({"suspended": request.suspended, "pending": pending}),
+    );
+    let status = if pending {
         StatusCode::ACCEPTED
     } else {
         StatusCode::OK
     };
     Ok((status, reply(response)).into_response())
+}
+
+fn audit(
+    state: &AppState,
+    ctx: &SecurityContext,
+    headers: &HeaderMap,
+    action: Action,
+    response: &ScheduleResponse,
+    mut details: Value,
+) {
+    details["revision"] = json!(response.revision);
+    super::audit_instance(
+        state,
+        ctx,
+        headers,
+        action,
+        (&response.connector, &response.source_id),
+        details,
+    );
 }
 
 fn tenant(ctx: &SecurityContext) -> Result<Tenant, ScheduleError> {

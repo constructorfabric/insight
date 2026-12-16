@@ -71,6 +71,7 @@ impl std::fmt::Display for TenantId {
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     Auth,
+    Admin,
 }
 
 /// The catalogue of audited actions. Wire names are part of the v1 schema.
@@ -89,6 +90,31 @@ pub enum Action {
     McpTokenRefreshed,
     ApiTokenCreated,
     ApiTokenRevoked,
+    RoleCreated,
+    RoleDeleted,
+    PersonRoleCreated,
+    PersonRoleDeleted,
+    VisibilityCreated,
+    VisibilityDeleted,
+    IdentityBound,
+    IdentityMerged,
+    IdentityDetached,
+    IdentityExcluded,
+    ScheduleSaved,
+    ScheduleDeleted,
+    ScheduleSuspensionSaved,
+    ScheduleResourcesSaved,
+    SyncStarted,
+    SyncCancelled,
+    MetricCreated,
+    MetricReplaced,
+    MetricsImported,
+    MetricDeleted,
+    AiSettingsSaved,
+    AiSettingsDeleted,
+    AiContextCreated,
+    AiContextUpdated,
+    AiContextDeleted,
 }
 
 impl Action {
@@ -107,6 +133,31 @@ impl Action {
             Self::McpTokenRefreshed => "mcp_token_refreshed",
             Self::ApiTokenCreated => "api_token_created",
             Self::ApiTokenRevoked => "api_token_revoked",
+            Self::RoleCreated => "role_created",
+            Self::RoleDeleted => "role_deleted",
+            Self::PersonRoleCreated => "person_role_created",
+            Self::PersonRoleDeleted => "person_role_deleted",
+            Self::VisibilityCreated => "visibility_created",
+            Self::VisibilityDeleted => "visibility_deleted",
+            Self::IdentityBound => "identity_bound",
+            Self::IdentityMerged => "identity_merged",
+            Self::IdentityDetached => "identity_detached",
+            Self::IdentityExcluded => "identity_excluded",
+            Self::ScheduleSaved => "schedule_saved",
+            Self::ScheduleDeleted => "schedule_deleted",
+            Self::ScheduleSuspensionSaved => "schedule_suspension_saved",
+            Self::ScheduleResourcesSaved => "schedule_resources_saved",
+            Self::SyncStarted => "sync_started",
+            Self::SyncCancelled => "sync_cancelled",
+            Self::MetricCreated => "metric_created",
+            Self::MetricReplaced => "metric_replaced",
+            Self::MetricsImported => "metrics_imported",
+            Self::MetricDeleted => "metric_deleted",
+            Self::AiSettingsSaved => "ai_settings_saved",
+            Self::AiSettingsDeleted => "ai_settings_deleted",
+            Self::AiContextCreated => "ai_context_created",
+            Self::AiContextUpdated => "ai_context_updated",
+            Self::AiContextDeleted => "ai_context_deleted",
         }
     }
 
@@ -125,6 +176,31 @@ impl Action {
             | Self::McpTokenRefreshed
             | Self::ApiTokenCreated
             | Self::ApiTokenRevoked => Category::Auth,
+            Self::RoleCreated
+            | Self::RoleDeleted
+            | Self::PersonRoleCreated
+            | Self::PersonRoleDeleted
+            | Self::VisibilityCreated
+            | Self::VisibilityDeleted
+            | Self::IdentityBound
+            | Self::IdentityMerged
+            | Self::IdentityDetached
+            | Self::IdentityExcluded
+            | Self::ScheduleSaved
+            | Self::ScheduleDeleted
+            | Self::ScheduleSuspensionSaved
+            | Self::ScheduleResourcesSaved
+            | Self::SyncStarted
+            | Self::SyncCancelled
+            | Self::MetricCreated
+            | Self::MetricReplaced
+            | Self::MetricsImported
+            | Self::MetricDeleted
+            | Self::AiSettingsSaved
+            | Self::AiSettingsDeleted
+            | Self::AiContextCreated
+            | Self::AiContextUpdated
+            | Self::AiContextDeleted => Category::Admin,
         }
     }
 }

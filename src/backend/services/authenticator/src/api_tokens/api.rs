@@ -280,6 +280,7 @@ fn token_audit(
         Actor::from_context(ctx),
         Target::new("api_token", token_id.to_string()),
     )
+    .impersonator(insight_audit::Impersonator::from_context(ctx))
     .request_id(&correlation_id(headers))
     .details(details)
 }

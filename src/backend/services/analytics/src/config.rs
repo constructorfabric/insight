@@ -81,6 +81,8 @@ pub struct GearConfig {
     pub sql_api: SqlApiConfig,
 
     pub external_sources: Vec<ExternalSourceConfig>,
+
+    pub audit: insight_audit::AuditConfig,
 }
 
 impl Default for GearConfig {
@@ -101,6 +103,7 @@ impl Default for GearConfig {
             mcp: McpConfig::default(),
             sql_api: SqlApiConfig::default(),
             external_sources: Vec::new(),
+            audit: insight_audit::AuditConfig::default(),
         }
     }
 }

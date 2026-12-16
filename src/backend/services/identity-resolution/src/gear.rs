@@ -8,6 +8,8 @@ use toolkit::{Gear, GearCtx, RestApiCapability};
 use crate::api::AppState;
 use crate::config::GearConfig;
 
+const AUDIT_SERVICE: &str = "identity-resolution";
+
 #[derive(Default)]
 #[toolkit::gear(name = "identity-resolution", capabilities = [rest])]
 pub struct IdentityResolutionGear {
@@ -24,7 +26,9 @@ impl Gear for IdentityResolutionGear {
 
         crate::infra::db::assert_schema_compatible(&db).await?;
 
-        let state = AppState { db, config };
+        let audit = insight_audit::Emitter::start(AUDIT_SERVICE, &config.audit)?;
+
+        let state = AppState { db, config, audit };
         self.state
             .set(Arc::new(state))
             .map_err(|_| anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME))?;

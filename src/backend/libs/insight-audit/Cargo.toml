@@ -15,9 +15,11 @@ workspace = true
 test-support = []
 
 [dependencies]
+base64 = { workspace = true }
 chrono = { workspace = true }
 opentelemetry = { workspace = true }
 rdkafka = { version = "0.39", features = ["cmake-build", "tokio"] }
+secrecy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

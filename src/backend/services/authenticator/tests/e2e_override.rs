@@ -66,7 +66,7 @@ async fn me(http: &common::Client, auth_base: &str, token: &str) -> serde_json::
     resp.json().await.unwrap()
 }
 
-async fn jwt_sub(http: &common::Client, auth_base: &str, token: &str) -> String {
+async fn jwt_claims(http: &common::Client, auth_base: &str, token: &str) -> serde_json::Value {
     let resp = http
         .get(format!("{auth_base}/internal/authz"))
         .header(reqwest::header::COOKIE, format!("{COOKIE}={token}"))
@@ -77,8 +77,7 @@ async fn jwt_sub(http: &common::Client, auth_base: &str, token: &str) -> String 
     let bearer = resp.headers()["x-gateway-jwt"].to_str().unwrap().to_owned();
     let jwt = bearer.strip_prefix("Bearer ").unwrap();
     let payload = B64.decode(jwt.split('.').nth(1).unwrap()).unwrap();
-    let claims: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-    claims["sub"].as_str().unwrap().to_owned()
+    serde_json::from_slice(&payload).unwrap()
 }
 
 #[tokio::test]
@@ -112,11 +111,21 @@ async fn override_mints_the_session_for_the_target_person() {
         "/auth/me must name the real principal behind the view-as session"
     );
 
-    assert_eq!(jwt_sub(&http, &auth_base, &token).await, target_person_id);
+    let view_as = jwt_claims(&http, &auth_base, &token).await;
+    assert_eq!(view_as["sub"].as_str().unwrap(), target_person_id);
 
     let cb = login_flow(&http, &auth_base, user, None).await;
     assert_eq!(cb.status(), 302);
     let own_token = cookie_from(&cb).expect("normal login must set the cookie");
+    let own = jwt_claims(&http, &auth_base, &own_token).await;
+    assert!(
+        own.get("act").is_none(),
+        "an own session must not carry act"
+    );
+    assert_eq!(
+        view_as["act"]["sub"], own["sub"],
+        "the view-as JWT must name the real person in act.sub"
+    );
     let csrf = csrf_token(&http, &auth_base, &own_token).await;
     let all = http
         .delete(format!("{auth_base}/auth/sessions"))
@@ -174,7 +183,10 @@ async fn override_relogin_swaps_the_target_and_kills_the_old_session() {
         me_a["email"].as_str().unwrap(),
         "target-relogin-a@example.com"
     );
-    let sub_a = jwt_sub(&http, &auth_base, &token_a).await;
+    let sub_a = jwt_claims(&http, &auth_base, &token_a).await["sub"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let csrf = csrf_token(&http, &auth_base, &token_a).await;
     let out = http
@@ -229,7 +241,10 @@ async fn override_relogin_swaps_the_target_and_kills_the_old_session() {
         "target-relogin-b@example.com"
     );
     assert_eq!(me_b["impersonator_email"].as_str().unwrap(), user);
-    let sub_b = jwt_sub(&http, &auth_base, &token_b).await;
+    let sub_b = jwt_claims(&http, &auth_base, &token_b).await["sub"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_ne!(
         sub_a, sub_b,
         "the new JWT must carry the NEW target, not a cached one"

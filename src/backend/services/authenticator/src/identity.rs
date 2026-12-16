@@ -122,6 +122,7 @@ impl IdentityPersonResolver {
             iat: now,
             exp: now + 60,
             jti: Uuid::now_v7().to_string(),
+            act: None,
         };
         self.keystore.sign(&claims)
     }

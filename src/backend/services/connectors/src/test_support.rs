@@ -50,3 +50,38 @@ pub(crate) struct ResourceParameterCase {
     pub(crate) dbt_pod_patch: String,
     pub(crate) identity_pod_patch: String,
 }
+
+/// A request context of `subject` in `tenant`. Its bearer token is a view-as token of
+/// `act` when `act` is set, and an own-session token otherwise.
+pub(crate) fn audited_caller(
+    tenant: Uuid,
+    subject: Uuid,
+    act: Option<&str>,
+) -> anyhow::Result<toolkit_security::SecurityContext> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let claims = match act {
+        Some(admin) => serde_json::json!({"sub": subject, "act": {"sub": admin}}),
+        None => serde_json::json!({"sub": subject}),
+    };
+    let token = format!(
+        "{}.{}.signature",
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256"}"#),
+        URL_SAFE_NO_PAD.encode(claims.to_string()),
+    );
+    toolkit_security::SecurityContext::builder()
+        .subject_id(subject)
+        .subject_type("user")
+        .subject_tenant_id(tenant)
+        .bearer_token(token)
+        .build()
+        .map_err(|error| anyhow::anyhow!("security context: {error:?}"))
+}
+
+/// Takes every audit record emitted so far.
+pub(crate) fn drain(
+    audit: &mut tokio::sync::mpsc::Receiver<insight_audit::Record>,
+) -> Vec<insight_audit::Record> {
+    std::iter::from_fn(|| audit.try_recv().ok()).collect()
+}

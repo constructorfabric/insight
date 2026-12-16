@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::Extension;
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
+use insight_audit::{Action, Outcome};
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -11,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::comma_list::{self, CommaListError, ListSpec};
 use super::error::CorrectionError;
@@ -136,6 +139,7 @@ pub async fn bind(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -165,11 +169,13 @@ pub async fn bind(
     let response = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Bind,
             target_person_id: req.bindings[0].person_id,
+            source_person_id: None,
             comment: &req.comment,
         },
     )
@@ -182,6 +188,7 @@ pub async fn merge(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -210,11 +217,13 @@ pub async fn merge(
     let outcome = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Merge,
             target_person_id: req.target_person_id,
+            source_person_id: Some(req.source_person_id),
             comment: &req.comment,
         },
     )
@@ -227,6 +236,7 @@ pub async fn detach(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -242,11 +252,13 @@ pub async fn detach(
     let mut outcome = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Detach,
             target_person_id: new_person_id,
+            source_person_id: None,
             comment: &req.comment,
         },
     )
@@ -263,6 +275,7 @@ pub async fn exclude(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -278,11 +291,13 @@ pub async fn exclude(
     let outcome = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Exclude,
             target_person_id: excluded.person_id(),
+            source_person_id: None,
             comment: &req.comment,
         },
     )
@@ -294,12 +309,14 @@ pub async fn exclude(
 struct Decision<'a> {
     verb: Verb,
     target_person_id: Uuid,
+    source_person_id: Option<Uuid>,
     comment: &'a str,
 }
 
 async fn apply_correction(
     state: &AppState,
     ctx: &SecurityContext,
+    headers: &HeaderMap,
     operator: Uuid,
     targets: Vec<Target>,
     decision: Decision<'_>,
@@ -307,6 +324,7 @@ async fn apply_correction(
     let Decision {
         verb,
         target_person_id,
+        source_person_id,
         comment,
     } = decision;
 
@@ -352,7 +370,7 @@ async fn apply_correction(
         })
         .collect();
 
-    journal(
+    let operation_id = journal(
         state,
         ctx,
         operator,
@@ -362,6 +380,15 @@ async fn apply_correction(
         &items,
     )
     .await;
+    audit::record_outcome(
+        state,
+        ctx,
+        headers,
+        audit_action(verb),
+        correction_outcome(&items),
+        (audit::PERSON, target_person_id),
+        correction_details(&items, operation_id, source_person_id),
+    );
 
     let applied = count_items(&items, OUTCOME_APPLIED);
     if applied > 0 {
@@ -393,6 +420,57 @@ async fn publish_correction(config: &crate::config::GearConfig) {
             "publishing the correction failed; the resolver snapshot is stale until the next publish"
         ),
     }
+}
+
+fn audit_action(verb: Verb) -> Action {
+    match verb {
+        Verb::Bind => Action::IdentityBound,
+        Verb::Merge => Action::IdentityMerged,
+        Verb::Detach => Action::IdentityDetached,
+        Verb::Exclude => Action::IdentityExcluded,
+    }
+}
+
+fn correction_outcome(items: &[ItemResult]) -> Outcome {
+    let refused_only =
+        count_items(items, OUTCOME_APPLIED) == 0 && count_items(items, OUTCOME_REFUSED) > 0;
+    if refused_only {
+        Outcome::Failure
+    } else {
+        Outcome::Success
+    }
+}
+
+fn correction_details(
+    items: &[ItemResult],
+    operation_id: Option<Uuid>,
+    source_person_id: Option<Uuid>,
+) -> serde_json::Value {
+    let mut details = tally(items);
+    details["operation_id"] = serde_json::json!(operation_id);
+    details["accounts"] = items
+        .iter()
+        .map(|i| {
+            serde_json::json!({
+                "source": i.source,
+                "source_id": i.source_id,
+                "account_id": i.account_id,
+                "outcome": i.outcome,
+            })
+        })
+        .collect();
+    if let Some(source) = source_person_id {
+        details["source_person_id"] = serde_json::json!(source);
+    }
+    details
+}
+
+fn tally(items: &[ItemResult]) -> serde_json::Value {
+    serde_json::json!({
+        "applied": count_items(items, OUTCOME_APPLIED),
+        "already_decided": count_items(items, OUTCOME_ALREADY_DECIDED),
+        "refused": count_items(items, OUTCOME_REFUSED),
+    })
 }
 
 fn count_items(items: &[ItemResult], wanted: &str) -> usize {
@@ -464,12 +542,8 @@ async fn journal(
     target_person_id: Uuid,
     comment: &str,
     items: &[ItemResult],
-) {
-    let summary = serde_json::json!({
-        "applied": count_items(items, OUTCOME_APPLIED),
-        "already_decided": count_items(items, OUTCOME_ALREADY_DECIDED),
-        "refused": count_items(items, OUTCOME_REFUSED),
-    });
+) -> Option<Uuid> {
+    let summary = tally(items);
     let request = serde_json::json!({
         "verb": verb.reason_code(),
         "target_person_id": target_person_id,
@@ -500,7 +574,9 @@ async fn journal(
 
     if let Err(e) = journalled {
         tracing::error!(error = %e, "identity correction: journalling failed");
+        return None;
     }
+    Some(operation_id)
 }
 
 pub const RESOLUTION_OP: &str = "identity-correction";
@@ -1452,6 +1528,69 @@ mod tests {
             bound_to: None,
             candidates: Vec::new(),
         }
+    }
+
+    fn item(account_id: &str, outcome: &str) -> ItemResult {
+        ItemResult {
+            source: "src".to_owned(),
+            source_id: Uuid::from_u128(1),
+            account_id: account_id.to_owned(),
+            outcome: outcome.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_correction_fails_only_when_every_written_row_was_refused() {
+        for (case, outcomes, expected) in [
+            (
+                "all refused",
+                vec![OUTCOME_REFUSED, OUTCOME_REFUSED],
+                Outcome::Failure,
+            ),
+            (
+                "refused and decided",
+                vec![OUTCOME_REFUSED, OUTCOME_ALREADY_DECIDED],
+                Outcome::Failure,
+            ),
+            (
+                "one applied",
+                vec![OUTCOME_APPLIED, OUTCOME_REFUSED],
+                Outcome::Success,
+            ),
+            (
+                "nothing to change",
+                vec![OUTCOME_ALREADY_DECIDED],
+                Outcome::Success,
+            ),
+        ] {
+            let items: Vec<_> = outcomes.iter().map(|o| item("a-1", o)).collect();
+            assert_eq!(correction_outcome(&items), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn correction_details_name_each_account_and_the_merge_source() {
+        let source = Uuid::from_u128(7);
+        let operation = Uuid::from_u128(9);
+        let items = [item("a-1", OUTCOME_APPLIED), item("a-2", OUTCOME_REFUSED)];
+
+        let merge = correction_details(&items, Some(operation), Some(source));
+        assert_eq!(merge["source_person_id"], serde_json::json!(source));
+        assert_eq!(merge["operation_id"], serde_json::json!(operation));
+        assert_eq!(merge["applied"], 1);
+        assert_eq!(merge["refused"], 1);
+        assert_eq!(
+            merge["accounts"],
+            serde_json::json!([
+                {"source": "src", "source_id": Uuid::from_u128(1), "account_id": "a-1", "outcome": OUTCOME_APPLIED},
+                {"source": "src", "source_id": Uuid::from_u128(1), "account_id": "a-2", "outcome": OUTCOME_REFUSED},
+            ])
+        );
+
+        let unjournalled = correction_details(&items, None, None);
+        assert!(unjournalled.get("source_person_id").is_none());
+        assert!(unjournalled["operation_id"].is_null());
+        assert_eq!(unjournalled["accounts"].as_array().map(Vec::len), Some(2));
     }
 
     fn ids(items: &[QueueItem]) -> Vec<&str> {

@@ -13,6 +13,7 @@
 {{- $_ := set $requests.source "memory" (toString (int64 .)) }}
 {{- end }}
 {{- $_ := set $values "airbytePlacement" (dict "requests" $requests "node_selector" $capacity.nodeSelector) }}
+{{- $_ := set $values "audit" (dict "brokers" (.Values.redpanda.brokers | default "") "topicRetentionMs" .Values.audit.topicRetentionMs "topicReplicationFactor" .Values.audit.topicReplicationFactor) }}
 {{- with .Values.identityUrl }}
 {{- $_ := set $values "identityUrl" . }}
 {{- end }}

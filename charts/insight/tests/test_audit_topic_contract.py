@@ -7,8 +7,12 @@ import pytest
 import yaml
 
 CHART = Path(__file__).resolve().parents[1]
-RETENTION_KEY = "APP__gears__authenticator__config__audit__retention_ms"
-REPLICATION_KEY = "APP__gears__authenticator__config__audit__replication_factor"
+SECRET_EMITTERS = {
+    "insight-authenticator-config": "authenticator",
+    "insight-identity-resolution-config": "identity_resolution",
+    "insight-analytics-config": "analytics",
+}
+CONNECTORS_CONFIG = "contract-test-connectors-gears-config"
 
 
 def render(*overrides: str) -> subprocess.CompletedProcess[str]:
@@ -27,15 +31,22 @@ def render(*overrides: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
 
 
-def authenticator_config(*overrides: str) -> dict[str, str]:
+def audit_settings(*overrides: str) -> dict[str, tuple[str, str, str]]:
+    """(brokers, retention_ms, replication_factor) of each audit emitter."""
     result = render(*overrides)
     assert result.returncode == 0, result.stderr
-    secret = next(
-        doc
-        for doc in yaml.safe_load_all(result.stdout)
-        if doc and doc["kind"] == "Secret" and doc["metadata"]["name"] == "insight-authenticator-config"
-    )
-    return secret["stringData"]
+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    settings: dict[str, tuple[str, str, str]] = {}
+    for doc in docs:
+        name = doc["metadata"]["name"]
+        if doc["kind"] == "Secret" and name in SECRET_EMITTERS:
+            prefix = f"APP__gears__{SECRET_EMITTERS[name]}__config__audit__"
+            env = doc["stringData"]
+            settings[name] = (env[f"{prefix}brokers"], env[f"{prefix}retention_ms"], env[f"{prefix}replication_factor"])
+        if doc["kind"] == "ConfigMap" and name == CONNECTORS_CONFIG:
+            audit = yaml.safe_load(doc["data"]["insight.yaml"])["gears"]["connectors"]["config"]["audit"]
+            settings[name] = (audit["brokers"], str(audit["retention_ms"]), str(audit["replication_factor"]))
+    return settings
 
 
 @pytest.mark.parametrize(
@@ -46,11 +57,14 @@ def authenticator_config(*overrides: str) -> dict[str, str]:
         (("audit.topicRetentionMs=0",), "0", "1"),
     ],
 )
-def test_the_audit_topic_settings_come_from_values(
+def test_every_emitter_gets_the_brokers_and_topic_settings_from_values(
     overrides: tuple[str, ...], retention: str, replication: str
 ) -> None:
-    config = authenticator_config(*overrides)
-    assert (config[RETENTION_KEY], config[REPLICATION_KEY]) == (retention, replication), f"overrides: {overrides!r}"
+    settings = audit_settings("redpanda.brokers=redpanda.example:9092", *overrides)
+    expected = {
+        name: ("redpanda.example:9092", retention, replication) for name in [*SECRET_EMITTERS, CONNECTORS_CONFIG]
+    }
+    assert settings == expected, f"overrides: {overrides!r}"
 
 
 @pytest.mark.parametrize(

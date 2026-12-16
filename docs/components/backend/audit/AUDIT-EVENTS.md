@@ -1,6 +1,6 @@
 # Audit events
 
-Backend services publish audit events to the Redpanda topic `insight.audit.events`. The Rust crate `insight-audit` (`src/backend/libs/insight-audit`) holds the envelope, the action catalogue and the producer. Every service that emits audit events uses this crate.
+Backend services publish audit events to the Redpanda topic `insight.audit.events`. The emitters are the authenticator (sign-in and tokens), identity-resolution, connectors and analytics (admin writes). The Rust crate `insight-audit` (`src/backend/libs/insight-audit`) holds the envelope, the action catalogue and the producer. Every service that emits audit events uses this crate.
 
 No consumer reads the topic yet. There is no audit store and no read API. The structured `target: "audit"` log lines stay the record that operators read.
 
@@ -28,7 +28,9 @@ Each message is one JSON object. The schema name is `insight.audit.event.v1`. A 
 | `request_id` | string | yes | The `X-Correlation-Id` of the request. The `event_id` when the request has none. |
 | `details` | object | yes | Action-specific fields. `{}` when there are none. |
 
-In a view-as session, `actor` is the person the session acts as, and `impersonator` is the real person. Only events built from the session record can name the impersonator. The gateway JWT has no impersonator claim yet, so events built from a request token (API token create and revoke, admin session revoke) have `impersonator: null` also in a view-as session.
+In a view-as session, `actor` is the person the session acts as, and `impersonator` is the real person. The authenticator puts the real person in the RFC 8693 `act` claim of the gateway JWT: `"act": { "sub": "<person id>" }`. A session that is not a view-as session has no `act` claim. Events built from a request token read the claim with `Impersonator::from_context`. A token without the claim gives `impersonator: null`.
+
+A service emits an admin event with `Emitter::emit_request`. The tenant, the actor and the impersonator come from the `SecurityContext` of the request, never from the request body. A service emits an admin event only after the write succeeds. A refused or failed request emits no event. A write that succeeds but changes nothing still emits one event, for example a correction where each account is already decided. An identity correction where no account is applied and at least one is refused emits one event with `outcome: failure`. The identity corrections put their counts, the `operations` journal id and each account key with its outcome in `details`. A merge also puts `source_person_id` in `details`. The journal id is `null` when the journal write failed.
 
 Synthetic example:
 
@@ -77,6 +79,31 @@ The authenticator logs these sign-in failures only, because they have no tenant:
 | `mcp_token_refreshed` | `auth` | authenticator | `mcp_connection` | An MCP refresh token was rotated. |
 | `api_token_created` | `auth` | authenticator | `api_token` | A personal API token was created. |
 | `api_token_revoked` | `auth` | authenticator | `api_token` | A personal API token was revoked. |
+| `role_created` | `admin` | identity-resolution | `role` | An admin created a role. |
+| `role_deleted` | `admin` | identity-resolution | `role` | An admin deleted a role. |
+| `person_role_created` | `admin` | identity-resolution | `person_role` | An admin gave a role to a person. |
+| `person_role_deleted` | `admin` | identity-resolution | `person_role` | An admin removed a role from a person. |
+| `visibility_created` | `admin` | identity-resolution | `visibility` | An admin added a visibility grant. |
+| `visibility_deleted` | `admin` | identity-resolution | `visibility` | An admin removed a visibility grant. |
+| `identity_bound` | `admin` | identity-resolution | `person` | An admin bound source accounts to a person. The target is the person of the first binding. |
+| `identity_merged` | `admin` | identity-resolution | `person` | An admin merged a person into another person. |
+| `identity_detached` | `admin` | identity-resolution | `person` | An admin detached source accounts into a new person. The target is the new person. |
+| `identity_excluded` | `admin` | identity-resolution | `person` | An admin excluded source accounts from resolution. The target is the excluded-person sentinel id. |
+| `schedule_saved` | `admin` | connectors | `connector_instance` | An admin saved the sync schedule of a connector instance. |
+| `schedule_deleted` | `admin` | connectors | `connector_instance` | An admin deleted the sync schedule of a connector instance. |
+| `schedule_suspension_saved` | `admin` | connectors | `connector_instance` | An admin suspended or resumed the schedule of a connector instance. |
+| `schedule_resources_saved` | `admin` | connectors | `connector_instance` | An admin changed the resource overrides of a connector instance. |
+| `sync_started` | `admin` | connectors | `connector_instance` | An admin started a sync. |
+| `sync_cancelled` | `admin` | connectors | `connector_instance` | An admin cancelled a sync. |
+| `metric_created` | `admin` | analytics | `metric` | An admin created a custom metric. |
+| `metric_replaced` | `admin` | analytics | `metric` | An admin replaced a custom metric. |
+| `metrics_imported` | `admin` | analytics | `metric` | An admin imported custom metrics. One event for each import request. |
+| `metric_deleted` | `admin` | analytics | `metric` | An admin deleted a custom metric. |
+| `ai_settings_saved` | `admin` | analytics | `ai_settings` | An admin saved the AI settings. |
+| `ai_settings_deleted` | `admin` | analytics | `ai_settings` | An admin deleted the AI settings. |
+| `ai_context_created` | `admin` | analytics | `ai_context` | An admin added a tenant-scope AI context entry. A person-scope entry emits no event. |
+| `ai_context_updated` | `admin` | analytics | `ai_context` | An admin changed a tenant-scope AI context entry. |
+| `ai_context_deleted` | `admin` | analytics | `ai_context` | An admin deleted a tenant-scope AI context entry. |
 
 To add an action, add a variant to `insight_audit::Action`, give it a category, and add a row to this table. Do not rename or reuse a wire name.
 
@@ -96,7 +123,7 @@ Before the first send, the producer tries to create the topic with one partition
 
 | Umbrella value | Default | Service config | Meaning |
 |---|---|---|---|
-| `redpanda.brokers` | (required) | `audit.brokers` | The Redpanda bootstrap servers. |
+| `redpanda.brokers` | (required) | `audit.brokers` | The Redpanda bootstrap servers. Each emitter gets the same value. |
 | `audit.topicRetentionMs` | `86400000` (1 day) | `audit.retention_ms` | `retention.ms` of a new topic. `0` keeps the cluster default. |
 | `audit.topicReplicationFactor` | `1` | `audit.replication_factor` | The replication factor of a new topic. Must be 1 or more. |
 
