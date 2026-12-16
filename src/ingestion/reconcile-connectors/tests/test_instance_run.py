@@ -307,6 +307,7 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
             0,
             "The connector moves to a new image. The next scheduled run checks this instance.",
         ),
+        ("reconcile_definitions() { return 2; }", 1, "This release cannot publish the connector to Airbyte."),
         ("reconcile_instance_settings() { return 2; }", 1, "The settings of this instance are not valid."),
         (
             'python3() { [[ "$1" != *compose_source_config.py ]] || return 1; command python3 "$@"; }',
@@ -314,7 +315,14 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
             "Reconcile cannot build the config of this instance.",
         ),
     ],
-    ids=["field-missing", "definition-not-ready", "definition-migrates", "settings-invalid", "config-unbuildable"],
+    ids=[
+        "field-missing",
+        "definition-not-ready",
+        "definition-migrates",
+        "definition-unpublishable",
+        "settings-invalid",
+        "config-unbuildable",
+    ],
 )
 def test_a_run_that_stops_before_the_check_records_why(run: Run, stub: str, code: int, reason: str) -> None:
     result, calls = run(stubs=stub)
@@ -386,6 +394,38 @@ def test_the_required_fields_are_checked_in_the_secret_the_run_read(
     assert [call for call in calls if call.startswith("RESULT")] == results
 
 
+@pytest.mark.parametrize(
+    ("version", "manifest", "read", "code"),
+    [
+        ("not-semver", True, "printf 1.0.0", 2),
+        ("2.0.0", False, "printf 1.0.0", 2),
+        ("2.0.0", True, "return 1", 1),
+    ],
+    ids=["version-not-semver", "manifest-missing", "airbyte-unreachable"],
+)
+def test_a_definition_this_release_cannot_publish_is_told_apart_from_a_failed_airbyte_call(
+    tmp_path: Path, version: str, manifest: bool, read: str, code: int
+) -> None:
+    if manifest:
+        (tmp_path / "connector.yaml").write_text("version: 1\n")
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://127.0.0.1:1
+    source "{ROOT}/lib/reconcile.sh"
+    log_line() {{ :; }}
+    ab_workspace_id() {{ printf example-workspace; }}
+    reconcile_find_custom_definition_id() {{ printf example-definition; }}
+    ab_get_definition_description() {{ {read}; }}
+    ab_builder_find_by_definition() {{ printf example-builder; }}
+    ab_builder_update_active_manifest() {{ :; }}
+    reconcile_definitions example-connector {version} nocode {shlex.quote(str(tmp_path))}
+    """
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+
+    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+
+    assert result.returncode == code, result.stdout + result.stderr
+
+
 def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: Run) -> None:
     (run.root / "descriptor.yaml").write_text("name: example-connector\nplatform_config:\n  git_proxy: true\n")
 
@@ -400,8 +440,12 @@ def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: R
 
 @pytest.mark.parametrize(
     "stub",
-    ["reconcile_instance_settings() { return 1; }", "valsec_check_secret() { return 1; }"],
-    ids=["settings-unread", "validation-broken"],
+    [
+        "reconcile_definitions() { return 1; }",
+        "reconcile_instance_settings() { return 1; }",
+        "valsec_check_secret() { return 1; }",
+    ],
+    ids=["airbyte-unreachable", "settings-unread", "validation-broken"],
 )
 def test_a_step_that_failed_before_the_check_records_no_result(run: Run, stub: str) -> None:
     code, calls = run(stubs=stub)

@@ -588,6 +588,8 @@ for s in json.load(sys.stdin):
 #   action     ∈ {republish, noop, migrate}; `migrate` is a definition that
 #              only reconcile_migrate_definitions can move
 #   bump_kind  ∈ {none, patch, minor, major, migration}
+# Returns 1 when an Airbyte call failed, 2 when this release cannot publish the
+# connector: its version is not semver or its connector.yaml is missing.
 # ---------------------------------------------------------------------------
 reconcile_definitions() {
   local connector_name="$1" target_version="$2" type="$3" connector_dir="${4:-}" cdk_image="${5:-}"
@@ -721,7 +723,7 @@ reconcile_definitions() {
             "${target_version}" "${current_value}" 2>/dev/null)"; then
         reconcile__log ERROR "${connector_name}" \
           "classify_bump rejected target '${target_version}' (must be strict semver per ADR-0015)"
-        return 1
+        return 2
       fi
       if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
         reconcile__log CHANGE "${connector_name}" \
@@ -730,7 +732,7 @@ reconcile_definitions() {
         if [[ ! -f "${manifest_path}" ]]; then
           reconcile__log ERROR "${connector_name}" \
             "version drift but no connector.yaml at ${manifest_path}"
-          return 1
+          return 2
         fi
         local builder_id
         builder_id="$(ab_builder_find_by_definition "${workspace_id}" "${definition_id}")"
@@ -1658,9 +1660,11 @@ _reconcile_one_connector() {
   local rc=0
 
   # Layer 1 — definition
-  local def_result def_id def_action def_bump_kind
-  if ! def_result="$(reconcile_definitions "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")"; then
+  local def_result def_id def_action def_bump_kind def_rc=0
+  def_result="$(reconcile_definitions "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")" || def_rc=$?
+  if [[ "${def_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile connector definition"
+    [[ "${def_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "This release cannot publish the connector to Airbyte."
     return 1
   fi
   # TSV `action\tbump_kind\tdef_id` per ADR-0015. `awk -F'\t'` (not `cut`)
