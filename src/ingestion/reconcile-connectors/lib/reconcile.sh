@@ -1642,12 +1642,16 @@ _reconcile_one_connector() {
   local cannot_build="Reconcile cannot build the config of this instance."
 
   # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
-  local missing_field=""
-  if ! missing_field="$(valsec_check_secret "${name}" "${connector_dir}" "${secret_name}" 2>/dev/null)"; then
+  local missing_field="" valid=0
+  missing_field="$(valsec_check_secret "${connector_dir}" "${secret_data_json}" 2>/dev/null)" || valid=$?
+  if [[ "${valid}" -eq 2 ]]; then
     log_line WARN "${name}/${source_id_label}: required field \"${missing_field:-unknown}\" missing in Secret — skipping"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
     _reconcile_refuse_instance "${instance[@]}" "The required field ${missing_field:-unknown} has no value."
     return
+  elif [[ "${valid}" -ne 0 ]]; then
+    reconcile__log ERROR "${name}" "The validation of the Secret of instance ${source_id_label} failed. Nothing changed."
+    return 1
   fi
 
   local data_changed=0

@@ -344,6 +344,48 @@ def test_a_tick_that_stops_before_the_check_records_only_a_revision_its_cronwork
     assert bool(changes) is recorded, changes
 
 
+SECRET_READ_THAT_FAILS = (
+    HARNESS_KUBECTL
+    + r"""
+kubectl() {
+  case "$*" in
+    *' get secret '*)
+      local reads
+      reads="$(( $(cat "$STATE/reads" 2>/dev/null || printf 0) + 1 ))"
+      printf '%s' "$reads" > "$STATE/reads"
+      [[ ",$FAILING_READS," != *",$reads,"* ]] || { printf 'Unable to connect to the server\n' >&2; return 1; }
+      printf '{"metadata": {"resourceVersion": "4711"}, "data": %s}' "$SECRET_DATA" ;;
+    *) harness_kubectl "$@" ;;
+  esac
+}
+"""
+)
+
+
+@pytest.mark.parametrize("source_id", ["main", ""], ids=["run-for-one-instance", "tick"])
+@pytest.mark.parametrize(
+    ("data", "failing_reads", "results"),
+    [
+        ('{"token": "dG9rZW4="}', "2", []),
+        ("{}", "", ["RESULT 4711 check_failed The required field token has no value."]),
+    ],
+    ids=["a-later-read-fails", "field-missing"],
+)
+def test_the_required_fields_are_checked_in_the_secret_the_run_read(
+    run: Run, source_id: str, data: str, failing_reads: str, results: list[str]
+) -> None:
+    (run.root / "descriptor.yaml").write_text("name: example-connector\nsecret:\n  required_fields:\n    - token\n")
+    stubs = f"""
+    source "{ROOT}/lib/validate.sh"
+    export SECRET_DATA={shlex.quote(data)} FAILING_READS={failing_reads}
+    {SECRET_READ_THAT_FAILS}
+    """
+
+    _, calls = run(source_id=source_id, stubs=stubs)
+
+    assert [call for call in calls if call.startswith("RESULT")] == results
+
+
 def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: Run) -> None:
     (run.root / "descriptor.yaml").write_text("name: example-connector\nplatform_config:\n  git_proxy: true\n")
 
@@ -356,8 +398,13 @@ def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: R
     ]
 
 
-def test_a_settings_read_that_failed_records_no_result(run: Run) -> None:
-    code, calls = run(stubs="reconcile_instance_settings() { return 1; }")
+@pytest.mark.parametrize(
+    "stub",
+    ["reconcile_instance_settings() { return 1; }", "valsec_check_secret() { return 1; }"],
+    ids=["settings-unread", "validation-broken"],
+)
+def test_a_step_that_failed_before_the_check_records_no_result(run: Run, stub: str) -> None:
+    code, calls = run(stubs=stub)
 
     assert (code, calls) == (1, [])
 
