@@ -127,7 +127,7 @@ fn the_api_token_routes_log_neither_the_token_nor_the_label() -> R {
                 &identity,
                 Some(env.db.clone()),
                 uuid::Uuid::now_v7(),
-                crate::audit::AuditEmitter::disabled(),
+                insight_audit::Emitter::disabled(crate::gear::AUDIT_SERVICE),
             )
             .await?;
 

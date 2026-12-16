@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use insight_audit::{Action, Actor, Event, Outcome, Target};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
 use tokio::sync::Semaphore;
@@ -277,17 +278,16 @@ async fn do_refresh(
                 detail = %detail,
                 "IdP refused the refresh grant definitively: session revoked"
             );
-            state.audit.emit(crate::audit::AuditEvent {
-                action: crate::audit::AuditAction::IdpRefreshInvalidGrant,
-                outcome: crate::audit::AuditOutcome::Success,
-                tenant_id: record.tenant_id.clone(),
-                actor_person_id: record.person_id.clone(),
-                actor_ip: String::new(),
-                actor_user_agent: String::new(),
-                correlation_id: String::new(),
-                resource_type: "session",
-                resource_id: session_id.to_owned(),
-                details: serde_json::json!({ "detail": detail }),
+            state.audit.emit_for(&record.tenant_id, |tenant| {
+                Event::new(
+                    tenant,
+                    Action::IdpRefreshInvalidGrant,
+                    Outcome::Success,
+                    Actor::person(&record.person_id),
+                    Target::new("session", session_id),
+                )
+                .impersonator(record.audit_impersonator())
+                .details(serde_json::json!({ "detail": detail }))
             });
         }
         RefreshOutcome::Transient(detail) => {

@@ -515,6 +515,7 @@ dependencies = [
  "chrono",
  "clap",
  "futures",
+ "insight-audit",
  "insight-http-client",
  "insight-http-metrics",
  "insight-log-context",
@@ -527,7 +528,6 @@ dependencies = [
  "p256",
  "pbkdf2",
  "rand 0.10.3",
- "rdkafka",
  "redis",
  "reqwest 0.12.28",
  "sea-orm",
@@ -3802,6 +3802,22 @@ name = "inlinable_string"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8fae54786f62fb2918dcfae3d568594e50eb9b5c25bf04371af6fe7516452fb"
+
+[[package]]
+name = "insight-audit"
+version = "0.1.0"
+dependencies = [
+ "cf-gears-toolkit-security",
+ "chrono",
+ "opentelemetry 0.32.0",
+ "rdkafka",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "insight-clickhouse"

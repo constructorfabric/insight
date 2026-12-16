@@ -3,7 +3,6 @@
 
 mod api;
 mod api_tokens;
-mod audit;
 mod backchannel;
 mod config;
 mod cookie;

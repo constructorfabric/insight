@@ -121,6 +121,15 @@ impl SessionRecord {
         now >= self.expires_at || now >= self.absolute_expires_at
     }
 
+    #[must_use]
+    pub fn audit_impersonator(&self) -> Option<insight_audit::Impersonator> {
+        self.impersonator
+            .as_ref()
+            .map(|i| insight_audit::Impersonator {
+                person_id: i.person_id.clone(),
+            })
+    }
+
     fn to_fields(&self) -> Vec<(&'static str, String)> {
         let json = |v: &[String]| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_owned());
         let (impersonator_person_id, impersonator_email) = self
@@ -822,8 +831,13 @@ impl SessionManager {
     }
 
     pub async fn revoke_session(&self, session_id: &str) -> anyhow::Result<bool> {
+        Ok(self.take_session(session_id).await?.is_some())
+    }
+
+    /// Revokes the session and returns its record, or `None` when it did not exist.
+    pub async fn take_session(&self, session_id: &str) -> anyhow::Result<Option<SessionRecord>> {
         let Some(r) = self.load_session(session_id).await? else {
-            return Ok(false);
+            return Ok(None);
         };
         let mut conn = self.conn.clone();
         let mut pipe = redis::pipe();
@@ -852,7 +866,7 @@ impl SessionManager {
         pipe.query_async::<()>(&mut conn)
             .await
             .context("revoke session pipeline")?;
-        Ok(true)
+        Ok(Some(r))
     }
 
     pub async fn revoke_user_sessions(

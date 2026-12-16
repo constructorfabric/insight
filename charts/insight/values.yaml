@@ -464,6 +464,13 @@ redis:
 # ─── Redpanda ────────────────────────────────────────────────────────────
 redpanda:
   brokers: "" # MUST be set (external L2 Redpanda brokers, comma-separated host:port)
+# ─── Audit topic ─────────────────────────────────────────────────────────
+# Settings of the Redpanda topic `insight.audit.events`. The first audit
+# producer applies them when it creates the topic. A change does not alter a
+# topic that exists: use `rpk topic alter-config` for that.
+audit:
+  topicRetentionMs: 86400000 # 1 day. No consumer reads the topic yet. 0 = cluster default.
+  topicReplicationFactor: 1
 # ═══════════════════════════════════════════════════════════════════════════
 #  APPLICATION SERVICES (mandatory — no deploy-flag)
 # ═══════════════════════════════════════════════════════════════════════════

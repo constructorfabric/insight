@@ -10,13 +10,14 @@ use axum::response::{IntoResponse as _, Response};
 use axum_extra::extract::cookie::CookieJar;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use insight_audit::{Action, Actor, Event, Outcome, Target};
 use serde_json::json;
 use toolkit_security::crypto::{CryptoError, constant_time_eq, hash::Sha256, rng};
 use url::Url;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
+use crate::api::handlers::correlation_id;
 use crate::cookie;
 use crate::jwt::signable_tenant;
 use crate::ratelimit::BucketSpec;
@@ -219,8 +220,8 @@ pub async fn decide(
     if decision.decision != "approve" {
         audit(
             &state,
-            AuditAction::McpAuthorization,
-            AuditOutcome::Failure,
+            Action::McpAuthorization,
+            Outcome::Failure,
             &record,
             &session_id,
             &headers,
@@ -267,8 +268,8 @@ pub async fn decide(
 
     audit(
         &state,
-        AuditAction::McpAuthorization,
-        AuditOutcome::Success,
+        Action::McpAuthorization,
+        Outcome::Success,
         &record,
         &session_id,
         &headers,
@@ -656,7 +657,7 @@ async fn issue_initial_tokens(
         headers,
         &refresh_grant,
         refresh_token,
-        AuditAction::McpTokenIssued,
+        Action::McpTokenIssued,
     )
 }
 
@@ -684,7 +685,7 @@ async fn issue_rotated_tokens(
             headers,
             grant,
             refresh_token,
-            AuditAction::McpTokenRefreshed,
+            Action::McpTokenRefreshed,
         ),
         Ok(false) => invalid_grant(),
         Err(error) => {
@@ -699,7 +700,7 @@ fn token_response(
     headers: &HeaderMap,
     grant: &RefreshGrant,
     refresh_token: String,
-    action: AuditAction,
+    action: Action,
 ) -> Response {
     let now = now_secs();
     let access = McpAccess {
@@ -728,25 +729,17 @@ fn token_response(
         }
     };
 
-    state.audit.emit(AuditEvent {
-        action,
-        outcome: AuditOutcome::Success,
-        tenant_id: grant.tenant_id.to_string(),
-        actor_person_id: grant.person_id.clone(),
-        actor_ip: String::new(),
-        actor_user_agent: headers
-            .get("user-agent")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
-        correlation_id: headers
-            .get("x-correlation-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
-        resource_type: "mcp_connection",
-        resource_id: grant.grant_id.clone(),
-        details: json!({"client_id": grant.client_id}),
+    state.audit.emit_for(grant.tenant_id, |tenant| {
+        let user_agent = header_text(headers, "user-agent");
+        Event::new(
+            tenant,
+            action,
+            Outcome::Success,
+            Actor::person(&grant.person_id).from_client("", user_agent),
+            Target::new("mcp_connection", &grant.grant_id),
+        )
+        .request_id(&correlation_id(headers))
+        .details(json!({"client_id": grant.client_id}))
     });
     json_response(
         StatusCode::OK,
@@ -1120,29 +1113,32 @@ fn html_escape(value: &str) -> String {
 
 fn audit(
     state: &AppState,
-    action: AuditAction,
-    outcome: AuditOutcome,
+    action: Action,
+    outcome: Outcome,
     record: &SessionRecord,
     resource_id: &str,
     headers: &HeaderMap,
     details: serde_json::Value,
 ) {
-    state.audit.emit(AuditEvent {
-        action,
-        outcome,
-        tenant_id: record.tenant_id.clone(),
-        actor_person_id: record.person_id.clone(),
-        actor_ip: record.ip.clone(),
-        actor_user_agent: record.user_agent.clone(),
-        correlation_id: headers
-            .get("x-correlation-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
-        resource_type: "mcp_connection",
-        resource_id: resource_id.to_owned(),
-        details,
+    state.audit.emit_for(&record.tenant_id, |tenant| {
+        Event::new(
+            tenant,
+            action,
+            outcome,
+            Actor::person(&record.person_id).from_client(&record.ip, &record.user_agent),
+            Target::new("mcp_connection", resource_id),
+        )
+        .impersonator(record.audit_impersonator())
+        .request_id(&correlation_id(headers))
+        .details(details)
     });
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

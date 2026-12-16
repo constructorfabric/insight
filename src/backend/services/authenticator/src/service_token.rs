@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
+use insight_audit::{Action, Actor, Event, Outcome, Target};
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
@@ -327,20 +328,18 @@ async fn token_handler(
         tenant_id = %claims.tenant_id,
         "service token issued"
     );
-    state.audit.emit(crate::audit::AuditEvent {
-        action: crate::audit::AuditAction::ServiceTokenIssued,
-        outcome: crate::audit::AuditOutcome::Success,
-        tenant_id: claims.tenant_id.to_string(),
-        actor_person_id: String::new(),
-        actor_ip: String::new(),
-        actor_user_agent: String::new(),
-        correlation_id: String::new(),
-        resource_type: "service_token",
-        resource_id: verified.service.clone(),
-        details: serde_json::json!({
+    state.audit.emit_for(claims.tenant_id, |tenant| {
+        Event::new(
+            tenant,
+            Action::ServiceTokenIssued,
+            Outcome::Success,
+            Actor::service(&verified.service),
+            Target::new("service_token", &verified.service),
+        )
+        .details(serde_json::json!({
             "roles": claims.roles,
             "jti": verified.jti,
-        }),
+        }))
     });
 
     Json(TokenResponse {

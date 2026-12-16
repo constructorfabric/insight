@@ -15,6 +15,7 @@ on:
     paths:
       - "src/backend/services/authenticator/**"
       - "src/backend/libs/authenticator-sdk/**"
+      - "src/backend/libs/insight-audit/**"
       # The e2e stack imports the generated compose realm (run-e2e.sh), which
       # `insight-seed-realm` builds from the seed roster.
       - "deploy/compose/keycloak/**"
@@ -33,6 +34,7 @@ on:
     paths:
       - "src/backend/services/authenticator/**"
       - "src/backend/libs/authenticator-sdk/**"
+      - "src/backend/libs/insight-audit/**"
       - "deploy/compose/keycloak/**"
       - "src/ingestion/tools/seed/insight_seed/profiles.py"
       - "src/ingestion/tools/seed/insight_seed/keycloak_realm.py"
