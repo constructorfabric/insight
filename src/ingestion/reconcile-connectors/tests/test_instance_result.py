@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 import instance_result
@@ -150,6 +151,90 @@ def test_a_message_with_a_value_that_only_a_decoding_shows_is_not_shown(message:
 )
 def test_a_value_shorter_than_the_minimum_leaves_the_message_as_it_is(config: dict[str, Any], message: str) -> None:
     assert verdict(200, False, answer("failed", message), config).reason == message
+
+
+API_TOKEN = "s3cr3t-T0k3n-value"
+JIRA_CONFIG = {
+    "api_token": API_TOKEN,
+    "jira_base_url": "https://example.atlassian.net",
+    "email": "user@example.com",
+    "start_date": "2024-01-01",
+    "project_keys": ["PROJ"],
+    "page_size": 1000,
+}
+JIRA_SECRET_KEYS = frozenset({"api_token"})
+START_CURSOR = base64.urlsafe_b64encode(json.dumps({"start": "2024-01-01"}).encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "User user@example.com does not have permission Browse Projects",
+        "Config validation error: 'PROJ' is not a valid project key",
+        "401 Client Error: Unauthorized for url: https://example.atlassian.net/rest/api/3/myself",
+        f"500 Server Error for url: https://example.atlassian.net/rest/api/3/search/{START_CURSOR}",
+        "Rate limit exceeded: 1000 requests per hour",
+    ],
+    ids=["word-inside-a-word", "quoted-value", "url", "base64-of-a-plain-value", "number"],
+)
+def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) -> None:
+    reason = verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_SECRET_KEYS).reason
+
+    assert reason == message
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        (f"401 for token {API_TOKEN} of user@example.com", "401 for token *** of user@example.com"),
+        (f"401 for token x{API_TOKEN}x of PROJ", "401 for token x***x of PROJ"),
+        (f"401 for {API_TOKEN.upper()}", "401 for ***"),
+        (
+            f"GET https://example.atlassian.net/v1/{b64('user@example.com:' + API_TOKEN)}",
+            instance_result.CREDENTIAL_IN_MESSAGE,
+        ),
+    ],
+    ids=["plain-text", "inside-a-word", "other-case", "base64-after-a-path"],
+)
+def test_a_secret_field_value_is_hidden_wherever_it_occurs(message: str, reason: str) -> None:
+    assert verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_SECRET_KEYS).reason == reason
+
+
+NESTED_SPEC = {
+    "connectionSpecification": {
+        "properties": {
+            "org": {"type": "string"},
+            "credentials": {
+                "oneOf": [
+                    {"properties": {"auth_type": {"const": "token"}, "access_token": {"airbyte_secret": True}}},
+                    {"properties": {"auth_type": {"const": "app"}, "private_key": {"airbyte_secret": True}}},
+                ]
+            },
+        }
+    }
+}
+NESTED_CONFIG = {"org": "example-org", "credentials": {"auth_type": "token", "access_token": "example-access-token"}}
+
+
+@pytest.mark.parametrize(
+    ("spec", "reason"),
+    [
+        (json.dumps(NESTED_SPEC), "token *** of example-org refused"),
+        ("", "*** *** of *** refused"),
+        (json.dumps({"message": "Internal Server Error"}), "*** *** of *** refused"),
+    ],
+    ids=["nested-secret-field", "no-spec", "unreadable-spec"],
+)
+def test_the_spec_of_the_definition_names_the_values_to_hide_and_without_it_every_value_is_hidden(
+    spec: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "config.json").write_text(json.dumps(NESTED_CONFIG))
+    (tmp_path / "spec.json").write_text(spec)
+    monkeypatch.setattr("sys.stdin", io.StringIO(answer("failed", "token example-access-token of example-org refused")))
+    files = ["--config-file", str(tmp_path / "config.json"), "--spec-file", str(tmp_path / "spec.json")]
+
+    assert instance_result.main(["verdict", "--status", "200", *files]) == 0
+    assert capsys.readouterr().out == f"failed\t{reason}\n"
 
 
 @pytest.mark.parametrize(
