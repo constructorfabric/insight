@@ -205,7 +205,7 @@ mod tests {
             "spec":{
                 "workflowTemplateRef":{"name":"ingestion-pipeline"},
                 "arguments":{"parameters":[
-                    {"name":"connection_name","value":"example-main-example-tenant-conn"},
+                    {"name":"connection_name","value":"example-main-10000000-0000-4000-8000-000000000001-conn"},
                     {"name":"data_source","value":"example"},
                     {"name":"insight_source_id","value":"main"}
                 ]}

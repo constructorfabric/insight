@@ -191,9 +191,9 @@ async fn request_as(
 async fn record(db: &DatabaseConnection, name: &str) -> anyhow::Result<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+        "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution)
          VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
-        [RUN.into(), TENANT.into(), name.into()],
+        [RUN.into(), Uuid::parse_str(TENANT)?.into(), name.into()],
     )).await?;
     Ok(())
 }
@@ -359,9 +359,9 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
     );
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+        "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution)
          VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
-        [installed.to_string().into(), TENANT.into(), name.clone().into()],
+        [installed.to_string().into(), Uuid::parse_str(TENANT)?.into(), name.clone().into()],
     ))
     .await?;
     let cancel = format!("{START}/{installed}/cancel");

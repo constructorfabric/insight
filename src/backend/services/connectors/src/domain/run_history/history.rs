@@ -4,9 +4,11 @@ use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseConnection, FromQueryResult, Value};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::{StageWait, WaitKind, store::sql};
 use crate::domain::connector_health::{ConnectorHealth, ConnectorHealthResponse};
+use crate::domain::connector_schedules::Tenant;
 use crate::domain::connector_schedules::resources::Resources;
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -111,7 +113,7 @@ struct Record {
     waits: Option<String>,
     airbyte_job_id: Option<String>,
     sync_id: String,
-    tenant: String,
+    insight_tenant_id: Uuid,
     connector: String,
     source_id: String,
     run_status: Option<String>,
@@ -131,7 +133,7 @@ struct Record {
     peak_query_memory_bytes: Option<u64>,
 }
 
-const RUN_COLUMNS: &str = "r.sync_id,r.tenant,r.connector,r.source_id,IF(r.ready_at IS NOT NULL,'succeeded',r.status) AS run_status,r.started_at AS run_start,r.execution AS execution_started_at,COALESCE(r.ready_at,r.finished_at) AS run_end,r.finished_at AS workflow_end,CAST(s.waits AS CHAR) AS waits,s.airbyte_job_id,COALESCE(s.stage,'') AS stage,CAST(COALESCE(s.attempt,0) AS UNSIGNED) AS attempt,COALESCE(s.status,'') AS status,COALESCE(s.queued_at,r.started_at) AS queued_at,s.started_at,s.finished_at,s.reason,s.records_reported,CAST(s.resources AS CHAR) AS resources,s.peak_query_memory_bytes";
+const RUN_COLUMNS: &str = "r.sync_id,r.insight_tenant_id,r.connector,r.source_id,IF(r.ready_at IS NOT NULL,'succeeded',r.status) AS run_status,r.started_at AS run_start,r.execution AS execution_started_at,COALESCE(r.ready_at,r.finished_at) AS run_end,r.finished_at AS workflow_end,CAST(s.waits AS CHAR) AS waits,s.airbyte_job_id,COALESCE(s.stage,'') AS stage,CAST(COALESCE(s.attempt,0) AS UNSIGNED) AS attempt,COALESCE(s.status,'') AS status,COALESCE(s.queued_at,r.started_at) AS queued_at,s.started_at,s.finished_at,s.reason,s.records_reported,CAST(s.resources AS CHAR) AS resources,s.peak_query_memory_bytes";
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
 }
@@ -267,7 +269,7 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
     }
 }
 
-type Instance = (String, String, String);
+type Instance = (Uuid, String, String);
 fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>> {
     let mut jobs: HashMap<String, Vec<Record>> = HashMap::new();
     for row in rows {
@@ -277,7 +279,11 @@ fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>
     for rs in jobs.into_values() {
         let r = &rs[0];
         instances
-            .entry((r.tenant.clone(), r.connector.clone(), r.source_id.clone()))
+            .entry((
+                r.insight_tenant_id,
+                r.connector.clone(),
+                r.source_id.clone(),
+            ))
             .or_default()
             .push(build(&rs, now));
     }
@@ -294,25 +300,25 @@ fn grouped(rows: Vec<Record>, now: DateTime<Utc>) -> BTreeMap<Instance, Vec<Run>
 pub(crate) async fn enrich(
     db: &DatabaseConnection,
     stand: &str,
-    tenant: &str,
+    tenant: Tenant,
     output: &mut ConnectorHealthResponse,
 ) -> Result<(), sea_orm::DbErr> {
     let query = format!(
         "WITH instances AS (
-            SELECT DISTINCT stand,tenant,connector,source_id
-            FROM ingestion_runs FORCE INDEX (instance_runs) WHERE stand=? AND tenant=?
+            SELECT DISTINCT stand,insight_tenant_id,connector,source_id
+            FROM ingestion_runs FORCE INDEX (instance_runs) WHERE stand=? AND insight_tenant_id=?
          ), selected AS (
             SELECT (SELECT sync_id FROM ingestion_runs FORCE INDEX (instance_runs)
-                    WHERE stand=i.stand AND tenant=i.tenant AND connector=i.connector AND source_id=i.source_id
+                    WHERE stand=i.stand AND insight_tenant_id=i.insight_tenant_id AND connector=i.connector AND source_id=i.source_id
                     ORDER BY started_at DESC,sync_id DESC LIMIT 1) AS sync_id FROM instances i
             UNION
             SELECT (SELECT sync_id FROM ingestion_runs FORCE INDEX (instance_runs)
-                    WHERE stand=i.stand AND tenant=i.tenant AND connector=i.connector AND source_id=i.source_id
+                    WHERE stand=i.stand AND insight_tenant_id=i.insight_tenant_id AND connector=i.connector AND source_id=i.source_id
                     AND finished_at IS NULL AND ready_at IS NULL
                     ORDER BY started_at ASC,sync_id ASC LIMIT 1) FROM instances i
             UNION
             SELECT (SELECT sync_id FROM ingestion_runs FORCE INDEX (instance_runs)
-                    WHERE stand=i.stand AND tenant=i.tenant AND connector=i.connector AND source_id=i.source_id
+                    WHERE stand=i.stand AND insight_tenant_id=i.insight_tenant_id AND connector=i.connector AND source_id=i.source_id
                     AND (ready_at IS NOT NULL OR status='succeeded')
                     ORDER BY started_at DESC,sync_id DESC LIMIT 1) FROM instances i
          ) SELECT {RUN_COLUMNS} FROM selected k
@@ -320,10 +326,11 @@ pub(crate) async fn enrich(
            LEFT JOIN ingestion_stage_attempts s ON s.sync_id=r.sync_id
            ORDER BY s.queued_at,s.id"
     );
-    let records = Record::find_by_statement(sql(query, vec![stand.into(), tenant.into()]))
+    let records = Record::find_by_statement(sql(query, vec![stand.into(), tenant.id().into()]))
         .all(db)
         .await?;
     for ((tenant, name, source), mut runs) in grouped(records, Utc::now()) {
+        let tenant = tenant.to_string();
         let idx = output.connectors.iter().position(|r| {
             r.connector == name && r.tenant_id == tenant && r.source_id.as_deref() == Some(&source)
         });
@@ -357,20 +364,25 @@ pub(crate) async fn runs(
     db: &DatabaseConnection,
     stand: &str,
     connector: &str,
-    tenant: &str,
+    tenant: Tenant,
     source: Option<&str>,
 ) -> Result<Vec<Run>, sea_orm::DbErr> {
     let Some(source) = source else {
         return Ok(Vec::new());
     };
-    let params: Vec<Value> = vec![stand.into(), connector.into(), tenant.into(), source.into()];
+    let params: Vec<Value> = vec![
+        stand.into(),
+        connector.into(),
+        tenant.id().into(),
+        source.into(),
+    ];
     let query = format!(
         "SELECT {RUN_COLUMNS}
               FROM (SELECT sync_id
               FROM ingestion_runs FORCE INDEX (instance_runs)
               WHERE stand=?
               AND connector=?
-              AND tenant=?
+              AND insight_tenant_id=?
               AND source_id=?
               ORDER BY started_at DESC,sync_id DESC
               LIMIT 50) recent
@@ -401,7 +413,7 @@ mod tests {
             waits: Some(serde_json::json!([{"kind": "lock", "started_at": start}]).to_string()),
             airbyte_job_id: None,
             sync_id: "example".into(),
-            tenant: "example-tenant".into(),
+            insight_tenant_id: super::super::TEST_TENANT.id(),
             connector: "example-connector".into(),
             source_id: "main".into(),
             run_status: None,
@@ -469,7 +481,7 @@ mod tests {
             waits: None,
             airbyte_job_id: Some("12".into()),
             sync_id: "uid".into(),
-            tenant: "tenant".into(),
+            insight_tenant_id: super::super::TEST_TENANT.id(),
             connector: "jira".into(),
             source_id: "source".into(),
             run_status: Some("cancelled".into()),
@@ -553,7 +565,7 @@ mod tests {
             ),
             airbyte_job_id: None,
             sync_id: "uid".into(),
-            tenant: "tenant".into(),
+            insight_tenant_id: super::super::TEST_TENANT.id(),
             connector: "jira".into(),
             source_id: "source".into(),
             run_status: Some("succeeded".into()),
