@@ -300,6 +300,46 @@ def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) ->
 
     assert (code, calls) == (1, ["CHECK", "LOCK", "UNLOCK"])
 
+@pytest.mark.parametrize(("source_id", "checked"), [("", False), ("main", True)], ids=["tick", "run-for-one-instance"])
+def test_a_tick_past_its_check_budget_leaves_the_check_to_the_next_tick(
+    run: Run, source_id: str, checked: bool
+) -> None:
+    code, calls = run(source_id=source_id, stubs="_RECONCILE_CHECK_SECS=$RECONCILE_TICK_CHECK_BUDGET_SECS")
+
+    assert code == 0
+    assert ("CHECK" in calls) is checked
+    assert calls if checked else not calls
+
+
+def test_the_check_that_uses_up_the_budget_of_a_tick_names_its_instance(run: Run) -> None:
+    slow_check = """
+    RECONCILE_TICK_CHECK_BUDGET_SECS=1
+    ab_check_source() { calls "CHECK"; sleep 1; cat "$STATE/verdict"; }
+    log_line() { [[ "$1" != WARN ]] || calls "$*"; }
+    """
+
+    _, calls = run(source_id="", stubs=slow_check)
+
+    assert (
+        "WARN example-connector: The check of instance main used up the check budget of this tick. "
+        "The next tick does the later checks." in calls
+    )
+
+
+def test_the_check_budget_spans_every_tenant_of_a_tick(tmp_path: Path) -> None:
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://127.0.0.1:1
+    source "{ROOT}/lib/reconcile.sh"
+    log_line() {{ :; }}
+    _reconcile_tenant() {{ _RECONCILE_CHECK_SECS=$(( _RECONCILE_CHECK_SECS + 120 )); }}
+    _reconcile_isolated_tenant example-tenant-a
+    _reconcile_isolated_tenant example-tenant-b
+    printf '%s' "$_RECONCILE_CHECK_SECS"
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.stdout == "240", result.stderr
+
 @pytest.mark.parametrize("rc", [3, 1], ids=["busy", "unreachable"])
 def test_a_run_without_the_lock_ends_without_a_result(run: Run, rc: int) -> None:
     run.fail("lock_rc", rc)

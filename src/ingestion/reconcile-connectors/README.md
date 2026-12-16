@@ -193,6 +193,10 @@ failure removes the label. A tick writes a result row only for an instance whose
 label differs from the `resourceVersion` of its Secret, or whose run failed. So
 the tick checks a failed config again every 15 minutes.
 
+A tick spends at most 300 seconds on checks. When a check uses up this budget,
+the tick logs a WARN that names the instance. The tick does not check the later
+instances, and the next tick checks them. A run for one instance always checks.
+
 ## The sync-history sweep
 
 The tick's last layer copies the mover's account of every sync into

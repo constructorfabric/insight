@@ -50,6 +50,7 @@ _RECONCILE_CHANGED=0
 _RECONCILE_NOOP=0
 _RECONCILE_FAILED=0
 _RECONCILE_SKIPPED=0
+_RECONCILE_CHECK_SECS=0
 
 # Connectors this tick refuses to touch, as `|name|` entries. Set by
 # _reconcile_mark_colliding_connectors before the plan is walked.
@@ -1768,10 +1769,27 @@ _reconcile_one_connector() {
     return
   fi
 
-  local check
-  if ! check="$(reconcile_check_instance "${expected_source_name}" "${cfg_hash}" "${def_id}" "${source_cfg_json}")"; then
+  local check=passed needed=0
+  reconcile__check_needed "${expected_source_name}" "${cfg_hash}" || needed=$?
+  if [[ "${needed}" -eq 2 ]]; then
     reconcile__log ERROR "${name}" "The Airbyte read before the check of instance ${source_id_label} failed. Nothing changed."
     return 1
+  fi
+  if [[ "${needed}" -eq 0 ]]; then
+    if [[ -z "${opt_source_id}" ]] && (( _RECONCILE_CHECK_SECS >= RECONCILE_TICK_CHECK_BUDGET_SECS )); then
+      reconcile__log INFO "${name}" "The check budget of this tick is used up. The next tick checks instance ${source_id_label}."
+      _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+      return 0
+    fi
+    local started="${SECONDS}"
+    if ! check="$(reconcile_check_instance "${def_id}" "${source_cfg_json}")"; then
+      reconcile__log ERROR "${name}" "The Airbyte read before the check of instance ${source_id_label} failed. Nothing changed."
+      return 1
+    fi
+    _RECONCILE_CHECK_SECS=$(( _RECONCILE_CHECK_SECS + SECONDS - started ))
+    if [[ -z "${opt_source_id}" ]] && (( _RECONCILE_CHECK_SECS >= RECONCILE_TICK_CHECK_BUDGET_SECS )); then
+      reconcile__log WARN "${name}" "The check of instance ${source_id_label} used up the check budget of this tick. The next tick does the later checks."
+    fi
   fi
 
   local held=0
@@ -1784,7 +1802,6 @@ _reconcile_one_connector() {
 
   # INVARIANT: another run can configure this revision while the check runs
   # outside the lock. A connection that holds this config now ends the failure.
-  local needed=0
   if [[ "${check}" != passed ]]; then
     reconcile__check_needed "${expected_source_name}" "${cfg_hash}" || needed=$?
   fi
@@ -1991,21 +2008,15 @@ _reconcile_provision_instance() {
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_check_instance <source_name> <cfg_hash> <definition_id> <source_cfg_json>
-# Prints `passed`, or `failed<TAB><reason>`.
-# Returns non-zero when the read of Airbyte that decides it failed.
+# reconcile_check_instance <definition_id> <source_cfg_json>
+# Asks Airbyte to check the config. Prints `passed`, or `failed<TAB><reason>`.
+# Returns non-zero when the workspace read failed.
 # ---------------------------------------------------------------------------
+# INVARIANT: with the 300 s cap of one check (AB_CHECK_TIMEOUT_SECS), the
+# checks of a tick end within 600 s of its 1800 s deadline.
+RECONCILE_TICK_CHECK_BUDGET_SECS=300
 reconcile_check_instance() {
-  local source_name="$1" cfg_hash="$2" definition_id="$3" config="$4"
-  local needed=0
-  reconcile__check_needed "${source_name}" "${cfg_hash}" || needed=$?
-  if [[ "${needed}" -eq 1 ]]; then
-    printf 'passed\n'
-    return 0
-  fi
-  [[ "${needed}" -eq 0 ]] || return 1
-
-  local workspace_id config_file verdict
+  local definition_id="$1" config="$2" workspace_id config_file verdict
   workspace_id="$(ab_workspace_id)" || return 1
   config_file="$(mktemp -t insight-check.XXXXXX)" || return 1
   printf '%s' "${config}" > "${config_file}"
@@ -2439,6 +2450,7 @@ reconcile_run() {
   _RECONCILE_NOOP=0
   _RECONCILE_FAILED=0
   _RECONCILE_SKIPPED=0
+  _RECONCILE_CHECK_SECS=0
 
   log_init
   if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then
@@ -2583,19 +2595,20 @@ _reconcile_isolated_tenant() {
   set +e
   (
     [[ -z "${errexit}" ]] || set -e
-    trap 'printf "%s %s %s %s\n" "${_RECONCILE_CHANGED}" "${_RECONCILE_NOOP}" "${_RECONCILE_FAILED}" "${_RECONCILE_SKIPPED}" > "${counts}"' EXIT
+    trap 'printf "%s %s %s %s %s\n" "${_RECONCILE_CHANGED}" "${_RECONCILE_NOOP}" "${_RECONCILE_FAILED}" "${_RECONCILE_SKIPPED}" "${_RECONCILE_CHECK_SECS}" > "${counts}"' EXIT
     export RECONCILE_INSTALL_TENANT_ID="${INSIGHT_TENANT_ID:-}" INSIGHT_TENANT_ID="${tenant}"
     _reconcile_tenant "$@"
   )
   rc=$?
   [[ -z "${errexit}" ]] || set -e
 
-  local changed noop failed skipped
-  if read -r changed noop failed skipped < "${counts}"; then
+  local changed noop failed skipped check_secs
+  if read -r changed noop failed skipped check_secs < "${counts}"; then
     _RECONCILE_CHANGED="${changed}"
     _RECONCILE_NOOP="${noop}"
     _RECONCILE_FAILED="${failed}"
     _RECONCILE_SKIPPED="${skipped}"
+    _RECONCILE_CHECK_SECS="${check_secs}"
   fi
   rm -f "${counts}"
   if (( rc != 0 )); then

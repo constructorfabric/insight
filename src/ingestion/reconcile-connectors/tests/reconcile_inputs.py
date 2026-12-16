@@ -107,7 +107,7 @@ def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
 
 
 PROVISION_ONLY = """
-reconcile_check_instance() { printf 'passed\\n'; }
+reconcile__check_needed() { return 1; }
 reconcile_lock_instance() { :; }
 reconcile_unlock_instance() { :; }
 _reconcile_end_instance() { cat >/dev/null; }
