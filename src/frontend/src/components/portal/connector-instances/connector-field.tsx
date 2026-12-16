@@ -224,7 +224,6 @@ function ListInput({
   integers,
   draft,
   onChange,
-  required: _required,
   ...control
 }: Control & {
   integers: boolean;

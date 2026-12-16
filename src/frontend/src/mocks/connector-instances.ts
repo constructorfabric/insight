@@ -91,7 +91,7 @@ function validate(
       return field.required
         ? [{ field: field.key, description: "Enter a value." }]
         : [];
-    const description = typeProblem(field, value as JsonValue);
+    const description = typeProblem(field, value);
     return description === null ? [] : [{ field: field.key, description }];
   });
   return [...unknown, ...invalid];
@@ -104,7 +104,7 @@ function split(entry: CatalogEntry, fields: Record<string, JsonValue>) {
     const value = fields[field.key];
     if (isEmpty(value)) continue;
     if (field.secret) secrets[field.key] = String(value);
-    else plain[field.key] = value as JsonValue;
+    else plain[field.key] = value;
   }
   return { plain, secrets };
 }

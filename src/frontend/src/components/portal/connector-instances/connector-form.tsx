@@ -135,21 +135,17 @@ export function ConnectorForm({
               <FieldError>{problems.display_name}</FieldError>
             )}
           </Field>
-          {orderedFields(entry).map((field) => {
-            const draft = drafts[field.key];
-            if (!draft) return null;
-            return (
-              <ConnectorField
-                key={field.key}
-                field={field}
-                draft={draft}
-                problem={problems[field.key]}
-                onChange={(next) =>
-                  setDrafts((current) => ({ ...current, [field.key]: next }))
-                }
-              />
-            );
-          })}
+          {orderedFields(entry).map((field) => (
+            <ConnectorField
+              key={field.key}
+              field={field}
+              draft={drafts[field.key]}
+              problem={problems[field.key]}
+              onChange={(next) =>
+                setDrafts((current) => ({ ...current, [field.key]: next }))
+              }
+            />
+          ))}
         </FieldGroup>
       </form>
       {general && (

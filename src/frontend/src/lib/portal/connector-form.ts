@@ -111,8 +111,7 @@ export function createFields(
 ): Record<string, JsonValue> {
   const fields: Record<string, JsonValue> = {};
   for (const field of entry.fields) {
-    const draft = drafts[field.key];
-    const value = draft && wireValue(field, draft);
+    const value = wireValue(field, drafts[field.key]);
     if (value !== undefined && value !== null) fields[field.key] = value;
   }
   return fields;
@@ -126,14 +125,15 @@ export function patchFields(
   const fields: Record<string, JsonValue | null> = {};
   for (const field of entry.fields) {
     const draft = drafts[field.key];
-    const before = initial[field.key];
-    if (!draft || !before) continue;
     const value = wireValue(field, draft);
     if (draft.kind === "secret") {
       if (value !== undefined) fields[field.key] = value;
       continue;
     }
-    if (JSON.stringify(value) !== JSON.stringify(wireValue(field, before)))
+    if (
+      JSON.stringify(value) !==
+      JSON.stringify(wireValue(field, initial[field.key]))
+    )
       fields[field.key] = value ?? null;
   }
   return fields;
