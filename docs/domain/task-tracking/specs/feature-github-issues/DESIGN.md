@@ -509,11 +509,9 @@ The role binding arrives through a small ephemeral model — one row per
 > mirrored between trackers is counted twice. Ship the dimension before the
 > first GitHub row reaches gold.
 
-`stale_in_progress` needs a decision rather than a change. Its SQL condition is
-"not done and untouched for a fortnight", which for a source without an
-`in_progress` category means "open and untouched" — a defensible measure under a
-misleading name. Either rename it or suppress it for sources lacking the
-category; the source dimension at least keeps the two populations separable.
+`stale_in_progress` counts only issues whose status category is `in_progress`
+and that have had no status change for a fortnight. A source without an
+`in_progress` category gives no stale issues.
 
 ## 6. The Field Metadata Catalogue
 
@@ -913,10 +911,6 @@ rather than on `unique_key`.
 **Status backfill.** Once board collection exists, historical board status can be
 recovered by resetting the timeline stream cursor and re-walking every issue.
 Field values on cards cannot be backfilled.
-
-**Rename or suppress the stale measure.** `stale_in_progress` measures open and
-untouched issues for any source lacking an `in_progress` category. Either the
-name or the population should change.
 
 **Split the git item events model**, if it was not done in phase 1.
 

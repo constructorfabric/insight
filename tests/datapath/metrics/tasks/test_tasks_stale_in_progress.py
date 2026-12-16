@@ -1,10 +1,10 @@
-"""Stale in-progress task count, served per person as a point-in-time snapshot.
+"""Stale in-progress task count, served per person.
 
-Bronze: Jira issues whose current status is In Progress, with no changelog rows, so
-the synthetic initial status event sits at `created` and every open issue is older
-than 14 days. Gold stamps the count on today's date rather than a close date, so a
-window must include today to see it; the peer view is the department distribution
-over five members holding 1..5 open issues each.
+Bronze: Jira issues with no changelog rows, so the synthetic initial status event
+sits at `created` and every issue is older than 14 days. Only an issue whose current
+status category is in_progress counts: erin's Open issue does not. Gold stamps the
+count on the date of the last status change; the peer view is the department
+distribution over five members holding 1..5 In Progress issues each.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ ERIN = "erin@example.com"
 
 
 def test_tasks_stale_in_progress(spec: SpecRun) -> None:
-    """A window that includes today serves erin's 5 stale issues, the department
-    spread {1,2,3,4,5}, and a day bucket carrying the 5."""
+    """erin's 5 stale In Progress issues count and her Open issue does not; the
+    department spread is {1,2,3,4,5} and a day bucket carries the 5."""
     r = spec.call(
         {
             "url": "/v1/metric-results",
@@ -54,7 +54,7 @@ def test_tasks_stale_in_progress(spec: SpecRun) -> None:
 
 
 def test_tasks_stale_in_progress_out_of_window(spec: SpecRun) -> None:
-    """A window that excludes today serves a null value."""
+    """A window that excludes the last status change serves a null value."""
     r = spec.call(
         {
             "url": "/v1/metric-results",

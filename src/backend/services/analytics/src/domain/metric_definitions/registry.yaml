@@ -2819,8 +2819,8 @@ metrics:
     subject: throughput
     label: Stale in progress
     short_label: Stale WIP
-    description: Open issues idle for over two weeks
-    explanation: Open issues with no status change in more than 14 days.
+    description: In-progress issues idle for over two weeks
+    explanation: Issues in progress with no status change in more than 14 days.
     unit: issues
     format: integer
     direction: lower_is_better
