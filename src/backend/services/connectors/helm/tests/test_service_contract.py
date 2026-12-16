@@ -283,6 +283,23 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
         assert len(roles) == int(enabled)
 
 
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ([], "contract-test-connector-secrets"),
+        (["--set-string", "connectorSecretsNamespace=example-secrets"], "example-secrets"),
+    ],
+    ids=["derived", "override"],
+)
+def test_the_service_writes_connector_secrets_in_their_own_namespace(
+    overrides: list[str], expected: str
+) -> None:
+    documents = connectors_documents(CONNECTORS_CHART, *overrides)
+    configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
+    config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
+    assert config["connector_secrets_namespace"] == expected
+
+
 def has_sleep_loop(source: str) -> bool:
     non_code = re.compile(
         r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",

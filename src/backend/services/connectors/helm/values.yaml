@@ -55,6 +55,10 @@ tenantId: "00000000-0000-0000-0000-000000000000"
 # tenants[].suspended.
 suspendedTenants: []
 
+# The namespace of the connector Secrets that the instance API writes.
+# Empty derives <release>-connector-secrets.
+connectorSecretsNamespace: ""
+
 # Redpanda topic of the audit events. Empty brokers turn the producer off.
 audit:
   brokers: ""
