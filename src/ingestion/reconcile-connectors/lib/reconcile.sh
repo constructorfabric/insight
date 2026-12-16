@@ -1782,7 +1782,18 @@ _reconcile_one_connector() {
     *) return 1 ;;
   esac
 
+  # INVARIANT: another run can configure this revision while the check runs
+  # outside the lock. A connection that holds this config now ends the failure.
+  local needed=0
   if [[ "${check}" != passed ]]; then
+    reconcile__check_needed "${expected_source_name}" "${cfg_hash}" || needed=$?
+  fi
+  if [[ "${needed}" -eq 2 ]]; then
+    reconcile_unlock_instance
+    reconcile__log ERROR "${name}" "The Airbyte read after the check of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+  if [[ "${check}" != passed && "${needed}" -eq 0 ]]; then
     printf '%s' "${check#failed$'\t'}" \
       | _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" check_failed "${opt_source_id}"
     reconcile_unlock_instance

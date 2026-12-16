@@ -265,6 +265,41 @@ def test_a_settings_read_that_failed_records_no_result(run: Run) -> None:
 
     assert (code, calls) == (1, [])
 
+@pytest.mark.parametrize(
+    ("source_id", "tail"),
+    [("", ["APPLY", "UNLOCK"]), ("main", ["APPLY", "RESULT 4711 configured", "UNLOCK"])],
+    ids=["tick", "run-for-one-instance"],
+)
+def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_configured(
+    run: Run, source_id: str, tail: list[str]
+) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow("4711")
+    configured = run.state / "configured"
+    configured.mkdir()
+    for name in ("sources.json", "connections.json", "cronworkflow"):
+        (run.state / name).rename(configured / name)
+    run.airbyte(source=False)
+    run.verdict("failed\tThe check did not finish")
+    other_run_configures = 'ab_check_source() { calls "CHECK"; cp "$STATE/configured/"* "$STATE/"; cat "$STATE/verdict"; }'
+
+    code, calls = run(source_id=source_id, stubs=other_run_configures)
+
+    assert code == 0
+    assert calls == ["CHECK", "LOCK", "SOURCE", "CONNECTION", *tail]
+
+
+def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) -> None:
+    run.verdict("failed\tGitHub refused the token")
+    unreadable_after_check = """
+    ab_check_source() { calls "CHECK"; printf 'broken' > "$STATE/connections.json"; cat "$STATE/verdict"; }
+    """
+    run.airbyte(source=True, cfg_hash="f" * 64)
+
+    code, calls = run(stubs=unreadable_after_check)
+
+    assert (code, calls) == (1, ["CHECK", "LOCK", "UNLOCK"])
+
 @pytest.mark.parametrize("rc", [3, 1], ids=["busy", "unreachable"])
 def test_a_run_without_the_lock_ends_without_a_result(run: Run, rc: int) -> None:
     run.fail("lock_rc", rc)
