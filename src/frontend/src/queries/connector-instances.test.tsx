@@ -42,10 +42,12 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-function wrapper() {
-  const client = new QueryClient({
+const newClient = () =>
+  new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+
+function wrapper(client = newClient()) {
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -140,6 +142,30 @@ describe("connector instance hooks", () => {
         state: "pending",
       })
     );
+  });
+
+  it("forget the saved fields once nothing shows the save", async () => {
+    const client = newClient();
+    const { result, unmount } = renderHook(() => useSaveConnectorInstance(), {
+      wrapper: wrapper(client),
+    });
+
+    await act(() =>
+      result.current.mutateAsync({
+        kind: "create",
+        body: {
+          connector: "mock",
+          display_name: "Example Lab",
+          fields: {
+            api_token: "example-token",
+            base_url: "https://mock.example.com",
+          },
+        },
+      })
+    );
+    unmount();
+
+    await waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]));
   });
 
   it("drop a removed instance from the list", async () => {

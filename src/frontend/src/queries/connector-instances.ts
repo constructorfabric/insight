@@ -68,6 +68,7 @@ export function useSaveConnectorInstance() {
       write.kind === "create"
         ? createConnectorInstance(write.body)
         : patchConnectorInstance(write.instance, write.body),
+    gcTime: 0,
     onSettled: invalidate,
   });
 }
