@@ -37,10 +37,67 @@ def test_the_verdict_comes_from_the_check_status_not_from_the_job(
     assert verdict(http_status, timed_out, body, CONFIG) == expected, f"should read: {body!r}"
 
 
-def test_a_reason_never_carries_a_config_value_of_the_instance() -> None:
-    body = answer("failed", f"401 for token {TOKEN} of org acme")
+def test_a_reason_hides_every_config_value_and_keeps_the_names_of_the_instance() -> None:
+    body = answer("failed", f"401 for token {TOKEN} of org acme on source main")
 
-    assert verdict(200, False, body, CONFIG).reason == "401 for token *** of org acme"
+    assert verdict(200, False, body, CONFIG).reason == "401 for token *** of org *** on source main"
+
+
+PEM = "-----BEGIN KEY-----\nMIIEvQIBADANBgkq\n-----END KEY-----"
+WORDS = "p@ss w0rd/x!"
+
+
+@pytest.mark.parametrize(
+    ("config", "message", "secret"),
+    [
+        ({"password": "hunter2"}, "auth failed for password hunter2", "hunter2"),
+        ({"pin": "7"}, "pin 7 refused", "7"),
+        ({"api_key": 1234567890123}, "key 1234567890123 rejected", "1234567890123"),
+        ({"password": WORDS}, "cannot open mongodb://user:p%40ss%20w0rd%2Fx%21@host", "p%40ss"),
+        ({"password": WORDS}, "cannot open https://host/x?password=p%40ss+w0rd%2Fx%21", "p%40ss"),
+        ({"password": WORDS}, "cannot open https://host/p%40ss%20w0rd/x%21", "p%40ss"),
+        ({"token": 'ab"cd\\efgh12'}, 'bad token "ab\\"cd\\\\efgh12"', "efgh12"),
+        ({"private_key": PEM}, json.dumps(f"bad key {PEM}"), "MIIEvQIBADANBgkq"),
+        (
+            {"private_key": PEM},
+            "bad key -----BEGIN KEY-----\n   MIIEvQIBADANBgkq -----END KEY-----",
+            "MIIEvQIBADANBgkq",
+        ),
+        (
+            {"credentials_json": json.dumps({"private_key": "MIIEvQIBexample"})},
+            "bad key MIIEvQIBexample",
+            "MIIEvQIBexample",
+        ),
+        ({"token": "ExampleToken1"}, "x" * 990 + " ExampleToken1", "Example"),
+        ({"token": "ExampleToken1"}, "basic dXNlcjpFeGFtcGxlVG9rZW4x refused", "dXNlcjpF"),
+        ({"token": "Example??Token~~"}, "bearer RXhhbXBsZT8_VG9rZW5-fg refused", "RXhhbXBs"),
+    ],
+    ids=[
+        "short",
+        "one-character",
+        "number",
+        "url-quoted",
+        "form-quoted",
+        "url-path",
+        "json-escaped",
+        "escaped-newlines",
+        "whitespace-collapsed",
+        "json-in-a-string",
+        "cut-at-the-cap",
+        "base64-inside-a-pair",
+        "base64url",
+    ],
+)
+def test_a_reason_carries_no_spelling_of_a_config_value(config: dict[str, Any], message: str, secret: str) -> None:
+    reason = verdict(200, False, answer("failed", message), config).reason
+
+    assert secret not in reason, f"should hide {secret!r}: {reason!r}"
+
+
+def test_overlapping_values_are_hidden_as_one() -> None:
+    reason = verdict(200, False, answer("failed", "xx abcdef-ghi yy"), {"a": "abcdef", "b": "def-ghi"}).reason
+
+    assert reason == "xx *** yy"
 
 
 def test_a_reason_is_cut_to_what_the_portal_shows() -> None:

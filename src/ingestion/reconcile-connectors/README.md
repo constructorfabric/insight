@@ -185,7 +185,8 @@ row for the instance to `ingestion_history.sync_events`, with the
 
 - `connector.configured` when the check passed and the provisioning succeeded.
 - `connector.check_failed` with the `reason` when the check or the provisioning
-  failed. After a failed check, the run changes nothing in Airbyte.
+  failed. After a failed check, the run changes nothing in Airbyte. The `reason`
+  shows `***` in place of each value of the Secret data, in each encoding.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
