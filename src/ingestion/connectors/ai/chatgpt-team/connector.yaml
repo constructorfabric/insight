@@ -10,9 +10,6 @@
 # The proxy maps the external `/api/*` route onto `chatgpt.com/backend-api/*`,
 # so stream paths below start with `/api/...`.
 #
-# Proxy source code + Dockerfile + deployment docs:
-#   https://gitlab.constr.dev/insight/secure-enclave → proxies/chatgpt_team/
-#
 # Eight streams:
 #   1. chatgpt_team_seats             — full snapshot, offset-paginated
 #   2. chatgpt_team_chat_activity     — per-day, cursor-paginated; DatetimeBasedCursor

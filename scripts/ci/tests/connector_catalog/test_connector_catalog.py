@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib
+import ipaddress
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -294,6 +296,26 @@ def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path:
         pytest.param(
             {"example_b": Property(type="array", items=Items(type="string", enum=["a"]))}, {}, {}, id="enum in items"
         ),
+        pytest.param({"example_b": Property(type="integer", exclusiveMinimum=0)}, {}, {}, id="exclusiveMinimum"),
+        pytest.param({"example_b": Property(type="integer", exclusiveMaximum=9)}, {}, {}, id="exclusiveMaximum"),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string"), uniqueItems=True)},
+            {},
+            {},
+            id="uniqueItems",
+        ),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string", minLength=1))},
+            {},
+            {},
+            id="minLength in items",
+        ),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string", maxLength=9))},
+            {},
+            {},
+            id="maxLength in items",
+        ),
         pytest.param(
             {},
             {"if": {"required": ["example_a"]}, "then": {"required": ["example_b"]}},
@@ -330,7 +352,7 @@ def test_documentation_keywords_keep_the_form(tmp_path: Path) -> None:
     properties = {
         "example_a": Property(type="string", examples=["example"], minLength=1, maxLength=64),
         "example_b": Property(type="integer", minimum=1, maximum=100),
-        "example_c": Property(type="array", items=Items(type="string", minLength=1), minItems=1, uniqueItems=True),
+        "example_c": Property(type="array", items=Items(type="string"), minItems=1, maxItems=9),
     }
     connection = spec(
         properties,
@@ -423,6 +445,27 @@ def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: 
     (proxy_url,) = (form_field for form_field in entries[connector].fields if form_field.key == "proxy_url")
 
     assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
+
+
+def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
+    refused = [
+        f"{entry.name}.{form_field.key}: {address}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.network
+        for address in re.findall(r"\w+://[^\s/:)]+", form_field.description or "")
+        if not address.startswith("https://") or _is_ip_literal(address.removeprefix("https://"))
+    ]
+
+    assert refused == [], "the portal refuses http and IP literals in a network field"
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 @pytest.mark.parametrize(
@@ -544,6 +587,14 @@ def test_a_field_that_a_bundled_connector_requires_is_required_in_the_main_form(
         "apiKey",
         "example_apikey",
         "example-access-token",
+        "github_tokens",
+        "example_secrets",
+        "example_passwords",
+        "passphrase",
+        "example_credential",
+        "credentials_json",
+        "session_cookie",
+        "apitoken",
     ],
 )
 def test_a_credential_field_must_be_marked_secret(tmp_path: Path, key: str) -> None:
@@ -667,6 +718,19 @@ def test_the_catalog_names_each_limit_of_a_field_and_omits_the_absent_ones(tmp_p
         "example_name": {"min_length": 1, "max_length": 64},
         "example_ids": {"min_items": 1, "max_items": 10},
     }
+
+
+@pytest.mark.parametrize("limit", ["minLength", "maxLength", "minItems", "maxItems"])
+def test_a_negative_length_or_item_limit_is_refused(tmp_path: Path, limit: str) -> None:
+    connection = spec({"example_a": Property(type="array", items=Items(type="string"))})
+    directory = write_connector(tmp_path, descriptor(), connection)
+    manifest = directory / "connector.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    document["spec"]["connection_specification"]["properties"]["example_a"][limit] = -1
+    manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(CatalogError, match=f"example_a.{limit}: greater_than_equal"):
+        catalog.build_catalog(tmp_path)
 
 
 @pytest.mark.parametrize("broken", ["descriptor.yaml", "connector.yaml"])

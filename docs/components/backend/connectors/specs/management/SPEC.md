@@ -78,12 +78,12 @@ flowchart LR
 
 ## 4. Catalog
 
-A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` for nocode connectors, `spec.json` for CDK connectors). It writes `connector-catalog.json` into the connectors service image at build time.
+A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` for nocode connectors, `spec.json` for CDK connectors). It writes `connector-catalog.json` into the source tree of the connectors service. The file is committed, and the service embeds it at compile time. The Guards CI job runs the generator with `--check`. The job fails when the committed file differs from a fresh build.
 
 Each connector entry holds:
 
 - `name`, area, title, link to its README, default schedule;
-- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`;
+- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
 - `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
 
 An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
@@ -92,7 +92,7 @@ The generator leaves out the fields that reconcile adds by itself: `insight_tena
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. Keywords that only document a value, for example `examples` or `minLength`, do not change it.
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
 A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
 
@@ -223,7 +223,7 @@ Rules:
 - The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
 - A tenant has at most 20 instances in version 1. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
-- The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator splits a field key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and the descriptor does not list the field. Fields that reconcile injects are not in the catalog.
+- The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator splits a field key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and the descriptor does not list the field. A bare subdomain such as `zendesk_subdomain` is not a network field: the vendor domain is fixed. Fields that reconcile injects are not in the catalog.
 - On write the API checks a `network` field by its text only, as git-cli-proxy does (`engine/url.rs`): `https` for a URL, no IP literal in a private, loopback or link-local range, no host without a dot, no cluster-internal suffix. The API does no DNS lookup.
 - This check only gives the admin an early error. It does not stop DNS rebinding: a public name can resolve to an internal address at sync time. The real control is the egress NetworkPolicy of #4388. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.

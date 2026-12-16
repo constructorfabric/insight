@@ -12,7 +12,7 @@ access_token live only on the proxy — Insight never sees them.
 
 ## Specification
 
-- **Proxy**: `https://gitlab.constr.dev/insight/secure-enclave` → `proxies/chatgpt_team/`
+- **Proxy**: the `secure-enclave` repository, directory `proxies/chatgpt_team/`.
 
 ## Prerequisites
 

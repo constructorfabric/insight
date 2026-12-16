@@ -25,7 +25,24 @@ REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/
 PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
-CREDENTIAL_WORDS = frozenset({"token", "secret", "password", "passwd", "key", "apikey"})
+CREDENTIAL_WORDS = frozenset(
+    {
+        "token",
+        "tokens",
+        "secret",
+        "secrets",
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
+        "key",
+        "apikey",
+        "apitoken",
+        "credential",
+        "credentials",
+        "cookie",
+    }
+)
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
@@ -46,26 +63,7 @@ const compiles = (pattern) => {
 console.log(JSON.stringify(patterns.map(compiles)));
 """
 IGNORED_KEYWORDS = frozenset(
-    {
-        "$schema",
-        "title",
-        "description",
-        "examples",
-        "order",
-        "type",
-        "properties",
-        "required",
-        "additionalProperties",
-        "minLength",
-        "maxLength",
-        "minimum",
-        "maximum",
-        "exclusiveMinimum",
-        "exclusiveMaximum",
-        "minItems",
-        "maxItems",
-        "uniqueItems",
-    }
+    {"$schema", "title", "description", "examples", "order", "type", "properties", "required", "additionalProperties"}
 )
 
 Network = Literal["url", "host"]
@@ -113,10 +111,10 @@ class Property(_Combinators):
     pattern: str | None = None
     minimum: int | None = None
     maximum: int | None = None
-    min_length: int | None = Field(default=None, alias="minLength")
-    max_length: int | None = Field(default=None, alias="maxLength")
-    min_items: int | None = Field(default=None, alias="minItems")
-    max_items: int | None = Field(default=None, alias="maxItems")
+    min_length: int | None = Field(default=None, alias="minLength", ge=0)
+    max_length: int | None = Field(default=None, alias="maxLength", ge=0)
+    min_items: int | None = Field(default=None, alias="minItems", ge=0)
+    max_items: int | None = Field(default=None, alias="maxItems", ge=0)
 
 
 class ConnectionSpec(_Combinators):
