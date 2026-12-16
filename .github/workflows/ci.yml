@@ -186,6 +186,16 @@ jobs:
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
+      # The connectors service embeds the catalog. A change to a descriptor or a
+      # connector spec ships with the regenerated catalog.
+      - name: Connector catalog is current
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/connector_catalog.py --check
+      # INVARIANT: this directory has no __init__.py, so the unittest run of
+      # scripts/ci/tests in the changes job skips it. That job has no pydantic.
+      - name: Connector catalog generator tests
+        if: ${{ !cancelled() }}
+        run: python3 -m pytest scripts/ci/tests/connector_catalog -q
       - name: Install pinned PyMySQL
         if: ${{ !cancelled() }}
         run: |
