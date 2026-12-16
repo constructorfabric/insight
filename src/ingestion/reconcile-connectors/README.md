@@ -116,6 +116,11 @@ A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
 instance removes them.
 
+Before a pass deletes the objects of an instance, it takes the instance lock and
+reads the Secrets again. When a Secret names the instance now, the pass keeps
+the instance. So a tick that read the Secrets before a run for one instance
+created its objects does not delete them.
+
 Sources and connections are named `{connector}-{source_id}-{tenant}` and
 `{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named
 `{connector}-{key}-sync`. The `key` is the first 20 hex characters of the SHA-256

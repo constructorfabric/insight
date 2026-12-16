@@ -418,6 +418,34 @@ def test_a_run_for_one_instance_tells_source_ids_apart_as_text(install: Install,
     assert cron_workflow_name("jira", TENANT, gone) not in install.schedules()
 
 
+#: The Secret of a new instance appears after the plan, while a run for that
+#: instance holds the lock (spec 7.1, Revision).
+APPEARS_UNDER_THE_LOCK = r"""
+reconcile_lock_instance() { [[ ! -f "$SECRETS.next" ]] || mv "$SECRETS.next" "$SECRETS"; }
+"""
+
+
+@pytest.mark.parametrize(
+    ("sibling", "arguments"),
+    [(True, ()), (False, ()), (True, ("jira", "new", TENANT))],
+    ids=["tick-prune", "tick-cascade", "instance-run"],
+)
+def test_a_removal_reads_the_secrets_again_under_the_lock(
+    install: Install, sibling: bool, arguments: tuple[str, ...]
+) -> None:
+    if not sibling:
+        install.with_secrets(secret("jira-b", NEIGHBOUR))
+    install.seed(TENANT, "new")
+    later = [secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR), secret("jira-new", TENANT, "new")]
+    Path(f"{install.secrets}.next").write_text(json.dumps({"items": later}), encoding="utf-8")
+
+    result = install.reconcile(*arguments, stubs=APPEARS_UNDER_THE_LOCK)
+
+    assert result.returncode == 0, result.stderr
+    assert f"jira-new-{TENANT}" in install.sources()
+    assert cron_workflow_name("jira", TENANT, "new") in install.schedules()
+
+
 def test_a_failed_source_delete_keeps_the_source_for_the_next_run_and_says_so(install: Install) -> None:
     install.seed(FORMER, "gone")
 

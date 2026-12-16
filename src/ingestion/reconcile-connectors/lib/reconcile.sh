@@ -268,6 +268,9 @@ reconcile_cascade_delete() {
   # the instance into it — deleting an id that is really an instance label.
   while IFS=$'\037' read -r airbyte_source_id instance; do
     [[ -n "${airbyte_source_id}" ]] || continue
+    if [[ -n "${instance}" ]] && ! _reconcile_hold_removed_instance "${connector}" "${instance}"; then
+      continue
+    fi
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     removed_sources=$((removed_sources + 1))
     # A source whose name carries no instance names no instance schedule
@@ -280,6 +283,7 @@ reconcile_cascade_delete() {
     # kubectl --ignore-not-found prints "… deleted" only when the object
     # existed, so non-empty output = a CronWorkflow was actually removed.
     cron_out+="$(argo_delete_cronworkflow "${connector}" "${tenant}" "${instance}" 2>/dev/null || true)"
+    reconcile_unlock_instance
   done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
 
   # A connector with no source left to read an instance out of still has the
@@ -2129,8 +2133,10 @@ reconcile_prune_removed_instances() {
         "would remove instance ${instance}: no Secret names it and its siblings are still configured"
       continue
     fi
+    _reconcile_hold_removed_instance "${connector}" "${instance}" || continue
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     argo_delete_instance_cronworkflow "${connector}" "${tenant}" "${instance}" >/dev/null 2>&1 || true
+    reconcile_unlock_instance
     reconcile__log CHANGE "${connector}" \
       "removed instance ${instance}: no Secret names it and its siblings are still configured"
     _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
@@ -2185,6 +2191,16 @@ _reconcile_remove_one_instance() {
     return 0
   fi
 
+  _reconcile_hold_removed_instance "${connector}" "${source_id}" || return 0
+  local rc=0
+  _reconcile_delete_instance "${connector}" "${source_id}" || rc=$?
+  reconcile_unlock_instance
+  return "${rc}"
+}
+
+_reconcile_delete_instance() {
+  local connector="$1" source_id="$2"
+  local subject="${connector}/${source_id}"
   local tenant selected
   tenant="$(reconcile_compute_tenant "${connector}")" || return 1
   if ! selected="$(_reconcile_connector_sources "${connector}" "${tenant}")"; then
@@ -2219,6 +2235,36 @@ _reconcile_remove_one_instance() {
     _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
   else
     reconcile__log INFO "${subject}" "no Secret, source or sync CronWorkflow names the instance"
+  fi
+}
+
+# _reconcile_hold_removed_instance <connector> <source_id>
+# Takes the instance lock and reads the Secrets again. Returns 0 with the lock
+# held when no Secret names the instance of INSIGHT_TENANT_ID. Else returns 1
+# with the lock free, and the instance stays.
+#
+# INVARIANT: a plan read before a run for this instance created its objects
+# must not delete them (spec 7.1, Revision).
+_reconcile_hold_removed_instance() {
+  local connector="$1" source_id="$2" plan lock_rc=0
+  reconcile_lock_instance "${connector}" "${source_id}" || lock_rc=$?
+  if [[ "${lock_rc}" -ne 0 ]]; then
+    reconcile__log WARN "${connector}/${source_id}" "kept: the lock of the instance is busy or failed. The next tick removes it."
+    [[ "${lock_rc}" -eq 3 ]] || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
+  if ! plan="$(disc_load_instances)"; then
+    reconcile_unlock_instance
+    reconcile__log ERROR "${connector}/${source_id}" "kept: the read of the connector Secrets under the lock failed."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
+  if printf '%s\n' "${plan}" | awk -F'\t' -v connector="${connector}" -v source_id="${source_id}" \
+      -v tenant="${INSIGHT_TENANT_ID:-}" \
+      '$1 == connector && ($8 "") == source_id && $9 != "" && $11 == tenant { found = 1 } END { exit !found }'; then
+    reconcile_unlock_instance
+    reconcile__log INFO "${connector}/${source_id}" "kept: a Secret names the instance now."
+    return 1
   fi
 }
 

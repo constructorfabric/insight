@@ -115,3 +115,10 @@ reconcile_lock_instance() { :; }
 reconcile_unlock_instance() { :; }
 _reconcile_end_instance() { cat >/dev/null; }
 """
+
+#: Bash stub for the Secrets that a removal reads again under the instance lock:
+#: no Secret names the instance. tests/test_tenants_reconcile_apart.py tests
+#: that read.
+SECRETS_STILL_GONE = """
+disc_load_instances() { :; }
+"""
