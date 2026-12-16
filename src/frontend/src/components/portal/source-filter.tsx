@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ListFilter, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -28,6 +28,7 @@ export function SourceFilter({
 }: SourceFilterProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const options = useMemo(
     () =>
@@ -40,6 +41,7 @@ export function SourceFilter({
   );
   const active = picked.length > 0;
   const label = t("identities.sources.title");
+  const shown = active ? t("identities.sources.title_picked", { count: picked.length }) : label;
 
   const toggle = (source: string) => {
     onChange(
@@ -58,13 +60,13 @@ export function SourceFilter({
             variant={active ? "secondary" : "outline"}
             size="sm"
             icon={<ListFilter />}
-            aria-label={active ? `${label}: ${picked.join(", ")}` : undefined}
+            aria-label={active ? `${shown}: ${picked.join(", ")}` : undefined}
           >
-            {label}
+            {shown}
           </Button>
         }
       />
-      <PopoverContent align="end" className="w-72">
+      <PopoverContent align="end" className="w-72" initialFocus={search}>
         <PopoverHeader className="flex-row items-center justify-between">
           <PopoverTitle>{label}</PopoverTitle>
           <Button
@@ -78,6 +80,7 @@ export function SourceFilter({
         </PopoverHeader>
 
         <Input
+          ref={search}
           type="search"
           icon={<Search />}
           value={query}

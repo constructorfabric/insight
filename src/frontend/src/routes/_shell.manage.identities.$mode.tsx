@@ -1,14 +1,18 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ManageView } from "@/components/portal/manage-view";
-import { MODES } from "@/lib/portal/identity-modes";
+import { DEFAULT_SCOPE, parseScope } from "@/lib/portal/identity-scopes";
 import { validateIdentitiesSearch } from "@/lib/portal/portal-search";
 
 export const Route = createFileRoute("/_shell/manage/identities/$mode")({
   validateSearch: validateIdentitiesSearch,
-  beforeLoad: ({ params }) => {
-    if (!MODES.some((mode) => mode === params.mode)) {
-      throw redirect({ to: "/manage/identities", replace: true });
+  beforeLoad: ({ params, search }) => {
+    const scope = parseScope(params.mode);
+    if (scope === undefined || scope === DEFAULT_SCOPE) {
+      throw redirect({ to: "/manage/identities", search, replace: true });
+    }
+    if (scope !== params.mode) {
+      throw redirect({ to: "/manage/identities/$mode", params: { mode: scope }, search, replace: true });
     }
   },
   staticData: { zone: "manage", item: "identities" },

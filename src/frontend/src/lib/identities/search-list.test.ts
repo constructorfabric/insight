@@ -81,6 +81,12 @@ describe("searchListState", () => {
       true,
     ],
     ["rows fetched for the field answer it", SETTLED, ANSWERED, false],
+    [
+      "placeholder rows of a cleared field answer nothing, since nothing is asked",
+      { ...SETTLED, isPlaceholderData: true },
+      { query: "", debounced: "", asked: false, shown: 0 },
+      false,
+    ],
   ])("%s", (_case, list, terms, expected) => {
     expect(
       searchListState(list, terms).answersPreviousTerm,
@@ -119,6 +125,12 @@ describe("searchListState", () => {
       false,
     ],
     ["the last page leaves none to read", SETTLED, true, false],
+    [
+      "placeholder rows of the previous term leave no page of this term to read",
+      { ...SETTLED, hasNextPage: true, isPlaceholderData: true },
+      true,
+      false,
+    ],
   ])("%s", (_case, list, asked, expected) => {
     expect(
       searchListState(list, { ...ANSWERED, asked }).unreadPage,

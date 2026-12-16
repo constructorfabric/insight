@@ -12,7 +12,6 @@ import {
 } from "@tanstack/react-query";
 
 import {
-  bindAccount,
   bindAccounts,
   detachAccount,
   excludeAccount,
@@ -31,10 +30,14 @@ import {
   type CorrectionResponse,
   type PersonAccountEntry,
   type PersonSearchResponse,
+  type PersonSummary,
+  type WireAccountRef,
+  type WireBinding,
 } from "@/api/identity-client";
-import type { AccountRef } from "@/lib/identities/account-key";
-import { dropDecided } from "@/lib/identities/cases";
+import { accountKey, type AccountRef } from "@/lib/identities/account-key";
+import { type AccountSettlement, dropDecided, settleAccounts } from "@/lib/identities/outcomes";
 import { normalizeSources } from "@/lib/identities/sources";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 
@@ -76,21 +79,17 @@ export function useAttention(
   });
 }
 
+function accountBindingKey(sessionScope: string | null, ref: AccountRef | null) {
+  return ["identity", "resolution", "account", sessionScope, ref?.source, ref?.source_id, ref?.account_id];
+}
+
 export function useAccountBinding(
   ref: AccountRef | null,
 ): UseQueryResult<AccountBinding> {
   const { session } = useAuth();
   const sessionScope = sessionAuthorizationScope(session);
   return useQuery({
-    queryKey: [
-      "identity",
-      "resolution",
-      "account",
-      sessionScope,
-      ref?.source,
-      ref?.source_id,
-      ref?.account_id,
-    ],
+    queryKey: accountBindingKey(sessionScope, ref),
     queryFn: () => {
       if (!ref) throw new Error("account ref is missing");
       return getAccountBinding(ref);
@@ -100,6 +99,18 @@ export function useAccountBinding(
   });
 }
 
+export function useReadAccountBinding(): (ref: AccountRef) => Promise<AccountBinding> {
+  const { session } = useAuth();
+  const sessionScope = sessionAuthorizationScope(session);
+  const client = useQueryClient();
+  return (ref) =>
+    client.fetchQuery({
+      queryKey: accountBindingKey(sessionScope, ref),
+      queryFn: () => getAccountBinding(ref),
+      staleTime: 0,
+    });
+}
+
 const RESOLUTION_KEY = ["identity", "resolution"] as const;
 
 const PERSON_SEARCH_KEY = ["identity", "persons", "search"] as const;
@@ -107,18 +118,38 @@ const PEOPLE_SEARCH_KEY = ["identity", "people", "search"] as const;
 
 type Verb<TArgs> = UseMutationResult<CorrectionResponse, unknown, TArgs>;
 
+type Settle<TArgs> = (
+  args: TArgs,
+  result: CorrectionResponse,
+) => ReadonlyMap<string, AccountSettlement>;
+
 function useCorrection<TArgs>(
   run: (args: TArgs) => Promise<CorrectionResponse>,
+  settle: Settle<TArgs>,
 ): Verb<TArgs> {
   const client = useQueryClient();
   return useMutation({
     mutationFn: run,
-    onSuccess: (result) => {
+    onSuccess: (result, args) => {
       client.setQueriesData<AttentionResponse>(
         { queryKey: [...RESOLUTION_KEY, "attention"] },
         (previous) =>
           previous
             ? { ...previous, items: dropDecided(previous.items, result.items) }
+            : previous,
+      );
+      const settlements = settle(args, result);
+      client.setQueriesData<InfiniteData<AccountSearchResponse>>(
+        { queryKey: [...RESOLUTION_KEY, "account-search"] },
+        (previous) =>
+          previous
+            ? {
+                ...previous,
+                pages: previous.pages.map((page) => ({
+                  ...page,
+                  items: settleAccounts(page.items, result.items, settlements),
+                })),
+              }
             : previous,
       );
       void client.invalidateQueries({ queryKey: RESOLUTION_KEY });
@@ -128,11 +159,50 @@ function useCorrection<TArgs>(
   });
 }
 
-export const useBindAccount = () => useCorrection(bindAccount);
-export const useBindAccounts = () => useCorrection(bindAccounts);
-export const useMergePersons = () => useCorrection(mergePersons);
-export const useDetachAccount = () => useCorrection(detachAccount);
-export const useExcludeAccount = () => useCorrection(excludeAccount);
+interface BindArgs {
+  bindings: WireBinding[];
+  // INVARIANT: bindAccounts sends only the bindings, so the people stay on the client for the cache.
+  people?: readonly PersonSummary[];
+}
+
+function wireKey(account: WireAccountRef): string {
+  return accountKey({ source: account.source, source_id: account.source_id, account_id: account.id });
+}
+
+function boundTo({ bindings, people = [] }: BindArgs): Map<string, AccountSettlement> {
+  const known = new Map(people.map((person) => [normalizePersonId(person.person_id), person]));
+  return new Map(
+    bindings.map(({ account, person_id }) => [
+      wireKey(account),
+      { kind: "person", person: known.get(normalizePersonId(person_id)) ?? { person_id } },
+    ]),
+  );
+}
+
+function excluded({ account }: { account: WireAccountRef }): Map<string, AccountSettlement> {
+  return new Map([[wireKey(account), { kind: "excluded" }]]);
+}
+
+function separated(
+  { account }: { account: WireAccountRef },
+  { new_person_id }: CorrectionResponse,
+): Map<string, AccountSettlement> {
+  if (!new_person_id) return new Map();
+  return new Map([[wireKey(account), { kind: "person", person: { person_id: new_person_id } }]]);
+}
+
+function merged(
+  { target_person_id }: { target_person_id: string },
+  { items }: CorrectionResponse,
+): Map<string, AccountSettlement> {
+  const person = { person_id: target_person_id };
+  return new Map(items.map((item) => [accountKey(item), { kind: "person", person }]));
+}
+
+export const useBindAccounts = () => useCorrection<BindArgs>(bindAccounts, boundTo);
+export const useMergePersons = () => useCorrection(mergePersons, merged);
+export const useDetachAccount = () => useCorrection(detachAccount, separated);
+export const useExcludeAccount = () => useCorrection(excludeAccount, excluded);
 
 const PAGE_SIZE = 50;
 

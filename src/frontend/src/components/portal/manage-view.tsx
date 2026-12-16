@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorHealthPane } from "@/components/portal/connector-health";
-import { IdentitiesView } from "@/components/portal/identities-view";
+import { Workbench } from "@/components/portal/identities/workbench";
 import { IngestionView } from "@/components/portal/ingestion-view";
 import { PlatformUsage } from "@/components/portal/platform-usage";
 import { ApiTokensView } from "@/components/portal/api-tokens-view";
@@ -30,7 +30,7 @@ export function ManageView({
   if (item === "identities")
     return (
       <AdminGate>
-        <IdentitiesView mode={mode} />
+        <Workbench scope={mode} />
       </AdminGate>
     );
   if (item === "platform-usage")

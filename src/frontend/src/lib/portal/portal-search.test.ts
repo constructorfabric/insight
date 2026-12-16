@@ -54,6 +54,16 @@ describe("the identities console keys", () => {
     expect(validateIdentitiesSearch({ person: "AB12" }).person).toBe("ab12");
     expect(GLOBAL_SEARCH_KEYS).not.toContain("person");
   });
+
+  it.each([
+    ["confirm", "confirm"],
+    ["email_conflict", "email_conflict"],
+    ["all", undefined],
+    ["bound", undefined],
+    [3, undefined],
+  ])("keeps the review filter %j as %j", (kind, kept) => {
+    expect(validateIdentitiesSearch({ kind }).kind).toBe(kept);
+  });
 });
 
 describe("the repository under inspection", () => {

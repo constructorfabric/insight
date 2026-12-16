@@ -31,7 +31,6 @@ vi.mock("@/hooks/use-debounced-value", () => ({
   useDebouncedValue: <T,>(value: T) => value,
 }));
 
-import { SCROLL_ENDS_AFTER_ROWS } from "@/components/widgets/scroll-to-ends";
 import { MAX_SEARCH_CHARS } from "@/queries/identity-resolution";
 import { scrollEndIntoView } from "@/test/intersection-observer";
 
@@ -67,19 +66,27 @@ beforeEach(() => {
 });
 
 describe("PersonPicker", () => {
-  it("starts from the terms it was handed", () => {
-    render(<PersonPicker onPick={vi.fn()} initialQuery="park" />);
+  it("names each person by name, title and email, never by person id", async () => {
+    list.state.data = { pages: [page([{ ...BOB, job_title: "Engineer" }])] };
+    render(<PersonPicker onPick={vi.fn()} />);
 
-    expect(screen.getByRole("searchbox")).toHaveValue("park");
+    await userEvent.type(screen.getByRole("searchbox"), "bob");
+
+    const result = screen.getByRole("button", { name: /bob park/i });
+    expect(result).toHaveTextContent("Bob Park");
+    expect(result).toHaveTextContent("Engineer · bob.park@example.com");
+    expect(document.body).not.toHaveTextContent(BOB.person_id);
   });
 
-  it("reports the terms once the reader has stopped typing", async () => {
-    const onSettled = vi.fn();
-    render(<PersonPicker onPick={vi.fn()} onSettled={onSettled} />);
+  it("keeps the whole result row one focus stop, marks included", async () => {
+    list.state.data = { pages: [page([{ ...BOB, provisional: true }])] };
+    render(<PersonPicker onPick={vi.fn()} />);
 
-    await userEvent.type(screen.getByRole("searchbox"), "park");
+    await userEvent.type(screen.getByRole("searchbox"), "bob");
 
-    expect(onSettled).toHaveBeenLastCalledWith("park");
+    const result = screen.getByRole("button", { name: /bob park/i });
+    expect(result).toHaveTextContent(/unconfirmed/i);
+    expect(result.querySelectorAll("[tabindex], button, a, input")).toHaveLength(0);
   });
 
   it("stops at the length the service accepts", () => {
@@ -100,38 +107,31 @@ describe("PersonPicker", () => {
     expect(screen.getByText("Bob Park")).toBeInTheDocument();
   });
 
-  it("keeps the roster on an empty field where the caller asked for one", () => {
-    list.state.data = { pages: [page([BOB])] };
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
-
-    expect(screen.getByText("Bob Park")).toBeInTheDocument();
-  });
-
-  it("offers only the persons the caller allows, whatever the case of their id", () => {
+  it("offers only the persons the caller allows, whatever the case of their id", async () => {
     list.state.data = { pages: [page([BOB, CAROL])] };
     render(
       <PersonPicker
         onPick={vi.fn()}
-        browseWhenEmpty
         onlyIds={new Set([BOB.person_id.toLowerCase()])}
       />,
     );
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     expect(screen.getByText("Bob Park")).toBeInTheDocument();
     expect(screen.queryByText("Carol Chen")).not.toBeInTheDocument();
   });
 
-  it("matches an allowed id listed in capitals", () => {
+  it("matches an allowed id listed in capitals", async () => {
     list.state.data = {
       pages: [page([{ ...BOB, person_id: BOB.person_id.toUpperCase() }])],
     };
     render(
       <PersonPicker
         onPick={vi.fn()}
-        browseWhenEmpty
         onlyIds={new Set([BOB.person_id])}
       />,
     );
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     expect(screen.getByText("Bob Park")).toBeInTheDocument();
   });
@@ -147,10 +147,11 @@ describe("PersonPicker", () => {
     expect(onPick).toHaveBeenCalledWith(BOB);
   });
 
-  it("marks the list as busy while it answers the previous term", () => {
+  it("marks the list as busy while it answers the previous term", async () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.isPlaceholderData = true;
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     expect(screen.getByRole("list")).toHaveAttribute("aria-busy", "true");
   });
@@ -159,19 +160,31 @@ describe("PersonPicker", () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.isPlaceholderData = true;
     const onPick = vi.fn();
-    render(<PersonPicker onPick={onPick} browseWhenEmpty />);
+    render(<PersonPicker onPick={onPick} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     await userEvent.click(screen.getByRole("button", { name: /bob park/i }));
 
     expect(onPick).toHaveBeenCalledWith(BOB);
   });
 
-  it("drops the busy mark once the rows answer the field", () => {
+  it("drops the busy mark once the rows answer the field", async () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.isPlaceholderData = false;
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     expect(screen.getByRole("list")).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("leaves out an excluded person whatever the case of their id", async () => {
+    list.state.data = { pages: [page([BOB, CAROL])] };
+    render(<PersonPicker onPick={vi.fn()} excludeIds={[CAROL.person_id.toUpperCase()]} />);
+
+    await userEvent.type(screen.getByRole("searchbox"), "c");
+
+    expect(screen.getByText("Bob Park")).toBeInTheDocument();
+    expect(screen.queryByText("Carol Chen")).not.toBeInTheDocument();
   });
 
   it("does not repeat persons the panel already shows", async () => {
@@ -184,29 +197,32 @@ describe("PersonPicker", () => {
     expect(screen.queryByText("Bob Park")).not.toBeInTheDocument();
   });
 
-  it("shows every page fetched so far as one list", () => {
+  it("shows every page fetched so far as one list", async () => {
     list.state.data = { pages: [page([BOB]), page([CAROL])] };
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     expect(screen.getByText("Bob Park")).toBeInTheDocument();
     expect(screen.getByText("Carol Chen")).toBeInTheDocument();
   });
 
-  it("asks for the next page when the end of the list comes into view", () => {
+  it("asks for the next page when the end of the list comes into view", async () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.hasNextPage = true;
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     scrollEndIntoView();
 
     expect(list.state.fetchNextPage).toHaveBeenCalled();
   });
 
-  it("asks once, not once per frame, while a page is already in flight", () => {
+  it("asks once, not once per frame, while a page is already in flight", async () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.hasNextPage = true;
     list.state.isFetchingNextPage = true;
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     scrollEndIntoView();
     scrollEndIntoView();
@@ -214,70 +230,27 @@ describe("PersonPicker", () => {
     expect(list.state.fetchNextPage).not.toHaveBeenCalled();
   });
 
-  it("still reaches the next page when every row of this one was excluded", () => {
+  it("still reaches the next page when every row of this one was excluded", async () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.hasNextPage = true;
-    render(<PersonPicker onPick={vi.fn()} excludeIds={[BOB.person_id]} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} excludeIds={[BOB.person_id]} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     scrollEndIntoView();
 
     expect(list.state.fetchNextPage).toHaveBeenCalled();
   });
 
-  it("offers the jump-to-either-end control only on a long list", () => {
-    const many = Array.from({ length: SCROLL_ENDS_AFTER_ROWS + 1 }, (_, i) => ({
-      person_id: `01900000-0000-7000-8000-${String(i).padStart(12, "0")}`,
-      display_name: `Person ${i}`,
-    }));
-    list.state.data = { pages: [page([BOB])] };
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty asSurface />);
-    expect(
-      screen.queryByRole("button", { name: /back to the top/i }),
-    ).not.toBeInTheDocument();
-
-    list.state.data = { pages: [page(many)] };
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty asSurface />);
-
-    expect(
-      screen.getAllByRole("button", { name: /back to the top/i }),
-    ).not.toHaveLength(0);
-    expect(
-      screen.getAllByRole("button", { name: /jump to the end/i }),
-    ).not.toHaveLength(0);
-  });
-
-  it("stays a plain short list inside a panel", () => {
-    list.state.data = { pages: [page([BOB])] };
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
-
-    expect(
-      screen.queryByRole("button", { name: /back to the top/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("stops asking once the listing says there is no next page", () => {
+  it("stops asking once the listing says there is no next page", async () => {
     list.state.data = { pages: [page([BOB])] };
     list.state.hasNextPage = false;
-    render(<PersonPicker onPick={vi.fn()} browseWhenEmpty />);
+    render(<PersonPicker onPick={vi.fn()} />);
+    await userEvent.type(screen.getByRole("searchbox"), "b");
 
     scrollEndIntoView();
 
     expect(list.state.fetchNextPage).not.toHaveBeenCalled();
   });
-
-  it.each([
-    ["the dialog's field", false, "match" as const],
-    ["the console's own mode", true, "browse" as const],
-  ])(
-    "tells the listing what an empty field means in %s",
-    (_case, browseWhenEmpty, expected) => {
-      render(
-        <PersonPicker onPick={vi.fn()} browseWhenEmpty={browseWhenEmpty} />,
-      );
-
-      expect(list.intent).toBe(expected);
-    },
-  );
 
   it("shows nothing where an empty field means matches, even with rows in hand", () => {
     list.state.data = { pages: [page([BOB, CAROL])] };

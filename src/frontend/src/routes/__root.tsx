@@ -1,4 +1,5 @@
 import { Outlet, createRootRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Toaster, TooltipProvider } from "@gears-frontx/ui-kit";
@@ -41,6 +42,7 @@ function RootPending() {
 
 function RootLayout() {
   const { t } = useTranslation();
+  const [toastLayer, setToastLayer] = useState<HTMLDivElement | null>(null);
 
   return (
     <TooltipProvider delay={TOOLTIP_DELAY_MS}>
@@ -49,7 +51,10 @@ function RootLayout() {
           <AuthGate>
             <Outlet />
           </AuthGate>
+          {/* WORKAROUND: the kit puts the toast viewport and every dialog and drawer at z-index 50, and an open dialog portals later, so it covers the toasts. */}
+          <div ref={setToastLayer} className="relative z-60" />
           <Toaster
+            container={toastLayer}
             label={t("common.a11y.notifications")}
             closeLabel={t("common.actions.close")}
           />
