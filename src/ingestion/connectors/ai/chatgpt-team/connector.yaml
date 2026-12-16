@@ -895,11 +895,10 @@ spec:
       proxy_url:
         type: string
         title: Proxy URL
-        description: |
-          Base URL of the customer-deployed chatgpt-team-proxy
-          (https://gitlab.constr.dev/insight/secure-enclave →
-          proxies/chatgpt_team). The customer hosts this proxy themselves.
-          No default — operator MUST set per installation.
+        description: >-
+          Base URL of the chatgpt-team-proxy. The customer deploys and hosts
+          this proxy, and Insight reaches it over the network. There is no
+          default.
         order: 3
       proxy_auth_token:
         type: string

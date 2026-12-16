@@ -41,5 +41,5 @@ connection:
 secret:
   required_fields:
     - analytics_api_key
-egress_fields:
-  base_url: url
+operator_fields:
+  - base_url

@@ -242,13 +242,18 @@ All streams from the manifest are synced. Sync mode is auto-detected by Airbyte 
 The portal catalog (`scripts/ci/connector_catalog.py`) reads three more descriptor keys:
 
 - `title` is required.
-- `egress_fields` maps each config field that names a network address to `url` or `host`. The generator fails when a key ends in `_url`, `_host` or `_server`, or has `format: uri`, and `egress_fields` does not list it.
+- `egress_fields` maps each config field that names a network address to `url` or `host`. The generator splits each key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and `egress_fields` does not list the field.
 - `operator_fields` lists optional config fields that the portal form must not show, for example a file path inside the pod.
 
 ```yaml
 egress_fields:
   <prefix>_base_url: url
 ```
+
+The generator also fails when a config field names a credential and the spec
+does not mark it `airbyte_secret: true`. A key names a credential when one of
+its whole words is `token`, `secret`, `password`, `passwd`, `key` or `apikey`.
+The portal then shows the field as a secret, and the API never returns its value.
 
 #### 3.3 K8s Secret example — `src/ingestion/secrets/connectors/<name>.yaml.example`
 
@@ -539,10 +544,11 @@ contributes.
 
 ### For CDK (`CONNECTOR_TYPE=cdk`):
 
-Create Python scaffold:
+Create the Python package in the connector directory
+(`src/ingestion/connectors/<category>/<name>/`), beside `descriptor.yaml`:
 
-#### 3.1 `src/source_<name>/__init__.py`
-#### 3.2 `src/source_<name>/source.py`
+#### 3.1 `source_<name>/__init__.py`
+#### 3.2 `source_<name>/source.py`
 
 ```python
 from airbyte_cdk.sources import AbstractSource
@@ -571,8 +577,14 @@ def parse_response(self, response, **kwargs):
         yield record
 ```
 
-#### 3.3 `src/source_<name>/schemas/<stream>.json`
-#### 3.4 `setup.py`
+#### 3.3 `source_<name>/spec.json` and `source_<name>/schemas/<stream>.json`
+
+`spec.json` holds the connection specification, in the
+`{"connectionSpecification": {...}}` form that `spec()` returns. The catalog
+generator reads the one `source_*/spec.json` of the connector directory and
+fails when it finds none or more than one.
+
+#### 3.4 `pyproject.toml`
 #### 3.5 `Dockerfile`
 #### 3.6 Same descriptor.yaml, K8s Secret example, README.md, dbt/ as nocode
 
@@ -802,6 +814,11 @@ The second command writes `src/backend/services/connectors/connector-catalog.jso
 Commit that file with the connector. CI runs `connector_catalog.py --check` and
 fails when the committed catalog is not current.
 
+The generator compiles each served `pattern` with Node.js 20 or later, as a
+browser compiles the `pattern` attribute of an input (the `v` flag). Put
+Node.js on `PATH` before you run it. Inside a character class, escape
+`( ) [ ] { } / - |`: write `[a-z0-9\-]`, not `[a-z0-9-]`.
+
 Checks strict semver on image-bearing descriptors, `connectors-config.yaml`
 registration, the `class_<X>.sql` `depends_on` edge, and cross-source column-type
 agreement. Exit 0 = clean; warnings are allowed (an empty `images.*.image` on a
@@ -822,12 +839,12 @@ After creating all files, run:
 All testing MUST happen locally first via `source.sh` before uploading to Airbyte.
 
 **Airbyte Builder note**: after importing/exporting via Builder, expect these changes to the manifest:
-- `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator` — expected and harmless)
+- `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator`). Delete them when the connector does not use them. Otherwise mark `password` with `airbyte_secret: true`: the catalog generator refuses a plain credential field.
 - Schema `$schema` normalized to `http://json-schema.org/schema#`
 - Field types reordered to `[type, "null"]`
 - `metadata.testedStreams` section added with stream hashes
 
-These are normal Builder behaviors, not errors.
+The other changes are normal Builder behaviors, not errors.
 
 ### 5.1 Create K8s Secret with credentials
 

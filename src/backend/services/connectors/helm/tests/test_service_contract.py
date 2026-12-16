@@ -300,6 +300,16 @@ def test_the_service_writes_connector_secrets_in_their_own_namespace(
     assert config["connector_secrets_namespace"] == expected
 
 
+@pytest.mark.parametrize(("flags", "shown"), [((), False), (("--set", "showMockConnector=true"), True)])
+def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tuple[str, ...], shown: bool) -> None:
+    documents = connectors_documents(CONNECTORS_CHART, *flags)
+
+    configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
+    config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
+
+    assert config["show_mock_connector"] is shown
+
+
 def has_sleep_loop(source: str) -> bool:
     non_code = re.compile(
         r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
@@ -398,6 +408,18 @@ def test_compose_mounts_the_authentication_ca_bundle_for_connectors() -> None:
     root = Path(__file__).resolve().parents[6]
     compose = yaml.safe_load((root / "docker-compose.yml").read_text())
     assert "./deploy/compose/authn-tls-certs:/certs:ro" in compose["services"]["connectors"]["volumes"]
+
+
+def test_the_compose_stand_offers_the_mock_connector() -> None:
+    root = Path(__file__).resolve().parents[6]
+    compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+    mount = next(
+        volume
+        for volume in compose["services"]["connectors"]["volumes"]
+        if volume.endswith(":/app/config/insight.yaml:ro")
+    )
+    config = yaml.safe_load((root / mount.removeprefix("./").split(":")[0]).read_text())
+    assert config["gears"]["connectors"]["config"]["show_mock_connector"] is True
 
 
 def test_compose_migrate_gives_rows_without_a_tenant_the_stack_tenant() -> None:

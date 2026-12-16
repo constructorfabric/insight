@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
+import subprocess
 import sys
 from itertools import zip_longest
 from pathlib import Path
@@ -22,11 +24,27 @@ REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/
 
 PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
-NETWORK_KEY_SUFFIXES = ("_url", "_host", "_server")
-CREDENTIAL_KEY_SUFFIXES = ("_token", "_secret", "_password", "_key")
-CREDENTIAL_KEYS = frozenset({"password", "token", "secret"})
+NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
+CREDENTIAL_WORDS = frozenset({"token", "secret", "password", "passwd", "key", "apikey"})
+KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
+LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
+# https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute
+BROWSER_PATTERN_CHECK = """
+const patterns = JSON.parse(require("fs").readFileSync(0, "utf8"));
+new RegExp("", "v");
+const compiles = (pattern) => {
+  try {
+    new RegExp(pattern, "v");
+    new RegExp(`^(?:${pattern})$`, "v");
+    return true;
+  } catch {
+    return false;
+  }
+};
+console.log(JSON.stringify(patterns.map(compiles)));
+"""
 IGNORED_KEYWORDS = frozenset(
     {
         "$schema",
@@ -93,6 +111,12 @@ class Property(_Combinators):
     order: int | None = None
     format: str | None = None
     pattern: str | None = None
+    minimum: int | None = None
+    maximum: int | None = None
+    min_length: int | None = Field(default=None, alias="minLength")
+    max_length: int | None = Field(default=None, alias="maxLength")
+    min_items: int | None = Field(default=None, alias="minItems")
+    max_items: int | None = Field(default=None, alias="maxItems")
 
 
 class ConnectionSpec(_Combinators):
@@ -163,6 +187,12 @@ class CatalogField:
     format: str | None
     pattern: str | None
     network: Network | None
+    minimum: int | None
+    maximum: int | None
+    min_length: int | None
+    max_length: int | None
+    min_items: int | None
+    max_items: int | None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -188,7 +218,10 @@ def _parsed[M: BaseModel](path: Path, parse: Callable[[], M]) -> M:
 
 
 def _yaml(path: Path) -> object:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise CatalogError(f"{path}: {error}") from None
 
 
 def _spec(descriptor: Descriptor, directory: Path) -> ConnectionSpec:
@@ -228,8 +261,16 @@ def _required(connector: Connector) -> frozenset[str]:
     return frozenset(connector.spec.required) | frozenset(connector.descriptor.secret.required_fields)
 
 
+def _key_words(key: str) -> frozenset[str]:
+    return frozenset(word.lower() for word in KEY_WORD.findall(key))
+
+
 def _names_a_network_address(key: str, field: Property) -> bool:
-    return key.endswith(NETWORK_KEY_SUFFIXES) or field.format == "uri"
+    return not NETWORK_WORDS.isdisjoint(_key_words(key)) or field.format == "uri"
+
+
+def _names_a_credential(key: str) -> bool:
+    return not CREDENTIAL_WORDS.isdisjoint(_key_words(key))
 
 
 def check_connector(connector: Connector) -> None:
@@ -244,11 +285,7 @@ def check_connector(connector: Connector) -> None:
     if unlisted:
         raise CatalogError(f"{descriptor.name}: list the network fields {', '.join(unlisted)} in egress_fields")
 
-    plain = sorted(
-        key
-        for key, field in form.items()
-        if (key in CREDENTIAL_KEYS or key.endswith(CREDENTIAL_KEY_SUFFIXES)) and not field.airbyte_secret
-    )
+    plain = sorted(key for key, field in form.items() if _names_a_credential(key) and not field.airbyte_secret)
     if plain:
         raise CatalogError(f"{descriptor.name}: mark the credential fields {', '.join(plain)} airbyte_secret")
 
@@ -317,6 +354,12 @@ def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogFi
         format=field.format,
         pattern=field.pattern,
         network=connector.descriptor.egress_fields.get(key),
+        minimum=field.minimum,
+        maximum=field.maximum,
+        min_length=field.min_length,
+        max_length=field.max_length,
+        min_items=field.min_items,
+        max_items=field.max_items,
     )
 
 
@@ -360,6 +403,35 @@ def main_connector(bundled: Connector, by_name: Mapping[str, Connector]) -> str:
     return main_name
 
 
+def _browser_compiles(patterns: list[str]) -> list[bool]:
+    try:
+        run = subprocess.run(
+            ["node", "-e", BROWSER_PATTERN_CHECK],
+            input=json.dumps(patterns),
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise CatalogError(f"the pattern check needs Node.js 20 or later on PATH: {error}") from None
+    return json.loads(run.stdout)
+
+
+def check_patterns(entries: Iterable[CatalogEntry]) -> None:
+    served: dict[str, str] = {}
+    for entry in entries:
+        served |= {f"{entry.name}.{field.key}": field.pattern for field in entry.fields if field.pattern}
+    if not served:
+        return
+    compiles = _browser_compiles(list(served.values()))
+    invalid = [name for name, valid in zip(served, compiles, strict=True) if not valid]
+    if invalid:
+        raise CatalogError(
+            f"the patterns of {', '.join(invalid)} do not compile with the v flag of an HTML pattern attribute; "
+            "escape ( ) [ ] { } / - | inside a character class"
+        )
+
+
 def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
     descriptors = sorted((repo_root / CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
     connectors = [load_connector(repo_root, path) for path in descriptors]
@@ -381,15 +453,23 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
         for connector in connectors
         if not connector.descriptor.secret.from_connector
     )
-    return tuple(sorted(entries, key=lambda entry: entry.name))
+    catalog = tuple(sorted(entries, key=lambda entry: entry.name))
+    check_patterns(catalog)
+    return catalog
+
+
+def _without_absent_limits(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    return {key: value for key, value in pairs if value is not None or key not in LIMIT_KEYS}
 
 
 def render(entries: Iterable[CatalogEntry]) -> str:
-    document = {"connectors": [dataclasses.asdict(entry) for entry in entries]}
+    document = {"connectors": [dataclasses.asdict(entry, dict_factory=_without_absent_limits) for entry in entries]}
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def stale_message(committed: str, generated: str) -> str | None:
+def stale_message(committed: str | None, generated: str) -> str | None:
+    if committed is None:
+        return f"{CATALOG_PATH} is missing.\nRegenerate: {REGENERATE}"
     if committed == generated:
         return None
     end = "<end of file>"
@@ -418,8 +498,9 @@ def main(argv: list[str] | None = None) -> int:
         if not args.check:
             output.write_text(generated, encoding="utf-8")
             return 0
-        problem = stale_message(output.read_bytes().decode("utf-8"), generated)
-    except (CatalogError, OSError, yaml.YAMLError) as error:
+        committed = output.read_bytes().decode("utf-8") if output.is_file() else None
+        problem = stale_message(committed, generated)
+    except (CatalogError, OSError) as error:
         sys.stderr.write(f"connector catalog: {error}\n")
         return 1
 

@@ -85,6 +85,12 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "format": None,
         "pattern": None,
         "network": None,
+        "minimum": None,
+        "maximum": None,
+        "min_length": None,
+        "max_length": None,
+        "min_items": None,
+        "max_items": None,
     }
     return catalog.CatalogField(key=key, **{**values, **overrides})
 
@@ -187,11 +193,32 @@ def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.M
             id="boolean with a default",
         ),
         pytest.param(
-            {"example_since": Property(type="string", format="date", pattern="^[0-9-]+$")},
+            {"example_since": Property(type="string", format="date", pattern="^[0-9\\-]+$")},
             (),
             {},
-            field("example_since", format="date", pattern="^[0-9-]+$"),
+            field("example_since", format="date", pattern="^[0-9\\-]+$"),
             id="format and pattern",
+        ),
+        pytest.param(
+            {"example_page_size": Property(type="integer", minimum=1, maximum=300)},
+            (),
+            {},
+            field("example_page_size", type="integer", minimum=1, maximum=300),
+            id="integer bounds",
+        ),
+        pytest.param(
+            {"example_name": Property(type="string", minLength=1, maxLength=64)},
+            (),
+            {},
+            field("example_name", min_length=1, max_length=64),
+            id="length bounds",
+        ),
+        pytest.param(
+            {"example_ids": Property(type="array", items=Items(type="integer"), minItems=1, maxItems=10)},
+            (),
+            {},
+            field("example_ids", type="array", items="integer", min_items=1, max_items=10),
+            id="item count bounds",
         ),
         pytest.param(
             {"example_url": Property(type="string")},
@@ -327,13 +354,32 @@ def test_a_flat_spec_gives_a_form(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("key", "network_format"),
-    [("example_url", None), ("example_host", None), ("example_server", None), ("example_endpoint", "uri")],
+    [
+        ("example_url", None),
+        ("example_host", None),
+        ("example_server", None),
+        ("example_address", "uri"),
+        ("url", None),
+        ("endpoint", None),
+        ("baseUrl", None),
+        ("example-api-hostname", None),
+        ("serverURI", None),
+    ],
 )
 def test_a_network_field_must_be_listed_in_egress_fields(tmp_path: Path, key: str, network_format: str | None) -> None:
     write_connector(tmp_path, descriptor(), spec({key: Property(type="string", format=network_format)}))
 
     with pytest.raises(CatalogError, match=f"list the network fields {key} in egress_fields"):
         catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "key", ["example_subdomain", "example_domain", "example_hosting_plan", "example_curly", "example_keywords"]
+)
+def test_a_key_that_only_contains_a_network_or_credential_word_is_a_plain_field(tmp_path: Path, key: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({key: Property(type="string")}))
+
+    assert only_entry(tmp_path).fields == (field(key),)
 
 
 @pytest.mark.parametrize(("connector", "key"), [("zendesk", "zendesk_subdomain"), ("bamboohr", "bamboohr_domain")])
@@ -344,6 +390,39 @@ def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str)
 
     assert subdomain.network is None, f"{connector}.{key}: the host check refuses a value without a dot"
     assert subdomain.pattern is not None, f"{connector}.{key}: without a pattern, a value can name another host"
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        pytest.param("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", id="old zendesk and bamboohr subdomain"),
+        pytest.param("^https://\\S+[^/]$", id="old allure url"),
+        pytest.param("^[0-9-]+$", id="trailing hyphen in a class"),
+        pytest.param("a)|(b", id="compiles only inside the anchor group"),
+    ],
+)
+def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pattern: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", pattern=pattern)}))
+
+    with pytest.raises(CatalogError, match="example.example_a"):
+        catalog.build_catalog(tmp_path)
+
+
+def test_the_claude_enterprise_stub_override_stays_out_of_the_form() -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+
+    keys = [form_field.key for form_field in entries["claude-enterprise"].fields]
+
+    assert "base_url" not in keys, "base_url points the connector at a development stub"
+
+
+@pytest.mark.parametrize("connector", ["claude-team", "chatgpt-team", "claude-team-invoices"])
+def test_a_proxy_that_the_customer_hosts_is_described_without_a_host(connector: str) -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+
+    (proxy_url,) = (form_field for form_field in entries[connector].fields if form_field.key == "proxy_url")
+
+    assert "://" not in (proxy_url.description or ""), f"{connector}.proxy_url names a host: {proxy_url.description}"
 
 
 @pytest.mark.parametrize(
@@ -459,6 +538,12 @@ def test_a_field_that_a_bundled_connector_requires_is_required_in_the_main_form(
         "password",
         "token",
         "secret",
+        "key",
+        "passwd",
+        "Password",
+        "apiKey",
+        "example_apikey",
+        "example-access-token",
     ],
 )
 def test_a_credential_field_must_be_marked_secret(tmp_path: Path, key: str) -> None:
@@ -562,6 +647,39 @@ def _committed_catalog(root: Path) -> Path:
     return path
 
 
+def test_the_catalog_names_each_limit_of_a_field_and_omits_the_absent_ones(tmp_path: Path) -> None:
+    properties = {
+        "example_page_size": Property(type="integer", minimum=1, maximum=300),
+        "example_name": Property(type="string", minLength=1, maxLength=64),
+        "example_ids": Property(type="array", items=Items(type="integer"), minItems=1, maxItems=10),
+    }
+    write_connector(tmp_path, descriptor(), spec(properties))
+
+    (entry,) = json.loads(catalog.render(catalog.build_catalog(tmp_path)))["connectors"]
+    limit_keys = {"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"}
+    limits = {
+        document["key"]: {key: value for key, value in document.items() if key in limit_keys}
+        for document in entry["fields"]
+    }
+
+    assert limits == {
+        "example_page_size": {"minimum": 1, "maximum": 300},
+        "example_name": {"min_length": 1, "max_length": 64},
+        "example_ids": {"min_items": 1, "max_items": 10},
+    }
+
+
+@pytest.mark.parametrize("broken", ["descriptor.yaml", "connector.yaml"])
+def test_a_yaml_syntax_error_names_the_file_that_broke(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], broken: str
+) -> None:
+    directory = write_connector(tmp_path, descriptor(), spec({}))
+    (directory / broken).write_text("name: [example\n", encoding="utf-8")
+
+    assert catalog.main(["--check", "--repo-root", str(tmp_path)]) == 1
+    assert str(directory / broken) in capsys.readouterr().err
+
+
 def test_check_passes_on_the_catalog_the_generator_wrote(tmp_path: Path) -> None:
     _committed_catalog(tmp_path)
 
@@ -583,6 +701,7 @@ def test_a_version_bump_alone_leaves_the_catalog_current(tmp_path: Path) -> None
         pytest.param("descriptor", "connector-catalog.json is stale at line", id="changed descriptor"),
         pytest.param("crlf", "differs only in line terminators", id="CRLF line endings"),
         pytest.param("no final newline", "differs only in line terminators", id="no final newline"),
+        pytest.param("missing", "connector-catalog.json is missing", id="missing catalog"),
     ],
 )
 def test_check_fails_on_a_stale_catalog_and_names_the_regenerate_command(
@@ -597,6 +716,8 @@ def test_check_fails_on_a_stale_catalog_and_names_the_regenerate_command(
             descriptor_path.write_text(yaml.safe_dump({**document, "title": "Renamed"}), encoding="utf-8")
         case "crlf":
             path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        case "missing":
+            path.unlink()
         case _:
             path.write_text(text.rstrip("\n"), encoding="utf-8")
 
