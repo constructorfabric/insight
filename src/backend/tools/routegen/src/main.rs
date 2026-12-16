@@ -65,6 +65,14 @@ struct Cli {
     /// Trusted ingress-hop CIDR(s) for `set_real_ip_from` (repeatable).
     #[arg(long = "set-real-ip-from")]
     set_real_ip_from: Vec<String>,
+
+    /// Requests per second one tenant may send through one gateway pod (0 = no limit).
+    #[arg(long, default_value_t = Settings::default().tenant_rate_limit)]
+    tenant_rate_limit: u32,
+
+    /// Requests a tenant may send above the rate before the gateway answers 429.
+    #[arg(long, default_value_t = Settings::default().tenant_rate_burst)]
+    tenant_rate_burst: u32,
 }
 
 impl Cli {
@@ -88,6 +96,8 @@ impl Cli {
             },
             hsts: d.hsts,
             error_log_level: d.error_log_level,
+            tenant_rate_limit: self.tenant_rate_limit,
+            tenant_rate_burst: self.tenant_rate_burst,
         }
     }
 }

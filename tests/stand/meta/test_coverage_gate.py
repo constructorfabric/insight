@@ -340,17 +340,20 @@ def test_an_exclusion_the_document_outgrew_is_reported() -> None:
 
 
 def test_409_is_subtracted_everywhere_a_route_cannot_conflict() -> None:
-    """The second sourced exclusion, with one route that really can conflict.
+    """The second sourced exclusion, kept off the routes that really can conflict.
 
     `already_exists`, `aborted` and `conflict` appear on no read-only,
-    drilldown-export or custom-metric route but create, so 409 there is boilerplate the spec declares and
-    no handler can send. `POST /v1/metrics` is the exception — a duplicate
-    `metric_key` is a real conflict — so it is covered by a test rather than
-    blocked, and it is the sole excluded route that does NOT subtract 409.
+    drilldown-export or custom-metric route but create and replace, so 409
+    there is boilerplate the spec declares and no handler can send. Create (a
+    duplicate `metric_key`) and replace (a `source_key` of another metric)
+    have a real 409, covered by tests rather than blocked, so neither has an
+    entry. Every route that does have one subtracts 409.
     """
     non_conflicting = {op for op, codes in coverage.BLOCKED.items() if 409 not in codes}
-    assert non_conflicting == {"POST /v1/metrics"}, (
-        "only the conflict-capable create route omits the 409 subtraction"
+    assert non_conflicting == set(), "every excluded route subtracts 409"
+    conflict_capable = {"POST /v1/metrics", "PUT /v1/metrics/{metric_key}"}
+    assert not conflict_capable & coverage.BLOCKED.keys(), (
+        "a route with a real 409 must be proved by a test, not blocked"
     )
     assert "POST /v1/metric-results" not in coverage.BLOCKED, (
         "#2134 already removed 409 from its declaration; an entry here would be stale"
