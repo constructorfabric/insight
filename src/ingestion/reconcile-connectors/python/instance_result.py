@@ -59,7 +59,7 @@ BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
 ENCODED_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{6,}")
 HEX_RUN = re.compile(r"[0-9A-Fa-f]{8,}")
 ESCAPE = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|x([0-9A-Fa-f]{2})|(.))", re.DOTALL)
-ESCAPED_CHARS = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "0": "\0"}
+ESCAPED_CHARS = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
 URLSAFE_ALPHABET = str.maketrans("-_", "+/")
 
 
@@ -142,7 +142,8 @@ def _unescaped(text: str) -> str:
         code = match.group(1) or match.group(2) or match.group(3)
         if code is None:
             return ESCAPED_CHARS.get(match.group(4), match.group(4))
-        return chr(int(code, 16)) if int(code, 16) <= sys.maxunicode else match.group(0)
+        point = int(code, 16)
+        return chr(point) if point <= sys.maxunicode else match.group(0)
 
     return ESCAPE.sub(character, text).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
