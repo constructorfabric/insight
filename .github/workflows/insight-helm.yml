@@ -6,6 +6,7 @@ on:
     paths:
       - "charts/insight/**"
       - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
+      - "deploy/gitops/scripts/compose-app-secrets.sh"
       - "src/backend/services/**/helm/**"
       - "src/frontend/helm/**"
       - "src/frontend/Dockerfile"
@@ -52,6 +53,21 @@ jobs:
           helm dependency update charts/insight
           helm lint charts/insight
           helm lint charts/insight --values charts/insight/tests/values.yaml
+      - name: Ensure yq for the gitops script contract
+        # INVARIANT: version and digest are one pin; bump both from the release checksums file.
+        env:
+          YQ_VERSION: 4.54.1
+          YQ_SHA256: 8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
+        run: |
+          set -euo pipefail
+          if command -v yq >/dev/null; then yq --version; exit 0; fi
+          bin="${RUNNER_TEMP}/yq-bin"
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$bin/yq" \
+            "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64"
+          printf '%s  %s\n' "$YQ_SHA256" "$bin/yq" | sha256sum -c -
+          chmod 0755 "$bin/yq"
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Render-contract tests
         run: >-
           python -m pytest

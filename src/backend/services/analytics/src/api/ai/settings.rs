@@ -26,7 +26,7 @@ pub async fn get_settings(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let stored = load(&state, ctx.subject_tenant_id()).await?;
 
@@ -39,7 +39,7 @@ pub async fn put_settings(
     headers: HeaderMap,
     Json(req): Json<PutSettingsRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
     require_admin(&state, &headers, admin_only_prompt).await?;
 
     let prompt = Prose::parse(&req.system_prompt).map_err(|rejected| {
@@ -93,7 +93,7 @@ pub async fn reset_settings(
     Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
     require_admin(&state, &headers, admin_only_prompt).await?;
 
     let tenant = ctx.subject_tenant_id();

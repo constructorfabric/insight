@@ -52,7 +52,7 @@ async fn export_report_inner(
 ) -> Result<Response<Body>, CanonicalError> {
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(state.config.reports.request_timeout_secs);
-    authorize_tenant_subject(state, &request.subject)?;
+    authorize_tenant_subject(state, ctx, &request.subject)?;
 
     let format = request.format;
     let recipe = tokio::time::timeout_at(

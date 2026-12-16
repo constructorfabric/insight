@@ -42,8 +42,8 @@ pub async fn explain_metric(
     headers: axum::http::HeaderMap,
     Json(req): Json<ExplainRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
-    if state.config.ai_assist.admin_only {
+    let settings = ensure_enabled(&state, &ctx)?;
+    if settings.ai_admin_only {
         require_admin(&state, &headers, admin_only_explain).await?;
     }
 

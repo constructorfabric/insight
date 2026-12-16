@@ -180,6 +180,12 @@ Schema changes and built-in definition reconciliation run only in the `migrate` 
 
 The service reads the gold, silver and identity relations and writes nothing there. Its only ClickHouse write is product-usage beacons into `product_usage.usage_events`, using ClickHouse asynchronous inserts; a failed write is logged and the beacon dropped, and with usage recording off the route answers 204 and records nothing.
 
+#### Feature Flags Are Per Tenant
+
+- [ ] `p2` - **ID**: `cpt-insightspec-constraint-analytics-tenant-settings`
+
+Three flags apply per tenant: `metricCatalog.tenantMetricsEnabled`, `aiAssist.enabled` and `aiAssist.adminOnly`. The install value is the default. The chart value `tenants[].settings` overrides it for one tenant. The service gets the overrides as `tenant_settings`, a JSON map keyed by tenant UUID, and resolves the flags for the tenant of the caller. The AI model and the AI keys apply to the whole install. When the install or one tenant turns AI assist on, the service does not start without the encryption key.
+
 #### Tenant Comes From the Signed Token
 
 - [ ] `p1` - **ID**: `cpt-insightspec-constraint-analytics-tenant-claim`
@@ -354,7 +360,7 @@ Build a prompt from the reading the client sends, the tenant's system prompt and
 
 ##### Responsibility boundaries
 
-Does not read the warehouse. Every route but its configuration answers 404 when the feature is off.
+Does not read the warehouse. Every route but its configuration answers 404 when the feature is off for the tenant of the caller (`cpt-insightspec-constraint-analytics-tenant-settings`).
 
 ##### Related components (by ID)
 

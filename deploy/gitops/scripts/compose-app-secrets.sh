@@ -378,15 +378,21 @@ AI_ASSIST_ADMIN_ONLY=$(yq -r '.analytics.aiAssist.adminOnly' "$VALUES")
 AI_ASSIST_MODEL=$(yq -r '.analytics.aiAssist.model // ""' "$VALUES")
 [ -n "$AI_ASSIST_MODEL" ] || AI_ASSIST_MODEL="claude-sonnet-5"
 AI_ASSIST_SECRET=$(yq -r '.analytics.aiAssist.credentialsSecret // ""' "$VALUES")
+# Tenant UUID -> overrides of the install values (tenants[].settings), as the
+# gear's JSON map with its key names. Empty ("{}") when no tenant sets one.
+ANALYTICS_TENANT_SETTINGS=$(yq -o=json -I=0 '[(.tenants // [])[] | select((.settings // {}) | length > 0) | {"key": .tenantId, "value": (.settings | (.. | select(tag == "!!map")) |= with_entries(.key |= (sub("^metricCatalog$"; "metric_catalog") | sub("^tenantMetricsEnabled$"; "tenant_metrics_enabled") | sub("^aiAssist$"; "ai_assist") | sub("^adminOnly$"; "admin_only"))))}] as $e | ($e | select(length > 0) | from_entries) // {}' "$VALUES")
+ANALYTICS_TENANT_SETTINGS_YAML=${ANALYTICS_TENANT_SETTINGS//\'/\'\'}
+# The install or one tenant turns AI assist on: analytics needs the keys.
+AI_ASSIST_ANYWHERE=$(yq -r '[.analytics.aiAssist.enabled == true, ((.tenants // [])[] | .settings.aiAssist.enabled == true)] | any' "$VALUES")
 for key in tokenEncryptionKey apiKey; do
   if [ -n "$(yq -r ".analytics.aiAssist.${key} // \"\"" "$VALUES")" ]; then
     echo "ERROR: analytics.aiAssist.${key} is set in $VALUES. Seal it in the Secret that analytics.aiAssist.credentialsSecret names." >&2
     exit 1
   fi
 done
-if [ "$AI_ASSIST_ENABLED" = "true" ]; then
+if [ "$AI_ASSIST_ANYWHERE" = "true" ]; then
   [ -n "$AI_ASSIST_SECRET" ] || {
-    echo "ERROR: analytics.aiAssist.enabled is true in $VALUES, but analytics.aiAssist.credentialsSecret is empty. Set it to the sealed Secret, for example insight-ai-assist." >&2
+    echo "ERROR: analytics.aiAssist.enabled or tenants[].settings.aiAssist.enabled is true in $VALUES, but analytics.aiAssist.credentialsSecret is empty. Set it to the sealed Secret, for example insight-ai-assist." >&2
     exit 1
   }
   for _ in $(seq 1 30); do
@@ -470,6 +476,9 @@ stringData:
   APP__gears__analytics__config__audit__retention_ms: "${AUDIT_RETENTION_MS}"
   APP__gears__analytics__config__audit__replication_factor: "${AUDIT_REPLICATION_FACTOR}"
 EOF
+  if [ "$ANALYTICS_TENANT_SETTINGS" != "{}" ]; then
+    echo "  APP__gears__analytics__config__tenant_settings: '${ANALYTICS_TENANT_SETTINGS_YAML}'"
+  fi
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 

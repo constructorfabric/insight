@@ -98,10 +98,18 @@ def test_each_ai_assist_key_has_one_source(
     assert _sources(_render(overrides)) == expected
 
 
-def test_ai_assist_off_gives_the_pod_no_keys(chart_dependencies: None) -> None:
-    found = _sources(_render(["--set", f"analytics.aiAssist.credentialsSecret={CREDENTIALS_SECRET}"]))
+def test_ai_assist_off_without_a_secret_gives_the_pod_no_keys(chart_dependencies: None) -> None:
+    assert _sources(_render([])) == {}, "a disabled AI assist must not read its keys"
 
-    assert found == {}, "a disabled AI assist must not read its keys"
+
+def test_ai_assist_off_at_install_reads_a_named_secret_as_optional(chart_dependencies: None) -> None:
+    documents = _render(["--set", f"analytics.aiAssist.credentialsSecret={CREDENTIALS_SECRET}"])
+    refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in _analytics_env(documents) if "valueFrom" in e}
+
+    assert refs[TOKEN_KEY] == {"name": CREDENTIALS_SECRET, "key": "token-encryption-key", "optional": True}, (
+        "a tenant can turn AI assist on, so the pod reads the key, and a missing Secret must not stop the pod"
+    )
+    assert refs[API_KEY] == {"name": CREDENTIALS_SECRET, "key": "api-key", "optional": True}
 
 
 def test_the_stand_key_is_optional_and_the_encryption_key_is_not(chart_dependencies: None) -> None:

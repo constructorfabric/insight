@@ -90,7 +90,7 @@ async fn an_unreachable_model_reads_as_busy_rather_than_broken() -> TestResult {
     Ok(())
 }
 
-fn snapshot() -> Value {
+pub(super) fn snapshot() -> Value {
     json!({
         "metric_key": "tasks.closed",
         "label": "Tasks closed",

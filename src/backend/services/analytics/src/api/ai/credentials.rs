@@ -22,7 +22,7 @@ pub async fn get_credential(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let row = load(&state, ctx.subject_tenant_id(), ctx.subject_id()).await?;
 
@@ -43,7 +43,7 @@ pub async fn put_credential(
     Extension(ctx): Extension<SecurityContext>,
     Json(req): Json<PutCredentialRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let token = ApiToken::parse(&req.token).map_err(|rejected| {
         AiError::invalid_argument()
@@ -104,7 +104,7 @@ pub async fn delete_credential(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     ai_credentials::Entity::delete_by_id((ctx.subject_tenant_id(), ctx.subject_id()))
         .exec(&state.db)

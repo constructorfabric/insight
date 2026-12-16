@@ -231,7 +231,12 @@ async fn authorize_metric_entity(
 ) -> Result<AuthorizedEntity, CanonicalError> {
     match entity {
         MetricDrilldownEntity::Tenant {} => {
-            authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)?;
+            authorize_tenant_metrics(
+                state
+                    .config
+                    .effective(ctx.subject_tenant_id())
+                    .tenant_metrics_enabled,
+            )?;
         }
         MetricDrilldownEntity::Unknown => {
             return Err(MetricError::invalid_argument()

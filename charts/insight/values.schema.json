@@ -263,10 +263,49 @@
     "identity":           { "$ref": "#/definitions/appService" },
     "frontend":           { "$ref": "#/definitions/appService" },
 
-    "observability": { "$ref": "#/definitions/observability" }
+    "observability": { "$ref": "#/definitions/observability" },
+
+    "tenants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "realm":             {},
+          "tenantId":          {},
+          "host":              {},
+          "displayName":       {},
+          "clientSecretEnv":   {},
+          "identityProviders": {},
+          "admins":            {},
+          "suspended":         {},
+          "settings":          { "$ref": "#/definitions/tenantSettings" }
+        }
+      }
+    }
   },
 
   "definitions": {
+    "tenantSettings": {
+      "description": "Per-tenant overrides of install values. A key that is not set keeps the install value.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "metricCatalog": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "tenantMetricsEnabled": { "type": "boolean" } }
+        },
+        "aiAssist": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled":   { "type": "boolean" },
+            "adminOnly": { "type": "boolean" }
+          }
+        }
+      }
+    },
     "clickhouseQuery": {
       "type": "object",
       "additionalProperties": false,

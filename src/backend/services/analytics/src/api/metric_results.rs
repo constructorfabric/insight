@@ -38,7 +38,7 @@ pub async fn query_metric_results(
     headers: HeaderMap,
     Json(req): Json<MetricResultsRequest>,
 ) -> Result<Json<MetricResultsResponse>, CanonicalError> {
-    authorize_tenant_request(&state, &req)?;
+    authorize_tenant_request(&state, &ctx, &req)?;
     let req = validate_request(&state.db, &ctx, req).await?;
     authorize_person_request(&state, &ctx, &headers, &req).await?;
     authorize_unattributed_request(&state, &headers, &req).await?;
@@ -162,10 +162,16 @@ fn peer_population(visibility_policy: VisibilityPolicy) -> PeerPopulation {
 
 fn authorize_tenant_request(
     state: &AppState,
+    ctx: &SecurityContext,
     req: &MetricResultsRequest,
 ) -> Result<(), CanonicalError> {
     if req.entity.is_tenant() {
-        authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)?;
+        authorize_tenant_metrics(
+            state
+                .config
+                .effective(ctx.subject_tenant_id())
+                .tenant_metrics_enabled,
+        )?;
     }
 
     Ok(())
