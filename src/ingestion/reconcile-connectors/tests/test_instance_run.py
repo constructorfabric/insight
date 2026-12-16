@@ -395,6 +395,7 @@ def test_the_required_fields_are_checked_in_the_secret_the_run_read(
     _, calls = run(source_id=source_id, stubs=stubs)
 
     assert [call for call in calls if call.startswith("RESULT")] == results
+    assert (run.state / "reads").read_text() == "2"
 
 
 @pytest.mark.parametrize(
