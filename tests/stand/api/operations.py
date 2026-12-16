@@ -226,8 +226,8 @@ CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
         # is inside the handler, so it is invisible here and asserted in
         # test_ingestion.py.
         "/v1/ingestion/intensity",
-        # Connector catalog. `.authenticated()` at the edge; the admin gate is
-        # inside the handler and asserted in test_connector_catalog.py.
+        # Connector catalog. The same admin gate as ingestion intensity, asserted in
+        # test_connector_catalog.py.
         "/v1/connector-catalog",
     )
 ) + tuple(

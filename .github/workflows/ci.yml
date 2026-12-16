@@ -186,8 +186,6 @@ jobs:
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
-      # The connectors service embeds the catalog. A change to a descriptor or a
-      # connector spec ships with the regenerated catalog.
       - name: Connector catalog is current
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_catalog.py --check

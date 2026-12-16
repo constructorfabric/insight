@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""Connector catalog generator: the list of predefined connectors for the portal.
-
-The generator reads every `descriptor.yaml` under `src/ingestion/connectors` and the
-config spec of each connector: `connector.yaml` for a nocode connector, and
-`source_*/spec.json` for a CDK connector. It writes
-`src/backend/services/connectors/connector-catalog.json`. The connectors service embeds
-that file and serves it at `GET /v1/connector-catalog`.
-
-Rules:
-  - The catalog does not show the fields that reconcile injects: `insight_tenant_id`,
-    `insight_source_id`, and the git-proxy fields of a descriptor with
-    `platform_config.git_proxy`. It also does not show the `operator_fields` of the
-    descriptor.
-  - A field that names a network address has `network: url` or `network: host`. The
-    descriptor lists these fields in `egress_fields`. The generator fails when a field
-    key ends in `_url`, `_host` or `_server`, or has `format: uri`, and the descriptor
-    does not list it.
-  - `ui_supported` is false, and `fields` is empty, when the spec uses a feature that a
-    flat form cannot show, or when the descriptor has `settings.fields`. A keyword that
-    the generator does not map and that is not in `DOCUMENTATION_KEYWORDS` is such a
-    feature.
-  - A connector with `secret.from_connector: X` is a bundled connector of X. It has no
-    entry of its own. The entry of X lists it in `bundled_connectors`.
-
-Usage: python3 scripts/ci/connector_catalog.py [--check] [--repo-root DIR]
-Exit:  0 when the catalog is written or current, 1 on an invalid connector or a stale file.
-"""
 
 from __future__ import annotations
 
@@ -52,8 +25,7 @@ GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_KEY_SUFFIXES = ("_url", "_host", "_server")
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
-# Keywords that a flat form can drop: they describe a value, but do not change the form.
-DOCUMENTATION_KEYWORDS = frozenset(
+IGNORED_KEYWORDS = frozenset(
     {
         "$schema",
         "title",
@@ -89,12 +61,10 @@ class _Input(BaseModel):
 
 
 class _Schema(_Input):
-    """A JSON Schema object. It keeps the keywords that it does not declare, so the generator can refuse them."""
-
     model_config = ConfigDict(frozen=True, extra="allow", populate_by_name=True)
 
     def unknown_keywords(self) -> list[str]:
-        return sorted(set(self.model_extra or {}) - DOCUMENTATION_KEYWORDS)
+        return sorted(set(self.model_extra or {}) - IGNORED_KEYWORDS)
 
 
 class _Combinators(_Schema):
@@ -246,7 +216,6 @@ def load_connector(repo_root: Path, descriptor_path: Path) -> Connector:
 
 
 def form_properties(connector: Connector) -> dict[str, Property]:
-    """The spec properties that an admin fills in: every property that reconcile does not inject."""
     descriptor = connector.descriptor
     injected = PLATFORM_FIELDS | (GIT_PROXY_FIELDS if descriptor.platform_config.git_proxy else frozenset())
     hidden = injected | frozenset(descriptor.operator_fields)
@@ -309,7 +278,6 @@ def _field_problem(field: Property) -> str | None:
 
 
 def unsupported_reason(connector: Connector) -> str | None:
-    """Why a flat form cannot show the connector, or None when it can."""
     if connector.descriptor.settings.fields:
         return "the descriptor has settings.fields"
     combinator = connector.spec.combinator()
@@ -363,7 +331,6 @@ def catalog_entry(connector: Connector, bundled: Iterable[str]) -> CatalogEntry:
 
 
 def main_connector(bundled: Connector, by_name: Mapping[str, Connector]) -> str:
-    """The main connector of `bundled`. Its form must give every field that `bundled` requires."""
     name = bundled.descriptor.name
     main_name = bundled.descriptor.secret.from_connector or ""
     main = by_name.get(main_name)
