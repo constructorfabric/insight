@@ -5,6 +5,9 @@ name: Functional K3s Smoke
 # 2. use the committed functional-ci gitops environment
 # 3. run deploy/gitops Makefile targets for bootstrap, sealing, L2, and L3
 # 4. dump Kubernetes/Helm diagnostics on failure
+#
+# INVARIANT: the smoke installs a PUBLISHED umbrella chart, never the tree
+# chart. Only a published chart pins images that exist and match its templates.
 
 on:
   workflow_dispatch:
@@ -14,28 +17,20 @@ on:
     paths:
       - ".github/workflows/functional-k3s.yml"
       - ".github/workflows/scripts/check-k3d-pin.py"
-  # Post-merge lane: the smoke deploys published images, so a pull request's
-  # unbuilt code cannot change its outcome — main is the cheapest place to
-  # prove the deploy surface. The check is not in the ruleset, so a plain
-  # paths filter can decide which pushes get a cluster; a push that skips
-  # reports nothing and blocks nothing.
+  # A chart or service change reaches the smoke through its publication: the
+  # run installs the chart version that the publish receipt names.
+  workflow_run:
+    workflows: ["Build images and release Helm"]
+    types: [completed]
+    branches: [main]
+  # A gitops change has no publication. It installs the chart version that the
+  # tree pins, which is the last published one. The check is not in the
+  # ruleset, so a push that skips reports nothing and blocks nothing.
   push:
     branches: [main]
-    # Everything the deploy reads: the gitops environment and the Makefile
-    # that drives it, the umbrella chart plus the service subcharts it
-    # packages, and this workflow. Service SOURCE is out — the smoke deploys
-    # published images, which reach the chart through a descriptor bump.
     paths:
       - "deploy/gitops/**"
-      - "charts/**"
-      - "src/backend/services/*/helm/**"
       - ".github/workflows/functional-k3s.yml"
-
-# A main run is the only proof that its own commit deploys — later pushes
-# queue behind it instead of cancelling it.
-concurrency:
-  group: functional-k3s-${{ github.ref }}
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -83,10 +78,53 @@ jobs:
       - name: Check the k3d pin
         run: python3 .github/workflows/scripts/check-k3d-pin.py
 
+  publication:
+    name: Published chart
+    # SAFETY: the branch filter matches a fork branch named main. Only a push or
+    # a dispatch in this repository writes a receipt that the smoke trusts.
+    if: |
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event)
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.chart.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows/scripts
+          persist-credentials: false
+
+      # INVARIANT: the version comes from the receipt. The trigger SHA precedes
+      # the release commit, so its Chart.yaml names the PREVIOUS release.
+      - name: Resolve the exact published chart
+        id: chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: .github/workflows/scripts/resolve-published-chart.sh "$RUN_ID" "$SOURCE_SHA"
+
   cluster-smoke:
     name: K3s GitOps Deploy
+    needs: publication
     # The cluster runs after the merge. A pull request only checks the k3d pin.
-    if: github.event_name != 'pull_request'
+    if: |
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && (github.event_name != 'workflow_run' || needs.publication.outputs.version != '')
+    # INVARIANT: the group is on this job, so a run that installs no chart never
+    # enters it. The group keeps one pending run, and a newer run replaces it.
+    # Each run installs the latest published chart, so the smoke proves the
+    # latest publication, not each one.
+    concurrency:
+      group: functional-k3s-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: 30
 
@@ -269,16 +307,17 @@ jobs:
           make -C deploy/gitops keycloak-realm ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
 
       - name: Deploy Insight via gitops Makefile
+        env:
+          PUBLISHED_VERSION: ${{ needs.publication.outputs.version }}
         run: |
           set -euo pipefail
-          helm dependency update charts/insight
-          INSIGHT_VERSION="$(yq -r '.version' charts/insight/Chart.yaml)"
+          INSIGHT_VERSION="${PUBLISHED_VERSION:-$(yq -r '.version' charts/insight/Chart.yaml)}"
+          echo "Installing the published chart ${INSIGHT_VERSION}"
           # 10m: the atomic wait now also covers Keycloak's first boot (DB
           # schema init) and the post-install keycloak-config-cli hook Job.
           make -C deploy/gitops deploy-app \
             ENV="${GITOPS_ENV}" \
             KUBE_CTX="${KUBE_CONTEXT}" \
-            CHART=../../charts/insight \
             INSIGHT_VERSION="${INSIGHT_VERSION}" \
             TIMEOUT=10m
 
