@@ -97,11 +97,11 @@ describe("ConnectorInstances", () => {
   });
 
   it.each([
-    { catalog: "loaded", status: 200 },
-    { catalog: "failed", status: 500 },
+    { catalog: "loaded", fails: false },
+    { catalog: "failed", fails: true },
   ])(
     "never shows a bundled instance as a row of its own when the catalog $catalog",
-    async ({ status }) => {
+    async ({ fails }) => {
       const listed = await listConnectorInstances();
       const bundled: ConnectorInstance = {
         ...listed[0]!,
@@ -112,11 +112,11 @@ describe("ConnectorInstances", () => {
           HttpResponse.json({ instances: [...listed, bundled] })
         )
       );
-      if (status !== 200)
+      if (fails)
         server.use(
           http.get(
             `${CONNECTORS_BASE}/connector-catalog`,
-            () => new HttpResponse(null, { status })
+            () => new HttpResponse(null, { status: 500 })
           )
         );
       renderSection();
