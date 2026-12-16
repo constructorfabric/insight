@@ -281,7 +281,7 @@ pub(crate) fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) ->
 
     router = OperationBuilder::get("/v1/ai/config")
         .operation_id("analytics_api.ai.config")
-        .summary("Whether this instance explains metrics with AI")
+        .summary("Whether AI explains metrics for the tenant of the caller")
         .authenticated()
         .no_license_required()
         .json_response_with_schema::<ai_dto::AiConfigResponse>(

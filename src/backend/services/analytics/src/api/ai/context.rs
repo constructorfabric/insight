@@ -32,7 +32,7 @@ pub async fn list_context(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let rows = visible_rows(&state, ctx.subject_tenant_id(), ctx.subject_id()).await?;
 
@@ -47,7 +47,7 @@ pub async fn create_context(
     headers: HeaderMap,
     Json(req): Json<CreateContextRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
     if req.scope == Scope::Tenant {
         require_admin(&state, &headers, admin_only_context).await?;
     }
@@ -110,7 +110,7 @@ pub async fn update_context(
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateContextRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let existing = writable_row(&state, &ctx, &headers, id).await?;
     let now = Utc::now();
@@ -151,7 +151,7 @@ pub async fn delete_context(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let existing = writable_row(&state, &ctx, &headers, id).await?;
 

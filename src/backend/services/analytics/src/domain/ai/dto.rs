@@ -140,13 +140,13 @@ impl std::fmt::Debug for ApiToken {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AiConfigResponse {
-    /// Whether this deployment offers AI explanations at all.
+    /// Whether the tenant of the caller has AI explanations.
     pub enabled: bool,
     /// The model explanations are asked of.
     pub model: String,
     /// The stand pays for explanations with its own key, so nobody stores one.
     pub stand_key: bool,
-    /// Only admins may ask for an explanation on this deployment.
+    /// Only admins of the tenant of the caller may ask for an explanation.
     pub admin_only: bool,
 }
 impl toolkit::api::api_dto::ResponseApiDto for AiConfigResponse {}

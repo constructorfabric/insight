@@ -35,6 +35,7 @@ impl Gear for AnalyticsApiGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
         let cfg: GearConfig = ctx.config()?;
         validate_reports_config(&cfg.reports)?;
+        validate_ai_assist_config(&cfg)?;
         crate::sql_explorer::validate_config(&cfg.mcp, &cfg.sql_api)?;
         let mcp = cfg.mcp.clone();
         let sql_api = cfg.sql_api.clone();
@@ -196,31 +197,37 @@ pub fn check_config(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
     }
     ExternalSourceRegistry::new(&cfg.external_sources)?;
     crate::sql_explorer::validate_config(&cfg.mcp, &cfg.sql_api)?;
-    if cfg.ai_assist.enabled {
-        if cfg.ai_assist.max_concurrent == 0 {
-            anyhow::bail!(
-                "gears.analytics.config.ai_assist.max_concurrent is 0, so no explain call \
-                 could ever run (set \
-                 APP__gears__analytics__config__ai_assist__max_concurrent to at least 1)"
-            );
-        }
-        if cfg.ai_assist.request_timeout_secs == 0 {
-            anyhow::bail!(
-                "gears.analytics.config.ai_assist.request_timeout_secs is 0, so every model \
-                 call would abort before it starts (set \
-                 APP__gears__analytics__config__ai_assist__request_timeout_secs to at least 1)"
-            );
-        }
-        cfg.ai_assist.encryption_key().map_err(|e| {
-            anyhow::anyhow!(
-                "gears.analytics.config.ai_assist is enabled but its \
-                 token_encryption_key is unusable: {e} (set \
-                 APP__gears__analytics__config__ai_assist__token_encryption_key \
-                 to base64 of 32 random bytes)"
-            )
-        })?;
-    }
+    validate_ai_assist_config(&cfg)?;
     validate_reports_config(&cfg.reports)?;
+    Ok(())
+}
+
+fn validate_ai_assist_config(cfg: &GearConfig) -> anyhow::Result<()> {
+    if !cfg.ai_enabled_anywhere() {
+        return Ok(());
+    }
+    if cfg.ai_assist.max_concurrent == 0 {
+        anyhow::bail!(
+            "gears.analytics.config.ai_assist.max_concurrent is 0, so no explain call \
+             could ever run (set \
+             APP__gears__analytics__config__ai_assist__max_concurrent to at least 1)"
+        );
+    }
+    if cfg.ai_assist.request_timeout_secs == 0 {
+        anyhow::bail!(
+            "gears.analytics.config.ai_assist.request_timeout_secs is 0, so every model \
+             call would abort before it starts (set \
+             APP__gears__analytics__config__ai_assist__request_timeout_secs to at least 1)"
+        );
+    }
+    cfg.ai_assist.encryption_key().map_err(|e| {
+        anyhow::anyhow!(
+            "gears.analytics.config.ai_assist is enabled but its \
+             token_encryption_key is unusable: {e} (set \
+             APP__gears__analytics__config__ai_assist__token_encryption_key \
+             to base64 of 32 random bytes)"
+        )
+    })?;
     Ok(())
 }
 
@@ -298,6 +305,19 @@ mod tests {
             "database_url": "mysql://h:3306/db",
             "clickhouse_url": "http://h:8123",
             "ai_assist": { "enabled": true },
+        }));
+        assert!(check_config(&c).is_err());
+    }
+
+    #[test]
+    fn check_config_errs_when_one_tenant_turns_ai_assist_on_without_a_usable_key() {
+        let c = cfg(json!({
+            "database_url": "mysql://h:3306/db",
+            "clickhouse_url": "http://h:8123",
+            "ai_assist": { "enabled": false },
+            "tenant_settings": {
+                "bbbbbbbb-0000-4000-8000-00000000000b": { "ai_assist": { "enabled": true } }
+            },
         }));
         assert!(check_config(&c).is_err());
     }

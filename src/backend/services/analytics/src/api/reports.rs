@@ -55,7 +55,7 @@ async fn build_preview(
     request: ReportPreviewRequest,
     deadline: tokio::time::Instant,
 ) -> Result<ReportPreviewResponse, CanonicalError> {
-    authorize_tenant_subject(state, &request.subject)?;
+    authorize_tenant_subject(state, ctx, &request.subject)?;
 
     let recipe = validate_preview(&state.db, ctx.subject_tenant_id(), request).await?;
     let _generation = export::acquire_generation(state, deadline).await?;
@@ -99,13 +99,19 @@ async fn build_preview(
 
 pub(super) fn authorize_tenant_subject(
     state: &AppState,
+    ctx: &SecurityContext,
     subject: &crate::domain::reports::dto::ReportSubject,
 ) -> Result<(), CanonicalError> {
     if matches!(
         subject,
         crate::domain::reports::dto::ReportSubject::Tenant {}
     ) {
-        authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)?;
+        authorize_tenant_metrics(
+            state
+                .config
+                .effective(ctx.subject_tenant_id())
+                .tenant_metrics_enabled,
+        )?;
     }
 
     Ok(())
