@@ -625,6 +625,11 @@ The script stops with an error when the Secret is missing, or when its
 `token-encryption-key` is not base64 of 32 bytes. A change to `enabled`,
 `adminOnly`, `model` or `credentialsSecret` restarts the analytics pods.
 
+To turn AI assist on for one tenant only, keep `analytics.aiAssist.enabled: false`
+and set `tenants[].settings.aiAssist.enabled: true` on that tenant. Do steps 1–3 and
+set `credentialsSecret` as above. A tenant can also set `aiAssist.adminOnly` and
+`metricCatalog.tenantMetricsEnabled`. See `tenants` in the chart `values.yaml`.
+
 Do not replace a `token-encryption-key` that is in use. Analytics then
 cannot read the API keys that people stored, and each person must paste
 theirs again. Do not put `tokenEncryptionKey` or

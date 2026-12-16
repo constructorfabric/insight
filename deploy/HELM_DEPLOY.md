@@ -334,6 +334,9 @@ tenants:                             # one Keycloak realm for each tenant (top l
     admins:                          # the admins of the tenant. A hook Job grants them `admin` on each install and upgrade
       - idp: "<IDP_ALIAS>"           # a provider alias of this tenant
         externalId: "<ADMIN_IDP_SUBJECT>"  # the value of the idpSubClaim of that provider for the person
+    # settings:                      # optional: overrides of install values for this tenant only
+    #   metricCatalog: { tenantMetricsEnabled: true }
+    #   aiAssist: { enabled: true, adminOnly: false }
 
 identityResolution:
   deploy: true                       # chart default — the authenticator's login-bootstrap resolve
@@ -486,6 +489,8 @@ The chart renders the realm of each tenant from `tenants` (Step 1). You write no
 The login page of the realm lists every identity provider of the tenant. It does not redirect to one provider. Each tenant has its own Keycloak users, so one e-mail in the providers of two tenants gives two users.
 
 A `github` provider has no ID token. Its `idp_sub` mapper reads the field `id` of the GitHub user profile. This number does not change when the user renames the account. Do not set `idpSubClaim: login` for GitHub: a user can change the login. A GitHub provider entry needs only `clientId` and `clientSecret` in `config`.
+
+`tenants[].settings` overrides three install values for one tenant: `metricCatalog.tenantMetricsEnabled`, `aiAssist.enabled` and `aiAssist.adminOnly`. A key that the tenant does not set keeps the install value. Another key stops the render. A change of settings does not restart analytics: run `kubectl rollout restart deploy/<release>-analytics`.
 
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 

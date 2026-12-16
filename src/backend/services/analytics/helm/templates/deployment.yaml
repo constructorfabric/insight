@@ -68,7 +68,7 @@ spec:
               protocol: TCP
             {{- end }}
           {{- $sqlExplorer := or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
-          {{- $aiAssistSecret := and .Values.aiAssist.enabled .Values.aiAssist.credentialsSecret }}
+          {{- $aiAssistSecret := .Values.aiAssist.credentialsSecret }}
           {{- $clickhouseLogin := include "insight-analytics.clickhouseLoginEnv" . }}
           {{- if or $sqlExplorer $aiAssistSecret $clickhouseLogin }}
           env:
@@ -95,6 +95,10 @@ spec:
                 secretKeyRef:
                   name: {{ $aiAssistSecret | quote }}
                   key: token-encryption-key
+                  {{- if not .Values.aiAssist.enabled }}
+                  # A tenant can turn AI assist on (tenants[].settings): the gear refuses to start without the key then.
+                  optional: true
+                  {{- end }}
             - name: APP__gears__analytics__config__ai_assist__api_key
               valueFrom:
                 secretKeyRef:

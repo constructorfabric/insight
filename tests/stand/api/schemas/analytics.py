@@ -36,8 +36,8 @@ class AiConfigResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    admin_only: bool = Field(..., description='Only admins may ask for an explanation on this deployment.')
-    enabled: bool = Field(..., description='Whether this deployment offers AI explanations at all.')
+    admin_only: bool = Field(..., description='Only admins of the tenant of the caller may ask for an explanation.')
+    enabled: bool = Field(..., description='Whether the tenant of the caller has AI explanations.')
     model: str = Field(..., description='The model explanations are asked of.')
     stand_key: bool = Field(..., description='The stand pays for explanations with its own key, so nobody stores one.')
 
