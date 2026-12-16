@@ -39,6 +39,7 @@ async fn an_upgrade_keeps_every_row_and_each_tenant_reads_only_its_own() -> R {
 async fn upgrade(db: &DatabaseConnection) -> R {
     let before = u32::try_from(Migrator::migrations().len() - 1)?;
     Migrator::up(db, Some(before)).await?;
+    open_under_alias(db).await?;
     for (tenant, key) in [
         (None, "shared"),
         (Some(TENANT_A), "only_a"),
@@ -85,6 +86,16 @@ async fn upgrade(db: &DatabaseConnection) -> R {
             !listed.contains(&other.to_owned()),
             "{reader}: must not read the row of the other tenant"
         );
+    }
+    Ok(())
+}
+
+// WORKAROUND: the service reads these tables under an alias. After an aliased first
+// open, MariaDB skips the generated-column rewrite on RENAME COLUMN (error 1054).
+async fn open_under_alias(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    for table in ["metric_sources", "metric_definitions"] {
+        db.execute_unprepared(&format!("SELECT COUNT(*) FROM {table} AS aliased"))
+            .await?;
     }
     Ok(())
 }
