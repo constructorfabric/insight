@@ -46,26 +46,7 @@ const compiles = (pattern) => {
 console.log(JSON.stringify(patterns.map(compiles)));
 """
 IGNORED_KEYWORDS = frozenset(
-    {
-        "$schema",
-        "title",
-        "description",
-        "examples",
-        "order",
-        "type",
-        "properties",
-        "required",
-        "additionalProperties",
-        "minLength",
-        "maxLength",
-        "minimum",
-        "maximum",
-        "exclusiveMinimum",
-        "exclusiveMaximum",
-        "minItems",
-        "maxItems",
-        "uniqueItems",
-    }
+    {"$schema", "title", "description", "examples", "order", "type", "properties", "required", "additionalProperties"}
 )
 
 Network = Literal["url", "host"]

@@ -854,44 +854,14 @@
     {
       "area": "git",
       "bundled_connectors": [],
-      "fields": [
-        {
-          "default": null,
-          "description": "Personal access token or GitHub App installation token with BOTH\n`read:org` and `user:email` (or `read:user`).\n\n`user:email` is not optional: GitHub validates the whole GraphQL\ndocument up front and rejects it outright when the token cannot read\nthe `email` field, so a `read:org`-only token collects nothing at all\nrather than returning members with null emails.\n",
-          "format": null,
-          "items": null,
-          "key": "github_token",
-          "network": null,
-          "order": 2,
-          "pattern": null,
-          "required": true,
-          "secret": true,
-          "title": "GitHub Token",
-          "type": "string"
-        },
-        {
-          "default": null,
-          "description": "GitHub organization logins whose members form the directory.",
-          "format": null,
-          "items": "string",
-          "key": "github_organizations",
-          "min_items": 1,
-          "network": null,
-          "order": 3,
-          "pattern": null,
-          "required": true,
-          "secret": false,
-          "title": "Organizations",
-          "type": "array"
-        }
-      ],
+      "fields": [],
       "name": "github-directory",
       "readme": "src/ingestion/connectors/git/github-directory/README.md",
       "schedule": [
         "30 * * * *"
       ],
       "title": "GitHub Directory",
-      "ui_supported": true
+      "ui_supported": false
     },
     {
       "area": "git",

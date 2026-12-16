@@ -294,6 +294,26 @@ def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path:
         pytest.param(
             {"example_b": Property(type="array", items=Items(type="string", enum=["a"]))}, {}, {}, id="enum in items"
         ),
+        pytest.param({"example_b": Property(type="integer", exclusiveMinimum=0)}, {}, {}, id="exclusiveMinimum"),
+        pytest.param({"example_b": Property(type="integer", exclusiveMaximum=9)}, {}, {}, id="exclusiveMaximum"),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string"), uniqueItems=True)},
+            {},
+            {},
+            id="uniqueItems",
+        ),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string", minLength=1))},
+            {},
+            {},
+            id="minLength in items",
+        ),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string", maxLength=9))},
+            {},
+            {},
+            id="maxLength in items",
+        ),
         pytest.param(
             {},
             {"if": {"required": ["example_a"]}, "then": {"required": ["example_b"]}},
@@ -330,7 +350,7 @@ def test_documentation_keywords_keep_the_form(tmp_path: Path) -> None:
     properties = {
         "example_a": Property(type="string", examples=["example"], minLength=1, maxLength=64),
         "example_b": Property(type="integer", minimum=1, maximum=100),
-        "example_c": Property(type="array", items=Items(type="string", minLength=1), minItems=1, uniqueItems=True),
+        "example_c": Property(type="array", items=Items(type="string"), minItems=1, maxItems=9),
     }
     connection = spec(
         properties,
