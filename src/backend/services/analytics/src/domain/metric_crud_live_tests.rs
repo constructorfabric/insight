@@ -339,7 +339,7 @@ async fn a_builtin_metric_key(db: &DatabaseConnection) -> Result<String, sea_orm
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
             "SELECT metric_key FROM metric_definitions \
-             WHERE origin = 'builtin' AND tenant_id IS NULL LIMIT 1",
+             WHERE origin = 'builtin' AND insight_tenant_id IS NULL LIMIT 1",
         ))
         .await?
         .ok_or_else(|| sea_orm::DbErr::Custom("no seeded builtin definitions".to_owned()))?;

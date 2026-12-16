@@ -50,8 +50,8 @@ pub async fn load_capabilities(
          INNER JOIN metric_sources s ON s.id = m.source_id \
          WHERE d.metric_key IN ({placeholders}) \
            AND d.id = COALESCE( \
-               (SELECT td.id FROM metric_definitions td WHERE td.metric_key = d.metric_key AND td.tenant_id = ? LIMIT 1), \
-               (SELECT pd.id FROM metric_definitions pd WHERE pd.metric_key = d.metric_key AND pd.tenant_id IS NULL LIMIT 1) \
+               (SELECT td.id FROM metric_definitions td WHERE td.metric_key = d.metric_key AND td.insight_tenant_id = ? LIMIT 1), \
+               (SELECT pd.id FROM metric_definitions pd WHERE pd.metric_key = d.metric_key AND pd.insight_tenant_id IS NULL LIMIT 1) \
            ) \
            AND d.is_enabled = TRUE AND d.schema_status = 'ok' \
            AND m.is_enabled = TRUE AND s.is_enabled = TRUE \

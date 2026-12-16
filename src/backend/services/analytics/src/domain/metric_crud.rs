@@ -423,7 +423,7 @@ async fn insert_graph<C: ConnectionTrait>(
     conn.execute_raw(Statement::from_sql_and_values(
         conn.get_database_backend(),
         "INSERT INTO metric_sources \
-            (id, tenant_id, source_key, source_kind, source_ref, observation_sql, origin, is_enabled, schema_status) \
+            (id, insight_tenant_id, source_key, source_kind, source_ref, observation_sql, origin, is_enabled, schema_status) \
          VALUES (?, ?, ?, 'custom_observation_sql', ?, ?, 'custom', TRUE, 'unchecked')",
         [
             uuid_value(source_id),
@@ -473,7 +473,7 @@ async fn insert_graph<C: ConnectionTrait>(
     conn.execute_raw(Statement::from_sql_and_values(
         conn.get_database_backend(),
         "INSERT INTO metric_definitions \
-            (id, tenant_id, metric_key, label, short_label, subject, description, explanation, unit, \
+            (id, insight_tenant_id, metric_key, label, short_label, subject, description, explanation, unit, \
              format, direction, entity_type, computation_type, scale, transform_multiplier, \
              transform_offset, transform_clamp_min, transform_clamp_max, peer_cohort_key, \
              origin, is_enabled, schema_status) \
@@ -611,7 +611,7 @@ pub async fn list_custom_metrics(
         db.get_database_backend(),
         "SELECT metric_key, label, subject, computation_type, entity_type \
          FROM metric_definitions \
-         WHERE origin = 'custom' AND tenant_id = ? \
+         WHERE origin = 'custom' AND insight_tenant_id = ? \
          ORDER BY metric_key \
          LIMIT ?",
         [uuid_value(tenant_id), Value::from(MAX_LIST_METRICS as u64)],
@@ -772,7 +772,7 @@ async fn fetch_definition_row<C: ConnectionTrait>(
             CAST(transform_clamp_max AS DOUBLE) AS transform_clamp_max, \
             peer_cohort_key \
          FROM metric_definitions \
-         WHERE origin = 'custom' AND tenant_id = ? AND metric_key = ?",
+         WHERE origin = 'custom' AND insight_tenant_id = ? AND metric_key = ?",
         [uuid_value(tenant_id), Value::from(metric_key)],
     ))
     .one(conn)
@@ -898,7 +898,7 @@ async fn metric_exists<C: ConnectionTrait>(
     exists(
         conn,
         "SELECT 1 AS one FROM metric_definitions \
-         WHERE origin = 'custom' AND tenant_id = ? AND metric_key = ? LIMIT 1",
+         WHERE origin = 'custom' AND insight_tenant_id = ? AND metric_key = ? LIMIT 1",
         vec![uuid_value(tenant_id), Value::from(metric_key)],
     )
     .await
@@ -912,7 +912,7 @@ async fn source_exists<C: ConnectionTrait>(
     exists(
         conn,
         "SELECT 1 AS one FROM metric_sources \
-         WHERE origin = 'custom' AND tenant_id = ? AND source_key = ? LIMIT 1",
+         WHERE origin = 'custom' AND insight_tenant_id = ? AND source_key = ? LIMIT 1",
         vec![uuid_value(tenant_id), Value::from(source_key)],
     )
     .await

@@ -18,7 +18,7 @@ use crate::domain::metric_definitions::definition::{
 #[derive(Debug, FromQueryResult)]
 struct DefinitionRow {
     definition_id: Uuid,
-    tenant_id: Option<Uuid>,
+    insight_tenant_id: Option<Uuid>,
     metric_key: String,
     label: String,
     short_label: Option<String>,
@@ -215,7 +215,7 @@ async fn fetch_definition_rows(
     let sql = format!(
         "SELECT \
             d.id AS definition_id, \
-            d.tenant_id AS tenant_id, \
+            d.insight_tenant_id AS insight_tenant_id, \
             d.metric_key AS metric_key, \
             d.label AS label, \
             d.short_label AS short_label, \
@@ -237,7 +237,7 @@ async fn fetch_definition_rows(
             d.schema_status AS definition_schema_status \
          FROM metric_definitions d \
          WHERE d.metric_key IN ({placeholders}) \
-           AND (d.tenant_id IS NULL OR d.tenant_id = ?)"
+           AND (d.insight_tenant_id IS NULL OR d.insight_tenant_id = ?)"
     );
 
     let mut values = metric_keys.iter().map(Value::from).collect::<Vec<_>>();
@@ -387,13 +387,19 @@ fn select_available_row(
     rows: Vec<DefinitionRow>,
     inputs: &HashMap<Uuid, ClassifiedInputs>,
 ) -> Result<Option<DefinitionRow>, CanonicalError> {
-    let tenant_rows = rows.iter().filter(|row| row.tenant_id.is_some()).count();
+    let tenant_rows = rows
+        .iter()
+        .filter(|row| row.insight_tenant_id.is_some())
+        .count();
     if tenant_rows > 1 {
         return Err(config_error(&format!(
             "multiple tenant metric definitions for {metric_key}"
         )));
     }
-    let product_rows = rows.iter().filter(|row| row.tenant_id.is_none()).count();
+    let product_rows = rows
+        .iter()
+        .filter(|row| row.insight_tenant_id.is_none())
+        .count();
     if product_rows > 1 {
         return Err(config_error(&format!(
             "multiple product metric definitions for {metric_key}"
@@ -401,7 +407,7 @@ fn select_available_row(
     }
 
     let mut candidates = rows;
-    candidates.sort_by_key(|row| row.tenant_id.is_none());
+    candidates.sort_by_key(|row| row.insight_tenant_id.is_none());
 
     for row in candidates {
         if matches!(
@@ -905,7 +911,7 @@ mod tests {
     ) -> DefinitionRow {
         DefinitionRow {
             definition_id: Uuid::now_v7(),
-            tenant_id: tenant,
+            insight_tenant_id: tenant,
             metric_key: metric_key.to_owned(),
             label: "Label".to_owned(),
             short_label: None,

@@ -105,7 +105,7 @@ impl toolkit::api::api_dto::ResponseApiDto for MetricDefinitionListResponse {}
 #[derive(Debug, FromQueryResult)]
 struct ListingRow {
     definition_id: Uuid,
-    tenant_id: Option<Uuid>,
+    insight_tenant_id: Option<Uuid>,
     metric_key: String,
     entity_type: String,
     label: String,
@@ -170,7 +170,7 @@ fn select_rows(rows: Vec<ListingRow>, tenant_metrics_enabled: bool) -> Vec<Listi
     }
     let mut selected = Vec::with_capacity(grouped.len());
     for (_, mut candidates) in grouped {
-        candidates.sort_by_key(|row| row.tenant_id.is_none());
+        candidates.sort_by_key(|row| row.insight_tenant_id.is_none());
         let row = candidates.remove(0);
         if row.entity_type != "tenant" || tenant_metrics_enabled {
             selected.push(row);
@@ -316,7 +316,7 @@ async fn fetch_listing_rows(
         db.get_database_backend(),
         "SELECT \
             d.id AS definition_id, \
-            d.tenant_id AS tenant_id, \
+            d.insight_tenant_id AS insight_tenant_id, \
             d.metric_key AS metric_key, \
             d.entity_type AS entity_type, \
             d.label AS label, \
@@ -334,7 +334,7 @@ async fn fetch_listing_rows(
             d.first_observed_date AS first_observed_date, \
             d.last_observed_date AS last_observed_date \
          FROM metric_definitions d \
-         WHERE d.tenant_id IS NULL OR d.tenant_id = ? \
+         WHERE d.insight_tenant_id IS NULL OR d.insight_tenant_id = ? \
          ORDER BY d.metric_key",
         [Value::Bytes(Some(tenant_id.as_bytes().to_vec()))],
     ))
@@ -361,10 +361,10 @@ fn config_error(metric_key: &str, field: &str, value: &str) -> CanonicalError {
 mod tests {
     use super::*;
 
-    fn row(metric_key: &str, tenant_id: Option<Uuid>, label: &str) -> ListingRow {
+    fn row(metric_key: &str, tenant: Option<Uuid>, label: &str) -> ListingRow {
         ListingRow {
             definition_id: Uuid::now_v7(),
-            tenant_id,
+            insight_tenant_id: tenant,
             metric_key: metric_key.to_owned(),
             entity_type: "person".to_owned(),
             label: label.to_owned(),

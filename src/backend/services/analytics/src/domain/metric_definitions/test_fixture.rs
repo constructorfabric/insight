@@ -23,7 +23,7 @@ impl DrilldownFixture {
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             "INSERT INTO metric_sources \
-                (id, tenant_id, source_key, source_kind, source_ref, evidence_ref, origin, \
+                (id, insight_tenant_id, source_key, source_kind, source_ref, evidence_ref, origin, \
                  schema_status, evidence_schema_status) \
              VALUES (?, ?, ?, 'managed_observation', ?, ?, 'custom', 'ok', 'ok')",
             [
@@ -67,7 +67,7 @@ impl DrilldownFixture {
     pub(crate) async fn delete(self, db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            "DELETE FROM metric_definitions WHERE tenant_id = ?",
+            "DELETE FROM metric_definitions WHERE insight_tenant_id = ?",
             [uuid_value(self.tenant_id)],
         ))
         .await?;
@@ -156,7 +156,7 @@ async fn insert_definitions(
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
             "INSERT INTO metric_definitions \
-                (id, tenant_id, metric_key, label, format, direction, entity_type, \
+                (id, insight_tenant_id, metric_key, label, format, direction, entity_type, \
                  computation_type, origin, schema_status, peer_cohort_key) \
              VALUES (?, ?, ?, ?, 'integer', 'higher_is_better', 'person', \
                      'sum', 'custom', 'ok', 'org_unit')",

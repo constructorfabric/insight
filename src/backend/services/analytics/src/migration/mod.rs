@@ -3,6 +3,7 @@ pub(crate) mod feedback_schema;
 mod m20261014_000001_drop_unread_catalog_tables;
 mod m20261030_000001_baseline;
 mod m20261124_000001_drop_saved_queries;
+mod m20261216_000001_insight_tenant_id;
 
 use insight_migration::squash;
 use sea_orm_migration::prelude::*;
@@ -19,6 +20,7 @@ impl MigratorTrait for Migrator {
             m20261014_000001_drop_unread_catalog_tables::Migration,
         ));
         migrations.push(Box::new(m20261124_000001_drop_saved_queries::Migration));
+        migrations.push(Box::new(m20261216_000001_insight_tenant_id::Migration));
         migrations
     }
 }
@@ -70,6 +72,11 @@ mod tests {
             names.get(squashed.len() + 2),
             Some(&"m20261124_000001_drop_saved_queries")
         );
+        assert_eq!(
+            names.get(squashed.len() + 3),
+            Some(&"m20261216_000001_insight_tenant_id")
+        );
+        assert_eq!(names.len(), squashed.len() + 4);
     }
 
     #[test]

@@ -79,7 +79,7 @@ def _require_clean_ignore(cur: pymysql.cursors.Cursor, rows: int) -> None:
     """Check that `INSERT IGNORE` ignored only what it was meant to.
 
     The IGNORE exists for exactly one reason: `SELECT *` carries the generated
-    `tenant_id_sentinel` across, no statement may assign a generated column, and
+    `insight_tenant_id_sentinel` across, no statement may assign a generated column, and
     IGNORE is what demotes that refusal to a warning so the engine recomputes
     the value instead. It is a blunt instrument though — it would just as
     happily turn a duplicate key or a truncated value into a warning and skip
@@ -177,18 +177,18 @@ def _clone_children(cur: pymysql.cursors.Cursor, table: str, src: bytes, dst: by
 #: runtime.
 #:
 #: `AS SELECT` rather than `LIKE`: it materialises the generated
-#: `tenant_id_sentinel` as an ordinary column, which is what lets the row go back
+#: `insight_tenant_id_sentinel` as an ordinary column, which is what lets the row go back
 #: with a bare `SELECT *`. `LIKE` would carry the column's GENERATED attribute
 #: over and the staging INSERT would be the statement that failed instead.
 #:
 #: `INSERT IGNORE` because even materialised, `SELECT *` still offers a value for
 #: the target's generated column, and only IGNORE demotes the refusal to a
-#: warning and lets the engine recompute it from the new `tenant_id`.
+#: warning and lets the engine recompute it from the new `insight_tenant_id`.
 #: `_require_clean_ignore` then checks that nothing ELSE was ignored.
 _OVERRIDE_DROP = "DROP TEMPORARY TABLE IF EXISTS seed_definition_override"
 _OVERRIDE_STAGE = (
     "CREATE TEMPORARY TABLE seed_definition_override AS "
-    "SELECT * FROM metric_definitions WHERE tenant_id IS NULL ORDER BY metric_key LIMIT 1"
+    "SELECT * FROM metric_definitions WHERE insight_tenant_id IS NULL ORDER BY metric_key LIMIT 1"
 )
 _OVERRIDE_SOURCE = "SELECT id, metric_key, updated_at FROM seed_definition_override"
 #: `updated_at` is re-set to the source's own value: `AS SELECT` carries the
@@ -201,7 +201,7 @@ OVERRIDE_LABEL = "Stand tenant override"
 
 _OVERRIDE_APPLY = (
     "UPDATE seed_definition_override "
-    "SET id = %s, tenant_id = %s, label = %s, origin = 'custom', updated_at = %s"
+    "SET id = %s, insight_tenant_id = %s, label = %s, origin = 'custom', updated_at = %s"
 )
 #: REPLACE's delete half, on its own. The FK from either child table is
 #: ON DELETE CASCADE, so this clears the previous run's children as well —

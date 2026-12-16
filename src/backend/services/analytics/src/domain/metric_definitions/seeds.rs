@@ -85,7 +85,7 @@ async fn upsert_source(
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "INSERT INTO metric_sources \
-            (id, tenant_id, source_key, source_kind, source_ref, evidence_ref, origin, is_enabled) \
+            (id, insight_tenant_id, source_key, source_kind, source_ref, evidence_ref, origin, is_enabled) \
          VALUES (?, NULL, ?, ?, ?, ?, 'builtin', TRUE) \
          ON DUPLICATE KEY UPDATE \
             source_kind = VALUES(source_kind), \
@@ -109,7 +109,7 @@ async fn upsert_metric(db: &impl ConnectionTrait, metric: &MetricSeed) -> Result
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "INSERT INTO metric_definitions \
-            (id, tenant_id, metric_key, label, short_label, subject, description, explanation, unit, format, direction, entity_type, \
+            (id, insight_tenant_id, metric_key, label, short_label, subject, description, explanation, unit, format, direction, entity_type, \
              computation_type, scale, transform_multiplier, transform_offset, transform_clamp_min, \
              transform_clamp_max, peer_cohort_key, denominator_aggregation, origin, is_enabled) \
          VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'builtin', TRUE) \
@@ -264,7 +264,7 @@ async fn disable_missing_builtin_rows(db: &DatabaseConnection) -> Result<(), DbE
     disable_missing(
         db,
         "UPDATE metric_definitions SET is_enabled = FALSE \
-         WHERE tenant_id IS NULL AND origin = 'builtin' AND is_enabled = TRUE",
+         WHERE insight_tenant_id IS NULL AND origin = 'builtin' AND is_enabled = TRUE",
         "metric_key",
         &metric_keys,
     )
@@ -277,7 +277,7 @@ async fn disable_missing_builtin_rows(db: &DatabaseConnection) -> Result<(), DbE
     disable_missing(
         db,
         "UPDATE metric_sources SET is_enabled = FALSE \
-         WHERE tenant_id IS NULL AND origin = 'builtin' AND is_enabled = TRUE",
+         WHERE insight_tenant_id IS NULL AND origin = 'builtin' AND is_enabled = TRUE",
         "source_key",
         &source_keys,
     )
@@ -338,7 +338,7 @@ async fn disable_missing(
 async fn fetch_source_id(db: &impl ConnectionTrait, source_key: &str) -> Result<Uuid, DbErr> {
     fetch_uuid(
         db,
-        "SELECT id FROM metric_sources WHERE tenant_id IS NULL AND source_key = ?",
+        "SELECT id FROM metric_sources WHERE insight_tenant_id IS NULL AND source_key = ?",
         &[Value::from(source_key)],
         source_key,
     )
@@ -376,7 +376,7 @@ async fn fetch_source_dimension_id(
 async fn fetch_metric_id(db: &impl ConnectionTrait, metric_key: &str) -> Result<Uuid, DbErr> {
     fetch_uuid(
         db,
-        "SELECT id FROM metric_definitions WHERE tenant_id IS NULL AND metric_key = ?",
+        "SELECT id FROM metric_definitions WHERE insight_tenant_id IS NULL AND metric_key = ?",
         &[Value::from(metric_key)],
         metric_key,
     )

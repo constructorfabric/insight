@@ -93,8 +93,8 @@ mariadb:
       note: NULL marks the built-in admin role. The nil UUID marks a custom role with no owner.
 
     # analytics
-    - {database: analytics, table: metric_sources, class: builtin, column: tenant_id, types: [binary(16) NULL]}
-    - {database: analytics, table: metric_definitions, class: builtin, column: tenant_id, types: [binary(16) NULL]}
+    - {database: analytics, table: metric_sources, class: builtin, column: insight_tenant_id, types: [binary(16) NULL]}
+    - {database: analytics, table: metric_definitions, class: builtin, column: insight_tenant_id, types: [binary(16) NULL]}
     - {database: analytics, table: metric_source_measures, class: child, parent: analytics.metric_sources}
     - {database: analytics, table: metric_source_dimensions, class: child, parent: analytics.metric_sources}
     - database: analytics

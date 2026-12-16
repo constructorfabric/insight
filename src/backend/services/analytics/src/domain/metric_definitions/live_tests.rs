@@ -32,7 +32,7 @@ async fn a_product_metric_key(db: &DatabaseConnection) -> Result<String, sea_orm
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            "SELECT metric_key FROM metric_definitions WHERE tenant_id IS NULL LIMIT 1",
+            "SELECT metric_key FROM metric_definitions WHERE insight_tenant_id IS NULL LIMIT 1",
         ))
         .await?
         .ok_or_else(|| sea_orm::DbErr::Custom("no seeded product definitions".to_owned()))?;
@@ -49,7 +49,7 @@ async fn insert_definition(
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "INSERT INTO metric_definitions \
-            (id, tenant_id, metric_key, label, format, direction, entity_type, computation_type, origin) \
+            (id, insight_tenant_id, metric_key, label, format, direction, entity_type, computation_type, origin) \
          VALUES (?, ?, ?, ?, 'integer', 'higher_is_better', 'person', 'sum', 'custom')",
         [
             Value::Bytes(Some(id.as_bytes().to_vec())),
