@@ -117,3 +117,14 @@ def test_every_workflow_that_is_not_a_reconcile_run_keeps_the_ingestion_rules(
     assert "object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'}" in ingestion[0]
     policy = chart["ValidatingAdmissionPolicy", "contract-connectors-workflows.default"]["spec"]
     assert {"name": "template", "expression": "object.spec.?workflowTemplateRef.orValue({})"} in policy["variables"]
+
+
+def test_every_reconcile_pod_reads_the_connector_secrets_namespace(chart: dict[tuple[str, str], dict]) -> None:
+    pods = {INSTANCE: chart[INSTANCE]["spec"], TICK: chart[TICK]["spec"]["workflowSpec"]}
+
+    for kind, pod in pods.items():
+        (run,) = pod["templates"]
+        assert run["container"]["command"][-1].endswith("reconcile-connectors/main.sh"), kind
+        assert {"name": "CONNECTOR_SECRETS_NAMESPACE", "value": "contract-connector-secrets"} in run["container"][
+            "env"
+        ], f"{kind} should read the connector Secrets of its release"
