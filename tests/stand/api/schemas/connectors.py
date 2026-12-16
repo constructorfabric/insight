@@ -20,6 +20,13 @@ class CancelRequest(BaseModel):
     execution_started_at: AwareDatetime
 
 
+class FieldType(StrEnum):
+    string = 'string'
+    integer = 'integer'
+    boolean = 'boolean'
+    array = 'array'
+
+
 class Grain(StrEnum):
     """
     Bucket width. The set is closed and validated server-side: the view is a
@@ -39,8 +46,18 @@ class IngestionPoint(BaseModel):
     rows: int = Field(..., ge=0)
 
 
+class ItemType(StrEnum):
+    string = 'string'
+    integer = 'integer'
+
+
 class LockWaitKind(StrEnum):
     lock = 'lock'
+
+
+class Network(StrEnum):
+    url = 'url'
+    host = 'host'
 
 
 class PendingReason(StrEnum):
@@ -171,6 +188,24 @@ class AppliedSchedule(BaseModel):
     timezone: str | None = Field(None, description="Absent when the `CronWorkflow` uses the Argo controller's timezone.")
 
 
+class CatalogField(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    default: Any | None = None
+    description: str | None = None
+    format: str | None = None
+    items: ItemType | None = None
+    key: str
+    network: Network | None = None
+    order: int | None = None
+    pattern: str | None = None
+    required: bool
+    secret: bool
+    title: str | None = None
+    type: FieldType
+
+
 class IngestionIntensityResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -267,6 +302,28 @@ class ScheduleResponse(BaseModel):
     source_id: str
     status: ScheduleStatus | None = None
     suspension: SuspensionState | None = None
+
+
+class CatalogEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    area: str
+    bundled_connectors: list[str]
+    fields: list[CatalogField]
+    name: str
+    readme: str | None = None
+    schedule: list[str]
+    title: str
+    ui_supported: bool
+    version: str
+
+
+class ConnectorCatalog(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    connectors: list[CatalogEntry]
 
 
 class HealthScheduleRequest(BaseModel):

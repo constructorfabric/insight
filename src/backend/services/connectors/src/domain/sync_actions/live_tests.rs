@@ -222,6 +222,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
             cluster,
             db: db.clone(),
         }),
+        Arc::new(crate::domain::connector_catalog::load(false)?),
     );
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
@@ -323,6 +324,7 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
             cluster,
             db: db.clone(),
         }),
+        Arc::new(crate::domain::connector_catalog::load(false)?),
     );
 
     warehouse.add(handlers::provide([Configured {
@@ -411,6 +413,7 @@ async fn a_suspended_tenant_gets_paused_and_another_tenant_starts_its_sync() -> 
             cluster,
             db: db.clone(),
         }),
+        Arc::new(crate::domain::connector_catalog::load(false)?),
     );
 
     warehouse.add(handlers::provide([Configured {
