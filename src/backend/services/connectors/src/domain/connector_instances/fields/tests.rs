@@ -7,18 +7,19 @@ type R = Result<(), Box<dyn std::error::Error>>;
 
 const TOKEN: &str = "example-secret-token";
 
+fn field(key: &str, kind: &str, required: bool, extra: Value) -> Value {
+    let mut field = json!({
+        "key": key, "title": null, "description": null, "type": kind, "items": null,
+        "required": required, "secret": false, "default": null, "order": null,
+        "format": null, "pattern": null, "network": null
+    });
+    if let (Some(field), Value::Object(extra)) = (field.as_object_mut(), extra) {
+        field.extend(extra);
+    }
+    field
+}
+
 fn entry() -> Result<CatalogEntry, serde_json::Error> {
-    let field = |key: &str, kind: &str, required: bool, extra: Value| {
-        let mut field = json!({
-            "key": key, "title": null, "description": null, "type": kind, "items": null,
-            "required": required, "secret": false, "default": null, "order": null,
-            "format": null, "pattern": null, "network": null
-        });
-        if let (Some(field), Value::Object(extra)) = (field.as_object_mut(), extra) {
-            field.extend(extra);
-        }
-        field
-    };
     serde_json::from_value(json!({
         "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
         "schedule": [], "ui_supported": true, "bundled_connectors": [],
@@ -33,6 +34,7 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
             field("example_start_date", "string", false, json!({"format": "date"})),
             field("example_domain", "string", false,
                   json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
+            field("example_filter", "string", false, json!({})),
         ]
     }))
 }
@@ -288,6 +290,35 @@ fn every_pattern_of_the_catalog_can_be_checked() -> R {
                     .map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_text_field_refuses_text_that_reconcile_reads_as_a_list_or_an_object() -> R {
+    for (key, text) in [
+        ("example_filter", r#"["example-org"]"#),
+        ("example_filter", " {\"key\": 1}\n"),
+        ("example_token", "[]"),
+        ("example_token", r#"{"token": "example"}"#),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), json!(text));
+
+        assert_eq!(problems(&raw)?, [key], "{key}={text:?}");
+    }
+    for text in [
+        "123",
+        "true",
+        "null",
+        r#""quoted""#,
+        "[example",
+        "{example}",
+    ] {
+        let mut raw = complete();
+        raw.insert("example_filter".to_owned(), json!(text));
+
+        assert_eq!(problems(&raw)?, Vec::<String>::new(), "{text:?}");
     }
     Ok(())
 }

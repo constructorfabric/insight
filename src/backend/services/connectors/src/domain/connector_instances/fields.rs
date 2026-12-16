@@ -19,6 +19,7 @@ const TEXTS: &str = "Enter a list of text values.";
 const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
+const JSON_TEXT: &str = "Enter text that is not a JSON list or object.";
 
 #[derive(Debug)]
 enum FieldValue {
@@ -196,6 +197,9 @@ fn list_problem(field: &CatalogField) -> &'static str {
 }
 
 fn check_text(field: &CatalogField, text: &str) -> Result<(), &'static str> {
+    if is_json_list_or_object(text) {
+        return Err(JSON_TEXT);
+    }
     if let Some(pattern) = &field.pattern {
         let matches = regex::Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text));
         if !matches {
@@ -209,6 +213,15 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), &'static str> {
         network::check(kind, text)?;
     }
     Ok(())
+}
+
+// INVARIANT: reconcile reads such text from a Secret as a list or an object
+// (`extract_secret_data.py`), so the connector would get another type.
+fn is_json_list_or_object(text: &str) -> bool {
+    matches!(
+        serde_json::from_str(text),
+        Ok(Value::Array(_) | Value::Object(_))
+    )
 }
 
 fn is_date(text: &str) -> bool {
