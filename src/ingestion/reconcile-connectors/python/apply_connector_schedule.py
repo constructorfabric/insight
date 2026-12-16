@@ -132,7 +132,7 @@ def locked_apply(
         instance_lock(connection, tenant, connector, source_id),
         connection.cursor() as cursor,
     ):
-        if submit and suspension.read(connection, tenant, connector, source_id).technical:
+        if submit and suspension.read(connection, tenant, connector, source_id).blocks_runs:
             return False
         cursor.execute(
             "SELECT connector, source_id, revision, "

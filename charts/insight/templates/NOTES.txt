@@ -37,6 +37,21 @@ Application services (always-on):
   ✓ Ingestion templates: airbyte-sync, dbt-run, ingestion-pipeline
 {{- end }}
 
+{{- $suspended := include "insight.suspendedTenants" . | fromJsonArray }}
+{{- if $suspended }}
+
+Suspended tenants (no sign-in, schedules paused): {{ join ", " $suspended }}
+{{- $installTenant := include "insight.tenantId" . }}
+{{- range $tenant := $suspended }}
+{{- if ne $tenant $installTenant }}
+WARNING: tenant {{ $tenant }} is not the install tenant. Reconcile pauses only
+the CronWorkflows of the install tenant (#4385): delete or suspend the
+CronWorkflows of this tenant by hand
+(kubectl get cronworkflows -l insight.cyberfabric.com/tenant={{ $tenant }}).
+{{- end }}
+{{- end }}
+{{- end }}
+
 NOT installed by this chart (deployed separately via gitops):
   ✗ Airbyte          → cd deploy/gitops && make system-airbyte
   ✗ Argo Workflows   → cd deploy/gitops && make system-argo

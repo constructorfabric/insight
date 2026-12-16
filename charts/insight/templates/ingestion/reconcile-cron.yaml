@@ -158,6 +158,9 @@ spec:
               value: {{ include "insight.clickhouse.clusterName" . | quote }}
             - name: INSIGHT_TENANT_ID
               value: {{ include "insight.tenantId" . | quote }}
+            # Schedules of these tenants stay paused (#4390).
+            - name: INSIGHT_SUSPENDED_TENANTS
+              value: {{ include "insight.suspendedTenants" . | quote }}
             # ARGO_INSTANCE_ID — set only when the cluster's Argo workflow
             # controller runs with `instanceID:` configured. Empty value
             # leaves the controller-instanceid label off the rendered

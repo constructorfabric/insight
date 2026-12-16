@@ -1,6 +1,8 @@
 pub(crate) mod capacity;
 
+use std::collections::HashSet;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kube::api::{ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
@@ -53,6 +55,8 @@ pub(crate) struct Cluster {
     call_timeout: Duration,
     pub(crate) namespace: String,
     pub(crate) reconcile_workflow_name: String,
+    /// Tenants with `tenants[].suspended` in the chart (#4390): their schedules stay paused.
+    pub(crate) suspended_tenants: Arc<HashSet<uuid::Uuid>>,
 }
 
 impl Cluster {
@@ -68,6 +72,7 @@ impl Cluster {
             call_timeout: CALL_TIMEOUT,
             namespace: String::new(),
             reconcile_workflow_name: String::new(),
+            suspended_tenants: Arc::default(),
         }
     }
 

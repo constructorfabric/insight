@@ -41,6 +41,9 @@ tenants becomes two Keycloak users, each with its own tenant.
     {{- end -}}
     {{- $_ := set $values $value $i -}}
   {{- end -}}
+  {{- if and (hasKey $t "suspended") (not (kindIs "bool" $t.suspended)) -}}
+    {{- fail (printf "%s.suspended must be true or false, got %q." $at (toString $t.suspended)) -}}
+  {{- end -}}
   {{- if not $t.identityProviders -}}
     {{- fail (printf "%s.identityProviders is empty: a tenant realm without an identity provider has no sign-in." $at) -}}
   {{- end -}}
@@ -97,6 +100,21 @@ tenants becomes two Keycloak users, each with its own tenant.
 {{- end -}}
 
 {{/*
+insight.suspendedTenants returns the tenant UUIDs of `tenants` with
+suspended: true, sorted, as JSON. Connectors and reconcile pause their
+schedules (#4390).
+*/}}
+{{- define "insight.suspendedTenants" -}}
+{{- $suspended := list -}}
+{{- range $t := include "insight.tenants" . | fromYamlArray -}}
+  {{- if $t.suspended -}}
+    {{- $suspended = append $suspended $t.tenantId -}}
+  {{- end -}}
+{{- end -}}
+{{- $suspended | sortAlpha | toJson -}}
+{{- end -}}
+
+{{/*
 insight.keycloakTenantRealm renders the realm of one tenant as a
 keycloak-config-cli file. Input: dict "tenant" <entry> "kcPath" <path of
 keycloak.hostname, e.g. /kc>.
@@ -105,7 +123,7 @@ keycloak.hostname, e.g. /kc>.
 {{- $t := .tenant -}}
 {{- $onlyIdp := ternary (first $t.identityProviders).alias "" (eq (len $t.identityProviders) 1) -}}
 realm: {{ $t.realm | quote }}
-enabled: true
+enabled: {{ not $t.suspended }}
 displayName: {{ $t.displayName | default $t.realm | quote }}
 loginTheme: insight
 sslRequired: external

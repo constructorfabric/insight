@@ -1019,12 +1019,18 @@
             "type": "boolean"
           },
           "technical": {
+            "description": "The platform pauses the schedule during a connector cutover.",
+            "type": "boolean"
+          },
+          "tenant": {
+            "description": "The tenant is suspended in the chart (`tenants[].suspended`).",
             "type": "boolean"
           }
         },
         "required": [
           "manual",
           "technical",
+          "tenant",
           "legacy",
           "etag",
           "pending"

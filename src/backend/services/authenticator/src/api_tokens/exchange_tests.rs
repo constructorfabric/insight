@@ -862,3 +862,59 @@ pub(crate) async fn exchange_outcomes() -> Result<Vec<String>, Box<dyn std::erro
     }
     Ok(tokens)
 }
+
+pub(crate) fn with_suspended(mut cfg: AuthenticatorConfig, tenant: Uuid) -> AuthenticatorConfig {
+    cfg.idp.hosts.insert(
+        "suspended.example".to_owned(),
+        crate::config::HostIdpConfig {
+            issuer_url: "https://suspended.example/kc/realms/suspended".to_owned(),
+            tenant_id: Some(tenant),
+            suspended: true,
+            ..crate::config::HostIdpConfig::default()
+        },
+    );
+    cfg
+}
+
+#[tokio::test]
+async fn a_token_of_a_suspended_tenant_gets_no_jwt_and_another_tenant_still_does() -> R {
+    let keystore = keystore()?;
+    let slots = Semaphore::new(8);
+
+    for (cfg, asked) in [(config(), sql_api()), (mcp_config(), mcp_v3()?)] {
+        let cfg = with_suspended(cfg, TENANT);
+        for (tenant, expected) in [
+            (TENANT, StatusCode::UNAUTHORIZED),
+            (OTHER_TENANT, StatusCode::OK),
+        ] {
+            let db = MockDatabase::new(DatabaseBackend::MySql)
+                .append_query_results([[api_tokens::Model {
+                    insight_tenant_id: tenant,
+                    ..row(now() + Duration::days(30))
+                }]])
+                .into_connection();
+
+            let response = answer_for(
+                asked,
+                &Roles::Admin,
+                &db,
+                &slots,
+                &cfg,
+                &keystore,
+                Some(&bearer(&minted_token())),
+            )
+            .await;
+
+            assert_eq!(response.status(), expected, "tenant {tenant}");
+            if expected == StatusCode::OK {
+                assert_eq!(
+                    payload(&jwt_of(&response)?)?["tenant_id"],
+                    tenant.to_string()
+                );
+            } else {
+                assert_eq!(gateway_tenant(&response), None);
+            }
+        }
+    }
+    Ok(())
+}

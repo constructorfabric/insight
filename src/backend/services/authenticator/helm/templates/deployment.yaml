@@ -1,3 +1,4 @@
+{{- define "insight-authenticator.deployment" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,7 +15,7 @@ spec:
       labels:
         {{- include "insight-authenticator.selectorLabels" . | nindent 8 }}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include "insight-authenticator.configmap" . | sha256sum }}
         checksum/observability: {{ default dict (default dict .Values.global).observability | toYaml | sha256sum }}
         {{- if .Values.idp.extraCaCertSecret }}
         # `lookup` returns nil under `helm template` (GitOps), so GitOps
@@ -165,3 +166,4 @@ spec:
         - name: authn-tls-tmp
           emptyDir: {}
         {{- end }}
+{{- end }}

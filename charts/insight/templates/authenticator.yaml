@@ -1,0 +1,7 @@
+{{- /* The authenticator reads the host map as env at boot: the checksum restarts it when `tenants` changes. */ -}}
+{{- $service := .Subcharts.authenticator }}
+{{- $values := deepCopy $service.Values }}
+{{- $annotations := dict "checksum/hosts" (include (print $.Template.BasePath "/authenticator-hosts.yaml") . | sha256sum) }}
+{{- $_ := set $values "podAnnotations" (mergeOverwrite $annotations ($values.podAnnotations | default dict)) }}
+{{- $context := mergeOverwrite (deepCopy $service) (dict "Values" $values) }}
+{{ include "insight-authenticator.deployment" $context }}

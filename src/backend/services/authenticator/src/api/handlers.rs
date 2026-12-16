@@ -51,6 +51,11 @@ pub async fn login(
     let Some(oidc) = state.oidc.for_host(&host) else {
         return login_denied_unknown_host(&host);
     };
+    if let Some(tenant) = oidc.host_tenant()
+        && state.cfg.idp.is_suspended(tenant)
+    {
+        return login_denied_suspended(&state, &headers, &tenant.to_string());
+    }
 
     let return_to = match params.return_to.as_deref() {
         Some(return_to) if is_mcp_oauth_return(return_to) => return_to.to_owned(),
@@ -255,6 +260,9 @@ pub async fn callback(
         return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
     };
     idp.identity.tenant_id = tenant_id.to_string();
+    if state.cfg.idp.is_suspended(tenant_id) {
+        return login_denied_suspended(&state, &headers, &idp.identity.tenant_id);
+    }
 
     let callback_host_client = state.oidc.for_host(&request_host(&headers));
     if let Err(denial) = crate::host_binding::check(
@@ -384,6 +392,32 @@ fn login_denied_unknown_host(host: &str) -> Response {
         .with_reason("unknown_host")
         .create()
         .into_response()
+}
+
+fn login_denied_suspended(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    tenant_id: &str,
+) -> Response {
+    tracing::warn!(
+        target: "audit",
+        event = "login_denied_tenant_suspended",
+        tenant_id,
+        "Login denied: the tenant is suspended."
+    );
+    let client = ClientInfo::from_headers(headers);
+    state.audit.emit_for(tenant_id, |tenant| {
+        login_audit(
+            tenant,
+            Outcome::Failure,
+            Actor::anonymous(),
+            &client,
+            headers,
+            "",
+        )
+        .details(serde_json::json!({ "reason": "tenant_suspended" }))
+    });
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
 }
 
 fn login_denied_host_binding(
@@ -830,6 +864,21 @@ async fn resolve_live_session(
         .map_err(NoLiveSession::StoreUnavailable)?
         .ok_or(NoLiveSession::Absent)?;
     if record.has_expired(now) {
+        return Err(NoLiveSession::Absent);
+    }
+    if state.cfg.idp.is_suspended_str(&record.tenant_id) {
+        tracing::warn!(
+            target: "audit",
+            event = "session_denied_tenant_suspended",
+            session_id = %session_id,
+            tenant_id = %record.tenant_id,
+            "Session refused and revoked: the tenant is suspended."
+        );
+        state
+            .sessions
+            .revoke_session(&session_id)
+            .await
+            .map_err(NoLiveSession::StoreUnavailable)?;
         return Err(NoLiveSession::Absent);
     }
     Ok(LiveSession {

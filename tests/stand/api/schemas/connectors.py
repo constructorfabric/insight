@@ -146,7 +146,8 @@ class SuspensionState(BaseModel):
     legacy: bool
     manual: bool
     pending: bool
-    technical: bool
+    technical: bool = Field(..., description='The platform pauses the schedule during a connector cutover.')
+    tenant: bool = Field(..., description='The tenant is suspended in the chart (`tenants[].suspended`).')
 
 
 class SyncFact(BaseModel):

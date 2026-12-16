@@ -1,6 +1,6 @@
 {{- $service := .Subcharts.connectors }}
 {{- $clickhouse := mergeOverwrite (deepCopy .Values.clickhouse) (dict "username" "insight_connectors" "passwordSecret" (dict "name" (default "insight-db-creds" .Values.clickhouse.passwordSecret.name) "key" "clickhouse-connectors-password")) }}
-{{- $values := mergeOverwrite (deepCopy $service.Values) (dict "mariadb" .Values.mariadb "clickhouse" $clickhouse "tenantId" (include "insight.tenantId" .) "cluster" (dict "enabled" .Values.ingestion.templates.enabled "clusterResources" .Values.clusterResources.create)) }}
+{{- $values := mergeOverwrite (deepCopy $service.Values) (dict "mariadb" .Values.mariadb "clickhouse" $clickhouse "tenantId" (include "insight.tenantId" .) "suspendedTenants" (include "insight.suspendedTenants" . | fromJsonArray) "cluster" (dict "enabled" .Values.ingestion.templates.enabled "clusterResources" .Values.clusterResources.create)) }}
 {{- $_ := set $values.cluster "workflowServiceAccount" (printf "%s-reconcile" (include "insight.fullname" .)) }}
 {{- $_ := set $values.runHistory "airbyteNamespace" (include "insight.airbyte.namespace" .) }}
 {{- $_ := set $values.runHistory "airbyteReader" (dict "url" (include "insight.airbyte.url" .) "secret" (ternary .Values.airbyte.authSecret.name "" .Values.ingestion.templates.enabled) "client_id_key" (default "instance-admin-client-id" .Values.airbyte.authSecret.clientIdKey) "client_secret_key" (default "instance-admin-client-secret" .Values.airbyte.authSecret.clientSecretKey)) }}

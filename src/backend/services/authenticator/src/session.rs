@@ -902,6 +902,46 @@ impl SessionManager {
         }
         Ok(revoked)
     }
+
+    /// Revokes every indexed session of the tenant, view-as sessions included.
+    pub async fn revoke_tenant_sessions(&self, tenant_id: &str) -> anyhow::Result<u64> {
+        let mut conn = self.conn.clone();
+        let prefix = user_sessions_key(tenant_id, "");
+        let keys = scan_keys(&mut conn, &format!("{prefix}*"))
+            .await
+            .context("scan tenant session indexes")?;
+        let mut revoked = 0u64;
+        for key in &keys {
+            if let Some(person_id) = key.strip_prefix(&prefix) {
+                revoked += self.revoke_user_sessions(tenant_id, person_id).await?;
+            }
+        }
+        Ok(revoked)
+    }
+}
+
+/// Keys that match the glob `pattern`, each once.
+pub(crate) async fn scan_keys(
+    conn: &mut ConnectionManager,
+    pattern: &str,
+) -> redis::RedisResult<std::collections::BTreeSet<String>> {
+    let mut keys = std::collections::BTreeSet::new();
+    let mut cursor = 0u64;
+    loop {
+        let (next, batch): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg(pattern)
+            .arg("COUNT")
+            .arg(500)
+            .query_async(conn)
+            .await?;
+        keys.extend(batch);
+        if next == 0 {
+            return Ok(keys);
+        }
+        cursor = next;
+    }
 }
 
 #[cfg(test)]

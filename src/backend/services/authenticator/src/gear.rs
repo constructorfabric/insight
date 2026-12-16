@@ -137,6 +137,7 @@ impl RunnableCapability for AuthenticatorGear {
             .clone();
         service_token::spawn(state.clone(), cancel.clone()).await?;
         crate::refresher::spawn(state.clone(), cancel.clone());
+        crate::suspension::spawn(state.clone(), cancel.clone());
         crate::janitor::spawn(state, cancel);
         tracing::info!(
             "authenticator runnable: service-token listener + idp refresher + janitor started"

@@ -593,6 +593,19 @@ async fn exchange_refresh(
     if grant.remaining_seconds(now_secs()).is_none() {
         return invalid_grant();
     }
+    if state.cfg.idp.is_suspended(grant.tenant_id) {
+        tracing::warn!(
+            target: "audit",
+            event = "mcp_refresh_denied_tenant_suspended",
+            grant_id = %grant.grant_id,
+            tenant_id = %grant.tenant_id,
+            "MCP refresh refused and the grant deleted: the tenant is suspended"
+        );
+        if let Err(error) = state.mcp_oauth.delete_refresh(&old_hash).await {
+            tracing::error!(error = %error, "could not delete an MCP refresh grant of a suspended tenant");
+        }
+        return invalid_grant();
+    }
     match state
         .resolver
         .active_roles(&grant.person_id, &grant.tenant_id.to_string())
@@ -788,7 +801,10 @@ async fn browser_session(state: &AppState, jar: &CookieJar) -> Option<(String, S
             return None;
         }
     };
-    if record.has_expired(now_secs()) || record.impersonator.is_some() {
+    if record.has_expired(now_secs())
+        || record.impersonator.is_some()
+        || state.cfg.idp.is_suspended_str(&record.tenant_id)
+    {
         return None;
     }
     Some((session_id, record))
@@ -805,6 +821,7 @@ async fn active_admin_session(state: &AppState, session_id: &str) -> Option<Sess
     };
     if record.has_expired(now_secs())
         || record.impersonator.is_some()
+        || state.cfg.idp.is_suspended_str(&record.tenant_id)
         || !fresh_admin(state, &record).await
     {
         return None;

@@ -21,7 +21,9 @@ TWO_TENANTS = CHART.parents[1] / "deploy/compose/keycloak/tests/two-tenants.valu
 SECRETS = "templates/secrets.yaml"
 PLATFORM_CONFIG = "templates/platform-config.yaml"
 HOSTS_CONFIG_MAP = "templates/authenticator-hosts.yaml"
-AUTHENTICATOR_DEPLOYMENT = "charts/authenticator/templates/deployment.yaml"
+AUTHENTICATOR_DEPLOYMENT = "templates/authenticator.yaml"
+CONNECTORS = "templates/connectors.yaml"
+RECONCILE = "templates/ingestion/reconcile-cron.yaml"
 REALMS = "templates/keycloak-tenant-realms.yaml"
 GATEWAY_ROUTE = "charts/gateway/templates/httproute.yaml"
 KEYCLOAK_ROUTE = "charts/keycloak/templates/httproute.yaml"
@@ -204,3 +206,69 @@ def test_a_route_serves_the_wildcard_tenant_host(template: str, prefix: str) -> 
     )  # fmt: skip
 
     assert route["spec"]["hostnames"] == ["app.example.test", "*.insight.example"]
+
+
+SUSPEND_A = ("--set", "tenants[0].suspended=true")
+TENANT_A = "aaaaaaaa-0000-4000-8000-00000000000a"
+
+
+def _realms_with(*overrides: str) -> dict[str, dict]:
+    (config_map,) = _render_all(REALMS, "--values", str(TWO_TENANTS), *overrides)
+    return {name.removesuffix(".yaml"): yaml.safe_load(body) for name, body in config_map["data"].items()}
+
+
+def _hosts_checksum(*overrides: str) -> str:
+    (deployment,) = _render_all(AUTHENTICATOR_DEPLOYMENT, "--values", str(TWO_TENANTS), *overrides)
+    return deployment["spec"]["template"]["metadata"]["annotations"]["checksum/hosts"]
+
+
+def _connectors_suspended(*overrides: str) -> list[str]:
+    docs = _render_all(CONNECTORS, "--values", str(TWO_TENANTS), *overrides)
+    (config_map,) = (doc for doc in docs if doc["kind"] == "ConfigMap")
+    return yaml.safe_load(config_map["data"]["insight.yaml"])["gears"]["connectors"]["config"]["suspended_tenants"]
+
+
+def _reconcile_suspended(*overrides: str) -> list[str]:
+    (cron,) = _render_all(RECONCILE, "--values", str(TWO_TENANTS), *overrides)
+    env = {
+        entry["name"]: entry.get("value")
+        for template in cron["spec"]["workflowSpec"]["templates"]
+        for entry in (template.get("container") or {}).get("env", [])
+    }
+    return json.loads(env["INSIGHT_SUSPENDED_TENANTS"])
+
+
+def test_a_suspended_tenant_gets_a_disabled_realm_and_a_flag_and_the_other_tenant_does_not() -> None:
+    assert {realm: body["enabled"] for realm, body in _realms_with(*SUSPEND_A).items()} == {
+        "tenant-a": False,
+        "tenant-b": True,
+    }
+    hosts = _hosts(*SUSPEND_A)
+    assert hosts["tenant-a.insight.example"]["suspended"] is True
+    assert "suspended" not in hosts["tenant-b.insight.example"]
+    assert all(body["enabled"] for body in _realms_with().values())
+    assert not any("suspended" in entry for entry in _hosts().values())
+
+
+def test_schedules_of_only_the_suspended_tenant_pause() -> None:
+    assert _connectors_suspended(*SUSPEND_A) == [TENANT_A]
+    assert _reconcile_suspended(*SUSPEND_A) == [TENANT_A]
+    assert _connectors_suspended() == []
+    assert _reconcile_suspended() == []
+
+
+def test_a_suspension_change_restarts_the_authenticator() -> None:
+    assert _hosts_checksum(*SUSPEND_A) != _hosts_checksum()
+    assert _hosts_checksum() == _hosts_checksum()
+
+
+def test_the_umbrella_renders_the_only_authenticator_deployment() -> None:
+    result = _helm("charts/authenticator/templates/deployment.yaml", "--values", str(TWO_TENANTS))
+    assert result.returncode != 0 and "could not find template" in result.stderr, result.stdout
+
+
+@pytest.mark.parametrize("value", ["yes", "1"])
+def test_suspended_must_be_a_boolean(value: str) -> None:
+    result = _helm(REALMS, "--values", str(TWO_TENANTS), "--set-string", f"tenants[0].suspended={value}")
+    assert result.returncode != 0
+    assert "tenants[0].suspended must be true or false" in result.stderr

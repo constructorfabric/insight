@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from unittest.mock import MagicMock
+from uuid import UUID
 
 import apply_connector_schedule as applier
 import connector_suspension as suspension
@@ -27,6 +29,64 @@ def test_one_shot_is_gated_by_technical_pause_only(database: MagicMock, monkeypa
         )
         assert applier.run(ENV, "example", "main", workflow, submit=True) is not technical
     create.assert_called_once()
+
+
+OTHER_TENANT = UUID("b0000000-0000-4000-8000-000000000002")
+
+
+def test_suspended_tenant_pauses_only_its_own_schedules(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    database.fetchone.return_value = (0, 0, 0, "0")
+    monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value = database
+
+    suspended = suspension.read(connection, TENANT.bytes, "example", "main")
+    other = suspension.read(connection, OTHER_TENANT.bytes, "example", "main")
+
+    assert (suspended.tenant, suspended.effective, suspended.blocks_runs) == (True, True, True)
+    assert (other.tenant, other.effective, other.blocks_runs) == (False, False, False)
+
+
+def test_suspended_tenants_reads_the_chart_list() -> None:
+    assert suspension.suspended_tenants({}) == frozenset()
+    assert suspension.suspended_tenants({"INSIGHT_SUSPENDED_TENANTS": "[]"}) == frozenset()
+    assert suspension.suspended_tenants({"INSIGHT_SUSPENDED_TENANTS": json.dumps([str(TENANT)])}) == {TENANT.bytes}
+    with pytest.raises(ValueError):
+        suspension.suspended_tenants({"INSIGHT_SUSPENDED_TENANTS": '["not-a-uuid"]'})
+
+
+def test_one_shot_of_a_suspended_tenant_is_refused(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    create = MagicMock()
+    monkeypatch.setattr(applier, "create", create)
+    monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
+    manifest = _render("0 2 * * *").stdout
+    workflow = yaml.safe_dump({"spec": yaml.safe_load(manifest)["spec"]["workflowSpec"]})
+    database.fetchone.return_value = (0, 0, 0, "saved-choice")
+
+    database.fetchall.side_effect = [[(1,)], [(1,)], [(1,)], [(1,)]]
+    assert applier.run(ENV, "example", "main", workflow, submit=True) is False
+    create.assert_not_called()
+
+    database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
+    other = ENV | {"INSIGHT_TENANT_ID": str(OTHER_TENANT)}
+    assert applier.run(other, "example", "main", workflow, submit=True) is True
+    create.assert_called_once()
+
+
+def test_new_cronworkflow_of_a_suspended_tenant_is_created_paused(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.fetchone.return_value = (0, 0, 0, "saved-choice")
+    create = MagicMock()
+    monkeypatch.setattr(applier, "create", create)
+    monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=None))
+    monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
+    manifest = _render("0 2 * * *").stdout
+
+    for env, paused in ((ENV, True), (ENV | {"INSIGHT_TENANT_ID": str(OTHER_TENANT)}, False)):
+        database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
+        assert applier.run(env, "example", "main", manifest)
+        assert yaml.safe_load(create.call_args.args[0])["spec"]["suspend"] is paused
 
 
 def test_new_cronworkflow_carries_effective_pause_before_creation(

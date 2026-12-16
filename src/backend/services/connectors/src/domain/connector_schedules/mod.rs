@@ -136,10 +136,13 @@ pub(crate) async fn require_configured(
 
 pub(crate) async fn is_paused(
     db: &DatabaseConnection,
+    cluster: &Cluster,
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<bool, Error> {
-    Ok(suspension::read(db, tenant, instance).await?.expected())
+    Ok(suspension::read(db, cluster, tenant, instance)
+        .await?
+        .expected())
 }
 
 pub(crate) async fn get(
@@ -151,7 +154,7 @@ pub(crate) async fn get(
 ) -> Result<ScheduleResponse, Error> {
     require_readable(db, ch, tenant, instance).await?;
     let row = repository::read(db, tenant, instance).await?;
-    let mut suspension = suspension::read(db, tenant, instance).await?;
+    let mut suspension = suspension::read(db, cluster, tenant, instance).await?;
     let observed = apply::observe(cluster, tenant, instance).await?;
     suspension.take_legacy(&observed);
     let pending = suspension.pending(&observed);
@@ -211,7 +214,7 @@ async fn set_suspension_locked(
     let cluster = state.cluster.for_save();
     let result = async {
         let row = repository::read(&state.db, tenant, instance).await?;
-        let mut suspension = suspension::read(&state.db, tenant, instance).await?;
+        let mut suspension = suspension::read(&state.db, &cluster, tenant, instance).await?;
         let object = apply::require_suspension_target(&cluster, tenant, instance).await?;
         if suspension.etag() != etag {
             return Err(Error::SuspensionStale);
