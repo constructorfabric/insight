@@ -175,16 +175,19 @@ def test_a_namespace_that_cannot_be_listed_deletes_no_instance(install: TwoNames
     }
 
 
-def test_without_the_namespace_setting_reconcile_reads_the_app_namespace_alone(install: TwoNamespaces) -> None:
+def test_reconcile_refuses_to_start_without_the_namespace_setting(install: TwoNamespaces) -> None:
     del install.env["CONNECTOR_SECRETS_NAMESPACE"]
-    install.listing(APP_NAMESPACE, connector_secret("insight-jira-main", "legacy-token", None))
+    install.seed(TENANT, "main")
     install.listing(SECRETS_NAMESPACE, connector_secret(f"insight-c-{TENANT}-jira-main", "new-token", TENANT))
 
-    result = install.reconcile(stubs=REAL_CHECK)
+    result = subprocess.run(
+        ["bash", str(ROOT / "main.sh"), "reconcile"], env=install.env, capture_output=True, text=True, check=False
+    )
 
-    assert result.returncode == 0, result.stderr
-    assert install.tokens() == {f"jira-main-{TENANT}": "legacy-token"}
-    assert install.namespaces_read() == {APP_NAMESPACE}
+    assert result.returncode != 0
+    assert "CONNECTOR_SECRETS_NAMESPACE must be set" in result.stderr
+    assert install.sources() == {f"jira-main-{TENANT}": TENANT}
+    assert install.namespaces_read() == set()
 
 
 def test_the_schedule_annotation_is_read_from_the_namespace_of_the_secret(install: TwoNamespaces) -> None:
