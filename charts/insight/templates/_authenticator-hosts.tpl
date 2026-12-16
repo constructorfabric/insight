@@ -6,6 +6,7 @@ insight.authenticatorHosts returns the authenticator idp.hosts map as JSON:
 one entry per `tenants` entry, keyed by the tenant host without
 its port. Each entry names the issuer of the tenant realm, the callback on the
 tenant host and the tenant UUID; a suspended tenant also gets suspended: true.
+display_name and settings.frontend.nav go to the SPA through /auth/me.
 The authenticator refuses a sign-in whose token tenant is not the tenant of
 the host, and every sign-in and token of a suspended tenant. Empty map: no
 tenants.
@@ -28,6 +29,19 @@ tenants.
         "tenant_id" $t.tenantId -}}
   {{- if $t.suspended -}}
     {{- $_ := set $entry "suspended" true -}}
+  {{- end -}}
+  {{- if $t.displayName -}}
+    {{- $_ := set $entry "display_name" $t.displayName -}}
+  {{- end -}}
+  {{- $nav := dig "settings" "frontend" "nav" dict $t -}}
+  {{- $navEntry := dict -}}
+  {{- range $list := list "hide" "planned" -}}
+    {{- if hasKey $nav $list -}}
+      {{- $_ := set $navEntry $list (get $nav $list) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $navEntry -}}
+    {{- $_ := set $entry "settings" (dict "frontend" (dict "nav" $navEntry)) -}}
   {{- end -}}
   {{- $secretEnv := $t.clientSecretEnv | default "INSIGHT_AUTHENTICATOR_CLIENT_SECRET" -}}
   {{- if ne $secretEnv "INSIGHT_AUTHENTICATOR_CLIENT_SECRET" -}}

@@ -20,6 +20,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import i18n from "@/i18n";
 import { queryClient } from "@/query-client";
 import { releaseQuery } from "@/queries/release";
+import { appTitle } from "@/lib/portal/document-title";
 import { initSentry } from "@/sentry";
 import { startUsageTelemetry } from "@/telemetry";
 import { recordScreens } from "@/usage-collection";
@@ -42,6 +43,7 @@ function bootstrap(): void {
     .then(() => loadSession())
     .then((session) => {
       if (session) {
+        document.title = appTitle(session.tenantDisplayName);
         clearAuthErrorAttempts();
         startSessionRefresh(session);
         startUsageCollection();

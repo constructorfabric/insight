@@ -337,6 +337,7 @@ tenants:                             # one Keycloak realm for each tenant (top l
     # settings:                      # optional: overrides of install values for this tenant only
     #   metricCatalog: { tenantMetricsEnabled: true }
     #   aiAssist: { enabled: true, adminOnly: false }
+    #   frontend: { nav: { hide: ["zone:reports"], planned: [] } }
 
 identityResolution:
   deploy: true                       # chart default — the authenticator's login-bootstrap resolve
@@ -490,7 +491,17 @@ The login page of the realm lists every identity provider of the tenant. It does
 
 A `github` provider has no ID token. Its `idp_sub` mapper reads the field `id` of the GitHub user profile. This number does not change when the user renames the account. Do not set `idpSubClaim: login` for GitHub: a user can change the login. A GitHub provider entry needs only `clientId` and `clientSecret` in `config`.
 
-`tenants[].settings` overrides three install values for one tenant: `metricCatalog.tenantMetricsEnabled`, `aiAssist.enabled` and `aiAssist.adminOnly`. A key that the tenant does not set keeps the install value. Another key stops the render. A change of settings does not restart analytics: run `kubectl rollout restart deploy/<release>-analytics`.
+`tenants[].settings` overrides these install values for one tenant:
+
+| Tenant key | Install value | Read by |
+|---|---|---|
+| `metricCatalog.tenantMetricsEnabled` | `analytics.metricCatalog.tenantMetricsEnabled` | analytics |
+| `aiAssist.enabled` | `analytics.aiAssist.enabled` | analytics (`/v1/ai/config`) |
+| `aiAssist.adminOnly` | `analytics.aiAssist.adminOnly` | analytics (`/v1/ai/config`) |
+| `frontend.nav.hide` | `frontend.nav.hide` | SPA, through `/auth/me` |
+| `frontend.nav.planned` | `frontend.nav.planned` | SPA, through `/auth/me` |
+
+A key that the tenant does not set keeps the install value. A tenant list replaces the install list; an empty list is a value. `frontend.nav.*` changes only the menu of the SPA: the API still serves a hidden zone to a person who has access to it. Do not use `hide` as an access control. Another key stops the render. The SPA also shows `tenants[].displayName` as the title of the browser tab. A change of the analytics keys does not restart analytics: run `kubectl rollout restart deploy/<release>-analytics`. A change of `displayName` or `frontend` restarts the authenticator.
 
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 

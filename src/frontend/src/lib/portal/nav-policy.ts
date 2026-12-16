@@ -1,3 +1,5 @@
+import { authStore } from "@/auth/auth-store";
+import type { TenantNav } from "@/auth/types";
 import { runtimeConfig } from "@/lib/runtime-config";
 
 export interface NavPathSet {
@@ -145,11 +147,29 @@ export function parseNavPolicy(nav: unknown): InstanceNavPolicy {
   };
 }
 
-let active: InstanceNavPolicy | undefined;
+export function mergeNav(install: unknown, tenant: TenantNav | undefined): unknown {
+  if (!tenant) return install;
+  const base =
+    install != null && typeof install === "object" && !Array.isArray(install)
+      ? (install as { hide?: unknown; planned?: unknown })
+      : {};
+  return {
+    hide: tenant.hide ?? base.hide,
+    planned: tenant.planned ?? base.planned,
+  };
+}
+
+let active:
+  | { install: unknown; tenant: TenantNav | undefined; policy: InstanceNavPolicy }
+  | undefined;
 
 export function navPolicy(): InstanceNavPolicy {
-  active ??= parseNavPolicy(runtimeConfig().nav);
-  return active;
+  const install = runtimeConfig().nav;
+  const tenant = authStore.getSnapshot().session?.tenantNav;
+  if (!active || active.install !== install || active.tenant !== tenant) {
+    active = { install, tenant, policy: parseNavPolicy(mergeNav(install, tenant)) };
+  }
+  return active.policy;
 }
 
 export function zoneHidden(zoneId: string, policy = navPolicy()): boolean {

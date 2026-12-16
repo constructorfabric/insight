@@ -22,6 +22,7 @@ mod refresher;
 mod service_token;
 mod session;
 mod suspension;
+mod tenant_settings;
 
 // System gears — linked via inventory for the REST host + auth pipeline.
 use api_gateway as _;

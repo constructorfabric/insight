@@ -83,6 +83,11 @@ def test_a_tenant_without_settings_keeps_the_install_values() -> None:
     assert SETTINGS_KEY not in config, "no tenant sets a key, so analytics gets no map"
 
 
+def test_frontend_settings_do_not_reach_analytics() -> None:
+    config = analytics_config(tenants_with({"frontend": {"nav": {"hide": ["zone:reports"]}}}, None))
+    assert SETTINGS_KEY not in config, "the authenticator serves the frontend settings, not analytics"
+
+
 @pytest.mark.parametrize(
     ("case", "tenants"),
     [
@@ -115,7 +120,7 @@ def every_setting(value: bool) -> dict:
     """Each key the schema allows in tenants[].settings, set to `value`."""
     schema = json.loads((CHART / "values.schema.json").read_text())
     groups = schema["definitions"]["tenantSettings"]["properties"]
-    return {group: dict.fromkeys(spec["properties"], value) for group, spec in groups.items()}
+    return {group: dict.fromkeys(spec["properties"], value) for group, spec in groups.items() if group != "frontend"}
 
 
 STUB_KUBECTL = """#!/usr/bin/env bash
@@ -181,6 +186,11 @@ def gitops_config(tenants: list[dict], tmp_path: Path) -> dict[str, str]:
             {"metricCatalog": {"tenantMetricsEnabled": True}},
         ),
         ("no settings", None, None),
+        (
+            "frontend settings only",
+            {"frontend": {"nav": {"hide": ["zone:reports"]}}},
+            {"frontend": {"nav": {"planned": []}}, "aiAssist": {"enabled": True}},
+        ),
     ],
 )
 def test_the_gitops_script_composes_the_same_tenant_settings_as_the_chart(

@@ -6,12 +6,14 @@ import {
   useContext,
   useEffect,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
 import { useRouterState } from "@tanstack/react-router";
 
-import { DOCUMENT_TITLE_APP, documentTitle, titleScreenPath } from "@/lib/portal/document-title";
+import { authStore } from "@/auth/auth-store";
+import { appTitle, documentTitle, titleScreenPath } from "@/lib/portal/document-title";
 
 interface TitleSubject {
   pathname: string;
@@ -44,8 +46,9 @@ export function DocumentTitleFrame({
   children: ReactNode;
 }) {
   const [override, setOverride] = useState<TitleSubject | null>(null);
+  const app = useAppTitle();
   const subject = override?.pathname === pathname ? override.subject : null;
-  const shown = documentTitle(screenPath, subject);
+  const shown = documentTitle(screenPath, subject, app);
 
   useEffect(() => {
     document.title = shown;
@@ -53,9 +56,9 @@ export function DocumentTitleFrame({
 
   useEffect(() => {
     return () => {
-      document.title = DOCUMENT_TITLE_APP;
+      document.title = app;
     };
-  }, []);
+  }, [app]);
 
   const publish = useCallback(
     (next: string | null) => {
@@ -70,6 +73,15 @@ export function DocumentTitleFrame({
       {children}
     </TitleSubjectContext.Provider>
   );
+}
+
+function useAppTitle(): string {
+  const { session } = useSyncExternalStore(
+    authStore.subscribe,
+    authStore.getSnapshot,
+    authStore.getSnapshot
+  );
+  return appTitle(session?.tenantDisplayName);
 }
 
 export function usePageTitle(subject: string | null): void {
