@@ -217,6 +217,39 @@ def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run)
     assert "RESULT 4712 configured" in calls
 
 
+@pytest.mark.parametrize(
+    ("labels", "marker"),
+    [
+        (
+            {"insight.cyberfabric.com/managed-by": "connectors-api"},
+            " insight.cyberfabric.com/managed-by=connectors-api",
+        ),
+        ({}, ""),
+    ],
+    ids=["connectors-api", "operator"],
+)
+def test_a_configured_instance_carries_the_managed_by_label_of_its_secret(
+    run: Run, labels: dict[str, str], marker: str
+) -> None:
+    secret = json.dumps({"metadata": {"resourceVersion": "4711", "labels": labels}, "data": {}})
+    labelled = (
+        HARNESS_KUBECTL
+        + f"""
+    kubectl() {{
+      case "$*" in
+        *' get secret '*) printf '%s' {shlex.quote(secret)} ;;
+        *' label '*) calls "LABEL ${{*:6}}" ;;
+        *) harness_kubectl "$@" ;;
+      esac
+    }}
+    """
+    )
+
+    _, calls = run(stubs=labelled)
+
+    assert f"LABEL insight.cyberfabric.com/secret-revision=4711{marker}" in calls
+
+
 def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run: Run) -> None:
     in_namespace = (
         HARNESS_KUBECTL

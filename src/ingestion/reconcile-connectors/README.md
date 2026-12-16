@@ -86,10 +86,8 @@ ERROR that names the Secrets and does not reconcile that tenant in that run.
 The other tenants continue.
 
 A run reconciles each tenant in turn: the tenants of the Secrets and the install
-tenant. A full run also reconciles each tenant that has a sync CronWorkflow in
-the app namespace or a row in the schedules database. A tenant pass sees only
-the instances of its own Secrets and the Airbyte sources whose
-`insight_tenant_id` is that tenant. It prunes only inside
+tenant. A tenant pass sees only the instances of its own Secrets and the
+Airbyte sources whose `insight_tenant_id` is that tenant. It prunes only inside
 the tenant. Before it deletes a CronWorkflow by name, it reads the tenant label
 of that CronWorkflow and skips a CronWorkflow of another tenant. Before it
 applies a CronWorkflow by name, it reads the same label. When the CronWorkflow
@@ -114,10 +112,14 @@ each tenant pass then creates its own source again. A run with `--tenant`,
 `--connector` or `--source-id` does not migrate a definition. It logs a WARN and
 skips that connector.
 
-When no Secret names a tenant that a full run reconciles, the pass of that tenant
-removes its objects. So the next full run removes what a failed run left after
-the delete of the last Secret of a tenant. A run with `--tenant`, `--connector`
-or `--source-id` does not reconcile such a tenant.
+A full run does not reconcile a tenant that no Secret names, and does not delete
+its objects. When the last Secret of a tenant is deleted, only the run for that
+instance removes them. The one exception is an instance that the connectors API
+made. Its Secret carries the label
+`insight.cyberfabric.com/managed-by: connectors-api`, and reconcile copies this
+label to the sync CronWorkflow of the instance. A full run removes such an
+instance as the run for that instance does. So a full run removes what a failed
+run left after the delete of the last Secret of a tenant.
 
 Before a pass deletes the objects of an instance, it takes the instance lock and
 reads the Secrets again. When a Secret names the instance now, the pass keeps
@@ -152,18 +154,21 @@ apply it, so the next apply keeps the pause.
 
 ### A tenant change
 
-Reconcile does not move the objects of an instance to a new tenant. After a
-change of the tenant of a Secret or of `INSIGHT_TENANT_ID`, reconcile creates
-new objects for the new tenant. The next full run removes the sources, the
-connections and the sync CronWorkflows of the former tenant, as for a tenant
-whose last Secret was deleted. Airbyte deletes the sync state with the sources.
-A run with `--tenant`, `--connector` or `--source-id` logs a WARN for every
-CronWorkflow of a tenant that the run does not reconcile.
+Reconcile does not support a change of the tenant of a Secret or of
+`INSIGHT_TENANT_ID`. It creates new objects for the new tenant and does not
+change the objects of the former tenant. The CronWorkflows of the former tenant
+continue to sync. Each reconcile run logs a WARN for every CronWorkflow of a
+tenant that the run does not reconcile. An instance that the connectors API made
+is the exception: when no Secret names its tenant, a full run removes it.
 
 To change the tenant of an install:
 
-1. Set the new tenant and run reconcile. The new connections read all data again.
-2. The bronze rows of the former tenant stay. Delete them by hand if necessary.
+1. Delete the CronWorkflows of the former tenant:
+   `kubectl -n <namespace> delete cronworkflows -l insight.cyberfabric.com/tenant=<former>`.
+2. In Airbyte, delete the sources whose names end with `-<former>`. Airbyte
+   deletes their connections and sync state.
+3. Set the new tenant and run reconcile. The new connections read all data again.
+4. The bronze rows of the former tenant stay. Delete them by hand if necessary.
 
 The run also logs a WARN for a CronWorkflow whose tenant label is not a UUID.
 Reconcile does not change that CronWorkflow.

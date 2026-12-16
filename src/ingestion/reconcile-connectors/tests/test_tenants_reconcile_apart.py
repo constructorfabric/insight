@@ -71,6 +71,20 @@ elif command == "delete-source":
 json.dump(store, open(path, "w"))
 """
 
+#: Prints the fields of a `-o jsonpath` range over the stored CronWorkflows that
+#: match a `-l` selector, as kubectl does.
+LIST_CRONWORKFLOWS = r"""
+import pathlib, re, sys, yaml
+store, selector, template = sys.argv[1:]
+wanted = dict(pair.split("=", 1) for pair in selector.split(","))
+fields = re.findall(r"\{\.metadata\.(name|labels\.[^}]+)\}", template)
+for path in sorted(pathlib.Path(store).iterdir()):
+    labels = yaml.safe_load(path.read_text())["metadata"]["labels"]
+    if all(labels.get(key) == value for key, value in wanted.items()):
+        values = [path.name if field == "name" else labels.get(field[7:].replace("\\.", "."), "") for field in fields]
+        print("\t".join(values))
+"""
+
 KUBECTL = r"""#!/usr/bin/env bash
 set -euo pipefail
 store="$CRONWORKFLOWS"
@@ -84,10 +98,7 @@ case "$*" in
     printf '%s' "$manifest" > "$store/$name"
     printf 'cronworkflow.argoproj.io/%s configured\n' "$name" ;;
   *' get cronworkflows.argoproj.io -l '*' -o json') printf '{"items": []}' ;;
-  *' get cronworkflows.argoproj.io -l app.kubernetes.io/component=connector-sync -o jsonpath='*)
-    for each in "$store"/*; do
-      [[ ! -f "$each" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"])' "$each"
-    done ;;
+  *' get cronworkflows.argoproj.io -l '*' -o jsonpath='*) python3 "$LIST_CRONWORKFLOWS" "$store" "$6" "${8#jsonpath=}" ;;
   *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
     name="${4#cronworkflow.argoproj.io/}"
     [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;
@@ -161,6 +172,8 @@ class Install:
         (connector / "descriptor.yaml").write_text("name: jira\n", encoding="utf-8")
         fake = tmp_path / "fake_airbyte.py"
         fake.write_text(AIRBYTE, encoding="utf-8")
+        listing = tmp_path / "list_cronworkflows.py"
+        listing.write_text(LIST_CRONWORKFLOWS, encoding="utf-8")
         kubectl = tmp_path / "bin" / "kubectl"
         kubectl.parent.mkdir()
         kubectl.write_text(KUBECTL, encoding="utf-8")
@@ -181,12 +194,13 @@ class Install:
             "CONFIGMAPS": str(self.configmaps),
             "CONNECTOR_DIR": str(connector),
             "FAKE_AIRBYTE": str(fake),
+            "LIST_CRONWORKFLOWS": str(listing),
         }
 
     def with_secrets(self, *items: dict[str, object]) -> None:
         self.secrets.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
 
-    def seed(self, tenant: str, source_id: str, connector: str = "jira") -> None:
+    def seed(self, tenant: str, source_id: str, connector: str = "jira", *, api: bool = False) -> None:
         store = json.loads(self.airbyte.read_text(encoding="utf-8"))
         ident = f"seed-{connector}-{tenant}-{source_id}"
         store["sources"].append(
@@ -201,7 +215,15 @@ class Install:
             {"connectionId": f"conn-{ident}", "sourceId": ident, "name": f"{connector}-{source_id}-{tenant}-conn"}
         )
         self.airbyte.write_text(json.dumps(store), encoding="utf-8")
-        manifest = {"kind": "CronWorkflow", "metadata": {"labels": {TENANT_LABEL: tenant}}}
+        labels = {
+            "app.kubernetes.io/component": "connector-sync",
+            TENANT_LABEL: tenant,
+            "insight.cyberfabric.com/connector": connector,
+            "insight.cyberfabric.com/source-id": source_id,
+        }
+        if api:
+            labels["insight.cyberfabric.com/managed-by"] = "connectors-api"
+        manifest = {"kind": "CronWorkflow", "metadata": {"labels": labels}}
         (self.cronworkflows / cron_workflow_name(connector, tenant, source_id)).write_text(
             yaml.safe_dump(manifest), encoding="utf-8"
         )
@@ -267,14 +289,16 @@ def test_two_tenants_with_one_instance_each_get_their_own_objects_and_keep_them(
 
 def test_a_tenant_prunes_only_its_own_removed_instance(install: Install) -> None:
     install.seed(NEIGHBOUR, "gone")
+    install.seed(FORMER, "main")
 
     result = install.reconcile()
 
     assert result.returncode == 0, result.stderr
-    assert set(install.sources()) == {f"jira-main-{TENANT}", f"jira-main-{NEIGHBOUR}"}
+    assert set(install.sources()) == {f"jira-main-{TENANT}", f"jira-main-{NEIGHBOUR}", f"jira-main-{FORMER}"}
     assert install.schedules() == {
         cron_workflow_name("jira", TENANT, "main"): TENANT,
         cron_workflow_name("jira", NEIGHBOUR, "main"): NEIGHBOUR,
+        cron_workflow_name("jira", FORMER, "main"): FORMER,
     }
     assert f"deleted {cron_workflow_name('jira', NEIGHBOUR, 'gone')}" in install.recorded()
 
@@ -309,18 +333,36 @@ def test_a_source_id_without_the_tenant_flag_names_the_instance_of_the_install_t
     assert install.sources() == {f"jira-main-{TENANT}": TENANT}
 
 
-@pytest.mark.parametrize("narrowed", [(), ("", "", TENANT)], ids=["full-tick", "tenant-flag"])
-def test_a_full_tick_removes_the_objects_of_a_tenant_without_a_secret(
-    install: Install, narrowed: tuple[str, ...]
+@pytest.mark.parametrize(
+    ("api", "narrowed", "kept"),
+    [(True, (), False), (True, ("", "", TENANT), True), (False, (), True)],
+    ids=["api-instance-full-tick", "api-instance-tenant-flag", "operator-instance-full-tick"],
+)
+def test_a_full_tick_removes_only_the_api_instances_of_a_tenant_without_a_secret(
+    install: Install, api: bool, narrowed: tuple[str, ...], kept: bool
 ) -> None:
-    install.seed(FORMER, "gone")
+    install.seed(FORMER, "gone", api=api)
+    install.seed(FORMER, "main")
 
     result = install.reconcile(*narrowed)
 
     assert result.returncode == 0, result.stderr
-    kept = bool(narrowed)
     assert (f"jira-gone-{FORMER}" in install.sources()) == kept
     assert (cron_workflow_name("jira", FORMER, "gone") in install.schedules()) == kept
+    assert f"jira-main-{FORMER}" in install.sources()
+    assert cron_workflow_name("jira", FORMER, "main") in install.schedules()
+
+
+def test_a_mistyped_install_tenant_keeps_the_objects_of_the_former_tenant(install: Install) -> None:
+    install.with_secrets(secret("jira-a", None))
+    install.seed(FORMER, "main")
+    install.env["INSIGHT_TENANT_ID"] = "c0000000-0000-4000-8000-000000000004"
+
+    result = install.reconcile()
+
+    assert result.returncode == 0, result.stderr
+    assert f"jira-main-{FORMER}" in install.sources()
+    assert cron_workflow_name("jira", FORMER, "main") in install.schedules()
 
 
 def test_the_tenant_flag_for_a_tenant_without_a_secret_fails_and_changes_nothing(install: Install) -> None:

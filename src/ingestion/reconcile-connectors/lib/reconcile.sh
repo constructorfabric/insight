@@ -1622,7 +1622,7 @@ _reconcile_one_connector() {
 
   # INVARIANT: the revision, the cfg-hash and the config all come from this one
   # read, so the check and the result are of the config that the run applies.
-  local secret_json secret_revision="" cfg_hash="" secret_data_json=""
+  local secret_json secret_revision="" cfg_hash="" secret_data_json="" managed_by=""
   if ! secret_json="$(disc_get_secret "${secret_name}" --ignore-not-found -o json 2>/dev/null)"; then
     reconcile__log ERROR "${name}" "The read of the Secret of instance ${source_id_label} failed. Nothing changed."
     return 1
@@ -1632,6 +1632,7 @@ _reconcile_one_connector() {
     return 0
   fi
   secret_revision="$(jq -r '.metadata.resourceVersion // ""' <<<"${secret_json}" 2>/dev/null)"
+  managed_by="$(jq -r --arg label "${ARGO_MANAGED_BY_LABEL}" '.metadata.labels[$label] // ""' <<<"${secret_json}" 2>/dev/null)"
   cfg_hash="$(jq -c '.data // {}' <<<"${secret_json}" 2>/dev/null | python3 "${_RECONCILE_PY_DIR}/compute_cfg_hash.py")"
   secret_data_json="$(python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py" <<<"${secret_json}")"
   if [[ -z "${secret_revision}" || -z "${cfg_hash}" || -z "${secret_data_json}" ]]; then
@@ -1824,7 +1825,7 @@ _reconcile_one_connector() {
     "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
     "${data_changed}" "${opt_no_sync_trigger}" "${expected_source_name}" "${source_cfg_json}" || rc=$?
   [[ "${rc}" -eq 0 ]] || outcome=provisioning_failed
-  _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" "${outcome}" "${opt_source_id}" </dev/null
+  _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" "${outcome}" "${opt_source_id}" "${managed_by}" </dev/null
   reconcile_unlock_instance
   return "${rc}"
 }
@@ -2140,14 +2141,15 @@ _reconcile_refuse_instance() {
 }
 
 # ---------------------------------------------------------------------------
-# _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id>
+# _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id> [managed_by]
 # Records the result of a run that holds the instance lock, when the instance
 # owes one: in a run for one instance always, in a tick when its sync
 # CronWorkflow does not carry <secret_revision> or the run failed. The reason
-# of a failed check is on stdin.
+# of a failed check is on stdin. A configured instance gets the managed-by
+# label of its Secret with the revision.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
-  local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5"
+  local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"
   local tenant="${INSIGHT_TENANT_ID:-}" reason applied present=0
   reason="$(cat)"
   applied="$(argo_applied_revision "${connector}" "${tenant}" "${source_id}")" || present=$?
@@ -2163,7 +2165,7 @@ _reconcile_end_instance() {
     return 0
   fi
   if [[ "${outcome}" == configured && "${applied}" != "${revision}" ]]; then
-    argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" >/dev/null \
+    argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" "${managed_by}" >/dev/null \
       || reconcile__log ERROR "${connector}" "The secret-revision label of instance ${source_id} was not written."
   elif [[ "${outcome}" != configured && "${present}" -eq 0 && "${applied}" == "${revision}" ]]; then
     argo_label_revision "${connector}" "${tenant}" "${source_id}" >/dev/null \
@@ -2512,13 +2514,6 @@ reconcile_run() {
   fi
   if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
     reconcile_migrate_definitions "${plan_tsv}" "${held_tenants}"
-
-    local managed
-    while IFS= read -r managed; do
-      [[ -n "${managed}" && " ${tenants[*]} " != *" ${managed} "* ]] || continue
-      tenants+=("${managed}")
-      plan_tsv+=$'\n'"$(_reconcile_plan_without_instances "${plan_tsv}" "${managed}")"
-    done < <(reconcile_managed_tenants)
   fi
 
   local tenant
@@ -2530,6 +2525,9 @@ reconcile_run() {
       "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"
   done
 
+  if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
+    _reconcile_remove_api_instances_without_secrets "${plan_tsv}" "${opt_dry_run}" "${opt_no_sync_trigger}" "${tenants[@]}"
+  fi
   argo_warn_foreign_tenant_cronworkflows "${tenants[@]}"
 
   # Layer 5 — record what the mover says about every sync. Deliberately last
@@ -2544,30 +2542,26 @@ reconcile_run() {
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
 }
 
-# _reconcile_plan_without_instances <plan_tsv> <tenant>
-# One plan row of <tenant> for each descriptor, with no instance: the plan of a
-# tenant whose last Secret was deleted.
-_reconcile_plan_without_instances() {
-  printf '%s\n' "$1" | awk -F'\t' -v OFS='\t' -v tenant="$2" \
-    '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "", tenant }'
-}
-
-# ---------------------------------------------------------------------------
-# reconcile_managed_tenants
-# Prints each tenant with a sync CronWorkflow in INSIGHT_NAMESPACE or a row in
-# the schedules database (python/managed_tenants.py). A read that failed adds
-# no tenant and logs a WARN.
-# ---------------------------------------------------------------------------
-reconcile_managed_tenants() {
-  local labels
-  if ! labels="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
-        -l app.kubernetes.io/component=connector-sync \
-        -o jsonpath='{range .items[*]}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\n"}{end}' 2>/dev/null)"; then
-    log_line WARN "The listing of the sync CronWorkflows failed. This run reconciles no tenant without a Secret by its CronWorkflows." >&2
-    labels=""
+# _reconcile_remove_api_instances_without_secrets <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> <tenant>...
+# Removes each instance that the connectors API made and whose tenant is not in
+# <tenant>..., as the run for that instance after the delete of its Secret. So a
+# full run removes what a failed delete run left. Other objects of such a tenant
+# stay.
+_reconcile_remove_api_instances_without_secrets() {
+  local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
+  shift 3
+  local secret_tenants=" $* " listed tenant connector source_id
+  if ! listed="$(argo_list_api_instances 2>&1)"; then
+    log_line WARN "The listing of the CronWorkflows of the connectors API failed. This run removes no instance of a tenant without a Secret."
+    return 0
   fi
-  printf '%s\n' "${labels}" | python3 "${_RECONCILE_PY_DIR}/managed_tenants.py" \
-    || log_line WARN "The read of the schedule rows failed. This run reconciles no tenant without a Secret by its schedule rows." >&2
+  while IFS=$'\t' read -r tenant connector source_id; do
+    [[ -n "${connector}" && -n "${source_id}" && "${secret_tenants}" != *" ${tenant} "* ]] || continue
+    [[ "${tenant}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
+    _reconcile_isolated_tenant "${tenant}" \
+      "$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v OFS='\t' '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "" }')" \
+      "${opt_dry_run}" "${opt_no_sync_trigger}" "${connector}" "${source_id}"
+  done <<<"${listed}"
 }
 
 # ---------------------------------------------------------------------------
