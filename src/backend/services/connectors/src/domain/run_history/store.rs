@@ -26,7 +26,7 @@ pub(super) async fn prune(
                         OVER instance_order AS successes
                 FROM ingestion_runs FORCE INDEX (instance_runs) WHERE stand=?
                 WINDOW instance_order AS (
-                    PARTITION BY tenant, connector, source_id
+                    PARTITION BY insight_tenant_id, connector, source_id
                     ORDER BY started_at DESC, sync_id DESC
                 )
             ) ranked WHERE position>? AND finished_at IS NOT NULL
@@ -56,9 +56,9 @@ pub(super) async fn save(
     let ready = run.ready_at();
 
     tx.execute_raw(sql(
-        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
+        "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
          VALUES(?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE sync_id=VALUES(sync_id)",
-        vec![run.uid.clone().into(), stand.into(), run.tenant.clone().into(), run.connector.clone().into(),
+        vec![run.uid.clone().into(), stand.into(), run.tenant.id().into(), run.connector.clone().into(),
             run.source.clone().into(), run.name.clone().into(), run.created_at.into(), run.execution.into(), run.finished_at.into(),
             run.status.into(), ready.into()],
     )).await?;

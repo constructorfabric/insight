@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 use crate::domain::connector_schedules::resources::PARAMETER;
+use crate::domain::run_history::TEST_TENANT;
 use crate::domain::run_history::history::{PlacementWait, RunStageWait};
 
 fn at(hours: i64) -> DateTime<Utc> {
@@ -14,7 +15,7 @@ fn workflow(status: &Value) -> serde_json::Result<DynamicObject> {
         "metadata":{"name":"example-sync","uid":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
             "resourceVersion":"15","creationTimestamp":at(1)},
         "spec":{"workflowTemplateRef":{"name":"ingestion-pipeline"},"arguments":{"parameters":[
-            {"name":"data_source","value":"jira"},{"name":"connection_name","value":"jira-example-tenant-conn"},
+            {"name":"data_source","value":"jira"},{"name":"connection_name","value":"jira-example-10000000-0000-4000-8000-000000000001-conn"},
             {"name":"insight_source_id","value":"example"}
         ]}},
         "status":status,
@@ -433,7 +434,7 @@ async fn record_missing_closes_absent_workflows_and_leaves_present_ones_open() -
         &state.db,
         stand,
         "jira",
-        "tenant",
+        TEST_TENANT,
         Some("example"),
     )
     .await?;
@@ -803,7 +804,7 @@ async fn replayed_bronze(
     db: &sea_orm::DatabaseConnection,
     stand: &str,
 ) -> Result<super::super::history::RunStage> {
-    let runs = super::super::history::runs(db, stand, "jira", "tenant", Some("example")).await?;
+    let runs = super::super::history::runs(db, stand, "jira", TEST_TENANT, Some("example")).await?;
     let served: Vec<super::super::history::Run> =
         serde_json::from_value(serde_json::to_value(runs)?)?;
     assert_eq!(served.len(), 1);
@@ -947,7 +948,7 @@ async fn withdrawal_replaces_a_stale_job_and_keeps_each_resend_in_one_bronze_row
             })
         )));
         let runs =
-            super::super::history::runs(&db, &stand, "jira", "tenant", Some("example")).await?;
+            super::super::history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
         assert_eq!(runs[0].records_reported, Some(42));
     }
     Ok(())
@@ -1220,7 +1221,7 @@ async fn history_records_the_next_execution_after_bronze_stops_without_a_launch_
         store::save(&db, &stand, &run, at(now)).await?;
     }
 
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("example")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
     assert_eq!(result[0].execution_started_at, at(4));
     assert_eq!(result[0].stages.len(), 2);
     let first = &result[0].stages[0];
@@ -1287,7 +1288,7 @@ async fn history_records_bronze_capacity_time_and_the_actual_pod_request_after_r
     )];
     observe_resources(&workflow, &mut run.stages);
     store::save(&db, &stand, &run, at(7)).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("example")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
     assert_eq!(result[0].stages[0].status, "wait_warning");
 
     let annotations = workflow.metadata.annotations.get_or_insert_default();
@@ -1314,7 +1315,7 @@ async fn history_records_bronze_capacity_time_and_the_actual_pod_request_after_r
     observe_resources(&workflow, &mut run.stages);
     store::save(&db, &stand, &run, at(11)).await?;
     store::save(&db, &stand, &run, at(12)).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("example")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
     let stage = &result[0].stages[0];
     assert_eq!(stage.waits.len(), 1);
     assert!(matches!(
@@ -1489,7 +1490,7 @@ async fn history_keeps_the_succeeded_bronze_attempt_when_only_transform_retries(
         );
         store::save(&db, &stand, &run, at(now)).await?;
 
-        let result = history::runs(&db, &stand, "jira", "tenant", Some("example")).await?;
+        let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("example")).await?;
         let run = &result[0];
         assert_eq!(run.execution_started_at, at(execution));
         let bronze: Vec<_> = run

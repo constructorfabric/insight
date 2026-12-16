@@ -567,7 +567,7 @@ def test_reconcile_writes_a_masked_password_once_per_secret_revision(tmp_path: P
     ab_list_connections() {{ printf '%s' '{json.dumps(connections)}'; }}
     connector_schedules_read() {{ :; }}
     connector_schedules_writable() {{ :; }}
-    disc_load_instances() {{ printf 'jira\tfixture\tv1\ttype\timage\tselect\tbronze_jira\tsource-1\tsecret\thash\n'; }}
+    disc_load_instances() {{ printf 'jira\tfixture\tv1\ttype\timage\tselect\tbronze_jira\tsource-1\tsecret\thash\tfixture-tenant\n'; }}
     _reconcile_mark_colliding_connectors() {{ :; }}
     reconcile_prune_removed_instances() {{ :; }}
     reconcile_sweep_orphan_schedules() {{ :; }}

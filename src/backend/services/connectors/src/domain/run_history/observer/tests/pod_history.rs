@@ -123,9 +123,14 @@ async fn argo_retry_numbers_a_rerun_of_the_same_stage_node() -> Result<()> {
         store::save(&db, &stand, &run, observed).await?;
     }
 
-    let runs =
-        crate::domain::run_history::history::runs(&db, &stand, "jira", "tenant", Some("example"))
-            .await?;
+    let runs = crate::domain::run_history::history::runs(
+        &db,
+        &stand,
+        "jira",
+        TEST_TENANT,
+        Some("example"),
+    )
+    .await?;
     assert_eq!(runs.len(), 1);
     let attempts: Vec<_> = runs[0]
         .stages

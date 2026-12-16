@@ -250,8 +250,32 @@ dashboards:
              "options": {"legend": {"displayMode": "list", "placement": "bottom"}},
              "targets": [
                {"refId": "A", "legendFormat": "{{job}} {{http_route}} {{http_response_status_code}}", "expr": "sum by (job, http_route, http_response_status_code) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"[45]..\"}[$__rate_interval])) > 0"}
+             ]},
+            {"id": 7, "type": "timeseries", "title": "Request rate by tenant",
+             "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+             "datasource": {"type": "prometheus", "uid": "vm"},
+             "fieldConfig": {"defaults": {"unit": "reqps", "custom": {"drawStyle": "line", "fillOpacity": 10}}, "overrides": []},
+             "options": {"legend": {"displayMode": "list", "placement": "bottom"}},
+             "targets": [
+               {"refId": "A", "legendFormat": "{{job}} {{insight_tenant_id}}", "expr": "sum by (job, insight_tenant_id) (rate(http_server_tenant_requests_total{insight_tenant_id=~\"$tenant\"}[$__rate_interval]))"}
+             ]},
+            {"id": 8, "type": "timeseries", "title": "Error ratio by tenant (5xx, %)",
+             "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+             "datasource": {"type": "prometheus", "uid": "vm"},
+             "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "custom": {"drawStyle": "line", "fillOpacity": 10}}, "overrides": []},
+             "options": {"legend": {"displayMode": "list", "placement": "bottom"}},
+             "targets": [
+               {"refId": "A", "legendFormat": "{{job}} {{insight_tenant_id}}", "expr": "100 * sum by (job, insight_tenant_id) (rate(http_server_tenant_requests_total{insight_tenant_id=~\"$tenant\", http_response_status_class=\"5xx\"}[$__rate_interval])) / sum by (job, insight_tenant_id) (rate(http_server_tenant_requests_total{insight_tenant_id=~\"$tenant\"}[$__rate_interval]))"}
              ]}
-          ]
+          ],
+          "templating": {"list": [
+            {"name": "tenant", "label": "Tenant", "type": "query",
+             "datasource": {"type": "prometheus", "uid": "vm"},
+             "definition": "label_values(http_server_tenant_requests_total, insight_tenant_id)",
+             "query": {"query": "label_values(http_server_tenant_requests_total, insight_tenant_id)", "refId": "tenant"},
+             "refresh": 2, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*",
+             "current": {"selected": true, "text": ["All"], "value": ["$__all"]}}
+          ]}
         }
     insight-gateway:
       json: |
@@ -12696,6 +12720,8 @@ alerting:
     # data-quality-test run (scope scheduled). Each rule takes the LATEST line per series in
     # a 26h window, so it fires while the newest run still fails and resolves on the next
     # passing run; the family=data-quality route below groups per check and re-notifies daily.
+    # INVARIANT: the finding tenant is extracted as finding_tenant_id. The pod stream label tenant_id
+    # is the install tenant, and LogQL renames a parsed label that clashes with a stream label.
     # INVARIANT: keep container="main" (Argo's step container) in the selectors — a namespace-wide
     # 26h scan outlives the 30s rule evaluation timeout, and execErrState turns that into an alert.
     - orgId: 1
@@ -12718,8 +12744,8 @@ alerting:
             refId: A
             expr: last_over_time({namespace="${NS_APP}", container="main"} |= `data_quality_finding` | json event="fields.event",
               scope="fields.scope", connector="fields.connector", check_id="fields.check_id", title="fields.title",
-              tier="fields.tier", rows="fields.rows_violating" | event=`data_quality_finding` | tier=`error`
-              | unwrap rows | __error__="" [26h]) by (scope, connector, check_id, title, tier)
+              tier="fields.tier", finding_tenant_id="fields.tenant_id", rows="fields.rows_violating" | event=`data_quality_finding`
+              | tier=`error` | unwrap rows | __error__="" [26h]) by (scope, connector, check_id, title, tier, finding_tenant_id)
             queryType: instant
         - refId: B
           relativeTimeRange:
@@ -12754,13 +12780,13 @@ alerting:
         annotations:
           summary: >-
             {{`{{$labels.check_id}}`}} (tier {{`{{$labels.tier}}`}}): {{`{{$values.B}}`}}
-            failing rows {{`{{if $labels.connector}}`}}after the {{`{{$labels.connector}}`}}
+            failing rows of tenant {{`{{$labels.finding_tenant_id}}`}} {{`{{if $labels.connector}}`}}after the {{`{{$labels.connector}}`}}
             sync{{`{{else}}`}}in the scheduled catalog{{`{{end}}`}} — {{`{{$labels.title}}`}}
           description: >-
             The newest run of this check found violating rows; it resolves on the next run that
             finds none. The finding line carries the remediation and the store_failures audit
             relation: query Loki with | json | fields_event="data_quality_finding" |
-            fields_check_id="{{`{{$labels.check_id}}`}}".
+            fields_check_id="{{`{{$labels.check_id}}`}}" | fields_tenant_id="{{`{{$labels.finding_tenant_id}}`}}".
       - uid: insight-dq-run-failed
         title: Data-quality run failed
         condition: C
@@ -12895,6 +12921,7 @@ alerting:
         - scope
         - connector
         - check_id
+        - finding_tenant_id
         repeat_interval: 24h
 
 # Seal a `grafana-creds` Secret (keys: admin-user, admin-password); `make system-grafana`

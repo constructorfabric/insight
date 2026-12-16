@@ -1,6 +1,12 @@
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{Error, validation::Violation};
+
+// WORKAROUND: Argo refuses a CronWorkflow name longer than 52 characters only
+// after the apply, and the object then never schedules.
+const WORKFLOW_NAME_MAX_CHARS: usize = 52;
+const INSTANCE_KEY_HEX_CHARS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tenant(Uuid);
@@ -8,6 +14,14 @@ pub(crate) struct Tenant(Uuid);
 impl Tenant {
     pub(crate) const fn parse(id: Uuid) -> Option<Self> {
         if id.is_nil() { None } else { Some(Self(id)) }
+    }
+
+    /// A tenant written as a label or a name part: lowercase and hyphenated.
+    pub(crate) fn parse_label(raw: &str) -> Option<Self> {
+        Uuid::parse_str(raw)
+            .ok()
+            .filter(|id| id.hyphenated().to_string() == raw)
+            .and_then(Self::parse)
     }
 
     pub(crate) fn id(self) -> Uuid {
@@ -69,17 +83,14 @@ impl Instance {
         self.connector() == connector && self.source_id() == source
     }
 
-    pub(crate) fn workflow_name(&self, tenant: &str) -> Result<String, Error> {
+    // INVARIANT: reconcile computes the same name (`lib/argo.sh`). Both copies
+    // read the vectors in `reconcile-connectors/testdata/object-names.json`.
+    pub(crate) fn workflow_name(&self, tenant: Tenant) -> Result<String, Error> {
         let connector = self.connector.as_str();
-        let source = self.source_id.as_str();
-        let label = source
-            .strip_prefix(connector)
-            .and_then(|s| s.strip_prefix('-'))
-            .unwrap_or(source);
-        let prefix: String = tenant.chars().take(8).collect();
-        let prefix = prefix.trim_end_matches(['-', '.']);
-        let name = format!("{connector}-{label}-{prefix}-sync");
-        if prefix.is_empty() || name.len() > 52 {
+        let digest = Sha256::digest(format!("{tenant}/{connector}/{}", self.source_id.as_str()));
+        let key = format!("{digest:x}");
+        let name = format!("{connector}-{}-sync", &key[..INSTANCE_KEY_HEX_CHARS]);
+        if name.len() > WORKFLOW_NAME_MAX_CHARS {
             return Err(Error::WorkflowName);
         }
         Ok(name)
