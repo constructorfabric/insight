@@ -81,7 +81,7 @@ def _secret_values(config: JsonValue) -> set[str]:
             values.add(value)
             try:
                 pending.append(json.loads(value))
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
         elif isinstance(value, int | float) and not isinstance(value, bool):
             values.add(json.dumps(value))

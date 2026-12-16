@@ -100,6 +100,14 @@ def test_overlapping_values_are_hidden_as_one() -> None:
     assert reason == "xx *** yy"
 
 
+def test_a_config_value_nested_past_the_recursion_limit_leaves_the_verdict_readable() -> None:
+    nested = "[" * 100_000
+
+    assert verdict(200, False, answer("failed", "GitHub refused the token"), {"token": nested}) == Verdict(
+        False, "GitHub refused the token"
+    )
+
+
 def test_a_reason_is_cut_to_what_the_portal_shows() -> None:
     reason = verdict(200, False, answer("failed", "x" * 5000), CONFIG).reason
 
