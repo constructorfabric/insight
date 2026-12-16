@@ -478,7 +478,36 @@ def test_a_failed_provisioning_records_a_failure_and_clears_the_applied_revision
     code, calls = run(source_id="")
 
     assert code == 1
-    assert calls[-3:] == ["RESULT 4711 provisioning_failed", "LABEL insight.cyberfabric.com/secret-revision-", "UNLOCK"]
+    assert calls[-3:] == ["LABEL insight.cyberfabric.com/secret-revision-", "RESULT 4711 provisioning_failed", "UNLOCK"]
+
+
+@pytest.mark.parametrize(
+    ("kubectl", "verdict", "tail"),
+    [
+        ("*' get cronworkflow.argoproj.io/'*) return 1 ;;", "passed", ["APPLY", "UNLOCK"]),
+        (
+            """*' label '*) calls "LABEL ${*: -1}"; return 1 ;;""",
+            "failed\tGitHub refused the token",
+            ["LABEL insight.cyberfabric.com/secret-revision-", "UNLOCK"],
+        ),
+    ],
+    ids=["label-unread", "label-kept"],
+)
+def test_a_failure_is_recorded_only_once_the_cronworkflow_no_longer_carries_the_revision(
+    run: Run, kubectl: str, verdict: str, tail: list[str]
+) -> None:
+    run.airbyte(source=True, cfg_hash="f" * 64)
+    run.cronworkflow("4711")
+    run.fail("apply_rc", 1)
+    run.verdict(verdict)
+    unreliable = HARNESS_KUBECTL + f"""
+    kubectl() {{ case "$*" in {kubectl} *) harness_kubectl "$@" ;; esac; }}
+    """
+
+    _, calls = run(source_id="", stubs=unreliable)
+
+    assert not [call for call in calls if call.startswith("RESULT")], "the next tick decides again"
+    assert calls[-len(tail) :] == tail
 
 
 def test_a_dry_run_checks_nothing_locks_nothing_and_records_nothing(run: Run) -> None:
