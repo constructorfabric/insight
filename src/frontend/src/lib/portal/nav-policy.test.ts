@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { authStore } from "@/auth/auth-store";
+import { makeSession } from "@/test/session";
+
 import {
   directionHidden,
   directionPlanned,
@@ -10,7 +13,9 @@ import {
   itemPlanned,
   lensHidden,
   lensPlanned,
+  mergeNav,
   metricPlanned,
+  navPolicy,
   metricVisible,
   parseNavPaths,
   parseNavPolicy,
@@ -24,6 +29,8 @@ import {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  authStore.reset();
 });
 
 function silenceWarnings() {
@@ -241,5 +248,57 @@ describe("metric paths", () => {
 
     expect(paths.metrics.size + paths.metricFamilies.size).toBe(0);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("mergeNav", () => {
+  const install = { hide: ["zone:reports"], planned: ["zone:people/item:roster"] };
+
+  it("keeps the install nav when the tenant sets nothing", () => {
+    expect(mergeNav(install, undefined)).toBe(install);
+  });
+
+  it("replaces only the list the tenant sets", () => {
+    expect(mergeNav(install, { planned: ["zone:aicost"] })).toEqual({
+      hide: ["zone:reports"],
+      planned: ["zone:aicost"],
+    });
+    expect(mergeNav(install, { hide: [] })).toEqual({
+      hide: [],
+      planned: ["zone:people/item:roster"],
+    });
+  });
+
+  it("uses the tenant lists when the install has no nav", () => {
+    expect(mergeNav(undefined, { hide: ["zone:aicost"] })).toEqual({
+      hide: ["zone:aicost"],
+      planned: undefined,
+    });
+  });
+});
+
+describe("navPolicy", () => {
+  it("applies the nav of the signed-in tenant over the install nav, never another tenant's", () => {
+    vi.stubGlobal("__INSIGHT_CONFIG__", {
+      nav: { hide: ["zone:reports"], planned: ["zone:people/item:roster"] },
+    });
+
+    authStore.setAuthenticated(
+      makeSession({ tenantId: "t-a", tenantNav: { hide: ["zone:aicost"] } })
+    );
+    expect(zoneHidden("aicost")).toBe(true);
+    expect(zoneHidden("reports")).toBe(false);
+    expect(itemPlanned("people", "roster")).toBe(true);
+
+    authStore.setAuthenticated(
+      makeSession({ tenantId: "t-b", tenantNav: { planned: [] } })
+    );
+    expect(zoneHidden("aicost")).toBe(false);
+    expect(zoneHidden("reports")).toBe(true);
+    expect(itemPlanned("people", "roster")).toBe(false);
+
+    authStore.setAuthenticated(makeSession({ tenantId: "t-c" }));
+    expect(navPolicy().hide.zones).toEqual(new Set(["reports"]));
+    expect(itemPlanned("people", "roster")).toBe(true);
   });
 });

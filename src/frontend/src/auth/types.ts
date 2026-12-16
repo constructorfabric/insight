@@ -1,5 +1,10 @@
 export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 
+export type TenantNav = {
+  hide?: readonly string[];
+  planned?: readonly string[];
+};
+
 export type Session = {
   personId: string;
   email: string;
@@ -9,6 +14,8 @@ export type Session = {
   expiresAt: number | null;
   refreshAt: number | null;
   impersonatorEmail: string | null;
+  tenantDisplayName?: string;
+  tenantNav?: TenantNav;
 };
 
 export type AuthSnapshot =

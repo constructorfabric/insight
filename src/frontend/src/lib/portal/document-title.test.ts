@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  appTitle,
   dashboardSubject,
   documentTitle,
   titleScreenPath,
@@ -64,6 +65,21 @@ describe("documentTitle", () => {
 
   it("keeps a path it cannot name as Insight", () => {
     expect(documentTitle("/nope")).toBe("Insight");
+  });
+});
+
+describe("appTitle", () => {
+  it.each([
+    ["the tenant name", "Example A", "Example A"],
+    ["Insight without a tenant name", undefined, "Insight"],
+    ["Insight for a blank tenant name", "  ", "Insight"],
+  ])("uses %s", (_case, name, expected) => {
+    expect(appTitle(name)).toBe(expected);
+  });
+
+  it("ends every title with the app title it gets", () => {
+    expect(documentTitle("/", null, "Example A")).toBe("Home · Example A");
+    expect(documentTitle("/no/such/screen", null, "Example B")).toBe("Example B");
   });
 });
 
