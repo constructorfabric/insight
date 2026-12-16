@@ -795,7 +795,7 @@ connector's checks on every connector's sync.
 
 ```bash
 python3 scripts/ci/connector_wiring.py
-python3 scripts/ci/connector_catalog.py
+uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py
 ```
 
 The second command writes `src/backend/services/connectors/connector-catalog.json`.

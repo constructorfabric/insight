@@ -23,6 +23,7 @@ REGENERATE = "python3 scripts/ci/connector_catalog.py"
 PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_KEY_SUFFIXES = ("_url", "_host", "_server")
+CREDENTIAL_KEY_SUFFIXES = ("_token", "_secret", "_password", "_key")
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
 IGNORED_KEYWORDS = frozenset(
@@ -242,6 +243,12 @@ def check_connector(connector: Connector) -> None:
     if unlisted:
         raise CatalogError(f"{descriptor.name}: list the network fields {', '.join(unlisted)} in egress_fields")
 
+    plain = sorted(
+        key for key, field in form.items() if key.endswith(CREDENTIAL_KEY_SUFFIXES) and not field.airbyte_secret
+    )
+    if plain:
+        raise CatalogError(f"{descriptor.name}: mark the credential fields {', '.join(plain)} airbyte_secret")
+
     unknown = sorted(set(descriptor.egress_fields) - set(form))
     if unknown:
         raise CatalogError(f"{descriptor.name}: egress_fields names {', '.join(unknown)}, which the form does not have")
@@ -339,9 +346,14 @@ def main_connector(bundled: Connector, by_name: Mapping[str, Connector]) -> str:
     if main.descriptor.secret.from_connector:
         raise CatalogError(f"{name}: main connector {main_name} is also a bundled connector")
 
-    missing = sorted(set(bundled.descriptor.secret.required_fields) - set(form_properties(main)))
+    spec_required = set(bundled.spec.required) & set(form_properties(bundled))
+    required = set(bundled.descriptor.secret.required_fields) | spec_required
+    missing = sorted(required - set(form_properties(main)))
     if missing:
         raise CatalogError(f"{name}: required fields {', '.join(missing)} are not fields of main connector {main_name}")
+    optional = sorted(required - _required(main))
+    if optional:
+        raise CatalogError(f"{name}: required fields {', '.join(optional)} are optional in main connector {main_name}")
     return main_name
 
 
@@ -352,6 +364,10 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
         check_connector(connector)
 
     by_name = {connector.descriptor.name: connector for connector in connectors}
+    if len(by_name) != len(connectors):
+        names = [connector.descriptor.name for connector in connectors]
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        raise CatalogError(f"two descriptors name the connector {', '.join(duplicates)}")
     bundles: dict[str, list[str]] = {}
     for connector in connectors:
         if connector.descriptor.secret.from_connector:

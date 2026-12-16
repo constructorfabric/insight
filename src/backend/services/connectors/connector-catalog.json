@@ -1332,7 +1332,7 @@
           "key": "zendesk_subdomain",
           "network": null,
           "order": 2,
-          "pattern": null,
+          "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$",
           "required": true,
           "secret": false,
           "title": "Zendesk subdomain",

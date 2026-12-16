@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -94,15 +95,18 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         (
             True,
             {
-                "example_token": Property(type="string"),
+                "example_token": Property(type="string", airbyte_secret=True),
                 "git_proxy_url": Property(type="string"),
-                "git_proxy_token": Property(type="string"),
+                "git_proxy_token": Property(type="string", airbyte_secret=True),
             },
             ["example_token"],
         ),
         (
             False,
-            {"example_token": Property(type="string"), "git_proxy_token": Property(type="string")},
+            {
+                "example_token": Property(type="string", airbyte_secret=True),
+                "git_proxy_token": Property(type="string", airbyte_secret=True),
+            },
             ["example_token", "git_proxy_token"],
         ),
     ],
@@ -339,6 +343,7 @@ def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str)
     (subdomain,) = (form_field for form_field in entries[connector].fields if form_field.key == key)
 
     assert subdomain.network is None, f"{connector}.{key}: the host check refuses a value without a dot"
+    assert subdomain.pattern is not None, f"{connector}.{key}: without a pattern, a value can name another host"
 
 
 @pytest.mark.parametrize(
@@ -411,6 +416,60 @@ def test_a_bundled_connector_is_listed_by_its_main_connector_and_has_no_entry(tm
 
 
 @pytest.mark.parametrize(
+    ("main_required", "bundled_spec_required", "message"),
+    [
+        pytest.param(
+            (),
+            ("example_token",),
+            "required fields example_token are optional in main connector example",
+            id="optional in the main form",
+        ),
+        pytest.param(
+            ("example_token",),
+            ("example_extra_id",),
+            "required fields example_extra_id are not fields of main connector example",
+            id="required by the bundled spec only",
+        ),
+    ],
+)
+def test_a_field_that_a_bundled_connector_requires_is_required_in_the_main_form(
+    tmp_path: Path, main_required: tuple[str, ...], bundled_spec_required: tuple[str, ...], message: str
+) -> None:
+    write_connector(
+        tmp_path, descriptor(), spec({"example_token": Property(type="string", airbyte_secret=True)}, main_required)
+    )
+    bundled_properties = {
+        "example_token": Property(type="string", airbyte_secret=True),
+        "example_extra_id": Property(type="string"),
+    }
+    bundled = descriptor("example-extra", secret=SecretBlock(from_connector="example"))
+    write_connector(tmp_path, bundled, spec(bundled_properties, bundled_spec_required))
+
+    with pytest.raises(CatalogError, match=message):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("key", ["example_api_token", "example_password", "example_client_secret", "example_api_key"])
+def test_a_credential_field_must_be_marked_secret(tmp_path: Path, key: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({key: Property(type="string")}))
+
+    with pytest.raises(CatalogError, match=f"mark the credential fields {key} airbyte_secret"):
+        catalog.build_catalog(tmp_path)
+
+    shutil.rmtree(tmp_path / catalog.CONNECTORS_DIR)
+    write_connector(tmp_path, descriptor(), spec({key: Property(type="string", airbyte_secret=True)}))
+    assert only_entry(tmp_path).fields[0].secret, f"{key} should be accepted once it is secret"
+
+
+def test_two_descriptors_cannot_name_one_connector(tmp_path: Path) -> None:
+    first = write_connector(tmp_path, descriptor(), spec({}))
+    shutil.copytree(first, first.parent.parent / "other-area" / "example")
+
+    with pytest.raises(CatalogError, match="two descriptors name the connector example"):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize(
     ("main_name", "main_secret", "bundled_required", "message"),
     [
         pytest.param(
@@ -446,7 +505,7 @@ def test_a_bundled_connector_is_listed_by_its_main_connector_and_has_no_entry(tm
 def test_a_bundled_connector_needs_a_main_connector_that_gives_its_required_fields(
     tmp_path: Path, main_name: str, main_secret: SecretBlock, bundled_required: tuple[str, ...], message: str
 ) -> None:
-    properties = {"example_token": Property(type="string")}
+    properties = {"example_token": Property(type="string", airbyte_secret=True)}
     write_connector(tmp_path, descriptor(main_name, secret=main_secret), spec(properties))
     bundled = descriptor(
         "example-extra", secret=SecretBlock(from_connector="example", required_fields=bundled_required)
