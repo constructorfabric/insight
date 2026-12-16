@@ -83,13 +83,21 @@ impl Instance {
         self.connector() == connector && self.source_id() == source
     }
 
-    // INVARIANT: reconcile computes the same name (`lib/argo.sh`). Both copies
+    // INVARIANT: reconcile computes the same key (`lib/argo.sh`). Both copies
     // read the vectors in `reconcile-connectors/testdata/object-names.json`.
+    pub(crate) fn key(&self, tenant: Tenant) -> String {
+        let digest = Sha256::digest(format!(
+            "{tenant}/{}/{}",
+            self.connector.as_str(),
+            self.source_id.as_str()
+        ));
+        let mut key = format!("{digest:x}");
+        key.truncate(INSTANCE_KEY_HEX_CHARS);
+        key
+    }
+
     pub(crate) fn workflow_name(&self, tenant: Tenant) -> Result<String, Error> {
-        let connector = self.connector.as_str();
-        let digest = Sha256::digest(format!("{tenant}/{connector}/{}", self.source_id.as_str()));
-        let key = format!("{digest:x}");
-        let name = format!("{connector}-{}-sync", &key[..INSTANCE_KEY_HEX_CHARS]);
+        let name = format!("{}-{}-sync", self.connector.as_str(), self.key(tenant));
         if name.len() > WORKFLOW_NAME_MAX_CHARS {
             return Err(Error::WorkflowName);
         }
