@@ -2119,8 +2119,8 @@ _reconcile_lock_revision() {
 
 # ---------------------------------------------------------------------------
 # _reconcile_refuse_instance <connector> <source_id> <secret> <revision> <opt_source_id> <reason>
-# Records connector.check_failed with <reason> for a run that stops before the
-# check. Returns 1 when the lock failed.
+# Ends a run that stops before the check, with the outcome `refused` of
+# _reconcile_end_instance and <reason>. Returns 1 when the lock failed.
 # ---------------------------------------------------------------------------
 _reconcile_refuse_instance() {
   local connector="$1" source_id="$2" secret="$3" revision="$4" opt_source_id="$5" reason="$6" held=0
@@ -2131,7 +2131,7 @@ _reconcile_refuse_instance() {
     3) return 0 ;;
     *) return 1 ;;
   esac
-  printf '%s' "${reason}" | _reconcile_end_instance "${connector}" "${source_id}" "${revision}" check_failed "${opt_source_id}"
+  printf '%s' "${reason}" | _reconcile_end_instance "${connector}" "${source_id}" "${revision}" refused "${opt_source_id}"
   reconcile_unlock_instance
 }
 
@@ -2139,10 +2139,12 @@ _reconcile_refuse_instance() {
 # _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id> [managed_by]
 # Records the result of a run that holds the instance lock, when the instance
 # owes one: in a run for one instance always, in a tick when its sync
-# CronWorkflow does not carry <secret_revision> or the run failed. The reason
-# of a failed check is on stdin. A failure is recorded only once the
-# CronWorkflow no longer carries <secret_revision>. A configured instance gets
-# the managed-by label of its Secret with the revision.
+# CronWorkflow does not carry <secret_revision> or the run failed. <outcome>
+# `refused` is a run that stopped before the check, and a tick owes no result
+# for it while the CronWorkflow carries <secret_revision>. It is recorded as
+# check_failed. The reason of a failure is on stdin. A failure is recorded only
+# once the CronWorkflow no longer carries <secret_revision>. A configured
+# instance gets the managed-by label of its Secret with the revision.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
   local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"
@@ -2151,6 +2153,8 @@ _reconcile_end_instance() {
   applied="$(argo_applied_revision "${connector}" "${tenant}" "${source_id}")" || present=$?
   [[ "${present}" -ne 0 || "${applied}" != "${revision}" ]] || carried=1
   [[ "${outcome}" != configured || "${present}" -ne 1 ]] || outcome=provisioning_failed
+  [[ -n "${opt_source_id}" || "${carried}" -eq 0 || "${outcome}" != refused ]] || return 0
+  [[ "${outcome}" != refused ]] || outcome=check_failed
 
   if [[ "${outcome}" == configured ]]; then
     [[ -n "${opt_source_id}" || "${carried}" -eq 0 ]] || return 0

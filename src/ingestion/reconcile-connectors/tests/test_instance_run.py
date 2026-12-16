@@ -295,6 +295,28 @@ def test_a_run_that_stops_before_the_check_records_why(run: Run, stub: str, code
     assert (result, calls) == (code, ["LOCK", f"RESULT 4711 check_failed {reason}", "UNLOCK"])
 
 
+@pytest.mark.parametrize(
+    "stub",
+    [
+        "valsec_check_secret() { printf token; return 2; }",
+        "reconcile_definitions() { printf 'noop\\tnone\\t\\n'; }",
+        "reconcile_definitions() { printf 'migrate\\tnone\\texample-definition\\n'; }",
+    ],
+    ids=["field-missing", "definition-not-ready", "definition-migrates"],
+)
+@pytest.mark.parametrize(("applied", "recorded"), [("4711", False), ("4700", True)], ids=["carried", "older"])
+def test_a_tick_that_stops_before_the_check_records_only_a_revision_its_cronworkflow_does_not_carry(
+    run: Run, stub: str, applied: str, recorded: bool
+) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow(applied)
+
+    _, calls = run(source_id="", stubs=stub)
+
+    changes = [call for call in calls if call.startswith(("RESULT", "LABEL"))]
+    assert bool(changes) is recorded, changes
+
+
 def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: Run) -> None:
     (run.root / "descriptor.yaml").write_text("name: example-connector\nplatform_config:\n  git_proxy: true\n")
 
