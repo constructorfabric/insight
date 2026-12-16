@@ -1,4 +1,5 @@
 import {
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -21,6 +22,7 @@ import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 
 const CHECKING_POLL_MS = 5_000;
+const SAVE_KEY = ["connector-instance-save"] as const;
 
 export type InstanceWrite =
   | { kind: "create"; body: CreateInstanceBody }
@@ -64,6 +66,7 @@ function useInvalidateInstances() {
 export function useSaveConnectorInstance() {
   const invalidate = useInvalidateInstances();
   return useMutation({
+    mutationKey: SAVE_KEY,
     mutationFn: (write: InstanceWrite) =>
       write.kind === "create"
         ? createConnectorInstance(write.body)
@@ -71,6 +74,10 @@ export function useSaveConnectorInstance() {
     gcTime: 0,
     onSettled: invalidate,
   });
+}
+
+export function useConnectorInstanceSaving(): boolean {
+  return useIsMutating({ mutationKey: SAVE_KEY }) > 0;
 }
 
 export function useRemoveConnectorInstance() {

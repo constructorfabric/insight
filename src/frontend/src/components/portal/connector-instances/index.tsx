@@ -24,6 +24,7 @@ import { ComingSoon } from "@/components/widgets/coming-soon";
 import { refusalText, saveRefusal } from "@/lib/portal/connector-form";
 import {
   useConnectorCatalog,
+  useConnectorInstanceSaving,
   useConnectorInstances,
   useRemoveConnectorInstance,
 } from "@/queries/connector-instances";
@@ -45,6 +46,7 @@ export function ConnectorInstances() {
   const instances = useConnectorInstances();
   const catalog = useConnectorCatalog();
   const remove = useRemoveConnectorInstance();
+  const saving = useConnectorInstanceSaving();
   const [open, setOpen] = useState<Open>({ kind: "closed" });
   const close = () => {
     remove.reset();
@@ -188,10 +190,10 @@ export function ConnectorInstances() {
       <Dialog
         open={open.kind === "pick" || open.kind === "form"}
         onOpenChange={(next) => {
-          if (!next) close();
+          if (!next && !saving) close();
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg" showCloseButton={!saving}>
           {open.kind === "pick" && (
             <ConnectorPicker
               catalog={addable}

@@ -256,6 +256,38 @@ describe("ConnectorInstances", () => {
     ).toBeInTheDocument();
   });
 
+  it("stays open while a save runs and then reports how it ended", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.patch(`${CONNECTORS_BASE}/connectors/*`, async () => {
+        await held;
+      })
+    );
+    renderSection();
+
+    await user.click(
+      within(await rowOf(/Jira\s*Example Corp/)).getByRole("button", {
+        name: "Edit",
+      })
+    );
+    const form = await screen.findByRole("dialog", {
+      name: "Jira · Example Corp",
+    });
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await user.keyboard("{Escape}");
+
+    expect(form).toBeInTheDocument();
+    release();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    expect(toastsOf(toast, "success")).toHaveLength(1);
+  });
+
   it("says so when someone else changed the connector first", async () => {
     const user = userEvent.setup();
     renderSection();
