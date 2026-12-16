@@ -111,10 +111,10 @@ class Property(_Combinators):
     pattern: str | None = None
     minimum: int | None = None
     maximum: int | None = None
-    min_length: int | None = Field(default=None, alias="minLength")
-    max_length: int | None = Field(default=None, alias="maxLength")
-    min_items: int | None = Field(default=None, alias="minItems")
-    max_items: int | None = Field(default=None, alias="maxItems")
+    min_length: int | None = Field(default=None, alias="minLength", ge=0)
+    max_length: int | None = Field(default=None, alias="maxLength", ge=0)
+    min_items: int | None = Field(default=None, alias="minItems", ge=0)
+    max_items: int | None = Field(default=None, alias="maxItems", ge=0)
 
 
 class ConnectionSpec(_Combinators):

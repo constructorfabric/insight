@@ -697,6 +697,19 @@ def test_the_catalog_names_each_limit_of_a_field_and_omits_the_absent_ones(tmp_p
     }
 
 
+@pytest.mark.parametrize("limit", ["minLength", "maxLength", "minItems", "maxItems"])
+def test_a_negative_length_or_item_limit_is_refused(tmp_path: Path, limit: str) -> None:
+    connection = spec({"example_a": Property(type="array", items=Items(type="string"))})
+    directory = write_connector(tmp_path, descriptor(), connection)
+    manifest = directory / "connector.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    document["spec"]["connection_specification"]["properties"]["example_a"][limit] = -1
+    manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(CatalogError, match=f"example_a.{limit}: greater_than_equal"):
+        catalog.build_catalog(tmp_path)
+
+
 @pytest.mark.parametrize("broken", ["descriptor.yaml", "connector.yaml"])
 def test_a_yaml_syntax_error_names_the_file_that_broke(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], broken: str
