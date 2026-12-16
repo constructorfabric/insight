@@ -31,7 +31,7 @@ pub async fn get_connector_health(
     let tenant = caller_tenant(&ctx)?;
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
-    let (facts, ledger_error) = match read_health(&state.ch, scoped).await {
+    let (facts, ledger_error) = match read_health(scoped).await {
         Ok(facts) => (facts, None),
         Err(error) if state.cluster.client.is_some() => (LedgerFacts::default(), Some(error)),
         Err(error) => return Err(read_error(error)),
@@ -185,6 +185,9 @@ fn unnamed_source() -> CanonicalError {
 
 #[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
 fn read_error(error: insight_clickhouse::Error) -> CanonicalError {
+    if let Some(refusal) = super::error::quota_refusal("connector health read", &error) {
+        return refusal;
+    }
     tracing::error!(error = %error, "connector health read failed");
     CanonicalError::internal("failed to read connector health").create()
 }

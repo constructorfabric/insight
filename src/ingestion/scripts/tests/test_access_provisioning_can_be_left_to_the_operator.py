@@ -121,7 +121,8 @@ def test_the_databases_are_still_created_and_the_other_guards_still_run(tmp_path
 
 def test_by_default_every_provisioning_script_runs(tmp_path: Path) -> None:
     """The one block: the presentation and grafana readers, the MCP explorer,
-    the assistant's reader -- or its revocation -- and one user per service."""
+    the assistant's reader -- or its revocation -- one user per service, and the
+    per-tenant quota on those users."""
     result, _, invoked = run(DEPLOY, provision_access=None, replicated_directories="1", tmp_path=tmp_path)
 
     assert result.returncode == 0, result.stderr
@@ -130,6 +131,7 @@ def test_by_default_every_provisioning_script_runs(tmp_path: Path) -> None:
         "revoke-v3-access.sh",
         "provision-service-users.sh",
         "provision-grafana-access.sh",
+        "provision-tenant-quota.sh",
     ], invoked
 
 

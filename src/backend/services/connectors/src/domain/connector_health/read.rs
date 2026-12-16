@@ -219,14 +219,14 @@ impl ConnectorRow {
     }
 }
 
-// SAFETY: the sweep tick and its timing read `sweep.completed` rows unscoped.
-// Those rows carry no tenant, so they hold no connector, sync or schedule.
+// SAFETY: the sweep tick and its timing read `sweep.completed` rows unfiltered.
+// Those rows carry no tenant, so they hold no connector, sync or schedule. The
+// reads still spend the caller's quota, so one tenant cannot spend the others'.
 pub(crate) async fn read_health(
-    ch: &insight_clickhouse::Client,
     tenant: Scoped<'_>,
 ) -> Result<LedgerFacts, insight_clickhouse::Error> {
-    let sealed = match ch
-        .system_query(&SEALED_TICK_SQL)
+    let sealed = match tenant
+        .unfiltered(&SEALED_TICK_SQL)
         .fetch_optional::<SealedTickRow>()
         .await
     {
@@ -245,7 +245,8 @@ pub(crate) async fn read_health(
         })
         .transpose()?;
     let (interval, syncs, configured) = tokio::try_join!(
-        ch.system_query(&READ_INTERVAL_SQL)
+        tenant
+            .unfiltered(&READ_INTERVAL_SQL)
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
         last_syncs.fetch_all::<SyncRow>(),
@@ -362,6 +363,52 @@ pub(super) fn absent_ledger(error: &clickhouse::error::Error) -> bool {
         return false;
     };
     MissingRelation::from_message(payload).is_some()
+}
+
+#[cfg(test)]
+mod quota {
+    use insight_clickhouse::test_support::Capture;
+    use uuid::Uuid;
+
+    use super::read_health;
+
+    #[tokio::test]
+    async fn every_health_read_spends_the_caller_s_bucket() -> Result<(), Box<dyn std::error::Error>>
+    {
+        const NO_SEALED_TICK: &[u8] = &[];
+        let capture = Capture::answering(NO_SEALED_TICK).await?;
+        let ch = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            capture.url(),
+            "default",
+        ));
+        let tenants = [Uuid::from_u128(0x0004_391a), Uuid::from_u128(0x0004_391b)];
+
+        for tenant in tenants {
+            let ctx = toolkit_security::SecurityContext::builder()
+                .subject_id(Uuid::from_u128(1))
+                .subject_tenant_id(tenant)
+                .build()?;
+            let _ = read_health(ch.scoped(&ctx)?).await;
+        }
+
+        let keys: Vec<Option<String>> = capture
+            .received()
+            .iter()
+            .map(|query| query.pair("quota_key").map(str::to_owned))
+            .collect();
+        let [a, b] = tenants.map(|tenant| Some(tenant.to_string()));
+        assert!(
+            keys.len() >= 4,
+            "every read of both callers is sent: {keys:?}"
+        );
+        let split = keys
+            .iter()
+            .position(|key| *key == b)
+            .ok_or("the second caller reads")?;
+        assert!(keys[..split].iter().all(|key| *key == a), "{keys:?}");
+        assert!(keys[split..].iter().all(|key| *key == b), "{keys:?}");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

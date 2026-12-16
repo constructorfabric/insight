@@ -54,11 +54,26 @@ impl Capture {
     ///
     /// Returns the error if no port could be bound.
     pub async fn answering(body: &'static [u8]) -> io::Result<Self> {
+        Self::replying(StatusCode::OK, body).await
+    }
+
+    /// Starts a capture that refuses each request with `status` and the
+    /// exception text `message`, as the server does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error if no port could be bound.
+    pub async fn refusing(status: StatusCode, message: &'static str) -> io::Result<Self> {
+        Self::replying(status, message.as_bytes()).await
+    }
+
+    async fn replying(status: StatusCode, body: &'static [u8]) -> io::Result<Self> {
         let seen = Seen::default();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
         let app = Router::new().fallback(any(record)).with_state(Answer {
             seen: seen.clone(),
+            status,
             body,
         });
         let server = tokio::spawn(axum::serve(listener, app).into_future());
@@ -94,6 +109,7 @@ impl Drop for Capture {
 #[derive(Debug, Clone)]
 struct Answer {
     seen: Seen,
+    status: StatusCode,
     body: &'static [u8],
 }
 
@@ -107,5 +123,5 @@ async fn record(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(Received { pairs });
-    (StatusCode::OK, answer.body)
+    (answer.status, answer.body)
 }

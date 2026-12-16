@@ -104,6 +104,7 @@ dependencies = [
  "insight-external-sources",
  "insight-http-client",
  "insight-http-metrics",
+ "insight-http-retry-after",
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
@@ -2055,6 +2056,7 @@ dependencies = [
  "insight-clickhouse",
  "insight-http-client",
  "insight-http-metrics",
+ "insight-http-retry-after",
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
@@ -3721,6 +3723,7 @@ dependencies = [
  "clickhouse",
  "insight-clickhouse",
  "insight-http-metrics",
+ "insight-http-retry-after",
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
@@ -3852,6 +3855,18 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
+]
+
+[[package]]
+name = "insight-http-retry-after"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "cf-gears-toolkit-canonical-errors",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

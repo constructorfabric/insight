@@ -4,6 +4,7 @@ members = [
     "libs/insight-external-sources",
     "libs/insight-http-client",
     "libs/insight-http-metrics",
+    "libs/insight-http-retry-after",
     "libs/insight-log-context",
     "libs/insight-migration",
     "libs/insight-openapi",
@@ -135,6 +136,7 @@ opentelemetry-otlp = { version = "0.32", features = ["grpc-tonic", "http-proto",
 insight-clickhouse = { path = "libs/insight-clickhouse" }
 insight-external-sources = { path = "libs/insight-external-sources" }
 insight-http-metrics = { path = "libs/insight-http-metrics" }
+insight-http-retry-after = { path = "libs/insight-http-retry-after" }
 insight-http-client = { path = "libs/insight-http-client" }
 insight-log-context = { path = "libs/insight-log-context" }
 insight-migration = { path = "libs/insight-migration" }

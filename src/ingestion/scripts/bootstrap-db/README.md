@@ -26,6 +26,8 @@ docker run -d --name bootstrap-db-clickhouse -p 8123:8123 \
 
 `provision-service-users.sh` gives each service its own grant-less user, which carries a role with the narrowest grants (`connectors-role.sql`, `v3-writer-role.sql`, `identity-role.sql`, `reconcile-role.sql`). The script provisions a user only when its password is set (`CLICKHOUSE_CONNECTORS_PASSWORD`, `CLICKHOUSE_V3_PASSWORD`, `CLICKHOUSE_IDENTITY_PASSWORD`, `CLICKHOUSE_RECONCILE_PASSWORD`). `tests/test_service_users.py` runs each user through the statements of its service and through the statements it must not run.
 
+`provision-tenant-quota.sh` puts the per-tenant read quota `insight_tenant` on the service users that exist (`presentation`, `insight_v3`, `insight_identity`, `insight_connectors`, `insight_mcp`). It runs last in `create-databases.sh`. The chart value `clickhouse.tenantQuota` sets it; it is off by default, and off drops the quota. A tenant-bound read sends the tenant as `quota_key`, so one tenant spends one bucket across these services. A statement without `quota_key` spends the bucket of its user. ClickHouse does not count reads of `system.*` tables only. A refused read (code 201) becomes HTTP 429 with `Retry-After` in analytics, connectors and identity-resolution. `tests/test_tenant_quota.py` checks two tenants against the real script.
+
 Point `.env` at it: `CLICKHOUSE_HOST=$(ipconfig getifaddr en0)` (the LAN IP — reachable both for dbt on this machine and for the connector containers; see Prerequisites), `CLICKHOUSE_PORT=8123`, `CLICKHOUSE_PROTOCOL=http`, user/password/database `insight`. Check what got created:
 
 ```bash

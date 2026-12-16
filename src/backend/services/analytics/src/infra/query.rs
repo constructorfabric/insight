@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use insight_clickhouse::QuotaExceeded;
 use serde::de::DeserializeOwned;
 use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
@@ -27,6 +28,13 @@ impl QueryFetchError {
             Self::Submit(message) | Self::Fetch(message) => ErrorClass::classify(message),
             Self::Timeout => ErrorClass::Timeout,
             Self::Parse(_) => ErrorClass::ParseFailed,
+        }
+    }
+
+    pub(crate) fn quota_exceeded(&self) -> Option<QuotaExceeded> {
+        match self {
+            Self::Submit(message) | Self::Fetch(message) => QuotaExceeded::from_message(message),
+            Self::Timeout | Self::Parse(_) => None,
         }
     }
 }

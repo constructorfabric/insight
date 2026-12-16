@@ -15,10 +15,10 @@ use crate::domain::metric_access::authorize_tenant_metrics;
 use crate::domain::person_visibility::authorize_and_hydrate_person_profiles;
 use crate::domain::reports::dto::{ReportPreviewRequest, ReportPreviewResponse};
 use crate::domain::reports::executor::{
-    ReportExecutionContext, ReportRowSink, ReportSinkError, execute_report,
+    ReportExecutionContext, ReportExecutionError, ReportRowSink, ReportSinkError, execute_report,
 };
 use crate::domain::reports::planner::{ReportPlan, ReportPlannerLimits, plan_report};
-use crate::domain::reports::query::ClickHouseReportQueryRunner;
+use crate::domain::reports::query::{ClickHouseReportQueryRunner, ReportQueryError};
 use crate::domain::reports::row::ReportRow;
 use crate::domain::reports::validation::{
     ReportSubjectSelection, ValidatedReportRecipe, validate_preview,
@@ -77,7 +77,7 @@ async fn build_preview(
         PreviewSink::default(),
     )
     .await
-    .map_err(report_internal)?;
+    .map_err(report_failure)?;
 
     let total_rows = if execution.not_ready.is_some() {
         0
@@ -181,6 +181,15 @@ fn preview_inputs(
         },
         preview_profiles,
     ))
+}
+
+pub(super) fn report_failure(error: ReportExecutionError) -> CanonicalError {
+    if let ReportExecutionError::Query(ReportQueryError::Fetch(fetch)) = &error
+        && let Some(quota) = fetch.quota_exceeded()
+    {
+        return insight_http_retry_after::quota_refusal("report", quota.retry_after());
+    }
+    report_internal(error)
 }
 
 pub(super) fn report_internal(error: impl std::fmt::Debug) -> CanonicalError {

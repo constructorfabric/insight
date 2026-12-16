@@ -17,6 +17,7 @@ bigdecimal = "0.4"
 insight-clickhouse = { workspace = true }
 insight-http-client = { workspace = true }
 insight-http-metrics = { workspace = true }
+insight-http-retry-after = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-print-config = { workspace = true }
@@ -61,6 +62,7 @@ utoipa = { workspace = true, features = ["chrono", "uuid"] }
 
 [dev-dependencies]
 insight-log-context = { workspace = true, features = ["test-support"] }
+insight-clickhouse = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }
 clickhouse = { workspace = true, features = ["test-util"] }

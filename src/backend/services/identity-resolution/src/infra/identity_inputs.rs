@@ -141,6 +141,29 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn a_seed_read_spends_no_tenant_s_quota() -> anyhow::Result<()> {
+        let capture = Capture::start().await?;
+        let reader =
+            ClickHouseIdentityInputsReader::connect(Config::new(capture.url(), "identity"));
+
+        for tenant in [Uuid::from_u128(0x0004_391a), Uuid::from_u128(0x0004_391b)] {
+            reader
+                .stream(&crate::domain::job_context::job_ctx(tenant)?)
+                .await?;
+        }
+
+        let received = capture.received();
+        assert_eq!(received.len(), 2);
+        assert!(
+            received
+                .iter()
+                .all(|query| query.pair("quota_key").is_none()),
+            "a job reads every row of its tenant at once; it must not fail on the tenant's quota"
+        );
+        Ok(())
+    }
+
     #[test]
     fn stream_sql_reads_one_tenant() {
         assert!(

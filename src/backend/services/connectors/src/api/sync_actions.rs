@@ -158,6 +158,9 @@ fn domain_error(error: Error) -> CanonicalError {
                 .create()
         }
         other => {
+            if let Some(refusal) = super::error::quota_refusal("connector sync", &other) {
+                return refusal;
+            }
             tracing::warn!(error = %other, "The connector sync operation did not complete.");
             CanonicalError::service_unavailable()
                 .with_detail("The sync operation is unavailable.")

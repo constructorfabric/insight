@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn a_spent_tenant_quota_answers_429_and_another_failure_500() {
+    let spent = "Code: 201. DB::Exception: Quota for user `presentation` for 60s has been \
+                 exceeded: queries = 3/2. (QUOTA_EXCEEDED)";
+
+    assert_eq!(read_error(spent).status_code(), 429);
+    assert_eq!(
+        read_error("Code: 241. Memory limit exceeded").status_code(),
+        500
+    );
+}
+
+#[test]
 fn the_widest_window_is_the_one_the_message_promises() {
     let window = |since: &str, until: &str| {
         UsageRangeQuery {

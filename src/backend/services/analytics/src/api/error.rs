@@ -31,6 +31,53 @@ mod tests {
         serde_json::to_value(Problem::from(err))
     }
 
+    const SPENT: &str = "Code: 201. DB::Exception: Quota for user `presentation` for 3600s has \
+                         been exceeded: queries = 11/10. (QUOTA_EXCEEDED)";
+
+    async fn retry_after(refusal: CanonicalError) -> Option<axum::http::HeaderValue> {
+        let response = insight_http_retry_after::retry_after_header(refusal.into_response()).await;
+        assert_eq!(response.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
+        response
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .cloned()
+    }
+
+    #[tokio::test]
+    async fn a_spent_tenant_quota_answers_429_with_retry_after()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::domain::reports::executor::ReportExecutionError;
+        use crate::domain::reports::query::ReportQueryError;
+        use crate::infra::query::QueryFetchError;
+
+        let quota =
+            insight_clickhouse::QuotaExceeded::from_message(SPENT).ok_or("a spent quota")?;
+        let report = super::super::reports::report_failure(ReportExecutionError::Query(
+            ReportQueryError::Fetch(QueryFetchError::Fetch(SPENT.to_owned())),
+        ));
+
+        let shared =
+            insight_http_retry_after::quota_refusal("metric drilldown", quota.retry_after());
+
+        for refusal in [shared, report] {
+            assert_eq!(retry_after(refusal).await, Some(3600_u64.into()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_that_failed_for_another_reason_stays_internal() {
+        use crate::domain::reports::executor::ReportExecutionError;
+        use crate::domain::reports::query::ReportQueryError;
+        use crate::infra::query::QueryFetchError;
+
+        let failed = super::super::reports::report_failure(ReportExecutionError::Query(
+            ReportQueryError::Fetch(QueryFetchError::Fetch("Code: 241. Memory".to_owned())),
+        ));
+
+        assert_eq!(failed.status_code(), 500);
+    }
+
     #[test]
     fn metric_not_found_envelope() -> Result<(), Box<dyn std::error::Error>> {
         let err = MetricError::not_found("metric not found or disabled")

@@ -399,6 +399,9 @@ fn admin_only() -> CanonicalError {
 
 #[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
 fn read_error(error: insight_clickhouse::Error) -> CanonicalError {
+    if let Some(refusal) = super::error::quota_refusal("ingestion intensity read", &error) {
+        return refusal;
+    }
     tracing::error!(error = %error, "ingestion intensity query failed");
     CanonicalError::internal("failed to read ingestion intensity").create()
 }
