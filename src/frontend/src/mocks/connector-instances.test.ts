@@ -1,0 +1,190 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { setupServer } from "msw/node";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/api/fetch-with-auth", () => ({
+  fetchWithAuth: (input: string, init?: RequestInit) =>
+    fetch(new URL(input, window.location.origin), init),
+}));
+
+import {
+  createConnectorInstance,
+  deleteConnectorInstance,
+  getConnectorCatalog,
+  listConnectorInstances,
+  patchConnectorInstance,
+  type CatalogEntry,
+} from "@/api/connector-instances-client";
+import { ConnectorsApiError } from "@/api/connectors-client";
+import { createConnectorInstanceMocks } from "./connector-instances";
+
+const realCatalog = JSON.parse(
+  readFileSync(
+    join(__dirname, "../../../backend/services/connectors/connector-catalog.json"),
+    "utf8"
+  )
+) as { connectors: CatalogEntry[] };
+
+let mocks = createConnectorInstanceMocks();
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeEach(() => {
+  mocks = createConnectorInstanceMocks();
+  server.use(...mocks.handlers);
+});
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+async function refusal(promise: Promise<unknown>): Promise<ConnectorsApiError> {
+  const error = await promise.then(
+    () => null,
+    (caught: unknown) => caught
+  );
+  if (!(error instanceof ConnectorsApiError)) throw new Error("expected a refusal");
+  return error;
+}
+
+const GITHUB_FIELDS = {
+  github_token: "example-token",
+  github_organizations: ["example-org"],
+  github_start_date: "2026-01-01",
+};
+
+describe("connector instance mocks", () => {
+  it("serve the fields of the real catalog for every mocked connector", async () => {
+    const catalog = await getConnectorCatalog();
+
+    for (const entry of catalog) {
+      const real = realCatalog.connectors.find((r) => r.name === entry.name);
+      expect(real, entry.name).toBeDefined();
+      expect(entry.fields.map((f) => [f.key, f.type, f.secret, f.required])).toEqual(
+        real?.fields.map((f) => [f.key, f.type, f.secret, f.required])
+      );
+    }
+  });
+
+  it("list one instance in each state, an operator instance among them", async () => {
+    const instances = await listConnectorInstances();
+
+    expect(new Set(instances.map((i) => i.state))).toEqual(
+      new Set(["pending", "configured", "failing"])
+    );
+    expect(instances.find((i) => i.state === "failing")?.reason).toBeTruthy();
+    expect(instances.some((i) => i.managed_by === "operator" && i.read_only)).toBe(true);
+  });
+
+  it("create a pending instance and show it in the list", async () => {
+    const created = await createConnectorInstance({
+      connector: "github",
+      display_name: "Example Lab",
+      fields: GITHUB_FIELDS,
+    });
+
+    expect(created).toMatchObject({
+      connector: "github",
+      source_id: "github-example-lab",
+      state: "pending",
+      bundled: ["github-directory"],
+      secret_fields: { github_token: { set: true } },
+    });
+    expect(created.fields).not.toHaveProperty("github_token");
+    expect(await listConnectorInstances()).toContainEqual(created);
+  });
+
+  it("refuse a create with a missing required field, naming the field", async () => {
+    const error = await refusal(
+      createConnectorInstance({
+        connector: "github",
+        display_name: "Example Lab",
+        fields: { github_organizations: ["example-org"], github_start_date: "2026-01-01" },
+      })
+    );
+
+    expect(error.status).toBe(400);
+    expect(error.body).toMatchObject({
+      context: { field_violations: [{ field: "github_token" }] },
+    });
+  });
+
+  it("refuse a second instance with the same name", async () => {
+    const body = { connector: "github", display_name: "Example Lab", fields: GITHUB_FIELDS };
+    await createConnectorInstance(body);
+
+    expect((await refusal(createConnectorInstance(body))).status).toBe(409);
+  });
+
+  it("refuse a change made against an old revision", async () => {
+    const [instance] = await listConnectorInstances();
+    if (!instance?.revision) throw new Error("no writable instance");
+    await patchConnectorInstance(instance, { display_name: "Renamed" });
+
+    const error = await refusal(patchConnectorInstance(instance, { display_name: "Again" }));
+    expect(error.status).toBe(412);
+  });
+
+  it("refuse a change to an operator instance", async () => {
+    const operator = (await listConnectorInstances()).find((i) => i.read_only);
+    if (!operator) throw new Error("no operator instance");
+
+    const error = await refusal(patchConnectorInstance(operator, { display_name: "Mine" }));
+    expect(error.status).toBe(409);
+  });
+
+  it("apply a merge patch: keep an absent secret, clear a null one, and start a new check", async () => {
+    const created = await createConnectorInstance({
+      connector: "jira",
+      display_name: "Example Tracker",
+      fields: {
+        jira_instance_url: "https://tracker.example.com",
+        jira_email: "admin@example.com",
+        jira_api_token: "example-token",
+        jira_story_points_field_id: "customfield_1",
+      },
+    });
+
+    const changed = await patchConnectorInstance(created, {
+      fields: { jira_email: "ops@example.com", jira_story_points_field_id: null },
+    });
+
+    expect(changed.state).toBe("pending");
+    expect(changed.revision).not.toBe(created.revision);
+    expect(changed.secret_fields.jira_api_token).toEqual({ set: true });
+    expect(changed.fields).toEqual({
+      jira_instance_url: "https://tracker.example.com",
+      jira_email: "ops@example.com",
+    });
+  });
+
+  it("remove an instance", async () => {
+    const [instance] = await listConnectorInstances();
+    if (!instance) throw new Error("no instance");
+
+    await deleteConnectorInstance(instance);
+
+    expect(await listConnectorInstances()).not.toContainEqual(instance);
+  });
+
+  it("settle a pending instance after its check: working, or failing when the token says so", async () => {
+    const ok = await createConnectorInstance({
+      connector: "mock",
+      display_name: "Example Good",
+      fields: { api_token: "example-token", base_url: "https://mock.example.com" },
+    });
+    const bad = await createConnectorInstance({
+      connector: "mock",
+      display_name: "Example Bad",
+      fields: { api_token: "wrong", base_url: "https://mock.example.com" },
+    });
+
+    mocks.finishChecks();
+    const states = await listConnectorInstances();
+
+    expect(states.find((i) => i.source_id === ok.source_id)?.state).toBe("configured");
+    expect(states.find((i) => i.source_id === bad.source_id)).toMatchObject({
+      state: "failing",
+      reason: expect.any(String),
+    });
+  });
+});

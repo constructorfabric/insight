@@ -11,6 +11,7 @@ import { isPersonId } from "@/lib/metrics/entity";
 import { ADMIN_ASSIGNMENTS } from "./admin-assignments";
 import { catalogueHandlers } from "./catalogue-handlers";
 import { seedConnectorScheduleScenarios } from "./connector-schedule-scenarios";
+import { createConnectorInstanceMocks } from "./connector-instances";
 import { connectorScheduleMocks } from "./connector-schedules";
 import { connectorSyncDemo } from "@/lib/portal/connector-sync-demo";
 import { createConnectorSyncDemoHandlers } from "./connector-sync-demo";
@@ -403,6 +404,7 @@ export const handlers = [
     return HttpResponse.json(tree);
   }),
   ...connectorHealthHandlers(),
+  ...createConnectorInstanceMocks().handlers,
   ...usageHandlers(),
   ...ingestionHandlers(),
   ...feedbackHandlers(),
