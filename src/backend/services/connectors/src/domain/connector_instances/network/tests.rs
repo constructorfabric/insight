@@ -137,6 +137,7 @@ fn a_public_host_must_be_written_as_a_whatwg_parser_reads_it() {
             "https://exa%6Dple.com/",
             "https://exa\u{ad}mple.com/",
             "https://m\u{fc}nchen.example/",
+            "https://m\u{fc}nchen.example/aaaaa/x",
             "https://8.8.2056/",
             "https://010.8.8.8/",
             "https:///example.com/",
