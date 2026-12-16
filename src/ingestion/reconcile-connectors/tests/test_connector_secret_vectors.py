@@ -3,8 +3,9 @@
 `testdata/connector-secrets.json` holds the form an admin sends, the Secret the
 service writes for it and the Airbyte config that reconcile makes from that
 Secret. The Rust test `the_service_writes_the_secrets_of_the_shared_vectors`
-proves the second half; this file proves the third with reconcile's own
-readers. A change to either side fails one of the two tests.
+proves that the form gives the Secret; this file proves that the Secret gives
+the Airbyte config, with reconcile's own readers. A change to either side fails
+one of the two tests.
 """
 
 from __future__ import annotations

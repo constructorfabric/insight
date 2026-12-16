@@ -17,7 +17,6 @@ pub(crate) enum StoreError {
     Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-/// One instance as the store holds it.
 #[derive(Debug)]
 pub(crate) struct Stored {
     pub(crate) instance: Instance,
@@ -31,7 +30,6 @@ pub(crate) struct Stored {
     pub(crate) updated_at: Option<DateTime<Utc>>,
 }
 
-/// One instance to write. Its data comes only from validated fields.
 #[derive(Debug)]
 pub(crate) struct Write<'a> {
     pub(crate) tenant: Tenant,
@@ -43,7 +41,6 @@ pub(crate) struct Write<'a> {
     pub(crate) at: DateTime<Utc>,
 }
 
-/// The store of connector instances. A credstore can replace the Kubernetes one.
 #[async_trait]
 pub(crate) trait ConnectorStore: Send + Sync + std::fmt::Debug {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError>;

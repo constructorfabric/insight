@@ -13,8 +13,8 @@ const HOST_ONLY: &str = "Enter only a host name, with no scheme and no path.";
 const INTERNAL: &str =
     "Enter a public host name. The connector cannot reach a private, loopback or cluster address.";
 
-// SAFETY: a text check only, as git-cli-proxy `engine/url.rs` does. A public name
-// can still resolve to an internal address; the egress NetworkPolicy (#4388) is the control.
+// SAFETY: a text check only. A public name can still resolve to an internal
+// address; the egress NetworkPolicy (#4388) is the control.
 pub(crate) fn check(kind: Network, raw: &str) -> Result<(), &'static str> {
     if raw.is_empty() {
         return Err(NO_HOST);
@@ -65,8 +65,6 @@ fn permitted_host(host: &str) -> bool {
     if is_address_ipaddr_cannot_parse(&host) {
         return false;
     }
-    // A name with no dot is a cluster-internal service; the reserved suffixes
-    // are the ones Kubernetes and mDNS put on the pod's own resolver path.
     host.contains('.')
         && !INTERNAL_SUFFIXES
             .iter()

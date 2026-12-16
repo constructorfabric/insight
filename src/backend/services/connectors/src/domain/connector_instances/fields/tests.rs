@@ -244,7 +244,7 @@ fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R
         .encode();
     let stored = StoredData::new(written.entries().clone());
 
-    let merged = stored.merged(
+    let merged = stored.apply_merge_patch(
         &entry,
         &form(json!({"example_token": "example-new-token", "example_page_size": null})),
     );
@@ -267,7 +267,7 @@ fn a_cleared_required_secret_is_refused() -> R {
         .encode();
     let stored = StoredData::new(written.entries().clone());
 
-    let merged = stored.merged(&entry, &form(json!({"example_token": null})));
+    let merged = stored.apply_merge_patch(&entry, &form(json!({"example_token": null})));
 
     assert_eq!(problems(&merged)?, ["example_token"]);
     Ok(())

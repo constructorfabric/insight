@@ -3,7 +3,7 @@ use tokio::sync::Semaphore;
 
 use super::{RunError, start};
 use crate::domain::connector_schedules::{Instance, Tenant};
-use crate::infra::connector_secrets_stub::{RECONCILE_ACCOUNT, SecretsStub};
+use crate::infra::instance_stub::{InstanceStub, RECONCILE_ACCOUNT};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -12,7 +12,7 @@ const KEY: &str = "9df6d4da4e9c9141d4f6";
 
 #[tokio::test]
 async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
-    let stub = SecretsStub::start().await?;
+    let stub = InstanceStub::start().await?;
     let tenant = Tenant::parse_label(TENANT).ok_or("tenant")?;
     let instance = Instance::parse("jira", "main")?;
 
@@ -58,7 +58,7 @@ async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
 
 #[tokio::test]
 async fn no_free_sync_action_slot_submits_no_run() -> R {
-    let stub = SecretsStub::start().await?;
+    let stub = InstanceStub::start().await?;
     let tenant = Tenant::parse_label(TENANT).ok_or("tenant")?;
     let instance = Instance::parse("jira", "main")?;
 

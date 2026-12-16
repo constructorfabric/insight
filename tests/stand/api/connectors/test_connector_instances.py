@@ -15,9 +15,9 @@ The suite never adds an instance. A real instance makes reconcile create an
 Airbyte source and a sync on the stand, and the next run would see them. The
 cases here are the refusals that the service gives before its first write. The
 service checks the form, the media type and If-Match before it reads the store,
-so these cases hold on compose too, where the service has no cluster. The
-two-tenant cases and the writes are in the unit tests of the service
-(`src/api/connector_instances/tests.rs`).
+so these cases hold on compose too, where the service has no cluster. Only the
+404 case needs a stand with ingestion. The two-tenant cases and the writes are
+in the unit tests of the service (`src/api/connector_instances/tests.rs`).
 
 The 401 half is in `test_gateway.py`, swept over every operation at once.
 """

@@ -9,8 +9,6 @@ use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{Attention, ConnectorSummary, SyncStatus};
 use crate::domain::connector_schedules::Tenant;
 
-/// The instances of `tenant`: its Secrets, then the instances that the health
-/// data knows and that have no Secret, which only an operator can change.
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
     tenant: Tenant,
@@ -55,7 +53,6 @@ pub(crate) fn rows(
     rows
 }
 
-/// The row of an instance just written: Pending until reconcile reports on it.
 pub(crate) fn pending(catalog: &ConnectorCatalog, stored: Stored) -> ConnectorInstance {
     secret_row(catalog, stored, None)
 }

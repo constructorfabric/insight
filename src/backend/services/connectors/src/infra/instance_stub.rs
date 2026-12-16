@@ -26,29 +26,27 @@ struct StubState {
     refuse_workflows: bool,
 }
 
-/// A Kubernetes API with the Secrets of one namespace, the reconcile loop and
-/// the Workflows that the instance API submits.
-pub(crate) struct SecretsStub {
+pub(crate) struct InstanceStub {
     client: kube::Client,
     state: Arc<Mutex<StubState>>,
     task: tokio::task::JoinHandle<()>,
 }
 
-impl std::fmt::Debug for SecretsStub {
+impl std::fmt::Debug for InstanceStub {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("SecretsStub")
+            .debug_struct("InstanceStub")
             .finish_non_exhaustive()
     }
 }
 
-impl Drop for SecretsStub {
+impl Drop for InstanceStub {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-impl SecretsStub {
+impl InstanceStub {
     pub(crate) async fn start() -> Result<Self, Box<dyn std::error::Error>> {
         let state = Arc::new(Mutex::new(StubState::default()));
         let secrets = format!("/api/v1/namespaces/{SECRETS_NAMESPACE}/secrets");

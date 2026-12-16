@@ -29,16 +29,14 @@ enum FieldValue {
     Integers(Vec<i64>),
 }
 
-/// The fields of one catalog entry, each with the type the catalog declares.
 #[derive(Debug)]
 pub(crate) struct Fields(BTreeMap<String, FieldValue>);
 
-/// INVARIANT: the string encoding that reconcile reads from a connector Secret
-/// (`extract_secret_data.py`): an array is a JSON array, every other value is its text.
+// INVARIANT: the string encoding that reconcile reads from a connector Secret
+// (`extract_secret_data.py`). Both sides read `testdata/connector-secrets.json`.
 #[derive(Debug)]
 pub(crate) struct SecretData(BTreeMap<String, String>);
 
-/// The data of a stored Secret. Only [`Fields::encode`] makes data to write.
 #[derive(Debug)]
 pub(crate) struct StoredData(BTreeMap<String, String>);
 
@@ -127,9 +125,7 @@ impl StoredData {
             .collect()
     }
 
-    /// The form a merge patch gives: an absent key keeps its stored value, a
-    /// value replaces it, and `null` clears it.
-    pub(crate) fn merged(
+    pub(crate) fn apply_merge_patch(
         &self,
         entry: &CatalogEntry,
         patch: &Map<String, Value>,

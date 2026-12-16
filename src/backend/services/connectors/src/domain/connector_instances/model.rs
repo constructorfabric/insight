@@ -4,7 +4,6 @@ const SOURCE_ID_MAX_CHARS: usize = 63;
 const DISPLAY_NAME_MAX_CHARS: usize = 100;
 const HIDDEN: &str = "[hidden]";
 
-/// The `source_id` of a new instance: a DNS-1123 label, because labels carry it.
 #[derive(Debug)]
 pub(crate) struct SourceId(String);
 
@@ -19,8 +18,6 @@ impl SourceId {
         valid.then(|| Self(raw.to_owned()))
     }
 
-    /// `<connector>-<slug of the display name>`, or the connector alone when the
-    /// name has no ASCII letter or digit.
     pub(crate) fn derive(connector: &str, display_name: &DisplayName) -> Option<Self> {
         let slug = display_name
             .as_str()
@@ -60,7 +57,6 @@ impl DisplayName {
     }
 }
 
-/// The `resourceVersion` of the instance's Secret, served as a strong `ETag`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Revision(String);
 
@@ -96,7 +92,6 @@ impl ManagedBy {
     pub(crate) const API_LABEL: &str = "connectors-api";
 }
 
-/// A reason with every secret value of the instance replaced.
 #[derive(Debug)]
 pub(crate) struct Reason(String);
 

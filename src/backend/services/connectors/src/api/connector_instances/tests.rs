@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::Store;
 use crate::api::AppState;
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
-use crate::infra::connector_secrets_stub::SecretsStub;
+use crate::infra::instance_stub::InstanceStub;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 type Answer = (StatusCode, HeaderMap, Value);
@@ -28,7 +28,7 @@ const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
 
 struct Harness {
-    stub: SecretsStub,
+    stub: InstanceStub,
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
     store: Store,
@@ -57,7 +57,7 @@ impl Harness {
         let upstream = tokio::spawn(async move {
             let _ = axum::serve(listener, upstream).await;
         });
-        let stub = SecretsStub::start().await?;
+        let stub = InstanceStub::start().await?;
         let state = Arc::new(AppState {
             db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "default")),

@@ -32,7 +32,6 @@ pub(crate) enum RunError {
     Json(#[from] serde_json::Error),
 }
 
-/// Submits the reconcile run of one instance and answers its Workflow name.
 pub(crate) async fn start(
     cluster: &Cluster,
     slots: &Semaphore,

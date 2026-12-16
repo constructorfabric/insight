@@ -8,7 +8,7 @@ use crate::domain::connector_catalog::load;
 use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Write};
 use crate::domain::connector_instances::{DisplayName, Fields, ManagedBy, SecretData};
 use crate::domain::connector_schedules::{Instance, Tenant};
-use crate::infra::connector_secrets_stub::SecretsStub;
+use crate::infra::instance_stub::InstanceStub;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -54,7 +54,7 @@ async fn write(
 
 #[tokio::test]
 async fn a_stored_instance_is_found_only_in_its_own_tenant() -> R {
-    let stub = SecretsStub::start().await?;
+    let stub = InstanceStub::start().await?;
     let store = stub.store();
     let instance = Instance::parse("github", "github-example")?;
     let (owner, other) = (tenant(1)?, tenant(2)?);
@@ -71,7 +71,7 @@ async fn a_stored_instance_is_found_only_in_its_own_tenant() -> R {
 
 #[tokio::test]
 async fn a_second_secret_of_one_name_is_refused() -> R {
-    let stub = SecretsStub::start().await?;
+    let stub = InstanceStub::start().await?;
     let store = stub.store();
     let instance = Instance::parse("github", "github-example")?;
     write(&store, tenant(1)?, &instance, &github_data()?).await?;
@@ -84,7 +84,7 @@ async fn a_second_secret_of_one_name_is_refused() -> R {
 
 #[tokio::test]
 async fn a_change_or_a_delete_needs_the_current_revision() -> R {
-    let stub = SecretsStub::start().await?;
+    let stub = InstanceStub::start().await?;
     let store = stub.store();
     let instance = Instance::parse("github", "github-example")?;
     let owner = tenant(1)?;
@@ -122,7 +122,7 @@ async fn a_change_or_a_delete_needs_the_current_revision() -> R {
 
 #[tokio::test]
 async fn a_secret_that_the_service_did_not_write_is_an_operator_instance() -> R {
-    let stub = SecretsStub::start().await?;
+    let stub = InstanceStub::start().await?;
     let owner = tenant(1)?;
     stub.put_secret(json!({
         "apiVersion": "v1", "kind": "Secret",

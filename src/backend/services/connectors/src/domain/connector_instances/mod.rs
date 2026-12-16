@@ -70,7 +70,6 @@ impl Conflict {
     }
 }
 
-/// Everything one request of a tenant admin reaches.
 #[derive(Debug)]
 pub(crate) struct Caller<'a> {
     pub(crate) tenant: Tenant,
@@ -168,7 +167,7 @@ pub(crate) async fn update(
             .as_deref()
             .unwrap_or(&stored.display_name),
     );
-    let fields = Fields::validate(entry, &stored.data.merged(entry, &patch.fields));
+    let fields = Fields::validate(entry, &stored.data.apply_merge_patch(entry, &patch.fields));
     let (Some(display_name), Ok(fields)) = (&display_name, &fields) else {
         let mut violations = Vec::new();
         if display_name.is_none() {
@@ -208,8 +207,6 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-/// The Secret of an instance that the API manages. An instance that only an
-/// operator manages is read-only; one of another tenant is not found.
 async fn editable(
     caller: &Caller<'_>,
     store: &dyn ConnectorStore,

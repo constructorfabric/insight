@@ -67,7 +67,6 @@ impl ConnectorCatalog {
         self.connectors.iter().find(|entry| entry.name == name)
     }
 
-    /// The entry that lists `bundled` among the connectors it brings.
     pub(crate) fn main_of(&self, bundled: &str) -> Option<&CatalogEntry> {
         self.connectors
             .iter()

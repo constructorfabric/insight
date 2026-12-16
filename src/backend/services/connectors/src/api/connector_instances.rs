@@ -25,7 +25,6 @@ const LIST: &str = "/v1/connectors";
 const ONE: &str = "/v1/connectors/{connector}/{source_id}";
 const IF_MATCH: &str = "If-Match";
 
-/// The connector store, absent where the service has no cluster or no Secret namespace.
 pub(crate) type Store = Option<Arc<dyn ConnectorStore>>;
 
 pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Router {
