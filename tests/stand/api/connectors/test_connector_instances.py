@@ -3,7 +3,7 @@
     GET    /v1/connectors                          200 on an install with a Secret store · 503 without one · 403
     POST   /v1/connectors                          400 per-field problems · 415 wrong-ct · 403
     GET    /v1/connectors/{connector}/{source_id}  400 unparsable path · 404 unknown instance · 403
-    PATCH  /v1/connectors/{connector}/{source_id}  428 no If-Match · 400 weak If-Match · 404 unknown instance · 403
+    PATCH  /v1/connectors/{connector}/{source_id}  428 no If-Match · 400 weak If-Match · 415 not a merge patch · 404 unknown instance · 403
     DELETE /v1/connectors/{connector}/{source_id}  428 no If-Match · 400 weak If-Match · 404 unknown instance · 403
 
 Each write puts the credentials of a tenant into a Kubernetes Secret, so the
@@ -169,6 +169,22 @@ def test_a_form_that_is_not_json_is_refused_on_media_type(
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
+def test_a_change_that_is_not_a_merge_patch_is_refused_on_media_type(
+    admin_operator_session: PersonaSession,
+) -> None:
+    """A plain JSON body has no rule for `null`, so only a JSON merge patch can change an instance."""
+    response = admin_operator_session.client.request(
+        "PATCH",
+        UNKNOWN,
+        headers={"If-Match": '"1"', "Content-Type": "application/json"},
+        content='{"display_name": "Example"}',
+    )
+    assert response.status_code == 415, f"status={response.status_code} {response.text[:300]}"
+    assert response.parse(ProblemDocument).status == 415
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.reliability
 def test_an_unparsable_instance_path_is_a_bad_request(
     admin_operator_session: PersonaSession,
 ) -> None:
@@ -214,10 +230,13 @@ def test_an_instance_that_the_tenant_does_not_have_is_not_found(
 ) -> None:
     """The same 404 serves an instance of another tenant, so the answer does
     not tell an admin which instances other tenants have."""
+    headers = {"If-Match": '"1"'}
+    if method == "PATCH":
+        headers["Content-Type"] = MERGE_PATCH
     response = admin_operator_session.client.request(
         method,
         UNKNOWN,
-        headers={"If-Match": '"1"'},
+        headers=headers,
         json_body={"display_name": "Example"} if method == "PATCH" else None,
     )
     assert response.status_code == 404, f"status={response.status_code} {response.text[:300]}"

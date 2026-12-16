@@ -2386,13 +2386,13 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/merge-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/PatchRequest"
               }
             }
           },
-          "description": "A JSON merge patch (application/merge-patch+json). A null field clears it",
+          "description": "A JSON merge patch. A null field clears it",
           "required": true
         },
         "responses": {

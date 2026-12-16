@@ -24,6 +24,7 @@ const TOKEN: &str = "example-github-token-6f1d";
 const NEW_TOKEN: &str = "example-github-token-9a2c";
 const TENANT_A: Uuid = Uuid::from_u128(0x0a);
 const TENANT_B: Uuid = Uuid::from_u128(0x0b);
+const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
 
@@ -94,6 +95,11 @@ impl Harness {
             .layer(Extension(Arc::clone(&self.catalog)))
             .layer(Extension(self.store.clone()))
             .layer(Extension(ctx));
+        let media = if method == Method::PATCH {
+            MERGE_PATCH
+        } else {
+            "application/json"
+        };
         let mut request = Request::builder()
             .method(method)
             .uri(url)
@@ -102,7 +108,7 @@ impl Harness {
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("Content-Type"));
         if body.is_some() && !typed {
-            request = request.header(header::CONTENT_TYPE, "application/json");
+            request = request.header(header::CONTENT_TYPE, media);
         }
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -194,12 +200,14 @@ async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
     assert_eq!(etag(&headers)?, first);
 
     let patch = json!({"display_name": "Renamed", "fields": {"github_token": NEW_TOKEN}});
-    let merge_patch = [
-        ("If-Match", first.as_str()),
-        ("Content-Type", "application/merge-patch+json"),
-    ];
     let (status, headers, changed) = harness
-        .call(TENANT_A, Method::PATCH, url, &merge_patch, Some(patch))
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &first)],
+            Some(patch),
+        )
         .await?;
     assert_eq!(status, StatusCode::OK, "{changed}");
     assert_eq!(changed["display_name"], "Renamed");
@@ -597,5 +605,72 @@ fn no_answer_and_no_log_line_carries_a_secret_value() -> R {
         }
         assert!(!logs.contains(secret), "{logs}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_a_json_object_is_refused() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let positional = json!(["github", "positional", "Positional", {
+        "github_token": TOKEN,
+        "github_organizations": ["example-org"],
+        "github_start_date": "2026-01-15",
+    }]);
+
+    let (posted, _, _) = harness.create(TENANT_A, positional).await?;
+    let (patched, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            "/v1/connectors/github/github-example-org",
+            &[("If-Match", &revision)],
+            Some(json!(["Renamed"])),
+        )
+        .await?;
+
+    assert_eq!(posted, StatusCode::BAD_REQUEST);
+    assert_eq!(patched, StatusCode::BAD_REQUEST);
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(
+        secrets[0]["metadata"]["resourceVersion"],
+        created["revision"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    let mut revision = etag(&headers)?;
+    let url = "/v1/connectors/github/github-example-org";
+
+    for (media, expected) in [
+        ("application/json", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ("text/plain", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ("application/merge-patch+json", StatusCode::OK),
+        (
+            "Application/Merge-Patch+JSON; charset=utf-8",
+            StatusCode::OK,
+        ),
+    ] {
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision), ("Content-Type", media)],
+                Some(json!({"display_name": "Renamed"})),
+            )
+            .await?;
+        assert_eq!(status, expected, "{media}: {body}");
+        if status == StatusCode::OK {
+            revision = etag(&headers)?;
+        }
+    }
+    assert_eq!(harness.stub.workflows().await.len(), 3);
     Ok(())
 }

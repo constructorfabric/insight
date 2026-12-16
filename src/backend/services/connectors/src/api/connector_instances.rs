@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
@@ -5,11 +6,16 @@ use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+use toolkit::api::operation_builder::OperationSpec;
 use toolkit::api::{
     OpenApiRegistry, OperationBuilder, ParamSpec, ResponseHeaderSpec, ResponseHeaderType,
 };
 use toolkit_canonical_errors::{CanonicalError, Http};
 use toolkit_security::SecurityContext;
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::Schema;
 
 use super::error::ConnectorInstanceError;
 use super::{ADMIN_ONLY, AppState, require_admin};
@@ -24,6 +30,8 @@ use crate::domain::connector_schedules::{Instance, Tenant};
 const LIST: &str = "/v1/connectors";
 const ONE: &str = "/v1/connectors/{connector}/{source_id}";
 const IF_MATCH: &str = "If-Match";
+const JSON: &str = "application/json";
+const MERGE_PATCH: &str = "application/merge-patch+json";
 
 pub(crate) type Store = Option<Arc<dyn ConnectorStore>>;
 
@@ -91,10 +99,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .path_param("connector", "Connector name")
         .path_param("source_id", "Connector instance source id")
         .param(if_match())
-        .json_request::<PatchRequest>(
-            openapi,
-            "A JSON merge patch (application/merge-patch+json). A null field clears it",
-        )
+        .json_request::<PatchRequest>(openapi, "A JSON merge patch. A null field clears it")
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::OK,
@@ -119,7 +124,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
             "Content-Type application/merge-patch+json required",
         )
         .handler(update)
-        .register(router, openapi);
+        .register(router, &MergePatchBody(openapi));
 
     OperationBuilder::delete(ONE)
         .operation_id("connectors_api.instances.delete")
@@ -147,6 +152,28 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         )
         .handler(delete)
         .register(router, openapi)
+}
+
+// WORKAROUND: `json_request` always declares `application/json` as the media
+// type of the body.
+struct MergePatchBody<'a>(&'a dyn OpenApiRegistry);
+
+impl OpenApiRegistry for MergePatchBody<'_> {
+    fn register_operation(&self, spec: &OperationSpec) {
+        let mut spec = spec.clone();
+        if let Some(body) = spec.request_body.as_mut() {
+            body.content_type = MERGE_PATCH;
+        }
+        self.0.register_operation(&spec);
+    }
+
+    fn ensure_schema_raw(&self, name: &str, schemas: Vec<(String, RefOr<Schema>)>) -> String {
+        self.0.ensure_schema_raw(name, schemas)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self.0.as_any()
+    }
 }
 
 fn etag() -> ResponseHeaderSpec {
@@ -184,10 +211,10 @@ async fn create(
     Extension(store): Extension<Store>,
     Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
-    body: Result<Json<CreateRequest>, JsonRejection>,
+    body: Result<Json<Map<String, Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let Json(request) = body.map_err(|error| rejection(&error))?;
+    let request: CreateRequest = object(body)?;
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
     let instance = connector_instances::create(&caller, request)
         .await
@@ -219,12 +246,13 @@ async fn update(
     Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
     Path((connector, source_id)): Path<(String, String)>,
-    body: Result<Json<PatchRequest>, JsonRejection>,
+    body: Result<Json<Map<String, Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
     let instance = path_instance(&connector, &source_id)?;
     let revision = if_match_revision(&headers)?;
-    let Json(patch) = body.map_err(|error| rejection(&error))?;
+    require_media_type(&headers, MERGE_PATCH)?;
+    let patch: PatchRequest = object(body)?;
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
     let changed = connector_instances::update(&caller, &instance, &revision, patch)
         .await
@@ -289,7 +317,8 @@ fn tagged(status: StatusCode, instance: ConnectorInstance) -> Response {
 }
 
 fn path_instance(connector: &str, source_id: &str) -> Result<Instance, CanonicalError> {
-    Instance::parse(connector, source_id).map_err(|problem| invalid(&problem.field, &problem.problem))
+    Instance::parse(connector, source_id)
+        .map_err(|problem| invalid(&problem.field, &problem.problem))
 }
 
 fn if_match_revision(headers: &HeaderMap) -> Result<Revision, CanonicalError> {
@@ -309,13 +338,40 @@ fn if_match_revision(headers: &HeaderMap) -> Result<Revision, CanonicalError> {
         .ok_or_else(|| invalid(IF_MATCH, "Send one quoted ETag, as the service served it."))
 }
 
-fn rejection(error: &JsonRejection) -> CanonicalError {
-    if matches!(error, JsonRejection::MissingJsonContentType(_)) {
-        return ConnectorInstanceError::invalid_argument()
-            .with_field_violation("Content-Type", "Send a JSON body.", "INVALID")
-            .with_override(Http::status_code(415))
-            .create();
+fn object<T: DeserializeOwned>(
+    body: Result<Json<Map<String, Value>>, JsonRejection>,
+) -> Result<T, CanonicalError> {
+    let Json(object) = body.map_err(|error| match error {
+        JsonRejection::MissingJsonContentType(_) => unsupported_media_type(JSON),
+        _ => invalid_body(),
+    })?;
+    serde_json::from_value(Value::Object(object)).map_err(|_| invalid_body())
+}
+
+fn require_media_type(headers: &HeaderMap, media_type: &str) -> Result<(), CanonicalError> {
+    let sent = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim);
+    if sent.is_some_and(|sent| sent.eq_ignore_ascii_case(media_type)) {
+        return Ok(());
     }
+    Err(unsupported_media_type(media_type))
+}
+
+fn unsupported_media_type(media_type: &str) -> CanonicalError {
+    ConnectorInstanceError::invalid_argument()
+        .with_field_violation(
+            "Content-Type",
+            format!("Send a body of type {media_type}."),
+            "INVALID",
+        )
+        .with_override(Http::status_code(415))
+        .create()
+}
+
+fn invalid_body() -> CanonicalError {
     invalid(
         "body",
         "Send a JSON object with only the keys of this operation.",
