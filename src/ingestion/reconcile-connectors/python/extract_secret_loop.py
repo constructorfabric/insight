@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Iterate K8s Secret list JSON and emit per-secret TSV with cfg-hash.
 
-CLI:    extract_secret_loop.py [--legacy-tenant TENANT] [CONNECTOR=OWNER ...]
-Stdin:  `kubectl get secret -l ... -o json` payload (an Items list).
-Stdout: TSV `connector\tsource_id\tsecret_name\tcfg_hash\ttenant` per
-        labelled secret. A secret with no connector annotation emits a WARN to
-        stderr and is skipped — it names nothing this loop manages.
+CLI:    extract_secret_loop.py [--legacy-tenant TENANT] [--preferred NAMESPACE]
+                               [CONNECTOR=OWNER ...]
+Stdin:  `kubectl get secret -l ... -o json` payload (an Items list) of the app
+        namespace.
+Fd 3:   with `--preferred`, the same payload of NAMESPACE, the namespace of the
+        connector Secrets that the connectors service writes.
+Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
+        labelled secret. `secret` is the Secret name for the app namespace and
+        `NAMESPACE/name` for the preferred namespace. A secret with no connector
+        annotation emits a WARN to stderr and is skipped — it names nothing this
+        loop manages.
         The tenant is the `insight.cyberfabric.com/tenant` label, a UUID,
         emitted in its canonical form (tenant_id.py). A secret without the
         label takes `--legacy-tenant`, which the caller gives only for the app
@@ -14,6 +20,9 @@ Stdout: TSV `connector\tsource_id\tsecret_name\tcfg_hash\ttenant` per
         empty: the caller must not read its connector as removed. A secret
         with a bad source id emits that row with the source id empty too.
         A connector or source id that is not a slug is never printed.
+        When a Secret of each namespace configures one (tenant, connector,
+        source_id), the Secret of the preferred namespace wins, and stderr gets a
+        WARN that names the ignored Secret.
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
         instance per OWNER Secret, on the same credentials.
@@ -27,12 +36,16 @@ loop deletes.
 
 The cfg-hash is computed as a canonical SHA-256 of the secret's `.data` map
 matching `compute_cfg_hash.py` byte-for-byte (keys sorted, base64 verbatim).
+It does not depend on the namespace, so a Secret that moves to the preferred
+namespace with the same data keeps its cfg-hash.
 """
 
+import argparse
 import hashlib
 import json
 import re
 import sys
+from dataclasses import dataclass
 from typing import Any
 
 import tenant_id
@@ -67,20 +80,26 @@ def _borrowers(pairs: list[str]) -> dict[str, list[str]]:
     return by_owner
 
 
-def main() -> int:
-    args = sys.argv[1:]
-    legacy_tenant = ""
-    if args[:1] == ["--legacy-tenant"]:
-        legacy_tenant, args = args[1] if len(args) > 1 else "", args[2:]
-    borrowers = _borrowers(args)
-    try:
-        data = json.load(sys.stdin)
-    except json.JSONDecodeError as exc:
-        sys.stderr.write(f"extract_secret_loop: bad JSON on stdin: {exc}\n")
-        return 1
-    for item in data.get("items", []):
+@dataclass(frozen=True)
+class Claim:
+    """One connector Secret as one TSV row. An empty tenant configures nothing."""
+
+    connector: str
+    source_id: str
+    secret: str
+    cfg_hash: str
+    tenant: str
+
+    @property
+    def instance(self) -> tuple[str, str, str]:
+        return (self.tenant, self.connector, self.source_id)
+
+
+def _claims(listing: dict[str, Any], prefix: str, legacy_tenant: str) -> list[Claim]:
+    claims = []
+    for item in listing.get("items", []):
         md = item.get("metadata", {}) or {}
-        name: str = md.get("name", "")
+        name: str = prefix + md.get("name", "")
         annotations: dict[str, Any] = md.get("annotations", {}) or {}
         connector = annotations.get(CONNECTOR_ANNOTATION)
         if not connector:
@@ -106,8 +125,44 @@ def main() -> int:
             tenant = cfg_hash = ""
         else:
             cfg_hash = _canonical_cfg_hash(item.get("data", {}) or {})
-        for each in [connector, *borrowers.get(connector, [])]:
-            print(f"{each}\t{source_id}\t{name}\t{cfg_hash}\t{tenant}")
+        claims.append(Claim(connector, source_id, name, cfg_hash, tenant))
+    return claims
+
+
+def _without_replaced(legacy: list[Claim], preferred: list[Claim]) -> list[Claim]:
+    winners = {claim.instance: claim.secret for claim in preferred if claim.tenant}
+    kept = []
+    for claim in legacy:
+        winner = winners.get(claim.instance) if claim.tenant else None
+        if winner is None:
+            kept.append(claim)
+            continue
+        sys.stderr.write(
+            f"WARN: secret {claim.secret} is ignored. Secret {winner} configures instance "
+            f"{claim.connector}/{claim.source_id} of tenant {claim.tenant}.\n"
+        )
+    return kept
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--legacy-tenant", default="")
+    parser.add_argument("--preferred", default="", metavar="NAMESPACE")
+    parser.add_argument("borrowers", nargs="*", metavar="CONNECTOR=OWNER")
+    args = parser.parse_args()
+    try:
+        claims = _claims(json.load(sys.stdin), "", args.legacy_tenant)
+        if args.preferred:
+            with open(3, encoding="utf-8") as listing:
+                preferred = _claims(json.load(listing), f"{args.preferred}/", "")
+            claims = [*_without_replaced(claims, preferred), *preferred]
+    except json.JSONDecodeError as exc:
+        sys.stderr.write(f"extract_secret_loop: bad JSON in a Secret listing: {exc}\n")
+        return 1
+    borrowers = _borrowers(args.borrowers)
+    for claim in claims:
+        for each in [claim.connector, *borrowers.get(claim.connector, [])]:
+            print(f"{each}\t{claim.source_id}\t{claim.secret}\t{claim.cfg_hash}\t{claim.tenant}")
     return 0
 
 
