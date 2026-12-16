@@ -65,13 +65,13 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     assert options["init_command"] == "SET SESSION max_statement_time=61"
     database.fetchone.assert_not_called()
     calls = database.execute.call_args_list
-    assert calls[1].args == (
+    assert calls[0].args == (
         "SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)",
         (f"{TENANT}/example/main", 60),
     )
     assert calls[2].args[1] == (TENANT.bytes, "example", "main")
     assert "WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s" in calls[2].args[0]
-    assert calls[-2].args == (
+    assert calls[-1].args == (
         "SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))",
         (f"{TENANT}/example/main",),
     )
@@ -80,7 +80,7 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
 def test_an_apply_under_the_lease_of_its_run_waits_only_for_the_cutover(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    database.fetchall.side_effect = [[(1,)], [(42,)], [], [(1,)]]
+    database.fetchall.side_effect = [[(42,)], [(1,)], [], [(1,)]]
     applied = MagicMock()
     monkeypatch.setattr(applier.suspension, "patch", lambda _job, _pause, _choice, manifest: applied(manifest))
 
@@ -89,11 +89,29 @@ def test_an_apply_under_the_lease_of_its_run_waits_only_for_the_cutover(
     applied.assert_called_once()
     locks = [call.args for call in database.execute.call_args_list if "_LOCK(" in call.args[0]]
     assert [args[0].split("(")[0] for args in locks] == [
-        "SELECT GET_LOCK",
         "SELECT IS_USED_LOCK",
+        "SELECT GET_LOCK",
         "SELECT RELEASE_LOCK",
     ]
-    assert locks[0][1][0] == "#tenant-cutover"
+    assert locks[1][1][0] == "#tenant-cutover"
+
+
+@pytest.mark.parametrize("env", [ENV, {**ENV, "RECONCILE_INSTANCE_LOCK_SESSION": "42"}], ids=["own-lock", "lease"])
+def test_every_apply_takes_the_instance_lock_before_the_cutover_lock(database: MagicMock, env: dict[str, str]) -> None:
+    executed: list[str] = []
+    database.execute.side_effect = lambda sql, args: executed.append(f"{sql.split('(')[0]} {args[0]}")
+
+    def answer() -> list[tuple[object, ...]]:
+        if executed[-1].startswith("SELECT IS_USED_LOCK"):
+            return [(42,)]
+        return [(1,)] if "_LOCK" in executed[-1] else []
+
+    database.fetchall.side_effect = answer
+
+    applier.run(env, "example", "main", _render("0 2 * * *").stdout)
+
+    taken = [line.split()[-1] for line in executed if "GET_LOCK" in line or "IS_USED_LOCK" in line]
+    assert taken == [f"{TENANT}/example/main", "#tenant-cutover"]
 
 
 def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:

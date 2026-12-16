@@ -151,9 +151,11 @@ def locked_apply(
     catalog_generation: str | None = None,
     parent_session: str | None = None,
 ) -> bool:
+    # INVARIANT: the instance lock comes before the cutover lock, as under the
+    # lease of a run, which holds the instance lock for the whole run.
     with (
-        cutover_lock(connection),
         instance_lock(connection, tenant, connector, source_id, parent_session),
+        cutover_lock(connection),
         connection.cursor() as cursor,
     ):
         if submit and suspension.read(connection, tenant, connector, source_id).blocks_runs:
