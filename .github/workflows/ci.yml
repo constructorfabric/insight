@@ -160,6 +160,11 @@ jobs:
           python-version: "3.12"
       - name: Install Python test dependencies
         run: python3 -m pip install --quiet pyyaml pytest "pydantic>=2,<3"
+      # The connector catalog check compiles each served pattern in Node.js, as a browser does.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: src/frontend/.nvmrc
+          package-manager-cache: false
 
       # The jsonwebtoken crypto-provider invariant: >1 backend active makes
       # verify() panic on every call (#1725, #1727). cargo tree only reads the

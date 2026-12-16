@@ -6,6 +6,7 @@ import argparse
 import dataclasses
 import json
 import re
+import subprocess
 import sys
 from itertools import zip_longest
 from pathlib import Path
@@ -29,6 +30,20 @@ KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
+# INVARIANT: matches how a browser compiles an <input pattern> attribute.
+BROWSER_PATTERN_CHECK = """
+const patterns = JSON.parse(require("fs").readFileSync(0, "utf8"));
+new RegExp("", "v");
+const compiles = (pattern) => {
+  try {
+    new RegExp(`^(?:${pattern})$`, "v");
+    return true;
+  } catch {
+    return false;
+  }
+};
+console.log(JSON.stringify(patterns.map(compiles)));
+"""
 IGNORED_KEYWORDS = frozenset(
     {
         "$schema",
@@ -384,6 +399,35 @@ def main_connector(bundled: Connector, by_name: Mapping[str, Connector]) -> str:
     return main_name
 
 
+def _browser_compiles(patterns: list[str]) -> list[bool]:
+    try:
+        run = subprocess.run(
+            ["node", "-e", BROWSER_PATTERN_CHECK],
+            input=json.dumps(patterns),
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise CatalogError(f"the pattern check needs Node.js 20 or later on PATH: {error}") from None
+    return json.loads(run.stdout)
+
+
+def check_patterns(entries: Iterable[CatalogEntry]) -> None:
+    served: dict[str, str] = {}
+    for entry in entries:
+        served |= {f"{entry.name}.{field.key}": field.pattern for field in entry.fields if field.pattern}
+    if not served:
+        return
+    compiles = _browser_compiles(list(served.values()))
+    invalid = [name for name, valid in zip(served, compiles, strict=True) if not valid]
+    if invalid:
+        raise CatalogError(
+            f"the patterns of {', '.join(invalid)} do not compile with the v flag of an HTML pattern attribute; "
+            "escape ( ) [ ] { } / - | inside a character class"
+        )
+
+
 def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
     descriptors = sorted((repo_root / CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
     connectors = [load_connector(repo_root, path) for path in descriptors]
@@ -405,7 +449,9 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
         for connector in connectors
         if not connector.descriptor.secret.from_connector
     )
-    return tuple(sorted(entries, key=lambda entry: entry.name))
+    catalog = tuple(sorted(entries, key=lambda entry: entry.name))
+    check_patterns(catalog)
+    return catalog
 
 
 def _without_absent_limits(pairs: list[tuple[str, object]]) -> dict[str, object]:

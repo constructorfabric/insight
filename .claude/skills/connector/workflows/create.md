@@ -802,6 +802,11 @@ The second command writes `src/backend/services/connectors/connector-catalog.jso
 Commit that file with the connector. CI runs `connector_catalog.py --check` and
 fails when the committed catalog is not current.
 
+The generator compiles each served `pattern` with Node.js 20 or later, as a
+browser compiles the `pattern` attribute of an input (the `v` flag). Put
+Node.js on `PATH` before you run it. Inside a character class, escape
+`( ) [ ] { } / - |`: write `[a-z0-9\-]`, not `[a-z0-9-]`.
+
 Checks strict semver on image-bearing descriptors, `connectors-config.yaml`
 registration, the `class_<X>.sql` `depends_on` edge, and cross-source column-type
 agreement. Exit 0 = clean; warnings are allowed (an empty `images.*.image` on a

@@ -9,7 +9,10 @@ type: cdk
 # 2.22.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "2.28.0"
+# 2.28.1: the `bamboohr_domain` pattern escapes the hyphen in its character
+#   class, so a browser form can compile it. PATCH per ADR-0015: the accepted
+#   values do not change.
+version: "2.28.1"
 schedule: 0 * * * *
 dbt_select: tag:bamboohr+
 workflow: sync

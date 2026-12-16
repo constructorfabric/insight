@@ -193,10 +193,10 @@ def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.M
             id="boolean with a default",
         ),
         pytest.param(
-            {"example_since": Property(type="string", format="date", pattern="^[0-9-]+$")},
+            {"example_since": Property(type="string", format="date", pattern="^[0-9\\-]+$")},
             (),
             {},
-            field("example_since", format="date", pattern="^[0-9-]+$"),
+            field("example_since", format="date", pattern="^[0-9\\-]+$"),
             id="format and pattern",
         ),
         pytest.param(
@@ -390,6 +390,21 @@ def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str)
 
     assert subdomain.network is None, f"{connector}.{key}: the host check refuses a value without a dot"
     assert subdomain.pattern is not None, f"{connector}.{key}: without a pattern, a value can name another host"
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        pytest.param("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", id="old zendesk and bamboohr subdomain"),
+        pytest.param("^https://\\S+[^/]$", id="old allure url"),
+        pytest.param("^[0-9-]+$", id="trailing hyphen in a class"),
+    ],
+)
+def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pattern: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", pattern=pattern)}))
+
+    with pytest.raises(CatalogError, match="example.example_a"):
+        catalog.build_catalog(tmp_path)
 
 
 @pytest.mark.parametrize(

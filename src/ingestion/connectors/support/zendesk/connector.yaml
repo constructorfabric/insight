@@ -845,7 +845,7 @@ spec:
         type: string
         title: Zendesk subdomain
         description: The `{subdomain}` of `{subdomain}.zendesk.com`.
-        pattern: ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$
+        pattern: ^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$
         order: 2
       zendesk_client_id:
         type: string
