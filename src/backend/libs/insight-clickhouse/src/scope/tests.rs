@@ -4,7 +4,7 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::reads::{Relation, relations_read};
-use super::{DEFAULT_TENANT_COLUMN, TENANT_COLUMNS, TenantScope, table_filters, tenant_column};
+use super::{TENANT_COLUMN, TenantScope, table_filters};
 use crate::{Client, Config, Error, test_support};
 
 pub(super) type R = Result<(), Box<dyn std::error::Error>>;
@@ -158,7 +158,7 @@ fn a_context_without_a_tenant_reads_nothing() {
 }
 
 #[test]
-fn each_relation_is_keyed_by_its_database_and_bound_by_its_tenant_column() -> R {
+fn each_relation_is_keyed_by_its_database_and_bound_by_the_tenant_column() -> R {
     let relations: BTreeSet<Relation> = relations_read(
         "SELECT x FROM own AS o JOIN product_usage.usage_events u ON 1 \
          JOIN identity.person_map p ON 1 JOIN system.tables t ON 1",
@@ -173,27 +173,11 @@ fn each_relation_is_keyed_by_its_database_and_bound_by_its_tenant_column() -> R 
         format!(
             "{{'insight.own': 'insight_tenant_id = \\'{tenant}\\'', \
              'identity.person_map': 'insight_tenant_id = \\'{tenant}\\'', \
-             'product_usage.usage_events': 'tenant_id = \\'{tenant}\\'', \
+             'product_usage.usage_events': 'insight_tenant_id = \\'{tenant}\\'', \
              'system.tables': 'insight_tenant_id = \\'{tenant}\\''}}"
         )
     );
     Ok(())
-}
-
-#[test]
-fn a_relation_whose_tenant_column_differs_is_named_in_the_table() {
-    let cases = [
-        ("product_usage.usage_events", "tenant_id"),
-        ("gold.git_metric_evidence", "insight_tenant_id"),
-        ("insight.ai_metric_observations", "insight_tenant_id"),
-        ("identity.identity_persons", "insight_tenant_id"),
-        ("identity.account_assignment", "insight_tenant_id"),
-        ("silver.class_person_absences", "insight_tenant_id"),
-    ];
-
-    for (relation, column) in cases {
-        assert_eq!(tenant_column(relation), column, "{relation}");
-    }
 }
 
 const TENANT_STORES: &str = include_str!("../../../../../ingestion/config/tenant-stores.yaml");
@@ -222,25 +206,18 @@ struct TenantStoreException {
 }
 
 #[test]
-fn the_reader_binds_each_catalogued_relation_by_the_catalogued_tenant_column() -> R {
+fn every_catalogued_relation_carries_the_tenant_column_the_reader_binds() -> R {
     let stores: TenantStores = serde_yaml::from_str(TENANT_STORES)?;
-    assert_eq!(stores.clickhouse.standard.column, DEFAULT_TENANT_COLUMN);
+    assert_eq!(stores.clickhouse.standard.column, TENANT_COLUMN);
 
-    let mut checked = BTreeSet::new();
     for exception in &stores.clickhouse.exceptions {
         let Some(column) = &exception.column else {
             continue;
         };
-        let relation =
-            format!("{}.{}", exception.database, exception.table).replace(['*', '?'], "x");
-        assert_eq!(tenant_column(&relation), column, "{relation}");
-        checked.insert(relation);
-    }
-
-    for (relation, _) in TENANT_COLUMNS {
-        assert!(
-            checked.contains(*relation),
-            "{relation} is not in the tenant store catalogue"
+        assert_eq!(
+            column, TENANT_COLUMN,
+            "{}.{}",
+            exception.database, exception.table
         );
     }
     Ok(())

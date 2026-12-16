@@ -383,6 +383,8 @@ class TestSweptRowsLandAndResolve:
         return self.entry.run(io.StringIO(work))
 
     def test_a_tick_before_the_schedule_migration_lands_and_defaults_to_unknown(self) -> None:
+        """The table still names its tenant `tenant_id`, so the tick's tenant is
+        dropped like the schedule: the row lands, and its identity stays empty."""
         try:
             _query(f"DROP TABLE {TABLE}")
             _query(f"""
@@ -427,13 +429,13 @@ class TestSweptRowsLandAndResolve:
             _apply_migration(MIGRATIONS / "20260827000000_connector-sync-history.sql")
 
             rows = _rows(
-                f"SELECT connector, tenant_id, source_id, schedules, schedule_timezone, schedule_origin, schedule_suspended "
+                f"SELECT connector, insight_tenant_id, source_id, schedules, schedule_timezone, schedule_origin, schedule_suspended "
                 f"FROM {TABLE} WHERE event = 'connector.configured'"
             )
             assert rows == [
                 {
                     "connector": CONNECTOR,
-                    "tenant_id": TENANT,
+                    "insight_tenant_id": "",
                     "source_id": SOURCE,
                     "schedules": [],
                     "schedule_timezone": "",
@@ -733,11 +735,11 @@ class TestSweptRowsLandAndResolve:
         ), "one connector installed twice is two configured rows, not one"
 
         sibling = _rows(
-            f"SELECT connector, tenant_id, source_id, status FROM {TABLE} "
+            f"SELECT connector, insight_tenant_id, source_id, status FROM {TABLE} "
             "WHERE event = 'sync.completed' AND job_id = '4242'"
         )
         assert sibling[0]["connector"] == CONNECTOR
-        assert sibling[0]["tenant_id"] == TENANT
+        assert sibling[0]["insight_tenant_id"] == TENANT
         assert sibling[0]["source_id"] == "second"
         assert sibling[0]["status"] == "failed"
 
@@ -764,7 +766,7 @@ class TestSweptRowsLandAndResolve:
         )
 
     def _identity(self, job_id: str) -> dict:
-        return _rows(f"SELECT tenant_id, source_id FROM {TABLE} WHERE job_id = '{job_id}'")[0]
+        return _rows(f"SELECT insight_tenant_id, source_id FROM {TABLE} WHERE job_id = '{job_id}'")[0]
 
     def test_history_recorded_before_the_identity_existed_is_adopted(self) -> None:
         """The upgrade path, which no fresh install exercises.
@@ -784,7 +786,7 @@ class TestSweptRowsLandAndResolve:
         assert after[0] == before[0], "nothing but the identity may change"
 
         identity = self._identity("legacy-1")
-        assert identity["tenant_id"] == TENANT
+        assert identity["insight_tenant_id"] == TENANT
         assert identity["source_id"] == SOURCE
 
     def test_a_later_tick_leaves_the_adopted_history_alone(self) -> None:
@@ -822,7 +824,7 @@ class TestSweptRowsLandAndResolve:
             assert self.entry.run(io.StringIO(work)) == 0
 
         identity = self._identity("legacy-1")
-        assert identity["tenant_id"] == ""
+        assert identity["insight_tenant_id"] == ""
         assert identity["source_id"] == ""
 
     def test_a_departed_connector_that_synced_and_left_nothing_stays_unidentified(self) -> None:
@@ -835,7 +837,7 @@ class TestSweptRowsLandAndResolve:
             assert self._tick("tick-k") == 0
 
         identity = self._identity("legacy-2")
-        assert identity["tenant_id"] == ""
+        assert identity["insight_tenant_id"] == ""
         assert identity["source_id"] == ""
 
     def test_a_departed_connector_is_recovered_from_what_it_recorded(self) -> None:
@@ -864,7 +866,7 @@ class TestSweptRowsLandAndResolve:
         assert code == 0
 
         identity = self._identity("legacy-3")
-        assert identity["tenant_id"] == TENANT
+        assert identity["insight_tenant_id"] == TENANT
         assert identity["source_id"] == "departed-tracker-reports", (
             "the identity must come from what the connector recorded, not from the shape of its name"
         )
@@ -900,7 +902,7 @@ class TestSweptRowsLandAndResolve:
         assert code == 0
 
         identity = self._identity("legacy-5")
-        assert identity["tenant_id"] == TENANT
+        assert identity["insight_tenant_id"] == TENANT
         assert identity["source_id"] == "departed-tracker-reports"
 
     def test_a_relation_holding_two_identities_recovers_nothing(self) -> None:
@@ -920,7 +922,7 @@ class TestSweptRowsLandAndResolve:
         assert code == 0
 
         identity = self._identity("legacy-4")
-        assert identity["tenant_id"] == ""
+        assert identity["insight_tenant_id"] == ""
         assert identity["source_id"] == ""
 
     def test_an_install_upgrading_with_history_keeps_its_rows_and_gains_identity(self) -> None:
@@ -951,7 +953,7 @@ class TestSweptRowsLandAndResolve:
 
             migrated = self._legacy_columns("kept")
             assert len(migrated) == 1, "the row survives the migration"
-            assert self._identity("kept") == {"tenant_id": "", "source_id": ""}, (
+            assert self._identity("kept") == {"insight_tenant_id": "", "source_id": ""}, (
                 "the migration adds the columns; only the reconcile tick can know "
                 "which instance this install actually has"
             )
@@ -962,7 +964,7 @@ class TestSweptRowsLandAndResolve:
             assert self._legacy_columns("kept") == migrated, (
                 "the same row, not a replacement — nothing but the identity may change"
             )
-            assert self._identity("kept") == {"tenant_id": TENANT, "source_id": SOURCE}
+            assert self._identity("kept") == {"insight_tenant_id": TENANT, "source_id": SOURCE}
         finally:
             _query(f"DROP TABLE IF EXISTS {TABLE}")
             for migration in sorted(MIGRATIONS.glob("*connector-sync-history*.sql")):
@@ -973,8 +975,8 @@ class TestSweptRowsLandAndResolve:
         with _StubMover():
             assert self._tick("tick-l") == 0
 
-        seal = _rows(f"SELECT tenant_id, source_id FROM {TABLE} WHERE event = 'sweep.completed'")
-        assert seal[0]["tenant_id"] == ""
+        seal = _rows(f"SELECT insight_tenant_id, source_id FROM {TABLE} WHERE event = 'sweep.completed'")
+        assert seal[0]["insight_tenant_id"] == ""
         assert seal[0]["source_id"] == ""
 
     def test_a_job_that_fell_below_the_read_start_stops_reading_as_running(self) -> None:

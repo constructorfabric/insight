@@ -34,15 +34,10 @@ clickhouse:
     column: insight_tenant_id
     types: [String, UUID]
   exceptions:
-    - database: product_usage
-      table: usage_events
-      class: tenant
-      column: tenant_id
-      types: [UUID]
     - database: ingestion_history
       table: sync_events
       class: tenant
-      column: tenant_id
+      column: insight_tenant_id
       types: [LowCardinality(String)]
       note: Rows written before the tenant column carry an empty string. A TTL of six months removes them.
     - database: silver

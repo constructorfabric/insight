@@ -103,6 +103,10 @@ for migration in "$SCRIPT_DIR/migrations"/*.sql; do
   ch_render_topology < "$migration" | run_ch
 done
 
+echo "=== Healing the tenant column of product usage events ==="
+source "$SCRIPT_DIR/lib/heal-usage-events-tenant-column.sh"
+heal_usage_events_tenant_column
+
 echo "=== Dropping retired databases and relations ==="
 # INVARIANT: no release creates these, and each drops only while empty; delete a line once no supported install can hold its relation.
 drop_retired_database_if_empty person
