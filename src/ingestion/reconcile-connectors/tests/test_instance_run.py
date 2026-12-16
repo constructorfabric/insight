@@ -227,6 +227,44 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
     assert code == 0
     assert calls[-3:] == ["RESULT 4711 configured", "LABEL insight.cyberfabric.com/secret-revision=4711", "UNLOCK"]
 
+@pytest.mark.parametrize(
+    ("stub", "code", "reason"),
+    [
+        ("valsec_check_secret() { printf token; return 2; }", 0, "The required field token has no value."),
+        ("reconcile_definitions() { printf 'noop\\tnone\\t\\n'; }", 0, "The connector is not ready in Airbyte."),
+        (
+            "reconcile_definitions() { printf 'migrate\\tnone\\texample-definition\\n'; }",
+            0,
+            "The connector moves to a new image. The next scheduled run checks this instance.",
+        ),
+        ("reconcile_instance_settings() { return 2; }", 1, "The settings of this instance are not valid."),
+        (
+            'python3() { [[ "$1" != *compose_source_config.py ]] || return 1; command python3 "$@"; }',
+            1,
+            "Reconcile cannot build the config of this instance.",
+        ),
+    ],
+    ids=["field-missing", "definition-not-ready", "definition-migrates", "settings-invalid", "config-unbuildable"],
+)
+def test_a_run_that_stops_before_the_check_records_why(run: Run, stub: str, code: int, reason: str) -> None:
+    result, calls = run(stubs=stub)
+
+    assert (result, calls) == (code, ["LOCK", f"RESULT 4711 check_failed {reason}", "UNLOCK"])
+
+
+def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: Run) -> None:
+    (run.root / "descriptor.yaml").write_text("name: example-connector\nplatform_config:\n  git_proxy: true\n")
+
+    _, calls = run(stubs="unset GIT_PROXY_URL GIT_PROXY_TOKEN")
+
+    assert calls == ["LOCK", "RESULT 4711 check_failed This install has no git proxy, and the connector needs it.", "UNLOCK"]
+
+
+def test_a_settings_read_that_failed_records_no_result(run: Run) -> None:
+    code, calls = run(stubs="reconcile_instance_settings() { return 1; }")
+
+    assert (code, calls) == (1, [])
+
 @pytest.mark.parametrize("rc", [3, 1], ids=["busy", "unreachable"])
 def test_a_run_without_the_lock_ends_without_a_result(run: Run, rc: int) -> None:
     run.fail("lock_rc", rc)

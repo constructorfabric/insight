@@ -1544,7 +1544,7 @@ reconcile_instance_settings() {
       --install-tenant "${RECONCILE_INSTALL_TENANT_ID:-${INSIGHT_TENANT_ID}}" \
       --fields "${fields}" --secret-keys "${secret_keys}"; then
     reconcile__log ERROR "${name}" "settings ConfigMap of source ${source_id} is unusable — the source stays as it is"
-    return 1
+    return 2
   fi
 }
 
@@ -1638,12 +1638,16 @@ _reconcile_one_connector() {
     return 1
   fi
 
+  local instance=("${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" "${opt_source_id}")
+  local cannot_build="Reconcile cannot build the config of this instance."
+
   # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
   local missing_field=""
   if ! missing_field="$(valsec_check_secret "${name}" "${connector_dir}" "${secret_name}" 2>/dev/null)"; then
     log_line WARN "${name}/${source_id_label}: required field \"${missing_field:-unknown}\" missing in Secret — skipping"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    return 0
+    _reconcile_refuse_instance "${instance[@]}" "The required field ${missing_field:-unknown} has no value."
+    return
   fi
 
   local data_changed=0
@@ -1666,12 +1670,14 @@ _reconcile_one_connector() {
   if [[ -z "${def_id}" ]]; then
     reconcile__log WARN "${name}" "definition not ready — skipping source and connection setup"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    return 0
+    _reconcile_refuse_instance "${instance[@]}" "The connector is not ready in Airbyte."
+    return
   fi
   if [[ "${def_action}" == "migrate" ]]; then
     reconcile__log WARN "${name}" "The definition needs a migration to ${cdk_image}. The next full tick migrates it. This run skips ${name}."
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    return 0
+    _reconcile_refuse_instance "${instance[@]}" "The connector moves to a new image. The next scheduled run checks this instance."
+    return
   fi
   [[ "${def_action}" == "republish" ]] && data_changed=1
 
@@ -1693,18 +1699,23 @@ _reconcile_one_connector() {
     if [[ -z "${GIT_PROXY_URL:-}" || -z "${GIT_PROXY_TOKEN:-}" ]]; then
       reconcile__log WARN "${name}" "descriptor sets platform_config.git_proxy but GIT_PROXY_URL/GIT_PROXY_TOKEN are absent from this environment — skipping connector (deploy the proxy with gitCliProxy.deploy=true, which publishes both into this CronJob)."
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-      return 0
+      _reconcile_refuse_instance "${instance[@]}" "This install has no git proxy, and the connector needs it."
+      return
     fi
     if ! injected_json="$(python3 "${_RECONCILE_PY_DIR}/git_proxy_injection.py" "${tenant_id}" "${source_id_label}")"; then
       reconcile__log ERROR "${name}" "cannot mint the git-cli-proxy token for this source"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
       return 1
     fi
   fi
 
-  local settings_json
-  if ! settings_json="$(reconcile_instance_settings "${name}" "${connector_dir}" "${source_id_label}" "${secret_data_json}")"; then
+  local settings_json settings_rc=0
+  settings_json="$(reconcile_instance_settings "${name}" "${connector_dir}" "${source_id_label}" "${secret_data_json}")" \
+    || settings_rc=$?
+  if [[ "${settings_rc}" -ne 0 ]]; then
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    [[ "${settings_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "The settings of this instance are not valid."
     return 1
   fi
   # INVARIANT: a settings value can exceed the size of one exec argument, so
@@ -1713,6 +1724,7 @@ _reconcile_one_connector() {
       <(printf '%s' "${injected_json}") <(printf '%s' "${settings_json}"))" || [[ -z "${injected_json}" ]]; then
     reconcile__log ERROR "${name}" "cannot merge the settings into the injected platform fields — the source stays as it is"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
     return 1
   fi
 
@@ -1721,6 +1733,7 @@ _reconcile_one_connector() {
         || [[ -z "${cfg_hash}" ]]; then
       reconcile__log ERROR "${name}" "cannot fold the injected platform fields into the cfg-hash"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
       return 1
     fi
   fi
@@ -1732,6 +1745,7 @@ _reconcile_one_connector() {
       || [[ -z "${source_cfg_json}" ]]; then
     reconcile__log ERROR "${name}" "cannot compose the source config — the source stays as it is"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
     return 1
   fi
 
@@ -1742,6 +1756,7 @@ _reconcile_one_connector() {
   if [[ -z "${ns_format}" ]]; then
     reconcile__log WARN "${name}" "descriptor connection.namespace is missing/empty — skipping connector (no bronze_<slug> fallback). Set connection.namespace in ${connector_dir}/descriptor.yaml."
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
     return 1
   fi
 
@@ -1759,24 +1774,13 @@ _reconcile_one_connector() {
     return 1
   fi
 
-  local lock_rc=0
-  reconcile_lock_instance "${name}" "${source_id_label}" || lock_rc=$?
-  if [[ "${lock_rc}" -eq 3 ]]; then
-    reconcile__log INFO "${name}" "The lock of instance ${source_id_label} is busy. The next tick reconciles it."
-    return 0
-  elif [[ "${lock_rc}" -ne 0 ]]; then
-    reconcile__log ERROR "${name}" "The lock of instance ${source_id_label} failed. Nothing changed."
-    return 1
-  fi
-
-  local revision_now
-  revision_now="$(disc_get_secret "${secret_name}" --ignore-not-found -o json 2>/dev/null \
-    | jq -r '.metadata.resourceVersion // ""' 2>/dev/null)"
-  if [[ "${revision_now}" != "${secret_revision}" ]]; then
-    reconcile_unlock_instance
-    reconcile__log INFO "${name}" "The Secret of instance ${source_id_label} changed after the check. The run of the later write or the next tick reconciles it."
-    return 0
-  fi
+  local held=0
+  _reconcile_lock_revision "${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" || held=$?
+  case "${held}" in
+    0) ;;
+    3) return 0 ;;
+    *) return 1 ;;
+  esac
 
   if [[ "${check}" != passed ]]; then
     printf '%s' "${check#failed$'\t'}" \
@@ -2067,6 +2071,50 @@ reconcile_unlock_instance() {
   exec {_RECONCILE_LOCK_FD}>&-
   wait "${_RECONCILE_LOCK_PID}" 2>/dev/null || true
   unset _RECONCILE_LOCK_PID _RECONCILE_LOCK_FD
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_lock_revision <connector> <source_id> <secret> <revision>
+# Takes the instance lock and reads the Secret again. Returns 0 with the lock
+# held when the Secret still has <revision>. Else the lock is free: returns 3
+# when the lock was busy or the Secret changed, 1 when the lock failed.
+# ---------------------------------------------------------------------------
+_reconcile_lock_revision() {
+  local connector="$1" source_id="$2" secret="$3" revision="$4" lock_rc=0 revision_now
+  reconcile_lock_instance "${connector}" "${source_id}" || lock_rc=$?
+  if [[ "${lock_rc}" -eq 3 ]]; then
+    reconcile__log INFO "${connector}" "The lock of instance ${source_id} is busy. The next tick reconciles it."
+    return 3
+  elif [[ "${lock_rc}" -ne 0 ]]; then
+    reconcile__log ERROR "${connector}" "The lock of instance ${source_id} failed. Nothing changed."
+    return 1
+  fi
+
+  revision_now="$(disc_get_secret "${secret}" --ignore-not-found -o json 2>/dev/null \
+    | jq -r '.metadata.resourceVersion // ""' 2>/dev/null)"
+  if [[ "${revision_now}" != "${revision}" ]]; then
+    reconcile_unlock_instance
+    reconcile__log INFO "${connector}" "The Secret of instance ${source_id} changed during the run. The run of the later write or the next tick reconciles it."
+    return 3
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_refuse_instance <connector> <source_id> <secret> <revision> <opt_source_id> <reason>
+# Records connector.check_failed with <reason> for a run that stops before the
+# check. Returns 1 when the lock failed.
+# ---------------------------------------------------------------------------
+_reconcile_refuse_instance() {
+  local connector="$1" source_id="$2" secret="$3" revision="$4" opt_source_id="$5" reason="$6" held=0
+  [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]] || return 0  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+  _reconcile_lock_revision "${connector}" "${source_id}" "${secret}" "${revision}" || held=$?
+  case "${held}" in
+    0) ;;
+    3) return 0 ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "${reason}" | _reconcile_end_instance "${connector}" "${source_id}" "${revision}" check_failed "${opt_source_id}"
+  reconcile_unlock_instance
 }
 
 # ---------------------------------------------------------------------------
