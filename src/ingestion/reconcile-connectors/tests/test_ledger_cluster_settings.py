@@ -146,7 +146,7 @@ class TestAClusterSessionRidesEveryRequest:
 
         _catalogue, identity = seen
         assert f"clusterAllReplicas('{CLUSTER}', bronze_example_tracker.rows)" in identity.sql
-        assert "GROUP BY tenant_id, source_id LIMIT 2" in identity.sql
+        assert "GROUP BY insight_tenant_id, insight_source_id LIMIT 2" in identity.sql
         assert identity.settings.items() >= CLUSTER_SESSION_SETTINGS.items()
 
     def test_the_insert_keeps_its_statement_beside_the_session(self, requests: list[_Request]) -> None:

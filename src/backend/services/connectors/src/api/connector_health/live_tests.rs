@@ -104,7 +104,7 @@ async fn seed_ledger(ch: &insight_clickhouse::Client, connector: &str) -> R {
     ];
     ch.system_query(&format!(
         "INSERT INTO ingestion_history.sync_events \
-         (ts, tick_id, job_id, connector, tenant_id, source_id, event, status) VALUES {}",
+         (ts, tick_id, job_id, connector, insight_tenant_id, source_id, event, status) VALUES {}",
         rows.join(", ")
     ))
     .execute()

@@ -87,7 +87,7 @@ const UNPACK_WINNER: &str = "winner.1 AS resolved_job_id, \
      winner.4 AS resolved_job_updated_at, winner.5 AS resolved_duration_ms, \
      winner.6 AS resolved_records_reported";
 
-const INSTANCE_COLUMNS: &str = "connector, tenant_id, source_id";
+const INSTANCE_COLUMNS: &str = "connector, insight_tenant_id, source_id";
 
 static LAST_SYNC_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -147,7 +147,7 @@ struct IntervalRow {
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct SyncRow {
     connector: String,
-    tenant_id: String,
+    insight_tenant_id: String,
     source_id: String,
     #[serde(rename = "resolved_job_id")]
     job_id: String,
@@ -194,7 +194,7 @@ struct HistoryRow {
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct ConnectorRow {
     connector: String,
-    tenant_id: String,
+    insight_tenant_id: String,
     source_id: String,
     schedules: Vec<String>,
     schedule_timezone: String,
@@ -206,7 +206,7 @@ impl ConnectorRow {
     fn into_entry(self) -> (InstanceKey, Option<AppliedSchedule>) {
         let key = InstanceKey {
             connector: self.connector,
-            tenant_id: self.tenant_id,
+            tenant_id: self.insight_tenant_id,
             source_id: self.source_id,
         };
         let schedule = AppliedSchedule::from_record(
@@ -327,7 +327,7 @@ fn merge(
         };
         let key = InstanceKey {
             connector: row.connector,
-            tenant_id: row.tenant_id,
+            tenant_id: row.insight_tenant_id,
             source_id: row.source_id,
         };
         by_instance.insert(key, Some(sync));
@@ -465,7 +465,7 @@ mod guards {
             "tick_id",
             "job_id",
             "connector",
-            "tenant_id",
+            "insight_tenant_id",
             "source_id",
             "event",
             "schedules",
@@ -485,12 +485,12 @@ mod guards {
     fn the_summary_groups_by_the_whole_identity() {
         let sql = normalised(&LAST_SYNC_SQL);
         assert!(
-            sql.contains("group by connector, tenant_id, source_id"),
+            sql.contains("group by connector, insight_tenant_id, source_id"),
             "{sql}"
         );
         let configured = normalised(&CONFIGURED_SET_SQL);
         assert!(
-            configured.contains("distinct connector, tenant_id, source_id"),
+            configured.contains("distinct connector, insight_tenant_id, source_id"),
             "{configured}"
         );
     }
@@ -588,7 +588,7 @@ mod guards {
         .map(|(source, cron, timezone, origin, suspended)| {
             ConnectorRow {
                 connector: "example-tracker".to_owned(),
-                tenant_id: "example-tenant".to_owned(),
+                insight_tenant_id: "example-tenant".to_owned(),
                 source_id: source.to_owned(),
                 schedules: vec![cron.to_owned()],
                 schedule_timezone: timezone.to_owned(),
@@ -599,7 +599,7 @@ mod guards {
         });
         let syncs = ["main", "second"].map(|source| SyncRow {
             connector: "example-tracker".to_owned(),
-            tenant_id: "example-tenant".to_owned(),
+            insight_tenant_id: "example-tenant".to_owned(),
             source_id: source.to_owned(),
             job_id: "1".to_owned(),
             status: "succeeded".to_owned(),
@@ -637,7 +637,7 @@ mod guards {
     fn only_the_configured_instance_carries_its_recorded_schedule() {
         let (key, schedule) = ConnectorRow {
             connector: "example-tracker".to_owned(),
-            tenant_id: "example-tenant".to_owned(),
+            insight_tenant_id: "example-tenant".to_owned(),
             source_id: "main".to_owned(),
             schedules: vec!["0 22 * * *".to_owned()],
             schedule_timezone: "Europe/Sofia".to_owned(),
@@ -647,7 +647,7 @@ mod guards {
         .into_entry();
         let syncs = ["main", "removed"].map(|source| SyncRow {
             connector: key.connector.clone(),
-            tenant_id: key.tenant_id.clone(),
+            insight_tenant_id: key.tenant_id.clone(),
             source_id: source.to_owned(),
             job_id: "1".to_owned(),
             status: "succeeded".to_owned(),

@@ -96,7 +96,7 @@ struct UsageEventRow {
     #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
     ts: DateTime<Utc>,
     #[serde(with = "clickhouse::serde::uuid")]
-    tenant_id: Uuid,
+    insight_tenant_id: Uuid,
     #[serde(with = "clickhouse::serde::uuid")]
     person_id: Uuid,
     session_id: String,
@@ -140,7 +140,7 @@ fn to_row(
     let data = record.data.as_ref().or(meta.data.as_ref());
     UsageEventRow {
         ts: event_time(record, meta, arrival),
-        tenant_id,
+        insight_tenant_id: tenant_id,
         person_id,
         session_id: shared(
             record.context_session_id.as_deref(),

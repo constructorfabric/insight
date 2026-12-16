@@ -8,7 +8,7 @@ const CONFIGURED_INSTANCE_SQL: &str = "SELECT connector \
         FROM ingestion_history.sync_events WHERE event = 'sweep.completed' \
         ORDER BY ts DESC LIMIT 1) AS latest_completed_pass \
     WHERE event = 'connector.configured' AND tick_id = completed_tick \
-        AND connector = ? AND source_id = ? AND tenant_id = ? \
+        AND connector = ? AND source_id = ? AND insight_tenant_id = ? \
     ORDER BY ts DESC LIMIT 1";
 
 #[derive(Debug, Deserialize, clickhouse::Row)]

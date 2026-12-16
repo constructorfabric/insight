@@ -56,7 +56,7 @@ def _event(
         "tick_id": TICK,
         "job_id": job_id,
         "connector": CONNECTOR if tenant else "",
-        "tenant_id": tenant,
+        "insight_tenant_id": tenant,
         "source_id": SOURCE if tenant else "",
         "event": event,
         "status": status,
@@ -171,8 +171,10 @@ def test_the_stale_alert_fires_for_the_stale_tenant_alone(instance_cfg: Instance
 
     firing = [row for row in rows if row["stale_hours"] > STALE_HOURS_LIMIT]
 
-    assert [(r["tenant_id"], r["source_id"]) for r in firing] == [(STALE_TENANT, SOURCE)], rows
-    assert {r["tenant_id"] for r in rows} == {CURRENT_TENANT, STALE_TENANT}, rows
+    assert [(r["insight_tenant_id"], r["source_id"]) for r in firing] == [(STALE_TENANT, SOURCE)], (
+        rows
+    )
+    assert {r["insight_tenant_id"] for r in rows} == {CURRENT_TENANT, STALE_TENANT}, rows
 
 
 @pytest.mark.usefixtures("two_tenants")
@@ -185,13 +187,15 @@ def test_the_sync_failed_alert_fires_for_the_failed_tenant_alone(
 
     firing = [row for row in rows if row["failed"] > 0]
 
-    assert [(r["tenant_id"], r["source_id"]) for r in firing] == [(STALE_TENANT, SOURCE)], rows
-    assert {r["tenant_id"] for r in rows} == {CURRENT_TENANT, STALE_TENANT}, rows
+    assert [(r["insight_tenant_id"], r["source_id"]) for r in firing] == [(STALE_TENANT, SOURCE)], (
+        rows
+    )
+    assert {r["insight_tenant_id"] for r in rows} == {CURRENT_TENANT, STALE_TENANT}, rows
 
 
 @pytest.mark.parametrize("uid", ["insight-connector-stale", "insight-connector-sync-failed"])
 def test_the_alert_summary_names_the_tenant_and_the_source(uid: str) -> None:
     summary = _rule(uid)["annotations"]["summary"]
 
-    assert "$labels.tenant_id" in summary, f"should name the tenant in the summary of {uid}"
+    assert "$labels.insight_tenant_id" in summary, f"should name the tenant in the summary of {uid}"
     assert "$labels.source_id" in summary, f"should name the source in the summary of {uid}"

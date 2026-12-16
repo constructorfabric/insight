@@ -2,7 +2,7 @@ INSERT INTO ingestion_history.sync_events (
     ts,
     tick_id,
     connector,
-    tenant_id,
+    insight_tenant_id,
     source_id,
     event,
     schedules,

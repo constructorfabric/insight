@@ -32,7 +32,7 @@ async fn configured_instances_follow_the_latest_completed_tick(
 
     ch.system_query(
         "INSERT INTO ingestion_history.sync_events \
-         (ts, tick_id, connector, tenant_id, source_id, event, schedules, \
+         (ts, tick_id, connector, insight_tenant_id, source_id, event, schedules, \
           schedule_timezone, schedule_origin, schedule_suspended) VALUES \
          (fromUnixTimestamp64Milli(?), 'tick-old', 'example-tracker', 'a0000000-0000-4000-8000-000000000001', 'main', \
           'connector.configured', ['0 1 * * *'], 'UTC', 'descriptor', false), \
@@ -62,7 +62,7 @@ async fn configured_instances_follow_the_latest_completed_tick(
 
     ch.system_query(
         "INSERT INTO ingestion_history.sync_events \
-         (ts, tick_id, connector, tenant_id, source_id, event) VALUES \
+         (ts, tick_id, connector, insight_tenant_id, source_id, event) VALUES \
          (fromUnixTimestamp64Milli(?), 'tick-completed', 'example-tracker', \
           'a0000000-0000-4000-8000-000000000001', 'no-schedule', 'connector.configured')",
     )

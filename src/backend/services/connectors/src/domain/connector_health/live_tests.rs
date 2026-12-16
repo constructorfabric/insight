@@ -161,7 +161,7 @@ impl Row<'_> {
 async fn insert(ch: &insight_clickhouse::Client, rows: &[Row<'_>]) {
     let values: Vec<String> = rows.iter().map(Row::values).collect();
     let sql = format!(
-        "INSERT INTO {TABLE} (ts, tick_id, job_id, connector, tenant_id, source_id, \
+        "INSERT INTO {TABLE} (ts, tick_id, job_id, connector, insight_tenant_id, source_id, \
          event, status, started_at, job_updated_at, duration_ms, records_reported, \
          schedules, schedule_timezone, schedule_origin, schedule_suspended) VALUES {}",
         values.join(", ")

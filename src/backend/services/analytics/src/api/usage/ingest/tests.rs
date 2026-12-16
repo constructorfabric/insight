@@ -34,7 +34,7 @@ fn the_session_decides_identity_not_the_payload() {
         person,
         Utc::now(),
     );
-    assert_eq!(row.tenant_id, tenant);
+    assert_eq!(row.insight_tenant_id, tenant);
     assert_eq!(row.person_id, person);
     assert_eq!(row.target, "pr_cycle_time");
 }

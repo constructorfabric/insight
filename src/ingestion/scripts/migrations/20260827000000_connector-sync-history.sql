@@ -16,7 +16,7 @@
 -- does not report when a job was created, and it is also the field the listing
 -- filters on, so the sweep reads back exactly the field it asks by.
 --
--- `tenant_id` and `source_id` name the connector INSTANCE. One connector can be
+-- `insight_tenant_id` and `source_id` name the connector INSTANCE. One connector can be
 -- installed more than once — a second Secret carrying its own source id — and
 -- `connector` alone cannot tell those rows apart. Empty only where no instance
 -- can be resolved: rows recorded before the identity was carried whose
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS ingestion_history.sync_events (
     tick_id            String,
     job_id             String,
     connector          LowCardinality(String),
-    tenant_id          LowCardinality(String),
+    insight_tenant_id  LowCardinality(String),
     source_id          LowCardinality(String),
     event              LowCardinality(String),
     status             LowCardinality(String),
@@ -52,15 +52,19 @@ TTL toDateTime(ts) + INTERVAL 6 MONTH;
 -- statement above never alters a table that already stands: the stamp column
 -- was first named `job_created_at`, a field the mover's listing does not
 -- report, and the instance identity and schedule arrived after the table did.
--- `AFTER` keeps a converged table physically identical to a fresh one.
+-- `AFTER` keeps a converged table physically identical to a fresh one. The
+-- tenant column was first named `tenant_id`.
 ALTER TABLE ingestion_history.sync_events
     RENAME COLUMN IF EXISTS job_created_at TO job_updated_at;
 
 ALTER TABLE ingestion_history.sync_events
-    ADD COLUMN IF NOT EXISTS tenant_id LowCardinality(String) AFTER connector;
+    RENAME COLUMN IF EXISTS tenant_id TO insight_tenant_id;
 
 ALTER TABLE ingestion_history.sync_events
-    ADD COLUMN IF NOT EXISTS source_id LowCardinality(String) AFTER tenant_id;
+    ADD COLUMN IF NOT EXISTS insight_tenant_id LowCardinality(String) AFTER connector;
+
+ALTER TABLE ingestion_history.sync_events
+    ADD COLUMN IF NOT EXISTS source_id LowCardinality(String) AFTER insight_tenant_id;
 
 ALTER TABLE ingestion_history.sync_events
     ADD COLUMN IF NOT EXISTS schedules Array(String) DEFAULT [] AFTER records_reported;

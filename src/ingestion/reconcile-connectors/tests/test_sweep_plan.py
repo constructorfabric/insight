@@ -270,7 +270,7 @@ class TestRowClassColumns:
         seal = plan.plan_seal(TICK)
         assert seal["event"] == plan.SWEEP_COMPLETED
         assert seal["connector"] == ""
-        assert seal["tenant_id"] == ""
+        assert seal["insight_tenant_id"] == ""
         assert seal["source_id"] == ""
         assert seal["tick_id"] == TICK
 
@@ -292,7 +292,7 @@ class TestOneConnectorCanBeInstalledTwice:
         planned = row()
 
         assert planned["connector"] == CONNECTOR
-        assert planned["tenant_id"] == TENANT
+        assert planned["insight_tenant_id"] == TENANT
         assert planned["source_id"] == SOURCE
 
     def test_two_instances_of_one_connector_record_separately(self) -> None:
@@ -317,7 +317,7 @@ class TestOneConnectorCanBeInstalledTwice:
                 {
                     "job_id": "8412",
                     "connector": CONNECTOR,
-                    "tenant_id": TENANT,
+                    "insight_tenant_id": TENANT,
                     "source_id": "second",
                     "updated": "2026-08-27 08:02:52.000",
                 }
@@ -325,7 +325,7 @@ class TestOneConnectorCanBeInstalledTwice:
             TICK,
         )
 
-        assert rows[0]["source_id"] == "second"
+        assert (rows[0]["insight_tenant_id"], rows[0]["source_id"]) == (TENANT, "second")
 
     def test_an_abandoned_marker_copies_an_identity_it_cannot_resolve(self) -> None:
         """Rows recorded before the identity was carried hold an empty one. The
@@ -335,7 +335,7 @@ class TestOneConnectorCanBeInstalledTwice:
                 {
                     "job_id": "8412",
                     "connector": CONNECTOR,
-                    "tenant_id": "",
+                    "insight_tenant_id": "",
                     "source_id": "",
                     "updated": "2026-08-27 08:02:52.000",
                 }
@@ -343,7 +343,7 @@ class TestOneConnectorCanBeInstalledTwice:
             TICK,
         )
 
-        assert rows[0]["tenant_id"] == ""
+        assert rows[0]["insight_tenant_id"] == ""
         assert rows[0]["source_id"] == ""
 
 
