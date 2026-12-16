@@ -1,4 +1,6 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+use url::{Host, Url};
 
 use crate::domain::connector_catalog::Network;
 
@@ -13,6 +15,7 @@ const BACKSLASH: &str = "Remove the backslash from the address.";
 const HOST_ONLY: &str = "Enter only a host name, with no scheme and no path.";
 const INTERNAL: &str =
     "Enter a public host name. The connector cannot reach a private, loopback or cluster address.";
+const NOT_AS_WRITTEN: &str = "Enter the host name or IP address in its usual written form.";
 
 // SAFETY: a text check only. A public name can still resolve to an internal
 // address; the egress NetworkPolicy (#4388) is the control.
@@ -27,77 +30,61 @@ pub(crate) fn check(kind: Network, raw: &str) -> Result<(), &'static str> {
     if raw.contains('\\') {
         return Err(BACKSLASH);
     }
-    let authority = match kind {
-        Network::Url => url_authority(raw)?,
+    let (url, after_scheme) = match kind {
+        Network::Url if !raw.to_ascii_lowercase().starts_with(HTTPS) => return Err(NOT_HTTPS),
+        Network::Url => (Url::parse(raw), &raw[HTTPS.len()..]),
         Network::Host if raw.contains(['/', '?', '#']) => return Err(HOST_ONLY),
-        Network::Host => raw,
+        Network::Host => (Url::parse(&format!("{HTTPS}{raw}")), raw),
     };
-    if authority.is_empty() {
-        return Err(NO_HOST);
-    }
-    if authority.contains('@') {
+    let url = url.map_err(|_| NO_HOST)?;
+    if !url.username().is_empty() || url.password().is_some() {
         return Err(CREDENTIALS);
     }
-    if !permitted_host(hostname_of(authority)) {
+    let Some(host) = url.host() else {
+        return Err(NO_HOST);
+    };
+    // SAFETY: a client that is not WHATWG can read IPv4 shorthand, percent
+    // encoding or IDNA differently, so a name or IPv4 host must be written as read.
+    let (public, written_as_read) = match host {
+        Host::Domain(name) => (permitted_name(name), written_as(after_scheme, name)),
+        Host::Ipv4(v4) => (is_public_v4(v4), written_as(after_scheme, &v4.to_string())),
+        Host::Ipv6(v6) => (is_public_v6(v6), true),
+    };
+    if !public {
         return Err(INTERNAL);
+    }
+    if !written_as_read {
+        return Err(NOT_AS_WRITTEN);
     }
     Ok(())
 }
 
-fn url_authority(raw: &str) -> Result<&str, &'static str> {
-    if !raw.to_ascii_lowercase().starts_with(HTTPS) {
-        return Err(NOT_HTTPS);
-    }
-    let rest = &raw[HTTPS.len()..];
-    Ok(rest.split(['/', '?', '#']).next().unwrap_or(""))
+fn written_as(after_scheme: &str, host: &str) -> bool {
+    let Some((written, rest)) = after_scheme.split_at_checked(host.len()) else {
+        return false;
+    };
+    written.eq_ignore_ascii_case(host)
+        && (rest.is_empty() || rest.starts_with([':', '/', '?', '#']))
 }
 
-fn hostname_of(authority: &str) -> &str {
-    if let Some(rest) = authority.strip_prefix('[') {
-        return rest.split(']').next().unwrap_or(rest);
-    }
-    authority.split(':').next().unwrap_or(authority)
-}
-
-fn permitted_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty() {
-        return false;
-    }
-    if let Ok(address) = host.parse::<IpAddr>() {
-        return is_public_address(address);
-    }
-    if is_address_ipaddr_cannot_parse(&host) {
-        return false;
-    }
-    host.contains('.')
+fn permitted_name(name: &str) -> bool {
+    let name = name.trim_end_matches('.');
+    let last_label = name.rsplit('.').next().unwrap_or(name);
+    name.contains('.')
+        && !last_label.starts_with(|c: char| c.is_ascii_digit())
         && !INTERNAL_SUFFIXES
             .iter()
-            .any(|suffix| host.ends_with(suffix))
+            .any(|suffix| name.ends_with(suffix))
 }
 
-// SAFETY: a client connects to an IPv6 literal with a zone id, to IPv4 shorthand
-// (`127.1`, `0x7f.0.0.1`), to a percent-encoded host, and IDNA maps `１` to `1`.
-fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
-    let last_label = host.rsplit('.').next().unwrap_or(host);
-    !host.is_ascii()
-        || host.contains([':', '%'])
-        || last_label.starts_with(|c: char| c.is_ascii_digit())
-}
-
-fn is_public_address(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => {
-            let internal = v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || v6.is_unicast_link_local()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || is_local_use_nat64(v6);
-            !internal && embedded_ipv4(v6).is_none_or(is_public_v4)
-        }
-    }
+fn is_public_v6(v6: Ipv6Addr) -> bool {
+    let internal = v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || v6.is_unicast_link_local()
+        || (v6.segments()[0] & 0xfe00) == 0xfc00
+        || is_local_use_nat64(v6);
+    !internal && embedded_ipv4(v6).is_none_or(is_public_v4)
 }
 
 fn is_public_v4(v4: Ipv4Addr) -> bool {

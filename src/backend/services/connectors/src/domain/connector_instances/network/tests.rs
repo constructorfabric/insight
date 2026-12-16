@@ -39,6 +39,12 @@ fn a_url_field_refuses_every_address_inside_the_deployment() {
             "https://gitlab.internal/",
             "https://router.home.arpa/",
             "https://127.0.0.\u{ff11}/",
+            "https://0x7f.1/",
+            "https://2130706433/",
+            "https://[::ffff:169.254.169.254]/",
+            "https:///169.254.169.254/",
+            "https://x:443@10.0.0.1/",
+            "https://169.254.169.2\u{ad}54/",
         ],
     );
     assert!(accepted.is_empty(), "must be refused: {accepted:?}");
@@ -56,6 +62,8 @@ fn a_url_field_needs_https_a_host_and_no_credentials() {
             "https:///path",
             "https://user:token@jira.example.com/",
             "https://jira.example.com/a b",
+            "https://jira.example.com\t/",
+            "https://jira.example.com:99999/",
             " https://jira.example.com",
             "",
         ],
@@ -91,6 +99,13 @@ fn a_host_field_takes_a_public_name_only() {
             "admin@dc1.example.com",
             "dc1 .example.com",
             "",
+            "0x7f.1",
+            "2130706433",
+            "[::ffff:169.254.169.254]",
+            "[64:ff9b::a9fe:a9fe]",
+            "x:443@10.0.0.1",
+            "10.0.0.1\t",
+            "dc1.example.com:abc",
         ],
     );
     assert!(accepted.is_empty(), "must be refused: {accepted:?}");
@@ -112,6 +127,22 @@ fn a_backslash_cannot_hide_an_internal_host() {
     let hosts = refused(Network::Host, &[r"10.0.0.1\.example.com"]);
     assert!(urls.is_empty(), "must be refused: {urls:?}");
     assert!(hosts.is_empty(), "must be refused: {hosts:?}");
+}
+
+#[test]
+fn a_public_host_must_be_written_as_a_whatwg_parser_reads_it() {
+    let accepted = refused(
+        Network::Url,
+        &[
+            "https://exa%6Dple.com/",
+            "https://exa\u{ad}mple.com/",
+            "https://m\u{fc}nchen.example/",
+            "https://8.8.2056/",
+            "https://010.8.8.8/",
+            "https:///example.com/",
+        ],
+    );
+    assert!(accepted.is_empty(), "must be refused: {accepted:?}");
 }
 
 #[test]
