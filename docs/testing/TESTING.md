@@ -147,7 +147,7 @@ branch's `apply-ch-migrations.sh` and whole dbt graph, proving a contract change
   publishes none, and the suite that does assert values is the data-path rig in §5. It does reconcile every
   metric's drilldown evidence against that metric's own served value, which needs no declared expectation.
 
-**CI:** `functional-k3s.yml` — ephemeral k3d install, post-merge on pushes to `main` that touch the deploy surface.
+**CI:** `functional-k3s.yml` — ephemeral k3d install of the latest published chart: after a chart publication on `main`, and on pushes to `main` that touch `deploy/gitops/`. Runs share one concurrency group, so a newer run replaces a pending one.
 Today it deploys published images and asserts the edge answers; a real smoke must also assert `/health` + a few
 golden metrics.
 
