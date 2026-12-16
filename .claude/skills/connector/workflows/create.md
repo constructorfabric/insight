@@ -242,7 +242,7 @@ All streams from the manifest are synced. Sync mode is auto-detected by Airbyte 
 The portal catalog (`scripts/ci/connector_catalog.py`) reads three more descriptor keys:
 
 - `title` is required.
-- `egress_fields` maps each config field that names a network address to `url` or `host`. The generator fails when a key ends in `_url`, `_host` or `_server`, or has `format: uri`, and `egress_fields` does not list it.
+- `egress_fields` maps each config field that names a network address to `url` or `host`. The generator splits each key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and `egress_fields` does not list the field.
 - `operator_fields` lists optional config fields that the portal form must not show, for example a file path inside the pod.
 
 ```yaml

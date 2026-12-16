@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import sys
 from itertools import zip_longest
 from pathlib import Path
@@ -22,9 +23,9 @@ REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/
 
 PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
-NETWORK_KEY_SUFFIXES = ("_url", "_host", "_server")
-CREDENTIAL_KEY_SUFFIXES = ("_token", "_secret", "_password", "_key")
-CREDENTIAL_KEYS = frozenset({"password", "token", "secret"})
+NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
+CREDENTIAL_WORDS = frozenset({"token", "secret", "password", "passwd", "key", "apikey"})
+KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
 IGNORED_KEYWORDS = frozenset(
@@ -228,8 +229,16 @@ def _required(connector: Connector) -> frozenset[str]:
     return frozenset(connector.spec.required) | frozenset(connector.descriptor.secret.required_fields)
 
 
+def _key_words(key: str) -> frozenset[str]:
+    return frozenset(word.lower() for word in KEY_WORD.findall(key))
+
+
 def _names_a_network_address(key: str, field: Property) -> bool:
-    return key.endswith(NETWORK_KEY_SUFFIXES) or field.format == "uri"
+    return not NETWORK_WORDS.isdisjoint(_key_words(key)) or field.format == "uri"
+
+
+def _names_a_credential(key: str) -> bool:
+    return not CREDENTIAL_WORDS.isdisjoint(_key_words(key))
 
 
 def check_connector(connector: Connector) -> None:
@@ -244,11 +253,7 @@ def check_connector(connector: Connector) -> None:
     if unlisted:
         raise CatalogError(f"{descriptor.name}: list the network fields {', '.join(unlisted)} in egress_fields")
 
-    plain = sorted(
-        key
-        for key, field in form.items()
-        if (key in CREDENTIAL_KEYS or key.endswith(CREDENTIAL_KEY_SUFFIXES)) and not field.airbyte_secret
-    )
+    plain = sorted(key for key, field in form.items() if _names_a_credential(key) and not field.airbyte_secret)
     if plain:
         raise CatalogError(f"{descriptor.name}: mark the credential fields {', '.join(plain)} airbyte_secret")
 

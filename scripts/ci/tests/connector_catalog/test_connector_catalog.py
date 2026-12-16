@@ -327,13 +327,32 @@ def test_a_flat_spec_gives_a_form(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("key", "network_format"),
-    [("example_url", None), ("example_host", None), ("example_server", None), ("example_endpoint", "uri")],
+    [
+        ("example_url", None),
+        ("example_host", None),
+        ("example_server", None),
+        ("example_address", "uri"),
+        ("url", None),
+        ("endpoint", None),
+        ("baseUrl", None),
+        ("example-api-hostname", None),
+        ("serverURI", None),
+    ],
 )
 def test_a_network_field_must_be_listed_in_egress_fields(tmp_path: Path, key: str, network_format: str | None) -> None:
     write_connector(tmp_path, descriptor(), spec({key: Property(type="string", format=network_format)}))
 
     with pytest.raises(CatalogError, match=f"list the network fields {key} in egress_fields"):
         catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "key", ["example_subdomain", "example_domain", "example_hosting_plan", "example_curly", "example_keywords"]
+)
+def test_a_key_that_only_contains_a_network_or_credential_word_is_a_plain_field(tmp_path: Path, key: str) -> None:
+    write_connector(tmp_path, descriptor(), spec({key: Property(type="string")}))
+
+    assert only_entry(tmp_path).fields == (field(key),)
 
 
 @pytest.mark.parametrize(("connector", "key"), [("zendesk", "zendesk_subdomain"), ("bamboohr", "bamboohr_domain")])
@@ -459,6 +478,12 @@ def test_a_field_that_a_bundled_connector_requires_is_required_in_the_main_form(
         "password",
         "token",
         "secret",
+        "key",
+        "passwd",
+        "Password",
+        "apiKey",
+        "example_apikey",
+        "example-access-token",
     ],
 )
 def test_a_credential_field_must_be_marked_secret(tmp_path: Path, key: str) -> None:
