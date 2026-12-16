@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import subprocess
+from collections import defaultdict
+from pathlib import Path
+
+import pytest
+import yaml
+
+CHART = Path(__file__).resolve().parents[1]
+CONNECTORS_CHART = CHART.parents[1] / "src/backend/services/connectors/helm"
+APP_NAMESPACE = "synthetic"
+SECRETS_NAMESPACE = "contract-test-connector-secrets"
+RECONCILE = "contract-test-reconcile"
+CONNECTORS = "contract-test-connectors"
+EVERY_SECRET = "*"
+
+
+def render(chart: Path, *overrides: str) -> list[dict]:
+    result = subprocess.run(
+        ["helm", "template", "contract-test", str(chart), "--namespace", APP_NAMESPACE, *overrides],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+@pytest.fixture(scope="module")
+def umbrella() -> list[dict]:
+    return render(CHART, "-f", str(CHART / "tests/values.yaml"))
+
+
+@pytest.fixture(scope="module")
+def standalone() -> list[dict]:
+    return render(CONNECTORS_CHART)
+
+
+def namespace_of(document: dict) -> str:
+    return document["metadata"].get("namespace") or APP_NAMESPACE
+
+
+def secret_verbs(documents: list[dict], account: str, namespace: str) -> dict[str, set[str]]:
+    roles = {(namespace_of(doc), doc["metadata"]["name"]): doc for doc in documents if doc["kind"] == "Role"}
+    cluster_roles = {doc["metadata"]["name"]: doc for doc in documents if doc["kind"] == "ClusterRole"}
+    granted: list[dict] = []
+    for binding in documents:
+        if binding["kind"] not in ("RoleBinding", "ClusterRoleBinding"):
+            continue
+        if binding["kind"] == "RoleBinding" and namespace_of(binding) != namespace:
+            continue
+        subjects = binding.get("subjects") or []
+        if not any(
+            s["kind"] == "ServiceAccount" and s["name"] == account and s.get("namespace") == APP_NAMESPACE
+            for s in subjects
+        ):
+            continue
+        ref = binding["roleRef"]
+        role = cluster_roles.get(ref["name"]) if ref["kind"] == "ClusterRole" else roles.get((namespace, ref["name"]))
+        assert role is not None, f"binding {binding['metadata']['name']} names a role the render does not hold"
+        granted.extend(role.get("rules") or [])
+
+    verbs: dict[str, set[str]] = defaultdict(set)
+    for rule in granted:
+        if not {"", "*"} & set(rule.get("apiGroups") or []) or not {"secrets", "*"} & set(rule.get("resources") or []):
+            continue
+        for name in rule.get("resourceNames") or [EVERY_SECRET]:
+            verbs[name] |= set(rule["verbs"])
+    return dict(verbs)
+
+
+def accounts(documents: list[dict]) -> set[str]:
+    return {
+        subject["name"]
+        for doc in documents
+        if doc["kind"] in ("RoleBinding", "ClusterRoleBinding")
+        for subject in doc.get("subjects") or []
+        if subject["kind"] == "ServiceAccount"
+    }
+
+
+MANAGE = {"get", "list", "watch", "create", "update", "patch", "delete"}
+
+
+def test_reconcile_only_reads_the_connector_secrets(umbrella: list[dict]) -> None:
+    assert secret_verbs(umbrella, RECONCILE, SECRETS_NAMESPACE) == {EVERY_SECRET: {"get", "list"}}
+
+
+@pytest.mark.parametrize("chart", ["umbrella", "standalone"])
+def test_the_connectors_service_manages_the_connector_secrets(chart: str, request: pytest.FixtureRequest) -> None:
+    documents = request.getfixturevalue(chart)
+    assert secret_verbs(documents, CONNECTORS, SECRETS_NAMESPACE) == {EVERY_SECRET: MANAGE}
+
+
+@pytest.mark.parametrize(("chart", "expected"), [("umbrella", {"airbyte-auth-secrets": {"get"}}), ("standalone", {})])
+def test_the_connectors_service_reads_no_app_secret_but_the_airbyte_reader(
+    chart: str, expected: dict[str, set[str]], request: pytest.FixtureRequest
+) -> None:
+    documents = request.getfixturevalue(chart)
+    assert secret_verbs(documents, CONNECTORS, APP_NAMESPACE) == expected
+
+
+def test_no_other_account_reaches_the_connector_secrets(umbrella: list[dict]) -> None:
+    reaching = {account for account in accounts(umbrella) if secret_verbs(umbrella, account, SECRETS_NAMESPACE)}
+    assert reaching == {RECONCILE, CONNECTORS}
+
+
+def containers_running(node: object, script: str) -> list[dict]:
+    if isinstance(node, list):
+        return [found for item in node for found in containers_running(item, script)]
+    if not isinstance(node, dict):
+        return []
+    runs = "image" in node and script in str([node.get(key) for key in ("command", "args", "source")])
+    return [node] if runs else [found for value in node.values() for found in containers_running(value, script)]
+
+
+def test_every_reconcile_pod_reads_the_connector_secrets_namespace(umbrella: list[dict]) -> None:
+    reconcilers = containers_running(umbrella, "reconcile-connectors/main.sh")
+
+    assert reconcilers, "the render runs no reconcile"
+    for container in reconcilers:
+        env = {item["name"]: item.get("value") for item in container.get("env") or []}
+        assert env.get("CONNECTOR_SECRETS_NAMESPACE") == SECRETS_NAMESPACE, container
+
+
+def test_the_ci_deployer_of_the_test_stand_can_deploy_the_connector_secrets_grants() -> None:
+    result = subprocess.run(
+        ["helm", "template", "insight", str(CHART), "--namespace", "insight", "-f", str(CHART / "tests/values.yaml")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    rendered = [
+        doc
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc and doc["metadata"].get("namespace") == "insight-connector-secrets"
+    ]
+    manifest = CHART.parents[1] / "deploy/gitops/environments/test-stand/ci-deployer-rbac.yaml"
+    deployer = next(
+        doc
+        for doc in yaml.safe_load_all(manifest.read_text(encoding="utf-8"))
+        if doc["kind"] == "Role" and doc["metadata"].get("namespace") == "insight-connector-secrets"
+    )
+    rules = deployer["rules"]
+
+    names = {doc["metadata"]["name"] for doc in rendered if doc["kind"] in ("Role", "RoleBinding")}
+    assert names, "the chart renders no grant in the connector-secrets namespace"
+    for kind in ("roles", "rolebindings"):
+        assert any(kind in r["resources"] and r["verbs"] == ["create"] for r in rules), kind
+        named = next(r for r in rules if kind in r["resources"] and "resourceNames" in r)
+        assert set(named["resourceNames"]) == names
+    held = {verb for r in rules if "secrets" in r["resources"] for verb in r["verbs"]}
+    for role in (doc for doc in rendered if doc["kind"] == "Role"):
+        for rule in role["rules"]:
+            assert set(rule["verbs"]) <= held, f"{role['metadata']['name']} grants more than the deployer holds"
+
+
+def test_the_deploy_creates_the_connector_secrets_namespace_before_the_release() -> None:
+    result = subprocess.run(
+        ["make", "-n", "deploy-insight", "ENV=test-stand", "KUBE_CTX=contract-test", "RELEASE=contract-test"],
+        cwd=CHART.parents[1] / "deploy/gitops",
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    plan = result.stdout
+    created = plan.find(f"create namespace {SECRETS_NAMESPACE}")
+    assert -1 < created < plan.find("helm upgrade --install contract-test"), plan

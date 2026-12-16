@@ -82,6 +82,7 @@ KUBE_CTX         ?= $(shell yq -r '.kubeContext // ""' $(INVENTORY) 2>/dev/null)
 NS_APP           ?= $(shell yq -r '.namespaces.services // "insight"'        $(INVENTORY) 2>/dev/null)
 NS_INFRA         ?= $(shell yq -r '.namespaces.infra    // "insight-infra"'  $(INVENTORY) 2>/dev/null)
 RELEASE          ?= $(shell yq -r '.release             // "insight"'        $(INVENTORY) 2>/dev/null)
+NS_CONNECTOR_SECRETS ?= $(RELEASE)-connector-secrets
 
 # Namespaces for the cross-service hostnames in system/*/values.yaml
 # (`loki.${NS_MONITORING}.svc.cluster.local` and friends), substituted by
@@ -663,6 +664,8 @@ validate-insight: values-present local-chart-present
 
 .PHONY: deploy-insight
 deploy-insight: sync-clean vpn-up kube-ctx confirm values-present chart-present gateway-realip-args apply-app-secrets keycloak-broker-realms field-value-map
+	@kubectl --context $(KUBE_CTX) get namespace $(NS_CONNECTOR_SECRETS) >/dev/null 2>&1 \
+		|| kubectl --context $(KUBE_CTX) create namespace $(NS_CONNECTOR_SECRETS) >/dev/null
 	@mkdir -p $(RENDER_DIR)
 	@helm template $(RELEASE) $(CHART) --version $(INSIGHT_VERSION) $(HELM_EXTRA_FLAGS) \
 		-n $(NS_APP) $(UMBRELLA_VALUES) \
@@ -1123,6 +1126,10 @@ verify-ci-credential: vpn-up kube-ctx
 	check yes "create RoleBindings in $(AIRBYTE_NAMESPACE)"                  create rolebindings.rbac.authorization.k8s.io -n $(AIRBYTE_NAMESPACE); \
 	check yes "list pods in $(AIRBYTE_NAMESPACE) (capacity and observation)" list pods -n $(AIRBYTE_NAMESPACE); \
 	check yes "read the Airbyte auth Secret" get secrets/airbyte-auth-secrets -n $(AIRBYTE_NAMESPACE); \
+	check yes "create Roles in $(NS_CONNECTOR_SECRETS)"                     create roles.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
+	check yes "create RoleBindings in $(NS_CONNECTOR_SECRETS)"              create rolebindings.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
+	check yes "delete Secrets in $(NS_CONNECTOR_SECRETS) (the connectors Role grants it)" delete secrets -n $(NS_CONNECTOR_SECRETS); \
+	check yes "get the $(NS_CONNECTOR_SECRETS) namespace (deploy-insight checks it exists)" get namespaces/$(NS_CONNECTOR_SECRETS) -n $(NS_CONNECTOR_SECRETS); \
 	check yes "list nodes (capacity)"                                       list nodes; \
 	check yes "create ClusterRoles (node reads)"                             create clusterroles.rbac.authorization.k8s.io; \
 	check yes "create ClusterRoleBindings (node reads)"                      create clusterrolebindings.rbac.authorization.k8s.io; \
@@ -1312,7 +1319,7 @@ bootstrap: inventory-present vpn-up kube-ctx
 # L2/L3 namespaces. Idempotent — `kubectl create ns --dry-run | apply`.
 .PHONY: bootstrap-namespaces
 bootstrap-namespaces: vpn-up kube-ctx
-	@for ns in $(NS_INFRA) $(NS_APP); do \
+	@for ns in $(NS_INFRA) $(NS_APP) $(NS_CONNECTOR_SECRETS); do \
 		kubectl --context $(KUBE_CTX) create namespace "$$ns" \
 			--dry-run=client -o yaml \
 		| kubectl --context $(KUBE_CTX) apply -f - >/dev/null; \

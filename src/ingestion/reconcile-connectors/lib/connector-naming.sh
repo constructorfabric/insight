@@ -108,7 +108,7 @@ reconcile_resolve_deployment_schedule() {
     secret_name="$(disc_match_descriptor_to_secret "${connector}" "${namespace}" 2>/dev/null)" || return 1
   # INVARIANT: a Secret borrowed through `secret.from_connector` carries the owner's schedule.
   if [[ -n "${secret_name}" && "$(disc_secret_owner "${connector}")" == "${connector}" ]]; then
-    schedule="$(kubectl -n "${namespace}" get secret "${secret_name}" \
+    schedule="$(disc_get_secret "${secret_name}" \
       -o jsonpath='{.metadata.annotations.insight\.cyberfabric\.com/schedule}' \
       2>/dev/null)" || return 1
     [[ -n "${schedule}" ]] && { printf 'annotation\n%s' "${schedule}"; return 0; }
