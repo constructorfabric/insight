@@ -129,7 +129,7 @@ describe("createFields", () => {
       orgs: { kind: "list", value: ["example-org"] },
       project_ids: { kind: "list", value: ["4", "12"] },
       page_size: { kind: "number", value: "100" },
-      note: { kind: "text", value: "  " },
+      note: { kind: "text", value: " as typed " },
     };
 
     expect(createFields(ENTRY, drafts)).toEqual({
@@ -139,6 +139,7 @@ describe("createFields", () => {
       start: "2020-01-01",
       page_size: 100,
       use_ssl: false,
+      note: " as typed ",
     });
   });
 });

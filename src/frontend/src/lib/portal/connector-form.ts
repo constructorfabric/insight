@@ -82,10 +82,8 @@ function wireValue(
 ): JsonValue | undefined {
   switch (draft.kind) {
     case "text":
-    case "date": {
-      const value = draft.value.trim();
-      return value === "" ? undefined : value;
-    }
+    case "date":
+      return draft.value === "" ? undefined : draft.value;
     case "number":
       return draft.value.trim() === "" ? undefined : Number(draft.value);
     case "checkbox":
