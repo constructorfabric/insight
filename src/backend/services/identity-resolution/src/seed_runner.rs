@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use secrecy::ExposeSecret;
 use toolkit_security::SecurityContext;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::config::GearConfig;
@@ -61,7 +62,7 @@ pub async fn run(
     };
     if config.tenant_default_id.trim().is_empty() {
         tracing::warn!(
-            %tenant,
+            tenant_id = %tenant,
             "tenant_default_id is not configured — inferred the sole tenant \
              from the persons log; configure it explicitly to silence this"
         );
@@ -77,7 +78,8 @@ pub async fn run(
 
     let result = tokio::time::timeout(
         RUN_TIMEOUT,
-        run_locked(&db, &lock, config, &ctx, mode, force),
+        run_locked(&db, &lock, config, &ctx, mode, force)
+            .instrument(insight_log_context::tenant_span(tenant)),
     )
     .await
     .unwrap_or_else(|_| {
@@ -121,7 +123,7 @@ async fn run_locked(
     ops_repo::try_start(db, operation_id).await?;
     tracing::info!(
         %operation_id,
-        tenant = %ctx.subject_tenant_id(),
+        tenant_id = %ctx.subject_tenant_id(),
         mode,
         force,
         "persons-seed: cli run started"

@@ -319,7 +319,7 @@ impl ClickHouseIdentityPersonsWriter {
                     if InactiveReplicasPending::from_error(&e).is_some() =>
                 {
                     tracing::warn!(
-                        %tenant,
+                        tenant_id = %tenant,
                         error = %e,
                         "persons-sync: the active replicas replaced the partition. The inactive \
                          replicas replace it from the replication log on return"

@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use sea_orm::prelude::DateTime;
 use serde::Serialize;
 use toolkit_security::SecurityContext;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use super::job_context::job_ctx;
@@ -157,38 +158,53 @@ pub async fn sync_tenants(
 ) -> Vec<TenantReport> {
     let mut reports = Vec::with_capacity(tenants.len());
     for &tenant in tenants {
-        let ctx = match job_ctx(tenant) {
-            Ok(ctx) => ctx,
-            Err(e) => {
-                let result = TenantResult::Failed(e);
-                reports.push(TenantReport { tenant, result });
-                continue;
-            }
-        };
-        let operation = match journal.open(&ctx).await {
-            Ok(operation) => operation,
-            Err(e) => {
-                let result = TenantResult::Failed(e.context("opening the operation record"));
-                reports.push(TenantReport { tenant, result });
-                continue;
-            }
-        };
-
-        let sync = run_sync_until_quiescent(reader, writer, &ctx, &mut now, force);
-        let result = match tokio::time::timeout(tenant_timeout, sync).await {
-            Ok(Ok(outcome)) => TenantResult::Synced(outcome),
-            Ok(Err(SyncError::EmptyLog(msg))) => TenantResult::Refused(msg),
-            Ok(Err(SyncError::Failed(e))) => TenantResult::Failed(e),
-            Err(_) => TenantResult::Failed(anyhow::anyhow!(
-                "persons-sync of the tenant timed out after {}s",
-                tenant_timeout.as_secs()
-            )),
-        };
-
-        journal.close(operation, &ctx, &result).await;
+        let result = sync_one(
+            reader,
+            writer,
+            journal,
+            tenant,
+            &mut now,
+            force,
+            tenant_timeout,
+        )
+        .instrument(insight_log_context::tenant_span(tenant))
+        .await;
         reports.push(TenantReport { tenant, result });
     }
     reports
+}
+
+async fn sync_one(
+    reader: &dyn PersonsLogReader,
+    writer: &dyn IdentityPersonsWriter,
+    journal: &dyn SyncJournal,
+    tenant: Uuid,
+    now: impl FnMut() -> DateTime + Send,
+    force: bool,
+    tenant_timeout: Duration,
+) -> TenantResult {
+    let ctx = match job_ctx(tenant) {
+        Ok(ctx) => ctx,
+        Err(e) => return TenantResult::Failed(e),
+    };
+    let operation = match journal.open(&ctx).await {
+        Ok(operation) => operation,
+        Err(e) => return TenantResult::Failed(e.context("opening the operation record")),
+    };
+
+    let sync = run_sync_until_quiescent(reader, writer, &ctx, now, force);
+    let result = match tokio::time::timeout(tenant_timeout, sync).await {
+        Ok(Ok(outcome)) => TenantResult::Synced(outcome),
+        Ok(Err(SyncError::EmptyLog(msg))) => TenantResult::Refused(msg),
+        Ok(Err(SyncError::Failed(e))) => TenantResult::Failed(e),
+        Err(_) => TenantResult::Failed(anyhow::anyhow!(
+            "persons-sync of the tenant timed out after {}s",
+            tenant_timeout.as_secs()
+        )),
+    };
+
+    journal.close(operation, &ctx, &result).await;
+    result
 }
 
 fn empty_log_guard(log_rows: usize, force: bool) -> Result<(), String> {
@@ -255,7 +271,7 @@ pub async fn run_sync_until_quiescent(
     }
     if reader.latest_id(ctx).await.map_err(SyncError::Failed)? > summary.max_id {
         tracing::warn!(
-            %tenant,
+            tenant_id = %tenant,
             passes = 1 + MAX_QUIESCENCE_PASSES,
             "persons-sync: the log of the tenant still moves after the pass cap. The next \
              publish carries the remainder"

@@ -23,6 +23,7 @@
 #
 # RECONCILE_RUN_ID (the Argo workflow pod name, injected by the chart) is
 # stamped on every line so one tick's lines group together in Loki.
+# INSIGHT_TENANT_ID (the install tenant) is stamped on every line as tenant_id.
 
 # NOTE: this file is sourced; no top-level `set -euo pipefail`.
 
@@ -41,11 +42,13 @@ _log_json() {
     --arg event "${event}" \
     --arg msg "${msg}" \
     --arg run_id "${RECONCILE_RUN_ID:-}" \
+    --arg tenant_id "${INSIGHT_TENANT_ID:-}" \
     --argjson extra "${extra}" \
     '{ts: $ts, level: $level, component: "reconcile"}
-     + (if $event  != "" then {event: $event}   else {} end)
-     + (if $msg    != "" then {msg: $msg}       else {} end)
-     + (if $run_id != "" then {run_id: $run_id} else {} end)
+     + (if $event     != "" then {event: $event}         else {} end)
+     + (if $msg       != "" then {msg: $msg}             else {} end)
+     + (if $run_id    != "" then {run_id: $run_id}       else {} end)
+     + (if $tenant_id != "" then {tenant_id: $tenant_id} else {} end)
      + $extra'
 }
 

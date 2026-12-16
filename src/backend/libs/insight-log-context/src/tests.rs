@@ -81,3 +81,33 @@ fn without_a_security_context_the_tenant_field_is_absent() -> R {
     );
     Ok(())
 }
+
+#[test]
+fn background_work_for_one_tenant_never_names_another() -> R {
+    let tenant_a = Uuid::from_u128(0xA);
+    let tenant_b = Uuid::from_u128(0xB);
+
+    let output = crate::test_support::capture_output(|| {
+        for tenant in [tenant_a, tenant_b] {
+            let _entered = crate::tenant_span(tenant).entered();
+            tracing::info!("background step");
+            tracing::warn!(rows = 3, "background step result");
+        }
+        tracing::info!("between tenants");
+    });
+
+    let lines = crate::test_support::tenant_lines(&output)?;
+    let named: Vec<Option<String>> = lines.iter().map(|l| l.tenant_id.clone()).collect();
+    assert_eq!(
+        named,
+        vec![
+            Some(tenant_a.to_string()),
+            Some(tenant_a.to_string()),
+            Some(tenant_b.to_string()),
+            Some(tenant_b.to_string()),
+            None,
+        ],
+        "{lines:?}"
+    );
+    Ok(())
+}

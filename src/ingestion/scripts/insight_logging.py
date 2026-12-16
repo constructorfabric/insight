@@ -16,6 +16,10 @@ stdout stays free for data (Argo outputs, JSON contracts between steps).
 The level comes from INSIGHT_LOG_LEVEL — the install-wide knob the platform
 ConfigMap publishes (debug|info|warn|error, default info). No job reads a
 level knob of its own.
+
+The tenant comes from INSIGHT_TENANT_ID, which the chart sets on every
+ingestion step. Each line then carries it as ``fields.tenant_id``. A line
+about one tenant passes its own ``tenant_id`` in ``extra``, and that value wins.
 """
 
 from __future__ import annotations
@@ -79,17 +83,27 @@ class _BoundFields(logging.Filter):
         return True
 
 
+def tenant_from_env() -> str | None:
+    """The tenant of the job, from INSIGHT_TENANT_ID; None when the step sets none."""
+    return os.environ.get("INSIGHT_TENANT_ID", "").strip() or None
+
+
 def configure(target: str, **bound_fields: object) -> logging.Logger:
     """Install the shared JSON handler on the root logger and return `target`'s logger.
 
     Idempotent: reconfiguring replaces the handler rather than stacking a
     second one, so a line is never emitted twice. `bound_fields` land inside
     "fields" on every line; a per-call `extra` value wins over a bound one.
+    The tenant from INSIGHT_TENANT_ID is bound as `tenant_id` unless the caller
+    binds one.
     """
+    tenant = tenant_from_env()
+    fields = {"tenant_id": tenant, **bound_fields} if tenant else dict(bound_fields)
+
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(_JsonFormatter())
-    if bound_fields:
-        handler.addFilter(_BoundFields(bound_fields))
+    if fields:
+        handler.addFilter(_BoundFields(fields))
 
     root = logging.getLogger()
     root.handlers = [handler]

@@ -531,3 +531,62 @@ async fn a_failed_tenant_does_not_stop_the_others() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+struct LoggingJournal;
+#[async_trait]
+impl SyncJournal for LoggingJournal {
+    async fn open(&self, _: &SecurityContext) -> anyhow::Result<Uuid> {
+        tracing::info!("journal open");
+        Ok(Uuid::now_v7())
+    }
+    async fn close(&self, _: Uuid, _: &SecurityContext, _: &TenantResult) {
+        tracing::info!("journal close");
+    }
+}
+
+#[test]
+fn every_line_of_a_tenant_run_names_that_tenant_and_no_other() -> anyhow::Result<()> {
+    let reader = FakeReader(vec![
+        row_of(TENANT, 1, "2026-07-01 10:00:00")?,
+        row_of(OTHER, 2, "2026-07-01 10:00:00")?,
+    ]);
+    let writer = FakeWriter::default();
+    let clock = ticking_clock("2026-07-29 12:00:00")?;
+
+    let mut run: anyhow::Result<()> = Ok(());
+    let output = insight_log_context::test_support::capture_output(|| {
+        run = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(anyhow::Error::from)
+            .map(|rt| {
+                rt.block_on(sync_tenants(
+                    &reader,
+                    &writer,
+                    &LoggingJournal,
+                    &[TENANT, OTHER],
+                    clock,
+                    false,
+                    TIMEOUT,
+                ));
+            });
+    });
+    run?;
+
+    let lines = insight_log_context::test_support::tenant_lines(&output)?;
+    let named: Vec<(&str, Option<String>)> = lines
+        .iter()
+        .map(|l| (l.message.as_str(), l.tenant_id.clone()))
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            ("journal open", Some(TENANT.to_string())),
+            ("journal close", Some(TENANT.to_string())),
+            ("journal open", Some(OTHER.to_string())),
+            ("journal close", Some(OTHER.to_string())),
+        ],
+        "each tenant run must name only its own tenant"
+    );
+    Ok(())
+}

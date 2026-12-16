@@ -105,3 +105,13 @@ Conventions:
 
 The emitted finding's fields are documented in the python emitter,
 `src/ingestion/scripts/data_quality_findings.py`.
+
+A finding names one tenant (`tenant_id`). For a failing check, the emitter
+counts the rows of the audit relation per `insight_tenant_id` and writes one
+finding for each tenant. Every tenant of the install (`INSIGHT_TENANTS`, from
+the chart `tenants` list and the install tenant) gets a finding. A tenant with
+no failing rows, and every tenant of a passing check, gets a passing finding,
+so its alert resolves on the next run. A check whose rows have no
+`insight_tenant_id` column reports the install tenant. Select
+`insight_tenant_id` in a new check when its rows have one. The alert
+`insight-dq-finding` fires per check and tenant.

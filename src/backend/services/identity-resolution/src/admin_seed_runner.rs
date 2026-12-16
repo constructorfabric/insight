@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use sea_orm::DatabaseConnection;
+use tracing::Instrument as _;
 
 use crate::domain::job_context::job_ctx;
 use crate::domain::tenant_admin_seed::{self, TenantAdmin};
@@ -40,7 +41,9 @@ async fn seed_each(db: &DatabaseConnection, admins: &[TenantAdmin]) -> usize {
                 continue;
             }
         };
-        match tenant_admin_seed_repo::seed_admin(db, &ctx, admin, now).await {
+        let seed = tenant_admin_seed_repo::seed_admin(db, &ctx, admin, now)
+            .instrument(insight_log_context::tenant_span(admin.tenant));
+        match seed.await {
             Ok(seeded) => log_seeded(admin, seeded),
             Err(SeedError::DecidedNotAPerson) => log_skipped_not_a_person(admin),
             Err(SeedError::Db(e)) => {
@@ -54,7 +57,7 @@ async fn seed_each(db: &DatabaseConnection, admins: &[TenantAdmin]) -> usize {
 
 fn log_failed(admin: &TenantAdmin, e: &anyhow::Error) {
     tracing::error!(
-        tenant = %admin.tenant,
+        tenant_id = %admin.tenant,
         source_type = %admin.source_type,
         external_id = %admin.external_id,
         error = %format!("{e:#}"),
@@ -65,7 +68,7 @@ fn log_failed(admin: &TenantAdmin, e: &anyhow::Error) {
 // INVARIANT: not-a-person never fails the Job. A failed post-upgrade hook blocks every later upgrade.
 fn log_skipped_not_a_person(admin: &TenantAdmin) {
     tracing::error!(
-        tenant = %admin.tenant,
+        tenant_id = %admin.tenant,
         source_type = %admin.source_type,
         external_id = %admin.external_id,
         "Tenant admin seed skipped the account. The account is decided as not-a-person in the tenant. Remove it from tenants[].admins or undo the exclusion."
@@ -83,7 +86,7 @@ fn log_admin_seeded(admin: &TenantAdmin, seeded: Seeded) {
     tracing::info!(
         target: "audit",
         event = "tenant_admin_seeded",
-        tenant = %admin.tenant,
+        tenant_id = %admin.tenant,
         source_type = %admin.source_type,
         external_id = %admin.external_id,
         person_id = %seeded.person_id,
@@ -97,7 +100,7 @@ fn log_revoked_admin_kept(admin: &TenantAdmin, seeded: Seeded) {
     tracing::warn!(
         target: "audit",
         event = "tenant_admin_seed_revoked_kept",
-        tenant = %admin.tenant,
+        tenant_id = %admin.tenant,
         source_type = %admin.source_type,
         external_id = %admin.external_id,
         person_id = %seeded.person_id,

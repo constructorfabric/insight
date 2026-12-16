@@ -160,3 +160,43 @@ fn run_probe(
         .map_err(|e| CaptureError::Request(e.to_string()))?;
     Ok(())
 }
+
+/// One captured line: its message and the tenant it names, from its own
+/// `tenant_id` field or else from its `log_ctx` span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantLine {
+    pub message: String,
+    pub tenant_id: Option<String>,
+}
+
+/// # Errors
+/// The captured output is not JSON lines.
+pub fn tenant_lines(output: &str) -> Result<Vec<TenantLine>, CaptureError> {
+    output
+        .lines()
+        .map(|line| {
+            let line = serde_json::from_str::<serde_json::Value>(line)?;
+            let text = |pointer: &str| {
+                line.pointer(pointer)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            let from_span = || {
+                line.pointer("/spans")
+                    .and_then(serde_json::Value::as_array)?
+                    .iter()
+                    .rev()
+                    .find(|span| {
+                        span.get("name").and_then(serde_json::Value::as_str) == Some("log_ctx")
+                    })?
+                    .get("tenant_id")?
+                    .as_str()
+                    .map(str::to_owned)
+            };
+            Ok(TenantLine {
+                message: text("/fields/message").unwrap_or_default(),
+                tenant_id: text("/fields/tenant_id").or_else(from_span),
+            })
+        })
+        .collect()
+}
