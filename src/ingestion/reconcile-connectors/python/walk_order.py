@@ -5,10 +5,6 @@ CLI:
   walk_order.py <epoch_secs>
   stdin:  the plan of `disc_load_instances`, one TSV row per line
   stdout: the rows of the plan that name a tenant, in the order of the walk
-
-The check budget of a tick stops the checks of the instances late in the walk.
-So the walk starts at another instance each quarter hour, the period of the
-default schedule, and the rows of one tenant stay together.
 """
 
 import math
@@ -21,12 +17,6 @@ SCHEDULE_FACTORS = 2 * 3 * 5
 
 
 def ring_size(instances: int) -> int:
-    """The smallest number from `instances` up that shares no factor with 2, 3 or 5.
-
-    A schedule of every 30 minutes, hour or day moves the start by such factors
-    of a quarter hour. On a ring of this size the start still reaches every
-    instance within one turn.
-    """
     size = instances
     while math.gcd(size, SCHEDULE_FACTORS) != 1:
         size += 1

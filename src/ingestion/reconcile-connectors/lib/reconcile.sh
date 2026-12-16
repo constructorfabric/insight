@@ -1002,7 +1002,7 @@ reconcile_restore_state_backup() {
 
 # ---------------------------------------------------------------------------
 # reconcile_connections <connector_name> <source_id> <secret_cfg_hash> \
-#                       <namespace> [source_name [source_cfg_json]]
+#                       <namespace> <source_name> <source_cfg_json>
 # diff-connection-tags algorithm. PATCHes connection tags so the set
 # contains `insight` and a single `cfg-hash:<hash>` entry. Idempotent.
 # Tag-only changes do NOT set data_changed (per ADR-0008).
@@ -1011,7 +1011,9 @@ reconcile_restore_state_backup() {
 reconcile_connections() {
   local connector_name="$1" source_id="$2" secret_cfg_hash="$3"
   local namespace_format="${4:?reconcile_connections: namespace_format (arg 4) required — from descriptor.connection.namespace, no fallback}"
-  local source_name="${5:-}" source_cfg_json="${6:-}" rotated=0
+  local source_name="${5:-}"
+  local source_cfg_json="${6:?reconcile_connections: source_cfg_json (arg 6) required — the merged config of the source}"
+  local rotated=0
   local workspace_id connections_json filtered
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-connection-tags:p2:inst-dct-find-tag
@@ -1179,12 +1181,11 @@ print("\n".join(sorted(i for i in ids if i)))')"
         reconcile__log CHANGE "${connector_name}" \
           "would tag connection ${connection_id} as managed by Insight (cfg-hash ${secret_cfg_hash})"
       else
-        # classify_change cannot see a rotated secret (Airbyte masks it on
-        # read), so the cfg-hash tag is the rotation signal.
-        # INVARIANT: ab_update_source only on cfg-hash drift — every update
-        # retires the previous secret version, and a sync still hydrating it
-        # fails. The tag follows the update, so it names the config that
-        # Airbyte holds.
+        # WORKAROUND: Airbyte masks a secret on read, so classify_change cannot
+        # see a rotated one. The cfg-hash tag is the rotation signal.
+        # INVARIANT: ab_update_source runs only when the tags of the connection
+        # drift. Each update retires the previous secret version, and a sync
+        # that still reads it fails.
         if [[ "${rotated}" -eq 0 ]]; then
           if ! ab_update_source "${source_id}" "${source_cfg_json}" "${source_name}" >/dev/null; then
             reconcile__log ERROR "${connector_name}" \
@@ -2152,9 +2153,8 @@ _reconcile_refuse_instance() {
 # CronWorkflow does not carry <secret_revision> or the run failed. <outcome>
 # `refused` is a run that stopped before the check, and a tick owes no result
 # for it while the CronWorkflow carries <secret_revision>. It is recorded as
-# check_failed. The reason of a failure is on stdin. A failure is recorded only
-# once the CronWorkflow no longer carries <secret_revision>. A configured
-# instance gets the managed-by label of its Secret with the revision.
+# check_failed. The reason of a failure is on stdin. A configured instance gets
+# the managed-by label of its Secret with the revision.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
   local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"

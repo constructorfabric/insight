@@ -422,7 +422,7 @@ def _converge(
     write_sync_secret(tmp_path / "sync-user", "10", "example-secret")
     command = {
         "explicit": "reconcile_resolve_destination_id jira",
-        "connection": "reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira",
+        "connection": "reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira '' '{}'",
         "recreate": "reconcile_recreate_with_state conn-1 source-1 def-1 fixture-source '{}' hash jira bronze_jira",
     }[route]
     script = f"""
@@ -546,7 +546,7 @@ def test_reconcile_writes_a_masked_password_once_per_secret_revision(tmp_path: P
     update_answer = answers / "_api_v1_destinations_update"
     log = tmp_path / "calls.log"
     ensure = f'result="$(ab_ensure_destination clickhouse-bronze {DEF_ID} "$config")" || status=1'
-    connect = 'result="$(reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira)" || status=1'
+    connect = "result=\"$(reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira '' '{}')\" || status=1"
     steps = [ensure, connect] if named_first else [connect, ensure]
     connections = [
         {

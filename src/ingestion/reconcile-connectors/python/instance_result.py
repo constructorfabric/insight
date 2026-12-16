@@ -51,8 +51,8 @@ PROVISIONING_FAILED = "The check passed, but the provisioning of the connector f
 REASON_MAX_CHARS = 1000
 REDACTED = "***"
 INSTANCE_ID_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
-# A shorter value occurs by chance in any message, as digits of a status code or
-# an address, and is no secret: 95**3 tries guess three printable characters.
+# SAFETY: a shorter value is not masked. It occurs by chance in any message, and
+# 95**3 tries guess three printable characters.
 MIN_SECRET_CHARS = 4
 DECODE_ROUNDS = 3
 BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
@@ -79,6 +79,11 @@ class ErrorAnswer(BaseModel):
 class Verdict(NamedTuple):
     passed: bool
     reason: str
+
+
+class Failure(NamedTuple):
+    fixed_reason: str
+    airbyte_message: str
 
 
 def _secret_values(config: JsonValue) -> set[str]:
@@ -184,11 +189,6 @@ def _holds_a_value(text: str, values: set[str]) -> bool:
 
 
 def scrub(message: str, config: JsonValue) -> str:
-    """Masks each spelling of a config value in <message>, the text of Airbyte.
-
-    A value that the masking misses, but that a decoding of the masked text
-    shows, hides the whole message.
-    """
     message = _collapsed(message)
     values = _secret_values(config)
     parts, end = [], 0
@@ -202,23 +202,22 @@ def scrub(message: str, config: JsonValue) -> str:
     return masked[:REASON_MAX_CHARS]
 
 
-def _failure(http_status: int, timed_out: bool, body: str) -> tuple[str, str] | None:
-    """The fixed reason of a failed check, and the message of Airbyte, if any."""
+def _failure(http_status: int, timed_out: bool, body: str) -> Failure | None:
     if timed_out:
-        return CHECK_DID_NOT_FINISH, ""
+        return Failure(CHECK_DID_NOT_FINISH, "")
     if http_status != 200:
         try:
             message = ErrorAnswer.model_validate_json(body).message
         except ValidationError:
             message = None
-        return f"The check did not run: Airbyte answered HTTP {http_status}.", message or ""
+        return Failure(f"The check did not run: Airbyte answered HTTP {http_status}.", message or "")
     try:
         answer = CheckAnswer.model_validate_json(body)
     except ValidationError:
-        return CHECK_UNREADABLE, ""
+        return Failure(CHECK_UNREADABLE, "")
     if answer.status == "succeeded":
         return None
-    return CHECK_FAILED, answer.message or ""
+    return Failure(CHECK_FAILED, answer.message or "")
 
 
 def verdict(http_status: int, timed_out: bool, body: str, config: JsonValue) -> Verdict:
@@ -226,8 +225,7 @@ def verdict(http_status: int, timed_out: bool, body: str, config: JsonValue) -> 
     failure = _failure(http_status, timed_out, body)
     if failure is None:
         return Verdict(True, "")
-    fixed, message = failure
-    return Verdict(False, scrub(message, config) or fixed)
+    return Verdict(False, scrub(failure.airbyte_message, config) or failure.fixed_reason)
 
 
 def record(instance: plan.Instance, revision: str, outcome: Outcome, reason: str) -> None:
