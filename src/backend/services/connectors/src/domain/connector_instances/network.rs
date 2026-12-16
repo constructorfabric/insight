@@ -9,6 +9,7 @@ const NOT_HTTPS: &str = "Enter an https URL.";
 const NO_HOST: &str = "Enter an address with a host name.";
 const CREDENTIALS: &str = "Remove the user name and password from the address.";
 const SPACES: &str = "Remove the spaces and control characters from the address.";
+const BACKSLASH: &str = "Remove the backslash from the address.";
 const HOST_ONLY: &str = "Enter only a host name, with no scheme and no path.";
 const INTERNAL: &str =
     "Enter a public host name. The connector cannot reach a private, loopback or cluster address.";
@@ -21,6 +22,10 @@ pub(crate) fn check(kind: Network, raw: &str) -> Result<(), &'static str> {
     }
     if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(SPACES);
+    }
+    // SAFETY: a WHATWG parser reads `\` as `/`, so the host would end before it.
+    if raw.contains('\\') {
+        return Err(BACKSLASH);
     }
     let authority = match kind {
         Network::Url => url_authority(raw)?,

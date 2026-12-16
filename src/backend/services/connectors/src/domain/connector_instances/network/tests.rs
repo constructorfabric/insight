@@ -98,3 +98,59 @@ fn a_host_field_takes_a_public_name_only() {
         assert_eq!(check(Network::Host, raw), Ok(()), "should accept {raw:?}");
     }
 }
+
+#[test]
+fn a_backslash_cannot_hide_an_internal_host() {
+    let urls = refused(
+        Network::Url,
+        &[
+            r"https://169.254.169.254\.example.com/",
+            r"https://10.0.0.1\.example.com/api",
+            r"https://example.com\@10.0.0.1/",
+        ],
+    );
+    let hosts = refused(Network::Host, &[r"10.0.0.1\.example.com"]);
+    assert!(urls.is_empty(), "must be refused: {urls:?}");
+    assert!(hosts.is_empty(), "must be refused: {hosts:?}");
+}
+
+#[test]
+fn a_whatwg_parser_reads_an_accepted_url_as_a_public_host() {
+    let corpus = [
+        "https://example.atlassian.net",
+        "HTTPS://Example.COM/rest/api",
+        "https://jira.example.com:8443/",
+        "https://[2606:4700::1111]/",
+        "https://8.8.8.8/",
+        "https://8.8.2056/",
+        "https://example.com./",
+        r"https://169.254.169.254\.example.com/",
+        r"https://10.0.0.1\.example.com/api",
+        r"https://example.com\@10.0.0.1/",
+        r"https:\\10.0.0.1/",
+        "https:/10.0.0.1/",
+        "https:///10.0.0.1/",
+        "https://example.com%2F@10.0.0.1/",
+        "https://example.com#@10.0.0.1/",
+        "https://example.com?@10.0.0.1/",
+        "https://10.0.0.1%2Eexample.com/",
+        "https://exa%6Dple.com/",
+        "https://example.com:443:80@10.0.0.1/",
+        "https://[::ffff:a00:1]/",
+        "https://0x0a.0.0.1/",
+        "https://012.0.0.1/",
+        "https://10.0.0.1.example.com./",
+        "https://\u{ff11}0.0.0.1/",
+        "https://10\u{3002}0.0.1/",
+    ];
+
+    for raw in corpus {
+        if check(Network::Url, raw).is_err() {
+            continue;
+        }
+        let parsed = url::Url::parse(raw).map_err(|error| format!("{raw:?}: {error}"));
+        let host = parsed.as_ref().ok().and_then(url::Url::host_str);
+        let public = host.is_some_and(|host| check(Network::Host, host).is_ok());
+        assert!(public, "{raw:?} is accepted, but WHATWG reads the host {host:?}");
+    }
+}
