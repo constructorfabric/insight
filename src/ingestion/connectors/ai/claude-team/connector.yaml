@@ -7,9 +7,6 @@
 # authenticates with a shared bearer token (`proxy_auth_token`); the
 # cookie itself never leaves the customer.
 #
-# Proxy source code + Dockerfile + deployment docs:
-#   https://gitlab.constr.dev/insight/secure-enclave → proxies/claude_team/
-#
 # Streams:
 #   1. claude_team_members     — full snapshot, no pagination
 #   2. claude_team_invites     — full snapshot, no pagination
