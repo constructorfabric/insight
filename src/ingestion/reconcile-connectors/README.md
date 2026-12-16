@@ -191,8 +191,11 @@ row for the instance to `ingestion_history.sync_events`, with the
 - `connector.configured` when the check passed and the provisioning succeeded.
 - `connector.check_failed` with the `reason` when the check or the provisioning
   failed. After a failed check, the run changes nothing in Airbyte. The `reason`
-  shows `***` in place of each value of the Secret data, also in its
-  JSON-escaped, URL-quoted and base64 forms.
+  is a fixed sentence or the message of Airbyte. The message shows `***` in
+  place of each config value of 4 or more characters, also in its escaped,
+  URL-quoted and base64 forms, in any case. When a decoding of the masked
+  message still shows a config value, the `reason` is "The check failed. The
+  message from Airbyte held a credential and is not shown."
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A

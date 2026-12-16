@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 from typing import Any
 
 import instance_result
 import pytest
-from instance_result import Verdict, verdict
+from instance_result import REDACTED, Verdict, verdict
 from sweep import ledger
 
 TOKEN = "ghp_exampleTokenValue0000"
@@ -45,13 +46,17 @@ def test_a_reason_hides_every_config_value_and_keeps_the_names_of_the_instance()
 
 PEM = "-----BEGIN KEY-----\nMIIEvQIBADANBgkq\n-----END KEY-----"
 WORDS = "p@ss w0rd/x!"
+SLASHED = "Zq9/xK+m2pLw"
+
+
+def b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
 
 
 @pytest.mark.parametrize(
     ("config", "message", "secret"),
     [
         ({"password": "hunter2"}, "auth failed for password hunter2", "hunter2"),
-        ({"pin": "7"}, "pin 7 refused", "7"),
         ({"api_key": 1234567890123}, "key 1234567890123 rejected", "1234567890123"),
         ({"password": WORDS}, "cannot open mongodb://user:p%40ss%20w0rd%2Fx%21@host", "p%40ss"),
         ({"password": WORDS}, "cannot open https://host/x?password=p%40ss+w0rd%2Fx%21", "p%40ss"),
@@ -71,10 +76,21 @@ WORDS = "p@ss w0rd/x!"
         ({"token": "ExampleToken1"}, "x" * 990 + " ExampleToken1", "Example"),
         ({"token": "ExampleToken1"}, "basic dXNlcjpFeGFtcGxlVG9rZW4x refused", "dXNlcjpF"),
         ({"token": "Example??Token~~"}, "bearer RXhhbXBsZT8_VG9rZW5-fg refused", "RXhhbXBs"),
+        ({"password": WORDS}, "cannot open https://user:p@ss%20w0rd/x!@host/db", "w0rd/x!"),
+        ({"password": WORDS}, "cannot open https://host/?password=p%40ss%20w0rd%2fx%21", "w0rd%2fx"),
+        ({"password": "pässwörd-12345"}, 'bad config {"password": "p\\u00E4ssw\\u00F6rd-12345"}', "rd-12345"),
+        ({"token": "tok\U0001f600en-123456"}, "x tok\\ud83d\\ude00en-123456 y", "123456"),
+        ({"token": "abc<def&ghi123"}, "bad token abc&lt;def&amp;ghi123", "ghi123"),
+        ({"api_token": SLASHED}, "body " + json.dumps(SLASHED).replace("/", "\\/"), "m2pLw"),
+        ({"a": "abcdef", "b": "defghi"}, "x abcdefghi y", "ghi"),
+        ({"token": "SuperSecretToken1"}, f"GET https://host/v1/hooks/{b64('super:SuperSecretToken1')}", "U3VwZXJT"),
+        ({"token": "SuperSecretToken1"}, f"header x-auth-{b64('SuperSecretToken1')} refused", "U3VwZXJT"),
+        ({"token": "SuperSecretToken1"}, "bad token 5375706572536563726574546f6b656e31", "5375706572"),
+        ({"token": "it's\"secret\\x1"}, "bad config {'token': 'it\\'s\"secret\\\\x1'}", "secret"),
+        ({"token": "STRASSE-secret"}, "bad straße-SECRET", "SECRET"),
     ],
     ids=[
         "short",
-        "one-character",
         "number",
         "url-quoted",
         "form-quoted",
@@ -86,12 +102,67 @@ WORDS = "p@ss w0rd/x!"
         "cut-at-the-cap",
         "base64-inside-a-pair",
         "base64url",
+        "requoted-url",
+        "lowercase-percent",
+        "uppercase-u-escape",
+        "surrogate-pair",
+        "html-escaped",
+        "json-slash-escape",
+        "overlap-chain",
+        "base64-after-a-path",
+        "base64-after-a-hyphen",
+        "hex",
+        "python-repr",
+        "case-folded",
     ],
 )
 def test_a_reason_carries_no_spelling_of_a_config_value(config: dict[str, Any], message: str, secret: str) -> None:
     reason = verdict(200, False, answer("failed", message), config).reason
 
     assert secret not in reason, f"should hide {secret!r}: {reason!r}"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"GET https://host/v1/hooks/{b64('super:SuperSecretToken1')}",
+        "bad token 5375706572536563726574546f6b656e31",
+        "bad config {'token': 'Super\\x53ecretToken1'}",
+        f"basic {b64(b64('SuperSecretToken1'))}",
+        "bad token Super%2553ecretToken1",
+    ],
+    ids=["base64-after-a-path", "hex", "python-repr", "base64-twice", "percent-twice"],
+)
+def test_a_message_with_a_value_that_only_a_decoding_shows_is_not_shown(message: str) -> None:
+    reason = verdict(200, False, answer("failed", message), {"token": "SuperSecretToken1"}).reason
+
+    assert reason == instance_result.CREDENTIAL_IN_MESSAGE
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        ({"lookback_days": "1"}, "HTTP 401 from host 10.1.1.1"),
+        ({"pin": "7"}, "pin 7 refused"),
+        ({"separator": "abc"}, "abc is not a separator"),
+    ],
+    ids=["one-digit", "one-character", "three-characters"],
+)
+def test_a_value_shorter_than_the_minimum_leaves_the_message_as_it_is(config: dict[str, Any], message: str) -> None:
+    assert verdict(200, False, answer("failed", message), config).reason == message
+
+
+@pytest.mark.parametrize(
+    ("http_status", "timed_out", "body", "config"),
+    [
+        (0, True, "", {"mode": "check did not finish"}),
+        (200, False, answer("failed"), {"mode": "The check failed."}),
+        (500, False, "upstream error", {"mode": "Airbyte answered HTTP"}),
+    ],
+    ids=["timeout", "failed-silently", "server-error"],
+)
+def test_a_fixed_reason_is_never_masked(http_status: int, timed_out: bool, body: str, config: dict[str, Any]) -> None:
+    assert REDACTED not in verdict(http_status, timed_out, body, config).reason
 
 
 def test_overlapping_values_are_hidden_as_one() -> None:
