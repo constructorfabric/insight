@@ -862,7 +862,7 @@ is an order statistic instead, and always answers with one that did.
 - Reads: stale_in_progress
 - Formula: sum(stale_in_progress)
 - Shape: integer, lower_is_better, unit issues
-- Notes: Open issues with no status change in more than 14 days.
+- Notes: Issues in progress with no status change in more than 14 days.
 
 ## wiki.pages_created — Pages created
 

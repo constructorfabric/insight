@@ -7,18 +7,17 @@ description: >
   that leaves the board takes that statement with it. The vendor announces the
   departure as `RemovedFromProjectV2Event` and names no new column.
 
-  `stale_in_progress` counts issues that are not done and whose last status
-  change is older than fourteen days, and it is stamped on the DATE OF THAT
-  LAST CHANGE - not on today. That is what makes the removal observable: the
-  removal is itself a status event, so with it the count lands on the 9th, and
-  without it the last thing that ever happened to this issue is the move into
-  In progress on the 6th and the count lands there instead.
+  `stale_in_progress` counts issues whose current status category is
+  in_progress and whose last status change is older than fourteen days. That is
+  what makes the removal observable: with the removal in the journal, issue 1
+  holds no board status and drops out; without it, issue 1 still sits in In
+  progress from the 6th and counts.
 
-  The window below therefore starts on the 7th. It holds the 9th and excludes
-  the 6th, so it reads 1 only if the removal reached the journal; a run without
-  the closing row finds nothing in it at all. The issue is left OPEN and its own
-  `state` is bound to `ignored`, so the board is the only thing that can speak
-  for its status.
+  Issue 2 is the control: it moves into In progress on the same day and never
+  leaves the board, so it counts in every run. The window holds all of March and
+  reads 1 only if the removal reached the journal; a run without the closing row
+  reads 2. Both issues are left OPEN and their own `state` is bound to
+  `ignored`, so the board is the only thing that can speak for their status.
 
   `flow_efficiency` cannot be used here, and the reason is worth stating: it is
   a closed-issue measure, stamped `toDate(final_close_at)` and summing only spans
@@ -65,6 +64,10 @@ bronze:
         state: open, state_reason: "", closed_at: "", closed_by_login: "", closed_by_id: 0,
         assignee_logins: carol, assignee_ids: "1003", author_login: carol, author_id: 1003,
         created_at: "2026-03-01T09:00:00Z", updated_at: "2026-03-09T09:00:00Z" }
+    - { $ref: ../templates/github_task.yaml#/templates/issue, id: 2, number: 2, unique_key: gh-issue-2, _airbyte_raw_id: gh-issue-2,
+        state: open, state_reason: "", closed_at: "", closed_by_login: "", closed_by_id: 0,
+        assignee_logins: carol, assignee_ids: "1003", author_login: carol, author_id: 1003,
+        created_at: "2026-03-01T09:00:00Z", updated_at: "2026-03-06T09:00:00Z" }
 
   bronze_github.issue_timeline_events:
     - { $ref: ../templates/github_task.yaml#/templates/board_status_event, unique_key: gh-bev-1, event_id: PSE_1, item_number: 1, event_at: "2026-03-02T09:00:00Z", prev_value: "",     new_value: Todo }
@@ -73,3 +76,5 @@ bronze:
     # the journal: a status the issue no longer holds must stop running.
     - { $ref: ../templates/github_task.yaml#/templates/board_status_event, unique_key: gh-bev-3, event_id: RFP_1, item_number: 1, event_at: "2026-03-09T09:00:00Z", prev_value: "",     new_value: "",
         event_type: RemovedFromProjectV2Event }
+    - { $ref: ../templates/github_task.yaml#/templates/board_status_event, unique_key: gh-bev-4, event_id: PSE_3, item_number: 2, event_at: "2026-03-02T09:00:00Z", prev_value: "",     new_value: Todo }
+    - { $ref: ../templates/github_task.yaml#/templates/board_status_event, unique_key: gh-bev-5, event_id: PSE_4, item_number: 2, event_at: "2026-03-06T09:00:00Z", prev_value: Todo, new_value: "In progress" }

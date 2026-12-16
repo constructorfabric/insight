@@ -3,19 +3,20 @@ description: >
   Task Delivery - stale_in_progress - JIRA, IC Bullet Task Delivery (...0011),
   department-of-5 distribution + 6 stats.
 
-  bronze -> silver -> gold: jira_issue (current status In Progress) + jira_user;
-  bamboohr employees give the Engineering org_unit_id (the cohort). stale_in_progress
-  is a POINT-IN-TIME snapshot: it counts issues whose current status is In Progress
-  and whose last status change is older than 14 days. It is stamped metric_date =
-  today(), NOT a close date, so the custom window must INCLUDE today. With no
-  changelog rows, the synthetic_initial status event sits at `created`
-  (2026-01-01), far older than 14 days -> every open issue is stale. range_max here
-  = plain cohort max (not a P95 metric).
+  bronze -> silver -> gold: jira_issue + jira_user; bamboohr employees give the
+  Engineering org_unit_id (the cohort). stale_in_progress counts issues whose
+  current status category is in_progress and whose last status change is older
+  than 14 days. It is stamped metric_date = the date of that last status change,
+  NOT a close date. With no changelog rows, the synthetic_initial status event
+  sits at `created` (2026-01-01), far older than 14 days. range_max here = plain
+  cohort max (not a P95 metric).
 
-  Department: 5 Engineering members alice..erin of rank r in 1..5, each with r OPEN
-  (In Progress) issues created 2026-01-01 and NO changelog -> per-person stale count
-  = {1,2,3,4,5} (15 issues total). The IC case requests erin (5): value=5, median=3,
-  range_min=1, range_max=5, p25=2, p75=4. A window that excludes today -> no items.
+  Department: 5 Engineering members alice..erin of rank r in 1..5, each with r In
+  Progress issues created 2026-01-01 and NO changelog -> per-person stale count =
+  {1,2,3,4,5} (15 issues total). erin also holds one Open issue (category new)
+  of the same age, which nobody started and which does not count. The IC case
+  requests erin (5): value=5, median=3, range_min=1, range_max=5, p25=2, p75=4.
+  A window that excludes 2026-01-01 -> no items.
 
 bronze:
   bronze_bamboohr.employees:
@@ -63,11 +64,12 @@ bronze:
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10165", jira_id: "10165", unique_key: jira-test-STD-2, id_readable: STD2, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"dave-jira-acct","displayName":"Dave Delta"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10166", jira_id: "10166", unique_key: jira-test-STD-3, id_readable: STD3, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"dave-jira-acct","displayName":"Dave Delta"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10167", jira_id: "10167", unique_key: jira-test-STD-4, id_readable: STD4, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"dave-jira-acct","displayName":"Dave Delta"}}' }
-    # erin: 5 open issues.
+    # erin: 5 In Progress issues and 1 Open issue.
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10168", jira_id: "10168", unique_key: jira-test-STE-1, id_readable: STE1, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10169", jira_id: "10169", unique_key: jira-test-STE-2, id_readable: STE2, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10170", jira_id: "10170", unique_key: jira-test-STE-3, id_readable: STE3, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10171", jira_id: "10171", unique_key: jira-test-STE-4, id_readable: STE4, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10172", jira_id: "10172", unique_key: jira-test-STE-5, id_readable: STE5, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
+    - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10173", jira_id: "10173", unique_key: jira-test-STE-6, id_readable: STE6, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"1","name":"Open"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"erin-jira-acct","displayName":"Erin Epsilon"}}' }
 
   bronze_jira.jira_issue_history: []

@@ -102,6 +102,7 @@ it("shows the saved manual choice separately from the effective technical pause"
   paused.schedule.suspension = {
     manual: false,
     technical: true,
+    tenant: false,
     legacy: false,
     etag: '"suspend-manual-choice"',
     pending: true,

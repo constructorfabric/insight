@@ -49,6 +49,7 @@ export function createConnectorScheduleMocks(
         suspension: {
           manual: false,
           technical: false,
+          tenant: false,
           legacy: false,
           etag: INITIAL_SUSPENSION_ETAG,
           pending: false,
