@@ -29,20 +29,7 @@ impl ConnectorName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TenantId(String);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceId(String);
-
-impl TenantId {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        is_slug(raw).then(|| Self(raw.to_owned()))
-    }
-
-    pub(crate) fn into_string(self) -> String {
-        self.0
-    }
-}
 
 impl SourceId {
     pub(crate) fn parse(raw: &str) -> Option<Self> {

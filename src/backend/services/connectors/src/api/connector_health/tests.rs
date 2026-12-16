@@ -138,7 +138,7 @@ async fn connector_summary_survives_a_history_read_error() {
         .connectors
         .push(crate::domain::connector_health::ConnectorHealth {
             connector: "example".into(),
-            tenant_id: "example-tenant".into(),
+            tenant_id: TENANT.to_string(),
             source_id: None,
             configured: true,
             schedule: None,
@@ -147,7 +147,10 @@ async fn connector_summary_survives_a_history_read_error() {
             latest_run: None,
             last_successful_run: None,
         });
-    enrich_history(&db, "example", "example-tenant", &mut response).await;
+    let Some(tenant) = crate::domain::connector_schedules::Tenant::parse(TENANT) else {
+        panic!("the test tenant is nil");
+    };
+    enrich_history(&db, "example", tenant, &mut response).await;
     assert_eq!(
         response.history_read_error.as_deref(),
         Some("Sync run history is unavailable.")
@@ -203,9 +206,9 @@ async fn saved_history_api(
         let end = start + chrono::Duration::seconds(30);
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
-            "INSERT INTO ingestion_runs (sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
+            "INSERT INTO ingestion_runs (sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
              VALUES (?,?,?,'example-connector','main','example-sync',?,?,?,?,?)",
-            [id.clone().into(), cluster.namespace.clone().into(), TENANT.to_string().into(), start.into(), start.into(),
+            [id.clone().into(), cluster.namespace.clone().into(), TENANT.into(), start.into(), start.into(),
                 status.map(|_|end).into(), (*status).into(), ready.then_some(end).into()],
         )).await?;
         ids.push(id);

@@ -112,12 +112,6 @@ mariadb:
     # connectors
     - {database: connectors, table: connector_schedule_requests_v1, class: child, parent: connectors.connector_schedules, note: A view.}
     - {database: connectors, table: connector_schedule_requests_v2, class: child, parent: connectors.connector_schedules, note: A view.}
-    - database: connectors
-      table: ingestion_runs
-      class: tenant
-      column: tenant
-      types: [varchar(64) NOT NULL]
-      note: The tenant is a string, not BINARY(16).
     - {database: connectors, table: ingestion_stage_attempts, class: child, parent: connectors.ingestion_runs}
     - {database: connectors, table: connector_cutover_pause, class: install, note: A singleton row.}
 
