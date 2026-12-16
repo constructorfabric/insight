@@ -84,6 +84,10 @@ case "$*" in
     printf '%s' "$manifest" > "$store/$name"
     printf 'cronworkflow.argoproj.io/%s configured\n' "$name" ;;
   *' get cronworkflows.argoproj.io -l '*' -o json') printf '{"items": []}' ;;
+  *' get cronworkflows.argoproj.io -l app.kubernetes.io/component=connector-sync -o jsonpath='*)
+    for each in "$store"/*; do
+      [[ ! -f "$each" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"])' "$each"
+    done ;;
   *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
     name="${4#cronworkflow.argoproj.io/}"
     [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;
@@ -263,16 +267,14 @@ def test_two_tenants_with_one_instance_each_get_their_own_objects_and_keep_them(
 
 def test_a_tenant_prunes_only_its_own_removed_instance(install: Install) -> None:
     install.seed(NEIGHBOUR, "gone")
-    install.seed(FORMER, "main")
 
     result = install.reconcile()
 
     assert result.returncode == 0, result.stderr
-    assert set(install.sources()) == {f"jira-main-{TENANT}", f"jira-main-{NEIGHBOUR}", f"jira-main-{FORMER}"}
+    assert set(install.sources()) == {f"jira-main-{TENANT}", f"jira-main-{NEIGHBOUR}"}
     assert install.schedules() == {
         cron_workflow_name("jira", TENANT, "main"): TENANT,
         cron_workflow_name("jira", NEIGHBOUR, "main"): NEIGHBOUR,
-        cron_workflow_name("jira", FORMER, "main"): FORMER,
     }
     assert f"deleted {cron_workflow_name('jira', NEIGHBOUR, 'gone')}" in install.recorded()
 
@@ -305,6 +307,20 @@ def test_a_source_id_without_the_tenant_flag_names_the_instance_of_the_install_t
 
     assert result.returncode == 0, result.stderr
     assert install.sources() == {f"jira-main-{TENANT}": TENANT}
+
+
+@pytest.mark.parametrize("narrowed", [(), ("", "", TENANT)], ids=["full-tick", "tenant-flag"])
+def test_a_full_tick_removes_the_objects_of_a_tenant_without_a_secret(
+    install: Install, narrowed: tuple[str, ...]
+) -> None:
+    install.seed(FORMER, "gone")
+
+    result = install.reconcile(*narrowed)
+
+    assert result.returncode == 0, result.stderr
+    kept = bool(narrowed)
+    assert (f"jira-gone-{FORMER}" in install.sources()) == kept
+    assert (cron_workflow_name("jira", FORMER, "gone") in install.schedules()) == kept
 
 
 def test_the_tenant_flag_for_a_tenant_without_a_secret_fails_and_changes_nothing(install: Install) -> None:

@@ -345,7 +345,7 @@ argo_warn_foreign_tenant_cronworkflows() {
   fi
   while IFS=$'\t' read -r name other; do
     [[ -n "${name}" && "${tenants}" != *" ${other} "* ]] || continue
-    INSIGHT_TENANT_ID="${other}" log_line WARN "CronWorkflow ${name} has tenant '${other}', and no connector Secret names this tenant. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
+    INSIGHT_TENANT_ID="${other}" log_line WARN "CronWorkflow ${name} has tenant '${other}', and no connector Secret names this tenant. It continues to sync. This run does not change it; see README \"Tenants\"."
   done <<<"${listed}"
 }
 

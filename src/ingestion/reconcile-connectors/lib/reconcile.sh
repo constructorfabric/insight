@@ -2418,6 +2418,16 @@ reconcile_run() {
   fi
   if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
     reconcile_migrate_definitions "${plan_tsv}" "${held_tenants}"
+
+    # A tenant with objects but no Secret gets the plan of a tenant whose last
+    # Secret was deleted: every descriptor, with no instance.
+    local managed
+    while IFS= read -r managed; do
+      [[ -n "${managed}" && " ${tenants[*]} " != *" ${managed} "* ]] || continue
+      tenants+=("${managed}")
+      plan_tsv+=$'\n'"$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v OFS='\t' -v tenant="${managed}" \
+        '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "", tenant }')"
+    done < <(reconcile_managed_tenants)
   fi
 
   local tenant
@@ -2441,6 +2451,24 @@ reconcile_run() {
   log_close
   ab_destination_credentials_close
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_managed_tenants
+# Prints each tenant with a sync CronWorkflow in INSIGHT_NAMESPACE or a row in
+# the schedules database (python/managed_tenants.py). A read that failed adds
+# no tenant and logs a WARN.
+# ---------------------------------------------------------------------------
+reconcile_managed_tenants() {
+  local labels
+  if ! labels="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
+        -l app.kubernetes.io/component=connector-sync \
+        -o jsonpath='{range .items[*]}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\n"}{end}' 2>/dev/null)"; then
+    log_line WARN "The listing of the sync CronWorkflows failed. This run reconciles no tenant without a Secret by its CronWorkflows." >&2
+    labels=""
+  fi
+  printf '%s\n' "${labels}" | python3 "${_RECONCILE_PY_DIR}/managed_tenants.py" \
+    || log_line WARN "The read of the schedule rows failed. This run reconciles no tenant without a Secret by its schedule rows." >&2
 }
 
 # ---------------------------------------------------------------------------
