@@ -113,15 +113,6 @@ impl StoredData {
             .collect()
     }
 
-    pub(crate) fn secret_values<'a>(&'a self, entry: &CatalogEntry) -> Vec<&'a str> {
-        entry
-            .fields
-            .iter()
-            .filter(|field| field.secret)
-            .filter_map(|field| self.0.get(&field.key).map(String::as_str))
-            .collect()
-    }
-
     pub(crate) fn apply_merge_patch(
         &self,
         entry: &CatalogEntry,

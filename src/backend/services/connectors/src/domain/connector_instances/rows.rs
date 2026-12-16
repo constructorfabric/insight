@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 
 use super::dto::{ConnectorInstance, InstanceState, SecretFieldState};
-use super::model::{ManagedBy, Reason, State};
+use super::model::{ManagedBy, State};
+use super::reason::Reason;
 use super::store::Stored;
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{Attention, ConnectorSummary, SyncStatus};
@@ -63,10 +64,7 @@ fn secret_row(
     summary: Option<&ConnectorSummary>,
 ) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
-    let secrets = entry
-        .map(|entry| stored.data.secret_values(entry))
-        .unwrap_or_default();
-    let (state, reason) = dto_state(state(summary, &secrets));
+    let (state, reason) = dto_state(state(summary));
     let read_only = stored.managed_by == ManagedBy::Operator;
     ConnectorInstance {
         connector: stored.instance.connector().to_owned(),
@@ -98,7 +96,7 @@ fn secret_row(
 
 fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> ConnectorInstance {
     let instance = &summary.instance;
-    let (state, reason) = dto_state(state(Some(summary), &[]));
+    let (state, reason) = dto_state(state(Some(summary)));
     ConnectorInstance {
         connector: instance.connector.clone(),
         source_id: instance.source_id.clone(),
@@ -121,12 +119,12 @@ fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> Conne
     }
 }
 
-fn state(summary: Option<&ConnectorSummary>, secrets: &[&str]) -> State {
+fn state(summary: Option<&ConnectorSummary>) -> State {
     let Some(summary) = summary.filter(|summary| summary.configured) else {
         return State::Pending;
     };
     match summary.attention() {
-        Attention::Failing => State::Failing(Reason::scrubbed(failure(summary), secrets)),
+        Attention::Failing => State::Failing(Reason::fixed(failure(summary))),
         Attention::Unreadable
         | Attention::Settled
         | Attention::NeverRan

@@ -205,3 +205,39 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
     );
     Ok(())
 }
+
+#[test]
+fn a_failure_sentence_of_the_service_is_shown_whole_whatever_the_secret() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let entry = catalog.entry("github").ok_or("github")?;
+    for token in ["a", "sync", "The last sync failed."] {
+        let form = json!({
+            "github_token": token,
+            "github_organizations": ["example-org"],
+            "github_start_date": "2026-01-15",
+        });
+        let data = Fields::validate(entry, form.as_object().ok_or("form")?)
+            .map_err(|v| format!("{v:?}"))?
+            .encode();
+        let mut stored = github(&catalog, "failing")?;
+        stored.data = StoredData::new(data.entries().clone());
+        let health = [summary(
+            owner,
+            "github",
+            "failing",
+            true,
+            Some(SyncStatus::Failed),
+        )];
+
+        let rows = rows(&catalog, owner, vec![stored], &health);
+
+        let row = find(&rows, "github", "failing").ok_or("row")?;
+        assert_eq!(
+            row.reason.as_deref(),
+            Some("The last sync failed."),
+            "{token:?}"
+        );
+    }
+    Ok(())
+}

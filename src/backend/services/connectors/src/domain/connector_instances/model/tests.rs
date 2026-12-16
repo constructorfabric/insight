@@ -1,4 +1,4 @@
-use super::{DisplayName, Reason, Revision, SourceId};
+use super::{DisplayName, Revision, SourceId};
 
 #[test]
 fn a_source_id_is_a_label_of_63_characters_or_fewer() {
@@ -74,17 +74,4 @@ fn if_match_takes_one_strong_etag() {
     ] {
         assert!(Revision::from_if_match(raw).is_none(), "{raw:?}");
     }
-}
-
-#[test]
-fn a_reason_never_carries_a_secret_value_of_the_instance() {
-    let reason = Reason::scrubbed(
-        "401 for token example-token-long at https://example-token@tracker.example.com",
-        &["example-token", "example-token-long", ""],
-    );
-
-    assert_eq!(
-        reason.as_str(),
-        "401 for token [hidden] at https://[hidden]@tracker.example.com"
-    );
 }

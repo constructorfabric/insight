@@ -2,7 +2,6 @@ use serde::Serialize;
 
 const SOURCE_ID_MAX_CHARS: usize = 63;
 const DISPLAY_NAME_MAX_CHARS: usize = 100;
-const HIDDEN: &str = "[hidden]";
 
 #[derive(Debug)]
 pub(crate) struct SourceId(String);
@@ -93,29 +92,10 @@ impl ManagedBy {
 }
 
 #[derive(Debug)]
-pub(crate) struct Reason(String);
-
-impl Reason {
-    pub(crate) fn scrubbed(text: &str, secrets: &[&str]) -> Self {
-        let mut longest_first: Vec<&str> =
-            secrets.iter().copied().filter(|s| !s.is_empty()).collect();
-        longest_first.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-        let scrubbed = longest_first
-            .into_iter()
-            .fold(text.to_owned(), |text, secret| text.replace(secret, HIDDEN));
-        Self(scrubbed)
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Debug)]
 pub(crate) enum State {
     Pending,
     Configured,
-    Failing(Reason),
+    Failing(super::reason::Reason),
 }
 
 #[cfg(test)]
