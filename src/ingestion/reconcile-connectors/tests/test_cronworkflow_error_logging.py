@@ -37,7 +37,7 @@ kubectl() {
     return 1
   fi
   [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || return 0
-  printf '{"stringData": {}}'
+  printf '{"metadata": {"resourceVersion": "1"}, "data": {}}'
 }
 """
     + PROVISION_ONLY
@@ -54,7 +54,7 @@ def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.C
     calls = {
         "reconcile": f"""
           _reconcile_one_connector example-connector {shlex.quote(str(tmp_path))} 1 nocode '' '' \\
-            bronze_example main example-secret hash 0 1 '' ''
+            bronze_example main example-secret 0 1 '' ''
         """,
         "adopt": f"""
           _adopt_one_connector example-connector {shlex.quote(str(tmp_path))} 1 nocode '' '' \\

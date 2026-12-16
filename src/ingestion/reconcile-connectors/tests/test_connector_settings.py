@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "crm" / "hubspot"
 TENANT = "example-tenant"
 SOURCE_NAME = f"hubspot-main-{TENANT}"
-SECRET_HASH = "d" * 64
 DESTINATION = "dest-1"
 HUBSPOT_MAIN = Instance("hubspot", "main", TENANT)
 FIELDS = frozenset({"hubspot_property_selection"})
@@ -101,7 +100,7 @@ kubectl() {
     'apply -f -') cat > "$APPLIED_YAML" ;;
     *'get configmap'*) cat "$CONFIGMAPS" ;;
     *' get cronworkflow.argoproj.io/'*) ;;
-    *) printf '{"stringData": {"hubspot_access_token": "t"}}' ;;
+    *) printf '{"metadata": {"resourceVersion": "1"}, "data": {"hubspot_access_token": "dA=="}}' ;;
   esac
 }
 valsec_check_secret()    { return 0; }
@@ -144,7 +143,7 @@ def tick(tmp_path: Path, items: list[dict]) -> tuple[int, list[str]]:
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector hubspot "{CONNECTOR_DIR}" 3.10.0 cdk "" "" \\
-      bronze_hubspot main insight-hubspot-main {SECRET_HASH} 0 0 "" ""
+      bronze_hubspot main insight-hubspot-main 0 0 "" ""
     """
     result = subprocess.run(
         ["bash", "-c", script],

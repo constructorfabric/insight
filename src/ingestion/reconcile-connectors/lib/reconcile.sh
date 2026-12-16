@@ -1568,7 +1568,7 @@ reconcile_dry_run() {
 # ---------------------------------------------------------------------------
 # _reconcile_one_connector <name> <connector_dir> <version> <type> <cdk_image> \
 #                          <dbt_select> <namespace> <source_id> \
-#                          <secret_name> <cfg_hash> <opt_dry_run> \
+#                          <secret_name> <opt_dry_run> \
 #                          <opt_no_sync_trigger> <opt_connector> <opt_source_id>
 # One INSTANCE of one connector — a descriptor and the Secret that configures
 # it. Extracted from the main loop so a single instance's failure can't kill the
@@ -1581,8 +1581,8 @@ reconcile_dry_run() {
 # ---------------------------------------------------------------------------
 _reconcile_one_connector() {
   local name="$1" connector_dir="$2" version="$3" type="$4" cdk_image="$5" dbt_select="$6"
-  local ns_format="$7" source_id_label="$8" secret_name="$9" cfg_hash="${10}"
-  local opt_dry_run="${11}" opt_no_sync_trigger="${12}" opt_connector="${13}" opt_source_id="${14}"
+  local ns_format="$7" source_id_label="$8" secret_name="$9"
+  local opt_dry_run="${10}" opt_no_sync_trigger="${11}" opt_connector="${12}" opt_source_id="${13}"
   set +e  # explicit per-call error handling below
 
   if [[ -n "${opt_connector}" && "${name}" != "${opt_connector}" ]]; then
@@ -1619,6 +1619,25 @@ _reconcile_one_connector() {
     return 0
   fi
 
+  # INVARIANT: the revision, the cfg-hash and the config all come from this one
+  # read, so the check and the result are of the config that the run applies.
+  local secret_json secret_revision="" cfg_hash="" secret_data_json=""
+  if ! secret_json="$(disc_get_secret "${secret_name}" --ignore-not-found -o json 2>/dev/null)"; then
+    reconcile__log ERROR "${name}" "The read of the Secret of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+  if [[ -z "${secret_json}" ]]; then
+    reconcile__log INFO "${name}" "The Secret of instance ${source_id_label} is gone. Nothing changed."
+    return 0
+  fi
+  secret_revision="$(jq -r '.metadata.resourceVersion // ""' <<<"${secret_json}" 2>/dev/null)"
+  cfg_hash="$(jq -c '.data // {}' <<<"${secret_json}" 2>/dev/null | python3 "${_RECONCILE_PY_DIR}/compute_cfg_hash.py")"
+  secret_data_json="$(python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py" <<<"${secret_json}")"
+  if [[ -z "${secret_revision}" || -z "${cfg_hash}" || -z "${secret_data_json}" ]]; then
+    reconcile__log ERROR "${name}" "The Secret of instance ${source_id_label} has no revision or no readable data. Nothing changed."
+    return 1
+  fi
+
   # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
   local missing_field=""
   if ! missing_field="$(valsec_check_secret "${name}" "${connector_dir}" "${secret_name}" 2>/dev/null)"; then
@@ -1626,11 +1645,6 @@ _reconcile_one_connector() {
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
     return 0
   fi
-
-  local secret_json secret_data_json secret_revision
-  secret_json="$(disc_get_secret "${secret_name}" -o json 2>/dev/null)"
-  secret_data_json="$(printf '%s' "${secret_json}" | python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py")"
-  secret_revision="$(jq -r '.metadata.resourceVersion // ""' <<<"${secret_json}" 2>/dev/null)"
 
   local data_changed=0
   local rc=0
@@ -1756,7 +1770,7 @@ _reconcile_one_connector() {
   fi
 
   local revision_now
-  revision_now="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" -o json 2>/dev/null \
+  revision_now="$(disc_get_secret "${secret_name}" --ignore-not-found -o json 2>/dev/null \
     | jq -r '.metadata.resourceVersion // ""' 2>/dev/null)"
   if [[ "${revision_now}" != "${secret_revision}" ]]; then
     reconcile_unlock_instance
@@ -2556,16 +2570,16 @@ _reconcile_tenant() {
   # coalescing) so empty fields are preserved. Process substitution (not a pipe)
   # keeps the loop in the current shell so _RECONCILE_* counters persist.
   local name connector_dir version type cdk_image dbt_select ns_format
-  local source_id secret_name cfg_hash
+  local source_id secret_name
   while IFS=$'\037' read -r name connector_dir version type cdk_image dbt_select \
-        ns_format source_id secret_name cfg_hash; do
+        ns_format source_id secret_name _; do
     [[ -n "${name}" ]] || continue
     if [[ "${_RECONCILE_REFUSED}" == *"|${name}|"* ]]; then
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
       continue
     fi
     if ! _reconcile_one_connector "${name}" "${connector_dir}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" \
-         "${ns_format}" "${source_id}" "${secret_name}" "${cfg_hash}" \
+         "${ns_format}" "${source_id}" "${secret_name}" \
          "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"; then
       log_line ERROR "${name}: reconcile failed (continuing with next)"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))

@@ -77,7 +77,7 @@ store="$CRONWORKFLOWS"
 case "$*" in
   *' get secret -l '*) cat "$SECRETS" ;;
   *' get configmap -l '*) cat "$CONFIGMAPS" ;;
-  *' get secret '*' -o json') printf '{"data": {}}' ;;
+  *' get secret '*' -o json') printf '{"metadata": {"resourceVersion": "1"}, "data": {}}' ;;
   'apply -f -')
     manifest="$(cat)"
     name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"

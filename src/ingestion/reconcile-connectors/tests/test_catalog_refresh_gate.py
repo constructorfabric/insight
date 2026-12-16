@@ -12,6 +12,7 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -23,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "collaboration" / "zoom"
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 SOURCE_NAME = f"zoom-main-{TENANT}"
-SECRET_HASH = "c" * 64
+#: The cfg-hash of the Secret data the stub serves, `{}`.
+SECRET_HASH = hashlib.sha256(b"{}").hexdigest()
 DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
@@ -33,7 +35,7 @@ STUBS = (
 kubectl() {
   case "$*" in
     *' patch '*) printf 'RESUME %s\\n' "$*" >> "$CALLS" ;;
-    *) printf '{"stringData": {}}' ;;
+    *) printf '{"metadata": {"resourceVersion": "1"}, "data": {}}' ;;
   esac
 }
 valsec_check_secret()    { return 0; }
@@ -81,7 +83,7 @@ def tick(
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector zoom "{CONNECTOR_DIR}" {version} nocode "" "" \\
-      bronze_zoom main insight-zoom-main {SECRET_HASH} 0 0 "" ""
+      bronze_zoom main insight-zoom-main 0 0 "" ""
     """
     result = subprocess.run(
         ["bash", "-c", script],

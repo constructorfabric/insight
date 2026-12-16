@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -12,7 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-1111-4111-8111-111111111111"
-CFG_HASH = "a1b2c3d4e5f6" + "0" * 52
+#: The cfg-hash of the Secret data the harness serves, `{}`.
+CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 SOURCE = f"example-connector-main-{TENANT}"
 
 HARNESS = r"""
@@ -48,7 +50,7 @@ kubectl() {
       local revision
       revision="$(head -1 "$STATE/revisions")"
       [[ "$(wc -l < "$STATE/revisions")" -lt 2 ]] || sed -i.bak 1d "$STATE/revisions"
-      printf '{"metadata": {"resourceVersion": "%s"}, "data": {}}' "$revision" ;;
+      [[ -z "$revision" ]] || printf '{"metadata": {"resourceVersion": "%s"}, "data": {}}' "$revision" ;;
     *' get cronworkflow.argoproj.io/'*)
       [[ -f "$STATE/cronworkflow" ]] || return 0
       printf '{"metadata": {"labels": {"insight.cyberfabric.com/tenant": "%s", "insight.cyberfabric.com/secret-revision": "%s"}}}' \
@@ -99,7 +101,9 @@ class Run:
     def fail(self, name: str, rc: int) -> None:
         (self.state / name).write_text(str(rc))
 
-    def __call__(self, source_id: str = "main", dry_run: bool = False, stubs: str = "") -> tuple[int, list[str]]:
+    def __call__(
+        self, source_id: str = "main", dry_run: bool = False, stubs: str = "", secret: str = "example-secret"
+    ) -> tuple[int, list[str]]:
         script = f"""
         export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(self.root))}
         export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_TENANT_ID={TENANT}
@@ -108,7 +112,7 @@ class Run:
         {HARNESS}
         {stubs}
         _reconcile_one_connector example-connector {shlex.quote(str(self.root))} 1 nocode '' '' \\
-          bronze_example main example-secret {CFG_HASH} 0 1 example-connector {shlex.quote(source_id)}
+          bronze_example main {shlex.quote(secret)} 0 1 example-connector {shlex.quote(source_id)}
         """
         result = subprocess.run(
             ["bash", "-c", script],
@@ -156,14 +160,72 @@ def test_a_failed_check_changes_nothing_in_airbyte_and_records_the_reason(run: R
     assert calls == ["CHECK", "LOCK", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
 
 
-def test_a_revision_that_changed_before_the_lock_ends_the_run_without_a_result(run: Run) -> None:
-    run.revisions("4711", "4712")
+@pytest.mark.parametrize("revision_under_lock", ["4712", ""], ids=["rewritten", "deleted"])
+def test_a_revision_that_changed_before_the_lock_ends_the_run_without_a_result(
+    run: Run, revision_under_lock: str
+) -> None:
+    run.revisions("4711", revision_under_lock)
 
     code, calls = run()
 
     assert code == 0
     assert calls == ["CHECK", "LOCK", "UNLOCK"]
 
+
+HARNESS_KUBECTL = """
+eval "$(declare -f kubectl | sed '1s/^kubectl /harness_kubectl /')"
+"""
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [("return 1", 1), (":", 0), ("""printf '{"data": {}}'""", 1)],
+    ids=["unreadable", "deleted", "no-revision"],
+)
+def test_a_secret_the_run_cannot_read_whole_changes_nothing(run: Run, answer: str, code: int) -> None:
+    run.airbyte(source=True)
+    stub = HARNESS_KUBECTL + f"""
+    kubectl() {{ case "$*" in *' get secret '*) {answer} ;; *) harness_kubectl "$@" ;; esac; }}
+    """
+
+    result, calls = run(source_id="", stubs=stub)
+
+    assert (result, calls) == (code, [])
+
+
+def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow("4711")
+    rewritten = HARNESS_KUBECTL + """
+    kubectl() {
+      case "$*" in
+        *' get secret '*) printf '{"metadata": {"resourceVersion": "4712"}, "data": {"token": "bmV3"}}' ;;
+        *) harness_kubectl "$@" ;;
+      esac
+    }
+    """
+
+    _, calls = run(source_id="", stubs=rewritten)
+
+    assert calls[:2] == ["CHECK", "LOCK"], "the connection carries the cfg-hash of the config before the write"
+    assert "RESULT 4712 configured" in calls
+
+
+def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run: Run) -> None:
+    in_namespace = HARNESS_KUBECTL + """
+    kubectl() {
+      case "$*" in
+        '-n example-secrets get secret example-secret '*) harness_kubectl "$@" ;;
+        *' get secret '*) return 1 ;;
+        *) harness_kubectl "$@" ;;
+      esac
+    }
+    """
+
+    code, calls = run(stubs=in_namespace, secret="example-secrets/example-secret")
+
+    assert code == 0
+    assert calls[-3:] == ["RESULT 4711 configured", "LABEL insight.cyberfabric.com/secret-revision=4711", "UNLOCK"]
 
 @pytest.mark.parametrize("rc", [3, 1], ids=["busy", "unreachable"])
 def test_a_run_without_the_lock_ends_without_a_result(run: Run, rc: int) -> None:
