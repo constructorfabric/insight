@@ -712,3 +712,24 @@ async fn a_merge_patch_cannot_clear_a_required_value_or_name_an_unknown_key() ->
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_value_that_one_secret_cannot_store_is_refused_before_the_write() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let mut long_token = github(Some("long-token"));
+    long_token["fields"]["github_token"] = json!("x".repeat(1_500_000));
+    let mut many_organizations = github(Some("many-organizations"));
+    let organizations: Vec<String> = (0..50_000).map(|index| format!("org-{index}")).collect();
+    many_organizations["fields"]["github_organizations"] = json!(organizations);
+
+    for (body, field) in [
+        (long_token, "github_token"),
+        (many_organizations, "github_organizations"),
+    ] {
+        let (status, _, answer) = harness.create(TENANT_A, body).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {answer}");
+        assert_eq!(violations(&answer), [field]);
+    }
+    assert!(harness.stub.secrets().await.is_empty());
+    Ok(())
+}

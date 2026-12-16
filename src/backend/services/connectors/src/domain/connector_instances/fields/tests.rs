@@ -27,13 +27,15 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
             field("example_token", "string", true, json!({"secret": true})),
             field("example_spare_token", "string", false, json!({"secret": true})),
             field("example_url", "string", true, json!({"network": "url"})),
-            field("example_organizations", "array", true, json!({"items": "string"})),
+            field("example_organizations", "array", true,
+                  json!({"items": "string", "min_items": 1, "max_items": 3})),
             field("example_project_ids", "array", false, json!({"items": "integer"})),
-            field("example_page_size", "integer", false, json!({})),
+            field("example_page_size", "integer", false, json!({"minimum": 1, "maximum": 300})),
             field("example_use_tls", "boolean", false, json!({})),
             field("example_start_date", "string", false, json!({"format": "date"})),
             field("example_domain", "string", false,
                   json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
+            field("example_label", "string", false, json!({"min_length": 2, "max_length": 5})),
             field("example_filter", "string", false, json!({})),
         ]
     }))
@@ -320,5 +322,81 @@ fn a_text_field_refuses_text_that_reconcile_reads_as_a_list_or_an_object() -> R 
 
         assert_eq!(problems(&raw)?, Vec::<String>::new(), "{text:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_value_must_stay_inside_the_limits_of_its_catalog_field() -> R {
+    for (key, value, accepted) in [
+        ("example_page_size", json!(1), true),
+        ("example_page_size", json!(300), true),
+        ("example_page_size", json!(0), false),
+        ("example_page_size", json!(301), false),
+        ("example_label", json!("ab"), true),
+        ("example_label", json!("ééééé"), true),
+        ("example_label", json!("a"), false),
+        ("example_label", json!("abcdef"), false),
+        ("example_organizations", json!(["a", "b", "c"]), true),
+        ("example_organizations", json!(["a", "b", "c", "d"]), false),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), value.clone());
+
+        let expected: &[&str] = if accepted { &[] } else { &[key] };
+        assert_eq!(problems(&raw)?, expected, "{key}={value}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_and_a_list_stay_inside_what_one_secret_can_store() -> R {
+    let long_text = "x".repeat(64 * 1024);
+    let many_ids: Vec<u32> = (0..1_000).collect();
+    for (key, value, accepted) in [
+        ("example_filter", json!(long_text), true),
+        ("example_filter", json!(format!("{long_text}x")), false),
+        ("example_token", json!(format!("{long_text}x")), false),
+        ("example_project_ids", json!(many_ids), true),
+        (
+            "example_project_ids",
+            json!([many_ids, vec![1_000]].concat()),
+            false,
+        ),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), value);
+
+        let expected: &[&str] = if accepted { &[] } else { &[key] };
+        assert_eq!(problems(&raw)?, expected, "{key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_values_of_a_form_together_fit_in_one_secret() -> R {
+    let keys: Vec<String> = (0..17)
+        .map(|index| format!("example_part_{index:02}"))
+        .collect();
+    let mut entry = entry()?;
+    entry.fields = keys
+        .iter()
+        .map(|key| serde_json::from_value(field(key, "string", false, json!({}))))
+        .collect::<Result<_, _>>()?;
+    let value = json!("x".repeat(64 * 1024));
+    let form_of = |count: usize| -> Map<String, Value> {
+        keys.iter()
+            .take(count)
+            .map(|key| (key.clone(), value.clone()))
+            .collect()
+    };
+
+    let at_the_limit = Fields::validate(&entry, &form_of(16)).map(|_| ());
+    let over_the_limit = Fields::validate(&entry, &form_of(17))
+        .err()
+        .ok_or("17 values of 64 KiB must be refused")?;
+
+    assert!(at_the_limit.is_ok(), "{at_the_limit:?}");
+    let fields: Vec<&str> = over_the_limit.iter().map(|v| v.field.as_str()).collect();
+    assert_eq!(fields, ["fields"]);
     Ok(())
 }

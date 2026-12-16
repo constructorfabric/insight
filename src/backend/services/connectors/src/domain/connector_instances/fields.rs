@@ -9,6 +9,12 @@ use crate::domain::connector_schedules::validation::Violation;
 
 const DATE_FORMAT: &str = "date";
 const DATE_CHARS: usize = "YYYY-MM-DD".len();
+const BYTES_PER_KIB: usize = 1024;
+// INVARIANT: Kubernetes refuses a Secret whose data values hold more than 1 MiB.
+const SECRET_DATA_MAX_BYTES: usize = 1024 * BYTES_PER_KIB;
+const VALUE_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
+const LIST_MAX_ITEMS: u64 = 1_000;
+const FIELDS: &str = "fields";
 
 const UNKNOWN: &str = "The connector has no field with this key.";
 const REQUIRED: &str = "Enter a value. This field is required.";
@@ -22,16 +28,7 @@ const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 const JSON_TEXT: &str = "Enter text that is not a JSON list or object.";
 
 #[derive(Debug)]
-enum FieldValue {
-    Text(String),
-    Integer(i64),
-    Boolean(bool),
-    Texts(Vec<String>),
-    Integers(Vec<i64>),
-}
-
-#[derive(Debug)]
-pub(crate) struct Fields(BTreeMap<String, FieldValue>);
+pub(crate) struct Fields(BTreeMap<String, String>);
 
 // INVARIANT: the string encoding that reconcile reads from a connector Secret
 // (`extract_secret_data.py`). Both sides read `testdata/connector-secrets.json`.
@@ -65,6 +62,10 @@ impl Fields {
                 Err(problem) => violations.push(Violation::new(field.key.clone(), problem)),
             }
         }
+        let total_bytes: usize = fields.values().map(String::len).sum();
+        if total_bytes > SECRET_DATA_MAX_BYTES {
+            violations.push(Violation::new(FIELDS, too_large_together()));
+        }
         if violations.is_empty() {
             return Ok(Self(fields));
         }
@@ -73,12 +74,7 @@ impl Fields {
     }
 
     pub(crate) fn encode(&self) -> SecretData {
-        SecretData(
-            self.0
-                .iter()
-                .map(|(key, value)| (key.clone(), encode(value)))
-                .collect(),
-        )
+        SecretData(self.0.clone())
     }
 }
 
@@ -148,45 +144,52 @@ impl StoredData {
     }
 }
 
-fn parse(field: &CatalogField, value: &Value) -> Result<Option<FieldValue>, &'static str> {
+fn parse(field: &CatalogField, value: &Value) -> Result<Option<String>, String> {
     if value.is_null() {
         return Ok(None);
     }
-    let parsed = match field.field_type {
+    let stored = match field.field_type {
         FieldType::String => {
             let text = value.as_str().ok_or(TEXT)?;
             if text.trim().is_empty() {
                 return Ok(None);
             }
             check_text(field, text)?;
-            FieldValue::Text(text.to_owned())
+            text.to_owned()
         }
-        FieldType::Integer => FieldValue::Integer(value.as_i64().ok_or(INTEGER)?),
-        FieldType::Boolean => FieldValue::Boolean(value.as_bool().ok_or(BOOLEAN)?),
+        FieldType::Integer => {
+            let number = value.as_i64().ok_or(INTEGER)?;
+            check_number(field, number)?;
+            number.to_string()
+        }
+        FieldType::Boolean => value.as_bool().ok_or(BOOLEAN)?.to_string(),
         FieldType::Array => {
-            let items = value.as_array().ok_or(list_problem(field))?;
+            let items = value.as_array().ok_or_else(|| list_problem(field))?;
             if items.is_empty() {
                 return Ok(None);
             }
+            check_count(field, items.len())?;
             parse_list(field, items)?
         }
     };
-    Ok(Some(parsed))
+    if stored.len() > VALUE_MAX_BYTES {
+        return Err(format!(
+            "Enter a value of {} KiB or less.",
+            VALUE_MAX_BYTES / BYTES_PER_KIB
+        ));
+    }
+    Ok(Some(stored))
 }
 
-fn parse_list(field: &CatalogField, items: &[Value]) -> Result<FieldValue, &'static str> {
-    match field.items.unwrap_or(ItemType::String) {
-        ItemType::String => items
-            .iter()
-            .map(|item| item.as_str().map(str::to_owned).ok_or(TEXTS))
-            .collect::<Result<_, _>>()
-            .map(FieldValue::Texts),
-        ItemType::Integer => items
-            .iter()
-            .map(|item| item.as_i64().ok_or(INTEGERS))
-            .collect::<Result<_, _>>()
-            .map(FieldValue::Integers),
+fn parse_list(field: &CatalogField, items: &[Value]) -> Result<String, &'static str> {
+    let typed = match field.items.unwrap_or(ItemType::String) {
+        ItemType::String => items.iter().all(Value::is_string),
+        ItemType::Integer => items.iter().all(|item| item.as_i64().is_some()),
+    };
+    if !typed {
+        return Err(list_problem(field));
     }
+    Ok(Value::from(items).to_string())
 }
 
 fn list_problem(field: &CatalogField) -> &'static str {
@@ -196,23 +199,61 @@ fn list_problem(field: &CatalogField) -> &'static str {
     }
 }
 
-fn check_text(field: &CatalogField, text: &str) -> Result<(), &'static str> {
+fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
     if is_json_list_or_object(text) {
-        return Err(JSON_TEXT);
+        return Err(JSON_TEXT.to_owned());
     }
+    check_length(field, text.chars().count())?;
     if let Some(pattern) = &field.pattern {
         let matches = regex::Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text));
         if !matches {
-            return Err(PATTERN);
+            return Err(PATTERN.to_owned());
         }
     }
     if field.format.as_deref() == Some(DATE_FORMAT) && !is_date(text) {
-        return Err(DATE);
+        return Err(DATE.to_owned());
     }
     if let Some(kind) = field.network {
         network::check(kind, text)?;
     }
     Ok(())
+}
+
+fn check_number(field: &CatalogField, number: i64) -> Result<(), String> {
+    match (field.minimum, field.maximum) {
+        (Some(least), _) if number < least => Err(format!("Enter a number of {least} or more.")),
+        (_, Some(most)) if number > most => Err(format!("Enter a number of {most} or less.")),
+        _ => Ok(()),
+    }
+}
+
+fn check_length(field: &CatalogField, chars: usize) -> Result<(), String> {
+    let chars = u64::try_from(chars).unwrap_or(u64::MAX);
+    match (field.min_length, field.max_length) {
+        (Some(least), _) if chars < least => Err(format!("Enter {least} characters or more.")),
+        (_, Some(most)) if chars > most => Err(format!("Enter {most} characters or fewer.")),
+        _ => Ok(()),
+    }
+}
+
+fn check_count(field: &CatalogField, items: usize) -> Result<(), String> {
+    let items = u64::try_from(items).unwrap_or(u64::MAX);
+    let most = field
+        .max_items
+        .unwrap_or(LIST_MAX_ITEMS)
+        .min(LIST_MAX_ITEMS);
+    match field.min_items {
+        Some(least) if items < least => Err(format!("Enter {least} items or more.")),
+        _ if items > most => Err(format!("Enter {most} items or fewer.")),
+        _ => Ok(()),
+    }
+}
+
+fn too_large_together() -> String {
+    format!(
+        "The values together are larger than {} KiB. Enter shorter values.",
+        SECRET_DATA_MAX_BYTES / BYTES_PER_KIB
+    )
 }
 
 // INVARIANT: reconcile reads such text from a Secret as a list or an object
@@ -226,16 +267,6 @@ fn is_json_list_or_object(text: &str) -> bool {
 
 fn is_date(text: &str) -> bool {
     text.len() == DATE_CHARS && NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
-}
-
-fn encode(value: &FieldValue) -> String {
-    match value {
-        FieldValue::Text(text) => text.clone(),
-        FieldValue::Integer(number) => number.to_string(),
-        FieldValue::Boolean(flag) => flag.to_string(),
-        FieldValue::Texts(items) => Value::from(items.clone()).to_string(),
-        FieldValue::Integers(items) => Value::from(items.clone()).to_string(),
-    }
 }
 
 fn decode(field: &CatalogField, stored: &str) -> Value {
