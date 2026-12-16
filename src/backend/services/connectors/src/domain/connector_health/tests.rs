@@ -11,7 +11,7 @@ use super::model::{
     by_attention,
 };
 use super::model::{ConnectorHealth, ConnectorHealthResponse, SyncFact, SyncHistoryResponse};
-use super::name::{ConnectorName, SourceId, TenantId};
+use super::name::{ConnectorName, SourceId};
 
 const TENANT: &str = "tenant-under-test";
 
@@ -454,8 +454,6 @@ fn a_parsed_name_round_trips_unchanged() {
 
 #[test]
 fn the_two_halves_of_an_instance_identity_parse() {
-    assert!(TenantId::parse("00000000-0000-0000-0000-000000000000").is_some());
-    assert!(TenantId::parse("acme").is_some());
     assert!(SourceId::parse("claude-team-main").is_some());
 }
 
@@ -469,7 +467,6 @@ fn an_identity_half_outside_the_vocabulary_is_refused() {
         "quote'; DROP",
         "../etc",
     ] {
-        assert!(TenantId::parse(raw).is_none(), "should refuse {raw:?}");
         assert!(SourceId::parse(raw).is_none(), "should refuse {raw:?}");
     }
 }

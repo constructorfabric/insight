@@ -3,7 +3,7 @@ use sea_orm_migration::MigratorTrait;
 
 use super::*;
 use crate::domain::run_history::{
-    WaitKind,
+    TEST_TENANT, WaitKind,
     history::{self, LockWait, PlacementWait, RunStageWait},
 };
 use crate::migration::Migrator;
@@ -24,11 +24,12 @@ async fn retention_preserves_latest_ready_run_after_many_failures() -> anyhow::R
             last_success.clone_from(&uid);
         }
         db.execute_raw(sql(
-            "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
-             VALUES (?,?,'example','jira','example','example',?,?,?,'failed',?)",
+            "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution,finished_at,status,ready_at)
+             VALUES (?,?,?,'jira','example','example',?,?,?,'failed',?)",
             vec![
                 uid.into(),
                 stand.as_str().into(),
+                TEST_TENANT.id().into(),
                 at.into(),
                 at.into(),
                 at.into(),
@@ -49,7 +50,7 @@ async fn retention_preserves_latest_ready_run_after_many_failures() -> anyhow::R
         connectors: Vec::new(),
     };
     let removed = prune(&db, &stand, 100, 200).await?;
-    history::enrich(&db, &stand, "example", &mut health).await?;
+    history::enrich(&db, &stand, TEST_TENANT, &mut health).await?;
     assert_eq!(
         health.connectors[0]
             .last_successful_run
@@ -127,7 +128,7 @@ async fn save_bronze_retry(
         uid: uuid::Uuid::new_v4().to_string(),
         name: "example".into(),
         connector: "jira".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         source: "source".into(),
         created_at: queued,
         execution: queued,
@@ -136,7 +137,7 @@ async fn save_bronze_retry(
         stages: vec![bronze],
     };
     save(&db, &stand, &run, queued).await?;
-    let read = || history::runs(&db, &stand, "jira", "tenant", Some("source"));
+    let read = || history::runs(&db, &stand, "jira", TEST_TENANT, Some("source"));
     assert_eq!(read().await?[0].stages[0].status, "wait_warning");
 
     let mut bronze = StageSnapshot::new("bronze", 2, retry);
@@ -173,7 +174,7 @@ async fn history_keeps_each_attempt_once_after_replay_and_workflow_deletion() ->
         uid: uid.clone(),
         name: "example-sync".into(),
         connector: "jira".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         source: "source".into(),
         created_at: queued,
         execution: queued,
@@ -194,7 +195,7 @@ async fn history_keeps_each_attempt_once_after_replay_and_workflow_deletion() ->
     });
     save(&db, &stand, &run, now).await?;
     save(&db, &stand, &run, now).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("source")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("source")).await?;
     assert_eq!(result[0].stages.len(), 1);
     assert_eq!(result[0].stages[0].waits.len(), 1);
     assert_eq!(result[0].stages[0].status, "wait_warning");
@@ -210,7 +211,7 @@ async fn history_keeps_each_attempt_once_after_replay_and_workflow_deletion() ->
     save(&db, &stand, &run, retry).await?;
     let end = retry + chrono::Duration::seconds(1);
     close_missing(&db, &uid, end, None).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("source")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("source")).await?;
     let stages = &result[0].stages;
     assert_eq!(result[0].status, "cancelled");
     assert_eq!(stages.len(), 2);
@@ -278,7 +279,7 @@ async fn retry_reopens_a_finished_run_and_preserves_previous_stage_attempts() ->
         name: "example".into(),
         connector: "jira".into(),
         source: "source".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         created_at: previous,
         execution: previous,
         status: Some("failed"),
@@ -294,7 +295,7 @@ async fn retry_reopens_a_finished_run_and_preserves_previous_stage_attempts() ->
     run.finished_at = None;
     run.stages = vec![StageSnapshot::new("transform-jira-staging", 1, now)];
     save(&db, &stand, &run, now).await?;
-    let read = || history::runs(&db, &stand, "jira", "tenant", Some("source"));
+    let read = || history::runs(&db, &stand, "jira", TEST_TENANT, Some("source"));
     let active = read().await?;
     assert_eq!(
         (active[0].status.as_str(), active[0].finished_at),
@@ -376,7 +377,7 @@ async fn bronze_retry_keeps_a_distinct_wait_when_both_executions_use_attempt_one
             uid: uuid::Uuid::new_v4().to_string(),
             name: "example".into(),
             connector: "jira".into(),
-            tenant: "tenant".into(),
+            tenant: TEST_TENANT,
             source: "source".into(),
             created_at: epoch,
             execution: first,
@@ -390,7 +391,7 @@ async fn bronze_retry_keeps_a_distinct_wait_when_both_executions_use_attempt_one
             uid: run.uid.clone(),
             name: run.name.clone(),
             connector: run.connector.clone(),
-            tenant: run.tenant.clone(),
+            tenant: run.tenant,
             source: run.source.clone(),
             created_at: epoch,
             execution: epoch,
@@ -434,7 +435,7 @@ async fn bronze_retry_keeps_a_distinct_wait_when_both_executions_use_attempt_one
         save(&db, &stand, &run, queued).await?;
         save(&db, &stand, &run, queued).await?;
 
-        let result = history::runs(&db, &stand, "jira", "tenant", Some("source")).await?;
+        let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("source")).await?;
         assert_eq!(result[0].stages.len(), 2, "legacy row: {legacy}");
         let old = &result[0].stages[0];
         let new = &result[0].stages[1];
@@ -470,7 +471,7 @@ async fn a_bronze_row_follows_a_relaunched_airbyte_job() -> anyhow::Result<()> {
         uid: uuid::Uuid::new_v4().to_string(),
         name: "example".into(),
         connector: "jira".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         source: "source".into(),
         created_at: epoch,
         execution: at(1),
@@ -488,7 +489,7 @@ async fn a_bronze_row_follows_a_relaunched_airbyte_job() -> anyhow::Result<()> {
     stage.finished_at = None;
     stage.records = None;
     save(&db, &stand, &run, at(4)).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("source")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("source")).await?;
     let row = &result[0].stages[0];
     assert_eq!(
         (
@@ -515,7 +516,7 @@ async fn a_bronze_row_follows_a_relaunched_airbyte_job() -> anyhow::Result<()> {
     stage.status = "loading";
     stage.finished_at = None;
     save(&db, &stand, &run, at(6)).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("source")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("source")).await?;
     let row = &result[0].stages[0];
     assert_eq!(
         (
@@ -550,7 +551,7 @@ async fn a_closed_bronze_row_without_a_job_reopens_with_its_first_job() -> anyho
         uid: uuid::Uuid::new_v4().to_string(),
         name: "example".into(),
         connector: "jira".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         source: "source".into(),
         created_at: epoch,
         execution: at(1),
@@ -565,7 +566,7 @@ async fn a_closed_bronze_row_without_a_job_reopens_with_its_first_job() -> anyho
     stage.job = Some(21);
     stage.finished_at = None;
     save(&db, &stand, &run, at(3)).await?;
-    let result = history::runs(&db, &stand, "jira", "tenant", Some("source")).await?;
+    let result = history::runs(&db, &stand, "jira", TEST_TENANT, Some("source")).await?;
     let row = &result[0].stages[0];
     assert_eq!(
         (
@@ -615,7 +616,7 @@ async fn retention_keeps_newest_runs_per_instance_and_cascades_attempts() -> any
                 uid: uid.clone(),
                 name: "example".into(),
                 connector: "jira".into(),
-                tenant: "example".into(),
+                tenant: TEST_TENANT,
                 source: source.into(),
                 created_at: at,
                 execution: at,
@@ -635,7 +636,7 @@ async fn retention_keeps_newest_runs_per_instance_and_cascades_attempts() -> any
     assert_eq!(prune(&db, &stand, 2, 100).await?, 0);
     for (scope, source, ids) in all {
         let keep = if scope == stand { 2 } else { ids.len() };
-        let records = history::runs(&db, scope, "jira", "example", Some(source)).await?;
+        let records = history::runs(&db, scope, "jira", TEST_TENANT, Some(source)).await?;
         let retained: Vec<_> = records.iter().map(|run| &run.sync_id).collect();
         let expected: Vec<_> = ids[..keep].iter().map(|(_, id)| id).collect();
         assert_eq!(retained, expected, "{scope}/{source}");
@@ -661,7 +662,7 @@ async fn retention_keeps_newest_runs_per_instance_and_cascades_attempts() -> any
         history_read_error: None,
         connectors: Vec::new(),
     };
-    history::enrich(&db, &stand, "example", &mut health).await?;
+    history::enrich(&db, &stand, TEST_TENANT, &mut health).await?;
     assert_eq!(health.connectors.len(), 2);
     assert!(health.connectors.iter().all(|connector| {
         matches!(

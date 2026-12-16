@@ -55,12 +55,21 @@ fn stored_waits_preserve_current_kinds_alongside_retired_kinds() -> anyhow::Resu
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) const TEST_TENANT: crate::domain::connector_schedules::Tenant =
+    match crate::domain::connector_schedules::Tenant::parse(uuid::Uuid::from_u128(
+        0x1000_0000_0000_4000_8000_0000_0000_0001,
+    )) {
+        Some(tenant) => tenant,
+        None => panic!("the test tenant is not nil"),
+    };
+
 #[derive(Debug)]
 pub(crate) struct RunSnapshot {
     pub(crate) uid: String,
     name: String,
     pub(crate) connector: String,
-    pub(crate) tenant: String,
+    pub(crate) tenant: crate::domain::connector_schedules::Tenant,
     pub(crate) source: String,
     created_at: DateTime<Utc>,
     pub(crate) execution: DateTime<Utc>,

@@ -57,13 +57,7 @@ pub async fn get_connector_health(
 
     if state.cluster.client.is_some() {
         response.sync_actions_available = true;
-        enrich_history(
-            &state.db,
-            &state.cluster.namespace,
-            &tenant.to_string(),
-            &mut response,
-        )
-        .await;
+        enrich_history(&state.db, &state.cluster.namespace, tenant, &mut response).await;
     }
     if let Some(error) = ledger_error {
         if response.connectors.is_empty() {
@@ -84,7 +78,7 @@ pub async fn get_connector_syncs(
     Query(scope): Query<SyncScopeQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let tenant = caller_tenant(&ctx)?.to_string();
+    let tenant = caller_tenant(&ctx)?;
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
     let name = ConnectorName::parse(&connector).ok_or_else(unnamed_connector)?;
@@ -97,7 +91,7 @@ pub async fn get_connector_syncs(
             &state.db,
             &state.cluster.namespace,
             name.as_str(),
-            &tenant,
+            tenant,
             source_id.as_deref(),
         )
         .await
@@ -116,8 +110,13 @@ pub async fn get_connector_syncs(
         }
         Err(error) => return Err(read_error(error)),
     };
-    let mut result =
-        SyncHistoryResponse::build(name.into_string(), tenant, source_id, syncs, HISTORY_WINDOW);
+    let mut result = SyncHistoryResponse::build(
+        name.into_string(),
+        tenant.to_string(),
+        source_id,
+        syncs,
+        HISTORY_WINDOW,
+    );
     result.runs = runs;
     result.history_read_error = history_read_error;
     Ok(Json(result))
@@ -126,7 +125,7 @@ pub async fn get_connector_syncs(
 async fn enrich_history(
     db: &sea_orm::DatabaseConnection,
     namespace: &str,
-    tenant: &str,
+    tenant: Tenant,
     response: &mut ConnectorHealthResponse,
 ) {
     if let Err(error) =

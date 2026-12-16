@@ -23,7 +23,8 @@ use tokio_util::sync::CancellationToken;
 use self::resources::observe_resources;
 use super::{RunSnapshot, StageSnapshot, WaitKind, store};
 use crate::api::AppState;
-use crate::domain::connector_health::{ConnectorName, SourceId, TenantId};
+use crate::domain::connector_health::{ConnectorName, SourceId};
+use crate::domain::connector_schedules::Tenant;
 use crate::infra::cluster::Cluster;
 
 const PERIOD: Duration = Duration::from_secs(5);
@@ -294,7 +295,7 @@ fn identity(wf: &DynamicObject, now: DateTime<Utc>, deleted: bool) -> Option<(Ru
                 .get("insight.cyberfabric.com/tenant")
                 .map(String::as_str)
         })?;
-    let tenant = TenantId::parse(tenant)?;
+    let tenant = Tenant::parse_label(tenant)?;
     let status = &wf.data["status"];
     let phase = match nodes::phase(status) {
         Some("Succeeded")
@@ -328,7 +329,7 @@ fn identity(wf: &DynamicObject, now: DateTime<Utc>, deleted: bool) -> Option<(Ru
             name: wf.metadata.name.clone()?,
             connector: connector.into_string(),
             source: source.into_string(),
-            tenant: tenant.into_string(),
+            tenant,
             created_at,
             execution: nodes::time(status, "startedAt").unwrap_or(created_at),
             finished_at,

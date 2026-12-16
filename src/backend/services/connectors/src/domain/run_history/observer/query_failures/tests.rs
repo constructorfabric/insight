@@ -2,7 +2,7 @@ use sea_orm::Database;
 use sea_orm_migration::MigratorTrait;
 
 use super::*;
-use crate::domain::run_history::{RunSnapshot, StageSnapshot, history, store};
+use crate::domain::run_history::{RunSnapshot, StageSnapshot, TEST_TENANT, history, store};
 
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_CLICKHOUSE_URL and INTEGRATION_TESTS_MARIADB_URL"]
@@ -67,7 +67,7 @@ async fn query_log_distinguishes_memory_and_query_errors_by_pod_tag() -> Result<
         name: "example".into(),
         connector: "example".into(),
         source: "source".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         created_at: since,
         execution: since,
         status: Some("failed"),
@@ -232,7 +232,7 @@ async fn save_failures(
         name: "example".into(),
         connector: "example".into(),
         source: "source".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         created_at: since,
         execution: since,
         status: Some("failed"),
@@ -257,7 +257,7 @@ async fn saved_runs(app: &AppState) -> Result<Vec<history::Run>> {
         &app.db,
         &app.cluster.namespace,
         "example",
-        "tenant",
+        TEST_TENANT,
         Some("source"),
     )
     .await?)
@@ -344,7 +344,7 @@ async fn history_keeps_submitted_stage_settings_and_the_peak_of_its_finished_que
         name: "example".into(),
         connector: "example".into(),
         source: "source".into(),
-        tenant: "tenant".into(),
+        tenant: TEST_TENANT,
         created_at: start,
         execution: start,
         status: Some("succeeded"),

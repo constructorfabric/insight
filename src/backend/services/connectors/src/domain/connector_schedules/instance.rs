@@ -10,6 +10,14 @@ impl Tenant {
         if id.is_nil() { None } else { Some(Self(id)) }
     }
 
+    /// A tenant written as a label or a name part: lowercase and hyphenated.
+    pub(crate) fn parse_label(raw: &str) -> Option<Self> {
+        Uuid::parse_str(raw)
+            .ok()
+            .filter(|id| id.hyphenated().to_string() == raw)
+            .and_then(Self::parse)
+    }
+
     pub(crate) fn id(self) -> Uuid {
         self.0
     }
