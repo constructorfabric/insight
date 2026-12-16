@@ -360,7 +360,7 @@ issue_measures AS (
         'stale_in_progress' AS measure_key,
         toFloat64(1) AS contribution
     FROM issue_state
-    WHERE (status_category IS NULL OR status_category != 'done')
+    WHERE status_category = 'in_progress'
       AND last_status_event_at IS NOT NULL
       AND dateDiff('day', last_status_event_at, now()) > 14
 ),

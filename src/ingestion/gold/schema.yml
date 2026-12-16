@@ -927,7 +927,7 @@ models:
         description: >
           Observation date: close date for closed-issue measures, transition
           date for close/reopen measures, calendar day for worklog measures, and
-          the build date for the stale_in_progress snapshot.
+          the date of the last status change for stale_in_progress.
         tests:
           - not_null
       - name: observed_at

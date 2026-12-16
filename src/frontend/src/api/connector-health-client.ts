@@ -137,6 +137,7 @@ export interface ConnectorResourceState {
 export interface ScheduleSuspension {
   manual: boolean;
   technical: boolean;
+  tenant: boolean;
   legacy: boolean;
   etag: string;
   pending: boolean;
