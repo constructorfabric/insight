@@ -268,7 +268,7 @@ reconcile_cascade_delete() {
   # the instance into it — deleting an id that is really an instance label.
   while IFS=$'\037' read -r airbyte_source_id instance; do
     [[ -n "${airbyte_source_id}" ]] || continue
-    if [[ -n "${instance}" ]] && ! _reconcile_hold_removed_instance "${connector}" "${instance}"; then
+    if [[ -n "${instance}" ]] && ! _reconcile_lock_if_removed "${connector}" "${instance}"; then
       continue
     fi
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
@@ -1755,14 +1755,12 @@ _reconcile_one_connector() {
     return 1
   fi
 
-  # INVARIANT: the check read the Secret before the lock. A write since then
-  # starts its own run, which reconciles the new revision.
   local revision_now
   revision_now="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" -o json 2>/dev/null \
     | jq -r '.metadata.resourceVersion // ""' 2>/dev/null)"
   if [[ "${revision_now}" != "${secret_revision}" ]]; then
     reconcile_unlock_instance
-    reconcile__log INFO "${name}" "The Secret of instance ${source_id_label} changed after the check. Nothing changed."
+    reconcile__log INFO "${name}" "The Secret of instance ${source_id_label} changed after the check. The run of the later write or the next tick reconciles it."
     return 0
   fi
 
@@ -1965,9 +1963,7 @@ _reconcile_provision_instance() {
 
 # ---------------------------------------------------------------------------
 # reconcile_check_instance <source_name> <cfg_hash> <definition_id> <source_cfg_json>
-# Prints `passed`, or `failed<TAB><reason>`. Airbyte checks the merged config
-# only before the instance has a connection and when its config hash changed:
-# Airbyte holds no other config than one that passed its check.
+# Prints `passed`, or `failed<TAB><reason>`.
 # Returns non-zero when the read of Airbyte that decides it failed.
 # ---------------------------------------------------------------------------
 reconcile_check_instance() {
@@ -2030,7 +2026,6 @@ reconcile_lock_instance() {
   return 1
 }
 
-# reconcile_unlock_instance — ends the lease of reconcile_lock_instance.
 reconcile_unlock_instance() {
   unset RECONCILE_INSTANCE_LOCK_SESSION
   [[ -n "${_RECONCILE_LOCK_PID:-}" ]] || return 0
@@ -2045,10 +2040,6 @@ reconcile_unlock_instance() {
 # owes one: in a run for one instance always, in a tick when its sync
 # CronWorkflow does not carry <secret_revision> or the run failed. The reason
 # of a failed check is on stdin.
-#
-# INVARIANT: the secret-revision label names a revision only after its
-# connector.configured is in the ledger, and a failure removes it. So a tick
-# records again after a lost record and checks again after a failed check.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
   local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5"
@@ -2133,7 +2124,7 @@ reconcile_prune_removed_instances() {
         "would remove instance ${instance}: no Secret names it and its siblings are still configured"
       continue
     fi
-    _reconcile_hold_removed_instance "${connector}" "${instance}" || continue
+    _reconcile_lock_if_removed "${connector}" "${instance}" || continue
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     argo_delete_instance_cronworkflow "${connector}" "${tenant}" "${instance}" >/dev/null 2>&1 || true
     reconcile_unlock_instance
@@ -2191,7 +2182,7 @@ _reconcile_remove_one_instance() {
     return 0
   fi
 
-  _reconcile_hold_removed_instance "${connector}" "${source_id}" || return 0
+  _reconcile_lock_if_removed "${connector}" "${source_id}" || return 0
   local rc=0
   _reconcile_delete_instance "${connector}" "${source_id}" || rc=$?
   reconcile_unlock_instance
@@ -2238,14 +2229,11 @@ _reconcile_delete_instance() {
   fi
 }
 
-# _reconcile_hold_removed_instance <connector> <source_id>
+# _reconcile_lock_if_removed <connector> <source_id>
 # Takes the instance lock and reads the Secrets again. Returns 0 with the lock
 # held when no Secret names the instance of INSIGHT_TENANT_ID. Else returns 1
 # with the lock free, and the instance stays.
-#
-# INVARIANT: a plan read before a run for this instance created its objects
-# must not delete them (spec 7.1, Revision).
-_reconcile_hold_removed_instance() {
+_reconcile_lock_if_removed() {
   local connector="$1" source_id="$2" plan lock_rc=0
   reconcile_lock_instance "${connector}" "${source_id}" || lock_rc=$?
   if [[ "${lock_rc}" -ne 0 ]]; then
@@ -2419,14 +2407,11 @@ reconcile_run() {
   if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
     reconcile_migrate_definitions "${plan_tsv}" "${held_tenants}"
 
-    # A tenant with objects but no Secret gets the plan of a tenant whose last
-    # Secret was deleted: every descriptor, with no instance.
     local managed
     while IFS= read -r managed; do
       [[ -n "${managed}" && " ${tenants[*]} " != *" ${managed} "* ]] || continue
       tenants+=("${managed}")
-      plan_tsv+=$'\n'"$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v OFS='\t' -v tenant="${managed}" \
-        '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "", tenant }')"
+      plan_tsv+=$'\n'"$(_reconcile_plan_without_instances "${plan_tsv}" "${managed}")"
     done < <(reconcile_managed_tenants)
   fi
 
@@ -2451,6 +2436,14 @@ reconcile_run() {
   log_close
   ab_destination_credentials_close
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
+}
+
+# _reconcile_plan_without_instances <plan_tsv> <tenant>
+# One plan row of <tenant> for each descriptor, with no instance: the plan of a
+# tenant whose last Secret was deleted.
+_reconcile_plan_without_instances() {
+  printf '%s\n' "$1" | awk -F'\t' -v OFS='\t' -v tenant="$2" \
+    '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "", tenant }'
 }
 
 # ---------------------------------------------------------------------------

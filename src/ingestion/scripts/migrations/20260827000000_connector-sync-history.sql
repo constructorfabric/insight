@@ -6,12 +6,11 @@
 --
 -- Four row classes share the table, told apart by `event` and `secret_revision`.
 -- Every column has a defined value on every class — see the design's domain
--- model. A result row records how a reconcile run for one instance ended, for
--- the revision of the connector Secret that the run read. Columns are
--- nullable only where "nobody measured" and "measured zero" are different
--- answers; `job_updated_at` is nullable because snapshot rows are not about a
--- job at all, and is never NULL on a sync row — the read surface orders jobs
--- along it, and a row without it cannot be placed among them.
+-- model. Columns are nullable only where "nobody measured" and "measured zero"
+-- are different answers; `job_updated_at` is nullable because snapshot rows
+-- are not about a job at all, and is never NULL on a sync row — the read
+-- surface orders jobs along it, and a row without it cannot be placed among
+-- them.
 --
 -- `job_updated_at` is the mover's last word about the job — its last update, or
 -- its start while it is still in flight — never a creation time: the listing

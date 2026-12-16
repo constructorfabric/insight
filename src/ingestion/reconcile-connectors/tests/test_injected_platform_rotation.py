@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 import yaml
-from reconcile_inputs import PASSED_CHECK, sync_user
+from reconcile_inputs import PROVISION_ONLY, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "git" / "bitbucket-cloud"
@@ -58,7 +58,7 @@ json.dump(connections, open(path, "w"))
 PY
 }
 """
-    + PASSED_CHECK
+    + PROVISION_ONLY
 )
 
 

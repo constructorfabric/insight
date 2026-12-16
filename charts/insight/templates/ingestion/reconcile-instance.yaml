@@ -1,6 +1,4 @@
 {{- if .Values.ingestion.templates.enabled }}
-{{- /* The reconcile run for one instance. The connectors service submits it
-       after it writes a connector Secret (management SPEC section 7.1). */}}
 apiVersion: argoproj.io/v1alpha1
 kind: WorkflowTemplate
 metadata:

@@ -1,6 +1,3 @@
-{{- /* The pod of every reconcile run: the scheduled tick and the run for one
-       instance. One definition, so their image, environment and account
-       cannot differ. */}}
 {{- define "insight.reconcileWorkflowSpec" -}}
 {{- $root := .root -}}
 # Loki labels every line of the pods with this tenant (#4392).

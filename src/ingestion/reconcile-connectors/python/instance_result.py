@@ -24,8 +24,6 @@ from sweep.ledger import Ledger, LedgerError
 
 
 class Outcome(StrEnum):
-    """How a run that holds the instance lock ends. Every outcome writes one result."""
-
     CONFIGURED = "configured"
     CHECK_FAILED = "check_failed"
     PROVISIONING_FAILED = "provisioning_failed"
@@ -43,9 +41,8 @@ CHECK_UNREADABLE = "The check answer is unreadable."
 PROVISIONING_FAILED = "The check passed, but the provisioning of the connector failed."
 
 REASON_MAX_CHARS = 1000
-#: SAFETY: a config value this long or longer is removed from a reason. A
-#: shorter one is a plain word more often than a credential, and the service
-#: removes each secret field value of any length before it shows a reason.
+#: SAFETY: a reason keeps no config value of this length or longer. A shorter
+#: value is more often a plain word than a credential.
 SECRET_MIN_CHARS = 8
 REDACTED = "***"
 

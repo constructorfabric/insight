@@ -377,12 +377,6 @@ def plan_snapshot(
 
 
 def plan_result(instance: Instance, event: str, revision: str, reason: str) -> dict[str, Any]:
-    """The result of one reconcile run for one instance, for the Secret revision it read.
-
-    INVARIANT: the tick id stays empty. The configured set of a tick is the
-    `connector.configured` rows under its sealed tick id, and a result there
-    would list the instance twice.
-    """
     return _bare_row(_ABSENT, event, instance) | {"secret_revision": revision, "reason": reason}
 
 

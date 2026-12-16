@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from connector_settings import Instance, SettingsError, instance_settings
-from reconcile_inputs import PASSED_CHECK, sync_user
+from reconcile_inputs import PROVISION_ONLY, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "crm" / "hubspot"
@@ -125,7 +125,7 @@ json.dump(connections, open(path, "w"))
 PY
 }
 """
-    + PASSED_CHECK
+    + PROVISION_ONLY
 )
 
 

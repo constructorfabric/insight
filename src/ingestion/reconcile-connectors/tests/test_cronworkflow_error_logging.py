@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import PASSED_CHECK
+from reconcile_inputs import PROVISION_ONLY
 
 ROOT = Path(__file__).resolve().parents[1]
 REASON = "example renderer refused the schedule"
@@ -40,7 +40,7 @@ kubectl() {
   printf '{"stringData": {}}'
 }
 """
-    + PASSED_CHECK
+    + PROVISION_ONLY
 )
 
 

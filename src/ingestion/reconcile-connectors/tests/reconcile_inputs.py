@@ -106,19 +106,13 @@ def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
     return f"{connector}-{key}-sync"
 
 
-#: Bash stubs for a passed check, a free lock and a result nobody reads. Tests of
-#: the provisioning after the check use them; tests/test_instance_run.py tests
-#: those steps.
-PASSED_CHECK = """
+PROVISION_ONLY = """
 reconcile_check_instance() { printf 'passed\\n'; }
 reconcile_lock_instance() { :; }
 reconcile_unlock_instance() { :; }
 _reconcile_end_instance() { cat >/dev/null; }
 """
 
-#: Bash stub for the Secrets that a removal reads again under the instance lock:
-#: no Secret names the instance. tests/test_tenants_reconcile_apart.py tests
-#: that read.
 SECRETS_STILL_GONE = """
 disc_load_instances() { :; }
 """

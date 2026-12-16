@@ -1,11 +1,3 @@
-"""A reconcile run for one instance: check, lock, revision, provision, result.
-
-Drives `_reconcile_one_connector` with Airbyte, the cluster and the ledger as
-fakes. Each fake writes one line per effect to a calls file.
-
-Run: pytest src/ingestion/reconcile-connectors/tests
-"""
-
 from __future__ import annotations
 
 import json
@@ -106,13 +98,14 @@ class Run:
     def fail(self, name: str, rc: int) -> None:
         (self.state / name).write_text(str(rc))
 
-    def __call__(self, source_id: str = "main", dry_run: bool = False) -> tuple[int, list[str]]:
+    def __call__(self, source_id: str = "main", dry_run: bool = False, stubs: str = "") -> tuple[int, list[str]]:
         script = f"""
         export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(self.root))}
         export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_TENANT_ID={TENANT}
         {"export RECONCILE_DRY_RUN=1" if dry_run else ""}
         source "{ROOT}/lib/reconcile.sh"
         {HARNESS}
+        {stubs}
         _reconcile_one_connector example-connector {shlex.quote(str(self.root))} 1 nocode '' '' \\
           bronze_example main example-secret {CFG_HASH} 0 1 example-connector {shlex.quote(source_id)}
         """
@@ -211,6 +204,16 @@ def test_a_changed_config_is_checked_again(run: Run) -> None:
     _, calls = run(source_id="")
 
     assert calls[0] == "CHECK"
+
+
+def test_a_result_the_ledger_did_not_take_leaves_the_label_for_the_next_tick(run: Run) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow("4700")
+
+    code, calls = run(source_id="", stubs="sweep_record_result() { cat >/dev/null; return 1; }")
+
+    assert code == 0
+    assert not [call for call in calls if call.startswith("LABEL")]
 
 
 def test_a_failed_provisioning_records_a_failure_and_clears_the_applied_revision(run: Run) -> None:

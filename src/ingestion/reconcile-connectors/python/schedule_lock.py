@@ -5,18 +5,13 @@ import os
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
 from uuid import UUID
 
+import pymysql
 from read_connector_schedules import ScheduleReadError
 from schedule_database import connect, install_tenant
 
-if TYPE_CHECKING:
-    import pymysql
-
 LOCK_TIMEOUT_SECS = 60
-#: The MariaDB session of the lease that a reconcile run holds (`hold`). Its
-#: child processes run under that lock and must not wait for it.
 PARENT_SESSION_ENV = "RECONCILE_INSTANCE_LOCK_SESSION"
 BUSY_EXIT = 3
 
@@ -87,7 +82,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return hold(os.environ, args.connector, args.source_id)
-    except Exception as error:
+    except (KeyError, OSError, ValueError, pymysql.MySQLError) as error:
         print(f"The instance lock lease failed: {type(error).__name__}", file=sys.stderr)
         return 1
 

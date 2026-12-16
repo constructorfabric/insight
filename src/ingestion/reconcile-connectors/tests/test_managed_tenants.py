@@ -1,8 +1,3 @@
-"""The tenants that a full tick visits although no Secret names them.
-
-Run: pytest src/ingestion/reconcile-connectors/tests
-"""
-
 from __future__ import annotations
 
 import io

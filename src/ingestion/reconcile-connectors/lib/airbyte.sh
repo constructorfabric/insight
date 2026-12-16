@@ -214,8 +214,8 @@ ab__destination_write() {
 
 # ---------------------------------------------------------------------------
 # ab_check_source <workspace_id> <definition_id> <config_file>
-# Asks Airbyte to check a source config. The call creates no source and answers
-# when the check pod ends. Prints the verdict of python/instance_result.py:
+# The call creates no source and answers when the check pod ends. Prints the
+# verdict of python/instance_result.py:
 # `passed`, or `failed<TAB><reason>`.
 # ---------------------------------------------------------------------------
 AB_CHECK_TIMEOUT_SECS=300

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from reconcile_inputs import PASSED_CHECK, cron_workflow_name
+from reconcile_inputs import PROVISION_ONLY, cron_workflow_name
 
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = json.loads((ROOT / "testdata" / "object-names.json").read_text(encoding="utf-8"))
@@ -130,7 +130,7 @@ ab_delete_source() { python3 "$FAKE_AIRBYTE" delete-source "$1"; }
 reconcile_sources() { python3 "$FAKE_AIRBYTE" source "$5" "$2" "$4"; }
 reconcile_connections() { python3 "$FAKE_AIRBYTE" connection "$2" "$5-conn"; }
 """
-    + PASSED_CHECK
+    + PROVISION_ONLY
 )
 
 
@@ -434,8 +434,6 @@ def test_a_run_for_one_instance_tells_source_ids_apart_as_text(install: Install,
     assert cron_workflow_name("jira", TENANT, gone) not in install.schedules()
 
 
-#: The Secret of a new instance appears after the plan, while a run for that
-#: instance holds the lock (spec 7.1, Revision).
 APPEARS_UNDER_THE_LOCK = r"""
 reconcile_lock_instance() { [[ ! -f "$SECRETS.next" ]] || mv "$SECRETS.next" "$SECRETS"; }
 """
