@@ -96,7 +96,7 @@ fn only_the_fields_of_the_catalog_entry_are_accepted() -> R {
     raw.insert("insight_tenant_id".to_owned(), json!("0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"));
     raw.insert("example_unknown".to_owned(), json!("x"));
 
-    assert_eq!(problems(&raw)?, ["fields.example_unknown", "fields.insight_tenant_id"]);
+    assert_eq!(problems(&raw)?, ["example_unknown", "insight_tenant_id"]);
     Ok(())
 }
 
@@ -109,7 +109,7 @@ fn a_required_field_must_be_present_and_not_empty() -> R {
 
     assert_eq!(
         problems(&raw)?,
-        ["fields.example_organizations", "fields.example_token", "fields.example_url"]
+        ["example_organizations", "example_token", "example_url"]
     );
     Ok(())
 }
@@ -129,12 +129,12 @@ fn each_field_must_have_its_declared_type() -> R {
     assert_eq!(
         problems(&raw)?,
         [
-            "fields.example_organizations",
-            "fields.example_page_size",
-            "fields.example_project_ids",
-            "fields.example_start_date",
-            "fields.example_token",
-            "fields.example_use_tls",
+            "example_organizations",
+            "example_page_size",
+            "example_project_ids",
+            "example_start_date",
+            "example_token",
+            "example_use_tls",
         ]
     );
     Ok(())
@@ -153,7 +153,7 @@ fn a_pattern_a_date_format_and_a_network_address_are_checked() -> R {
         let mut raw = complete();
         raw.insert(key.to_owned(), value.clone());
 
-        assert_eq!(problems(&raw)?, [format!("fields.{key}")], "{key}={value}");
+        assert_eq!(problems(&raw)?, [format!("{key}")], "{key}={value}");
     }
     Ok(())
 }
@@ -246,7 +246,7 @@ fn a_cleared_required_secret_is_refused() -> R {
 
     let merged = stored.merged(&entry, &form(json!({"example_token": null})));
 
-    assert_eq!(problems(&merged)?, ["fields.example_token"]);
+    assert_eq!(problems(&merged)?, ["example_token"]);
     Ok(())
 }
 

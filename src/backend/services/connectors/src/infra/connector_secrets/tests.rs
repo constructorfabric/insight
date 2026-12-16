@@ -1,0 +1,197 @@
+use chrono::{TimeZone, Utc};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use super::secret;
+use crate::domain::connector_catalog::load;
+use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Write};
+use crate::domain::connector_instances::{DisplayName, Fields, ManagedBy, SecretData};
+use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::infra::connector_secrets_stub::SecretsStub;
+
+type R = Result<(), Box<dyn std::error::Error>>;
+
+const AUTHOR: &str = "00000000-0000-4000-8000-000000000001";
+
+fn tenant(id: u128) -> Result<Tenant, &'static str> {
+    Tenant::parse(Uuid::from_u128(id)).ok_or("tenant")
+}
+
+fn github_data() -> Result<SecretData, Box<dyn std::error::Error>> {
+    let catalog = load(false)?;
+    let entry = catalog.entry("github").ok_or("github")?;
+    let form = json!({
+        "github_token": "example-github-token",
+        "github_organizations": ["example-org"],
+        "github_start_date": "2026-01-15",
+    });
+    let form = form.as_object().ok_or("form")?;
+    Ok(Fields::validate(entry, form).map_err(|v| format!("{v:?}"))?.encode())
+}
+
+async fn write(
+    store: &dyn ConnectorStore,
+    tenant: Tenant,
+    instance: &Instance,
+    data: &SecretData,
+) -> Result<crate::domain::connector_instances::store::Stored, StoreError> {
+    let display_name = DisplayName::parse("Example").ok_or(StoreError::NotFound)?;
+    store
+        .create(&Write {
+            tenant,
+            instance,
+            display_name: &display_name,
+            data,
+            created_by: AUTHOR,
+            author: AUTHOR,
+            at: Utc::now(),
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_stored_instance_is_found_only_in_its_own_tenant() -> R {
+    let stub = SecretsStub::start().await?;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+
+    let created = write(&store, owner, &instance, &github_data()?).await?;
+
+    assert_eq!(created.managed_by, ManagedBy::ConnectorsApi);
+    assert_eq!(store.list(owner).await?.len(), 1);
+    assert!(store.list(other).await?.is_empty());
+    assert!(store.get(other, &instance).await?.is_none());
+    assert!(store.get(owner, &instance).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_secret_of_one_name_is_refused() -> R {
+    let stub = SecretsStub::start().await?;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    write(&store, tenant(1)?, &instance, &github_data()?).await?;
+
+    let again = write(&store, tenant(1)?, &instance, &github_data()?).await;
+
+    assert!(matches!(again, Err(StoreError::NameInUse)), "{again:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_or_a_delete_needs_the_current_revision() -> R {
+    let stub = SecretsStub::start().await?;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let owner = tenant(1)?;
+    let data = github_data()?;
+    let created = write(&store, owner, &instance, &data).await?;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let change = Write {
+        tenant: owner,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
+
+    let changed = store.update(&change, &created.revision).await?;
+    let stale_change = store.update(&change, &created.revision).await;
+    let stale_delete = store.delete(owner, &instance, &created.revision).await;
+    store.delete(owner, &instance, &changed.revision).await?;
+
+    assert_eq!(changed.display_name, "Renamed");
+    assert_ne!(changed.revision, created.revision);
+    assert!(matches!(stale_change, Err(StoreError::Stale)), "{stale_change:?}");
+    assert!(matches!(stale_delete, Err(StoreError::Stale)), "{stale_delete:?}");
+    assert!(stub.secrets().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_secret_that_the_service_did_not_write_is_an_operator_instance() -> R {
+    let stub = SecretsStub::start().await?;
+    let owner = tenant(1)?;
+    stub.put_secret(json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": "insight-jira-main",
+            "labels": {"app.kubernetes.io/part-of": "insight", "insight.cyberfabric.com/tenant": owner.to_string()},
+            "annotations": {"insight.cyberfabric.com/connector": "jira"}
+        },
+        "data": {}
+    }))
+    .await;
+
+    let listed = stub.store().list(owner).await?;
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].managed_by, ManagedBy::Operator);
+    assert!(listed[0].instance.matches("jira", "main"));
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct Vector {
+    case: String,
+    tenant: String,
+    connector: String,
+    source_id: String,
+    fields: Map<String, Value>,
+    secret: Value,
+}
+
+fn vectors() -> serde_json::Result<Vec<Vector>> {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/connector-secrets.json"
+    )))
+}
+
+fn subset(expected: &Value, actual: &Value) -> bool {
+    expected
+        .as_object()
+        .is_some_and(|expected| expected.iter().all(|(key, value)| actual.get(key) == Some(value)))
+}
+
+#[test]
+fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
+    let catalog = load(false)?;
+    for vector in vectors()? {
+        let entry = catalog.entry(&vector.connector).ok_or(vector.case.clone())?;
+        let data = Fields::validate(entry, &vector.fields)
+            .map_err(|violations| format!("{}: {violations:?}", vector.case))?
+            .encode();
+        let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
+        let instance = Instance::parse(&vector.connector, &vector.source_id)?;
+        let display_name = DisplayName::parse("Example").ok_or("display name")?;
+
+        let written = serde_json::to_value(secret(&Write {
+            tenant,
+            instance: &instance,
+            display_name: &display_name,
+            data: &data,
+            created_by: "00000000-0000-4000-8000-000000000001",
+            author: "00000000-0000-4000-8000-000000000001",
+            at: Utc.with_ymd_and_hms(2026, 12, 16, 10, 0, 0).single().ok_or("time")?,
+        }))?;
+
+        let expected = &vector.secret;
+        assert_eq!(written["data"], expected["data"], "{}", vector.case);
+        assert_eq!(written["type"], expected["type"], "{}", vector.case);
+        assert_eq!(written["metadata"]["name"], expected["metadata"]["name"], "{}", vector.case);
+        for part in ["labels", "annotations"] {
+            assert!(
+                subset(&expected["metadata"][part], &written["metadata"][part]),
+                "{}: {part} {}",
+                vector.case,
+                written["metadata"][part]
+            );
+        }
+    }
+    Ok(())
+}

@@ -62,6 +62,19 @@ pub(crate) enum Network {
     Host,
 }
 
+impl ConnectorCatalog {
+    pub(crate) fn entry(&self, name: &str) -> Option<&CatalogEntry> {
+        self.connectors.iter().find(|entry| entry.name == name)
+    }
+
+    /// The entry that lists `bundled` among the connectors it brings.
+    pub(crate) fn main_of(&self, bundled: &str) -> Option<&CatalogEntry> {
+        self.connectors
+            .iter()
+            .find(|entry| entry.bundled_connectors.iter().any(|name| name == bundled))
+    }
+}
+
 pub(crate) fn load(show_mock: bool) -> serde_json::Result<ConnectorCatalog> {
     let mut catalog: ConnectorCatalog = serde_json::from_str(EMBEDDED)?;
     if !show_mock {

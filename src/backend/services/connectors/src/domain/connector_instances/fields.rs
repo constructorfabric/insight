@@ -50,7 +50,7 @@ impl Fields {
         let mut violations: Vec<Violation> = raw
             .keys()
             .filter(|key| !entry.fields.iter().any(|field| &field.key == *key))
-            .map(|key| Violation::new(path(key), UNKNOWN))
+            .map(|key| Violation::new(key.clone(), UNKNOWN))
             .collect();
         let mut fields = BTreeMap::new();
         for field in &entry.fields {
@@ -59,9 +59,9 @@ impl Fields {
                 Ok(Some(value)) => {
                     fields.insert(field.key.clone(), value);
                 }
-                Ok(None) if field.required => violations.push(Violation::new(path(&field.key), REQUIRED)),
+                Ok(None) if field.required => violations.push(Violation::new(field.key.clone(), REQUIRED)),
                 Ok(None) => {}
-                Err(problem) => violations.push(Violation::new(path(&field.key), problem)),
+                Err(problem) => violations.push(Violation::new(field.key.clone(), problem)),
             }
         }
         if violations.is_empty() {
@@ -143,10 +143,6 @@ impl StoredData {
         }
         merged
     }
-}
-
-fn path(key: &str) -> String {
-    format!("fields.{key}")
 }
 
 fn parse(field: &CatalogField, value: &Value) -> Result<Option<FieldValue>, &'static str> {
