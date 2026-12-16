@@ -12,10 +12,12 @@ export function CopyValueButton({
   copyLabel = "Copy",
   copiedLabel = "Copied",
   errorMessage = "Unable to copy",
+  label,
   className,
 }: {
   value: string;
   title?: string;
+  label?: string;
   copyLabel?: string;
   copiedLabel?: string;
   errorMessage?: string;
@@ -49,19 +51,21 @@ export function CopyValueButton({
   return (
     <Button
       type="button"
-      variant="ghost"
       size="sm"
       className={cn(
         "shrink-0",
         className,
       )}
-      aria-label={copied ? copiedLabel : `${copyLabel} ${value}`}
-      title={copied ? copiedLabel : (title ?? copyLabel)}
+      variant={label ? "outline" : "ghost"}
+      aria-label={label ? undefined : copied ? copiedLabel : `${copyLabel} ${value}`}
+      title={label ? undefined : copied ? copiedLabel : (title ?? copyLabel)}
       onClick={(event) => {
         event.stopPropagation();
         void copyValue();
       }}
       icon={copied ? <Check /> : <Copy />}
-    />
+    >
+      {label ? (copied ? copiedLabel : label) : null}
+    </Button>
   );
 }

@@ -5,7 +5,7 @@ vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth: vi.fn() }));
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
 import {
-  bindAccount,
+  bindAccounts,
   detachAccount,
   getAccountBinding,
   getAttention,
@@ -426,10 +426,10 @@ describe("correction verbs", () => {
     items: [{ ...ACCOUNT, account_id: "dev-42", outcome: "applied" }],
   };
 
-  it("bind wraps the single account into the bulk wire shape", async () => {
+  it("bind sends every binding in one call", async () => {
     mockFetch.mockResolvedValueOnce(response(OK));
 
-    await bindAccount({ account: ACCOUNT, person_id: "p-1" });
+    await bindAccounts({ bindings: [{ account: ACCOUNT, person_id: "p-1" }] });
 
     const [url, init] = mockFetch.mock.calls[0];
     expect(url).toBe("/api/identity/v1/resolution/bind");
@@ -466,7 +466,7 @@ describe("correction verbs", () => {
     mockFetch.mockResolvedValueOnce(response({ applied: 0 } as never));
 
     await expect(
-      bindAccount({ account: ACCOUNT, person_id: "p-1" })
+      bindAccounts({ bindings: [{ account: ACCOUNT, person_id: "p-1" }] })
     ).rejects.toMatchObject({
       body: { error: "malformed_correction" },
     });

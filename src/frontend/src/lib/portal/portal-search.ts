@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import type { OwnedFilter } from "@/api/custom-client";
 import { parseISOCalendarDate, validateDateRange } from "@/api/period-to-date-range";
 import { isRangeToken } from "@/lib/custom/time-range";
+import { parseReviewKind, type ReviewKind } from "@/lib/identities/review-kinds";
 import { formatSources, parseSources } from "@/lib/identities/sources";
 import { asTeamTimeWeeks, type TeamTimeWeeks } from "@/lib/portal/metrics-team-time";
 import type { PeriodValue } from "@/types/insight";
@@ -26,6 +27,7 @@ export interface IdentitiesSearch {
   src?: string;
   person?: string;
   find?: string;
+  kind?: Exclude<ReviewKind, "all">;
 }
 
 export interface MetricsViewSearch {
@@ -127,7 +129,13 @@ export function validateIdentitiesSearch(raw: Record<string, unknown>): Identiti
     ),
     person: str(raw.person)?.toLowerCase(),
     find: str(raw.find),
+    kind: reviewKindParam(str(raw.kind)),
   };
+}
+
+function reviewKindParam(value: string | undefined): IdentitiesSearch["kind"] {
+  const kind = parseReviewKind(value);
+  return kind === "all" ? undefined : kind;
 }
 
 export function validateMetricsViewSearch(raw: Record<string, unknown>): MetricsViewSearch {

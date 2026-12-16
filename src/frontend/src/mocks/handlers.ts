@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { AppliedSchedule } from "@/api/connector-health-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { FEEDBACK_MESSAGE_MAX } from "@/api/feedback-client";
+import type { PersonSummary } from "@/api/identity-client";
 import type { MetricDrilldownRequest } from "@/api/metric-drilldown-client";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { isPersonId } from "@/lib/metrics/entity";
@@ -21,50 +22,55 @@ import {
 } from "./metric-drilldown-factory";
 import { buildMetricResultsResponse } from "./metric-results-factory";
 import { buildIngestionIntensity } from "./ingestion-factory";
+import { mockPeople } from "./identity-accounts";
+import { identityHandlers } from "./identity-handlers";
+import { rosterFacts, rosterPeople } from "./identity-seed";
+import { pageOf } from "./paging";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
 
 const defaultPerson = PEOPLE[0];
 
-function peopleItem(person: (typeof PEOPLE)[number]) {
-  const [firstName, ...lastName] = person.name.split(" ");
+function peopleItem(person: PersonSummary) {
+  const rostered = rosterFacts(person.person_id);
+  const name = person.display_name ?? "";
+  const [firstName, ...lastName] = name.split(" ");
+  const attributes = {
+    department: rostered?.department,
+    division: rostered?.department,
+    job_title: person.job_title ?? undefined,
+    status: "Active",
+  };
   return {
     person_id: person.person_id,
-    display_name: person.name,
-    first_name: firstName ?? null,
+    display_name: person.display_name ?? null,
+    first_name: firstName || null,
     last_name: lastName.join(" ") || null,
     username: null,
-    email: person.email,
-    attributes: {
-      department: person.department,
-      division: person.department,
-      job_title: person.role,
-      status: "Active",
-    },
-    manager_person_id: person.supervisor_person_id,
+    email: person.email ?? null,
+    attributes: Object.fromEntries(
+      Object.entries(attributes).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined
+      )
+    ),
+    manager_person_id: rostered?.supervisor_person_id ?? null,
     manager_name:
-      PEOPLE.find((p) => p.person_id === person.supervisor_person_id)?.name ??
-      null,
+      PEOPLE.find((p) => p.person_id === rostered?.supervisor_person_id)
+        ?.name ?? null,
   };
 }
 
-const MOCK_PAGE_SIZE = 8;
+// INVARIANT: the shell reads the session person on every page, so a merge in the identity mock
+// must not take it away.
+function sessionPerson(personId: string): PersonSummary | undefined {
+  return personId === MOCK_SESSION.user.toLowerCase()
+    ? rosterPeople().get(MOCK_SESSION.user)
+    : undefined;
+}
 
-const DECIDED_MOCK_ACCOUNTS = new Set<string>();
-
-function pageOf<T>(items: T[], params: URLSearchParams, query: string) {
-  const limit = Math.min(Number(params.get("limit") ?? 20), MOCK_PAGE_SIZE);
-  const cursor = params.get("cursor");
-  const decoded = cursor ? JSON.parse(atob(cursor)) : null;
-  const offset = decoded?.q === query ? Number(decoded.at) : 0;
-
-  const slice = items.slice(offset, offset + limit);
-  const next = offset + slice.length;
-  const more = next < items.length;
-
-  return {
-    items: slice,
-    next_cursor: more ? btoa(JSON.stringify({ q: query, at: next })) : null,
-  };
+function personText(person: PersonSummary): string[] {
+  return [person.display_name, person.email, person.job_title].flatMap(
+    (value) => (value ? [value.toLowerCase()] : [])
+  );
 }
 
 const MOCK_SESSION = {
@@ -86,8 +92,6 @@ function mockSessionTiming(): { expires_at: number; refresh_at: number } {
     refresh_at: expiresAt - MOCK_REFRESH_LEAD_SECS,
   };
 }
-
-const HELD_BY = "2517cd48-4961-52b3-a401-b0e5a03858a4";
 
 const AI_BASE = "/api/analytics/v1/ai";
 
@@ -233,149 +237,20 @@ export const handlers = [
   http.get("/api/analytics/v1/metric-definitions", () =>
     HttpResponse.json({ metrics: buildMetricDefinitions() })
   ),
-  http.get(
-    "/api/identity/v1/resolution/accounts/:source/:sourceId/:accountId",
-    ({ params }) => {
-      if (params.accountId === "874") {
-        const minted = {
-          person_id: "01900000-0000-7000-8000-0000000000d0",
-          display_name: "Ravi Menon",
-          job_title: "Facilities Lead",
-        };
-        return HttpResponse.json({
-          source: params.source,
-          source_id: params.sourceId,
-          account_id: params.accountId,
-          person_id: minted.person_id,
-          history: [
-            {
-              person_id: minted.person_id,
-              person: minted,
-              author_person_id: "00000000-0000-0000-0000-000000000000",
-              by_operator: false,
-              reason: "roster-mint",
-              recorded_at: "2026-08-14T06:30:00.000000",
-            },
-          ],
-          operations: [],
-        });
-      }
-      if (params.accountId === "gh-main" || params.accountId === "gl-alt") {
-        return HttpResponse.json({
-          source: params.source,
-          source_id: params.sourceId,
-          account_id: params.accountId,
-          person_id: HELD_BY,
-          history: [
-            {
-              person_id: HELD_BY,
-              author_person_id: "00000000-0000-0000-0000-000000000000",
-              by_operator: params.accountId === "gl-alt",
-              reason: "seed",
-              recorded_at: "2026-08-14T06:30:00.000000",
-            },
-          ],
-          operations: [],
-        });
-      }
-      if (params.accountId !== "dev-42") {
-        return HttpResponse.json({
-          source: params.source,
-          source_id: params.sourceId,
-          account_id: params.accountId,
-          person_id: null,
-          history: [],
-        });
-      }
-      const [bob, carol] = PEOPLE;
-      return HttpResponse.json({
-        source: params.source,
-        source_id: params.sourceId,
-        account_id: params.accountId,
-        person_id: bob?.person_id,
-        history: [
-          {
-            person_id: bob?.person_id,
-            person: bob
-              ? {
-                  person_id: bob.person_id,
-                  email: bob.email,
-                  display_name: bob.name,
-                  job_title: bob.role,
-                }
-              : null,
-            author_person_id: carol?.person_id,
-            author: carol
-              ? {
-                  person_id: carol.person_id,
-                  email: carol.email,
-                  display_name: carol.name,
-                  job_title: carol.role,
-                }
-              : null,
-            by_operator: true,
-            reason: "operator-bind",
-            recorded_at: "2026-08-01T10:15:00.000000",
-          },
-          {
-            person_id: carol?.person_id,
-            author_person_id: "00000000-0000-0000-0000-000000000000",
-            by_operator: false,
-            reason: "",
-            recorded_at: "2026-07-15T08:00:00.000000",
-          },
-          {
-            person_id: carol?.person_id,
-            author_person_id: "00000000-0000-0000-0000-000000000000",
-            by_operator: false,
-            reason: "login-bootstrap",
-            recorded_at: "2026-07-01T06:30:00.000000",
-          },
-        ],
-        operations: [
-          {
-            operation_id: "01900000-0000-7000-8000-0000000000f1",
-            verb: "operator-bind",
-            author_person_id: carol?.person_id,
-            author: carol
-              ? {
-                  person_id: carol.person_id,
-                  email: carol.email,
-                  display_name: carol.name,
-                  job_title: carol.role,
-                }
-              : null,
-            comment:
-              "Checked with HR — same person, the chat handle is theirs.",
-            accounts_touched: 3,
-            outcome: "applied",
-            recorded_at: "2026-08-01T10:15:00.000000",
-          },
-        ],
-      });
-    }
-  ),
+  ...identityHandlers,
   http.get("/api/identity/v1/persons", ({ request }) => {
     const params = new URL(request.url).searchParams;
     const q = params.get("q")?.trim() ?? "";
     const terms = q ? q.toLowerCase().split(/\s+/) : [];
-    const items = PEOPLE.filter((p) =>
-      terms.every((term) =>
-        isPersonId(term)
-          ? p.person_id.toLowerCase() === term
-          : [p.name, p.email, p.role].some((v) =>
-              v.toLowerCase().includes(term)
-            )
+    const items = mockPeople()
+      .filter((person) =>
+        terms.every((term) =>
+          isPersonId(term)
+            ? person.person_id.toLowerCase() === term
+            : personText(person).some((value) => value.includes(term))
+        )
       )
-    )
-      .map((p) => ({
-        person_id: p.person_id,
-        email: p.email,
-        username: null,
-        display_name: p.name,
-        job_title: p.role,
-        status: "active",
-      }))
+      .map((person) => ({ username: null, status: "active", ...person }))
       .sort((left, right) =>
         (left.display_name ?? "").localeCompare(right.display_name ?? "")
       );
@@ -405,24 +280,29 @@ export const handlers = [
     const params = new URL(request.url).searchParams;
     const q = params.get("q")?.trim().toLowerCase() ?? "";
     const terms = q ? q.split(/\s+/) : [];
-    const items = PEOPLE.filter((person) =>
-      terms.every((term) =>
-        [person.name, person.email, person.role, person.department].some(
-          (value) => value.toLowerCase().includes(term)
+    const items = mockPeople()
+      .map(peopleItem)
+      .filter((person) =>
+        terms.every((term) =>
+          [
+            person.display_name,
+            person.email,
+            person.attributes.job_title,
+            person.attributes.department,
+          ].some((value) => value?.toLowerCase().includes(term))
         )
       )
-    )
-      .map(peopleItem)
       .sort((left, right) =>
-        left.display_name.localeCompare(right.display_name)
+        (left.display_name ?? "").localeCompare(right.display_name ?? "")
       );
     return HttpResponse.json(pageOf(items, params, q));
   }),
   http.get("/api/identity/v1/people/:personId", ({ params }) => {
     const personId = String(params.personId).toLowerCase();
-    const person = PEOPLE.find(
-      (candidate) => candidate.person_id.toLowerCase() === personId
-    );
+    const person =
+      mockPeople().find(
+        (candidate) => candidate.person_id.toLowerCase() === personId
+      ) ?? sessionPerson(personId);
     return person
       ? HttpResponse.json(peopleItem(person))
       : HttpResponse.json(
@@ -484,306 +364,6 @@ export const handlers = [
       { type: "urn:insight:error:person_role_not_found" },
       { status: 404 }
     );
-  }),
-  http.get("/api/identity/v1/resolution/accounts", ({ request }) => {
-    const params = new URL(request.url).searchParams;
-    const q = params.get("q")?.trim() ?? "";
-    const needle = q.toLowerCase();
-    const picked = (params.get("source") ?? "").split(",").filter(Boolean);
-    const card = (p: (typeof PEOPLE)[number]) => ({
-      person_id: p.person_id,
-      email: p.email,
-      display_name: p.name,
-      job_title: p.role,
-    });
-    const bound = PEOPLE.map((p, index) => ({
-      source: index % 2 === 0 ? "github" : "gitlab",
-      source_id: "01900000-0000-7000-8000-00000000aa01",
-      account_id: `acct-${index + 1}`,
-      email: p.email,
-      username: null,
-      display_name: p.name,
-      person: card(p),
-      bound_by_operator: index % 3 === 0,
-    }));
-    const [, , alice, david] = PEOPLE;
-    const unbound = [
-      {
-        source: "gitlab-commit-email",
-        source_id: "01900000-0000-7000-8000-00000000aa04",
-        account_id: "david.liu@example.com",
-        email: "david.liu@example.com",
-        username: null,
-        display_name: null,
-        person: null,
-        address_holder: david ? card(david) : null,
-        bound_by_operator: false,
-      },
-      {
-        source: "gitlab",
-        source_id: "01900000-0000-7000-8000-00000000aa02",
-        account_id: "a.kim",
-        email: alice?.email ?? "alice.kim@example.com",
-        username: null,
-        display_name: null,
-        person: null,
-        address_holder: alice ? card(alice) : null,
-        bound_by_operator: false,
-      },
-      {
-        source: "github",
-        source_id: "01900000-0000-7000-8000-00000000aa01",
-        account_id: "dev-42",
-        email: "dev42@example.com",
-        username: "dev42",
-        display_name: null,
-        person: null,
-        bound_by_operator: false,
-      },
-      {
-        source: "github",
-        source_id: "01900000-0000-7000-8000-00000000aa01",
-        account_id: "ci-runner-3",
-        email: null,
-        username: "ci-runner-3",
-        display_name: null,
-        person: null,
-        excluded: true,
-        bound_by_operator: true,
-      },
-    ];
-    const items = [...bound, ...unbound]
-      .filter(
-        (item) =>
-          !needle ||
-          [item.display_name, item.email, item.account_id].some((v) =>
-            v?.toLowerCase().includes(needle)
-          )
-      )
-      .filter((item) => picked.length === 0 || picked.includes(item.source));
-    items.sort((left, right) =>
-      (left.email ?? left.account_id).localeCompare(
-        right.email ?? right.account_id
-      )
-    );
-    return HttpResponse.json(pageOf(items, params, q));
-  }),
-  http.get("/api/identity/v1/resolution/sources", () =>
-    HttpResponse.json({
-      items: ["github", "gitlab", "gitlab-commit-email", "hr"],
-    })
-  ),
-  http.get(
-    "/api/identity/v1/resolution/persons/:personId/accounts",
-    ({ params }) =>
-      HttpResponse.json({
-        person_id: params.personId,
-        accounts: [
-          {
-            source: "github",
-            source_id: "01900000-0000-7000-8000-00000000aa01",
-            account_id: "gh-main",
-            email: "main@example.com",
-            username: "gh-main",
-            bound_by_operator: false,
-          },
-          {
-            source: "gitlab",
-            source_id: "01900000-0000-7000-8000-00000000aa02",
-            account_id: "gl-alt",
-            email: null,
-            username: "gl-alt",
-            bound_by_operator: true,
-          },
-        ],
-      })
-  ),
-  ...["bind", "merge", "detach", "exclude"].map((verb) =>
-    http.post(`/api/identity/v1/resolution/${verb}`, async ({ request }) => {
-      type WireAccount = { source: string; source_id: string; id: string };
-      const body = (await request.json().catch(() => null)) as {
-        account?: WireAccount;
-        bindings?: Array<{ account: WireAccount }>;
-      } | null;
-      const decided: WireAccount[] =
-        verb === "bind"
-          ? (body?.bindings ?? []).map((binding) => binding.account)
-          : verb === "merge" || !body?.account
-            ? []
-            : [body.account];
-      for (const account of decided) {
-        DECIDED_MOCK_ACCOUNTS.add(
-          `${account.source}|${account.source_id}|${account.id}`
-        );
-      }
-      const named =
-        verb === "merge"
-          ? [
-              {
-                source: "github",
-                source_id: "01900000-0000-7000-8000-00000000aa01",
-                id: "dev-42",
-              },
-            ]
-          : decided;
-      return HttpResponse.json({
-        applied: named.length,
-        already_decided: 0,
-        items: named.map((account) => ({
-          source: account.source,
-          source_id: account.source_id,
-          account_id: account.id,
-          outcome: "applied",
-        })),
-        ...(verb === "detach"
-          ? { new_person_id: "01900000-0000-7000-8000-00000000dead" }
-          : {}),
-      });
-    })
-  ),
-  http.get("/api/identity/v1/resolution/attention", ({ request }) => {
-    const params = new URL(request.url).searchParams;
-    const picked = (params.get("source") ?? "").split(",").filter(Boolean);
-    const kinds = (params.get("kind") ?? "").split(",").filter(Boolean);
-    const [bob, carol, alice] = PEOPLE;
-    const card = (p: (typeof PEOPLE)[number], extra?: object) => ({
-      person_id: p.person_id,
-      email: p.email,
-      username: null,
-      display_name: p.name,
-      job_title: p.role ?? null,
-      status: "active",
-      ...extra,
-    });
-    const queue = [
-      {
-        kind: "contested",
-        source: "github",
-        source_id: "01900000-0000-7000-8000-00000000aa01",
-        account_id: "dev-42",
-        email: "dev42@example.com",
-        username: "dev42",
-        bound_to: null,
-        candidates: [card(bob), card(carol)],
-      },
-      {
-        kind: "binding_conflict",
-        source: "gitlab",
-        source_id: "01900000-0000-7000-8000-00000000aa02",
-        account_id: "a.kim",
-        email: alice?.email ?? "alice.kim@example.com",
-        username: null,
-        bound_to: alice?.person_id,
-        candidates: [card(alice)],
-      },
-      {
-        kind: "no_evidence",
-        source: "github",
-        source_id: "01900000-0000-7000-8000-00000000aa01",
-        account_id: "ci-bot-7",
-        email: null,
-        username: "ci-bot-7",
-        candidates: [],
-      },
-      {
-        kind: "provisioned_at_login",
-        source: "github",
-        source_id: "01900000-0000-7000-8000-00000000aa01",
-        account_id: "new-joiner",
-        email: null,
-        username: "new-joiner",
-        bound_to: carol?.person_id,
-        candidates: [card(carol, { provisional: true })],
-      },
-      {
-        kind: "minted_from_roster",
-        source: "hr",
-        source_id: "01900000-0000-7000-8000-00000000aa03",
-        account_id: "874",
-        email: null,
-        username: null,
-        display_name: "Ravi Menon",
-        job_title: "Facilities Lead",
-        department: "Operations",
-        status: "Active",
-        manager_email: "carol.chen@example.com",
-        bound_to: "01900000-0000-7000-8000-0000000000d0",
-        candidates: [
-          {
-            person_id: "01900000-0000-7000-8000-0000000000d0",
-            email: null,
-            username: null,
-            display_name: "Ravi Menon",
-            job_title: "Facilities Lead",
-            status: "active",
-            provisional: true,
-          },
-        ],
-      },
-      {
-        kind: "no_evidence",
-        source: "hr",
-        source_id: "01900000-0000-7000-8000-00000000aa03",
-        account_id: "921",
-        email: null,
-        username: null,
-        display_name: "Nadia Orlov",
-        job_title: "Office Manager",
-        department: "Operations",
-        status: "Inactive",
-        manager_email: "carol.chen@example.com",
-        candidates: [],
-      },
-      {
-        kind: "no_source_id",
-        source: "gitlab",
-        source_id: "01900000-0000-7000-8000-00000000aa02",
-        account_id: "pm.lee",
-        email: "pm.lee@example.com",
-        username: null,
-        candidates: [],
-      },
-      {
-        kind: "contested",
-        source: "gitlab",
-        source_id: "01900000-0000-7000-8000-00000000aa02",
-        account_id: "shared-ci",
-        email: "shared.ci@example.com",
-        username: "shared-ci",
-        bound_to: null,
-        candidates: [card(alice), card(carol)],
-      },
-      {
-        kind: "no_evidence",
-        source: "gitlab",
-        source_id: "01900000-0000-7000-8000-00000000aa02",
-        account_id: "build-agent",
-        email: null,
-        username: "build-agent",
-        candidates: [],
-      },
-    ]
-      .filter((item) => picked.length === 0 || picked.includes(item.source))
-      .filter((item) => kinds.length === 0 || kinds.includes(item.kind))
-      .filter(
-        (item) =>
-          !DECIDED_MOCK_ACCOUNTS.has(
-            `${item.source}|${item.source_id}|${item.account_id}`
-          )
-      );
-    return HttpResponse.json({
-      items: queue,
-      rates: {
-        observed: 60,
-        bound: 55,
-        pending: 3,
-        no_source_id: 0,
-        no_evidence: 2,
-        excluded: 1,
-      },
-      truncated: false,
-      items_truncated: false,
-    });
   }),
   http.post("/api/identity/v1/profiles", async ({ request }) => {
     const body = (await request.json().catch(() => null)) as {

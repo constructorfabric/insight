@@ -59,6 +59,7 @@ export default defineConfig([
       "src/components/metric-evidence-people.tsx",
       "src/components/metric-evidence-table.tsx",
       "src/components/portal/usage-table.tsx",
+      "src/components/portal/identities/match-table/index.tsx",
     ],
     rules: {
       "react-hooks/incompatible-library": "off",

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { CorrectionResponse } from "@/api/identity-client";
-import { combineOutcomes, fullyDecided, refusedCount } from "./outcomes";
+import type { AttentionItem, CorrectionResponse } from "@/api/identity-client";
+import {
+  combineOutcomes,
+  dropDecided,
+  fullyDecided,
+  refusedCount,
+} from "./outcomes";
 
 const ACCOUNT = {
   source: "github",
@@ -79,5 +84,56 @@ describe("refusedCount", () => {
     expect(
       refusedCount(answer(["applied", "refused", "already_decided", "refused"])),
     ).toBe(2);
+  });
+});
+
+function item(over: Partial<AttentionItem>): AttentionItem {
+  return {
+    kind: "binding_conflict",
+    source: "github",
+    source_id: "01900000-0000-7000-8000-00000000aa01",
+    account_id: "a1",
+    email: "dev@example.com",
+    username: null,
+    candidates: [],
+    ...over,
+  };
+}
+
+describe("dropDecided", () => {
+  const ref = { source: "github", source_id: "01900000-0000-7000-8000-00000000aa01" };
+
+  it("removes the accounts the server reported as decided", () => {
+    const items = [item({ account_id: "a1" }), item({ account_id: "a2" })];
+
+    const left = dropDecided(items, [
+      { ...ref, account_id: "a1", outcome: "applied" },
+    ]);
+
+    expect(left.map((i) => i.account_id)).toEqual(["a2"]);
+  });
+
+  it("treats an already-decided account as decided too", () => {
+    const items = [item({ account_id: "a1" })];
+
+    expect(
+      dropDecided(items, [{ ...ref, account_id: "a1", outcome: "already_decided" }]),
+    ).toHaveLength(0);
+  });
+
+  it("keeps a refused account in the queue", () => {
+    const items = [item({ account_id: "a1" })];
+
+    expect(
+      dropDecided(items, [{ ...ref, account_id: "a1", outcome: "refused" }]),
+    ).toHaveLength(1);
+  });
+
+  it("matches on the whole account triple, not the id alone", () => {
+    const items = [item({ account_id: "a1", source: "gitlab" })];
+
+    expect(
+      dropDecided(items, [{ ...ref, account_id: "a1", outcome: "applied" }]),
+    ).toHaveLength(1);
   });
 });

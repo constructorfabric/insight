@@ -16,7 +16,7 @@ describe("screenLabel", () => {
     ["/people/:id/team/roster", "People › Roster · by role"],
     ["/reports/builder", "Reports › Report builder"],
     ["/manage/usage", "Manage › Platform usage"],
-    ["/manage/identities/person", "Manage › Identities · roles & taxonomy › A person and their accounts"],
+    ["/manage/identities/find", "Manage › Identities · roles & taxonomy › Find"],
     ["/manage/ingestion/bamboohr", "Manage › Ingestion › bamboohr"],
     ["/dashboards", "Dashboards"],
   ])("names %s as %s", (path, label) => {
@@ -67,15 +67,17 @@ describe("screenLabel", () => {
   });
 
   it("names the mode the identities console was opened in", () => {
-    expect(screenLabel("/portal/manage/identities/queue")).toBe(
-      "Manage › Identities · roles & taxonomy › Review queue",
+    expect(screenLabel("/portal/manage/identities/review")).toBe(
+      "Manage › Identities · roles & taxonomy › To review",
     );
-    expect(screenLabel("/portal/manage/identities/person")).toBe(
-      "Manage › Identities · roles & taxonomy › A person and their accounts",
+    expect(screenLabel("/portal/manage/identities/find")).toBe(
+      "Manage › Identities · roles & taxonomy › Find",
     );
-    expect(screenLabel("/portal/manage/identities/accounts")).toBe(
-      "Manage › Identities · roles & taxonomy › An account and whose it is",
-    );
+    for (const old of ["people", "accounts", "person"]) {
+      expect(screenLabel(`/portal/manage/identities/${old}`)).toBe(
+        "Manage › Identities · roles & taxonomy › Find",
+      );
+    }
   });
 
   it("keeps a direction, lens or mode it cannot name rather than inventing one", () => {

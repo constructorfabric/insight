@@ -65,13 +65,13 @@ describe("PersonCell", () => {
       <PersonCell person={person({ display_name: "New Joiner", provisional: true })} />,
     );
 
-    const badge = screen.getByText(/^provisional$/i);
+    const badge = screen.getByText(/^unconfirmed$/i);
     expect(badge).toBeInTheDocument();
     expect(badge).toHaveAttribute("tabindex", "0");
 
     await userEvent.hover(badge);
     expect(
-      await screen.findByText(/created by automation, not confirmed/i),
+      await screen.findByText(/nobody confirmed the person yet/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/first sign-in/i)).not.toBeInTheDocument();
   });

@@ -147,6 +147,7 @@ export interface AccountMatch {
 export interface AccountSearchResponse {
   items: AccountMatch[];
   next_cursor?: string | null;
+  address_holders_withheld?: boolean;
 }
 
 export async function searchAccounts(
@@ -286,17 +287,6 @@ async function postCorrection(
     throw new IdentityApiError(res.status, { error: "malformed_correction" });
   }
   return outcome;
-}
-
-export async function bindAccount(args: {
-  account: WireAccountRef;
-  person_id: string;
-  comment?: string;
-}): Promise<CorrectionResponse> {
-  return postCorrection("bind", {
-    bindings: [{ account: args.account, person_id: args.person_id }],
-    comment: args.comment ?? "",
-  });
 }
 
 export interface WireBinding {

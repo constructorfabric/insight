@@ -1,15 +1,12 @@
 import { Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonCell } from "@/components/portal/person-cell";
-import { personDisplayName } from "@/lib/identities/person-display";
-import { rowActivation } from "@/lib/identities/row-activation";
+import { PersonFace } from "@/components/portal/person-cell";
 import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { Input, Spinner, Card } from "@gears-frontx/ui-kit";
-import { ScrollToEnds } from "@/components/widgets/scroll-to-ends";
+import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
@@ -25,39 +22,27 @@ export function PersonPicker({
   onPick,
   excludeIds = [],
   onlyIds,
-  browseWhenEmpty = false,
-  asSurface = false,
-  initialQuery = "",
-  onSettled,
   source = "identities",
 }: {
   onPick: (person: PersonSummary) => void;
   excludeIds?: string[];
   onlyIds?: ReadonlySet<string>;
-  browseWhenEmpty?: boolean;
-  asSurface?: boolean;
-  initialQuery?: string;
-  onSettled?: (query: string) => void;
   source?: PersonListSource;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState(initialQuery);
-  const debounced = useDebouncedTerms(query, onSettled);
+  const [query, setQuery] = useState("");
+  const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
 
-  const intent = browseWhenEmpty ? "browse" : "match";
-  const asked = listsAnyone(debounced, intent);
-  const list = usePersonList(debounced, intent, source);
+  const asked = listsAnyone(debounced, "match");
+  const list = usePersonList(debounced, "match", source);
 
-  const excluded = new Set(excludeIds);
+  const excluded = new Set(excludeIds.map(normalizePersonId));
+  const offered = (p: PersonSummary) => {
+    const id = normalizePersonId(p.person_id);
+    return !excluded.has(id) && (onlyIds === undefined || onlyIds.has(id));
+  };
   const results = asked
-    ? (list.data?.pages ?? [])
-        .flatMap((page) => page.items)
-        .filter((p) => !excluded.has(p.person_id))
-        .filter(
-          (p) =>
-            onlyIds === undefined ||
-            onlyIds.has(normalizePersonId(p.person_id))
-        )
+    ? (list.data?.pages ?? []).flatMap((page) => page.items).filter(offered)
     : [];
   const { loading, answersPreviousTerm, unreadPage, noMatches } =
     searchListState(list, { query, debounced, asked, shown: results.length });
@@ -70,12 +55,7 @@ export function PersonPicker({
   });
 
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-2",
-        asSurface && "min-h-0 flex-1",
-      )}
-    >
+    <div className="flex flex-col gap-2">
       <div className="w-full shrink-0">
         <Input
           type="search"
@@ -101,82 +81,35 @@ export function PersonPicker({
       ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
       {results.length > 0 || unreadPage ? (
-        <ListShell asSurface={asSurface}>
-          <div
-            ref={scroller}
+        <div ref={scroller} className="max-h-64 overflow-y-auto">
+          <ul
+            aria-busy={answersPreviousTerm}
             className={cn(
-              "overflow-y-auto",
-              asSurface ? "min-h-0 flex-1 p-2" : "max-h-64",
+              "flex flex-col gap-1",
+              answersPreviousTerm && "opacity-60"
             )}
           >
-            <ul
-              aria-busy={answersPreviousTerm}
-              className={cn(
-                "flex flex-col gap-1",
-                answersPreviousTerm && "opacity-60"
-              )}
+            {results.map((person) => (
+              <li key={person.person_id}>
+                <Item size="sm" render={<button type="button" onClick={() => onPick(person)} />}>
+                  <PersonFace person={person} insideButton />
+                </Item>
+              </li>
+            ))}
+          </ul>
+          {unreadPage ? (
+            <p
+              ref={loadMore}
+              aria-live="polite"
+              className="p-2 text-sm text-muted-foreground"
             >
-              {results.map((person) => (
-                <li key={person.person_id}>
-                  {/* WORKAROUND: HTML forbids a <button> inside a <button>, and the card carries its own copy button. */}
-                  <div
-                    role="button"
-                    {...rowActivation(() => onPick(person))}
-                    aria-label={personDisplayName(person)}
-                    className="w-full cursor-pointer rounded-md border border-transparent p-2 text-start select-text hover:bg-muted/60"
-                  >
-                    <PersonCell person={person} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-            {unreadPage ? (
-              <p
-                ref={loadMore}
-                aria-live="polite"
-                className="p-2 text-sm text-muted-foreground"
-              >
-                {list.isFetchingNextPage
-                  ? t("identities.picker.loading_more")
-                  : null}
-              </p>
-            ) : null}
-          </div>
-          {asSurface ? (
-            <ScrollToEnds scroller={scroller} rows={results.length} />
+              {list.isFetchingNextPage
+                ? t("identities.picker.loading_more")
+                : null}
+            </p>
           ) : null}
-        </ListShell>
+        </div>
       ) : null}
     </div>
-  );
-}
-
-function useDebouncedTerms(
-  query: string,
-  onSettled: ((query: string) => void) | undefined
-): string {
-  const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
-  const settled = useRef(onSettled);
-  useEffect(() => {
-    settled.current = onSettled;
-  }, [onSettled]);
-  useEffect(() => {
-    settled.current?.(debounced);
-  }, [debounced]);
-  return debounced;
-}
-
-function ListShell({
-  asSurface,
-  children,
-}: {
-  asSurface: boolean;
-  children: React.ReactNode;
-}) {
-  if (!asSurface) return children;
-  return (
-    <Card className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      {children}
-    </Card>
   );
 }

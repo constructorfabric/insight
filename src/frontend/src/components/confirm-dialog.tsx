@@ -47,7 +47,7 @@ export function ConfirmDialog({
     <Dialog open={open} onOpenChange={requestClose}>
       <DialogContent className="sm:max-w-md" showCloseButton={!isPending}>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className={isPending ? undefined : "pr-8"}>{title}</DialogTitle>
           {description ? (
             <DialogDescription>{description}</DialogDescription>
           ) : null}
