@@ -159,6 +159,31 @@ To change the tenant of an install:
 3. Set the new tenant and run reconcile. The new connections read all data again.
 4. The bronze rows of the former tenant stay. Delete them by hand if necessary.
 
+### The run for one instance
+
+After the connectors service writes a connector Secret, it submits the
+WorkflowTemplate `reconcile-instance` for that instance. The run reads the
+`resourceVersion` of the Secret, and then asks Airbyte to check the merged
+config. Airbyte checks a config only before the instance has a connection and
+when its config hash changed. The check stops after 5 minutes. The check runs
+before the instance lock, because it changes nothing.
+
+Under the lock, the run reads the Secret again. When the `resourceVersion`
+changed, the run stops without a result. A run that does not get the lock in
+60 seconds also stops without a result. Otherwise the run writes one result
+row for the instance to `ingestion_history.sync_events`, with the
+`resourceVersion` in `secret_revision`:
+
+- `connector.configured` when the check passed and the provisioning succeeded.
+- `connector.check_failed` with the `reason` when the check or the provisioning
+  failed. After a failed check, the run changes nothing in Airbyte.
+
+After a `connector.configured` row, the run writes the `resourceVersion` to the
+label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
+failure removes the label. A tick writes a result row only for an instance whose
+label differs from the `resourceVersion` of its Secret, or whose run failed. So
+the tick checks a failed config again every 15 minutes.
+
 ## The sync-history sweep
 
 The tick's last layer copies the mover's account of every sync into

@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 import yaml
-from reconcile_inputs import sync_user
+from reconcile_inputs import PASSED_CHECK, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "git" / "bitbucket-cloud"
@@ -26,7 +26,8 @@ DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
 #: the tag write lands in the listing so the next tick reads it back.
-STUBS = """
+STUBS = (
+    """
 kubectl() {
   if [[ "$*" == 'apply -f -' ]]; then
     cat > "$APPLIED_YAML"
@@ -57,6 +58,8 @@ json.dump(connections, open(path, "w"))
 PY
 }
 """
+    + PASSED_CHECK
+)
 
 
 def tick(tmp_path: Path, proxy_token: str) -> list[str]:

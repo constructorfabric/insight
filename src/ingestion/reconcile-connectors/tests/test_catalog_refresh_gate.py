@@ -17,7 +17,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import sync_user
+from reconcile_inputs import PASSED_CHECK, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "collaboration" / "zoom"
@@ -28,7 +28,8 @@ DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
 #: a tag write lands in the listing so the next tick reads it back.
-STUBS = """
+STUBS = (
+    """
 kubectl() {
   case "$*" in
     *' patch '*) printf 'RESUME %s\\n' "$*" >> "$CALLS" ;;
@@ -60,6 +61,8 @@ reconcile_refresh_catalog() {
 argo_apply_cronworkflow() { printf 'APPLY %s\\n' "$1" >> "$CALLS"; }
 argo_submit_sync_trigger() { printf 'SYNC_TRIGGER %s\\n' "$1" >> "$CALLS"; }
 """
+    + PASSED_CHECK
+)
 
 
 def tick(

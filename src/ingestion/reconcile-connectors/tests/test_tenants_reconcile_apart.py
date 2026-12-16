@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from reconcile_inputs import cron_workflow_name
+from reconcile_inputs import PASSED_CHECK, cron_workflow_name
 
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = json.loads((ROOT / "testdata" / "object-names.json").read_text(encoding="utf-8"))
@@ -94,7 +94,8 @@ case "$*" in
 esac
 """
 
-STUBS = r"""
+STUBS = (
+    r"""
 log_init() { :; }
 log_close() { :; }
 log_run_summary() { :; }
@@ -125,6 +126,8 @@ ab_delete_source() { python3 "$FAKE_AIRBYTE" delete-source "$1"; }
 reconcile_sources() { python3 "$FAKE_AIRBYTE" source "$5" "$2" "$4"; }
 reconcile_connections() { python3 "$FAKE_AIRBYTE" connection "$2" "$5-conn"; }
 """
+    + PASSED_CHECK
+)
 
 
 def secret(name: str, tenant: str | None, source_id: str = "main") -> dict[str, object]:

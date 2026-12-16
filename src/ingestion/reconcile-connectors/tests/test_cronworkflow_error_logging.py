@@ -8,11 +8,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from reconcile_inputs import PASSED_CHECK
 
 ROOT = Path(__file__).resolve().parents[1]
 REASON = "example renderer refused the schedule"
 
-STUBS = """
+STUBS = (
+    """
 reconcile_resolve_deployment_schedule() { printf 'default\n0 0 * * *'; }
 disc_instances_of() { printf 'main\texample-secret\thash\n'; }
 valsec_check_secret() { return 0; }
@@ -38,6 +40,8 @@ kubectl() {
   printf '{"stringData": {}}'
 }
 """
+    + PASSED_CHECK
+)
 
 
 def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.CompletedProcess[str]:

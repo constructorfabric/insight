@@ -1623,10 +1623,10 @@ _reconcile_one_connector() {
     return 0
   fi
 
-  local secret_data_json
-  secret_data_json="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" \
-    -o json 2>/dev/null \
-    | python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py")"
+  local secret_json secret_data_json secret_revision
+  secret_json="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" -o json 2>/dev/null)"
+  secret_data_json="$(printf '%s' "${secret_json}" | python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py")"
+  secret_revision="$(jq -r '.metadata.resourceVersion // ""' <<<"${secret_json}" 2>/dev/null)"
 
   local data_changed=0
   local rc=0
@@ -1726,6 +1726,75 @@ _reconcile_one_connector() {
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 1
   fi
+
+  : "${opt_dry_run}"
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    _reconcile_provision_instance "${name}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" "${ns_format}" \
+    "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
+    "${data_changed}" "${opt_no_sync_trigger}" "${expected_source_name}" "${source_cfg_json}"
+    return
+  fi
+
+  local check
+  if ! check="$(reconcile_check_instance "${expected_source_name}" "${cfg_hash}" "${def_id}" "${source_cfg_json}")"; then
+    reconcile__log ERROR "${name}" "The Airbyte read before the check of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+
+  local lock_rc=0
+  reconcile_lock_instance "${name}" "${source_id_label}" || lock_rc=$?
+  if [[ "${lock_rc}" -eq 3 ]]; then
+    reconcile__log INFO "${name}" "The lock of instance ${source_id_label} is busy. The next tick reconciles it."
+    return 0
+  elif [[ "${lock_rc}" -ne 0 ]]; then
+    reconcile__log ERROR "${name}" "The lock of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+
+  # INVARIANT: the check read the Secret before the lock. A write since then
+  # starts its own run, which reconciles the new revision.
+  local revision_now
+  revision_now="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" -o json 2>/dev/null \
+    | jq -r '.metadata.resourceVersion // ""' 2>/dev/null)"
+  if [[ "${revision_now}" != "${secret_revision}" ]]; then
+    reconcile_unlock_instance
+    reconcile__log INFO "${name}" "The Secret of instance ${source_id_label} changed after the check. Nothing changed."
+    return 0
+  fi
+
+  if [[ "${check}" != passed ]]; then
+    printf '%s' "${check#failed$'\t'}" \
+      | _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" check_failed "${opt_source_id}"
+    reconcile_unlock_instance
+    reconcile__log WARN "${name}" "The connection check of instance ${source_id_label} failed. Airbyte keeps the last config that passed."
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    return 0
+  fi
+
+  local outcome=configured
+  _reconcile_provision_instance "${name}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" "${ns_format}" \
+    "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
+    "${data_changed}" "${opt_no_sync_trigger}" "${expected_source_name}" "${source_cfg_json}" || rc=$?
+  [[ "${rc}" -eq 0 ]] || outcome=provisioning_failed
+  _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" "${outcome}" "${opt_source_id}" </dev/null
+  reconcile_unlock_instance
+  return "${rc}"
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_provision_instance <name> <version> <type> <cdk_image> \
+#     <dbt_select> <namespace> <source_id> <secret_name> <cfg_hash> \
+#     <definition_id> <definition_action> <bump_kind> <data_changed> \
+#     <opt_no_sync_trigger> <source_name> <source_cfg_json>
+# The writes for one instance: source, connection, catalog, sync CronWorkflow
+# and the first sync. Returns non-zero when one of them failed.
+# ---------------------------------------------------------------------------
+_reconcile_provision_instance() {
+  local name="$1" version="$2" type="$3" cdk_image="$4" dbt_select="$5" ns_format="$6"
+  local source_id_label="$7" secret_name="$8" cfg_hash="$9" def_id="${10}" def_action="${11}"
+  local def_bump_kind="${12}" data_changed="${13}" opt_no_sync_trigger="${14}"
+  local expected_source_name="${15}" source_cfg_json="${16}"
+  local rc=0
 
   local src_result src_id src_action
   if ! src_result="$(reconcile_sources "${name}" "${source_cfg_json}" "${cfg_hash}" \
@@ -1887,9 +1956,119 @@ _reconcile_one_connector() {
       fi
     fi
   fi
-  # silence unused-arg shellcheck warning
-  : "${opt_dry_run}"
   return "${rc}"
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_check_instance <source_name> <cfg_hash> <definition_id> <source_cfg_json>
+# Prints `passed`, or `failed<TAB><reason>`. Airbyte checks the merged config
+# only before the instance has a connection and when its config hash changed:
+# Airbyte holds no other config than one that passed its check.
+# Returns non-zero when the read of Airbyte that decides it failed.
+# ---------------------------------------------------------------------------
+reconcile_check_instance() {
+  local source_name="$1" cfg_hash="$2" definition_id="$3" config="$4"
+  local needed=0
+  reconcile__check_needed "${source_name}" "${cfg_hash}" || needed=$?
+  if [[ "${needed}" -eq 1 ]]; then
+    printf 'passed\n'
+    return 0
+  fi
+  [[ "${needed}" -eq 0 ]] || return 1
+
+  local workspace_id config_file verdict
+  workspace_id="$(ab_workspace_id)" || return 1
+  config_file="$(mktemp -t insight-check.XXXXXX)" || return 1
+  printf '%s' "${config}" > "${config_file}"
+  verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}")"
+  rm -f "${config_file}"
+  [[ "${verdict}" == passed || "${verdict}" == failed$'\t'* ]] || verdict=$'failed\tThe check did not run.'
+  printf '%s\n' "${verdict}"
+}
+
+# reconcile__check_needed <source_name> <cfg_hash>
+# Returns 0 when the source has no connection or its cfg-hash tag differs,
+# 1 when the connection holds this config, 2 when Airbyte could not be read.
+reconcile__check_needed() {
+  local source_name="$1" cfg_hash="$2" workspace_id sources source_id connections connection
+  workspace_id="$(ab_workspace_id)" || return 2
+  sources="$(ab_list_sources "${workspace_id}")" || return 2
+  source_id="$(jq -r --arg name "${source_name}" 'first(.[] | select(.name == $name) | .sourceId) // ""' \
+    <<<"${sources}")" || return 2
+  [[ -n "${source_id}" ]] || return 0
+  connections="$(ab_list_connections "${workspace_id}")" || return 2
+  connection="$(python3 "${_RECONCILE_PY_DIR}/select_connections_by_source.py" "${source_id}" \
+    <<<"${connections}")" || return 2
+  [[ -n "${connection}" ]] || return 0
+  [[ "$(python3 "${_RECONCILE_PY_DIR}/tag_drift_check.py" \
+        "$(jq -c '.tags // []' <<<"${connection%%$'\n'*}")" "${cfg_hash}")" == patch_tags ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_lock_instance <connector> <source_id>
+# Takes the instance lock of INSIGHT_TENANT_ID that the schedules and the sync
+# actions use (python/schedule_lock.py hold). A child process holds it until
+# reconcile_unlock_instance. Returns 0 when the run holds it or no schedule
+# database is configured, 3 when it stayed busy for 60 s, 1 on an error.
+# ---------------------------------------------------------------------------
+RECONCILE_LOCK_REPLY_SECS=90
+reconcile_lock_instance() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  coproc _RECONCILE_LOCK { python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold --connector "$1" --source-id "$2"; }
+  local reply=""
+  IFS= read -r -t "${RECONCILE_LOCK_REPLY_SECS}" reply <&"${_RECONCILE_LOCK[0]}" || true
+  if [[ "${reply}" == "held "* ]]; then
+    export RECONCILE_INSTANCE_LOCK_SESSION="${reply#held }"
+    return 0
+  fi
+  reconcile_unlock_instance
+  [[ "${reply}" != busy ]] || return 3
+  return 1
+}
+
+# reconcile_unlock_instance — ends the lease of reconcile_lock_instance.
+reconcile_unlock_instance() {
+  unset RECONCILE_INSTANCE_LOCK_SESSION
+  [[ -n "${_RECONCILE_LOCK_PID:-}" ]] || return 0
+  local holder="${_RECONCILE_LOCK_PID}" input="${_RECONCILE_LOCK[1]}"
+  exec {input}>&-
+  wait "${holder}" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id>
+# Records the result of a run that holds the instance lock, when the instance
+# owes one: in a run for one instance always, in a tick when its sync
+# CronWorkflow does not carry <secret_revision> or the run failed. The reason
+# of a failed check is on stdin.
+#
+# INVARIANT: the secret-revision label names a revision only after its
+# connector.configured is in the ledger, and a failure removes it. So a tick
+# records again after a lost record and checks again after a failed check.
+# ---------------------------------------------------------------------------
+_reconcile_end_instance() {
+  local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5"
+  local tenant="${INSIGHT_TENANT_ID:-}" reason applied present=0
+  reason="$(cat)"
+  applied="$(argo_applied_revision "${connector}" "${tenant}" "${source_id}")" || present=$?
+  if [[ "${outcome}" == configured && "${present}" -eq 1 ]]; then
+    outcome=provisioning_failed
+  fi
+  if [[ -z "${opt_source_id}" && "${outcome}" == configured && "${present}" -eq 0 && "${applied}" == "${revision}" ]]; then
+    return 0
+  fi
+
+  if ! printf '%s' "${reason}" | sweep_record_result "${connector}" "${source_id}" "${revision}" "${outcome}"; then
+    reconcile__log WARN "${connector}" "The result of instance ${source_id} is not in the ledger. The next tick records it."
+    return 0
+  fi
+  if [[ "${outcome}" == configured && "${applied}" != "${revision}" ]]; then
+    argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" >/dev/null \
+      || reconcile__log ERROR "${connector}" "The secret-revision label of instance ${source_id} was not written."
+  elif [[ "${outcome}" != configured && "${present}" -eq 0 && "${applied}" == "${revision}" ]]; then
+    argo_label_revision "${connector}" "${tenant}" "${source_id}" >/dev/null \
+      || reconcile__log ERROR "${connector}" "The secret-revision label of instance ${source_id} was not removed."
+  fi
 }
 
 # ---------------------------------------------------------------------------

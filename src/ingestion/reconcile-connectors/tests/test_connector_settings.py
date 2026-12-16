@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from connector_settings import Instance, SettingsError, instance_settings
-from reconcile_inputs import sync_user
+from reconcile_inputs import PASSED_CHECK, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "crm" / "hubspot"
@@ -94,7 +94,8 @@ class TestInstanceSettings:
             instance_settings(listing, HUBSPOT_MAIN, TENANT, FIELDS | {"insight_tenant_id"}, secret_keys)
 
 
-STUBS = """
+STUBS = (
+    """
 kubectl() {
   case "$*" in
     'apply -f -') cat > "$APPLIED_YAML" ;;
@@ -124,6 +125,8 @@ json.dump(connections, open(path, "w"))
 PY
 }
 """
+    + PASSED_CHECK
+)
 
 
 def tick(tmp_path: Path, items: list[dict]) -> tuple[int, list[str]]:

@@ -104,3 +104,14 @@ def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
     """The sync CronWorkflow name, an oracle that `test_object_names.py` pins to the shared vectors."""
     key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:20]
     return f"{connector}-{key}-sync"
+
+
+#: Bash stubs for a passed check, a free lock and a result nobody reads. Tests of
+#: the provisioning after the check use them; tests/test_instance_run.py tests
+#: those steps.
+PASSED_CHECK = """
+reconcile_check_instance() { printf 'passed\\n'; }
+reconcile_lock_instance() { :; }
+reconcile_unlock_instance() { :; }
+_reconcile_end_instance() { cat >/dev/null; }
+"""

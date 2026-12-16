@@ -1,0 +1,329 @@
+"""A reconcile run for one instance: check, lock, revision, provision, result.
+
+Drives `_reconcile_one_connector` with Airbyte, the cluster and the ledger as
+fakes. Each fake writes one line per effect to a calls file.
+
+Run: pytest src/ingestion/reconcile-connectors/tests
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+TENANT = "11111111-1111-4111-8111-111111111111"
+CFG_HASH = "a1b2c3d4e5f6" + "0" * 52
+SOURCE = f"example-connector-main-{TENANT}"
+
+HARNESS = r"""
+set -uo pipefail
+calls() { printf '%s\n' "$*" >> "$CALLS"; }
+log_line() { :; }
+valsec_check_secret() { :; }
+reconcile_definitions() { printf 'noop\tnone\texample-definition\n'; }
+reconcile_instance_settings() { printf '{}'; }
+reconcile_resolve_deployment_schedule() { printf 'default\n0 0 * * *'; }
+reconcile_resolve_schedule() { printf 'default\n0 0 * * *'; }
+reconcile_catalog_tag() { printf 'catalog:example'; }
+argo_cutover_generation() { :; }
+connector_schedules_writable() { :; }
+ab_workspace_id() { printf 'example-workspace'; }
+ab_list_sources() { cat "$STATE/sources.json"; }
+ab_list_connections() { cat "$STATE/connections.json"; }
+ab_check_source() { calls "CHECK"; cat "$STATE/verdict"; }
+reconcile_sources() { calls "SOURCE"; printf 'noop\texample-source\n'; }
+reconcile_connections() { calls "CONNECTION"; printf 'noop\texample-connection\tcatalog:example\n'; }
+argo_apply_cronworkflow() {
+  calls "APPLY"
+  [[ -f "$STATE/cronworkflow" ]] || printf '' > "$STATE/cronworkflow"
+  return "$(cat "$STATE/apply_rc" 2>/dev/null || printf 0)"
+}
+argo_submit_sync_trigger() { calls "TRIGGER"; }
+reconcile_lock_instance() { calls "LOCK"; return "$(cat "$STATE/lock_rc" 2>/dev/null || printf 0)"; }
+reconcile_unlock_instance() { calls "UNLOCK"; }
+sweep_record_result() { local reason; reason="$(cat)"; calls "RESULT $3 $4${reason:+ $reason}"; }
+kubectl() {
+  case "$*" in
+    *' get secret '*)
+      local revision
+      revision="$(head -1 "$STATE/revisions")"
+      [[ "$(wc -l < "$STATE/revisions")" -lt 2 ]] || sed -i.bak 1d "$STATE/revisions"
+      printf '{"metadata": {"resourceVersion": "%s"}, "data": {}}' "$revision" ;;
+    *' get cronworkflow.argoproj.io/'*)
+      [[ -f "$STATE/cronworkflow" ]] || return 0
+      printf '{"metadata": {"labels": {"insight.cyberfabric.com/tenant": "%s", "insight.cyberfabric.com/secret-revision": "%s"}}}' \
+        "$INSIGHT_TENANT_ID" "$(cat "$STATE/cronworkflow")" ;;
+    *' label '*)
+      calls "LABEL ${*: -1}"
+      case "${*: -1}" in
+        *-) printf '' > "$STATE/cronworkflow" ;;
+        *) printf '%s' "${*: -1}" | cut -d= -f2 > "$STATE/cronworkflow" ;;
+      esac ;;
+    *) printf 'unexpected kubectl %s\n' "$*" >&2; return 1 ;;
+  esac
+}
+"""
+
+
+class Run:
+    def __init__(self, tmp_path: Path) -> None:
+        self.state = tmp_path / "state"
+        self.state.mkdir()
+        self.calls = tmp_path / "calls"
+        self.calls.write_text("")
+        (tmp_path / "descriptor.yaml").write_text("name: example-connector\n")
+        self.root = tmp_path
+        self.revisions("4711")
+        self.verdict("passed")
+        self.airbyte(source=False)
+
+    def revisions(self, *values: str) -> None:
+        (self.state / "revisions").write_text("".join(f"{value}\n" for value in values))
+
+    def verdict(self, line: str) -> None:
+        (self.state / "verdict").write_text(line + "\n")
+
+    def airbyte(self, *, source: bool, cfg_hash: str = CFG_HASH) -> None:
+        sources = [{"name": SOURCE, "sourceId": "example-source"}] if source else []
+        connections = (
+            [{"connectionId": "c", "sourceId": "example-source", "tags": ["insight", f"cfg-hash:{cfg_hash[:12]}"]}]
+            if source
+            else []
+        )
+        (self.state / "sources.json").write_text(json.dumps(sources))
+        (self.state / "connections.json").write_text(json.dumps(connections))
+
+    def cronworkflow(self, revision: str) -> None:
+        (self.state / "cronworkflow").write_text(revision)
+
+    def fail(self, name: str, rc: int) -> None:
+        (self.state / name).write_text(str(rc))
+
+    def __call__(self, source_id: str = "main", dry_run: bool = False) -> tuple[int, list[str]]:
+        script = f"""
+        export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(self.root))}
+        export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_TENANT_ID={TENANT}
+        {"export RECONCILE_DRY_RUN=1" if dry_run else ""}
+        source "{ROOT}/lib/reconcile.sh"
+        {HARNESS}
+        _reconcile_one_connector example-connector {shlex.quote(str(self.root))} 1 nocode '' '' \\
+          bronze_example main example-secret {CFG_HASH} 0 1 example-connector {shlex.quote(source_id)}
+        """
+        result = subprocess.run(
+            ["bash", "-c", script],
+            env={
+                **{key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+                "CALLS": str(self.calls),
+                "STATE": str(self.state),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert "unexpected kubectl" not in result.stderr, result.stderr
+        return result.returncode, self.calls.read_text().splitlines()
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Run:
+    return Run(tmp_path)
+
+
+def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revision(run: Run) -> None:
+    code, calls = run()
+
+    assert code == 0
+    assert calls == [
+        "CHECK",
+        "LOCK",
+        "SOURCE",
+        "CONNECTION",
+        "APPLY",
+        "RESULT 4711 configured",
+        "LABEL insight.cyberfabric.com/secret-revision=4711",
+        "UNLOCK",
+    ]
+
+
+def test_a_failed_check_changes_nothing_in_airbyte_and_records_the_reason(run: Run) -> None:
+    run.verdict("failed\tGitHub refused the token")
+
+    code, calls = run()
+
+    assert code == 0, "a credential the tenant typed wrong is not a failure of the tick"
+    assert calls == ["CHECK", "LOCK", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+
+
+def test_a_revision_that_changed_before_the_lock_ends_the_run_without_a_result(run: Run) -> None:
+    run.revisions("4711", "4712")
+
+    code, calls = run()
+
+    assert code == 0
+    assert calls == ["CHECK", "LOCK", "UNLOCK"]
+
+
+@pytest.mark.parametrize("rc", [3, 1], ids=["busy", "unreachable"])
+def test_a_run_without_the_lock_ends_without_a_result(run: Run, rc: int) -> None:
+    run.fail("lock_rc", rc)
+
+    code, calls = run()
+
+    assert code == (0 if rc == 3 else 1)
+    assert calls == ["CHECK", "LOCK"]
+
+
+def test_a_tick_owes_no_result_for_the_revision_its_cronworkflow_carries(run: Run) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow("4711")
+
+    code, calls = run(source_id="")
+
+    assert code == 0
+    assert calls == ["LOCK", "SOURCE", "CONNECTION", "APPLY", "UNLOCK"]
+
+
+@pytest.mark.parametrize("applied", ["4700", None], ids=["older-revision", "no-cronworkflow"])
+def test_a_tick_records_a_revision_that_the_cronworkflow_does_not_carry(run: Run, applied: str | None) -> None:
+    run.airbyte(source=True)
+    if applied is not None:
+        run.cronworkflow(applied)
+
+    code, calls = run(source_id="")
+
+    assert code == 0
+    assert "CHECK" not in calls, "a write that changes no config field gets no new check"
+    assert calls[-3:] == ["RESULT 4711 configured", "LABEL insight.cyberfabric.com/secret-revision=4711", "UNLOCK"]
+
+
+def test_a_changed_config_is_checked_again(run: Run) -> None:
+    run.airbyte(source=True, cfg_hash="f" * 64)
+    run.cronworkflow("4711")
+
+    _, calls = run(source_id="")
+
+    assert calls[0] == "CHECK"
+
+
+def test_a_failed_provisioning_records_a_failure_and_clears_the_applied_revision(run: Run) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow("4711")
+    run.fail("apply_rc", 1)
+
+    code, calls = run(source_id="")
+
+    assert code == 1
+    assert calls[-3:] == ["RESULT 4711 provisioning_failed", "LABEL insight.cyberfabric.com/secret-revision-", "UNLOCK"]
+
+
+def test_a_dry_run_checks_nothing_locks_nothing_and_records_nothing(run: Run) -> None:
+    code, calls = run(dry_run=True)
+
+    assert code == 0
+    assert not {"CHECK", "LOCK", "UNLOCK"} & set(calls)
+    assert not [call for call in calls if call.startswith(("RESULT", "LABEL"))]
+
+
+LEASE = """
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[0]).with_name("lease.log")
+reply = Path(sys.argv[0]).with_name("reply").read_text()
+print(reply, flush=True)
+if reply.startswith("held"):
+    sys.stdin.read()
+    log.write_text(log.read_text() + "released\\n" if log.exists() else "released\\n")
+sys.exit(3 if reply == "busy" else 0)
+"""
+
+
+@pytest.mark.parametrize(("reply", "code"), [("held 42", 0), ("busy", 3), ("", 1)])
+def test_the_lease_holds_the_lock_until_the_run_releases_it(tmp_path: Path, reply: str, code: int) -> None:
+    (tmp_path / "schedule_lock.py").write_text(LEASE)
+    (tmp_path / "reply").write_text(reply)
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))}
+    export AIRBYTE_URL=http://127.0.0.1:1 CONNECTOR_SCHEDULES_DB_NAME=example
+    source "{ROOT}/lib/reconcile.sh"
+    _RECONCILE_PY_DIR={shlex.quote(str(tmp_path))}
+    rc=0
+    reconcile_lock_instance example-connector main || rc=$?
+    printf 'rc=%s session=%s released=%s\\n' "$rc" "${{RECONCILE_INSTANCE_LOCK_SESSION:-}}" "$(cat lease.log 2>/dev/null)"
+    reconcile_unlock_instance
+    printf 'session=%s released=%s\\n' "${{RECONCILE_INSTANCE_LOCK_SESSION:-}}" "$(cat {shlex.quote(str(tmp_path))}/lease.log 2>/dev/null)"
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False, cwd=tmp_path)
+
+    held = code == 0
+    assert result.stdout.splitlines() == [
+        f"rc={code} session={'42' if held else ''} released=",
+        f"session= released={'released' if held else ''}",
+    ], result.stderr
+
+
+CURL = r"""#!/usr/bin/env bash
+printf '%s\n' "$@" > "$STATE/curl.args"
+cat > "$STATE/curl.body"
+cat "$STATE/curl.answer"
+exit "$(cat "$STATE/curl.rc")"
+"""
+
+
+@pytest.mark.parametrize(
+    ("answer", "rc", "verdict"),
+    [
+        ('{"status": "succeeded", "jobInfo": {"succeeded": true}}\n200', 0, "passed"),
+        (
+            '{"status": "failed", "message": "GitHub refused example-token-value", "jobInfo": {"succeeded": true}}\n200',
+            0,
+            "failed\tGitHub refused ***",
+        ),
+        ("\n000", 28, "failed\tThe check did not finish"),
+    ],
+    ids=["passed", "failed", "timed-out"],
+)
+def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
+    tmp_path: Path, answer: str, rc: int, verdict: str
+) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "curl").write_text(CURL)
+    (tmp_path / "bin" / "curl").chmod(0o755)
+    (tmp_path / "curl.answer").write_text(answer)
+    (tmp_path / "curl.rc").write_text(str(rc))
+    (tmp_path / "config.json").write_text(json.dumps({"token": "example-token-value"}))
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://airbyte.example
+    source "{ROOT}/lib/reconcile.sh"
+    ab__token_for_request() {{ printf 'example-bearer'; }}
+    ab_check_source example-workspace example-definition {shlex.quote(str(tmp_path / "config.json"))}
+    """
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "STATE": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.stdout == verdict + "\n", result.stderr
+    args = (tmp_path / "curl.args").read_text().splitlines()
+    assert args[args.index("--max-time") + 1] == "300"
+    assert args[-1] == "http://airbyte.example/api/v1/scheduler/sources/check_connection"
+    assert json.loads((tmp_path / "curl.body").read_text()) == {
+        "workspaceId": "example-workspace",
+        "sourceDefinitionId": "example-definition",
+        "connectionConfiguration": {"token": "example-token-value"},
+    }

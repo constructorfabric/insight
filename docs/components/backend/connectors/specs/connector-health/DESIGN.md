@@ -191,9 +191,11 @@ neither in nor out: the tick records nothing at all, because dropping it would s
 saying it is no longer configured and the read surface takes a sealed snapshot as
 authoritative.
 
-**What each event writes.** One table serving three row classes means every column needs a
+**What each event writes.** One table serving four row classes means every column needs a
 defined value on every one of them. A column left to the implementation's judgement is a
-column the reader and the writer will disagree about.
+column the reader and the writer will disagree about. A result row writes the columns of a
+`connector.configured` snapshot row with an empty `tick_id`, empty schedule columns, its
+`secret_revision` and its `reason`.
 
 | Column | `sync.completed` | `connector.configured` | `sweep.completed` |
 |---|---|---|---|
@@ -778,7 +780,7 @@ read locality rather than identity, and `connector` already narrows a per-instan
 handful of rows the aggregate then groups — while rewriting the key on an install that already
 holds months of history would buy that install nothing.
 
-`event` leads the sort key because every read filters on it first and the three row classes
+`event` leads the sort key because every read filters on it first and the row classes
 have nothing to say to each other:
 
 | Read | Narrowed by |

@@ -11,6 +11,8 @@
 #   argo_apply_cronworkflow  CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
 #                            INSIGHT_SOURCE_ID DBT_SELECT SCHEDULE_ORIGIN
 #   argo_delete_cronworkflow CONNECTOR TENANT SOURCE_ID
+#   argo_applied_revision    CONNECTOR TENANT SOURCE_ID
+#   argo_label_revision      CONNECTOR TENANT SOURCE_ID [REVISION]
 #   argo_submit_sync_trigger CONNECTOR CONNECTION_NAME TENANT \
 #                            INSIGHT_SOURCE_ID DBT_SELECT [BUMP_KIND]
 #   argo_resolve_connection_id_by_name CONNECTION_NAME
@@ -35,6 +37,7 @@ ARGO_TPL_DIR="$( cd "${ARGO_SCRIPT_DIR}/../templates" && pwd )"
 ARGO_CRON_NAME_MAX_CHARS=52
 ARGO_INSTANCE_KEY_CHARS=20
 ARGO_LEGACY_TENANT_CHARS=8
+ARGO_REVISION_LABEL="insight.cyberfabric.com/secret-revision"
 
 # INVARIANT: the connectors service computes the same key
 # (`connector_schedules/instance.rs`). Both copies read the vectors in
@@ -371,6 +374,34 @@ argo_delete_instance_cronworkflow() {
   _argo_delete_cronworkflow_named "$tenant" "$(_argo_legacy_name_instance_label "$connector" "$tenant" "$source_id")" || rc=1
   _argo_delete_cronworkflow_named "$tenant" "${name}" || rc=1
   return "$rc"
+}
+
+# argo_applied_revision <connector> <tenant> <source_id>
+# Prints the Secret revision that the sync CronWorkflow of the instance carries.
+# Returns 1 when the instance has no CronWorkflow of <tenant>, 2 when the read
+# failed.
+argo_applied_revision() {
+  local connector="$1" tenant="$2" source_id="$3" name listed
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 2
+  listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found -o json)" \
+    || return 2
+  [[ -n "${listed}" ]] || return 1
+  printf '%s' "${listed}" | jq -er --arg tenant "$tenant" --arg label "${ARGO_REVISION_LABEL}" \
+    '.metadata.labels // {} | select(.["insight.cyberfabric.com/tenant"] == $tenant) | .[$label] // ""' \
+    || return 1
+}
+
+# argo_label_revision <connector> <tenant> <source_id> [revision]
+# Writes <revision> to the secret-revision label of the sync CronWorkflow of the
+# instance, or removes the label when <revision> is empty.
+argo_label_revision() {
+  local connector="$1" tenant="$2" source_id="$3" revision="${4:-}" name
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
+  if [[ -n "${revision}" ]]; then
+    kubectl -n "${INSIGHT_NAMESPACE}" label --overwrite cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}=${revision}"
+  else
+    kubectl -n "${INSIGHT_NAMESPACE}" label cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}-"
+  fi
 }
 
 # Only the shapes that name no instance — for a connector with no source left to
