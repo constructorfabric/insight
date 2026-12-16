@@ -380,7 +380,8 @@ AI_ASSIST_MODEL=$(yq -r '.analytics.aiAssist.model // ""' "$VALUES")
 AI_ASSIST_SECRET=$(yq -r '.analytics.aiAssist.credentialsSecret // ""' "$VALUES")
 # Tenant UUID -> overrides of the install values (tenants[].settings), as the
 # gear's JSON map with its key names. Empty ("{}") when no tenant sets one.
-ANALYTICS_TENANT_SETTINGS=$(yq -o=json -I=0 '[(.tenants // [])[] | select((.settings // {}) | length > 0) | {"key": .tenantId, "value": (.settings | (.. | select(tag == "!!map")) |= with_entries(.key |= (sub("^metricCatalog$"; "metric_catalog") | sub("^tenantMetricsEnabled$"; "tenant_metrics_enabled") | sub("^aiAssist$"; "ai_assist") | sub("^adminOnly$"; "admin_only"))))}] as $e | ($e | select(length > 0) | from_entries) // {}' "$VALUES")
+# settings.frontend goes to the authenticator host map, not to analytics.
+ANALYTICS_TENANT_SETTINGS=$(yq -o=json -I=0 '[(.tenants // [])[] | select((.settings // {} | del(.frontend)) | length > 0) | {"key": .tenantId, "value": (.settings | del(.frontend) | (.. | select(tag == "!!map")) |= with_entries(.key |= (sub("^metricCatalog$"; "metric_catalog") | sub("^tenantMetricsEnabled$"; "tenant_metrics_enabled") | sub("^aiAssist$"; "ai_assist") | sub("^adminOnly$"; "admin_only"))))}] as $e | ($e | select(length > 0) | from_entries) // {}' "$VALUES")
 ANALYTICS_TENANT_SETTINGS_YAML=${ANALYTICS_TENANT_SETTINGS//\'/\'\'}
 # The install or one tenant turns AI assist on: analytics needs the keys.
 AI_ASSIST_ANYWHERE=$(yq -r '[.analytics.aiAssist.enabled == true, ((.tenants // [])[] | .settings.aiAssist.enabled == true)] | any' "$VALUES")

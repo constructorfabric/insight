@@ -274,7 +274,7 @@
           "realm":             {},
           "tenantId":          {},
           "host":              {},
-          "displayName":       {},
+          "displayName":       { "type": "string" },
           "clientSecretEnv":   {},
           "identityProviders": {},
           "admins":            {},
@@ -302,6 +302,20 @@
           "properties": {
             "enabled":   { "type": "boolean" },
             "adminOnly": { "type": "boolean" }
+          }
+        },
+        "frontend": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nav": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "hide":    { "type": "array", "items": { "type": "string" } },
+                "planned": { "type": "array", "items": { "type": "string" } }
+              }
+            }
           }
         }
       }

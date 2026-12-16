@@ -773,6 +773,10 @@ keycloakConfig:
 #       aiAssist:
 #         enabled: true               # analytics.aiAssist.enabled
 #         adminOnly: false            # analytics.aiAssist.adminOnly
+#       frontend:
+#         nav:
+#           hide: ["zone:reports"]    # frontend.nav.hide; [] hides nothing
+#           planned: []               # frontend.nav.planned
 tenants: []
 # ─── Analytics ────────────────────────────────────────────────────────────
 analytics:

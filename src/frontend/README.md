@@ -163,6 +163,19 @@ This is presentation, not authorization — the API refuses on its own
 regardless of what the menu shows. Parsing and semantics live in
 [src/lib/portal/nav-policy.ts](src/lib/portal/nav-policy.ts).
 
+### Per-Tenant Navigation and Title
+
+On an install with many tenants, each tenant can replace the install lists.
+Set `tenants[].settings.frontend.nav.hide` or `.planned` in the umbrella chart.
+The authenticator returns them from `/auth/me` for the tenant of the session.
+A list that the tenant sets replaces the install list from `/config.js`. An
+empty list is a value: the tenant then hides or plans nothing. A list that the
+tenant does not set keeps the install list.
+
+The document title ends with `tenants[].displayName`, which `/auth/me` returns
+as `tenant_display_name`. Without it, the title ends with "Insight". The AI
+switch comes from `/v1/ai/config`, which analytics answers per tenant.
+
 ## Environment Variables
 
 Build-time (Vite, `.env.local`):

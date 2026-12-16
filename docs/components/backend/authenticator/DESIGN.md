@@ -928,6 +928,9 @@ Step-10 additions (all defaulted; the config struct mirrors them 1:1):
 | `authenticator.audit.topic` | `insight.audit.events` | The platform audit topic. |
 | `authenticator.audit.retention_ms` | `86400000` (1 day) | `retention.ms` the emitter sets when it creates the topic — a disk bound while no consumer drains it (accepted data loss; see the Audit Emitter note). `0` = leave the cluster default. Umbrella value: `audit.topicRetentionMs`. |
 | `authenticator.audit.replication_factor` | `1` | Replication factor the emitter sets when it creates the topic. Must be 1 or more. Umbrella value: `audit.topicReplicationFactor`. |
+| `authenticator.idp.hosts.<host>.display_name` / `.settings` | unset | The chart renders them from `tenants[].displayName` and `tenants[].settings.frontend`. `/auth/me` returns them for the tenant of the session as `tenant_display_name` and `tenant_settings`. A tenant that does not set them gets neither field. |
+
+Each group of `tenants[].settings` has one owner service. The authenticator owns `frontend` (type `TenantFrontendSettings`) and serves it to the SPA through `/auth/me`. Analytics owns `metricCatalog` and `aiAssist` (type `TenantSettings` in the analytics config). Each owner refuses a key of its group that it does not know. The chart gives each service only its own groups.
 
 The config struct mirrors this table 1:1 and deserializes from the gear's config section with `APP__gears__authenticator__config__<field>` env overrides -- the layering the toolkit host already owns (and why the dash-free gear name matters).
 

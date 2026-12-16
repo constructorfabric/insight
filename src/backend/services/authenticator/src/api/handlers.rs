@@ -1018,6 +1018,9 @@ pub async fn me(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> R
     {
         body["impersonator_email"] = serde_json::Value::String(impersonator.email.clone());
     }
+    for (key, value) in crate::tenant_settings::me_fields(&state.cfg.idp, &record.tenant_id) {
+        body[key] = value;
+    }
     json_ok(body.to_string())
 }
 

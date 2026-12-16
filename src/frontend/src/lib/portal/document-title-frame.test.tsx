@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { render } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { authStore } from "@/auth/auth-store";
+import { makeSession } from "@/test/session";
 
 import { DOCUMENT_TITLE_APP } from "./document-title";
 import { DocumentTitleFrame, usePageTitle } from "./document-title-frame";
@@ -21,6 +24,10 @@ function shown(pathname: string, screenPath: string, subject: string | null) {
 describe("DocumentTitleFrame", () => {
   beforeEach(() => {
     document.title = "Before";
+  });
+
+  afterEach(() => {
+    authStore.reset();
   });
 
   it("sets the screen title and restores Insight when the shell unmounts", () => {
@@ -72,5 +79,14 @@ describe("DocumentTitleFrame", () => {
 
     rerender(shown("/home", "/", null));
     expect(document.title).toBe("Home · Insight");
+  });
+
+  it("ends the title with the tenant name of the session and keeps it on unmount", () => {
+    authStore.setAuthenticated(makeSession({ tenantDisplayName: "Example A" }));
+    const { unmount } = render(shown("/home", "/", null));
+    expect(document.title).toBe("Home · Example A");
+
+    unmount();
+    expect(document.title).toBe("Example A");
   });
 });

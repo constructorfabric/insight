@@ -32,6 +32,9 @@ pub struct HostIdpConfig {
     pub tenant_id: Option<uuid::Uuid>,
     /// The tenant is suspended (#4390): no sign-in and no token of it is accepted.
     pub suspended: bool,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub display_name: Option<String>,
+    pub settings: Option<crate::tenant_settings::TenantFrontendSettings>,
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "default_tenant_id")]
     pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,

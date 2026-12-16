@@ -99,6 +99,8 @@ mod log_leak_tests;
 #[cfg(test)]
 mod suspension_tests;
 #[cfg(test)]
+mod tenant_settings_tests;
+#[cfg(test)]
 pub(crate) mod test_support;
 
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {

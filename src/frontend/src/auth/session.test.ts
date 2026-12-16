@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { authStore } from "./auth-store";
-import { loadSession } from "./session";
+import { loadSession, tenantNav } from "./session";
 
 const fetchMock = () => globalThis.fetch as ReturnType<typeof vi.fn>;
 
@@ -140,5 +140,59 @@ describe("loadSession", () => {
 
     expect(session).toBeNull();
     expect(authStore.getSnapshot().status).toBe("unauthenticated");
+  });
+
+  it.each([
+    [
+      "tenant A",
+      { tenant_id: "t-a", tenant_display_name: "Example A", tenant_settings: { frontend: { nav: { hide: ["zone:reports"] } } } },
+      { tenantId: "t-a", tenantDisplayName: "Example A", tenantNav: { hide: ["zone:reports"] } },
+    ],
+    [
+      "tenant B",
+      { tenant_id: "t-b", tenant_display_name: "Example B", tenant_settings: { frontend: { nav: { hide: [], planned: ["zone:aicost"] } } } },
+      { tenantId: "t-b", tenantDisplayName: "Example B", tenantNav: { hide: [], planned: ["zone:aicost"] } },
+    ],
+  ])("keeps the title and nav of %s only", async (_case, me, expected) => {
+    fetchMock().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ csrf_token: "csrf-1", ...me }),
+    });
+
+    const session = await loadSession();
+
+    expect(session).toMatchObject(expected);
+    expect(Object.keys(session?.tenantNav ?? {}).sort()).toEqual(
+      Object.keys(expected.tenantNav).sort()
+    );
+  });
+
+  it("leaves title and nav unset when /auth/me has no tenant fields", async () => {
+    fetchMock().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ csrf_token: "csrf-1", tenant_display_name: "  " }),
+    });
+
+    const session = await loadSession();
+
+    expect(session?.tenantDisplayName).toBeUndefined();
+    expect(session?.tenantNav).toBeUndefined();
+  });
+});
+
+describe("tenantNav", () => {
+  it.each([
+    ["no settings", undefined],
+    ["no frontend group", {}],
+    ["a nav that is not an object", { frontend: { nav: "zone:reports" } }],
+    ["lists that are not lists", { frontend: { nav: { hide: "zone:reports" } } }],
+  ])("is unset for %s", (_case, settings) => {
+    expect(tenantNav(settings)).toBeUndefined();
+  });
+
+  it("drops entries that are not strings", () => {
+    expect(tenantNav({ frontend: { nav: { hide: ["zone:reports", 1] } } })).toEqual({
+      hide: ["zone:reports"],
+    });
   });
 });

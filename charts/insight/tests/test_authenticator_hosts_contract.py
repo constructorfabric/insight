@@ -272,3 +272,54 @@ def test_suspended_must_be_a_boolean(value: str) -> None:
     result = _helm(REALMS, "--values", str(TWO_TENANTS), "--set-string", f"tenants[0].suspended={value}")
     assert result.returncode != 0
     assert "tenants[0].suspended must be true or false" in result.stderr
+
+
+HOST_A = "tenant-a.insight.example"
+HOST_B = "tenant-b.insight.example"
+NAV_A = ("--set-json", 'tenants[0].settings={"frontend": {"nav": {"hide": ["zone:reports"]}}}')
+NAV_B = ("--set-json", 'tenants[1].settings={"frontend": {"nav": {"planned": ["zone:aicost"], "hide": []}}}')
+
+
+def test_each_tenant_host_carries_only_its_own_title_and_nav() -> None:
+    hosts = _hosts(*NAV_A, *NAV_B)
+
+    assert hosts[HOST_A]["display_name"] == "Tenant A"
+    assert hosts[HOST_B]["display_name"] == "Tenant B"
+    assert hosts[HOST_A]["settings"] == {"frontend": {"nav": {"hide": ["zone:reports"]}}}
+    assert hosts[HOST_B]["settings"] == {"frontend": {"nav": {"planned": ["zone:aicost"], "hide": []}}}, (
+        "an empty list is a value: tenant B hides nothing, whatever the install hides"
+    )
+
+
+def test_a_tenant_without_nav_settings_keeps_the_install_nav() -> None:
+    hosts = _hosts(*NAV_A)
+
+    assert "settings" not in hosts[HOST_B]
+    assert not any("settings" in entry for entry in _hosts().values())
+
+
+def test_a_tenant_without_a_display_name_gets_none() -> None:
+    hosts = _hosts("--set", "tenants[1].displayName=")
+
+    assert hosts[HOST_A]["display_name"] == "Tenant A"
+    assert "display_name" not in hosts[HOST_B]
+
+
+def test_a_nav_change_restarts_the_authenticator() -> None:
+    assert _hosts_checksum(*NAV_A) != _hosts_checksum()
+
+
+@pytest.mark.parametrize(
+    ("case", "settings"),
+    [
+        ("not a list", '{"frontend": {"nav": {"hide": "zone:reports"}}}'),
+        ("not a string", '{"frontend": {"nav": {"planned": [1]}}}'),
+        ("unknown nav key", '{"frontend": {"nav": {"order": []}}}'),
+        ("unknown frontend key", '{"frontend": {"metricsView": {"defaultMetrics": []}}}'),
+    ],
+)
+def test_a_bad_frontend_setting_fails_the_render(case: str, settings: str) -> None:
+    result = _helm(HOSTS_CONFIG_MAP, "--values", str(TWO_TENANTS), "--set-json", f"tenants[0].settings={settings}")
+
+    assert result.returncode != 0, f"should fail: {case}"
+    assert "values don't meet the specifications of the schema" in result.stderr, result.stderr

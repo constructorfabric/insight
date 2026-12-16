@@ -7,13 +7,18 @@ const DOT = " · ";
 const HOME_DEFAULT_VIEW_PATH = "/home";
 const HOME_SCREEN_PATH = "/";
 
+export function appTitle(tenantDisplayName?: string | null): string {
+  return tenantDisplayName?.trim() || DOCUMENT_TITLE_APP;
+}
+
 export function documentTitle(
   screenPath: string,
-  subject?: string | null
+  subject?: string | null,
+  app: string = DOCUMENT_TITLE_APP
 ): string {
   const named = screenLabel(screenPath);
   if (named.startsWith("/")) {
-    return finish(subject?.trim() ? [subject.trim()] : []);
+    return finish(subject?.trim() ? [subject.trim()] : [], app);
   }
 
   const echoed = pathSegments(screenPath);
@@ -25,7 +30,7 @@ export function documentTitle(
     const crumb = crumbs[i]?.trim();
     if (crumb && !echoed.has(crumb)) parts.push(crumb);
   }
-  return finish(parts);
+  return finish(parts, app);
 }
 
 export function titleScreenPath(pathname: string): string {
@@ -40,9 +45,9 @@ export function dashboardSubject(
   return title?.trim() || name?.trim() || null;
 }
 
-function finish(parts: readonly string[]): string {
-  if (parts.length === 0) return DOCUMENT_TITLE_APP;
-  return `${parts.join(DOT)}${DOT}${DOCUMENT_TITLE_APP}`;
+function finish(parts: readonly string[], app: string): string {
+  if (parts.length === 0) return app;
+  return `${parts.join(DOT)}${DOT}${app}`;
 }
 
 function strip(pathname: string): string {
