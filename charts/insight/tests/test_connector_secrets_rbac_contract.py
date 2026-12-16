@@ -107,17 +107,22 @@ def test_no_other_account_reaches_the_connector_secrets(umbrella: list[dict]) ->
     assert reaching == {RECONCILE, CONNECTORS}
 
 
-def test_reconcile_reads_the_connector_secrets_namespace(umbrella: list[dict]) -> None:
-    cron = next(
-        doc for doc in umbrella if doc["kind"] == "CronWorkflow" and doc["metadata"]["name"] == f"{RECONCILE}-loop"
-    )
-    containers = cron["spec"]["workflowSpec"]["templates"]
-    env = {
-        item["name"]: item.get("value")
-        for template in containers
-        for item in (template.get("container") or {}).get("env") or []
-    }
-    assert env["CONNECTOR_SECRETS_NAMESPACE"] == SECRETS_NAMESPACE
+def containers_running(node: object, script: str) -> list[dict]:
+    if isinstance(node, list):
+        return [found for item in node for found in containers_running(item, script)]
+    if not isinstance(node, dict):
+        return []
+    runs = "image" in node and script in str([node.get(key) for key in ("command", "args", "source")])
+    return [node] if runs else [found for value in node.values() for found in containers_running(value, script)]
+
+
+def test_every_reconcile_pod_reads_the_connector_secrets_namespace(umbrella: list[dict]) -> None:
+    reconcilers = containers_running(umbrella, "reconcile-connectors/main.sh")
+
+    assert reconcilers, "the render runs no reconcile"
+    for container in reconcilers:
+        env = {item["name"]: item.get("value") for item in container.get("env") or []}
+        assert env.get("CONNECTOR_SECRETS_NAMESPACE") == SECRETS_NAMESPACE, container
 
 
 def test_the_ci_deployer_of_the_test_stand_can_deploy_the_connector_secrets_grants() -> None:
