@@ -8,6 +8,7 @@ use axum::body::Body;
 use axum::extract::Extension;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, Response};
+use insight_clickhouse::QuotaExceeded;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -533,6 +534,12 @@ fn read_outcome(
                 NotReadyReason::SourceRelationMissing,
             ))
         }
+        ErrorClass::QuotaExceeded => Err(QuotaExceeded::from_message(message).map_or_else(
+            query_limit_error,
+            |quota| {
+                insight_http_retry_after::quota_refusal("metric drilldown", quota.retry_after())
+            },
+        )),
         ErrorClass::ResourceExhausted => Err(query_limit_error()),
         ErrorClass::Timeout | ErrorClass::ParseFailed | ErrorClass::QueryFailed => {
             tracing::error!(error = %message, comment = log_comment, "ClickHouse metric drilldown read failed");
@@ -631,7 +638,11 @@ mod tests {
                 "Code: 279. All connection tries failed: Code: 60. (UNKNOWN_TABLE)",
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
-            ("QUOTA_EXCEEDED", StatusCode::TOO_MANY_REQUESTS),
+            (
+                "Code: 201. DB::Exception: Quota for user `presentation` for 60s has been \
+                 exceeded: queries = 3/2. (QUOTA_EXCEEDED)",
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
             (
                 "Code: 241. Memory limit exceeded",
                 StatusCode::TOO_MANY_REQUESTS,

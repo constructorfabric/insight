@@ -1023,4 +1023,25 @@ mod tests {
             assert!(sql.contains(value), "the order key ignores {value}");
         }
     }
+
+    #[tokio::test]
+    async fn a_login_lookup_spends_no_tenant_s_quota() -> anyhow::Result<()> {
+        let capture = insight_clickhouse::test_support::Capture::start().await?;
+        let client = Client::new(insight_clickhouse::Config::new(capture.url(), "identity"));
+
+        for tenant in [Uuid::from_u128(0x0004_391a), Uuid::from_u128(0x0004_391b)] {
+            let ctx = crate::domain::job_context::job_ctx(tenant)?;
+            observed_account(&client, &ctx, "example", "account-1").await?;
+        }
+
+        let received = capture.received();
+        assert_eq!(received.len(), 2);
+        assert!(
+            received
+                .iter()
+                .all(|query| query.pair("quota_key").is_none()),
+            "a new user of a tenant must log in while the tenant's bucket is spent"
+        );
+        Ok(())
+    }
 }

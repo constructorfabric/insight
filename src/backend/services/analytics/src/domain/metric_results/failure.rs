@@ -13,7 +13,7 @@ impl ViewAbsence {
     pub fn from_query_error(message: &str) -> Self {
         match ErrorClass::classify(message) {
             ErrorClass::RelationMissing => Self::NotReady(NotReadyReason::SourceRelationMissing),
-            ErrorClass::ResourceExhausted => {
+            ErrorClass::QuotaExceeded | ErrorClass::ResourceExhausted => {
                 Self::failed(MetricViewErrorCode::ResourceExhausted, message)
             }
             ErrorClass::Timeout => Self::failed(MetricViewErrorCode::QueryTimeout, message),

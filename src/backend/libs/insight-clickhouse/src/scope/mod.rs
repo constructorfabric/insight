@@ -51,9 +51,15 @@ impl TenantScope {
     ///
     /// Returns [`Error::InvalidQuery`] if the context carries no tenant.
     pub(crate) fn of(ctx: &SecurityContext) -> Result<Self, Error> {
-        let tenant = ctx.subject_tenant_id();
+        Self::named(ctx.subject_tenant_id())
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for the nil tenant.
+    pub(crate) fn named(tenant: Uuid) -> Result<Self, Error> {
         if tenant.is_nil() {
-            tracing::warn!("refused a tenant-scoped read for a context without a tenant");
+            tracing::warn!("refused a tenant-bound statement for the nil tenant");
             return Err(Error::InvalidQuery(
                 "a tenant-scoped read needs a context with a tenant".to_owned(),
             ));
@@ -65,7 +71,7 @@ impl TenantScope {
         format!("{column} = '{}'", self.tenant)
     }
 
-    fn quota_key(self) -> String {
+    pub(crate) fn quota_key(self) -> String {
         self.tenant.to_string()
     }
 }
@@ -129,6 +135,17 @@ impl<'a> Scoped<'a> {
             Some(filters) => query.with_setting("additional_table_filters", filters),
             None => query,
         }))
+    }
+}
+
+impl Scoped<'_> {
+    /// Returns a read no tenant filter bounds, for rows that belong to no
+    /// tenant, read on behalf of this tenant: it spends this tenant's quota
+    /// bucket, not the bucket that every tenant of the service user shares.
+    pub fn unfiltered(&self, sql: &str) -> clickhouse::query::Query {
+        self.client
+            .system_query(sql)
+            .with_setting("quota_key", self.scope.quota_key())
     }
 }
 
@@ -248,5 +265,7 @@ fn tenant_column(key: &str) -> &'static str {
         .map_or(DEFAULT_TENANT_COLUMN, |(_, column)| column)
 }
 
+#[cfg(test)]
+mod quota_tests;
 #[cfg(test)]
 mod tests;

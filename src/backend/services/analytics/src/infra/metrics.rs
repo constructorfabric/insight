@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use insight_clickhouse::MissingRelation;
+use insight_clickhouse::{MissingRelation, QuotaExceeded};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 
@@ -63,24 +63,23 @@ impl QueryOutcome {
 
 // The resource-limit signatures ClickHouse reports when a query is refused
 // rather than broken: memory (241), rows/bytes-to-read (158/307), execution
-// time (159), simultaneous queries (202), quota (201).
-const RESOURCE_LIMIT_MARKERS: [&str; 11] = [
+// time (159), simultaneous queries (202). A spent quota (201) is its own class.
+const RESOURCE_LIMIT_MARKERS: [&str; 9] = [
     "MEMORY_LIMIT_EXCEEDED",
     "TOO_MANY_ROWS_OR_BYTES",
     "TOO_MANY_SIMULTANEOUS_QUERIES",
     "TIMEOUT_EXCEEDED",
-    "QUOTA_EXCEEDED",
     "Code: 241.",
     "Code: 159.",
     "Code: 158.",
     "Code: 307.",
     "Code: 202.",
-    "Code: 201.",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ErrorClass {
     RelationMissing,
+    QuotaExceeded,
     ResourceExhausted,
     Timeout,
     ParseFailed,
@@ -91,6 +90,9 @@ impl ErrorClass {
     pub(crate) fn classify(message: &str) -> Self {
         if MissingRelation::from_message(message).is_some() {
             return Self::RelationMissing;
+        }
+        if QuotaExceeded::from_message(message).is_some() {
+            return Self::QuotaExceeded;
         }
         if RESOURCE_LIMIT_MARKERS
             .iter()
@@ -104,6 +106,7 @@ impl ErrorClass {
     const fn as_str(self) -> &'static str {
         match self {
             Self::RelationMissing => "relation_missing",
+            Self::QuotaExceeded => "quota_exceeded",
             Self::ResourceExhausted => "resource_exhausted",
             Self::Timeout => "timeout",
             Self::ParseFailed => "parse_failed",
@@ -132,8 +135,8 @@ fn instruments() -> &'static Instruments {
                 .u64_counter("analytics.clickhouse.errors")
                 .with_description(
                     "Failed metric queries, by kind and failure class. relation_missing \
-                     means the gold relation has not been built yet; resource_exhausted \
-                     and timeout mean the query was refused or cut off, not broken.",
+                     means the gold relation has not been built yet; quota_exceeded, \
+                     resource_exhausted and timeout mean the query was refused or cut off, not broken.",
                 )
                 .build(),
         }
@@ -227,6 +230,14 @@ mod tests {
                 "should be resource_exhausted: {message}"
             );
         }
+
+        assert_eq!(
+            ErrorClass::classify(
+                "Code: 201. DB::Exception: Quota for user `presentation` for 60s has been \
+                 exceeded: queries = 3/2. (QUOTA_EXCEEDED)"
+            ),
+            ErrorClass::QuotaExceeded,
+        );
 
         for message in ["Code: 600. x", "Code: 2410. y", "Code: 60 no period"] {
             assert_eq!(

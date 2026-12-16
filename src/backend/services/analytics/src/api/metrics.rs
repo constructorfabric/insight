@@ -5,6 +5,7 @@ use axum::Json;
 use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use insight_clickhouse::QuotaExceeded;
 use sea_orm::DbErr;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -192,6 +193,12 @@ async fn probe_observation_sql(
     };
 
     let outcome = match tokio::time::timeout(PROBE_DEADLINE, run).await {
+        Ok(Err(error)) if let Some(quota) = QuotaExceeded::find(&error) => {
+            return Err(insight_http_retry_after::quota_refusal(
+                "custom metric probe",
+                quota.retry_after(),
+            ));
+        }
         Ok(result) => result.map_err(|error| error.to_string()),
         Err(_elapsed) => Err(format!("probe exceeded {PROBE_DEADLINE:?}")),
     };
@@ -263,6 +270,38 @@ fn source_conflict(source_key: &str) -> CanonicalError {
 fn db_error(error: DbErr) -> CanonicalError {
     tracing::error!(error = %error, "custom metric database operation failed");
     CanonicalError::internal("custom metric operation failed").create()
+}
+
+#[cfg(test)]
+mod probe_quota_tests {
+    use axum::http::StatusCode;
+    use insight_clickhouse::test_support::Capture;
+
+    use super::probe_observation_sql;
+
+    #[tokio::test]
+    async fn a_probe_the_tenant_quota_refused_answers_429_not_a_bad_source() -> anyhow::Result<()> {
+        let capture = Capture::refusing(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Code: 201. DB::Exception: Quota for user `presentation` for 60s has been exceeded",
+        )
+        .await?;
+        let ch = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            capture.url(),
+            "default",
+        ));
+
+        let refused = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(uuid::Uuid::from_u128(0x0004_391a)),
+            "SELECT * FROM gold.example_observations",
+        )
+        .await;
+
+        let status = refused.err().map(|error| error.status_code());
+        anyhow::ensure!(status == Some(429), "got {status:?}");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

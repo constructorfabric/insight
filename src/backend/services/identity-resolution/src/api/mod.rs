@@ -45,6 +45,9 @@ pub fn register_routes(
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
         .layer(Extension(state))
+        .layer(axum::middleware::map_response(
+            insight_http_retry_after::retry_after_header,
+        ))
         .layer(insight_http_metrics::ServerMetricsLayer::new(
             "identity-resolution",
         ))

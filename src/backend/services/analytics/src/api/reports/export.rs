@@ -12,8 +12,8 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
 use super::{
-    AppState, authorize_tenant_subject, hydrate_profiles, map_planning_error, report_internal,
-    report_limit,
+    AppState, authorize_tenant_subject, hydrate_profiles, map_planning_error, report_failure,
+    report_internal, report_limit,
 };
 use crate::api::error::ReportError;
 use crate::domain::reports::dto::{ReportExportFormat, ReportExportRequest};
@@ -151,7 +151,7 @@ async fn map_execution_failure(
 ) -> CanonicalError {
     if !matches!(&error, ReportExecutionError::Sink(_)) {
         stop_writer(writer, deadline).await;
-        return report_internal(error);
+        return report_failure(error);
     }
 
     match tokio::time::timeout_at(deadline, writer).await {

@@ -395,6 +395,24 @@ clickhouse:
   # and this release creates, grants and revokes nothing. The topology guard
   # then only notes the missing replicated directory instead of refusing.
   provisionAccess: true
+  # Per-tenant read quota `insight_tenant` (#4391), a backstop on the service
+  # users presentation, insight_v3, insight_identity, insight_connectors and
+  # insight_mcp. A tenant-bound read sends its tenant as `quota_key`, so each
+  # tenant spends one bucket across all these services; a refused read answers HTTP 429 with
+  # Retry-After. A statement without a tenant (writes, DDL, jobs over every
+  # tenant) spends the bucket of its user, so set each limit above the load
+  # of the whole service. Reads of `system.*` tables only are not counted.
+  # Needs provisionAccess. Off (default): the deploy drops the quota.
+  # Set at least one max* limit when enabled; empty = no limit on it.
+  tenantQuota:
+    enabled: false
+    intervalSecs: 60
+    maxQueries: ""
+    maxQuerySelects: ""
+    maxResultRows: ""
+    maxReadRows: ""
+    maxReadBytes: ""
+    maxExecutionTimeSecs: ""
   syncUser:
     username: insight_sync
     passwordSecret:

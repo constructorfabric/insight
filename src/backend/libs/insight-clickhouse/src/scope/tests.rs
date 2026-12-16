@@ -7,12 +7,12 @@ use super::reads::{Relation, relations_read};
 use super::{TenantScope, table_filters, tenant_column};
 use crate::{Client, Config, Error, test_support};
 
-type R = Result<(), Box<dyn std::error::Error>>;
+pub(super) type R = Result<(), Box<dyn std::error::Error>>;
 
-const TENANT: Uuid = Uuid::from_u128(0x0004_377a);
-const OTHER_TENANT: Uuid = Uuid::from_u128(0x0004_377b);
+pub(super) const TENANT: Uuid = Uuid::from_u128(0x0004_377a);
+pub(super) const OTHER_TENANT: Uuid = Uuid::from_u128(0x0004_377b);
 
-fn ctx(tenant: Uuid) -> Result<SecurityContext, Box<dyn std::error::Error>> {
+pub(super) fn ctx(tenant: Uuid) -> Result<SecurityContext, Box<dyn std::error::Error>> {
     Ok(SecurityContext::builder()
         .subject_id(Uuid::from_u128(1))
         .subject_tenant_id(tenant)
@@ -206,8 +206,8 @@ fn a_read_of_no_relation_carries_no_filter() -> R {
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, clickhouse::Row)]
-struct IdRow {
-    id: u64,
+pub(super) struct IdRow {
+    pub(super) id: u64,
 }
 
 #[tokio::test]
@@ -254,7 +254,7 @@ async fn a_scoped_read_sends_the_filters_and_the_tenant_as_quota_key() -> R {
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
 
-fn live_client() -> Option<Client> {
+pub(super) fn live_client() -> Option<Client> {
     let url = std::env::var(URL_VAR).unwrap_or_default();
     if url.is_empty() {
         eprintln!("skipping: {URL_VAR} not set");
@@ -271,7 +271,7 @@ fn live_client() -> Option<Client> {
     Some(Client::new(config))
 }
 
-async fn run(client: &Client, sql: &str) -> Result<(), Error> {
+pub(super) async fn run(client: &Client, sql: &str) -> Result<(), Error> {
     client.system_query(sql).execute().await?;
     Ok(())
 }
