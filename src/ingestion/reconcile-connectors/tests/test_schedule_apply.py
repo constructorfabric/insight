@@ -77,6 +77,25 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     )
 
 
+def test_an_apply_under_the_lease_of_its_run_waits_only_for_the_cutover(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.fetchall.side_effect = [[(1,)], [(42,)], [], [(1,)]]
+    applied = MagicMock()
+    monkeypatch.setattr(applier.suspension, "patch", lambda _job, _pause, _choice, manifest: applied(manifest))
+
+    applier.run({**ENV, "RECONCILE_INSTANCE_LOCK_SESSION": "42"}, "example", "main", _render("0 2 * * *").stdout)
+
+    applied.assert_called_once()
+    locks = [call.args for call in database.execute.call_args_list if "_LOCK(" in call.args[0]]
+    assert [args[0].split("(")[0] for args in locks] == [
+        "SELECT GET_LOCK",
+        "SELECT IS_USED_LOCK",
+        "SELECT RELEASE_LOCK",
+    ]
+    assert locks[0][1][0] == "#tenant-cutover"
+
+
 def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
     database.fetchall.return_value = [(0,)]
     apply = MagicMock()

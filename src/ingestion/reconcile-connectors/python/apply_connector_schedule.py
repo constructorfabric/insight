@@ -14,7 +14,7 @@ import yaml
 from instance_resources import AIRBYTE_MANAGED, InstanceResources, render_resources
 from read_connector_schedules import ScheduleReadError, validate_response
 from schedule_database import connect, install_tenant
-from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
+from schedule_lock import LOCK_TIMEOUT_SECS, PARENT_SESSION_ENV, cutover_lock, instance_lock
 
 if TYPE_CHECKING:
     import pymysql
@@ -149,10 +149,11 @@ def locked_apply(
     submit: bool,
     connection_id: str | None,
     catalog_generation: str | None = None,
+    parent_session: str | None = None,
 ) -> bool:
     with (
         cutover_lock(connection),
-        instance_lock(connection, tenant, connector, source_id),
+        instance_lock(connection, tenant, connector, source_id, parent_session),
         connection.cursor() as cursor,
     ):
         if submit and suspension.read(connection, tenant, connector, source_id).blocks_runs:
@@ -206,6 +207,7 @@ def run(
             submit=submit,
             connection_id=connection_id,
             catalog_generation=catalog_generation,
+            parent_session=env.get(PARENT_SESSION_ENV),
         )
 
 
