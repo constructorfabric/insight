@@ -20,10 +20,11 @@ fn tenant(id: u128) -> Result<Tenant, &'static str> {
 fn github(
     catalog: &ConnectorCatalog,
     source_id: &str,
+    token: &str,
 ) -> Result<Stored, Box<dyn std::error::Error>> {
     let entry = catalog.entry("github").ok_or("github")?;
     let form = json!({
-        "github_token": TOKEN,
+        "github_token": token,
         "github_organizations": ["example-org"],
         "github_start_date": "2026-01-15",
     });
@@ -116,7 +117,7 @@ fn an_instance_is_pending_until_health_records_it_as_configured() -> R {
         "new",
     ]
     .into_iter()
-    .map(|source_id| github(&catalog, source_id))
+    .map(|source_id| github(&catalog, source_id, TOKEN))
     .collect::<Result<Vec<_>, _>>()?;
 
     let rows = rows(&catalog, owner, stored, &health);
@@ -148,7 +149,7 @@ fn a_row_shows_plain_values_and_only_whether_each_secret_is_set() -> R {
     let rows = rows(
         &catalog,
         owner,
-        vec![github(&catalog, "github-example")?],
+        vec![github(&catalog, "github-example", TOKEN)?],
         &[],
     );
 
@@ -178,7 +179,7 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
     let rows = rows(
         &catalog,
         owner,
-        vec![github(&catalog, "github-example")?],
+        vec![github(&catalog, "github-example", TOKEN)?],
         &health,
     );
 
@@ -210,18 +211,8 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
 fn a_failure_sentence_of_the_service_is_shown_whole_whatever_the_secret() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
-    let entry = catalog.entry("github").ok_or("github")?;
     for token in ["a", "sync", "The last sync failed."] {
-        let form = json!({
-            "github_token": token,
-            "github_organizations": ["example-org"],
-            "github_start_date": "2026-01-15",
-        });
-        let data = Fields::validate(entry, form.as_object().ok_or("form")?)
-            .map_err(|v| format!("{v:?}"))?
-            .encode();
-        let mut stored = github(&catalog, "failing")?;
-        stored.data = StoredData::new(data.entries().clone());
+        let stored = github(&catalog, "failing", token)?;
         let health = [summary(
             owner,
             "github",

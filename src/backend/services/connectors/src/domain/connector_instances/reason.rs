@@ -61,28 +61,21 @@ fn hidden_ranges(text: &str, secrets: &[&str]) -> Option<Vec<Range<usize>>> {
 fn written_forms(secret: &str) -> String {
     let mut pattern = String::from("(?i)");
     for character in secret.chars() {
-        let mut forms = vec![regex::escape(&character.to_string())];
-        let mut utf8 = [0; 4];
-        forms.push(character.encode_utf8(&mut utf8).bytes().fold(
-            String::new(),
-            |mut encoded, byte| {
-                let _ = write!(encoded, "%{byte:02X}");
-                encoded
-            },
-        ));
+        let mut percent = String::new();
+        for byte in character.encode_utf8(&mut [0; 4]).bytes() {
+            let _ = write!(percent, "%{byte:02X}");
+        }
+        let mut utf16 = String::new();
+        for unit in character.encode_utf16(&mut [0; 2]) {
+            let _ = write!(utf16, r"\\u{unit:04X}");
+        }
         let quoted = serde_json::to_string(&character.to_string()).unwrap_or_default();
-        let escaped = quoted
-            .get(1..quoted.len().saturating_sub(1))
-            .unwrap_or_default();
-        forms.push(regex::escape(escaped));
-        let mut utf16 = [0; 2];
-        forms.push(character.encode_utf16(&mut utf16).iter().fold(
-            String::new(),
-            |mut escaped, unit| {
-                let _ = write!(escaped, r"\\u{unit:04X}");
-                escaped
-            },
-        ));
+        let mut forms = vec![
+            regex::escape(&character.to_string()),
+            percent,
+            regex::escape(&quoted[1..quoted.len() - 1]),
+            utf16,
+        ];
         match character {
             ' ' => forms.push(r"\+".to_owned()),
             '/' => forms.push(r"\\/".to_owned()),
