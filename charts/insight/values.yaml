@@ -723,12 +723,22 @@ keycloakConfig:
 # person (with idpSubClaim: oid, the Entra object ID, not sub): the login is
 # looked up by that value. After each install and upgrade, a hook Job gives
 # each admin a person and the admin role in the tenant. It removes nothing.
+# suspended: true stops the tenant (#4390). Its realm is disabled, the
+# authenticator refuses every sign-in and token of the tenant and revokes its
+# sessions and MCP grants when it starts, and its connector schedules pause
+# (manual syncs return Paused; reconcile pauses only the install tenant
+# until #4385). The data stays. The deploy restarts the
+# authenticator and connectors by itself. A gateway JWT or MCP access token
+# issued before it stays valid until it expires (5 and 10 minutes by
+# default). Set false or remove the key to resume; users sign in again.
+# See "Suspend a tenant" in deploy/gitops/README.md.
 # The chart refuses keycloakConfig.tenants and authenticator.oidc.brokeredIdps:
 # move them here.
 #   - realm: acme
 #     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
 #     host: acme.insight.example
 #     displayName: Acme
+#     suspended: false          # true: no sign-in, no tokens, schedules paused
 #     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET; add it to authenticator.extraEnv
 #     identityProviders:
 #       - alias: entra

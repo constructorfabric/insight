@@ -15,7 +15,7 @@ use super::api::has_admin_role;
 use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, X_GATEWAY_TENANT, build_response, cache_control_for};
-use crate::config::AuthenticatorConfig;
+use crate::config::{AuthenticatorConfig, IdpConfig};
 use crate::identity::PersonResolver;
 use crate::jwt::{GatewayClaims, KeyStore};
 use crate::mcp_oauth::{McpAccess, McpResource, mcp_access_claims, personal_token_resource};
@@ -151,7 +151,15 @@ async fn exchange(
     asked: Asked,
     now: DateTime<Utc>,
 ) -> Result<Exchanged, Refusal> {
-    let holder = authenticate(env.db, env.slots, env.resolver, authorization, now).await?;
+    let holder = authenticate(
+        env.db,
+        env.slots,
+        env.resolver,
+        &env.cfg.idp,
+        authorization,
+        now,
+    )
+    .await?;
     if !holder.scopes.holds(asked.scope) {
         tracing::info!(
             token_id = %holder.token_id,
@@ -274,6 +282,7 @@ pub(crate) async fn authenticate(
     db: &DatabaseConnection,
     slots: &Semaphore,
     resolver: &dyn PersonResolver,
+    idp: &IdpConfig,
     authorization: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<TokenHolder, Rejected> {
@@ -312,6 +321,16 @@ pub(crate) async fn authenticate(
         return Err(Rejected::Unauthenticated);
     }
     let holder = stored.holder;
+    if idp.is_suspended(holder.tenant_id) {
+        tracing::warn!(
+            target: "audit",
+            event = "api_token_denied_tenant_suspended",
+            token_id = %holder.token_id,
+            tenant_id = %holder.tenant_id,
+            "API token refused: the tenant is suspended"
+        );
+        return Err(Rejected::Unauthenticated);
+    }
 
     require_admin_owner(resolver, &holder, deadline).await?;
     Ok(holder)

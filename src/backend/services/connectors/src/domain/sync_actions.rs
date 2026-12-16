@@ -100,7 +100,7 @@ async fn submit(
     if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, &label) {
         return Err(Error::NotFound);
     }
-    if connector_schedules::is_paused(&state.db, tenant, instance).await?
+    if connector_schedules::is_paused(&state.db, &state.cluster, tenant, instance).await?
         || cron
             .data
             .pointer("/spec/suspend")

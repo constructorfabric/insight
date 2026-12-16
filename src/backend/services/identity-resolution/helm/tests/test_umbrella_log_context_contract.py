@@ -9,6 +9,8 @@ from test_umbrella_log_level_contract import GEARS_SERVICES
 
 VERSION_ATTR = re.compile(r'service\.version:\s*"([^"]*)"')
 IMAGE_TAG = re.compile(r'image: "[^"]+:([^":/@]+)"')
+# Services whose subchart templates the umbrella renders itself (templates/<service>.yaml).
+UMBRELLA_RENDERED = ("connectors", "authenticator")
 
 
 def rendered_per_service(stdout: str, template: str, pattern: re.Pattern) -> dict[str, list[str]]:
@@ -17,11 +19,12 @@ def rendered_per_service(stdout: str, template: str, pattern: re.Pattern) -> dic
         source = re.search(rf"# Source: insight/charts/([^/]+)/templates/{template}", doc)
         if source:
             per_service.setdefault(source.group(1), []).extend(pattern.findall(doc))
-        if "# Source: insight/templates/connectors.yaml" in doc and (
-            (template == r"deployment\.yaml" and "kind: Deployment" in doc)
-            or (template == r"configmap\.yaml" and "kind: ConfigMap" in doc)
-        ):
-            per_service.setdefault("connectors", []).extend(pattern.findall(doc))
+        for service in UMBRELLA_RENDERED:
+            if f"# Source: insight/templates/{service}.yaml" in doc and (
+                (template == r"deployment\.yaml" and "kind: Deployment" in doc)
+                or (template == r"configmap\.yaml" and "kind: ConfigMap" in doc)
+            ):
+                per_service.setdefault(service, []).extend(pattern.findall(doc))
     return per_service
 
 

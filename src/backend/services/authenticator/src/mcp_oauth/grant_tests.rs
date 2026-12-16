@@ -376,3 +376,76 @@ async fn assert_expired_legacy_and_unreadable_grants_rejected(
 
     assert_unreadable_grant_is_deleted(state, redis_url, stored).await
 }
+
+#[tokio::test]
+#[ignore = "requires MCP_TEST_REDIS_URL pointing to an isolated Redis"]
+async fn an_mcp_refresh_of_a_suspended_tenant_is_refused_and_another_tenant_refreshes() -> R {
+    let redis_url = std::env::var("MCP_TEST_REDIS_URL")?;
+    let router = Router::new().route(
+        "/internal/persons/active-roles",
+        get(|| async { Json(json!({"roles": ["admin"]})) }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let identity_url = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let (suspended, active) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut cfg = AuthenticatorConfig::default();
+    cfg.mcp_oauth.enabled = true;
+    cfg.mcp_oauth.public_url = "https://example.com".to_owned();
+    for (name, tenant, is_suspended) in
+        [("a.example", suspended, true), ("b.example", active, false)]
+    {
+        cfg.idp.hosts.insert(
+            name.to_owned(),
+            crate::config::HostIdpConfig {
+                issuer_url: format!("https://{name}/kc/realms/{name}"),
+                tenant_id: Some(tenant),
+                suspended: is_suspended,
+                ..crate::config::HostIdpConfig::default()
+            },
+        );
+    }
+    let state = AppState::for_test(
+        &redis_url,
+        &identity_url,
+        cfg,
+        insight_audit::Emitter::disabled(crate::gear::AUDIT_SERVICE),
+        None,
+    )
+    .await?;
+
+    for (tenant, refused) in [(suspended, true), (active, false)] {
+        let stored = RefreshGrant {
+            tenant_id: tenant,
+            ..grant(now_secs() + 600)
+        };
+        let token = Uuid::now_v7().to_string();
+        state
+            .mcp_oauth
+            .put_refresh(&token_hash(&token), &stored, 600)
+            .await?;
+
+        let response = refresh(&state, &stored, &token).await;
+
+        if refused {
+            assert_eq!(
+                body(response, StatusCode::BAD_REQUEST).await?["error"],
+                "invalid_grant"
+            );
+            assert!(
+                state
+                    .mcp_oauth
+                    .refresh(&token_hash(&token))
+                    .await?
+                    .is_none(),
+                "the grant of the suspended tenant is deleted"
+            );
+        } else {
+            let result = body(response, StatusCode::OK).await?;
+            let rotated = result["refresh_token"].as_str().ok_or("missing token")?;
+            state.mcp_oauth.delete_refresh(&token_hash(rotated)).await?;
+        }
+    }
+    server.abort();
+    Ok(())
+}

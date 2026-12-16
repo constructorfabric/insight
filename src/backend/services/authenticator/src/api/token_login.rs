@@ -42,6 +42,7 @@ pub async fn token_login(
         &state.api_tokens_db,
         &state.api_token_lookup_slots,
         state.resolver.as_ref(),
+        &state.cfg.idp,
         authorization,
         chrono::Utc::now(),
     )

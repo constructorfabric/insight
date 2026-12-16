@@ -41,6 +41,7 @@ pub(crate) struct GearConfig {
     pub(crate) airbyte_reader: AirbyteReader,
     pub(crate) history_runs_per_instance: NonZeroU32,
     pub(crate) audit: insight_audit::AuditConfig,
+    pub(crate) suspended_tenants: Vec<uuid::Uuid>,
 }
 
 impl Default for GearConfig {
@@ -68,6 +69,7 @@ impl Default for GearConfig {
             airbyte_reader: AirbyteReader::default(),
             history_runs_per_instance: history_runs_default(),
             audit: insight_audit::AuditConfig::default(),
+            suspended_tenants: Vec::new(),
         }
     }
 }
