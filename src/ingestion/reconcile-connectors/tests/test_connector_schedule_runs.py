@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import Definition, Source, listing, plan_row, sync_user
+from reconcile_inputs import Definition, Source, cron_workflow_name, listing, plan_row, sync_user
 from test_connector_schedule_client import GOOD
 from test_cronworkflow_error_logging import STUBS, run_caller
 from test_render_cronworkflow import _render
@@ -130,7 +130,7 @@ def test_one_failed_read_leaves_schedules_unchanged_and_finishes_other_work(
         [{"connectionId": f"connection-{index}", "sourceId": f"source-{index}", "tags": []} for index in range(2)]
     )
     plan = "\n".join(
-        f"{name}\t{tmp_path}\t1\tnocode\t\t\tbronze_example\t{source}\texample-secret\thash"
+        f"{name}\t{tmp_path}\t1\tnocode\t\t\tbronze_example\t{source}\texample-secret\thash\texample-tenant"
         for name, source in [("example-connector", "main"), ("example-connector", "second")]
     )
     descriptors = "\n".join(
@@ -179,7 +179,8 @@ def test_one_failed_read_leaves_schedules_unchanged_and_finishes_other_work(
     if caller == "reconcile":
         instance_count = 1 if scope == "instance" else 2
         assert recorded.count("connection") == instance_count, recorded
-        assert recorded[-3:] == ["prune", "gc", "sweep"], recorded
+        removals = ["sweep"] if scope == "instance" else ["prune", "gc", "sweep"]
+        assert [call for call in recorded if call in {"prune", "gc", "sweep"}] == removals, recorded
         assert recorded.count("sync") == (0 if dry_run else instance_count), recorded
     else:
         connector_count = 2 if scope == "all" else 1
@@ -202,7 +203,7 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
         unset -f reconcile_resolve_schedule
         source '{ROOT}/lib/connector-naming.sh'
         disc_instances_of() {{ printf 'main\texample-secret\thash\n'; }}
-        disc_load_instances() {{ printf 'example-connector\t{tmp_path}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash'; }}
+        disc_load_instances() {{ printf 'example-connector\t{tmp_path}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash\texample-tenant'; }}
         disc_load_descriptors() {{ printf 'example-connector\t{tmp_path}\t1\tnocode\t\t\tbronze_example'; }}
         ab_workspace_id() {{ printf 'workspace'; }}
         ab_list_definitions() {{ printf '[{{"name":"example-connector","sourceDefinitionId":"definition","custom":true}}]'; }}
@@ -226,10 +227,19 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("operation", "expected"),
     [
-        ("argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api", ["apply", "example-tenant-sync"]),
-        ("_argo_delete_cronworkflow_named example", ["example"]),
-        ("argo_delete_cronworkflow example tenant main", ["example-tenant-sync", "example-main-tenant-sync"]),
-        ("argo_delete_instance_cronworkflow example tenant main", ["example-main-tenant-sync"]),
+        (
+            "argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api",
+            ["apply", "example-tenant-sync", "example-main-tenant-sync"],
+        ),
+        ("_argo_delete_cronworkflow_named tenant example", ["example"]),
+        (
+            "argo_delete_cronworkflow example tenant main",
+            ["example-tenant-sync", "example-main-tenant-sync", cron_workflow_name("example", "tenant", "main")],
+        ),
+        (
+            "argo_delete_instance_cronworkflow example tenant main",
+            ["example-main-tenant-sync", cron_workflow_name("example", "tenant", "main")],
+        ),
         ("argo_delete_superseded_cronworkflows example tenant", ["example-tenant-sync"]),
     ],
 )
@@ -243,6 +253,8 @@ def test_argo_helpers_do_not_skip_explicit_mutations(tmp_path: Path, operation: 
         argo_render_cronworkflow() {{ printf 'example manifest'; }}
         kubectl() {{
           case "$*" in
+            *' get workflows.argoproj.io '* | *' patch '*) ;;
+            *' get cronworkflow.argoproj.io/'*) printf 'tenant' ;;
             *' get '*) printf 'example-main-former-sync\tformer\n' ;;
             *' delete '*) printf '%s\n' "${{4#cronworkflow.argoproj.io/}}" >> '{calls}' ;;
             'apply -f -') cat >/dev/null; printf 'apply\n' >> '{calls}' ;;
@@ -285,6 +297,7 @@ def test_unavailable_schedule_reads_still_remove_deleted_instances(tmp_path: Pat
         ab_delete_source() {{ printf 'source %s\n' "$1" >> '{calls}'; }}
         disc_load_descriptors() {{ printf '%s' {shlex.quote(plan)}; }}
         kubectl() {{
+          [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || {{ printf 'example-tenant'; return 0; }}
           [[ "$*" == *' delete '* ]] || return 1
           printf '%s\n' "${{4#cronworkflow.argoproj.io/}}" >> '{calls}'
           printf 'deleted\n'
@@ -307,11 +320,16 @@ def test_unavailable_schedule_reads_still_remove_deleted_instances(tmp_path: Pat
             "example-example-tenant-sync",
             "example-example-sync",
             "example-gone-example-sync",
+            cron_workflow_name("example", "example-tenant", "gone"),
             "example-example-tenant-sync",
             "example-example-sync",
         ], recorded
     else:
-        assert recorded == ["source source-gone", "example-gone-example-sync"], recorded
+        assert recorded == [
+            "source source-gone",
+            "example-gone-example-sync",
+            cron_workflow_name("example", "example-tenant", "gone"),
+        ], recorded
 
 
 def test_renderer_accepts_api_and_sweep_preserves_it() -> None:

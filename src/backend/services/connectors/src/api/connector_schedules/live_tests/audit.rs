@@ -18,7 +18,13 @@ async fn admin(
     connector: &str,
     audit: &insight_audit::Emitter,
 ) -> Result<Harness, Box<dyn std::error::Error>> {
-    let workflow = Stub::start_in(&tenant.to_string(), Scenario::Accept, connector, "main").await?;
+    let workflow = Stub::start_in(
+        crate::domain::connector_schedules::Tenant::parse(tenant).ok_or("nil tenant")?,
+        Scenario::Accept,
+        connector,
+        "main",
+    )
+    .await?;
     let cluster = workflow.cluster.clone();
     harness_with_audit(
         db.clone(),

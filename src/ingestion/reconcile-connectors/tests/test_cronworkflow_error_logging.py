@@ -34,6 +34,7 @@ kubectl() {
     printf 'unexpected apply\n' >&2
     return 1
   fi
+  [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || return 0
   printf '{"stringData": {}}'
 }
 """
@@ -131,6 +132,7 @@ def test_successful_apply_logs_a_release_failure_without_failing(caller: str, tm
     ARGO_PY_DIR={shlex.quote(str(tmp_path))}
     argo_render_cronworkflow() {{ printf 'example rendered workflow'; }}
     _argo_delete_cronworkflow_named() {{ return 0; }}
+    _argo_cronworkflow_tenant() {{ :; }}
     """
     result = run_caller(caller, tmp_path, overrides)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -183,6 +185,7 @@ def test_argo_passes_the_manifest_and_options_to_the_schedule_helper(
       fi
     }}
     _argo_delete_cronworkflow_named() {{ return 0; }}
+    _argo_cronworkflow_tenant() {{ :; }}
     {action}
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)

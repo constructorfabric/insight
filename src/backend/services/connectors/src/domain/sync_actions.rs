@@ -91,13 +91,13 @@ async fn submit(
         return receipt_for(&existing, instance, tenant);
     }
 
-    let cron_name = instance.workflow_name(&label)?;
+    let cron_name = instance.workflow_name(tenant)?;
     let cron = state
         .cluster
         .get(&cron_name)
         .await?
         .ok_or(Error::NotFound)?;
-    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, &label) {
+    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
         return Err(Error::NotFound);
     }
     if connector_schedules::is_paused(&state.db, &state.cluster, tenant, instance).await?

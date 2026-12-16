@@ -10,7 +10,7 @@
 # update-connections.sh) with one CLI:
 #
 #   reconcile-connectors.sh [adopt|reconcile] [--dry-run]
-#                           [--connector <name>] [--no-gc]
+#                           [--tenant <id>] [--connector <name>] [--no-gc]
 #
 # Default subcommand is `reconcile`. `adopt` performs a one-shot
 # annotation pass on existing legacy resources (no creates / deletes).
@@ -55,18 +55,23 @@ Subcommands:
 
 Options:
   --dry-run              Print diff report without applying changes
+  --tenant <uuid>        Limit reconcile to one tenant (reconcile only). Two
+                         tenants can have the same connector and source id.
   --connector <name>     Limit reconcile to one connector — every instance of it
   --source-id <id>       Narrow further to one instance. Only accepted beside
                          --connector, and only for `reconcile`: a source id
                          names an instance WITHIN a connector and is not
                          guaranteed unique across them, and `adopt` refuses a
                          connector that has more than one instance at all.
+                         Without --tenant, the instance of INSIGHT_TENANT_ID.
   --no-gc                Skip orphan garbage collection (reconcile only)
   --no-sync-trigger      Suppress one-shot sync-trigger after data-affecting changes
   -h, --help             Show this usage and exit 0
 
 Environment:
-  INSIGHT_TENANT_ID      Override the cluster ConfigMap tenant_id
+  INSIGHT_TENANT_ID      Override the cluster ConfigMap tenant_id. The tenant
+                         of a connector Secret in the app namespace that has
+                         no insight.cyberfabric.com/tenant label
   AIRBYTE_URL            Airbyte server base URL
                          (e.g., http://airbyte-server.airbyte.svc:8001)
   AIRBYTE_TOKEN_FILE     Path to bearer token file
@@ -80,18 +85,20 @@ EOF
 # (also covers inst-ad-resolve-tenant for the adopt flow)
 # ---------------------------------------------------------------------------
 resolve_tenant_id() {
-  if [[ -n "${INSIGHT_TENANT_ID:-}" ]]; then
-    printf '%s' "${INSIGHT_TENANT_ID}"
-    return 0
+  local val="${INSIGHT_TENANT_ID:-}" tenant
+  if [[ -z "${val}" ]]; then
+    val="$(kubectl -n data get cm insight-config \
+            -o jsonpath='{.data.tenant_id}' 2>/dev/null || true)"
   fi
-  local val
-  val="$(kubectl -n data get cm insight-config \
-          -o jsonpath='{.data.tenant_id}' 2>/dev/null || true)"
   if [[ -z "${val}" ]]; then
     printf 'resolve_tenant_id: no INSIGHT_TENANT_ID env and no ConfigMap insight-config in ns data\n' >&2
     return 1
   fi
-  printf '%s' "${val}"
+  if ! tenant="$(python3 "${SCRIPT_DIR}/python/tenant_id.py" "${val}")"; then
+    printf 'resolve_tenant_id: the tenant id %s is not a UUID. Reconcile stops.\n' "${val}" >&2
+    return 1
+  fi
+  printf '%s' "${tenant}"
 }
 # @cpt-end:cpt-insightspec-flow-reconcile-run-reconcile-v2:p1:inst-rr-resolve-tenant
 
@@ -103,6 +110,7 @@ main() {
   local dry_run=0
   local connector=""
   local source_id=""
+  local tenant=""
   local no_gc=0
   local no_sync_trigger=0
 
@@ -119,6 +127,11 @@ main() {
       --source-id)
         [[ $# -ge 2 && -n "$2" ]] || { printf -- '--source-id requires ID\n' >&2; usage >&2; return 64; }
         source_id="$2"; shift 2 ;;
+      --tenant)
+        [[ $# -ge 2 && -n "$2" ]] || { printf -- '--tenant requires ID\n' >&2; usage >&2; return 64; }
+        tenant="$(python3 "${SCRIPT_DIR}/python/tenant_id.py" "$2")" \
+          || { printf -- '--tenant requires a UUID\n' >&2; usage >&2; return 64; }
+        shift 2 ;;
       --no-gc)           no_gc=1; shift ;;
       --no-sync-trigger) no_sync_trigger=1; shift ;;
       -h|--help)         usage; return 0 ;;
@@ -144,6 +157,11 @@ main() {
   if [[ -n "${source_id}" && "${subcmd}" != "reconcile" ]]; then
     printf -- '--source-id applies to reconcile only; %s does not select between instances\n' \
       "${subcmd}" >&2
+    usage >&2
+    return 64
+  fi
+  if [[ -n "${tenant}" && "${subcmd}" != "reconcile" ]]; then
+    printf -- '--tenant applies to reconcile only; %s serves INSIGHT_TENANT_ID\n' "${subcmd}" >&2
     usage >&2
     return 64
   fi
@@ -189,12 +207,14 @@ main() {
         --arg subcommand "${subcmd}" \
         --arg connector "${connector:-}" \
         --arg source_id "${source_id:-}" \
+        --arg only_tenant "${tenant:-}" \
         --argjson dry_run "$(( dry_run ))" \
         --argjson no_gc "$(( no_gc ))" \
         --argjson no_sync_trigger "$(( no_sync_trigger ))" \
         '{subcommand: $subcommand,
           connector: (if $connector == "" then "all" else $connector end),
           source_id: (if $source_id == "" then "all" else $source_id end),
+          tenants: (if $only_tenant == "" then "all" else $only_tenant end),
           dry_run: ($dry_run == 1), no_gc: ($no_gc == 1),
           no_sync_trigger: ($no_sync_trigger == 1)}')"
 
@@ -204,7 +224,7 @@ main() {
       adopt_run "${dry_run}" "${connector}"
       ;;
     reconcile)
-      reconcile_run "${dry_run}" "${no_sync_trigger}" "${no_gc}" "${connector}" "${source_id}"
+      reconcile_run "${dry_run}" "${no_sync_trigger}" "${no_gc}" "${connector}" "${source_id}" "${tenant}"
       ;;
     *)
       printf 'unreachable: bad subcommand %s\n' "${subcmd}" >&2
