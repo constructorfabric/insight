@@ -1,0 +1,264 @@
+use serde_json::{Map, Value, json};
+
+use super::{Fields, StoredData};
+use crate::domain::connector_catalog::{CatalogEntry, load};
+
+type R = Result<(), Box<dyn std::error::Error>>;
+
+const TOKEN: &str = "example-secret-token";
+
+fn entry() -> Result<CatalogEntry, serde_json::Error> {
+    let field = |key: &str, kind: &str, required: bool, extra: Value| {
+        let mut field = json!({
+            "key": key, "title": null, "description": null, "type": kind, "items": null,
+            "required": required, "secret": false, "default": null, "order": null,
+            "format": null, "pattern": null, "network": null
+        });
+        if let (Some(field), Value::Object(extra)) = (field.as_object_mut(), extra) {
+            field.extend(extra);
+        }
+        field
+    };
+    serde_json::from_value(json!({
+        "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
+        "schedule": [], "ui_supported": true, "bundled_connectors": [],
+        "fields": [
+            field("example_token", "string", true, json!({"secret": true})),
+            field("example_spare_token", "string", false, json!({"secret": true})),
+            field("example_url", "string", true, json!({"network": "url"})),
+            field("example_organizations", "array", true, json!({"items": "string"})),
+            field("example_project_ids", "array", false, json!({"items": "integer"})),
+            field("example_page_size", "integer", false, json!({})),
+            field("example_use_tls", "boolean", false, json!({})),
+            field("example_start_date", "string", false, json!({"format": "date"})),
+            field("example_domain", "string", false,
+                  json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
+        ]
+    }))
+}
+
+fn form(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+fn complete() -> Map<String, Value> {
+    form(json!({
+        "example_token": TOKEN,
+        "example_url": "https://tracker.example.com",
+        "example_organizations": ["example-org"],
+        "example_project_ids": [7, 12],
+        "example_page_size": 100,
+        "example_use_tls": true,
+        "example_start_date": "2026-01-15",
+        "example_domain": "example-domain",
+    }))
+}
+
+fn problems(raw: &Map<String, Value>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let entry = entry()?;
+    match Fields::validate(&entry, raw) {
+        Ok(_) => Ok(Vec::new()),
+        Err(violations) => Ok(violations.into_iter().map(|v| v.field).collect()),
+    }
+}
+
+#[test]
+fn a_valid_form_is_stored_in_the_string_encoding_reconcile_reads() -> R {
+    let entry = entry()?;
+
+    let data = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+
+    let expected = [
+        ("example_domain", "example-domain"),
+        ("example_organizations", r#"["example-org"]"#),
+        ("example_page_size", "100"),
+        ("example_project_ids", "[7,12]"),
+        ("example_start_date", "2026-01-15"),
+        ("example_token", TOKEN),
+        ("example_url", "https://tracker.example.com"),
+        ("example_use_tls", "true"),
+    ];
+    let actual: Vec<(&str, &str)> = data
+        .entries()
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+#[test]
+fn only_the_fields_of_the_catalog_entry_are_accepted() -> R {
+    let mut raw = complete();
+    raw.insert("insight_tenant_id".to_owned(), json!("0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"));
+    raw.insert("example_unknown".to_owned(), json!("x"));
+
+    assert_eq!(problems(&raw)?, ["fields.example_unknown", "fields.insight_tenant_id"]);
+    Ok(())
+}
+
+#[test]
+fn a_required_field_must_be_present_and_not_empty() -> R {
+    let mut raw = complete();
+    raw.remove("example_token");
+    raw.insert("example_url".to_owned(), json!(""));
+    raw.insert("example_organizations".to_owned(), json!([]));
+
+    assert_eq!(
+        problems(&raw)?,
+        ["fields.example_organizations", "fields.example_token", "fields.example_url"]
+    );
+    Ok(())
+}
+
+#[test]
+fn each_field_must_have_its_declared_type() -> R {
+    let raw = form(json!({
+        "example_token": 5,
+        "example_url": "https://tracker.example.com",
+        "example_organizations": ["example-org", 1],
+        "example_project_ids": ["7"],
+        "example_page_size": "100",
+        "example_use_tls": "yes",
+        "example_start_date": 20_260_115,
+    }));
+
+    assert_eq!(
+        problems(&raw)?,
+        [
+            "fields.example_organizations",
+            "fields.example_page_size",
+            "fields.example_project_ids",
+            "fields.example_start_date",
+            "fields.example_token",
+            "fields.example_use_tls",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pattern_a_date_format_and_a_network_address_are_checked() -> R {
+    for (key, value) in [
+        ("example_domain", json!("-example")),
+        ("example_start_date", json!("2026-13-01")),
+        ("example_start_date", json!("15.01.2026")),
+        ("example_start_date", json!("2026-1-5")),
+        ("example_url", json!("http://tracker.example.com")),
+        ("example_url", json!("https://10.0.0.5")),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), value.clone());
+
+        assert_eq!(problems(&raw)?, [format!("fields.{key}")], "{key}={value}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_empty_optional_field_is_left_out_of_the_secret() -> R {
+    let entry = entry()?;
+    let mut raw = complete();
+    raw.insert("example_domain".to_owned(), json!(""));
+    raw.insert("example_project_ids".to_owned(), json!([]));
+    raw.insert("example_page_size".to_owned(), Value::Null);
+
+    let data = Fields::validate(&entry, &raw).map_err(|v| format!("{v:?}"))?.encode();
+
+    for key in ["example_domain", "example_project_ids", "example_page_size"] {
+        assert!(!data.entries().contains_key(key), "{key} is stored");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_problem_never_repeats_the_value_it_refuses() -> R {
+    let entry = entry()?;
+    let mut raw = complete();
+    raw.insert("example_url".to_owned(), json!(format!("https://{TOKEN}@10.0.0.5")));
+    raw.insert("example_domain".to_owned(), json!(format!("-{TOKEN}")));
+    raw.insert("example_token".to_owned(), json!([TOKEN]));
+
+    let violations = Fields::validate(&entry, &raw).err().ok_or("the form must be refused")?;
+
+    assert_eq!(violations.len(), 3);
+    for violation in violations {
+        assert!(!violation.problem.contains(TOKEN), "{}", violation.problem);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stored_secret_shows_its_plain_fields_and_only_whether_each_secret_is_set() -> R {
+    let entry = entry()?;
+    let written = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let stored = StoredData::new(written.entries().clone());
+
+    let plain = stored.plain_fields(&entry);
+    let secrets = stored.secret_fields(&entry);
+
+    assert_eq!(
+        Value::Object(plain.into_iter().collect()),
+        json!({
+            "example_domain": "example-domain",
+            "example_organizations": ["example-org"],
+            "example_page_size": 100,
+            "example_project_ids": [7, 12],
+            "example_start_date": "2026-01-15",
+            "example_url": "https://tracker.example.com",
+            "example_use_tls": true,
+        })
+    );
+    assert_eq!(
+        secrets.into_iter().collect::<Vec<_>>(),
+        [("example_spare_token".to_owned(), false), ("example_token".to_owned(), true)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R {
+    let entry = entry()?;
+    let written = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let stored = StoredData::new(written.entries().clone());
+
+    let merged = stored.merged(
+        &entry,
+        &form(json!({"example_token": "example-new-token", "example_page_size": null})),
+    );
+    let data = Fields::validate(&entry, &merged).map_err(|v| format!("{v:?}"))?.encode();
+
+    assert_eq!(data.entries()["example_token"], "example-new-token");
+    assert_eq!(data.entries()["example_url"], "https://tracker.example.com");
+    assert_eq!(data.entries()["example_project_ids"], "[7,12]");
+    assert!(!data.entries().contains_key("example_page_size"));
+    Ok(())
+}
+
+#[test]
+fn a_cleared_required_secret_is_refused() -> R {
+    let entry = entry()?;
+    let written = Fields::validate(&entry, &complete()).map_err(|v| format!("{v:?}"))?.encode();
+    let stored = StoredData::new(written.entries().clone());
+
+    let merged = stored.merged(&entry, &form(json!({"example_token": null})));
+
+    assert_eq!(problems(&merged)?, ["fields.example_token"]);
+    Ok(())
+}
+
+#[test]
+fn every_pattern_of_the_catalog_can_be_checked() -> R {
+    let catalog = load(true)?;
+    for entry in &catalog.connectors {
+        for field in &entry.fields {
+            if let Some(pattern) = &field.pattern {
+                regex::Regex::new(pattern).map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
+            }
+        }
+    }
+    Ok(())
+}
