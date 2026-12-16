@@ -664,7 +664,6 @@ validate-insight: values-present local-chart-present
 
 .PHONY: deploy-insight
 deploy-insight: sync-clean vpn-up kube-ctx confirm values-present chart-present gateway-realip-args apply-app-secrets keycloak-broker-realms field-value-map
-	@# INVARIANT: get, then create. The CI deployer can get this namespace but cannot patch it, so `kubectl apply` fails.
 	@kubectl --context $(KUBE_CTX) get namespace $(NS_CONNECTOR_SECRETS) >/dev/null 2>&1 \
 		|| kubectl --context $(KUBE_CTX) create namespace $(NS_CONNECTOR_SECRETS) >/dev/null
 	@mkdir -p $(RENDER_DIR)
