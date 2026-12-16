@@ -4,7 +4,7 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::reads::{Relation, relations_read};
-use super::{TenantScope, table_filters, tenant_column};
+use super::{DEFAULT_TENANT_COLUMN, TENANT_COLUMNS, TenantScope, table_filters, tenant_column};
 use crate::{Client, Config, Error, test_support};
 
 pub(super) type R = Result<(), Box<dyn std::error::Error>>;
@@ -194,6 +194,56 @@ fn a_relation_whose_tenant_column_differs_is_named_in_the_table() {
     for (relation, column) in cases {
         assert_eq!(tenant_column(relation), column, "{relation}");
     }
+}
+
+const TENANT_STORES: &str = include_str!("../../../../../ingestion/config/tenant-stores.yaml");
+
+#[derive(Debug, serde::Deserialize)]
+struct TenantStores {
+    clickhouse: TenantStore,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct TenantStore {
+    standard: StandardTenantColumn,
+    exceptions: Vec<TenantStoreException>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct StandardTenantColumn {
+    column: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct TenantStoreException {
+    database: String,
+    table: String,
+    column: Option<String>,
+}
+
+#[test]
+fn the_reader_binds_each_catalogued_relation_by_the_catalogued_tenant_column() -> R {
+    let stores: TenantStores = serde_yaml::from_str(TENANT_STORES)?;
+    assert_eq!(stores.clickhouse.standard.column, DEFAULT_TENANT_COLUMN);
+
+    let mut checked = BTreeSet::new();
+    for exception in &stores.clickhouse.exceptions {
+        let Some(column) = &exception.column else {
+            continue;
+        };
+        let relation =
+            format!("{}.{}", exception.database, exception.table).replace(['*', '?'], "x");
+        assert_eq!(tenant_column(&relation), column, "{relation}");
+        checked.insert(relation);
+    }
+
+    for (relation, _) in TENANT_COLUMNS {
+        assert!(
+            checked.contains(*relation),
+            "{relation} is not in the tenant store catalogue"
+        );
+    }
+    Ok(())
 }
 
 #[test]

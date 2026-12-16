@@ -1,0 +1,156 @@
+# Tenant store catalogue: the ClickHouse and MariaDB relations that do not mark their tenant
+# with the standard column.
+#
+# A relation with `standard.column` of a `standard.types` type is a tenant relation. It needs
+# no entry: a tenant delete or export finds it in system.columns or information_schema.
+# Every other relation needs an entry in `exceptions`.
+#
+# tests/datapath/meta/test_tenant_stores.py compares this file with the databases after every
+# migration and a dbt build of every model. It fails on a relation with no standard column
+# and no entry, and on an exact entry for a relation that has the standard column.
+#
+# Entry fields:
+#   database, table  Exact names or fnmatch patterns. The first entry that matches applies,
+#                    so put an exact entry before the pattern it narrows.
+#   class            tenant    Each row belongs to the tenant in `column`.
+#                    builtin   As tenant; a NULL `column` marks a built-in row that all tenants
+#                              share. Do not delete a built-in row.
+#                    child     No tenant column. Each row belongs to a row of `parent`
+#                              (foreign key with ON DELETE CASCADE, or a view over it).
+#                    install   No tenant column. The rows belong to the install, not to a tenant.
+#                    external  Owned by a third-party product. Delete through its API.
+#                    blocker   Holds tenant data, but has no tenant column. A tenant delete
+#                              cannot remove it until `issue` is done.
+#                    transient Rebuilt by each run of its creator, with any column set.
+#                              A tenant delete drops the relation.
+#   column, types    tenant and builtin only. The column and every type the server may report
+#                    for it. MariaDB types name their nullability: `binary(16) NOT NULL`.
+#   parent           child only: `<database>.<table>`.
+#   issue            blocker only: the issue that adds the tenant column or removes the relation.
+#   note             Optional.
+
+clickhouse:
+  standard:
+    column: insight_tenant_id
+    types: [String, UUID]
+  exceptions:
+    - database: product_usage
+      table: usage_events
+      class: tenant
+      column: tenant_id
+      types: [UUID]
+    - database: ingestion_history
+      table: sync_events
+      class: tenant
+      column: tenant_id
+      types: [LowCardinality(String)]
+      note: Rows written before the tenant column carry an empty string. A TTL of six months removes them.
+    - database: silver
+      table: contract_version
+      class: install
+      note: A view over constants.
+    - database: staging
+      table: chatgpt_team__codex_reconciliation
+      class: tenant
+      column: insight_tenant_id
+      types: [Nullable(String)]
+      note: A diagnostic view over two Codex readings. It stores no rows.
+    - database: insight
+      table: bronze_insert_events
+      class: tenant
+      column: insight_tenant_id
+      types: [Nullable(String)]
+      note: A view over every bronze_* table. It stores no rows.
+    - database: bronze_*
+      table: "*"
+      class: tenant
+      column: insight_tenant_id
+      types: [Nullable(String)]
+      note: destination-clickhouse creates every bronze column as Nullable.
+    - database: insight_datasets
+      table: "*"
+      class: blocker
+      issue: 4379
+      note: insight-v3-core dataset tables. Columns are id, table_name, raw_data, received_at.
+    - database: dbt_test__audit
+      table: "*"
+      class: transient
+      note: Failure rows of dbt tests with store_failures. Each dbt test run replaces the table of its test. Some tables have no tenant column.
+    - database: presentation
+      table: "*"
+      class: blocker
+      issue: 4390
+      note: Insight ships no relation here. The presentation_ro user may create relations, and nothing enforces a tenant column on them.
+
+mariadb:
+  standard:
+    column: insight_tenant_id
+    types: [binary(16) NOT NULL]
+  exceptions:
+    - {database: "*", table: seaql_migrations, class: install, note: The sea-orm migration ledger.}
+
+    # identity-resolution
+    - database: identity
+      table: roles
+      class: builtin
+      column: insight_tenant_id
+      types: [binary(16) NULL]
+      note: NULL marks the built-in admin role. The nil UUID marks a custom role with no owner.
+
+    # analytics
+    - {database: analytics, table: metric_sources, class: builtin, column: tenant_id, types: [binary(16) NULL]}
+    - {database: analytics, table: metric_definitions, class: builtin, column: tenant_id, types: [binary(16) NULL]}
+    - {database: analytics, table: metric_source_measures, class: child, parent: analytics.metric_sources}
+    - {database: analytics, table: metric_source_dimensions, class: child, parent: analytics.metric_sources}
+    - database: analytics
+      table: metric_definition_inputs
+      class: child
+      parent: analytics.metric_definitions
+      note: Also RESTRICT to metric_source_measures. Delete definitions before sources.
+    - database: analytics
+      table: metric_definition_dimensions
+      class: child
+      parent: analytics.metric_definitions
+      note: Also RESTRICT to metric_source_dimensions. Delete definitions before sources.
+    - {database: analytics, table: metric_definition_tags, class: child, parent: analytics.metric_definitions}
+
+    # connectors
+    - {database: connectors, table: connector_schedule_requests_v1, class: child, parent: connectors.connector_schedules, note: A view.}
+    - {database: connectors, table: connector_schedule_requests_v2, class: child, parent: connectors.connector_schedules, note: A view.}
+    - database: connectors
+      table: ingestion_runs
+      class: tenant
+      column: tenant
+      types: [varchar(64) NOT NULL]
+      note: The tenant is a string, not BINARY(16).
+    - {database: connectors, table: ingestion_stage_attempts, class: child, parent: connectors.ingestion_runs}
+    - {database: connectors, table: connector_cutover_pause, class: install, note: A singleton row.}
+
+    # insight-v3-core: no tenant model yet.
+    - {database: insight_v3, table: metrics, class: blocker, issue: 4379}
+    - {database: insight_v3, table: widgets, class: blocker, issue: 4379}
+    - {database: insight_v3, table: dashboards, class: blocker, issue: 4379}
+    - {database: insight_v3, table: datasets, class: blocker, issue: 4379}
+    - {database: insight_v3, table: folders, class: blocker, issue: 4379}
+    - {database: insight_v3, table: tags, class: blocker, issue: 4379}
+    - {database: insight_v3, table: dashboard_tags, class: blocker, issue: 4379}
+    - {database: insight_v3, table: tags_lock, class: install, note: A singleton lock row.}
+    - {database: insight_v3, table: dashboard_pins, class: blocker, issue: 4379}
+    - {database: insight_v3, table: pins_lock, class: install, note: A singleton lock row.}
+    - {database: insight_v3, table: alert_rules, class: blocker, issue: 4379}
+    - {database: insight_v3, table: alert_notifications, class: blocker, issue: 4379}
+    - {database: insight_v3, table: dashboard_grants, class: blocker, issue: 4379}
+    - {database: insight_v3, table: folder_grants, class: blocker, issue: 4379}
+    - {database: insight_v3, table: folder_entries, class: blocker, issue: 4379}
+    - {database: insight_v3, table: folders_lock, class: install, note: A singleton lock row.}
+    - {database: insight_v3, table: metric_grants, class: blocker, issue: 4379}
+    - {database: insight_v3, table: scoring_role, class: blocker, issue: 4379}
+    - {database: insight_v3, table: scoring_formula_version, class: blocker, issue: 4379}
+    - {database: insight_v3, table: scoring_person_role, class: blocker, issue: 4379}
+    - {database: insight_v3, table: scoring_main_role_rule, class: blocker, issue: 4379}
+    - {database: insight_v3, table: scoring_role_run, class: blocker, issue: 4379}
+
+    - database: keycloak
+      table: "*"
+      class: external
+      note: Keycloak keeps one realm for each tenant. Delete the realm through the Keycloak admin API.
