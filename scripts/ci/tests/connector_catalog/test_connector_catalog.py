@@ -85,6 +85,12 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "format": None,
         "pattern": None,
         "network": None,
+        "minimum": None,
+        "maximum": None,
+        "min_length": None,
+        "max_length": None,
+        "min_items": None,
+        "max_items": None,
     }
     return catalog.CatalogField(key=key, **{**values, **overrides})
 
@@ -192,6 +198,27 @@ def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.M
             {},
             field("example_since", format="date", pattern="^[0-9-]+$"),
             id="format and pattern",
+        ),
+        pytest.param(
+            {"example_page_size": Property(type="integer", minimum=1, maximum=300)},
+            (),
+            {},
+            field("example_page_size", type="integer", minimum=1, maximum=300),
+            id="integer bounds",
+        ),
+        pytest.param(
+            {"example_name": Property(type="string", minLength=1, maxLength=64)},
+            (),
+            {},
+            field("example_name", min_length=1, max_length=64),
+            id="length bounds",
+        ),
+        pytest.param(
+            {"example_ids": Property(type="array", items=Items(type="integer"), minItems=1, maxItems=10)},
+            (),
+            {},
+            field("example_ids", type="array", items="integer", min_items=1, max_items=10),
+            id="item count bounds",
         ),
         pytest.param(
             {"example_url": Property(type="string")},
@@ -585,6 +612,28 @@ def _committed_catalog(root: Path) -> Path:
     write_connector(root, descriptor(), spec({"example_a": Property(type="string", title="A")}))
     assert catalog.main(["--repo-root", str(root)]) == 0
     return path
+
+
+def test_the_catalog_names_each_limit_of_a_field_and_omits_the_absent_ones(tmp_path: Path) -> None:
+    properties = {
+        "example_page_size": Property(type="integer", minimum=1, maximum=300),
+        "example_name": Property(type="string", minLength=1, maxLength=64),
+        "example_ids": Property(type="array", items=Items(type="integer"), minItems=1, maxItems=10),
+    }
+    write_connector(tmp_path, descriptor(), spec(properties))
+
+    (entry,) = json.loads(catalog.render(catalog.build_catalog(tmp_path)))["connectors"]
+    limit_keys = {"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"}
+    limits = {
+        document["key"]: {key: value for key, value in document.items() if key in limit_keys}
+        for document in entry["fields"]
+    }
+
+    assert limits == {
+        "example_page_size": {"minimum": 1, "maximum": 300},
+        "example_name": {"min_length": 1, "max_length": 64},
+        "example_ids": {"min_items": 1, "max_items": 10},
+    }
 
 
 def test_check_passes_on_the_catalog_the_generator_wrote(tmp_path: Path) -> None:

@@ -26,6 +26,7 @@ GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
 CREDENTIAL_WORDS = frozenset({"token", "secret", "password", "passwd", "key", "apikey"})
 KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
+LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
 IGNORED_KEYWORDS = frozenset(
@@ -94,6 +95,12 @@ class Property(_Combinators):
     order: int | None = None
     format: str | None = None
     pattern: str | None = None
+    minimum: int | None = None
+    maximum: int | None = None
+    min_length: int | None = Field(default=None, alias="minLength")
+    max_length: int | None = Field(default=None, alias="maxLength")
+    min_items: int | None = Field(default=None, alias="minItems")
+    max_items: int | None = Field(default=None, alias="maxItems")
 
 
 class ConnectionSpec(_Combinators):
@@ -164,6 +171,12 @@ class CatalogField:
     format: str | None
     pattern: str | None
     network: Network | None
+    minimum: int | None
+    maximum: int | None
+    min_length: int | None
+    max_length: int | None
+    min_items: int | None
+    max_items: int | None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -322,6 +335,12 @@ def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogFi
         format=field.format,
         pattern=field.pattern,
         network=connector.descriptor.egress_fields.get(key),
+        minimum=field.minimum,
+        maximum=field.maximum,
+        min_length=field.min_length,
+        max_length=field.max_length,
+        min_items=field.min_items,
+        max_items=field.max_items,
     )
 
 
@@ -389,8 +408,12 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
     return tuple(sorted(entries, key=lambda entry: entry.name))
 
 
+def _without_absent_limits(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    return {key: value for key, value in pairs if value is not None or key not in LIMIT_KEYS}
+
+
 def render(entries: Iterable[CatalogEntry]) -> str:
-    document = {"connectors": [dataclasses.asdict(entry) for entry in entries]}
+    document = {"connectors": [dataclasses.asdict(entry, dict_factory=_without_absent_limits) for entry in entries]}
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 

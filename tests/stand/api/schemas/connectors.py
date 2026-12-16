@@ -197,6 +197,12 @@ class CatalogField(BaseModel):
     format: str | None = None
     items: ItemType | None = None
     key: str
+    max_items: int | None = Field(None, ge=0)
+    max_length: int | None = Field(None, ge=0)
+    maximum: int | None = None
+    min_items: int | None = Field(None, ge=0)
+    min_length: int | None = Field(None, ge=0)
+    minimum: int | None = None
     network: Network | None = None
     order: int | None = None
     pattern: str | None = None
