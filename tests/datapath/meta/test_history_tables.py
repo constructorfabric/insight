@@ -139,6 +139,20 @@ def test_the_rebuildable_list_names_untagged_append_models(models: Models) -> No
     assert not stale, f"no longer an untagged append-only model: {stale}"
 
 
+def test_every_seat_model_the_price_check_dates_from_refuses_a_full_refresh(
+    models: Models,
+) -> None:
+    """assert_ai_invoiced_seats_receive_a_price skips months before a population's
+    first seat row, so a rebuild that dropped past seat rows would hide findings."""
+    seat_models = sorted(
+        name for name, n in models.items() if "silver:class_ai_overage" in n["config"]["tags"]
+    )
+    exposed = [name for name in seat_models if not _keeps_history(models[name])]
+
+    assert seat_models, "no model feeds class_ai_overage"
+    assert not exposed, f"make incremental with full_refresh=false: {exposed}"
+
+
 def test_a_tagged_model_is_a_snapshot_or_an_incremental_model_refusing_a_full_refresh(
     models: Models,
 ) -> None:

@@ -13,13 +13,6 @@ sources:
       - name: ai_seat_tier_map
       - name: ai_credit_pricing
 
-  # The sync history of each connector instance. A numbered migration creates it
-  # and the connectors service writes it, so a rebuild of a dbt model keeps it.
-  - name: ingestion_history
-    schema: ingestion_history
-    tables:
-      - name: sync_events
-
 models:
   - name: class_ai_dev_usage
     description: >
