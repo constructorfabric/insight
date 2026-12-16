@@ -8,6 +8,7 @@ would still pass while proving nothing.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -50,14 +51,14 @@ def listing(records: Iterable[Source] | Iterable[Definition]) -> str:
     return json.dumps([record.payload() for record in records])
 
 
-def plan_row(connector: str, source_id: str = "", secret: str = "") -> str:
-    """One `disc_load_instances` row: seven descriptor columns, three instance.
+def plan_row(connector: str, source_id: str = "", secret: str = "", tenant: str = "example-tenant") -> str:
+    """One `disc_load_instances` row: seven descriptor columns, three instance, the tenant.
 
-    The instance columns are empty for a descriptor no Secret names, which is
-    what the removal passes read as "not installed here".
+    The instance columns are empty for a descriptor no Secret of the tenant
+    names, which is what the removal passes read as "not installed here".
     """
     namespace = "bronze_" + connector.replace("-", "_")
-    return "\t".join([connector, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash"])
+    return "\t".join([connector, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash", tenant])
 
 
 def write_sync_secret(directory: Path, version: str, password: str) -> None:
@@ -97,3 +98,9 @@ def sync_user(directory: Path, *current: str, username: str = "etl") -> str:
       esac
     }}
     """
+
+
+def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
+    """The sync CronWorkflow name, an oracle that `test_object_names.py` pins to the shared vectors."""
+    key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:20]
+    return f"{connector}-{key}-sync"

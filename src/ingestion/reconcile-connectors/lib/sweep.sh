@@ -21,9 +21,6 @@ _SWEEP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _SWEEP_PY_DIR="$(cd "${_SWEEP_LIB_DIR}/../python" && pwd)"
 _SWEEP_SCRIPTS_DIR="$(cd "${_SWEEP_LIB_DIR}/../../scripts" && pwd)"
 
-# shellcheck source=./argo.sh
-source "${_SWEEP_LIB_DIR}/argo.sh"
-
 # ---------------------------------------------------------------------------
 # sweep_run
 # Records this tick's syncs and configured set. Always returns 0.
@@ -123,31 +120,33 @@ sweep__build_work() {
     return 1
   fi
 
-  local cronworkflows schedules_by_name
-  schedules_by_name='{}'
+  local cronworkflows schedules_by_instance
+  schedules_by_instance='{}'
   if ! cronworkflows="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
       -l 'app.kubernetes.io/component=connector-sync' -o json)"; then
     log_line WARN "sweep: cannot list connector CronWorkflows; recording empty schedule fields" >&2
-  elif ! schedules_by_name="$(printf '%s' "${cronworkflows}" | jq -ce '
-      .items | map({key: .metadata.name, value: {
+  elif ! schedules_by_instance="$(printf '%s' "${cronworkflows}" | jq -ce '
+      .items | map({key: ((.metadata.labels // {})
+          | [.["insight.cyberfabric.com/tenant"], .["insight.cyberfabric.com/connector"],
+             .["insight.cyberfabric.com/source-id"]] | map(. // "") | join("/")), value: {
         schedules: (.spec.schedules // []),
         schedule_timezone: (.spec.timezone // ""),
         schedule_origin: (.metadata.annotations["insight.cyberfabric.com/schedule-origin"] // ""),
         schedule_suspended: (.spec.suspend // false)
       }}) | from_entries')"; then
     log_line WARN "sweep: cannot read connector CronWorkflows; recording empty schedule fields" >&2
-    schedules_by_name='{}'
+    schedules_by_instance='{}'
   fi
 
   local entries=() shipped=()
   local name connector_dir version type cdk_image dbt_select ns_format
   local source_id secret_name cfg_hash conn_name conn_id tenant
-  local cron_name applied_schedule
+  local applied_schedule
   local seen_descriptor=""
   # Re-delimited on US for the same reason reconcile_run does it: TAB is
   # IFS-whitespace, so the plan's empty fields would collapse and shift.
   while IFS=$'\037' read -r name connector_dir version type cdk_image dbt_select \
-        ns_format source_id secret_name cfg_hash; do
+        ns_format source_id secret_name cfg_hash tenant; do
     [[ -n "${name}" ]] || continue
     # Read into deliberately; the snapshot needs the identity and nothing else.
     : "${connector_dir}${version}${type}${cdk_image}${dbt_select}${cfg_hash}"
@@ -164,8 +163,10 @@ sweep__build_work() {
     # A descriptor no Secret names is not installed here, and reconcile agrees:
     # it deletes such a connector's source rather than driving it.
     [[ -n "${secret_name}" ]] || continue
-    tenant="$(reconcile_compute_tenant "${name}")" || return 1
-    conn_name="$(reconcile_compute_connection_name "${name}" "${source_id}")"
+    # INVARIANT: a row without a tenant is a Secret without a valid tenant label.
+    # The sweep refuses all of the work when one entry has no tenant.
+    [[ -n "${tenant}" ]] || continue
+    conn_name="$(INSIGHT_TENANT_ID="${tenant}" reconcile_compute_connection_name "${name}" "${source_id}")"
     # Not piped into `head`: without `pipefail` that hides a nonzero exit from
     # the filter, and a failed lookup would read as "no connection yet" — which
     # would seal a snapshot claiming a connector the mover was never asked
@@ -176,8 +177,8 @@ sweep__build_work() {
       return 1
     fi
     conn_id="${conn_id%%$'\n'*}"
-    cron_name="$(argo_cron_workflow_name "${name}" "${tenant}" "${source_id}" 2>/dev/null)" || cron_name=""
-    applied_schedule="$(printf '%s' "${schedules_by_name}" | jq -c --arg n "${cron_name}" '.[$n] // empty')"
+    applied_schedule="$(printf '%s' "${schedules_by_instance}" \
+      | jq -c --arg k "${tenant}/${name}/${source_id}" '.[$k] // empty')"
     if [[ -z "${applied_schedule}" ]]; then
       log_line WARN "sweep: no CronWorkflow read for ${name}/${source_id}; recording empty schedule fields" >&2
       applied_schedule='{"schedules":[],"schedule_timezone":"","schedule_origin":"","schedule_suspended":false}'

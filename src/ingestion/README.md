@@ -53,7 +53,7 @@ metadata:
   name: insight-config
   namespace: insight
 data:
-  tenant_id: acme_corp
+  tenant_id: a0000000-0000-4000-8000-000000000001
 ```
 
 The reconcile entrypoint reads `tenant_id` from this ConfigMap, or from `INSIGHT_TENANT_ID` if set (env wins).
@@ -428,7 +428,7 @@ A cluster has exactly one tenant identity, stored in the `insight-config` Config
 
 ```bash
 kubectl -n insight create configmap insight-config \
-  --from-literal=tenant_id=acme \
+  --from-literal=tenant_id=a0000000-0000-4000-8000-000000000001 \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
@@ -439,7 +439,7 @@ Then deploy:
 ./reconcile-connectors.sh
 ```
 
-Override at runtime with `INSIGHT_TENANT_ID=acme ./reconcile-connectors.sh` (env wins over ConfigMap).
+Override at runtime with `INSIGHT_TENANT_ID=a0000000-0000-4000-8000-000000000001 ./reconcile-connectors.sh` (env wins over ConfigMap). The tenant id is a UUID.
 
 ## Production Deployment
 

@@ -304,7 +304,7 @@ for x in json.load(sys.stdin): print(x)')
       if [[ "${apply_rc}" -eq 0 ]]; then
         log_line INFO "${name}: created Argo CronWorkflow $(argo_cron_workflow_name "${name}" "${tenant}" "${source_id_label}")"
       elif [[ "${apply_rc}" -eq 2 ]]; then
-        log_line ERROR "${name}: created Argo CronWorkflow but failed to remove legacy CronWorkflow $(argo_cron_workflow_name_full_tenant "${name}" "${tenant}")${apply_error:+: ${apply_error}}"
+        log_line ERROR "${name}: created Argo CronWorkflow but failed to remove legacy CronWorkflow${apply_error:+: ${apply_error}}"
         return 1
       else
         log_line ERROR "${name}: failed to create/update Argo CronWorkflow${apply_error:+: ${apply_error}}"

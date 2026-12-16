@@ -19,6 +19,8 @@ from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
 MANAGED = "insight.cyberfabric.com/suspension-managed"
 CHOICE = "insight.cyberfabric.com/suspension-choice"
 REVISION = "insight.cyberfabric.com/suspension-revision"
+# INVARIANT: the mark that _argo_delete_cronworkflow_named in lib/argo.sh writes. Its suspend is no operator pause.
+RETIRED = "insight.cyberfabric.com/retired"
 
 
 @dataclass(frozen=True)
@@ -90,8 +92,12 @@ def cronworkflow(namespace: str, name: str) -> dict | None:
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
+def paused_by_operator(job: dict) -> bool:
+    return bool(job["spec"].get("suspend")) and job["metadata"].get("annotations", {}).get(RETIRED) != "true"
+
+
 def remember_legacy(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, job: dict) -> None:
-    if not job["spec"].get("suspend") or job["metadata"].get("annotations", {}).get(MANAGED) == "true":
+    if not paused_by_operator(job) or job["metadata"].get("annotations", {}).get(MANAGED) == "true":
         return
     with connection.cursor() as cursor:
         cursor.execute(

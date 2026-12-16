@@ -81,7 +81,6 @@ pub(crate) async fn enrich(
     response: &mut ConnectorHealthResponse,
 ) -> Result<(), Error> {
     let mut requests = read(db, tenant, response).await?;
-    let tenant = tenant.to_string();
     let objects = cluster.list().await?;
     let objects: HashMap<_, _> = objects
         .iter()
@@ -105,7 +104,7 @@ pub(crate) async fn enrich(
             stored.as_ref(),
             &objects,
             &cluster.namespace,
-            &tenant,
+            tenant,
         ) {
             Ok((request, schedule)) => {
                 row.schedule_request = Some(request);
@@ -133,7 +132,7 @@ fn evaluate(
     stored: Option<&StoredRequest>,
     objects: &HashMap<&str, &DynamicObject>,
     namespace: &str,
-    tenant: &str,
+    tenant: Tenant,
 ) -> Result<(HealthScheduleRequest, Option<AppliedSchedule>), Error> {
     let instance = Instance::parse(connector, source)?;
     let name = instance.workflow_name(tenant)?;

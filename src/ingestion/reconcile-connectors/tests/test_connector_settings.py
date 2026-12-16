@@ -20,21 +20,26 @@ TENANT = "example-tenant"
 SOURCE_NAME = f"hubspot-main-{TENANT}"
 SECRET_HASH = "d" * 64
 DESTINATION = "dest-1"
-HUBSPOT_MAIN = Instance("hubspot", "main")
+HUBSPOT_MAIN = Instance("hubspot", "main", TENANT)
 FIELDS = frozenset({"hubspot_property_selection"})
+OWNER = "a0000000-0000-4000-8000-000000000001"
+INSTALL = "b0000000-0000-4000-8000-000000000002"
 
 
-def configmap(name: str, data: dict, connector: str = "hubspot", source_id: str = "main") -> dict:
-    return {
-        "metadata": {
-            "name": name,
-            "annotations": {
-                "insight.cyberfabric.com/connector": connector,
-                "insight.cyberfabric.com/source-id": source_id,
-            },
-        },
-        "data": data,
+def configmap(
+    name: str, data: dict, connector: str = "hubspot", source_id: str = "main", tenant: str | None = None
+) -> dict:
+    metadata: dict = {
+        "name": name,
+        "annotations": {"insight.cyberfabric.com/connector": connector, "insight.cyberfabric.com/source-id": source_id},
     }
+    if tenant is not None:
+        metadata["labels"] = {"insight.cyberfabric.com/tenant": tenant}
+    return {"metadata": metadata, "data": data}
+
+
+def selection(value: str, tenant: str | None = None) -> dict:
+    return configmap(f"{value}-settings", {"hubspot_property_selection": value}, tenant=tenant)
 
 
 SELECTION = json.dumps({"deals": {"collect": ["deal_type"]}})
@@ -49,13 +54,30 @@ class TestInstanceSettings:
                 configmap("insight-hubspot-main-settings", {"hubspot_property_selection": SELECTION}),
             ]
         }
-        assert instance_settings(listing, HUBSPOT_MAIN, FIELDS, frozenset()) == {
+        assert instance_settings(listing, HUBSPOT_MAIN, TENANT, FIELDS, frozenset()) == {
             "hubspot_property_selection": SELECTION
         }
 
     @pytest.mark.parametrize("listing", [{}, {"items": []}, {"items": [configmap("x", {}, source_id="eu")]}])
     def test_no_configmap_means_no_settings(self, listing):
-        assert instance_settings(listing, HUBSPOT_MAIN, FIELDS, frozenset()) == {}
+        assert instance_settings(listing, HUBSPOT_MAIN, TENANT, FIELDS, frozenset()) == {}
+
+    @pytest.mark.parametrize(
+        ("items", "tenant", "expected"),
+        [
+            ([selection("owner", OWNER.upper()), selection("other", INSTALL)], OWNER, "owner"),
+            ([selection("legacy")], INSTALL, "legacy"),
+            ([selection("legacy")], OWNER, None),
+            ([selection("other", INSTALL)], OWNER, None),
+        ],
+        ids=["each-tenant-has-its-own", "unlabelled-is-the-install-tenant", "unlabelled-is-no-other-tenant", "none"],
+    )
+    def test_settings_come_from_the_configmap_of_the_tenant(self, items, tenant, expected):
+        settings = instance_settings(
+            {"items": items}, Instance("hubspot", "main", tenant), INSTALL, FIELDS, frozenset()
+        )
+
+        assert settings == ({"hubspot_property_selection": expected} if expected else {}), tenant
 
     @pytest.mark.parametrize(
         ("listing", "secret_keys"),
@@ -64,11 +86,12 @@ class TestInstanceSettings:
             ({"items": [configmap("a", {"hubspot_start_date": "2024-01-01"})]}, frozenset()),
             ({"items": [configmap("a", {"hubspot_property_selection": SELECTION})]}, FIELDS),
             ({"items": [configmap("a", {"insight_tenant_id": "x"})]}, frozenset()),
+            ({"items": [configmap("a", {}, tenant="not-a-uuid")]}, frozenset()),
         ],
     )
     def test_unusable_settings_are_rejected(self, listing, secret_keys):
         with pytest.raises(SettingsError):
-            instance_settings(listing, HUBSPOT_MAIN, FIELDS | {"insight_tenant_id"}, secret_keys)
+            instance_settings(listing, HUBSPOT_MAIN, TENANT, FIELDS | {"insight_tenant_id"}, secret_keys)
 
 
 STUBS = """
@@ -76,6 +99,7 @@ kubectl() {
   case "$*" in
     'apply -f -') cat > "$APPLIED_YAML" ;;
     *'get configmap'*) cat "$CONFIGMAPS" ;;
+    *' get cronworkflow.argoproj.io/'*) ;;
     *) printf '{"stringData": {"hubspot_access_token": "t"}}' ;;
   esac
 }

@@ -3,9 +3,9 @@
 # Sourceable; NO top-level CLI.
 #
 # Public surface:
+#   argo_instance_key                    CONNECTOR TENANT SOURCE_ID
 #   argo_cron_workflow_name              CONNECTOR TENANT SOURCE_ID
 #   argo_assert_distinct_cron_names      CONNECTOR TENANT SOURCE_ID...
-#   argo_cron_workflow_name_full_tenant  CONNECTOR TENANT
 #   argo_render_cronworkflow CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
 #                            INSIGHT_SOURCE_ID DBT_SELECT SCHEDULE_ORIGIN
 #   argo_apply_cronworkflow  CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
@@ -30,30 +30,20 @@ ARGO_TPL_DIR="$( cd "${ARGO_SCRIPT_DIR}/../templates" && pwd )"
 # appends `-<10-digit unix timestamp>` per scheduled Workflow, which must fit a
 # 63-character DNS label. The controller rejects it only after a successful
 # apply, so the object exists, carries a SpecError condition and never
-# schedules. A 36-character UUID tenant would leave 10 for the connector slug.
-ARGO_CRON_TENANT_CHARS=8
+# schedules. A tenant UUID has 36 characters, so the name holds a hash of the
+# instance.
 ARGO_CRON_NAME_MAX_CHARS=52
+ARGO_INSTANCE_KEY_CHARS=20
+ARGO_LEGACY_TENANT_CHARS=8
 
-# INVARIANT: a DNS-1123 name segment ends alphanumeric; truncation can leave a
-# separator at the tail.
-_argo_tenant_prefix() {
-  local tenant_prefix="${1:0:${ARGO_CRON_TENANT_CHARS}}"
-  while [[ "$tenant_prefix" == *[-.] ]]; do
-    tenant_prefix="${tenant_prefix%?}"
-  done
-  printf '%s' "$tenant_prefix"
-}
-
-# The instance's own label inside its connector's name.
-#
-# A source id conventionally repeats the connector it belongs to
-# (`claude-team-invoices-main`), and the name it goes into already carries that
-# — a repeat costs the budget twice and reads as a stutter. A source id that
-# does NOT start with the connector's name is used whole: it is outside the
-# convention, and shortening it by some other rule would be inventing one.
-argo_instance_label() {
-  local connector="$1" source_id="$2"
-  printf '%s' "${source_id#"${connector}-"}"
+# INVARIANT: the connectors service computes the same key
+# (`connector_schedules/instance.rs`). Both copies read the vectors in
+# `testdata/object-names.json`.
+argo_instance_key() {
+  local connector="$1" tenant="$2" source_id="$3"
+  python3 -c 'import hashlib, sys
+print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:int(sys.argv[2])])' \
+    "${tenant}/${connector}/${source_id}" "${ARGO_INSTANCE_KEY_CHARS}"
 }
 
 argo_cron_workflow_name() {
@@ -63,26 +53,21 @@ argo_cron_workflow_name() {
       "$connector" >&2
     return 1
   fi
-  local tenant_prefix label
-  tenant_prefix="$(_argo_tenant_prefix "$tenant")"
-  label="$(argo_instance_label "$connector" "$source_id")"
+  local key
+  key="$(argo_instance_key "$connector" "$tenant" "$source_id")" || return 1
 
-  local name="${connector}-${label}-${tenant_prefix}-sync"
+  local name="${connector}-${key}-sync"
   if (( ${#name} > ARGO_CRON_NAME_MAX_CHARS )); then
-    printf 'CronWorkflow name %s is %s characters; Argo accepts at most %s. Shorten the connector slug or the source id.\n' \
+    printf 'CronWorkflow name %s is %s characters; Argo accepts at most %s. Shorten the connector slug.\n' \
       "$name" "${#name}" "${ARGO_CRON_NAME_MAX_CHARS}" >&2
     return 1
   fi
   printf '%s' "$name"
 }
 
-# INVARIANT: two instances of one connector must never render one name.
-#
-# The label drops a repeated connector prefix, so two source ids differing only
-# by that prefix collapse onto each other. Applied, the second would replace the
-# first's schedule under the same object — the connector would look scheduled
-# while one of its instances silently stopped syncing. Checked across a
-# connector's whole instance set before anything is applied.
+# INVARIANT: two instances of one tenant must never render one name. The key is
+# a prefix of a hash, so a collision is possible. The second instance would
+# replace the schedule of the first, and the first would stop its syncs.
 argo_assert_distinct_cron_names() {
   local connector="$1" tenant="$2"
   shift 2
@@ -91,7 +76,7 @@ argo_assert_distinct_cron_names() {
   for source_id in "$@"; do
     name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
     if [[ -n "${claimed_by[$name]:-}" ]]; then
-      printf '%s: source ids %s and %s both name their CronWorkflow %s; one would replace the other. Give one a source id that does not collapse onto the other.\n' \
+      printf '%s: source ids %s and %s both name their CronWorkflow %s; one would replace the other. Give one of them a different source id.\n' \
         "$connector" "${claimed_by[$name]}" "$source_id" "$name" >&2
       return 1
     fi
@@ -99,34 +84,40 @@ argo_assert_distinct_cron_names() {
   done
 }
 
-# An installation may still hold a CronWorkflow named with the whole tenant id.
-# It schedules independently of the bounded-name object, so both existing would
-# sync the connector twice per window.
-argo_cron_workflow_name_full_tenant() {
-  local connector="$1" tenant="$2"
-  printf '%s-%s-sync' "$connector" "$tenant"
+# INVARIANT: reconcile deletes each name that an earlier release used. An old
+# object schedules on its own, so the instance syncs twice while it exists.
+_argo_legacy_tenant_prefix() {
+  local tenant_prefix="${1:0:${ARGO_LEGACY_TENANT_CHARS}}"
+  while [[ "$tenant_prefix" == *[-.] ]]; do
+    tenant_prefix="${tenant_prefix%?}"
+  done
+  printf '%s' "$tenant_prefix"
 }
 
-# And one named before the instance label joined the name. Same hazard: it
-# schedules on its own, so an install that keeps both syncs twice per window.
-argo_cron_workflow_name_without_instance() {
-  local connector="$1" tenant="$2"
-  printf '%s-%s-sync' "$connector" "$(_argo_tenant_prefix "$tenant")"
+_argo_legacy_name_full_tenant() {
+  printf '%s-%s-sync' "$1" "$2"
 }
 
-# The names an earlier release of this loop could hold for the same instance,
-# one per line and never the one in use now.
-#
-# Emitted without repeats: the two shapes coincide when the tenant is no longer
-# than the bound, and deleting one name twice would read in the log as two
-# objects removed.
+_argo_legacy_name_tenant_prefix() {
+  printf '%s-%s-sync' "$1" "$(_argo_legacy_tenant_prefix "$2")"
+}
+
+_argo_legacy_name_instance_label() {
+  local connector="$1" tenant="$2" source_id="$3"
+  printf '%s-%s-%s-sync' "$connector" "${source_id#"${connector}-"}" "$(_argo_legacy_tenant_prefix "$tenant")"
+}
+
 _argo_superseded_names() {
-  local connector="$1" tenant="$2" current="$3"
+  local connector="$1" tenant="$2" source_id="$3" current="$4"
   local candidate
   local -A emitted=()
-  for candidate in \
-    "$(argo_cron_workflow_name_full_tenant "$connector" "$tenant")" \
-    "$(argo_cron_workflow_name_without_instance "$connector" "$tenant")"; do
+  local candidates=(
+    "$(_argo_legacy_name_full_tenant "$connector" "$tenant")"
+    "$(_argo_legacy_name_tenant_prefix "$connector" "$tenant")"
+  )
+  [[ -z "${source_id}" ]] \
+    || candidates+=("$(_argo_legacy_name_instance_label "$connector" "$tenant" "$source_id")")
+  for candidate in "${candidates[@]}"; do
     [[ "${candidate}" != "${current}" ]] || continue
     [[ -z "${emitted[$candidate]:-}" ]] || continue
     emitted[$candidate]=1
@@ -134,9 +125,60 @@ _argo_superseded_names() {
   done
 }
 
+_argo_cronworkflow_tenant() {
+  local name="$1" owner
+  if ! owner="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found \
+        -o jsonpath='{.metadata.labels.insight\.cyberfabric\.com/tenant}' 2>&1)"; then
+    printf '%s: kubectl get failed: %s\n' "$name" "$owner" >&2
+    return 1
+  fi
+  printf '%s' "${owner}"
+}
+
+# INVARIANT: the same rule as predecessors() and paused_by_operator() in
+# apply_connector_schedule.py.
+_argo_paused_predecessor() {
+  local connector="$1" tenant="$2" source_id="$3" current_name="$4" listed
+  if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
+        -l "app.kubernetes.io/component=connector-sync,insight.cyberfabric.com/tenant=${tenant},insight.cyberfabric.com/connector=${connector}" \
+        -o json 2>&1)"; then
+    printf '%s: kubectl get of its earlier CronWorkflows failed: %s\n' "${current_name}" "${listed}" >&2
+    return 1
+  fi
+  printf '%s' "${listed}" | jq -r --arg name "${current_name}" --arg source_id "${source_id}" '
+    any((.items // [])[];
+      .metadata.name != $name
+      and .spec.suspend == true
+      and .metadata.annotations["insight.cyberfabric.com/retired"] != "true"
+      and any(.spec.workflowSpec.arguments.parameters[]?; .name == "insight_source_id" and .value == $source_id))'
+}
+
+# SAFETY: deletes only a CronWorkflow whose tenant label is <tenant>. An
+# earlier name holds 8 characters of the tenant, so another tenant can have it.
+# WORKAROUND: a delete cascades to the Workflows of <name> and stops a running
+# sync. `retire` deletes <name> only on the first apply after its last sync ends.
 _argo_delete_cronworkflow_named() {
-  local name="$1"
-  local del_out
+  local tenant="$1" name="$2" mode="${3:-}"
+  local owner del_out running
+  owner="$(_argo_cronworkflow_tenant "${name}")" || return 1
+  # INVARIANT: a skip prints nothing, because callers read any output as a
+  # delete. argo_warn_foreign_tenant_cronworkflows reports the object each tick.
+  [[ -n "${owner}" && "${owner}" == "${tenant}" ]] || return 0
+  if [[ "${mode}" == retire ]]; then
+    # SAFETY: suspend before the read of its running Workflows, so that no
+    # sync starts between that read and the delete.
+    if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" patch cronworkflow.argoproj.io/"${name}" --type merge \
+          -p '{"metadata":{"annotations":{"insight.cyberfabric.com/retired":"true"}},"spec":{"suspend":true}}' 2>&1)"; then
+      printf '%s: kubectl patch failed: %s\n' "$name" "$del_out" >&2
+      return 1
+    fi
+    if ! running="$(kubectl -n "${INSIGHT_NAMESPACE}" get workflows.argoproj.io \
+          -l "workflows.argoproj.io/cron-workflow=${name},workflows.argoproj.io/completed!=true" -o name 2>&1)"; then
+      printf '%s: kubectl get of its running Workflows failed: %s\n' "$name" "$running" >&2
+      return 1
+    fi
+    [[ -z "${running}" ]] || return 0
+  fi
   # Pin the namespace explicitly. The rendered CronWorkflow lives in
   # `metadata.namespace: ${INSIGHT_NAMESPACE}`; kubectl without `-n`
   # falls back to the current context's default, and `--ignore-not-found`
@@ -215,6 +257,16 @@ argo_apply_cronworkflow() {
   rendered="$(argo_render_cronworkflow "$connector" "$connection_name" \
                 "$schedule" "$tenant" "$insight_source_id" \
                 "$dbt_select" "$schedule_origin" "${@:8:1}")" || return 1
+
+  # SAFETY: the key is a prefix of a hash, so two tenants can render one name.
+  # An apply by that name would give the schedule of one tenant to the other.
+  local owner
+  owner="$(_argo_cronworkflow_tenant "${current_name}")" || return 1
+  if [[ -n "${owner}" && "${owner}" != "${tenant}" ]]; then
+    printf '%s: CronWorkflow %s belongs to tenant %s. Reconcile does not apply the schedule of tenant %s to it.\n' \
+      "$connector" "${current_name}" "${owner}" "${tenant}" >&2
+    return 1
+  fi
   local apply_command=(kubectl apply -f -)
   local managed_connection=""
   if [[ "${9:-}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
@@ -229,6 +281,19 @@ argo_apply_cronworkflow() {
       apply_command+=(--catalog-generation "${10}")
     fi
   fi
+  if [[ "${apply_command[0]}" == kubectl && -z "${owner}" ]]; then
+    local paused
+    paused="$(_argo_paused_predecessor "$connector" "$tenant" "$insight_source_id" "${current_name}")" || return 1
+    if [[ "${paused}" == true ]]; then
+      # INVARIANT: a create, not an apply. An apply records the suspend in the
+      # last-applied configuration, and the next apply removes it.
+      rendered="$(printf '%s' "$rendered" | python3 -c 'import sys, yaml
+document = yaml.safe_load(sys.stdin)
+document["spec"]["suspend"] = True
+print(yaml.safe_dump(document, sort_keys=False), end="")')" || return 1
+      apply_command=(kubectl create -f -)
+    fi
+  fi
   if ! apply_out="$(printf '%s' "$rendered" | "${apply_command[@]}" 2>&1)"; then
     printf '%s: kubectl apply failed: %s\n' \
       "$connector" "$apply_out" >&2
@@ -240,12 +305,13 @@ argo_apply_cronworkflow() {
   fi
 
   # INVARIANT: exit 2 means the apply succeeded but a superseded CronWorkflow
-  # was not removed — both schedule the sync until it is gone.
+  # was not removed — both schedule the sync until it is gone. The apply reads
+  # the superseded CronWorkflows (apply_connector_schedule.py), so they go after it.
   local superseded
   while IFS= read -r superseded; do
     [[ -n "${superseded}" ]] || continue
-    _argo_delete_cronworkflow_named "${superseded}" >/dev/null || return 2
-  done < <(_argo_superseded_names "$connector" "$tenant" "${current_name}")
+    _argo_delete_cronworkflow_named "$tenant" "${superseded}" retire >/dev/null || return 2
+  done < <(_argo_superseded_names "$connector" "$tenant" "$insight_source_id" "${current_name}")
 }
 
 argo_delete_cronworkflow() {
@@ -258,18 +324,16 @@ argo_delete_cronworkflow() {
 
   while IFS= read -r superseded; do
     [[ -n "${superseded}" ]] || continue
-    _argo_delete_cronworkflow_named "${superseded}" || rc=1
-  done < <(_argo_superseded_names "$connector" "$tenant" "${current_name}")
+    _argo_delete_cronworkflow_named "$tenant" "${superseded}" || rc=1
+  done < <(_argo_superseded_names "$connector" "$tenant" "$source_id" "${current_name}")
 
   [[ -n "${current_name}" ]] || return "$rc"
-  _argo_delete_cronworkflow_named "${current_name}" || rc=1
+  _argo_delete_cronworkflow_named "$tenant" "${current_name}" || rc=1
   return "$rc"
 }
 
-# Logs a WARN for each connector CronWorkflow of a tenant other than `tenant`.
-# A tenant change is not supported: reconcile never changes these objects.
 argo_warn_foreign_tenant_cronworkflows() {
-  local tenant="$1" listed name other
+  local tenants=" $* " listed name other
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
         -l app.kubernetes.io/component=connector-sync \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\n"}{end}' 2>&1)"; then
@@ -277,8 +341,8 @@ argo_warn_foreign_tenant_cronworkflows() {
     return 0
   fi
   while IFS=$'\t' read -r name other; do
-    [[ -n "${name}" && "${other}" != "${tenant}" ]] || continue
-    log_line WARN "CronWorkflow ${name} has tenant '${other}', not ${tenant}. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
+    [[ -n "${name}" && "${tenants}" != *" ${other} "* ]] || continue
+    INSIGHT_TENANT_ID="${other}" log_line WARN "CronWorkflow ${name} has tenant '${other}', and no connector Secret names this tenant. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
   done <<<"${listed}"
 }
 
@@ -302,9 +366,11 @@ argo_resume_cronworkflow() {
 # one instance is not a reason to touch what the others may still be using.
 argo_delete_instance_cronworkflow() {
   local connector="$1" tenant="$2" source_id="$3"
-  local name
+  local name rc=0
   name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
-  _argo_delete_cronworkflow_named "${name}"
+  _argo_delete_cronworkflow_named "$tenant" "$(_argo_legacy_name_instance_label "$connector" "$tenant" "$source_id")" || rc=1
+  _argo_delete_cronworkflow_named "$tenant" "${name}" || rc=1
+  return "$rc"
 }
 
 # Only the shapes that name no instance — for a connector with no source left to
@@ -315,8 +381,8 @@ argo_delete_superseded_cronworkflows() {
   local name rc=0
   while IFS= read -r name; do
     [[ -n "${name}" ]] || continue
-    _argo_delete_cronworkflow_named "${name}" || rc=1
-  done < <(_argo_superseded_names "$connector" "$tenant" "")
+    _argo_delete_cronworkflow_named "$tenant" "${name}" || rc=1
+  done < <(_argo_superseded_names "$connector" "$tenant" "" "")
   return "$rc"
 }
 

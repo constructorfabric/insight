@@ -140,7 +140,7 @@ reconcile into Rust is Phase 2.
 | Concept | Identity | Notes |
 |---|---|---|
 | Connector instance | `(connector, source_id)` within one tenant | configured when the newest sealed sweep tick in `ingestion_history.sync_events` lists it, as the Connectors page reads it |
-| Instance CronWorkflow | `<connector>-<label>-<tenant8>-sync` | `label` is the source id without a leading `<connector>-`; `tenant8` the first 8 characters of the tenant with trailing `-`/`.` stripped; verified by its labels (`insight.cyberfabric.com/connector`, `insight.cyberfabric.com/tenant`, `app.kubernetes.io/component: connector-sync`) and its `insight_source_id` parameter |
+| Instance CronWorkflow | `<connector>-<key>-sync` | `key` is the first 20 hex characters of the SHA-256 of `<tenant>/<connector>/<source_id>`; the shared test vectors are in `src/ingestion/reconcile-connectors/testdata/object-names.json`; verified by its labels (`insight.cyberfabric.com/connector`, `insight.cyberfabric.com/tenant`, `app.kubernetes.io/component: connector-sync`) and its `insight_source_id` parameter; the label `insight.cyberfabric.com/source-id` holds the source id |
 | Schedule request | `(insight_tenant_id, connector, source_id)`, a revision | 1–10 five-field UTC crons; a cleared request is a tombstone (empty list) that keeps the revision counting |
 | Deployment schedule | rendered by the legacy loop | the annotation > descriptor > default fallback, recorded on every CronWorkflow it renders as annotation `insight.cyberfabric.com/deployment-schedule` |
 
