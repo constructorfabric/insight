@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { http } from "msw";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
 import {
@@ -20,6 +21,7 @@ vi.mock("@/api/fetch-with-auth", () => ({
 vi.mock("@/auth/use-auth", () => ({ useAuth: () => ({ session: null }) }));
 
 import type { ConnectorInstance } from "@/api/connector-instances-client";
+import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { createConnectorInstanceMocks } from "@/mocks/connector-instances";
 
 import {
@@ -91,6 +93,25 @@ describe("connector instance hooks", () => {
         "configured"
       )
     );
+  });
+
+  it("stop reading the states once no row is checking", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    server.use(
+      http.get(`${CONNECTORS_BASE}/connectors`, () => {
+        reads += 1;
+      })
+    );
+    mocks.finishChecks();
+    const { result } = renderHook(() => useConnectorInstances(), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(reads).toBe(1);
   });
 
   it("show a new instance as checking once it is saved", async () => {
