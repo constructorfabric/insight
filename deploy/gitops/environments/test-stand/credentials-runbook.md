@@ -21,7 +21,7 @@
 | Public stand URL | Same environment, as **variable** `TEST_STAND_BASE_URL` (not a secret) | Same, and it is public anyway |
 
 Keep administrator kubeconfigs out of CI.
-The CI credential has grants in the release and Airbyte namespaces and specific cluster grants.
+The CI credential has grants in the release, Airbyte and connector-secrets namespaces and specific cluster grants.
 
 Provisioning is three `make` targets in
 [`deploy/gitops/Makefile`](../../Makefile) —
@@ -54,7 +54,7 @@ CA, which invalidates every other certificate on the cluster at once.
    kubectl config current-context
    yq -r '.kubeContext' deploy/gitops/environments/test-stand/inventory.yaml
    ```
-3. Create the release namespace and the Airbyte namespace before you apply the manifest.
+3. Create the release namespace, the Airbyte namespace and the `insight-connector-secrets` namespace before you apply the manifest.
 4. `gh` authenticated with admin rights on the repository, for §4.
 
 ---
@@ -148,6 +148,7 @@ The cluster and Airbyte RBAC grants restrict `get`, `update`, `patch`, and `dele
 | Manage admission policies and bindings | Helm deploys the policy that restricts Workflow updates by the trigger account. |
 | Manage Roles and RoleBindings in Airbyte | Helm deploys the capacity, observer, and auth grants in Airbyte. |
 | Manage Leases in the release namespace | Helm deploys the Lease that serializes Airbyte submissions. |
+| All Secret verbs and Role management in `insight-connector-secrets` | Helm deploys the grants of the connectors service and reconcile on the connector Secrets. |
 
 If you change the capacity namespace list, update the CI deployer RBAC for those namespaces before you deploy.
 
@@ -172,6 +173,7 @@ This risk is accepted for the test cluster.
 | `update networkpolicies.networking.k8s.io -n insight` | the chart renders the git-cli-proxy NetworkPolicy, and `helm upgrade` patches it on every run |
 | `create roles.rbac.authorization.k8s.io -n airbyte` and `create rolebindings.rbac.authorization.k8s.io -n airbyte` | Helm creates the Airbyte grants. |
 | `list pods -n airbyte` and `get secrets/airbyte-auth-secrets -n airbyte` | The Airbyte roles delegate these reads. |
+| `create roles.rbac.authorization.k8s.io -n insight-connector-secrets`, the same for `rolebindings`, and `delete secrets -n insight-connector-secrets` | Helm creates the grants on the connector Secrets. |
 | `list nodes` | The trigger and connectors roles delegate this read. |
 | `create clusterroles` and `create clusterrolebindings` | Helm creates the node-read grants. |
 | `create validatingadmissionpolicies` and `create validatingadmissionpolicybindings` | Helm creates the Workflow policy and binding. |
