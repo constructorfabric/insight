@@ -38,7 +38,7 @@ def collect(cfg: InstanceConfig, out_dir: Path) -> Path:
         FROM metric_definitions d
         LEFT JOIN metric_definition_dimensions dd ON dd.metric_definition_id = d.id
         LEFT JOIN metric_source_dimensions sd ON sd.id = dd.source_dimension_id
-        WHERE d.tenant_id IS NULL
+        WHERE d.insight_tenant_id IS NULL
           AND d.origin = 'builtin'
           AND d.is_enabled = TRUE
         GROUP BY d.id, d.metric_key, d.label, d.subject, d.computation_type, d.peer_cohort_key
