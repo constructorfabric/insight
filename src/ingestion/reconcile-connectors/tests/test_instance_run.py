@@ -247,10 +247,7 @@ def test_a_configured_instance_carries_the_managed_by_label_of_its_secret(
     [
         (
             {"insight.cyberfabric.com/managed-by": "connectors-api"},
-            [
-                "LABEL insight.cyberfabric.com/secret-revision=4711"
-                " insight.cyberfabric.com/managed-by=connectors-api"
-            ],
+            ["LABEL insight.cyberfabric.com/secret-revision=4711 insight.cyberfabric.com/managed-by=connectors-api"],
         ),
         ({}, []),
     ],
@@ -402,11 +399,7 @@ def test_the_required_fields_are_checked_in_the_secret_the_run_read(
 
 @pytest.mark.parametrize(
     ("version", "manifest", "read", "code"),
-    [
-        ("not-semver", True, "printf 1.0.0", 2),
-        ("2.0.0", False, "printf 1.0.0", 2),
-        ("2.0.0", True, "return 1", 1),
-    ],
+    [("not-semver", True, "printf 1.0.0", 2), ("2.0.0", False, "printf 1.0.0", 2), ("2.0.0", True, "return 1", 1)],
     ids=["version-not-semver", "manifest-missing", "airbyte-unreachable"],
 )
 def test_a_definition_this_release_cannot_publish_is_told_apart_from_a_failed_airbyte_call(
@@ -692,9 +685,12 @@ def test_a_failure_is_recorded_only_once_the_cronworkflow_no_longer_carries_the_
     run.cronworkflow("4711")
     run.fail("apply_rc", 1)
     run.verdict(verdict)
-    unreliable = HARNESS_KUBECTL + f"""
+    unreliable = (
+        HARNESS_KUBECTL
+        + f"""
     kubectl() {{ case "$*" in {kubectl} *) harness_kubectl "$@" ;; esac; }}
     """
+    )
 
     _, calls = run(source_id="", stubs=unreliable)
 

@@ -15,13 +15,7 @@ NESTED = "[" * 100_000
 
 @pytest.mark.parametrize(
     ("value", "extracted"),
-    [
-        ("example-token", "example-token"),
-        ("42", "42"),
-        ('{"a": 1}', {"a": 1}),
-        (DIGITS, DIGITS),
-        (NESTED, NESTED),
-    ],
+    [("example-token", "example-token"), ("42", "42"), ('{"a": 1}', {"a": 1}), (DIGITS, DIGITS), (NESTED, NESTED)],
     ids=["text", "number", "object", "number-past-the-digit-limit", "nested-past-the-recursion-limit"],
 )
 def test_each_data_value_is_kept_as_text_unless_it_holds_a_json_object(value: str, extracted: object) -> None:
