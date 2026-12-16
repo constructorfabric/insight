@@ -80,17 +80,15 @@ A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` 
 
 Each connector entry holds:
 
-- `name`, area, title, link to its README, default schedule;
+- `name`, `version`, area, title, link to its README, default schedule;
 - `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`;
 - `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
-
-An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
 
 The generator leaves out the fields that reconcile adds by itself: `insight_tenant_id`, `insight_source_id` and the git-proxy fields.
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, when the connector borrows another connector's Secret (`secret.from_connector`), or when it has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. Keywords that only document a value, for example `examples` or `minLength`, do not change it.
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, when the connector borrows another connector's Secret (`secret.from_connector`), or when it has `settings.fields`.
 
 All connectors are offered on every install. `mock` is shown only when a dev flag is on.
 
@@ -125,6 +123,7 @@ classDiagram
     }
     class CatalogEntry {
         name
+        version
         fields[]
         ui_supported
     }
