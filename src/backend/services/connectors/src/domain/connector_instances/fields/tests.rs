@@ -303,20 +303,23 @@ fn a_text_field_refuses_text_that_reconcile_reads_as_a_list_or_an_object() -> R 
         ("example_filter", " {\"key\": 1}\n"),
         ("example_token", "[]"),
         ("example_token", r#"{"token": "example"}"#),
+        ("example_filter", "{example}"),
+        ("example_filter", "[NaN]"),
+        ("example_filter", "[Infinity]"),
+        ("example_filter", "[1e400]"),
+        ("example_filter", r#"["\ud800"]"#),
+        ("example_filter", r#"{"a": NaN}"#),
+        (
+            "example_token",
+            &format!("{}{}", "[".repeat(200), "]".repeat(200)),
+        ),
     ] {
         let mut raw = complete();
         raw.insert(key.to_owned(), json!(text));
 
         assert_eq!(problems(&raw)?, [key], "{key}={text:?}");
     }
-    for text in [
-        "123",
-        "true",
-        "null",
-        r#""quoted""#,
-        "[example",
-        "{example}",
-    ] {
+    for text in ["123", "true", "null", r#""quoted""#, "[example", "example]"] {
         let mut raw = complete();
         raw.insert("example_filter".to_owned(), json!(text));
 

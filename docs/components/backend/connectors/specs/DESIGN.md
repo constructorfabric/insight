@@ -601,8 +601,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
   21st instance and a change to an operator instance answer 409.
 - **Limits.** A value must be inside the catalog limits of its field. Kubernetes refuses a Secret
   with more than 1 MiB of data. So the service refuses a stored value of more than 64 KiB, a list of
-  more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that is
-  a JSON list or object, because reconcile reads that text as a list or an object.
+  more than 1000 items, and more than 1 MiB of values in one instance. It also refuses text that
+  starts with `[` or `{` and ends with `]` or `}`, because reconcile can read that text as a list or
+  an object.
 - **Body.** A body must be a JSON object. `PATCH` takes only `application/merge-patch+json` and
   answers 415 to another media type. A merge patch cannot clear the display name or a required field.
 - **Revision.** The `ETag` is the quoted Secret `resourceVersion`. A change or a delete needs it in

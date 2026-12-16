@@ -25,7 +25,7 @@ const TEXTS: &str = "Enter a list of text values.";
 const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
-const JSON_TEXT: &str = "Enter text that is not a JSON list or object.";
+const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
 
 #[derive(Debug)]
 pub(crate) struct Fields(BTreeMap<String, String>);
@@ -247,11 +247,11 @@ fn too_large_together() -> String {
     )
 }
 
+// SAFETY: reconcile's `json.loads` also reads `NaN`, `1e400` and deep nesting,
+// so any bracketed text is refused, not only what serde_json parses.
 fn reconcile_reads_as_list_or_object(text: &str) -> bool {
-    matches!(
-        serde_json::from_str(text),
-        Ok(Value::Array(_) | Value::Object(_))
-    )
+    let text = text.trim_matches([' ', '\t', '\n', '\r']);
+    text.starts_with(['[', '{']) && text.ends_with([']', '}'])
 }
 
 fn is_date(text: &str) -> bool {
