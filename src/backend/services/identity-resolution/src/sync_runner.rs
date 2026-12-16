@@ -192,7 +192,7 @@ impl SyncJournal for OpsJournal<'_> {
         )
         .await?;
         ops_repo::try_start(self.db, operation_id).await?;
-        tracing::info!(%operation_id, %tenant, force = self.force, "persons-sync: tenant run started");
+        tracing::info!(%operation_id, tenant_id = %tenant, force = self.force, "persons-sync: tenant run started");
         Ok(operation_id)
     }
 
@@ -200,19 +200,19 @@ impl SyncJournal for OpsJournal<'_> {
         let tenant = ctx.subject_tenant_id();
         let recorded = match result {
             TenantResult::Synced(outcome) => {
-                tracing::info!(%operation_id, %tenant, ?outcome, "persons-sync: tenant completed");
+                tracing::info!(%operation_id, tenant_id = %tenant, ?outcome, "persons-sync: tenant completed");
                 let summary_json =
                     serde_json::to_string(outcome).unwrap_or_else(|_| "{}".to_owned());
                 ops_repo::complete(self.db, operation_id, &summary_json).await
             }
             TenantResult::Refused(msg) => {
-                tracing::warn!(%operation_id, %tenant, %msg, "persons-sync: guard refused the tenant");
+                tracing::warn!(%operation_id, tenant_id = %tenant, %msg, "persons-sync: guard refused the tenant");
                 ops_repo::fail(self.db, operation_id, msg).await
             }
             TenantResult::Failed(e) => {
                 tracing::error!(
                     %operation_id,
-                    %tenant,
+                    tenant_id = %tenant,
                     error = %format!("{e:#}"),
                     "persons-sync: tenant failed. The next run publishes the tenant again"
                 );

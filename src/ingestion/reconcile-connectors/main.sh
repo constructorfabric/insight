@@ -186,14 +186,13 @@ main() {
   log_event reconcile.started \
     "starting ${subcmd} (tenant=${tenant_id})" \
     "$(jq -cn \
-        --arg tenant "${tenant_id}" \
         --arg subcommand "${subcmd}" \
         --arg connector "${connector:-}" \
         --arg source_id "${source_id:-}" \
         --argjson dry_run "$(( dry_run ))" \
         --argjson no_gc "$(( no_gc ))" \
         --argjson no_sync_trigger "$(( no_sync_trigger ))" \
-        '{tenant: $tenant, subcommand: $subcommand,
+        '{subcommand: $subcommand,
           connector: (if $connector == "" then "all" else $connector end),
           source_id: (if $source_id == "" then "all" else $source_id end),
           dry_run: ($dry_run == 1), no_gc: ($no_gc == 1),

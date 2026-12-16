@@ -127,14 +127,14 @@ Spec: `docs/components/backend/connectors/specs/connector-health`.
 ## Logging
 
 Structured JSON to stdout, one object per line (`lib/log.sh`): fields
-`ts`, `level`, `component:"reconcile"`, `msg`, optional `event` and
-`run_id`. The cluster's log collector (Alloy → Loki) is the durable
+`ts`, `level`, `component:"reconcile"`, `msg`, optional `event`, `run_id`
+and `tenant_id` (the install tenant, from `INSIGHT_TENANT_ID`). The cluster's log collector (Alloy → Loki) is the durable
 destination — there is no file/PVC logging anymore.
 
 Lifecycle events, emitted on EVERY run (including no-op ticks, so a
 missing event means the loop did not run):
 
-- `reconcile.started`  — tenant, subcommand, dry_run, connector scope
+- `reconcile.started`  — subcommand, dry_run, connector scope
 - `reconcile.completed` — status, changes, errors, duration_ms
 - `reconcile.failed`   — abnormal abort (set -e path), exit_code
 

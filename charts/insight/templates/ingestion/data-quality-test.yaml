@@ -12,6 +12,10 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
+  # Loki labels every line of the pods with this tenant (#4392).
+  podMetadata:
+    labels:
+      insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
   securityContext:
     seccompProfile:
       type: RuntimeDefault
@@ -67,6 +71,12 @@ spec:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: INSIGHT_LOG_LEVEL
+          # The install tenant: every log line of the step names it (#4392).
+          - name: INSIGHT_TENANT_ID
+            value: {{ include "insight.tenantId" . | quote }}
+          # Every tenant of the install: each gets a finding per check (#4392).
+          - name: INSIGHT_TENANTS
+            value: {{ include "insight.knownTenants" . | quote }}
         source: |
           set -euo pipefail
           cd /ingestion/dbt

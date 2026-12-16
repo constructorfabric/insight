@@ -50,7 +50,7 @@ pub(crate) async fn require_admin(
     if !holds_admin(&state.db, &ctx, caller).await? {
         tracing::warn!(
             caller = %caller,
-            tenant = %ctx.subject_tenant_id(),
+            tenant_id = %ctx.subject_tenant_id(),
             "admin gate denied: caller has no active admin role"
         );
         return Err(AccessError::permission_denied()
