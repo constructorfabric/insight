@@ -111,7 +111,7 @@ printf 'REVOKE CREATE DATABASE ON dbt_test__audit.* FROM `%s`' "$user" | _ch_htt
 for table in task_field_roles task_value_map field_value_map field_value_defaults ai_seat_tier_map ai_credit_pricing; do
   printf 'GRANT CREATE TABLE ON config.%s TO `%s`' "$table" "$user" | _ch_http_query
 done
-for target in 'config.*' system.databases system.tables system.columns; do
+for target in 'config.*' ingestion_history.sync_events system.databases system.tables system.columns; do
   printf 'GRANT SELECT ON %s TO `%s`' "$target" "$user" | _ch_http_query
 done
 if ch_cluster_mode; then
