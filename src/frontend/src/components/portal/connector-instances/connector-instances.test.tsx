@@ -1,6 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -45,7 +51,10 @@ beforeEach(() => {
   mocks = createConnectorInstanceMocks();
   server.use(...mocks.handlers);
 });
-afterEach(() => server.resetHandlers());
+afterEach(() => {
+  server.resetHandlers();
+  server.events.removeAllListeners();
+});
 afterAll(() => server.close());
 
 function renderSection() {
@@ -64,6 +73,20 @@ async function rowOf(name: RegExp): Promise<HTMLElement> {
   const row = cell.closest("tr");
   if (!row) throw new Error("no row");
   return row;
+}
+
+async function openAddForm(user: UserEvent, connector: string) {
+  await user.click(
+    await screen.findByRole("button", { name: "Add connector" })
+  );
+  await user.click(
+    await screen.findByRole("button", { name: new RegExp(connector) })
+  );
+  const form = await screen.findByRole("dialog", {
+    name: `Add ${connector}`,
+  });
+  await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
+  return form;
 }
 
 describe("ConnectorInstances", () => {
@@ -196,6 +219,130 @@ describe("ConnectorInstances", () => {
       "true"
     );
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      limit: "maximum",
+      connector: "Zoom",
+      label: /Page Size/,
+      fill: (user: UserEvent, input: HTMLElement) =>
+        user.type(input, "{Control>}a{/Control}301"),
+      problem: "Enter a number of 300 or less.",
+    },
+    {
+      limit: "minimum",
+      connector: "Zoom",
+      label: /Page Size/,
+      fill: (user: UserEvent, input: HTMLElement) =>
+        user.type(input, "{Control>}a{/Control}0"),
+      problem: "Enter a number of 1 or more.",
+    },
+    {
+      limit: "pattern",
+      connector: "BambooHR",
+      label: /BambooHR Domain/,
+      fill: (user: UserEvent, input: HTMLElement) =>
+        user.type(input, "-example-"),
+      problem: "Enter a value in the form that the connector accepts.",
+    },
+    {
+      limit: "max_length",
+      connector: "BambooHR",
+      label: /BambooHR Domain/,
+      fill: async (_: UserEvent, input: HTMLElement) => {
+        fireEvent.change(input, { target: { value: "a".repeat(64) } });
+      },
+      problem: "Enter 63 characters or fewer.",
+    },
+    {
+      limit: "max_items",
+      connector: "GitHub",
+      label: /Organizations/,
+      fill: (user: UserEvent, input: HTMLElement) =>
+        user.type(input, "a{Enter}b{Enter}c{Enter}d{Enter}e{Enter}f{Enter}"),
+      problem: "Enter 5 items or fewer.",
+    },
+  ])(
+    "marks a value past its $limit and sends nothing",
+    async ({ connector, label, fill, problem }) => {
+      const user = userEvent.setup();
+      const writes: string[] = [];
+      server.events.on("request:start", ({ request }) => {
+        if (request.method !== "GET") writes.push(request.method);
+      });
+      renderSection();
+
+      const form = await openAddForm(user, connector);
+      const input = within(form).getByLabelText(label);
+      await fill(user, input);
+      await user.click(within(form).getByRole("button", { name: "Save" }));
+
+      expect(await within(form).findByText(problem)).toBeInTheDocument();
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(writes).toEqual([]);
+    }
+  );
+
+  it("saves values at the edge of their limits", async () => {
+    const user = userEvent.setup();
+    renderSection();
+
+    const form = await openAddForm(user, "Zoom");
+    await user.type(
+      within(form).getByLabelText(/Zoom Account ID/),
+      "example-account"
+    );
+    await user.type(
+      within(form).getByLabelText(/Zoom Client ID/),
+      "example-client"
+    );
+    await user.type(
+      within(form).getByLabelText(/Zoom Client Secret/),
+      "example-secret"
+    );
+    await user.type(
+      within(form).getByLabelText(/Page Size/),
+      "{Control>}a{/Control}300"
+    );
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    expect(toastsOf(toast, "success")).toHaveLength(1);
+  });
+
+  it("marks the field the service refused when the form let its value through", async () => {
+    const user = userEvent.setup();
+    renderSection();
+
+    const form = await openAddForm(user, "Jira");
+    await user.type(
+      within(form).getByLabelText(/Jira Instance URL/),
+      "https://tracker.example.com"
+    );
+    await user.type(
+      within(form).getByLabelText(/Jira Email/),
+      "admin@example.com"
+    );
+    await user.type(
+      within(form).getByLabelText(/Jira API Token/),
+      "example-token"
+    );
+    const override = within(form).getByLabelText(/Story Points Field ID/);
+    await user.type(override, "[[1]");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(
+      await within(form).findByText(
+        "Enter text that is not a JSON list or object."
+      )
+    ).toBeInTheDocument();
+    expect(override).toHaveAttribute("aria-invalid", "true");
+    expect(within(form).getByLabelText(/Jira Email/)).not.toHaveAttribute(
+      "aria-invalid"
+    );
   });
 
   it("shows the service reason for a conflict", async () => {
