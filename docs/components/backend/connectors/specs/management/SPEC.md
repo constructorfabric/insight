@@ -78,12 +78,12 @@ flowchart LR
 
 ## 4. Catalog
 
-A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` for nocode connectors, `spec.json` for CDK connectors). It writes `connector-catalog.json` into the connectors service image at build time.
+A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` for nocode connectors, `spec.json` for CDK connectors). It writes `connector-catalog.json` into the source tree of the connectors service. The file is committed, and the service embeds it at compile time. The Guards CI job runs the generator with `--check`. The job fails when the committed file differs from a fresh build.
 
 Each connector entry holds:
 
 - `name`, area, title, link to its README, default schedule;
-- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`;
+- `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`, and the limits `minimum`, `maximum`, `min_length`, `max_length`, `min_items`, `max_items` (each one only when the spec sets it);
 - `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
 
 An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
@@ -92,7 +92,7 @@ The generator leaves out the fields that reconcile adds by itself: `insight_tena
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. Keywords that only document a value, for example `examples` or `minLength`, do not change it.
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. A limit that the catalog does not serve also makes it `false`, for example `exclusiveMinimum`, `uniqueItems` or `minLength` under `items`. Keywords that only document a value, for example `examples` or `description`, do not change it.
 
 A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
 
