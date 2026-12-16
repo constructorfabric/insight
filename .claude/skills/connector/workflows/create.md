@@ -250,6 +250,11 @@ egress_fields:
   <prefix>_base_url: url
 ```
 
+The generator also fails when a config field names a credential and the spec
+does not mark it `airbyte_secret: true`. A key names a credential when one of
+its whole words is `token`, `secret`, `password`, `passwd`, `key` or `apikey`.
+The portal then shows the field as a secret, and the API never returns its value.
+
 #### 3.3 K8s Secret example — `src/ingestion/secrets/connectors/<name>.yaml.example`
 
 All connector credentials are stored as K8s Secrets, not inline in tenant YAML. Create the example file:
@@ -539,10 +544,11 @@ contributes.
 
 ### For CDK (`CONNECTOR_TYPE=cdk`):
 
-Create Python scaffold:
+Create the Python package in the connector directory
+(`src/ingestion/connectors/<category>/<name>/`), beside `descriptor.yaml`:
 
-#### 3.1 `src/source_<name>/__init__.py`
-#### 3.2 `src/source_<name>/source.py`
+#### 3.1 `source_<name>/__init__.py`
+#### 3.2 `source_<name>/source.py`
 
 ```python
 from airbyte_cdk.sources import AbstractSource
@@ -571,8 +577,14 @@ def parse_response(self, response, **kwargs):
         yield record
 ```
 
-#### 3.3 `src/source_<name>/schemas/<stream>.json`
-#### 3.4 `setup.py`
+#### 3.3 `source_<name>/spec.json` and `source_<name>/schemas/<stream>.json`
+
+`spec.json` holds the connection specification, in the
+`{"connectionSpecification": {...}}` form that `spec()` returns. The catalog
+generator reads the one `source_*/spec.json` of the connector directory and
+fails when it finds none or more than one.
+
+#### 3.4 `pyproject.toml`
 #### 3.5 `Dockerfile`
 #### 3.6 Same descriptor.yaml, K8s Secret example, README.md, dbt/ as nocode
 
@@ -827,12 +839,12 @@ After creating all files, run:
 All testing MUST happen locally first via `source.sh` before uploading to Airbyte.
 
 **Airbyte Builder note**: after importing/exporting via Builder, expect these changes to the manifest:
-- `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator` — expected and harmless)
+- `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator`). Delete them when the connector does not use them. Otherwise mark `password` with `airbyte_secret: true`: the catalog generator refuses a plain credential field.
 - Schema `$schema` normalized to `http://json-schema.org/schema#`
 - Field types reordered to `[type, "null"]`
 - `metadata.testedStreams` section added with stream hashes
 
-These are normal Builder behaviors, not errors.
+The other changes are normal Builder behaviors, not errors.
 
 ### 5.1 Create K8s Secret with credentials
 
