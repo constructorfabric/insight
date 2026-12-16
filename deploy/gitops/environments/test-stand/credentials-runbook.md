@@ -174,6 +174,7 @@ This risk is accepted for the test cluster.
 | `create roles.rbac.authorization.k8s.io -n airbyte` and `create rolebindings.rbac.authorization.k8s.io -n airbyte` | Helm creates the Airbyte grants. |
 | `list pods -n airbyte` and `get secrets/airbyte-auth-secrets -n airbyte` | The Airbyte roles delegate these reads. |
 | `create roles.rbac.authorization.k8s.io -n insight-connector-secrets`, the same for `rolebindings`, and `delete secrets -n insight-connector-secrets` | Helm creates the grants on the connector Secrets. |
+| `get namespaces/insight-connector-secrets -n insight-connector-secrets` | `make deploy` checks that the namespace exists before Helm runs. |
 | `list nodes` | The trigger and connectors roles delegate this read. |
 | `create clusterroles` and `create clusterrolebindings` | Helm creates the node-read grants. |
 | `create validatingadmissionpolicies` and `create validatingadmissionpolicybindings` | Helm creates the Workflow policy and binding. |

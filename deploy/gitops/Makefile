@@ -664,6 +664,9 @@ validate-insight: values-present local-chart-present
 
 .PHONY: deploy-insight
 deploy-insight: sync-clean vpn-up kube-ctx confirm values-present chart-present gateway-realip-args apply-app-secrets keycloak-broker-realms field-value-map
+	@# INVARIANT: get, then create. The CI deployer can get this namespace but cannot patch it, so `kubectl apply` fails.
+	@kubectl --context $(KUBE_CTX) get namespace $(NS_CONNECTOR_SECRETS) >/dev/null 2>&1 \
+		|| kubectl --context $(KUBE_CTX) create namespace $(NS_CONNECTOR_SECRETS) >/dev/null
 	@mkdir -p $(RENDER_DIR)
 	@helm template $(RELEASE) $(CHART) --version $(INSIGHT_VERSION) $(HELM_EXTRA_FLAGS) \
 		-n $(NS_APP) $(UMBRELLA_VALUES) \
@@ -1127,6 +1130,7 @@ verify-ci-credential: vpn-up kube-ctx
 	check yes "create Roles in $(NS_CONNECTOR_SECRETS)"                     create roles.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
 	check yes "create RoleBindings in $(NS_CONNECTOR_SECRETS)"              create rolebindings.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
 	check yes "delete Secrets in $(NS_CONNECTOR_SECRETS) (the connectors Role grants it)" delete secrets -n $(NS_CONNECTOR_SECRETS); \
+	check yes "get the $(NS_CONNECTOR_SECRETS) namespace (deploy-insight checks it exists)" get namespaces/$(NS_CONNECTOR_SECRETS) -n $(NS_CONNECTOR_SECRETS); \
 	check yes "list nodes (capacity)"                                       list nodes; \
 	check yes "create ClusterRoles (node reads)"                             create clusterroles.rbac.authorization.k8s.io; \
 	check yes "create ClusterRoleBindings (node reads)"                      create clusterrolebindings.rbac.authorization.k8s.io; \

@@ -152,3 +152,18 @@ def test_the_ci_deployer_of_the_test_stand_can_deploy_the_connector_secrets_gran
     for role in (doc for doc in rendered if doc["kind"] == "Role"):
         for rule in role["rules"]:
             assert set(rule["verbs"]) <= held, f"{role['metadata']['name']} grants more than the deployer holds"
+
+
+def test_the_deploy_creates_the_connector_secrets_namespace_before_the_release() -> None:
+    result = subprocess.run(
+        ["make", "-n", "deploy-insight", "ENV=test-stand", "KUBE_CTX=contract-test", "RELEASE=contract-test"],
+        cwd=CHART.parents[1] / "deploy/gitops",
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    plan = result.stdout
+    created = plan.find(f"create namespace {SECRETS_NAMESPACE}")
+    assert -1 < created < plan.find("helm upgrade --install contract-test"), plan
