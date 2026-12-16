@@ -129,6 +129,16 @@ def test_the_new_secret_wins_over_the_legacy_secret_of_the_same_instance(install
     assert "claim instance" not in result.stderr, "the two Secrets must not read as a collision"
 
 
+def test_a_new_secret_of_another_tenant_keeps_the_legacy_instance(install: TwoNamespaces) -> None:
+    install.listing(APP_NAMESPACE, connector_secret("insight-jira-main", "legacy-token", None))
+    install.listing(SECRETS_NAMESPACE, connector_secret(f"insight-c-{NEIGHBOUR}-jira-main", "new-token", NEIGHBOUR))
+
+    result = install.reconcile(stubs=REAL_CHECK)
+
+    assert result.returncode == 0, result.stderr
+    assert install.tokens() == {f"jira-main-{TENANT}": "legacy-token", f"jira-main-{NEIGHBOUR}": "new-token"}
+
+
 def test_a_legacy_secret_without_a_new_one_keeps_its_instance(install: TwoNamespaces) -> None:
     install.listing(APP_NAMESPACE, connector_secret("insight-jira-main", "legacy-token", None))
 
