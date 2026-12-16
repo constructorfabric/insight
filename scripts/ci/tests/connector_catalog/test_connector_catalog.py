@@ -398,6 +398,7 @@ def test_a_bare_subdomain_field_is_not_a_network_field(connector: str, key: str)
         pytest.param("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", id="old zendesk and bamboohr subdomain"),
         pytest.param("^https://\\S+[^/]$", id="old allure url"),
         pytest.param("^[0-9-]+$", id="trailing hyphen in a class"),
+        pytest.param("a)|(b", id="compiles only inside the anchor group"),
     ],
 )
 def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pattern: str) -> None:

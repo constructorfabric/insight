@@ -30,12 +30,13 @@ KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIMIT_KEYS = frozenset({"minimum", "maximum", "min_length", "max_length", "min_items", "max_items"})
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
-# INVARIANT: matches how a browser compiles an <input pattern> attribute.
+# https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute
 BROWSER_PATTERN_CHECK = """
 const patterns = JSON.parse(require("fs").readFileSync(0, "utf8"));
 new RegExp("", "v");
 const compiles = (pattern) => {
   try {
+    new RegExp(pattern, "v");
     new RegExp(`^(?:${pattern})$`, "v");
     return true;
   } catch {
