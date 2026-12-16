@@ -43,6 +43,7 @@ export function ConnectorField({
   onChange: (draft: FieldDraft) => void;
 }) {
   const id = useId();
+  const [chosen, setChosen] = useState(false);
   const label = field.title ?? field.key;
   const describedBy = field.description ? `${id}-help` : undefined;
   const control: Control = {
@@ -65,13 +66,19 @@ export function ConnectorField({
       </Field>
     );
 
+  const choose = (next: FieldDraft) => {
+    setChosen(true);
+    onChange(next);
+  };
+
   if (draft.kind === "secret" && draft.action.kind !== "replace")
     return (
       <SetSecret
         field={field}
         draft={draft}
         problem={problem}
-        onChange={onChange}
+        autoFocus={chosen}
+        onChange={choose}
       />
     );
 
@@ -89,7 +96,12 @@ export function ConnectorField({
           onChange={onChange}
         />
       ) : draft.kind === "secret" ? (
-        <SecretInput {...control} draft={draft} onChange={onChange} />
+        <SecretInput
+          {...control}
+          autoFocus={chosen}
+          draft={draft}
+          onChange={choose}
+        />
       ) : (
         <Input
           {...control}
@@ -132,6 +144,7 @@ function SecretInput({
   onChange,
   ...control
 }: Control & {
+  autoFocus: boolean;
   draft: Draft<"secret">;
   onChange: (draft: FieldDraft) => void;
 }) {
@@ -168,21 +181,29 @@ function SetSecret({
   field,
   draft,
   problem,
+  autoFocus,
   onChange,
 }: {
   field: CatalogField;
   draft: Draft<"secret">;
   problem: string | undefined;
+  autoFocus: boolean;
   onChange: (draft: FieldDraft) => void;
 }) {
   const { t } = useTranslation();
   const choose = (action: SecretAction) => onChange({ ...draft, action });
   const clearing = draft.action.kind === "clear";
-  const action = (name: string, next: SecretAction): ReactNode => (
+  const action = (
+    name: string,
+    next: SecretAction,
+    focus = false
+  ): ReactNode => (
     <Button
+      key={name}
       type="button"
       variant="outline"
       size="sm"
+      autoFocus={focus}
       onClick={() => choose(next)}
     >
       {t(`connectors.manage.${name}`)}
@@ -204,10 +225,10 @@ function SetSecret({
         </ItemContent>
         <ItemActions>
           {clearing ? (
-            action("keep", { kind: "keep" })
+            action("keep", { kind: "keep" }, autoFocus)
           ) : (
             <>
-              {action("replace", { kind: "replace", value: "" })}
+              {action("replace", { kind: "replace", value: "" }, autoFocus)}
               {!field.required && action("clear", { kind: "clear" })}
             </>
           )}

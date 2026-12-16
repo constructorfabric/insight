@@ -146,6 +146,7 @@ describe("ConnectorInstances", () => {
     await user.click(within(picker).getByRole("button", { name: /GitHub/ }));
 
     const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+    expect(within(form).getByLabelText(/^Name/)).toHaveFocus();
     expect(
       within(form).getByText(
         "Also brings in the people of these organizations."

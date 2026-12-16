@@ -126,6 +126,7 @@ export function ConnectorForm({
             </FieldLabel>
             <Input
               id={`${formId}-name`}
+              autoFocus
               required
               aria-invalid={problems.display_name ? true : undefined}
               value={name}

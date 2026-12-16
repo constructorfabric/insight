@@ -213,6 +213,27 @@ describe("ConnectorField", () => {
     expect(screen.getByText("Cleared when you save")).toBeInTheDocument();
   });
 
+  it("moves focus to the control each secret choice brings up", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        of={field({ secret: true, title: "Token" })}
+        initial={{ kind: "secret", set: true, action: { kind: "keep" } }}
+        seen={[]}
+      />
+    );
+    expect(document.body).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+    expect(screen.getByLabelText("Token")).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.getByRole("button", { name: "Replace" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.getByRole("button", { name: "Replace" })).toHaveFocus();
+  });
+
   it("offers no Clear for a required secret", () => {
     render(
       <Harness
