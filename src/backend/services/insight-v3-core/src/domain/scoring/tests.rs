@@ -497,7 +497,7 @@ fn a_person_without_a_main_role_is_not_scored() {
 }
 
 #[test]
-fn a_live_role_without_a_report_lists_nobody() {
+fn a_live_role_without_a_report_is_not_scored() {
     let designer = Uuid::now_v7();
     let viewed = ic_reports();
     let live = HashSet::from([IC_ROLE_ID, designer]);

@@ -1244,7 +1244,7 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
             .or_else(|| viewed.first()),
     };
     let Some((_, report)) = header else {
-        return nobody_json(view, selected);
+        return no_report_json(view, selected);
     };
     let ranks = report.show_ranks && has_reports;
     let people: Vec<Value> = if let Some(role) = selected {
@@ -1275,7 +1275,14 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
                 let source = main_role_id(assignments, &person.id)
                     .and_then(|role| viewed.iter().find(|(id, _)| *id == role));
                 let Some((role, source)) = source else {
-                    return unscored_row(&person.id, &person.name, assignments, catalog, live);
+                    return unscored_row(
+                        &person.id,
+                        &person.name,
+                        assignments,
+                        catalog,
+                        live,
+                        None,
+                    );
                 };
                 let row = source.people.iter().find(|item| item.id == person.id);
                 if let Some(item) = row {
@@ -1290,7 +1297,7 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
                         ranks,
                     )
                 } else {
-                    unscored_row(&person.id, &person.name, assignments, catalog, live)
+                    unscored_row(&person.id, &person.name, assignments, catalog, live, None)
                 }
             })
             .collect()
@@ -1317,8 +1324,26 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
     })
 }
 
-fn nobody_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
+fn no_report_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
     let document = &view.document;
+    let people: Vec<Value> = selected.map_or_else(Vec::new, |role| {
+        view.prepared
+            .roster
+            .iter()
+            .filter(|person| person_visible(&person.id, &view.visible))
+            .filter(|person| holds_role(&view.assignments, &person.id, role, &view.live))
+            .map(|person| {
+                unscored_row(
+                    &person.id,
+                    &person.name,
+                    &view.assignments,
+                    &view.catalog,
+                    &view.live,
+                    Some(role),
+                )
+            })
+            .collect()
+    });
 
     json!({
         "run_id": document["run_id"].clone(),
@@ -1334,7 +1359,7 @@ fn nobody_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "roles": roles_json(&view.prepared, &view.catalog),
         "role": selected.map(|id| role_json(id, &view.catalog)),
         "pillars": [],
-        "people": [],
+        "people": people,
     })
 }
 
@@ -1433,7 +1458,7 @@ fn person_row(
     ranks: bool,
 ) -> Value {
     if crate::domain::scoring::publish::suppress_scores(assignments, &person.id, live) {
-        return unscored_row(&person.id, &person.name, assignments, catalog, live);
+        return unscored_row(&person.id, &person.name, assignments, catalog, live, None);
     }
     let pillars = if all_view {
         json!([])
@@ -1475,6 +1500,7 @@ fn unscored_row(
     assignments: &[crate::domain::scoring::roles::PersonRole],
     catalog: &[crate::store::scoring_catalog::RoleRecord],
     live: &HashSet<Uuid>,
+    role: Option<Uuid>,
 ) -> Value {
     json!({
         "person_id": id,
@@ -1485,7 +1511,7 @@ fn unscored_row(
         "rank": null,
         "delta": null,
         "main_role": main_role_json(assignments, id, catalog, live),
-        "is_additional": false,
+        "is_additional": is_additional(assignments, id, role),
         "pillars": [],
     })
 }
@@ -1800,6 +1826,7 @@ mod tests {
     use crate::chat::ChatClient;
     use crate::domain::access::{Caller, PersonId};
     use crate::domain::query::metric_query::{MetricRunner, People};
+    use crate::domain::scoring::roles::{PersonRole, RoleKind, RoleSource};
     use crate::domain::scoring::{Formula, InputPerson, PresetReadings};
     use crate::store::catalog::Catalog;
     use crate::store::definitions::memory::MemoryDefinitions;
@@ -2655,8 +2682,105 @@ mod tests {
         assert!(additional["person"]["score"].is_i64(), "{additional}");
     }
 
+    async fn also_assigned(state: &AppState, rows: &[(&str, Uuid, RoleKind)]) {
+        let mut assignments = state
+            .scoring()
+            .open_assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the assignments are read: {error}"));
+        assignments.extend(rows.iter().map(|(person, role, kind)| PersonRole {
+            id: Uuid::now_v7(),
+            person_id: (*person).to_owned(),
+            role_id: Some(*role),
+            kind: *kind,
+            source: RoleSource::Admin,
+            valid_from: None,
+            valid_to: None,
+        }));
+        let placed = state.scoring().save_assignments(assignments).await;
+        assert!(placed.is_ok(), "{placed:?}");
+    }
+
     #[tokio::test]
-    async fn a_role_without_a_formula_lists_nobody_and_keeps_the_roles() {
+    async fn a_role_without_a_formula_lists_its_visible_holders_as_not_scored() {
+        let state = Arc::new(state());
+        let (app, _, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
+        also_assigned(
+            &state,
+            &[
+                (INDIRECT, designer, RoleKind::Additional),
+                (STRANGER, designer, RoleKind::Main),
+            ],
+        )
+        .await;
+
+        let (status, list) = send(app, "GET", &format!("/v1/scoring?role={designer}"), None).await;
+
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["role"]["id"], designer.to_string(), "{list}");
+        assert_eq!(list["scored"], 0, "{list}");
+        assert!(list["formula_version"].is_null(), "{list}");
+        assert_eq!(list["pillars"], serde_json::json!([]), "{list}");
+        let people = list["people"].as_array().cloned().unwrap_or_default();
+        let ids: Vec<&str> = people
+            .iter()
+            .filter_map(|person| person["person_id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 2, "{list}");
+        assert!(ids.contains(&REPORT), "{list}");
+        assert!(ids.contains(&INDIRECT), "{list}");
+        for person in &people {
+            assert_eq!(person["scored"], false, "{list}");
+            assert!(person["score"].is_null(), "{list}");
+            assert!(person["band"].is_null(), "{list}");
+            assert!(person["rank"].is_null(), "{list}");
+        }
+        let holder = |id: &str| {
+            people
+                .iter()
+                .find(|person| person["person_id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert_eq!(
+            holder(REPORT)["main_role"]["id"],
+            designer.to_string(),
+            "{list}"
+        );
+        assert_eq!(holder(REPORT)["is_additional"], false, "{list}");
+        assert_ne!(
+            holder(INDIRECT)["main_role"]["id"],
+            designer.to_string(),
+            "{list}"
+        );
+        assert_eq!(holder(INDIRECT)["is_additional"], true, "{list}");
+    }
+
+    #[tokio::test]
+    async fn a_role_without_a_formula_that_nobody_holds_lists_nobody() {
+        let state = Arc::new(state());
+        let (app, _, _) = a_designer_who_is_also_an_analyst_on(&state).await;
+        let reviewer = state
+            .scoring()
+            .create_role("Reviewer")
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+
+        let (status, list) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?role={}", reviewer.id),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["people"], serde_json::json!([]), "{list}");
+        assert_eq!(list["role"]["id"], reviewer.id.to_string(), "{list}");
+    }
+
+    #[tokio::test]
+    async fn a_role_without_a_formula_keeps_the_roles() {
         let (app, analyst, designer) = a_designer_who_is_also_an_analyst(state()).await;
 
         let (status, list) = send(
@@ -2667,8 +2791,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["people"], serde_json::json!([]), "{list}");
-        assert_eq!(list["scored"], 0, "{list}");
         assert_eq!(list["role"]["id"], designer.to_string(), "{list}");
         let roles: Vec<&str> = list["roles"]
             .as_array()
