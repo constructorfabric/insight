@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -97,10 +98,31 @@ def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(chart:
         "variables.parameters.exists_one(candidate, candidate.name == p.name)",
         (
             "(p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :"
-            " p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9-]+$'))"
+            " p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9][a-z0-9-]*$'))"
         ),
     ):
         assert clause in reconcile, f"the reconcile shape should require: {clause}"
+
+
+@pytest.mark.parametrize(
+    ("value", "admitted"),
+    [
+        ("github", True),
+        ("main", True),
+        ("jira-2", True),
+        ("--no-gc", False),
+        ("-x", False),
+        ("", False),
+        ("Main", False),
+    ],
+)
+def test_a_reconcile_run_admits_no_connector_or_source_id_that_reads_as_an_option(
+    chart: dict[tuple[str, str], dict], value: str, admitted: bool
+) -> None:
+    (reconcile,) = (rule for rule in create_rules(chart) if "variables.template != " in rule)
+    (pattern,) = re.findall(r"p.name in \['connector', 'source_id'\] && p.value.matches\('([^']+)'\)", reconcile)
+
+    assert bool(re.search(pattern, value)) is admitted, f"{value!r} should be {'admitted' if admitted else 'refused'}"
 
 
 def test_every_workflow_that_is_not_a_reconcile_run_keeps_the_ingestion_rules(

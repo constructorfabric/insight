@@ -69,7 +69,7 @@ spec:
           p == {'name': p.name, 'value': p.value} &&
           variables.parameters.exists_one(candidate, candidate.name == p.name) &&
           (p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :
-           p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9-]+$'))))
+           p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9][a-z0-9-]*$'))))
       message: Connectors may create a reconcile run only for one instance, with the reconcile account and no overrides.
     - expression: >-
         request.operation != 'UPDATE' ||
