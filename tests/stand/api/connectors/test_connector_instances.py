@@ -172,7 +172,6 @@ def test_a_form_that_is_not_json_is_refused_on_media_type(
 def test_a_change_that_is_not_a_merge_patch_is_refused_on_media_type(
     admin_operator_session: PersonaSession,
 ) -> None:
-    """A plain JSON body has no rule for `null`, so only a JSON merge patch can change an instance."""
     response = admin_operator_session.client.request(
         "PATCH",
         UNKNOWN,

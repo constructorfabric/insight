@@ -23,7 +23,7 @@ pub(crate) fn check(kind: Network, raw: &str) -> Result<(), &'static str> {
     if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(SPACES);
     }
-    // SAFETY: a WHATWG parser reads `\` as `/`, so the host would end before it.
+    // SAFETY: a WHATWG parser reads `\` as `/`, so the host ends before it.
     if raw.contains('\\') {
         return Err(BACKSLASH);
     }

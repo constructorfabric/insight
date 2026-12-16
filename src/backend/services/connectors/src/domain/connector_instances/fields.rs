@@ -191,7 +191,7 @@ fn list_problem(field: &CatalogField) -> &'static str {
 }
 
 fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
-    if is_json_list_or_object(text) {
+    if reconcile_reads_as_list_or_object(text) {
         return Err(JSON_TEXT.to_owned());
     }
     check_length(field, text.chars().count())?;
@@ -247,9 +247,7 @@ fn too_large_together() -> String {
     )
 }
 
-// INVARIANT: reconcile reads such text from a Secret as a list or an object
-// (`extract_secret_data.py`), so the connector would get another type.
-fn is_json_list_or_object(text: &str) -> bool {
+fn reconcile_reads_as_list_or_object(text: &str) -> bool {
     matches!(
         serde_json::from_str(text),
         Ok(Value::Array(_) | Value::Object(_))
