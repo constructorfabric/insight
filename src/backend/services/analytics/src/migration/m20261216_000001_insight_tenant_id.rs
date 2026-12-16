@@ -1,14 +1,17 @@
 use sea_orm_migration::prelude::*;
 
-// INVARIANT: MariaDB rewrites the generated sentinel to read the renamed column, and the
-// unique keys follow the renamed sentinel. `IF EXISTS` makes a re-run a no-op.
+// WORKAROUND: MariaDB does not rewrite a generated column on RENAME COLUMN when the
+// table was first opened under an alias (error 1054). CHANGE COLUMN states the new
+// expression. `IF EXISTS` makes a re-run, or a node that already renamed, a no-op.
 const RENAMES: &[&str] = &[
     "ALTER TABLE metric_sources
-        RENAME COLUMN IF EXISTS tenant_id TO insight_tenant_id,
-        RENAME COLUMN IF EXISTS tenant_id_sentinel TO insight_tenant_id_sentinel",
+        CHANGE COLUMN IF EXISTS tenant_id insight_tenant_id BINARY(16) NULL,
+        CHANGE COLUMN IF EXISTS tenant_id_sentinel insight_tenant_id_sentinel BINARY(16)
+            GENERATED ALWAYS AS (COALESCE(insight_tenant_id, 0x00000000000000000000000000000000)) STORED",
     "ALTER TABLE metric_definitions
-        RENAME COLUMN IF EXISTS tenant_id TO insight_tenant_id,
-        RENAME COLUMN IF EXISTS tenant_id_sentinel TO insight_tenant_id_sentinel",
+        CHANGE COLUMN IF EXISTS tenant_id insight_tenant_id BINARY(16) NULL,
+        CHANGE COLUMN IF EXISTS tenant_id_sentinel insight_tenant_id_sentinel BINARY(16)
+            GENERATED ALWAYS AS (COALESCE(insight_tenant_id, 0x00000000000000000000000000000000)) STORED",
 ];
 
 #[derive(DeriveMigrationName)]
