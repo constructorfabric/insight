@@ -668,6 +668,17 @@ def test_the_catalog_names_each_limit_of_a_field_and_omits_the_absent_ones(tmp_p
     }
 
 
+@pytest.mark.parametrize("broken", ["descriptor.yaml", "connector.yaml"])
+def test_a_yaml_syntax_error_names_the_file_that_broke(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], broken: str
+) -> None:
+    directory = write_connector(tmp_path, descriptor(), spec({}))
+    (directory / broken).write_text("name: [example\n", encoding="utf-8")
+
+    assert catalog.main(["--check", "--repo-root", str(tmp_path)]) == 1
+    assert str(directory / broken) in capsys.readouterr().err
+
+
 def test_check_passes_on_the_catalog_the_generator_wrote(tmp_path: Path) -> None:
     _committed_catalog(tmp_path)
 
@@ -689,6 +700,7 @@ def test_a_version_bump_alone_leaves_the_catalog_current(tmp_path: Path) -> None
         pytest.param("descriptor", "connector-catalog.json is stale at line", id="changed descriptor"),
         pytest.param("crlf", "differs only in line terminators", id="CRLF line endings"),
         pytest.param("no final newline", "differs only in line terminators", id="no final newline"),
+        pytest.param("missing", "connector-catalog.json is missing", id="missing catalog"),
     ],
 )
 def test_check_fails_on_a_stale_catalog_and_names_the_regenerate_command(
@@ -703,6 +715,8 @@ def test_check_fails_on_a_stale_catalog_and_names_the_regenerate_command(
             descriptor_path.write_text(yaml.safe_dump({**document, "title": "Renamed"}), encoding="utf-8")
         case "crlf":
             path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        case "missing":
+            path.unlink()
         case _:
             path.write_text(text.rstrip("\n"), encoding="utf-8")
 

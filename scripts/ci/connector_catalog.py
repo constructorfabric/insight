@@ -217,7 +217,10 @@ def _parsed[M: BaseModel](path: Path, parse: Callable[[], M]) -> M:
 
 
 def _yaml(path: Path) -> object:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise CatalogError(f"{path}: {error}") from None
 
 
 def _spec(descriptor: Descriptor, directory: Path) -> ConnectionSpec:
@@ -463,7 +466,9 @@ def render(entries: Iterable[CatalogEntry]) -> str:
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def stale_message(committed: str, generated: str) -> str | None:
+def stale_message(committed: str | None, generated: str) -> str | None:
+    if committed is None:
+        return f"{CATALOG_PATH} is missing.\nRegenerate: {REGENERATE}"
     if committed == generated:
         return None
     end = "<end of file>"
@@ -492,8 +497,9 @@ def main(argv: list[str] | None = None) -> int:
         if not args.check:
             output.write_text(generated, encoding="utf-8")
             return 0
-        problem = stale_message(output.read_bytes().decode("utf-8"), generated)
-    except (CatalogError, OSError, yaml.YAMLError) as error:
+        committed = output.read_bytes().decode("utf-8") if output.is_file() else None
+        problem = stale_message(committed, generated)
+    except (CatalogError, OSError) as error:
         sys.stderr.write(f"connector catalog: {error}\n")
         return 1
 
