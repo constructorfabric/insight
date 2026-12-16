@@ -8,8 +8,9 @@ image the stand runs serves it through the gateway, behind the admin gate.
 
 The list is the same for every tenant, so the refusal is the whole boundary:
 a regression that dropped the gate would show every signed-in caller which
-fields each connector asks for. The `mock` connector is a development aid and
-is offered only when the service config turns it on, which the stand does not.
+fields each connector asks for. The `mock` connector is a development aid. The
+service config turns it on, so whether a stand offers it depends on how the
+stand is deployed, and this module does not assert it.
 
 The 401 half is in `test_gateway.py`, swept over every operation at once.
 """
@@ -46,18 +47,14 @@ def test_the_catalog_is_refused_without_the_admin_grant(api: ApiClient) -> None:
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_an_admin_gets_the_predefined_connectors_without_the_mock(
+def test_an_admin_gets_the_predefined_connectors(
     admin_operator_session: PersonaSession,
 ) -> None:
-    """`github` stands for the predefined connectors; `mock` must stay out.
+    """`github` stands for the predefined connectors.
 
-    An empty list would leave the portal with nothing to add. A `mock` entry
-    would offer a development connector to a tenant admin.
+    An empty list would leave the portal with nothing to add.
     """
     response = admin_operator_session.client.get(CATALOG)
     assert response.status_code == 200, f"status={response.status_code} {response.text[:300]}"
     names = {entry.name for entry in response.parse(ConnectorCatalog).connectors}
     assert "github" in names, f"the catalog does not offer github: {sorted(names)}"
-    assert "mock" not in names, (
-        "the catalog offers the mock connector on a stand that did not turn it on"
-    )
