@@ -438,7 +438,17 @@ in the `http` block. Validated end-to-end by the step-02 spike; see [`cpt-insigh
 
 - **Exchange cache**: `lua_shared_dict jwt_cache` -- cookie token in, JWT out. Hit: set `Authorization`, done. Miss: cosocket subrequest to the exchange, cache per the response `Cache-Control` (never a non-200). The dict is a **pre-allocated fixed-size shared-memory zone with native LRU eviction**: it structurally cannot grow past its declared size (gateway OOM via cache is impossible by construction), and eviction costs one extra subrequest on the next hit for the evicted session. Sizing: an entry is cookie token + JWT, about 1.5 KB; entries expire with their max-age, so steady state tracks sessions active per cache window; the default `64m` zone covers roughly 40k concurrently active sessions -- a set-and-forget Helm value emitted by the configurator.
 - **Correlation ids**: per-request UUIDv7 generated in the access phase and injected as `X-Correlation-Id` -- never read from the cacheable subrequest response. Stock-nginx `$request_id` (random hex) is the documented fallback.
+- **Tenant rate limit**: after the exchange, `resty.limit.req` counts the requests of each tenant in `lua_shared_dict tenant_requests`. See "Per-tenant rate limit" below.
 - **Error shaping**: the access phase sees the subrequest outcome directly and emits RFC 9457 problem-details distinguishing refused / unreachable / timed out, with a dynamic `Retry-After` -- the same error format the toolkit's canonical errors produce, one format from the edge to the gear.
+
+**Per-tenant rate limit.** The gateway limits the API requests of each tenant on each pod. The rules are:
+
+- The key is the tenant of the gateway JWT, from the `X-Gateway-Tenant` header of the session or API-token exchange (`$tenant_id`). The nginx `limit_req` directive runs before `access_by_lua`, so it cannot see the tenant. The Lua module applies the limit after the exchange.
+- A request without a verified tenant has no tenant limit. This applies to public routes, `/auth/*`, `/.well-known/*`, the SPA, instance-token routes, and MCP bearer routes. The gateway does not verify an MCP OAuth bearer, so a tenant from it never becomes a limiter key.
+- The limit has a rate (requests per second) and a burst, as in nginx `limit_req ... nodelay`. A request over the burst gets `429` with `Retry-After: 1`, `Cache-Control: no-store`, and a canonical `resource_exhausted` problem. The problem has `context.resource_type` `gts.cf.insight.gateway.tenant_rate.v1~` and one quota violation with `retry_after_seconds`. This is the same shape that the services send for a spent warehouse quota.
+- One limit applies to every tenant. The chart values are `gateway.tenantRateLimit.requestsPerSecond` (default 100) and `gateway.tenantRateLimit.burst` (default 200). Set `requestsPerSecond` to `0` to turn the limit off. In the umbrella chart, the path is `gateway.gateway.tenantRateLimit`. routegen gets them as `--tenant-rate-limit` / `--tenant-rate-burst`; its own default is `0`.
+- Each gateway pod counts alone in its shared memory. With N replicas, one tenant can send up to N x the rate through the Service.
+- If the limiter fails (for example, the shared dict is full), the gateway logs the error and passes the request.
 
 Testing scales to the module's triviality: a handful of e2e cases covering the two failure modes that would hurt silently (a cached 401; caching past the `Cache-Control` TTL) -- no unit tests for uuid generation or other plumbing.
 
@@ -450,6 +460,7 @@ Based on the decision document's failure analysis; upstream errors keep their ow
 
 | Failure | Behavior |
 |---|---|
+| Tenant over its rate on this pod | `429` + `Retry-After` + `resource_exhausted` problem-details (3.11); other tenants are not affected |
 | No cookie / unknown session | 401 from the subrequest; JSON body with the login URL + `WWW-Authenticate: Session realm="insight"` (the SPA contract keys off it); never cached |
 | Authenticator unreachable / timeout | fail closed: shaped `503` + problem-details + `Retry-After` (Lua tier; the stock-nginx tier via `error_page 500` inside the `/api/` block is the documented fallback) |
 | Authenticator 5xx on the subrequest | same shaped 503 -- an nginx-generated 500 in an `/api/` location can only mean the auth subrequest failed |

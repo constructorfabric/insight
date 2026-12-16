@@ -17,9 +17,19 @@ import pytest
 HERE = Path(__file__).parent
 REPO_ROOT = HERE.parents[4]
 COMPOSE = ["docker", "compose", "-f", str(HERE / "docker-compose.e2e.yml")]
-CORE_SERVICES = ["redis", "identity-stub", "keycloak", "authenticator", "echo", "api-token-stub", "gateway"]
+CORE_SERVICES = [
+    "redis",
+    "identity-stub",
+    "keycloak",
+    "authenticator",
+    "echo",
+    "api-token-stub",
+    "gateway",
+    "gateway-limited",
+]
 
 GW = "http://localhost:18080"
+GW_LIMITED = "http://localhost:18081"
 KEYCLOAK = "http://localhost:18084"
 AUTHENTICATOR = "http://localhost:18083"
 API_TOKEN_STUB = "http://localhost:18091"
@@ -62,7 +72,6 @@ def _compose_up_args() -> list[str]:
 
 
 class GatewayClient:
-
     def request(self, url, headers=None, method="GET", data=None, jar=None):
         body = None
         hdrs = dict(headers or {})
@@ -210,6 +219,7 @@ def stack():
         _wait_http(KC_DISCOVERY, want={200}, timeout_s=240)
         _wait_http(f"{GW}/healthz", want={200})
         _wait_http(f"{GW}/auth/login", want={302})
+        _wait_http(f"{GW_LIMITED}/healthz", want={200})
         yield
     finally:
         _compose("logs", "--no-color", check=False)

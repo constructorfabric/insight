@@ -14,6 +14,8 @@ local TYPE_PERMISSION_DENIED =
 local TYPE_RESOURCE_EXHAUSTED =
     "gts://gts.cf.core.errors.err.v1~cf.core.err.resource_exhausted.v1~"
 
+local TENANT_RATE_RESOURCE = "gts.cf.insight.gateway.tenant_rate.v1~"
+
 local RETRY_AFTER = 5
 local RATE_LIMIT_RETRY_AFTER = 1
 
@@ -103,6 +105,28 @@ function _M.too_many_requests()
         "Too Many Requests",
         "Too many token lookups from this address; retry shortly.",
         { retry_after_seconds = RATE_LIMIT_RETRY_AFTER }
+    )
+end
+
+-- Same shape as a canonical resource_exhausted problem from the services.
+function _M.tenant_rate_limited()
+    ngx.header["Retry-After"] = tostring(RATE_LIMIT_RETRY_AFTER)
+    ngx.header["Cache-Control"] = "no-store"
+    return problem(
+        429,
+        TYPE_RESOURCE_EXHAUSTED,
+        "Resource Exhausted",
+        "This tenant sent too many requests; retry shortly.",
+        {
+            resource_type = TENANT_RATE_RESOURCE,
+            violations = {
+                {
+                    subject = "api_requests",
+                    description = "the request rate of the tenant is spent",
+                    retry_after_seconds = RATE_LIMIT_RETRY_AFTER,
+                },
+            },
+        }
     )
 end
 

@@ -104,3 +104,19 @@ services:
       - ./routes.e2e.yaml:/etc/gateway/routes.yaml:ro
     ports:
       - "${GW_E2E_PORT:-18080}:8080"
+
+  gateway-limited:
+    image: insight-gateway:e2e-prebuilt
+    pull_policy: never
+    depends_on:
+      gateway: {condition: service_started}
+    environment:
+      GATEWAY_AUTHENTICATOR_URL: "http://authenticator:8083"
+      GATEWAY_API_TOKEN_AUTHZ_URL: "http://api-token-stub:9091/internal/api-token/authz"
+      GATEWAY_FRONT_URL: "http://echo:9090"
+      GATEWAY_TENANT_RATE_LIMIT: "1"
+      GATEWAY_TENANT_RATE_BURST: "2"
+    volumes:
+      - ./routes.e2e.yaml:/etc/gateway/routes.yaml:ro
+    ports:
+      - "${GW_LIMITED_E2E_PORT:-18081}:8080"

@@ -103,6 +103,40 @@ fn api_token_exchange_url_can_point_elsewhere() {
 }
 
 #[test]
+fn tenant_rate_limit_reaches_the_lua_runtime_with_its_dict() {
+    let routes =
+        "version: 1\nroutes:\n  - prefix: /api/analytics\n    upstream: http://analytics:8081\n";
+    let cases = [
+        (Settings::default(), 0, 0),
+        (
+            Settings {
+                tenant_rate_limit: 7,
+                tenant_rate_burst: 3,
+                ..Settings::default()
+            },
+            7,
+            3,
+        ),
+    ];
+    for (settings, rate, burst) in cases {
+        let conf = generate(routes, &settings).unwrap();
+        assert_eq!(
+            conf.matches("lua_shared_dict tenant_requests 1m;").count(),
+            1,
+            "rate {rate}: the limiter needs its shared dict"
+        );
+        assert!(
+            conf.contains(&format!("tenant_rate_limit = {rate},")),
+            "rate {rate} must reach gateway.init"
+        );
+        assert!(
+            conf.contains(&format!("tenant_rate_burst = {burst},")),
+            "burst {burst} must reach gateway.init"
+        );
+    }
+}
+
+#[test]
 fn api_token_is_refused_on_any_other_prefix() {
     for prefix in ["/api/core", "/api/sql/query/x", "/api/sql", "/mcp"] {
         let routes = format!(

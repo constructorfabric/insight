@@ -17,6 +17,7 @@ local API_TOKEN_MISSES = "api_token_misses"
 local API_TOKEN_PREFIX = "iapi_"
 local API_TOKEN_MISS_RATE = 10
 local API_TOKEN_MISS_BURST = 20
+local TENANT_REQUESTS = "tenant_requests"
 
 local cfg = {
     authz_url = nil,
@@ -24,6 +25,8 @@ local cfg = {
     mcp_resource_metadata_url = nil,
     authz_connect_timeout_ms = 2000,
     authz_read_timeout_ms = 2000,
+    tenant_rate_limit = 0,
+    tenant_rate_burst = 0,
 }
 
 function _M.init(opts)
@@ -32,6 +35,8 @@ function _M.init(opts)
     cfg.mcp_resource_metadata_url = opts.mcp_resource_metadata_url
     cfg.authz_connect_timeout_ms = opts.authz_connect_timeout_ms or cfg.authz_connect_timeout_ms
     cfg.authz_read_timeout_ms = opts.authz_read_timeout_ms or cfg.authz_read_timeout_ms
+    cfg.tenant_rate_limit = opts.tenant_rate_limit or cfg.tenant_rate_limit
+    cfg.tenant_rate_burst = opts.tenant_rate_burst or cfg.tenant_rate_burst
 end
 
 -- Extract the __Host-sid value from the Cookie header. The stock $cookie_*
@@ -62,10 +67,11 @@ end
 
 local UUID_PATTERN = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
 
--- The tenant is for the access log only; it never authorizes anything.
+-- SAFETY: the tenant is the key of the access log and the tenant rate limit; it never authorizes anything.
 local function gateway_tenant(res)
     local tenant = res.headers["X-Gateway-Tenant"]
     if type(tenant) ~= "string" or not string.match(tenant, UUID_PATTERN) then
+        ngx.log(ngx.WARN, "Authenticator exchange returned no valid X-Gateway-Tenant. The request has no tenant rate limit.")
         return ""
     end
     return tenant
@@ -132,6 +138,27 @@ local function resolve_bearer(cookie, sid)
     return bearer, nil, tenant
 end
 
+local tenant_limiter
+
+-- SAFETY: call only with a tenant from the authenticator exchange; a pass_bearer token is not verified here.
+local function limit_tenant(tenant)
+    if tenant == nil or tenant == "" or cfg.tenant_rate_limit <= 0 then
+        return
+    end
+    if not tenant_limiter then
+        tenant_limiter = assert(limit_req.new(TENANT_REQUESTS, cfg.tenant_rate_limit, cfg.tenant_rate_burst))
+    end
+
+    local delay, err = tenant_limiter:incoming(tenant, true)
+    if delay then
+        return
+    end
+    if err == "rejected" then
+        return errors.tenant_rate_limited()
+    end
+    ngx.log(ngx.ERR, "Tenant rate limiter failed. The request passes without a limit: ", err)
+end
+
 local function set_request_context()
     local corr = uuid.generate_time_v7()
     ngx.req.set_header("X-Correlation-Id", corr)
@@ -165,6 +192,7 @@ function _M.exchange()
     end
 
     set_request_context()
+    return limit_tenant(tenant)
 end
 
 function _M.pass_bearer(resource_metadata_url, scope)
@@ -308,6 +336,7 @@ local function forward_exchanged(jwt, tenant)
     ngx.var.tenant_id = tenant
     ngx.req.clear_header("Cookie")
     set_request_context()
+    return limit_tenant(tenant)
 end
 
 local function refuse_api_token(failure, scope, unauthenticated)
@@ -334,7 +363,7 @@ function _M.api_token()
     if not jwt then
         return refuse_api_token(failure, SQL_API_SCOPE, errors.sql_api_unauthorized)
     end
-    forward_exchanged(jwt, tenant)
+    return forward_exchanged(jwt, tenant)
 end
 
 function _M.session_or_api_token()
@@ -348,7 +377,7 @@ function _M.session_or_api_token()
     if not jwt then
         return refuse_api_token(failure, scope, errors.api_token_unauthorized)
     end
-    forward_exchanged(jwt, tenant)
+    return forward_exchanged(jwt, tenant)
 end
 
 function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
@@ -367,7 +396,7 @@ function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
             return errors.bearer_unauthorized(metadata, scope)
         end)
     end
-    forward_exchanged(jwt, tenant)
+    return forward_exchanged(jwt, tenant)
 end
 
 return _M

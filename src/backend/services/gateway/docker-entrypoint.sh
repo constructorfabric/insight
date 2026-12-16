@@ -24,6 +24,8 @@ set -- --routes "$ROUTES" -o "$OUT"
 [ -n "${GATEWAY_AUTHZ_PATH:-}" ]        && set -- "$@" --authz-path "$GATEWAY_AUTHZ_PATH"
 [ -n "${GATEWAY_AUTHZ_CONNECT_TIMEOUT_MS:-}" ] && set -- "$@" --authz-connect-timeout-ms "$GATEWAY_AUTHZ_CONNECT_TIMEOUT_MS"
 [ -n "${GATEWAY_AUTHZ_READ_TIMEOUT_MS:-}" ]    && set -- "$@" --authz-read-timeout-ms "$GATEWAY_AUTHZ_READ_TIMEOUT_MS"
+[ -n "${GATEWAY_TENANT_RATE_LIMIT:-}" ]  && set -- "$@" --tenant-rate-limit "$GATEWAY_TENANT_RATE_LIMIT"
+[ -n "${GATEWAY_TENANT_RATE_BURST:-}" ]  && set -- "$@" --tenant-rate-burst "$GATEWAY_TENANT_RATE_BURST"
 
 if [ -n "${GATEWAY_SET_REAL_IP_FROM:-}" ]; then
     OLD_IFS=$IFS; IFS=','
