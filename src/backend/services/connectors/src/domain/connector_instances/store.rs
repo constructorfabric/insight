@@ -18,7 +18,7 @@ pub(crate) enum StoreError {
 }
 
 /// One instance as the store holds it.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct Stored {
     pub(crate) instance: Instance,
     pub(crate) display_name: String,

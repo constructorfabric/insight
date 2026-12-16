@@ -20,7 +20,7 @@ const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 enum FieldValue {
     Text(String),
     Integer(i64),
@@ -35,11 +35,11 @@ pub(crate) struct Fields(BTreeMap<String, FieldValue>);
 
 /// INVARIANT: the string encoding that reconcile reads from a connector Secret
 /// (`extract_secret_data.py`): an array is a JSON array, every other value is its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct SecretData(BTreeMap<String, String>);
 
 /// The data of a stored Secret. Only [`Fields::encode`] makes data to write.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub(crate) struct StoredData(BTreeMap<String, String>);
 
 impl Fields {

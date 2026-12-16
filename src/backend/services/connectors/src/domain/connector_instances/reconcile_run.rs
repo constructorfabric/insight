@@ -39,6 +39,7 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<String, RunError> {
+    // INVARIANT: the permit lives until the submit ends; it caps concurrent submits.
     let _slot = slots.try_acquire().map_err(|_| RunError::Busy)?;
     let api = observer::workflow_api(cluster).ok_or(RunError::Disabled)?;
     if cluster.reconcile_workflow_name.is_empty() {

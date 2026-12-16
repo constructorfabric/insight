@@ -45,7 +45,7 @@ pub(crate) enum Error {
     Ledger(#[from] insight_clickhouse::Error),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, thiserror::Error)]
 pub(crate) enum Conflict {
     #[error("Another connector instance of this tenant uses this source id.")]
     SourceIdInUse,

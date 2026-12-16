@@ -5,7 +5,7 @@ const DISPLAY_NAME_MAX_CHARS: usize = 100;
 const HIDDEN: &str = "[hidden]";
 
 /// The `source_id` of a new instance: a DNS-1123 label, because labels carry it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct SourceId(String);
 
 impl SourceId {
@@ -43,7 +43,7 @@ impl SourceId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct DisplayName(String);
 
 impl DisplayName {
@@ -61,7 +61,7 @@ impl DisplayName {
 }
 
 /// The `resourceVersion` of the instance's Secret, served as a strong `ETag`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Revision(String);
 
 impl Revision {
@@ -97,7 +97,7 @@ impl ManagedBy {
 }
 
 /// A reason with every secret value of the instance replaced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct Reason(String);
 
 impl Reason {
@@ -116,7 +116,7 @@ impl Reason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum State {
     Pending,
     Configured,

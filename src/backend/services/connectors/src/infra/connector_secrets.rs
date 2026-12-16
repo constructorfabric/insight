@@ -33,7 +33,7 @@ const UPDATED_AT: &str = "insight.cyberfabric.com/updated-at";
 // (`extract_secret_loop.DEFAULT_SOURCE_ID`).
 const DEFAULT_SOURCE_ID: &str = "main";
 
-#[derive(Clone)]
+#[derive(Debug)]
 pub(crate) struct KubernetesStore {
     api: Api<Secret>,
 }
@@ -43,14 +43,6 @@ impl KubernetesStore {
         Self {
             api: Api::namespaced(client, namespace),
         }
-    }
-}
-
-impl std::fmt::Debug for KubernetesStore {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("KubernetesStore")
-            .finish_non_exhaustive()
     }
 }
 

@@ -13,13 +13,13 @@ pub(crate) enum InstanceState {
     Failing,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct SecretFieldState {
     /// Whether the Secret holds a value for the field. The value itself is never served.
     pub(crate) set: bool,
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct ConnectorInstance {
     pub(crate) connector: String,
     pub(crate) source_id: String,
