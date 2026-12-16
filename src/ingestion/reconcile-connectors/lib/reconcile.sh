@@ -2534,12 +2534,18 @@ reconcile_run() {
     reconcile_migrate_definitions "${plan_tsv}" "${held_tenants}"
   fi
 
+  local walk_tsv
+  walk_tsv="$(printf '%s\n' "${plan_tsv}" | python3 "${_RECONCILE_PY_DIR}/walk_order.py" "$(date +%s)")" \
+    || walk_tsv="${plan_tsv}"
+  local -a walk_tenants
+  mapfile -t walk_tenants < <({ printf '%s\n' "${walk_tsv}" | cut -f11; printf '%s\n' "${tenants[@]}"; } \
+    | awk 'NF && !seen[$0]++')
   local tenant
-  for tenant in "${tenants[@]}"; do
+  for tenant in "${walk_tenants[@]}"; do
     [[ -z "${opt_tenant}" || "${tenant}" == "${opt_tenant}" ]] || continue
     [[ "${held_tenants}" != *" ${tenant} "* ]] || continue
     _reconcile_isolated_tenant "${tenant}" \
-      "$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v tenant="${tenant}" '$11 == tenant' | cut -f1-10)" \
+      "$(printf '%s\n' "${walk_tsv}" | awk -F'\t' -v tenant="${tenant}" '$11 == tenant' | cut -f1-10)" \
       "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"
   done
 

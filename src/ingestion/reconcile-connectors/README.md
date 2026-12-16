@@ -201,8 +201,11 @@ label differs from the `resourceVersion` of its Secret, or whose run failed. So
 the tick checks a failed config again every 15 minutes.
 
 A tick starts no new check after its checks took 300 seconds. The tick logs a
-WARN that names the instance whose check used up this budget. The next tick
-checks the later instances. A run for one instance always checks.
+WARN that names the instance whose check used up this budget. The walk of a tick
+starts at a different instance each quarter hour, and keeps the instances of one
+tenant together. So with N instances, each instance is the first in the walk at
+least once in N + 5 ticks of the default schedule. A run for one instance always
+checks.
 
 ## The sync-history sweep
 

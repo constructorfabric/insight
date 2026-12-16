@@ -104,15 +104,22 @@ class Run:
     def __call__(
         self, source_id: str = "main", dry_run: bool = False, stubs: str = "", secret: str = "example-secret"
     ) -> tuple[int, list[str]]:
-        script = f"""
-        export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(self.root))}
-        export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_TENANT_ID={TENANT}
+        return self.script(
+            f"""
         {"export RECONCILE_DRY_RUN=1" if dry_run else ""}
-        source "{ROOT}/lib/reconcile.sh"
-        {HARNESS}
         {stubs}
         _reconcile_one_connector example-connector {shlex.quote(str(self.root))} 1 nocode '' '' \\
           bronze_example main {shlex.quote(secret)} 0 1 example-connector {shlex.quote(source_id)}
+        """
+        )
+
+    def script(self, body: str) -> tuple[int, list[str]]:
+        script = f"""
+        export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(self.root))}
+        export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_TENANT_ID={TENANT}
+        source "{ROOT}/lib/reconcile.sh"
+        {HARNESS}
+        {body}
         """
         result = subprocess.run(
             ["bash", "-c", script],
@@ -529,6 +536,52 @@ def test_the_check_that_uses_up_the_budget_of_a_tick_names_its_instance(run: Run
         "WARN example-connector: The check of instance main used up the check budget of this tick. "
         "The next tick does the later checks." in calls
     )
+
+
+def test_a_later_instance_is_checked_within_one_turn_while_an_earlier_one_keeps_failing_slowly(tmp_path: Path) -> None:
+    run = Run(tmp_path)
+    plan = "\n".join(
+        "\t".join(
+            ["example-connector", str(tmp_path), "1", "nocode", "", "", "bronze_example"]
+            + [source_id, "example-secret", "example-hash", TENANT]
+        )
+        for source_id in ("a-first", "b-second")
+    )
+    ticks_of_one_turn = f"""
+    RECONCILE_TICK_CHECK_BUDGET_SECS=1
+    ab_check_source() {{
+      local id
+      id="$(jq -r .insight_source_id "$3")"
+      calls "CHECK $id"
+      [[ "$id" != a-first ]] || sleep 1
+      printf 'failed\\tThe check did not finish\\n'
+    }}
+    date() {{ printf '%s\\n' "$(( quarter * 900 ))"; }}
+    disc_load_instances() {{ printf '%s\\n' {shlex.quote(plan)}; }}
+    log_init() {{ :; }}
+    log_close() {{ :; }}
+    log_run_summary() {{ :; }}
+    ab_destination_credentials_init() {{ :; }}
+    ab_destination_credentials_close() {{ :; }}
+    connector_schedules_read() {{ :; }}
+    reconcile_migrate_definitions() {{ :; }}
+    _reconcile_mark_colliding_connectors() {{ :; }}
+    reconcile_prune_removed_instances() {{ :; }}
+    reconcile_sweep_orphan_schedules() {{ :; }}
+    reconcile_gc_orphans() {{ :; }}
+    _reconcile_remove_api_instances_without_secrets() {{ :; }}
+    argo_warn_foreign_tenant_cronworkflows() {{ :; }}
+    sweep_run() {{ :; }}
+    for quarter in $(seq 4001 4007); do
+      reconcile_run
+      ! grep -q 'CHECK b-second' "$CALLS" || break
+    done
+    """
+
+    _, calls = run.script(ticks_of_one_turn)
+
+    checks = [call for call in calls if call.startswith("CHECK")]
+    assert "CHECK b-second" in checks, f"seven ticks are one turn of the ring of two instances: {checks}"
 
 
 def test_the_check_budget_spans_every_tenant_of_a_tick(tmp_path: Path) -> None:

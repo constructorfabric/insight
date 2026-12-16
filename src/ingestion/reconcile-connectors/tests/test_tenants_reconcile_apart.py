@@ -302,7 +302,6 @@ def test_a_tenant_prunes_only_its_own_removed_instance(install: Install) -> None
 
 
 def test_one_tenant_that_aborts_does_not_stop_the_other(install: Install) -> None:
-    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR must abort before the pass of TENANT starts"
     abort = f"""
     eval "$(declare -f _reconcile_one_connector | sed '1s/^_reconcile_one_connector /_next_one_connector /')"
     _reconcile_one_connector() {{ [[ "$INSIGHT_TENANT_ID" != "{NEIGHBOUR}" ]] || exit 1; _next_one_connector "$@"; }}
@@ -392,7 +391,7 @@ def test_every_tenant_pass_reads_an_unlabelled_secret_as_the_install_tenant(inst
     result = install.reconcile(stubs=record)
 
     assert result.returncode == 0, result.stderr
-    reads = [line for line in install.recorded() if line.startswith("pass ")]
+    reads = sorted(line for line in install.recorded() if line.startswith("pass "))
     assert reads == [f"pass {tenant} reads main={TENANT} second={NEIGHBOUR} " for tenant in sorted([TENANT, NEIGHBOUR])]
 
 
@@ -714,14 +713,14 @@ def test_a_full_tick_does_not_migrate_while_a_secret_of_the_connector_is_held(ma
 
 
 def test_a_cronworkflow_name_that_two_tenants_render_stays_with_the_tenant_that_has_it(install: Install) -> None:
-    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR must apply first"
     colliding = "argo_instance_key() { printf 0000000000; }"
 
     results = [install.reconcile(stubs=colliding) for _ in range(2)]
 
+    owner = install.schedules().get("jira-0000000000-sync")
     assert [result.returncode for result in results] == [2, 2]
-    assert install.schedules() == {"jira-0000000000-sync": NEIGHBOUR}
-    refusal = f"CronWorkflow jira-0000000000-sync belongs to tenant {NEIGHBOUR}."
+    assert install.schedules() == {"jira-0000000000-sync": owner}
+    refusal = f"CronWorkflow jira-0000000000-sync belongs to tenant {owner}."
     assert all(refusal in result.stderr for result in results), results[-1].stderr
 
 
