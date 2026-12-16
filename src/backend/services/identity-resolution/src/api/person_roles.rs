@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Extension, Path, Query};
-use axum::http::StatusCode;
 use axum::http::header::LOCATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use insight_audit::Action;
 use sea_orm::prelude::DateTime;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
@@ -13,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
 use super::gate::Operator;
@@ -99,6 +101,7 @@ pub async fn create_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(author): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<CreatePersonRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     if req.person_id.is_nil() {
@@ -146,6 +149,14 @@ pub async fn create_person_role(
         }
     }
     tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
+    audit::record(
+        &state,
+        &ctx,
+        &headers,
+        Action::PersonRoleCreated,
+        (audit::PERSON_ROLE, person_role_id),
+        serde_json::json!({ "person_id": req.person_id, "role_id": req.role_id }),
+    );
 
     let created = person_roles_repo::get_by_id(&state.db, &ctx, person_role_id)
         .await
@@ -188,6 +199,7 @@ pub async fn delete_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(author): Extension<Operator>,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
@@ -222,6 +234,14 @@ pub async fn delete_person_role(
     })?;
     if revoked == 1 {
         tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
+        audit::record(
+            &state,
+            &ctx,
+            &headers,
+            Action::PersonRoleDeleted,
+            (audit::PERSON_ROLE, id),
+            serde_json::json!({ "person_id": existing.person_id, "role_id": existing.role_id }),
+        );
         return Ok(StatusCode::NO_CONTENT);
     }
 

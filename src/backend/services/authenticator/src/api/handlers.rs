@@ -679,6 +679,7 @@ pub(super) async fn mint_and_store_session(
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
+        act: identity.impersonator.as_ref().map(Impersonator::act_claim),
     };
     let jwt = state.keystore.sign(&claims)?;
 
@@ -894,6 +895,7 @@ async fn reissue_jwt(
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
+        act: record.impersonator.as_ref().map(Impersonator::act_claim),
     };
     let jwt = state.keystore.sign(&claims)?;
     let won = state
@@ -1342,6 +1344,7 @@ pub async fn admin_revoke_user_sessions(
                     Actor::from_context(&ctx),
                     Target::new("session", person_id.to_string()),
                 )
+                .impersonator(insight_audit::Impersonator::from_context(&ctx))
                 .request_id(&correlation_id(&headers))
                 .details(serde_json::json!({
                     "by": "admin",

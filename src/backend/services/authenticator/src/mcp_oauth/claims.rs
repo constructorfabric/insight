@@ -37,5 +37,6 @@ pub(crate) fn mcp_access_claims(
         iat,
         exp: iat + expires_in,
         jti: Uuid::now_v7().to_string(),
+        act: None,
     })
 }

@@ -60,6 +60,7 @@ fn app_for(f: &Fixture, caller: Caller, config: GearConfig) -> Router {
     let state = Arc::new(AppState {
         db: f.db.clone(),
         config,
+        audit: insight_audit::Emitter::disabled("identity-resolution"),
     });
     let api = super::build_operations(Router::new(), &openapi)
         .layer(from_fn_with_state(caller, inject_host_context))
@@ -72,6 +73,7 @@ fn app_without_store(caller: Caller) -> Router {
     let state = Arc::new(AppState {
         db: sea_orm::DatabaseConnection::default(),
         config: GearConfig::default(),
+        audit: insight_audit::Emitter::disabled("identity-resolution"),
     });
     super::build_operations(Router::new(), &OpenApiRegistryImpl::new())
         .layer(from_fn_with_state(caller, inject_host_context))

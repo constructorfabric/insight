@@ -104,6 +104,7 @@ fn app_as(db: DatabaseConnection, tenant: Uuid, person: Uuid, config: GearConfig
         )),
         config,
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
+        audit: insight_audit::Emitter::disabled("analytics"),
     });
 
     let openapi = OpenApiRegistryImpl::new();

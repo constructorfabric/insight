@@ -5,7 +5,9 @@ use axum::Json;
 use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use insight_audit::{Action, Target};
 use insight_clickhouse::QuotaExceeded;
+use insight_log_context::correlation_id;
 use sea_orm::DbErr;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -23,6 +25,9 @@ use crate::domain::metric_definitions::definition::CustomObservationSql;
 
 const OBSERVATION_CONTRACT_COLUMNS: &str = "insight_tenant_id, source_key, entity_type, entity_id, \
     metric_date, measure_key, observed_at, value, subject_key, dimensions";
+
+const AUDIT_TARGET: &str = "metric";
+const MAX_AUDITED_IMPORT_KEYS: usize = 50;
 
 const PROBE_MAX_EXECUTION_SECS: u32 = 5;
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
@@ -68,6 +73,13 @@ pub async fn create_custom_metric_handler(
     {
         WriteOutcome::Created => {
             let created = reload(&state, tenant_id, &graph.metric_key).await?;
+            state.audit.emit_request(
+                &ctx,
+                correlation_id(&headers),
+                Action::MetricCreated,
+                Target::new(AUDIT_TARGET, graph.metric_key.clone()),
+                serde_json::json!({ "source_key": graph.source_key }),
+            );
             Ok((StatusCode::CREATED, Json(created)))
         }
         WriteOutcome::AlreadyExists => Err(conflict(&graph.metric_key)),
@@ -95,6 +107,13 @@ pub async fn update_custom_metric_handler(
     {
         ReplaceOutcome::Replaced => {
             let updated = reload(&state, tenant_id, &metric_key).await?;
+            state.audit.emit_request(
+                &ctx,
+                correlation_id(&headers),
+                Action::MetricReplaced,
+                Target::new(AUDIT_TARGET, metric_key),
+                serde_json::json!({ "source_key": graph.source_key }),
+            );
             Ok(Json(updated))
         }
         ReplaceOutcome::NotFound => Err(not_found(&metric_key)),
@@ -115,6 +134,13 @@ pub async fn delete_custom_metric_handler(
     if !deleted {
         return Err(not_found(&metric_key));
     }
+    state.audit.emit_request(
+        &ctx,
+        correlation_id(&headers),
+        Action::MetricDeleted,
+        Target::new(AUDIT_TARGET, metric_key),
+        serde_json::json!({}),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -155,8 +181,30 @@ pub async fn import_custom_metrics_handler(
         .await
         .map_err(db_error)?;
     let imported = graphs.len() - skipped.len();
+    state.audit.emit_request(
+        &ctx,
+        correlation_id(&headers),
+        Action::MetricsImported,
+        Target::new(AUDIT_TARGET, ""),
+        import_details(&graphs, &skipped),
+    );
 
     Ok(Json(ImportCustomMetricsResponse { imported, skipped }))
+}
+
+fn import_details(graphs: &[CustomMetric], skipped: &[String]) -> serde_json::Value {
+    let mut not_imported = skipped.iter().peekable();
+    let imported: Vec<&str> = graphs
+        .iter()
+        .map(|graph| graph.metric_key.as_str())
+        .filter(|key| not_imported.next_if(|skipped| skipped == key).is_none())
+        .collect();
+    serde_json::json!({
+        "imported": imported.len(),
+        "skipped": skipped.len(),
+        "metric_keys": imported.iter().take(MAX_AUDITED_IMPORT_KEYS).collect::<Vec<_>>(),
+        "metric_keys_truncated": imported.len() > MAX_AUDITED_IMPORT_KEYS,
+    })
 }
 
 async fn probe_observation_sql(

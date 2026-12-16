@@ -189,6 +189,7 @@ fn build_service_claims(
         iat: now,
         exp: now + cfg.service_tokens.token_ttl_seconds,
         jti: Uuid::now_v7().to_string(),
+        act: None,
     }
 }
 

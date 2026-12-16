@@ -33,6 +33,7 @@ pub struct GearConfig {
     pub clickhouse_query: insight_clickhouse::QueryBounds,
     pub tenant_default_id: String,
     pub visibility_policy: VisibilityPolicy,
+    pub audit: insight_audit::AuditConfig,
 }
 
 impl GearConfig {
@@ -78,6 +79,7 @@ impl Default for GearConfig {
             clickhouse_query: insight_clickhouse::QueryBounds::default(),
             tenant_default_id: String::new(),
             visibility_policy: VisibilityPolicy::OrgChart,
+            audit: insight_audit::AuditConfig::default(),
         }
     }
 }
@@ -119,6 +121,32 @@ mod tests {
                 "should refuse: {value:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_absent_audit_section_reads_as_the_disabled_default() -> anyhow::Result<()> {
+        let config = config(serde_json::json!({}))?;
+
+        assert!(config.audit.brokers.is_empty());
+        assert_eq!(config.audit.topic, insight_audit::DEFAULT_TOPIC);
+        Ok(())
+    }
+
+    #[test]
+    fn the_audit_brokers_reach_the_producer_config() -> anyhow::Result<()> {
+        let config = config(serde_json::json!({
+            "audit": { "brokers": "redpanda:9092", "retention_ms": 0, "replication_factor": 3 },
+        }))?;
+
+        assert_eq!(config.audit.brokers, "redpanda:9092");
+        assert_eq!(config.audit.retention_ms, 0);
+        assert_eq!(config.audit.replication_factor, 3);
+        assert!(
+            serde_json::from_value::<GearConfig>(serde_json::json!({ "audit": { "broker": "x" } }))
+                .is_err(),
+            "a misspelt audit key must refuse to load"
+        );
+        Ok(())
     }
 
     #[test]
