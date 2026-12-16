@@ -90,7 +90,7 @@ The generator leaves out the fields that reconcile adds by itself: `insight_tena
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, when the connector borrows another connector's Secret (`secret.from_connector`), or when it has `settings.fields`.
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, when the connector borrows another connector's Secret (`secret.from_connector`), or when it has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. Keywords that only document a value, for example `examples` or `minLength`, do not change it.
 
 All connectors are offered on every install. `mock` is shown only when a dev flag is on.
 

@@ -250,6 +250,25 @@ def test_form_fields_follow_their_order_and_unordered_fields_come_last(tmp_path:
         pytest.param({"example_b": Property(type="array")}, {}, {}, id="array without items"),
         pytest.param({"example_b": Property(type="number")}, {}, {}, id="number type"),
         pytest.param({"example_b": Property(type=("string", "null"))}, {}, {}, id="list of types"),
+        pytest.param({"example_b": Property(type="string", enum=["a", "b"])}, {}, {}, id="enum in a field"),
+        pytest.param({"example_b": Property(type="string", const="a")}, {}, {}, id="const in a field"),
+        pytest.param({"example_b": Property(type="string", airbyte_hidden=True)}, {}, {}, id="hidden field"),
+        pytest.param({"example_b": Property(type="string", **{"not": {"pattern": "^$"}})}, {}, {}, id="not in a field"),
+        pytest.param(
+            {"example_b": Property(type="string", dependencies={"example_a": ["example_b"]})},
+            {},
+            {},
+            id="dependencies in a field",
+        ),
+        pytest.param(
+            {"example_b": Property(type="array", items=Items(type="string", enum=["a"]))}, {}, {}, id="enum in items"
+        ),
+        pytest.param(
+            {},
+            {"if": {"required": ["example_a"]}, "then": {"required": ["example_b"]}},
+            {},
+            id="if and then in the spec",
+        ),
         pytest.param(
             {}, {}, {"settings": SettingsBlock(fields=("example_a",))}, id="settings fields in the descriptor"
         ),
@@ -267,6 +286,31 @@ def test_a_feature_a_flat_form_cannot_show_leaves_the_connector_to_the_operator(
     entry = only_entry(tmp_path)
 
     assert (entry.ui_supported, entry.fields) == (False, ())
+
+
+def test_the_reason_names_the_keyword_a_flat_form_does_not_know(tmp_path: Path) -> None:
+    write_connector(tmp_path, descriptor(), spec({"example_a": Property(type="string", enum=["a"])}))
+    (connector,) = (catalog.load_connector(tmp_path, path) for path in tmp_path.rglob("descriptor.yaml"))
+
+    assert catalog.unsupported_reason(connector) == "example_a uses enum"
+
+
+def test_documentation_keywords_keep_the_form(tmp_path: Path) -> None:
+    properties = {
+        "example_a": Property(type="string", examples=["example"], minLength=1, maxLength=64),
+        "example_b": Property(type="integer", minimum=1, maximum=100),
+        "example_c": Property(type="array", items=Items(type="string", minLength=1), minItems=1, uniqueItems=True),
+    }
+    connection = spec(
+        properties,
+        title="Example",
+        type="object",
+        additionalProperties=True,
+        **{"$schema": "http://json-schema.org/draft-07/schema#"},
+    )
+    write_connector(tmp_path, descriptor(), connection)
+
+    assert only_entry(tmp_path).ui_supported is True
 
 
 def test_a_flat_spec_gives_a_form(tmp_path: Path) -> None:
@@ -339,6 +383,17 @@ def test_an_operator_field_must_be_an_optional_field_of_the_spec(
     write_connector(tmp_path, descriptor(operator_fields=(operator_field,)), spec(properties, required))
 
     with pytest.raises(CatalogError, match=message):
+        catalog.build_catalog(tmp_path)
+
+
+def test_secret_required_fields_must_be_fields_of_the_spec(tmp_path: Path) -> None:
+    write_connector(
+        tmp_path,
+        descriptor(secret=SecretBlock(required_fields=("example_a", "example_missing"))),
+        spec({"example_a": Property(type="string")}),
+    )
+
+    with pytest.raises(CatalogError, match="secret.required_fields names example_missing"):
         catalog.build_catalog(tmp_path)
 
 

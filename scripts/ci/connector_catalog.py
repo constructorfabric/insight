@@ -17,7 +17,9 @@ Rules:
     key ends in `_url`, `_host` or `_server`, or has `format: uri`, and the descriptor
     does not list it.
   - `ui_supported` is false, and `fields` is empty, when the spec uses a feature that a
-    flat form cannot show, or when the descriptor has `settings.fields`.
+    flat form cannot show, or when the descriptor has `settings.fields`. A keyword that
+    the generator does not map and that is not in `DOCUMENTATION_KEYWORDS` is such a
+    feature.
   - A connector with `secret.from_connector: X` is a bundled connector of X. It has no
     entry of its own. The entry of X lists it in `bundled_connectors`.
 
@@ -50,6 +52,29 @@ GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_KEY_SUFFIXES = ("_url", "_host", "_server")
 FIELD_TYPES = frozenset({"string", "integer", "boolean", "array"})
 ITEM_TYPES = frozenset({"string", "integer"})
+# Keywords that a flat form can drop: they describe a value, but do not change the form.
+DOCUMENTATION_KEYWORDS = frozenset(
+    {
+        "$schema",
+        "title",
+        "description",
+        "examples",
+        "order",
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+    }
+)
 
 Network = Literal["url", "host"]
 JsonType = str | tuple[str, ...] | None
@@ -63,7 +88,16 @@ class _Input(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", populate_by_name=True)
 
 
-class _Combinators(_Input):
+class _Schema(_Input):
+    """A JSON Schema object. It keeps the keywords that it does not declare, so the generator can refuse them."""
+
+    model_config = ConfigDict(frozen=True, extra="allow", populate_by_name=True)
+
+    def unknown_keywords(self) -> list[str]:
+        return sorted(set(self.model_extra or {}) - DOCUMENTATION_KEYWORDS)
+
+
+class _Combinators(_Schema):
     one_of: JsonValue = Field(default=None, alias="oneOf")
     any_of: JsonValue = Field(default=None, alias="anyOf")
     all_of: JsonValue = Field(default=None, alias="allOf")
@@ -73,7 +107,7 @@ class _Combinators(_Input):
         return next((name for name, value in used if value is not None), None)
 
 
-class Items(_Input):
+class Items(_Schema):
     type: JsonType = None
 
 
@@ -243,6 +277,12 @@ def check_connector(connector: Connector) -> None:
     if unknown:
         raise CatalogError(f"{descriptor.name}: egress_fields names {', '.join(unknown)}, which the form does not have")
 
+    absent = sorted(set(descriptor.secret.required_fields) - set(connector.spec.properties))
+    if absent:
+        raise CatalogError(
+            f"{descriptor.name}: secret.required_fields names {', '.join(absent)}, which the spec does not have"
+        )
+
     for key in descriptor.operator_fields:
         if key not in connector.spec.properties:
             raise CatalogError(f"{descriptor.name}: operator_fields names {key}, which the spec does not have")
@@ -254,6 +294,9 @@ def _field_problem(field: Property) -> str | None:
     combinator = field.combinator()
     if combinator:
         return f"uses {combinator}"
+    unknown = field.unknown_keywords() + (field.items.unknown_keywords() if field.items else [])
+    if unknown:
+        return f"uses {', '.join(unknown)}"
     if field.type == "object":
         return "is a nested object"
     if field.type not in FIELD_TYPES:
@@ -272,6 +315,9 @@ def unsupported_reason(connector: Connector) -> str | None:
     combinator = connector.spec.combinator()
     if combinator:
         return f"the spec uses {combinator}"
+    unknown = connector.spec.unknown_keywords()
+    if unknown:
+        return f"the spec uses {', '.join(unknown)}"
     for key, field in form_properties(connector).items():
         problem = _field_problem(field)
         if problem:
