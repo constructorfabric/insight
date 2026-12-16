@@ -1089,16 +1089,16 @@ describe("ScoringScreen", () => {
 
   it("drops a role filter that matches nobody and shows the visible set", async () => {
     const full = visibleSet(
-      [IC, MANAGER_CHIP],
+      [IC, MANAGER_CHIP, PM],
       [
         [MANAGER, "Ada Example", IC],
         [REPORT, "Bea Example", MANAGER_CHIP],
       ],
     );
-    const empty: ScoreList = { ...full, role: MANAGER_CHIP, people: [], scored: 0 };
+    const empty: ScoreList = { ...full, role: PM, people: [], scored: 0 };
     mocks.roster = loaded(full);
     mocks.filtered = loaded(empty);
-    portalRouter.set({ role: MANAGER_ROLE });
+    portalRouter.set({ role: PM_ROLE });
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByText("Ada Example")).toBeInTheDocument();
@@ -1229,7 +1229,7 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Ada Example")).toBeInTheDocument();
   });
 
-  it("replaces the history entry when it drops a role filter that matches nobody", async () => {
+  it("keeps a role filter whose holders have no score and shows each holder as not scored", () => {
     const full = visibleSet(
       [IC, MANAGER_CHIP],
       [
@@ -1237,9 +1237,49 @@ describe("ScoringScreen", () => {
         [REPORT, "Bea Example", MANAGER_CHIP],
       ],
     );
+    const holders: ScoreList = {
+      ...full,
+      role: MANAGER_CHIP,
+      formula_version: null,
+      show_ranks: false,
+      scored: 0,
+      median: null,
+      people: [
+        {
+          ...full.people[1]!,
+          scored: false,
+          score: null,
+          band: null,
+          rank: null,
+          delta: null,
+        },
+      ],
+    };
     mocks.roster = loaded(full);
-    mocks.filtered = loaded({ ...full, role: MANAGER_CHIP, people: [], scored: 0 });
+    mocks.filtered = loaded(holders);
     portalRouter.set({ role: MANAGER_ROLE });
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("tab", { name: "Manager" })).toHaveAttribute("aria-selected", "true");
+    const holder = screen.getByRole("row", { name: /Bea Example/ });
+    expect(within(holder).getByText("Not scored")).toBeInTheDocument();
+    expect(screen.queryByText("Ada Example")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nobody is scored in this role.")).not.toBeInTheDocument();
+    expect(portalRouter.search.role).toBe(MANAGER_ROLE);
+    expect(portalRouter.navigations).toEqual([]);
+  });
+
+  it("replaces the history entry when it drops a role filter that matches nobody", async () => {
+    const full = visibleSet(
+      [IC, MANAGER_CHIP, PM],
+      [
+        [MANAGER, "Ada Example", IC],
+        [REPORT, "Bea Example", MANAGER_CHIP],
+      ],
+    );
+    mocks.roster = loaded(full);
+    mocks.filtered = loaded({ ...full, role: PM, people: [], scored: 0 });
+    portalRouter.set({ role: PM_ROLE });
     render(<ScoringScreen person={MANAGER} />);
 
     await waitFor(() => expect(portalRouter.search.role).toBeUndefined());
