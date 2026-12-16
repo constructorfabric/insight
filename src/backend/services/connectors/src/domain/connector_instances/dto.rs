@@ -1,0 +1,75 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::model::ManagedBy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum InstanceState {
+    Pending,
+    Configured,
+    Failing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub(crate) struct SecretFieldState {
+    /// Whether the Secret holds a value for the field. The value itself is never served.
+    pub(crate) set: bool,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub(crate) struct ConnectorInstance {
+    pub(crate) connector: String,
+    pub(crate) source_id: String,
+    pub(crate) display_name: String,
+    pub(crate) managed_by: ManagedBy,
+    /// True for an instance that only an operator can change.
+    pub(crate) read_only: bool,
+    /// The Secret `resourceVersion`, also sent as the `ETag`. Absent for an operator instance.
+    pub(crate) revision: Option<String>,
+    /// The plain catalog fields with their values.
+    pub(crate) fields: BTreeMap<String, Value>,
+    pub(crate) secret_fields: BTreeMap<String, SecretFieldState>,
+    /// The bundled connectors that come with this instance.
+    pub(crate) bundled: Vec<String>,
+    pub(crate) state: InstanceState,
+    /// Why the instance is failing. Never holds a secret value.
+    pub(crate) reason: Option<String>,
+    pub(crate) created_by: Option<String>,
+    pub(crate) created_at: Option<String>,
+    pub(crate) updated_by: Option<String>,
+    pub(crate) updated_at: Option<String>,
+}
+impl toolkit::api::api_dto::ResponseApiDto for ConnectorInstance {}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct InstanceList {
+    pub(crate) instances: Vec<ConnectorInstance>,
+}
+impl toolkit::api::api_dto::ResponseApiDto for InstanceList {}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateRequest {
+    pub(crate) connector: String,
+    /// Omit it to get `<connector>-<slug of display_name>`.
+    #[serde(default)]
+    pub(crate) source_id: Option<String>,
+    pub(crate) display_name: String,
+    #[serde(default)]
+    pub(crate) fields: Map<String, Value>,
+}
+impl toolkit::api::api_dto::RequestApiDto for CreateRequest {}
+
+/// A JSON merge patch: an absent key keeps its value, a value replaces it, `null` clears it.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PatchRequest {
+    #[serde(default)]
+    pub(crate) display_name: Option<String>,
+    #[serde(default)]
+    pub(crate) fields: Map<String, Value>,
+}
+impl toolkit::api::api_dto::RequestApiDto for PatchRequest {}

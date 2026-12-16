@@ -9,7 +9,20 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
     let paths = json["paths"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paths object missing"))?;
-    assert_eq!(paths.len(), 8);
+    assert_eq!(paths.len(), 10);
+    for (method, path, operation) in [
+        ("get", "/v1/connectors", "list"),
+        ("post", "/v1/connectors", "create"),
+        ("get", "/v1/connectors/{connector}/{source_id}", "get"),
+        ("patch", "/v1/connectors/{connector}/{source_id}", "update"),
+        ("delete", "/v1/connectors/{connector}/{source_id}", "delete"),
+    ] {
+        assert_eq!(
+            paths[path][method]["operationId"],
+            format!("connectors_api.instances.{operation}"),
+            "{method} {path}"
+        );
+    }
     for (path, operation_id) in [
         (
             "/v1/connector-health",

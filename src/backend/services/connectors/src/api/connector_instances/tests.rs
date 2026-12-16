@@ -1,0 +1,485 @@
+use std::sync::Arc;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use serde_json::{Value, json};
+use toolkit::api::OpenApiRegistryImpl;
+use toolkit_security::SecurityContext;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use super::Store;
+use crate::api::AppState;
+use crate::domain::connector_catalog::{ConnectorCatalog, load};
+use crate::infra::connector_secrets_stub::SecretsStub;
+
+type R = Result<(), Box<dyn std::error::Error>>;
+type Answer = (StatusCode, HeaderMap, Value);
+
+const ADMIN_ROLE: &str = "a4d11000-0000-4000-8000-000000000001";
+const OTHER_ROLE: &str = "00000000-0000-4000-8000-000000000001";
+const TOKEN: &str = "example-github-token-6f1d";
+const NEW_TOKEN: &str = "example-github-token-9a2c";
+const TENANT_A: Uuid = Uuid::from_u128(0x0a);
+const TENANT_B: Uuid = Uuid::from_u128(0x0b);
+const ABSENT_LEDGER: &str =
+    "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
+
+struct Harness {
+    stub: SecretsStub,
+    state: Arc<AppState>,
+    catalog: Arc<ConnectorCatalog>,
+    store: Store,
+    upstream: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.upstream.abort();
+    }
+}
+
+impl Harness {
+    async fn start(role: &'static str) -> Result<Self, Box<dyn std::error::Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let upstream = Router::new()
+            .route(
+                "/v1/me",
+                get(move || async move { Json(json!({"roles": [{"role_id": role}]})) }),
+            )
+            .route("/", post(|| async { (StatusCode::NOT_FOUND, ABSENT_LEDGER) }));
+        let upstream = tokio::spawn(async move {
+            let _ = axum::serve(listener, upstream).await;
+        });
+        let stub = SecretsStub::start().await?;
+        let state = Arc::new(AppState {
+            db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "default")),
+            identity: crate::infra::identity::IdentityClient::new(&url)?,
+            cluster: stub.cluster(),
+            schedule_slots: tokio::sync::Semaphore::new(4),
+            ingestion_read_slots: tokio::sync::Semaphore::new(4),
+            audit: insight_audit::Emitter::disabled("connectors"),
+        });
+        let store: Store = Some(Arc::new(stub.store()));
+        Ok(Self {
+            stub,
+            state,
+            catalog: Arc::new(load(false)?),
+            store,
+            upstream,
+        })
+    }
+
+    async fn call(
+        &self,
+        tenant: Uuid,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn std::error::Error>> {
+        let ctx = SecurityContext::builder()
+            .subject_id(Uuid::from_u128(0x5eed))
+            .subject_tenant_id(tenant)
+            .build()?;
+        let app = super::super::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+            .layer(Extension(Arc::clone(&self.state)))
+            .layer(Extension(Arc::clone(&self.catalog)))
+            .layer(Extension(self.store.clone()))
+            .layer(Extension(ctx));
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, "Bearer example-token");
+        let typed = headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Content-Type"));
+        if body.is_some() && !typed {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
+        let response = app.oneshot(request).await?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await?;
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok((status, headers, value))
+    }
+
+    async fn create(&self, tenant: Uuid, body: Value) -> Result<Answer, Box<dyn std::error::Error>> {
+        self.call(tenant, Method::POST, "/v1/connectors", &[], Some(body)).await
+    }
+}
+
+fn github(source_id: Option<&str>) -> Value {
+    let mut body = json!({
+        "connector": "github",
+        "display_name": "Example Org",
+        "fields": {
+            "github_token": TOKEN,
+            "github_organizations": ["example-org"],
+            "github_start_date": "2026-01-15",
+        }
+    });
+    if let Some(source_id) = source_id {
+        body["source_id"] = json!(source_id);
+    }
+    body
+}
+
+fn etag(headers: &HeaderMap) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(headers.get(header::ETAG).ok_or("missing ETag")?.to_str()?.to_owned())
+}
+
+fn violations(body: &Value) -> Vec<String> {
+    body["context"]["field_violations"]
+        .as_array()
+        .map(|violations| {
+            violations
+                .iter()
+                .filter_map(|violation| violation["field"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+
+    let (status, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["source_id"], "github-example-org");
+    assert_eq!(created["state"], "pending");
+    assert_eq!(created["secret_fields"]["github_token"]["set"], true);
+    let first = etag(&headers)?;
+    assert_eq!(first, format!("\"{}\"", created["revision"].as_str().ok_or("revision")?));
+
+    let path = "/v1/connectors/github/github-example-org";
+    let (status, _, listed) = harness.call(TENANT_A, Method::GET, "/v1/connectors", &[], None).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["instances"][0]["source_id"], "github-example-org");
+    assert_eq!(listed["instances"][0]["revision"], created["revision"]);
+    let (status, headers, _) = harness.call(TENANT_A, Method::GET, path, &[], None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(etag(&headers)?, first);
+
+    let patch = json!({"display_name": "Renamed", "fields": {"github_token": NEW_TOKEN}});
+    let merge_patch = [("If-Match", first.as_str()), ("Content-Type", "application/merge-patch+json")];
+    let (status, headers, changed) = harness
+        .call(TENANT_A, Method::PATCH, path, &merge_patch, Some(patch))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["display_name"], "Renamed");
+    assert_eq!(changed["state"], "pending");
+    let second = etag(&headers)?;
+    assert_ne!(second, first);
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(
+        secrets[0]["data"]["github_token"],
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, NEW_TOKEN)
+    );
+    assert_eq!(secrets[0]["data"]["github_organizations"].is_string(), true);
+
+    let (status, _, _) = harness
+        .call(TENANT_A, Method::DELETE, path, &[("If-Match", &second)], None)
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(harness.stub.secrets().await.is_empty());
+    let runs: Vec<Value> = harness.stub.workflows().await;
+    assert_eq!(runs.len(), 3, "one reconcile run after each write");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_of_another_tenant_cannot_reach_the_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let path = "/v1/connectors/github/github-example-org";
+
+    let (list_status, _, listed) = harness.call(TENANT_B, Method::GET, "/v1/connectors", &[], None).await?;
+    let (get_status, _, _) = harness.call(TENANT_B, Method::GET, path, &[], None).await?;
+    let (patch_status, _, _) = harness
+        .call(
+            TENANT_B,
+            Method::PATCH,
+            path,
+            &[("If-Match", &revision)],
+            Some(json!({"fields": {"github_token": NEW_TOKEN}})),
+        )
+        .await?;
+    let (delete_status, _, _) = harness
+        .call(TENANT_B, Method::DELETE, path, &[("If-Match", &revision)], None)
+        .await?;
+
+    assert_eq!(list_status, StatusCode::OK);
+    assert_eq!(listed, json!({"instances": []}));
+    assert_eq!(get_status, StatusCode::NOT_FOUND);
+    assert_eq!(patch_status, StatusCode::NOT_FOUND);
+    assert_eq!(delete_status, StatusCode::NOT_FOUND);
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(secrets[0]["metadata"]["resourceVersion"], created["revision"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_and_a_delete_need_the_current_etag() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.create(TENANT_A, github(None)).await?;
+    let path = "/v1/connectors/github/github-example-org";
+    let patch = || Some(json!({"display_name": "Renamed"}));
+
+    for (headers, expected) in [
+        (vec![], StatusCode::PRECONDITION_REQUIRED),
+        (vec![("If-Match", "\"999\"")], StatusCode::PRECONDITION_FAILED),
+        (vec![("If-Match", "W/\"1\"")], StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _, body) = harness.call(TENANT_A, Method::PATCH, path, &headers, patch()).await?;
+        assert_eq!(status, expected, "PATCH {headers:?}: {body}");
+        let (status, _, body) = harness.call(TENANT_A, Method::DELETE, path, &headers, None).await?;
+        assert_eq!(status, expected, "DELETE {headers:?}: {body}");
+    }
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_source_id_in_use_answers_409() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.create(TENANT_A, github(Some("shared"))).await?;
+    let jira = json!({
+        "connector": "jira",
+        "source_id": "shared",
+        "display_name": "Example Jira",
+        "fields": {
+            "jira_instance_url": "https://example.atlassian.net",
+            "jira_email": "user@example.com",
+            "jira_api_token": "example-jira-token",
+        }
+    });
+
+    let (status, _, body) = harness.create(TENANT_A, jira.clone()).await?;
+    let (other_tenant, _, _) = harness.create(TENANT_B, jira).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(other_tenant, StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": "insight-jira-main",
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string()
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "jira-main"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let path = "/v1/connectors/jira/jira-main";
+
+    let (_, _, listed) = harness.call(TENANT_A, Method::GET, "/v1/connectors", &[], None).await?;
+    let (patch, _, _) = harness
+        .call(TENANT_A, Method::PATCH, path, &[("If-Match", "\"1\"")], Some(json!({})))
+        .await?;
+    let (delete, _, _) = harness
+        .call(TENANT_A, Method::DELETE, path, &[("If-Match", "\"1\"")], None)
+        .await?;
+
+    let row = &listed["instances"][0];
+    assert_eq!(row["managed_by"], "operator");
+    assert_eq!(row["read_only"], true);
+    assert_eq!(row["revision"], Value::Null);
+    assert_eq!(patch, StatusCode::CONFLICT);
+    assert_eq!(delete, StatusCode::CONFLICT);
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tenant_with_20_instances_cannot_add_another() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    for index in 0..20 {
+        let (status, _, body) = harness
+            .create(TENANT_A, github(Some(&format!("github-{index}"))))
+            .await?;
+        assert_eq!(status, StatusCode::CREATED, "{index}: {body}");
+    }
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("github-20"))).await?;
+    let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("github-20"))).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(other_tenant, StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_form_with_problems_names_each_field_and_writes_nothing() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let cases = [
+        (json!({"connector": "gitlab", "display_name": "Example"}), vec!["connector"]),
+        (json!({"connector": "zoom-joined", "display_name": "Example"}), vec!["connector"]),
+        (json!({"connector": "no-such-connector", "display_name": "Example"}), vec!["connector"]),
+        (
+            json!({
+                "connector": "github",
+                "display_name": " ",
+                "source_id": "Not_A_Label",
+                "fields": {
+                    "github_organizations": "example-org",
+                    "github_start_date": "15.01.2026",
+                    "insight_tenant_id": TENANT_B.to_string(),
+                }
+            }),
+            vec![
+                "display_name",
+                "source_id",
+                "github_organizations",
+                "github_start_date",
+                "github_token",
+                "insight_tenant_id",
+            ],
+        ),
+    ];
+
+    for (body, expected) in cases {
+        let (status, _, answer) = harness.create(TENANT_A, body.clone()).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(violations(&answer), expected, "{body}");
+    }
+    let (status, _, _) = harness
+        .call(TENANT_A, Method::POST, "/v1/connectors", &[("Content-Type", "text/plain")], None)
+        .await?;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(harness.stub.secrets().await.is_empty());
+    assert!(harness.stub.workflows().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_run_submit_still_saves_the_instance_as_pending() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.stub.refuse_workflows().await;
+
+    let (status, _, created) = harness.create(TENANT_A, github(None)).await?;
+
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["state"], "pending");
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_caller_without_the_admin_role_reaches_no_instance_route() -> R {
+    let harness = Harness::start(OTHER_ROLE).await?;
+    let path = "/v1/connectors/github/github-example-org";
+
+    for (method, path, body) in [
+        (Method::GET, "/v1/connectors", None),
+        (Method::POST, "/v1/connectors", Some(github(None))),
+        (Method::GET, path, None),
+        (Method::PATCH, path, Some(json!({}))),
+        (Method::DELETE, path, None),
+    ] {
+        let (status, _, _) = harness
+            .call(TENANT_A, method.clone(), path, &[("If-Match", "\"1\"")], body)
+            .await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    assert!(harness.stub.secrets().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_a_secret_store_a_valid_form_answers_503_and_an_invalid_one_400() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    harness.store = None;
+
+    let (valid, _, _) = harness.create(TENANT_A, github(None)).await?;
+    let (invalid, _, _) = harness
+        .create(TENANT_A, json!({"connector": "gitlab", "display_name": "Example"}))
+        .await?;
+    let (listed, _, _) = harness.call(TENANT_A, Method::GET, "/v1/connectors", &[], None).await?;
+
+    assert_eq!(valid, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(invalid, StatusCode::BAD_REQUEST);
+    assert_eq!(listed, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[test]
+fn no_answer_and_no_log_line_carries_a_secret_value() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let mut answers = Vec::new();
+    let mut failure = None;
+    let logs = insight_log_context::test_support::capture_output(|| {
+        let flow = async {
+            let harness = Harness::start(ADMIN_ROLE).await?;
+            harness.stub.refuse_workflows().await;
+            let path = "/v1/connectors/github/github-example-org";
+            let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+            answers.push(created);
+            let revision = etag(&headers)?;
+            let mut refused = github(None);
+            refused["fields"]["github_start_date"] = json!(TOKEN);
+            refused["fields"]["github_organizations"] = json!(TOKEN);
+            answers.push(harness.create(TENANT_A, refused).await?.2);
+            let patch = json!({"fields": {"github_token": NEW_TOKEN, "github_start_date": NEW_TOKEN}});
+            answers.push(
+                harness
+                    .call(TENANT_A, Method::PATCH, path, &[("If-Match", &revision)], Some(patch))
+                    .await?
+                    .2,
+            );
+            let patch = json!({"fields": {"github_token": NEW_TOKEN}});
+            let (_, headers, changed) = harness
+                .call(TENANT_A, Method::PATCH, path, &[("If-Match", &revision)], Some(patch))
+                .await?;
+            answers.push(changed);
+            answers.push(harness.call(TENANT_A, Method::GET, "/v1/connectors", &[], None).await?.2);
+            let revision = etag(&headers)?;
+            answers.push(
+                harness
+                    .call(TENANT_A, Method::DELETE, path, &[("If-Match", &revision)], None)
+                    .await?
+                    .2,
+            );
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        failure = runtime.block_on(flow).err().map(|error| error.to_string());
+    });
+
+    assert_eq!(failure, None);
+    assert_eq!(answers.len(), 6);
+    assert!(logs.contains("Reconcile run"), "the refused submit must be logged: {logs}");
+    for secret in [TOKEN, NEW_TOKEN] {
+        for answer in &answers {
+            assert!(!answer.to_string().contains(secret), "{answer}");
+        }
+        assert!(!logs.contains(secret), "{logs}");
+    }
+    Ok(())
+}

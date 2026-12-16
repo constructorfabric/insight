@@ -1,10 +1,12 @@
 mod connector_catalog;
 mod connector_health;
+mod connector_instances;
 mod connector_schedules;
 mod error;
 mod ingestion;
 mod sync_actions;
 
+pub(crate) use connector_instances::Store;
 pub(crate) use ingestion::MAX_CONCURRENT_READS;
 
 use std::sync::Arc;
@@ -84,10 +86,12 @@ pub(crate) fn register_routes(
     openapi: &dyn OpenApiRegistry,
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
+    store: Store,
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
         .layer(Extension(state))
         .layer(Extension(catalog))
+        .layer(Extension(store))
         .layer(axum::middleware::map_response(
             insight_http_retry_after::retry_after_header,
         ))
@@ -167,6 +171,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .register(router, openapi);
 
     router = connector_catalog::register(router, openapi);
+    router = connector_instances::register(router, openapi);
     sync_actions::register(connector_schedules::register(router, openapi), openapi)
 }
 
