@@ -89,14 +89,10 @@
           },
           "ui_supported": {
             "type": "boolean"
-          },
-          "version": {
-            "type": "string"
           }
         },
         "required": [
           "name",
-          "version",
           "title",
           "area",
           "schedule",

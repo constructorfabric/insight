@@ -36,7 +36,7 @@ PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_so
 
 
 def descriptor(name: str = "example", **overrides: Any) -> Descriptor:
-    return Descriptor(name=name, version="1.0.0", title="Example", schedule=("0 4 * * *",), **overrides)
+    return Descriptor(name=name, title="Example", schedule=("0 4 * * *",), **overrides)
 
 
 def spec(properties: dict[str, Property], required: Sequence[str] = (), **overrides: Any) -> ConnectionSpec:
@@ -430,6 +430,15 @@ def _committed_catalog(root: Path) -> Path:
 
 def test_check_passes_on_the_catalog_the_generator_wrote(tmp_path: Path) -> None:
     _committed_catalog(tmp_path)
+
+    assert catalog.main(["--check", "--repo-root", str(tmp_path)]) == 0
+
+
+def test_a_version_bump_alone_leaves_the_catalog_current(tmp_path: Path) -> None:
+    _committed_catalog(tmp_path)
+    descriptor_path = tmp_path / catalog.CONNECTORS_DIR / "example-area/example/descriptor.yaml"
+    document = yaml.safe_load(descriptor_path.read_text(encoding="utf-8"))
+    descriptor_path.write_text(yaml.safe_dump({**document, "version": "1.0.1"}), encoding="utf-8")
 
     assert catalog.main(["--check", "--repo-root", str(tmp_path)]) == 0
 

@@ -13,7 +13,6 @@ impl toolkit::api::api_dto::ResponseApiDto for ConnectorCatalog {}
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 pub(crate) struct CatalogEntry {
     pub name: String,
-    pub version: String,
     pub title: String,
     pub area: String,
     pub readme: Option<String>,

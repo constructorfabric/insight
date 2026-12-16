@@ -125,7 +125,6 @@ class PlatformConfig(_Input):
 
 class Descriptor(_Input):
     name: str
-    version: str
     title: str
     type: Literal["nocode", "cdk"] = "nocode"
     schedule: Annotated[tuple[str, ...], BeforeValidator(_crons)]
@@ -163,7 +162,6 @@ class CatalogField:
 @dataclasses.dataclass(frozen=True)
 class CatalogEntry:
     name: str
-    version: str
     title: str
     area: str
     readme: str | None
@@ -308,7 +306,6 @@ def catalog_entry(connector: Connector, bundled: Iterable[str]) -> CatalogEntry:
     ui_supported = unsupported_reason(connector) is None
     return CatalogEntry(
         name=descriptor.name,
-        version=descriptor.version,
         title=descriptor.title,
         area=connector.area,
         readme=connector.readme,

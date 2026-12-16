@@ -316,7 +316,6 @@ class CatalogEntry(BaseModel):
     schedule: list[str]
     title: str
     ui_supported: bool
-    version: str
 
 
 class ConnectorCatalog(BaseModel):

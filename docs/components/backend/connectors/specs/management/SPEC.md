@@ -80,9 +80,11 @@ A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` 
 
 Each connector entry holds:
 
-- `name`, `version`, area, title, link to its README, default schedule;
+- `name`, area, title, link to its README, default schedule;
 - `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`;
 - `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
+
+An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
 
 The generator leaves out the fields that reconcile adds by itself: `insight_tenant_id`, `insight_source_id` and the git-proxy fields.
 
@@ -123,7 +125,6 @@ classDiagram
     }
     class CatalogEntry {
         name
-        version
         fields[]
         ui_supported
     }
