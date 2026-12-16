@@ -231,8 +231,39 @@ def test_the_check_is_decided_by_the_config_of_the_secret_the_run_read(run: Run)
 def test_a_configured_instance_carries_the_managed_by_label_of_its_secret(
     run: Run, labels: dict[str, str], marker: str
 ) -> None:
+    _, calls = run(stubs=secret_labelled(labels))
+
+    assert f"LABEL insight.cyberfabric.com/secret-revision=4711{marker}" in calls
+
+
+@pytest.mark.parametrize(
+    ("labels", "written"),
+    [
+        (
+            {"insight.cyberfabric.com/managed-by": "connectors-api"},
+            [
+                "LABEL insight.cyberfabric.com/secret-revision=4711"
+                " insight.cyberfabric.com/managed-by=connectors-api"
+            ],
+        ),
+        ({}, []),
+    ],
+    ids=["connectors-api", "operator"],
+)
+def test_a_tick_gives_the_managed_by_label_to_a_cronworkflow_that_carries_the_revision(
+    run: Run, labels: dict[str, str], written: list[str]
+) -> None:
+    run.airbyte(source=True)
+    run.cronworkflow("4711")
+
+    _, calls = run(source_id="", stubs=secret_labelled(labels))
+
+    assert [call for call in calls if call.startswith(("LABEL", "RESULT"))] == written
+
+
+def secret_labelled(labels: dict[str, str]) -> str:
     secret = json.dumps({"metadata": {"resourceVersion": "4711", "labels": labels}, "data": {}})
-    labelled = (
+    return (
         HARNESS_KUBECTL
         + f"""
     kubectl() {{
@@ -244,10 +275,6 @@ def test_a_configured_instance_carries_the_managed_by_label_of_its_secret(
     }}
     """
     )
-
-    _, calls = run(stubs=labelled)
-
-    assert f"LABEL insight.cyberfabric.com/secret-revision=4711{marker}" in calls
 
 
 def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run: Run) -> None:

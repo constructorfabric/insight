@@ -2148,29 +2148,34 @@ _reconcile_refuse_instance() {
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
   local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"
-  local tenant="${INSIGHT_TENANT_ID:-}" reason applied present=0 carried=0
+  local tenant="${INSIGHT_TENANT_ID:-}" reason applied present=0 carried=0 owed=1
   reason="$(cat)"
   applied="$(argo_applied_revision "${connector}" "${tenant}" "${source_id}")" || present=$?
   [[ "${present}" -ne 0 || "${applied}" != "${revision}" ]] || carried=1
   [[ "${outcome}" != configured || "${present}" -ne 1 ]] || outcome=provisioning_failed
-  [[ -n "${opt_source_id}" || "${carried}" -eq 0 || "${outcome}" != refused ]] || return 0
+  if [[ -z "${opt_source_id}" && "${carried}" -eq 1 ]]; then
+    case "${outcome}" in
+      refused) return 0 ;;
+      configured) owed=0 ;;
+    esac
+  fi
   [[ "${outcome}" != refused ]] || outcome=check_failed
 
-  if [[ "${outcome}" == configured ]]; then
-    [[ -n "${opt_source_id}" || "${carried}" -eq 0 ]] || return 0
-  elif [[ "${present}" -eq 2 ]]; then
+  if [[ "${outcome}" != configured && "${present}" -eq 2 ]]; then
     reconcile__log ERROR "${connector}" "The read of the sync CronWorkflow of instance ${source_id} failed. The next tick records the result."
     return 0
-  elif [[ "${carried}" -eq 1 ]] && ! argo_label_revision "${connector}" "${tenant}" "${source_id}" >/dev/null; then
+  fi
+  if [[ "${outcome}" != configured && "${carried}" -eq 1 ]] \
+      && ! argo_label_revision "${connector}" "${tenant}" "${source_id}" >/dev/null; then
     reconcile__log ERROR "${connector}" "The removal of the secret-revision label of instance ${source_id} failed. The next tick records the result."
     return 0
   fi
 
-  if ! printf '%s' "${reason}" | sweep_record_result "${connector}" "${source_id}" "${revision}" "${outcome}"; then
+  if [[ "${owed}" -eq 1 ]] && ! printf '%s' "${reason}" | sweep_record_result "${connector}" "${source_id}" "${revision}" "${outcome}"; then
     reconcile__log WARN "${connector}" "The result of instance ${source_id} is not in the ledger. The next tick records it."
     return 0
   fi
-  if [[ "${outcome}" == configured && "${carried}" -eq 0 ]]; then
+  if [[ "${outcome}" == configured ]] && [[ "${carried}" -eq 0 || -n "${managed_by}" ]]; then
     argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" "${managed_by}" >/dev/null \
       || reconcile__log ERROR "${connector}" "The secret-revision label of instance ${source_id} was not written."
   fi
