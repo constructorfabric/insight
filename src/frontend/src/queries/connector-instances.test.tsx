@@ -2,7 +2,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 vi.mock("@/api/fetch-with-auth", () => ({
   fetchWithAuth: (input: string, init?: RequestInit) =>
@@ -55,7 +64,9 @@ const stateOf = (rows: ConnectorInstance[] | undefined, sourceId: string) =>
 
 describe("connector instance hooks", () => {
   it("read the catalog", async () => {
-    const { result } = renderHook(() => useConnectorCatalog(), { wrapper: wrapper() });
+    const { result } = renderHook(() => useConnectorCatalog(), {
+      wrapper: wrapper(),
+    });
 
     await waitFor(() => expect(result.current.data?.length).toBeGreaterThan(0));
     expect(result.current.data?.map((entry) => entry.name)).toContain("github");
@@ -65,14 +76,18 @@ describe("connector instance hooks", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-corp")).toBe("pending")
+      expect(stateOf(result.current.list.data, "github-example-corp")).toBe(
+        "pending"
+      )
     );
 
     mocks.finishChecks();
     await act(() => vi.advanceTimersByTimeAsync(6_000));
 
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-corp")).toBe("configured")
+      expect(stateOf(result.current.list.data, "github-example-corp")).toBe(
+        "configured"
+      )
     );
   });
 
@@ -86,20 +101,27 @@ describe("connector instance hooks", () => {
         body: {
           connector: "mock",
           display_name: "Example Lab",
-          fields: { api_token: "example-token", base_url: "https://mock.example.com" },
+          fields: {
+            api_token: "example-token",
+            base_url: "https://mock.example.com",
+          },
         },
       })
     );
 
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "mock-example-lab")).toBe("pending")
+      expect(stateOf(result.current.list.data, "mock-example-lab")).toBe(
+        "pending"
+      )
     );
   });
 
   it("send a change against the revision the admin saw", async () => {
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.list.data).toBeDefined());
-    const jira = result.current.list.data?.find((row) => row.connector === "jira");
+    const jira = result.current.list.data?.find(
+      (row) => row.connector === "jira"
+    );
     if (!jira) throw new Error("no jira row");
 
     await act(() =>
@@ -111,7 +133,9 @@ describe("connector instance hooks", () => {
     );
 
     await waitFor(() =>
-      expect(result.current.list.data?.find((row) => row.connector === "jira")).toMatchObject({
+      expect(
+        result.current.list.data?.find((row) => row.connector === "jira")
+      ).toMatchObject({
         display_name: "Example Tracker",
         state: "pending",
       })
@@ -121,13 +145,17 @@ describe("connector instance hooks", () => {
   it("drop a removed instance from the list", async () => {
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.list.data).toBeDefined());
-    const jira = result.current.list.data?.find((row) => row.connector === "jira");
+    const jira = result.current.list.data?.find(
+      (row) => row.connector === "jira"
+    );
     if (!jira) throw new Error("no jira row");
 
     await act(() => result.current.remove.mutateAsync(jira));
 
     await waitFor(() =>
-      expect(result.current.list.data?.some((row) => row.connector === "jira")).toBe(false)
+      expect(
+        result.current.list.data?.some((row) => row.connector === "jira")
+      ).toBe(false)
     );
   });
 });

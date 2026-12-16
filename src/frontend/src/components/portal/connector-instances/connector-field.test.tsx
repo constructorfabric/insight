@@ -81,8 +81,16 @@ describe("ConnectorField", () => {
     const seen: FieldDraft[] = [];
     render(
       <>
-        <Harness of={field({ key: "a", title: "Size", type: "integer" })} initial={{ kind: "number", value: "" }} seen={seen} />
-        <Harness of={field({ key: "b", title: "Start", format: "date" })} initial={{ kind: "date", value: "" }} seen={[]} />
+        <Harness
+          of={field({ key: "a", title: "Size", type: "integer" })}
+          initial={{ kind: "number", value: "" }}
+          seen={seen}
+        />
+        <Harness
+          of={field({ key: "b", title: "Start", format: "date" })}
+          initial={{ kind: "date", value: "" }}
+          seen={[]}
+        />
       </>
     );
 
@@ -95,7 +103,11 @@ describe("ConnectorField", () => {
     const user = userEvent.setup();
     const seen: FieldDraft[] = [];
     render(
-      <Harness of={field({ type: "boolean", title: "Use SSL" })} initial={{ kind: "checkbox", value: false }} seen={seen} />
+      <Harness
+        of={field({ type: "boolean", title: "Use SSL" })}
+        initial={{ kind: "checkbox", value: false }}
+        seen={seen}
+      />
     );
 
     await user.click(screen.getByRole("checkbox", { name: "Use SSL" }));
@@ -113,10 +125,18 @@ describe("ConnectorField", () => {
       />
     );
 
-    await user.type(screen.getByRole("combobox", { name: "Organizations" }), "example-lab{Enter}");
-    expect(last(seen)).toEqual({ kind: "list", value: ["example-org", "example-lab"] });
+    await user.type(
+      screen.getByRole("combobox", { name: "Organizations" }),
+      "example-lab{Enter}"
+    );
+    expect(last(seen)).toEqual({
+      kind: "list",
+      value: ["example-org", "example-lab"],
+    });
 
-    await user.click(screen.getByRole("button", { name: "Remove example-org" }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove example-org" })
+    );
     expect(last(seen)).toEqual({ kind: "list", value: ["example-lab"] });
   });
 
@@ -147,7 +167,11 @@ describe("ConnectorField", () => {
     render(
       <Harness
         of={field({ secret: true, required: true, title: "Token" })}
-        initial={{ kind: "secret", set: false, action: { kind: "replace", value: "" } }}
+        initial={{
+          kind: "secret",
+          set: false,
+          action: { kind: "replace", value: "" },
+        }}
         seen={seen}
       />
     );
@@ -181,7 +205,11 @@ describe("ConnectorField", () => {
     await user.click(screen.getByRole("button", { name: "Keep" }));
 
     await user.click(screen.getByRole("button", { name: "Clear" }));
-    expect(last(seen)).toEqual({ kind: "secret", set: true, action: { kind: "clear" } });
+    expect(last(seen)).toEqual({
+      kind: "secret",
+      set: true,
+      action: { kind: "clear" },
+    });
     expect(screen.getByText("Cleared when you save")).toBeInTheDocument();
   });
 
@@ -195,6 +223,8 @@ describe("ConnectorField", () => {
     );
 
     expect(screen.getByRole("button", { name: "Replace" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Clear" })
+    ).not.toBeInTheDocument();
   });
 });

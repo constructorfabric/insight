@@ -24,6 +24,13 @@ import type { FieldDraft, SecretAction } from "@/lib/portal/connector-form";
 
 type Draft<K extends FieldDraft["kind"]> = Extract<FieldDraft, { kind: K }>;
 
+interface Control {
+  id: string;
+  "aria-describedby": string | undefined;
+  "aria-invalid": boolean | undefined;
+  required: boolean;
+}
+
 export function ConnectorField({
   field,
   draft,
@@ -38,7 +45,7 @@ export function ConnectorField({
   const id = useId();
   const label = field.title ?? field.key;
   const describedBy = field.description ? `${id}-help` : undefined;
-  const control = {
+  const control: Control = {
     id,
     "aria-describedby": describedBy,
     "aria-invalid": problem ? true : undefined,
@@ -89,7 +96,9 @@ export function ConnectorField({
           type={INPUT_TYPE[draft.kind]}
           inputMode={draft.kind === "number" ? "numeric" : undefined}
           value={draft.value}
-          onChange={(event) => onChange({ ...draft, value: event.target.value })}
+          onChange={(event) =>
+            onChange({ ...draft, value: event.target.value })
+          }
         />
       )}
       <Help id={describedBy} field={field} problem={problem} />
@@ -122,11 +131,7 @@ function SecretInput({
   draft,
   onChange,
   ...control
-}: {
-  id: string;
-  "aria-describedby": string | undefined;
-  "aria-invalid": true | undefined;
-  required: boolean;
+}: Control & {
   draft: Draft<"secret">;
   onChange: (draft: FieldDraft) => void;
 }) {
@@ -141,7 +146,9 @@ function SecretInput({
         type="password"
         autoComplete="off"
         value={value}
-        onChange={(event) => choose({ kind: "replace", value: event.target.value })}
+        onChange={(event) =>
+          choose({ kind: "replace", value: event.target.value })
+        }
       />
       {draft.set && (
         <Button
@@ -172,7 +179,12 @@ function SetSecret({
   const choose = (action: SecretAction) => onChange({ ...draft, action });
   const clearing = draft.action.kind === "clear";
   const action = (name: string, next: SecretAction): ReactNode => (
-    <Button type="button" variant="outline" size="sm" onClick={() => choose(next)}>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => choose(next)}
+    >
       {t(`connectors.manage.${name}`)}
     </Button>
   );
@@ -183,7 +195,11 @@ function SetSecret({
         <ItemContent>
           <ItemTitle>{field.title ?? field.key}</ItemTitle>
           <ItemDescription>
-            {t(clearing ? "connectors.manage.clears_on_save" : "connectors.manage.set")}
+            {t(
+              clearing
+                ? "connectors.manage.clears_on_save"
+                : "connectors.manage.set"
+            )}
           </ItemDescription>
         </ItemContent>
         <ItemActions>
@@ -210,11 +226,7 @@ function ListInput({
   onChange,
   required: _required,
   ...control
-}: {
-  id: string;
-  "aria-describedby": string | undefined;
-  "aria-invalid": true | undefined;
-  required: boolean;
+}: Control & {
   integers: boolean;
   draft: Draft<"list">;
   onChange: (draft: FieldDraft) => void;

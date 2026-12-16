@@ -74,11 +74,17 @@ function typeProblem(
   }
 }
 
-function validate(entry: CatalogEntry, fields: Record<string, JsonValue>): Violation[] {
+function validate(
+  entry: CatalogEntry,
+  fields: Record<string, JsonValue>
+): Violation[] {
   const known = new Set(entry.fields.map((field) => field.key));
   const unknown = Object.keys(fields)
     .filter((key) => !known.has(key))
-    .map((key) => ({ field: key, description: "Not a field of this connector." }));
+    .map((key) => ({
+      field: key,
+      description: "Not a field of this connector.",
+    }));
   const invalid = entry.fields.flatMap((field) => {
     const value = fields[field.key];
     if (isEmpty(value))
@@ -130,7 +136,10 @@ function seed(now: number): Stored[] {
         managed_by: "connectors-api",
         read_only: false,
         revision: "101",
-        fields: { github_organizations: ["example-org"], github_start_date: "2026-01-01" },
+        fields: {
+          github_organizations: ["example-org"],
+          github_start_date: "2026-01-01",
+        },
         secret_fields: { github_token: { set: true } },
         bundled: ["github-directory"],
         state: "pending",
@@ -167,7 +176,10 @@ function seed(now: number): Stored[] {
         managed_by: "connectors-api",
         read_only: false,
         revision: "103",
-        fields: { github_organizations: ["example-ops"], github_start_date: "2026-01-01" },
+        fields: {
+          github_organizations: ["example-ops"],
+          github_start_date: "2026-01-01",
+        },
         secret_fields: { github_token: { set: true } },
         bundled: ["github-directory"],
         state: "failing",
@@ -185,7 +197,10 @@ function seed(now: number): Stored[] {
         managed_by: "operator",
         read_only: true,
         revision: null,
-        fields: { zoom_account_id: "example-account", zoom_client_id: "example-client" },
+        fields: {
+          zoom_account_id: "example-account",
+          zoom_client_id: "example-client",
+        },
         secret_fields: { zoom_client_secret: { set: true } },
         bundled: ["zoom-joined"],
         state: "configured",
@@ -202,9 +217,13 @@ function seed(now: number): Stored[] {
 
 export function createConnectorInstanceMocks() {
   const store = new Map<string, Stored>();
-  const key = (connector: string, sourceId: string) => `${connector}/${sourceId}`;
+  const key = (connector: string, sourceId: string) =>
+    `${connector}/${sourceId}`;
   for (const stored of seed(Date.now()))
-    store.set(key(stored.instance.connector, stored.instance.source_id), stored);
+    store.set(
+      key(stored.instance.connector, stored.instance.source_id),
+      stored
+    );
   let revision = 200;
 
   function settle(stored: Stored, now: number) {
@@ -248,15 +267,22 @@ export function createConnectorInstanceMocks() {
   }
 
   function writable(request: Request, params: Record<string, unknown>) {
-    const stored = store.get(key(String(params.connector), String(params.sourceId)));
-    if (!stored) return { refusal: problem(404, "No such connector instance.") };
+    const stored = store.get(
+      key(String(params.connector), String(params.sourceId))
+    );
+    if (!stored)
+      return { refusal: problem(404, "No such connector instance.") };
     if (stored.instance.read_only)
       return { refusal: problem(409, "Your operator manages this connector.") };
     const match = request.headers.get("If-Match");
-    if (match === null) return { refusal: problem(428, "If-Match is required.") };
+    if (match === null)
+      return { refusal: problem(428, "If-Match is required.") };
     if (match !== `"${stored.instance.revision}"`)
       return {
-        refusal: problem(412, "Someone changed this connector after you opened it."),
+        refusal: problem(
+          412,
+          "Someone changed this connector after you opened it."
+        ),
       };
     return { stored };
   }
@@ -272,10 +298,13 @@ export function createConnectorInstanceMocks() {
     http.post(INSTANCES, async ({ request }) => {
       const body = (await request.json()) as CreateInstanceBody;
       const entry = entryOf(body.connector);
-      if (!entry?.ui_supported) return problem(400, "This connector is not offered here.");
+      if (!entry?.ui_supported)
+        return problem(400, "This connector is not offered here.");
       const name = body.display_name.trim();
       const violations = [
-        ...(name === "" ? [{ field: "display_name", description: "Enter a name." }] : []),
+        ...(name === ""
+          ? [{ field: "display_name", description: "Enter a name." }]
+          : []),
         ...validate(entry, body.fields),
       ];
       if (violations.length > 0)
@@ -284,7 +313,10 @@ export function createConnectorInstanceMocks() {
       if (store.has(key(entry.name, sourceId)))
         return problem(409, `The name ${name} is in use.`);
       if (store.size >= INSTANCE_LIMIT)
-        return problem(409, `This organization has the most connectors it can have (${INSTANCE_LIMIT}).`);
+        return problem(
+          409,
+          `This organization has the most connectors it can have (${INSTANCE_LIMIT}).`
+        );
       const { plain, secrets } = split(entry, body.fields);
       const at = new Date().toISOString();
       const stored: Stored = {
@@ -331,7 +363,10 @@ export function createConnectorInstanceMocks() {
       const { plain, secrets } = split(entry, merged);
       stored.secrets = secrets;
       if (body.display_name !== undefined)
-        stored.instance = { ...stored.instance, display_name: body.display_name.trim() };
+        stored.instance = {
+          ...stored.instance,
+          display_name: body.display_name.trim(),
+        };
       return written(stored, entry, plain, 200);
     }),
     http.delete(INSTANCE, ({ request, params }) => {

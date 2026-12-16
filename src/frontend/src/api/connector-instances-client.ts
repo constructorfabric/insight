@@ -2,12 +2,7 @@ import { CONNECTORS_BASE, ConnectorsApiError } from "@/api/connectors-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 export interface CatalogField {
   key: string;
@@ -84,7 +79,10 @@ function ifMatch({ revision }: InstanceRef): Record<string, string> {
 async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetchWithAuth(url, init);
   if (!res.ok)
-    throw new ConnectorsApiError(res.status, await res.json().catch(() => null));
+    throw new ConnectorsApiError(
+      res.status,
+      await res.json().catch(() => null)
+    );
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 

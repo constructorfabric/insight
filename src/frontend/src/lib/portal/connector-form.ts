@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+
 import type {
   CatalogEntry,
   CatalogField,
@@ -7,9 +9,7 @@ import type {
 import { ConnectorsApiError } from "@/api/connectors-client";
 
 export type SecretAction =
-  | { kind: "keep" }
-  | { kind: "replace"; value: string }
-  | { kind: "clear" };
+  { kind: "keep" } | { kind: "replace"; value: string } | { kind: "clear" };
 
 export type FieldDraft =
   | { kind: "text" | "date" | "number"; value: string }
@@ -30,7 +30,10 @@ export function orderedFields(entry: CatalogEntry): CatalogField[] {
   return entry.fields.toSorted((a, b) => rank(a) - rank(b));
 }
 
-function draftOf(field: CatalogField, stored: JsonValue | undefined): FieldDraft {
+function draftOf(
+  field: CatalogField,
+  stored: JsonValue | undefined
+): FieldDraft {
   const text = stored === undefined || stored === null ? "" : String(stored);
   if (field.secret)
     return {
@@ -166,4 +169,17 @@ export function saveRefusal(
 
   const detail = unplaced.join(" ") || body?.detail;
   return detail ? { kind: "refused", detail } : { kind: "failed" };
+}
+
+export function refusalText(t: TFunction, refusal: SaveRefusal): string | null {
+  switch (refusal.kind) {
+    case "fields":
+      return null;
+    case "stale":
+      return t("connectors.manage.stale");
+    case "refused":
+      return refusal.detail;
+    case "failed":
+      return t("connectors.manage.failed");
+  }
 }

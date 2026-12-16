@@ -1,5 +1,11 @@
 import { ChevronRight } from "lucide-react";
-import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
+import {
+  useId,
+  useState,
+  type MouseEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConnectorHealth } from "@/api/connector-health-client";
@@ -50,7 +56,7 @@ import { cn } from "@/lib/utils";
 
 const BASE_COLUMNS = 7;
 
-export function ConnectorHealthPane() {
+export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
   const { t } = useTranslation();
   const { data, isPending, isError, refetch } = useConnectorHealth();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -103,6 +109,8 @@ export function ConnectorHealthPane() {
           {recording.detail !== "" && <p>{recording.detail}</p>}
         </div>
       </div>
+
+      {children}
 
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">

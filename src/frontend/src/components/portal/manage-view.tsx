@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { ConnectorHealthPane } from "@/components/portal/connector-health";
+import { ConnectorInstances } from "@/components/portal/connector-instances";
 import { Workbench } from "@/components/portal/identities/workbench";
 import { IngestionView } from "@/components/portal/ingestion-view";
 import { PlatformUsage } from "@/components/portal/platform-usage";
@@ -24,7 +25,9 @@ export function ManageView({
   if (item === "connector-health")
     return (
       <AdminGate>
-        <ConnectorHealthPane />
+        <ConnectorHealthPane>
+          <ConnectorInstances />
+        </ConnectorHealthPane>
       </AdminGate>
     );
   if (item === "identities")

@@ -16,7 +16,10 @@ import {
   type Drafts,
 } from "./connector-form";
 
-const field = (key: string, rest: Partial<CatalogField> = {}): CatalogField => ({
+const field = (
+  key: string,
+  rest: Partial<CatalogField> = {}
+): CatalogField => ({
   key,
   type: "string",
   required: false,
@@ -81,8 +84,16 @@ describe("initialDrafts", () => {
     const drafts = initialDrafts(ENTRY);
 
     expect(drafts).toEqual({
-      token: { kind: "secret", set: false, action: { kind: "replace", value: "" } },
-      spare_token: { kind: "secret", set: false, action: { kind: "replace", value: "" } },
+      token: {
+        kind: "secret",
+        set: false,
+        action: { kind: "replace", value: "" },
+      },
+      spare_token: {
+        kind: "secret",
+        set: false,
+        action: { kind: "replace", value: "" },
+      },
       orgs: { kind: "list", value: [] },
       project_ids: { kind: "list", value: [] },
       start: { kind: "date", value: "2020-01-01" },
@@ -95,7 +106,11 @@ describe("initialDrafts", () => {
   it("starts an edit from the stored values and keeps each set secret", () => {
     const drafts = initialDrafts(ENTRY, INSTANCE);
 
-    expect(drafts.token).toEqual({ kind: "secret", set: true, action: { kind: "keep" } });
+    expect(drafts.token).toEqual({
+      kind: "secret",
+      set: true,
+      action: { kind: "keep" },
+    });
     expect(drafts.orgs).toEqual({ kind: "list", value: ["example-org"] });
     expect(drafts.page_size).toEqual({ kind: "number", value: "50" });
     expect(drafts.use_ssl).toEqual({ kind: "checkbox", value: true });
@@ -106,7 +121,11 @@ describe("createFields", () => {
   it("sends typed values and leaves out empty optional fields", () => {
     const drafts: Drafts = {
       ...initialDrafts(ENTRY),
-      token: { kind: "secret", set: false, action: { kind: "replace", value: "t0k3n" } },
+      token: {
+        kind: "secret",
+        set: false,
+        action: { kind: "replace", value: "t0k3n" },
+      },
       orgs: { kind: "list", value: ["example-org"] },
       project_ids: { kind: "list", value: ["4", "12"] },
       page_size: { kind: "number", value: "100" },
@@ -147,7 +166,11 @@ describe("patchFields", () => {
   it("keeps, replaces or clears a secret as the admin chose", () => {
     const drafts: Drafts = {
       ...initial,
-      token: { kind: "secret", set: true, action: { kind: "replace", value: "new" } },
+      token: {
+        kind: "secret",
+        set: true,
+        action: { kind: "replace", value: "new" },
+      },
       spare_token: { kind: "secret", set: true, action: { kind: "clear" } },
     };
 
@@ -160,7 +183,11 @@ describe("patchFields", () => {
   it("keeps a secret whose replacement is still empty", () => {
     const drafts: Drafts = {
       ...initial,
-      token: { kind: "secret", set: true, action: { kind: "replace", value: "" } },
+      token: {
+        kind: "secret",
+        set: true,
+        action: { kind: "replace", value: "" },
+      },
     };
 
     expect(patchFields(ENTRY, initial, drafts)).toEqual({});
@@ -191,11 +218,16 @@ describe("saveRefusal", () => {
       field_violations: [{ field: "Content-Type", description: "Wrong type." }],
     });
 
-    expect(saveRefusal(error, keys)).toEqual({ kind: "refused", detail: "Wrong type." });
+    expect(saveRefusal(error, keys)).toEqual({
+      kind: "refused",
+      detail: "Wrong type.",
+    });
   });
 
   it("tells a conflict by the service reason", () => {
-    expect(saveRefusal(problem(409, {}, "The name Example is in use."), keys)).toEqual({
+    expect(
+      saveRefusal(problem(409, {}, "The name Example is in use."), keys)
+    ).toEqual({
       kind: "refused",
       detail: "The name Example is in use.",
     });
@@ -207,6 +239,8 @@ describe("saveRefusal", () => {
 
   it("treats a server or network failure as a failure to retry", () => {
     expect(saveRefusal(problem(503, {}), keys)).toEqual({ kind: "failed" });
-    expect(saveRefusal(new TypeError("offline"), keys)).toEqual({ kind: "failed" });
+    expect(saveRefusal(new TypeError("offline"), keys)).toEqual({
+      kind: "failed",
+    });
   });
 });

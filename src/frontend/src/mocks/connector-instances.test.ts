@@ -2,7 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 vi.mock("@/api/fetch-with-auth", () => ({
   fetchWithAuth: (input: string, init?: RequestInit) =>
@@ -22,7 +31,10 @@ import { createConnectorInstanceMocks } from "./connector-instances";
 
 const realCatalog = JSON.parse(
   readFileSync(
-    join(__dirname, "../../../backend/services/connectors/connector-catalog.json"),
+    join(
+      __dirname,
+      "../../../backend/services/connectors/connector-catalog.json"
+    ),
     "utf8"
   )
 ) as { connectors: CatalogEntry[] };
@@ -42,7 +54,8 @@ async function refusal(promise: Promise<unknown>): Promise<ConnectorsApiError> {
     () => null,
     (caught: unknown) => caught
   );
-  if (!(error instanceof ConnectorsApiError)) throw new Error("expected a refusal");
+  if (!(error instanceof ConnectorsApiError))
+    throw new Error("expected a refusal");
   return error;
 }
 
@@ -59,9 +72,9 @@ describe("connector instance mocks", () => {
     for (const entry of catalog) {
       const real = realCatalog.connectors.find((r) => r.name === entry.name);
       expect(real, entry.name).toBeDefined();
-      expect(entry.fields.map((f) => [f.key, f.type, f.secret, f.required])).toEqual(
-        real?.fields.map((f) => [f.key, f.type, f.secret, f.required])
-      );
+      expect(
+        entry.fields.map((f) => [f.key, f.type, f.secret, f.required])
+      ).toEqual(real?.fields.map((f) => [f.key, f.type, f.secret, f.required]));
     }
   });
 
@@ -72,7 +85,9 @@ describe("connector instance mocks", () => {
       new Set(["pending", "configured", "failing"])
     );
     expect(instances.find((i) => i.state === "failing")?.reason).toBeTruthy();
-    expect(instances.some((i) => i.managed_by === "operator" && i.read_only)).toBe(true);
+    expect(
+      instances.some((i) => i.managed_by === "operator" && i.read_only)
+    ).toBe(true);
   });
 
   it("create a pending instance and show it in the list", async () => {
@@ -98,7 +113,10 @@ describe("connector instance mocks", () => {
       createConnectorInstance({
         connector: "github",
         display_name: "Example Lab",
-        fields: { github_organizations: ["example-org"], github_start_date: "2026-01-01" },
+        fields: {
+          github_organizations: ["example-org"],
+          github_start_date: "2026-01-01",
+        },
       })
     );
 
@@ -109,7 +127,11 @@ describe("connector instance mocks", () => {
   });
 
   it("refuse a second instance with the same name", async () => {
-    const body = { connector: "github", display_name: "Example Lab", fields: GITHUB_FIELDS };
+    const body = {
+      connector: "github",
+      display_name: "Example Lab",
+      fields: GITHUB_FIELDS,
+    };
     await createConnectorInstance(body);
 
     expect((await refusal(createConnectorInstance(body))).status).toBe(409);
@@ -120,7 +142,9 @@ describe("connector instance mocks", () => {
     if (!instance?.revision) throw new Error("no writable instance");
     await patchConnectorInstance(instance, { display_name: "Renamed" });
 
-    const error = await refusal(patchConnectorInstance(instance, { display_name: "Again" }));
+    const error = await refusal(
+      patchConnectorInstance(instance, { display_name: "Again" })
+    );
     expect(error.status).toBe(412);
   });
 
@@ -128,7 +152,9 @@ describe("connector instance mocks", () => {
     const operator = (await listConnectorInstances()).find((i) => i.read_only);
     if (!operator) throw new Error("no operator instance");
 
-    const error = await refusal(patchConnectorInstance(operator, { display_name: "Mine" }));
+    const error = await refusal(
+      patchConnectorInstance(operator, { display_name: "Mine" })
+    );
     expect(error.status).toBe(409);
   });
 
@@ -145,7 +171,10 @@ describe("connector instance mocks", () => {
     });
 
     const changed = await patchConnectorInstance(created, {
-      fields: { jira_email: "ops@example.com", jira_story_points_field_id: null },
+      fields: {
+        jira_email: "ops@example.com",
+        jira_story_points_field_id: null,
+      },
     });
 
     expect(changed.state).toBe("pending");
@@ -170,7 +199,10 @@ describe("connector instance mocks", () => {
     const ok = await createConnectorInstance({
       connector: "mock",
       display_name: "Example Good",
-      fields: { api_token: "example-token", base_url: "https://mock.example.com" },
+      fields: {
+        api_token: "example-token",
+        base_url: "https://mock.example.com",
+      },
     });
     const bad = await createConnectorInstance({
       connector: "mock",
@@ -181,7 +213,9 @@ describe("connector instance mocks", () => {
     mocks.finishChecks();
     const states = await listConnectorInstances();
 
-    expect(states.find((i) => i.source_id === ok.source_id)?.state).toBe("configured");
+    expect(states.find((i) => i.source_id === ok.source_id)?.state).toBe(
+      "configured"
+    );
     expect(states.find((i) => i.source_id === bad.source_id)).toMatchObject({
       state: "failing",
       reason: expect.any(String),

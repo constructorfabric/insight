@@ -1401,6 +1401,7 @@
       }
     },
     "manage": {
+      "title": "Connections",
       "add": "Add connector",
       "pick_title": "Add connector",
       "pick_description": "Pick the source to connect.",

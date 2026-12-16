@@ -27,7 +27,13 @@ vi.mock("@/components/portal/api-tokens-view", () => ({
 }));
 
 vi.mock("@/components/portal/connector-health", () => ({
-  ConnectorHealthPane: () => <div data-testid="connector-health-pane" />,
+  ConnectorHealthPane: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="connector-health-pane">{children}</div>
+  ),
+}));
+
+vi.mock("@/components/portal/connector-instances", () => ({
+  ConnectorInstances: () => <div data-testid="connector-instances" />,
 }));
 
 import { MANAGE_ITEMS as MANAGE_ITEMS_WITH_KEYS } from "@/lib/portal/nav-model";
@@ -74,6 +80,20 @@ describe("Manage · Connectors", () => {
     render(<ManageView item="connector-health" />);
 
     expect(screen.getByTestId("connector-health-pane")).toBeInTheDocument();
+  });
+
+  it("lets an admin add, change and remove connectors there", () => {
+    adminGate.value = { ...adminGate.value, isAdmin: true };
+    render(<ManageView item="connector-health" />);
+
+    expect(screen.getByTestId("connector-instances")).toBeInTheDocument();
+  });
+
+  it("shows a non-admin no connector actions", () => {
+    adminGate.value = { ...adminGate.value, isAdmin: false };
+    render(<ManageView item="connector-health" />);
+
+    expect(screen.queryByTestId("connector-instances")).not.toBeInTheDocument();
   });
 
   it("no longer offers the pane it replaced", () => {
