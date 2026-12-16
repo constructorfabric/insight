@@ -130,6 +130,10 @@ provision_access() {
 
   echo "=== Provisioning grafana access (SELECT-only role + grant-less user) (#2888) ==="
   bash "$SCRIPT_DIR/bootstrap-db/provision-grafana-access.sh"
+
+  # INVARIANT: after every service user above; the quota names only users that exist.
+  echo "=== Provisioning the per-tenant read quota (#4391) ==="
+  bash "$SCRIPT_DIR/bootstrap-db/provision-tenant-quota.sh"
 }
 
 if ch_provision_access; then

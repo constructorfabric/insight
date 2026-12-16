@@ -5,6 +5,7 @@ pub mod ddl;
 pub mod error;
 pub mod missing_relation;
 mod probe;
+pub mod quota;
 pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -16,6 +17,7 @@ pub use coordination::{DDL_TASK_TIMEOUT, InactiveReplicasPending, Unfinished};
 pub use ddl::{Ddl, TableSpec};
 pub use error::Error;
 pub use missing_relation::MissingRelation;
+pub use quota::QuotaExceeded;
 pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
 
@@ -23,6 +25,7 @@ use std::num::NonZeroU64;
 
 use clickhouse::Client as ChClient;
 use toolkit_security::SecurityContext;
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct Client {
@@ -71,6 +74,22 @@ impl Client {
     /// **Never** interpolate values into the SQL string.
     pub fn system_query(&self, sql: &str) -> clickhouse::query::Query {
         self.bounded(self.inner.query(sql))
+    }
+
+    /// Returns a statement no tenant filter bounds, whose usage counts against
+    /// `tenant`'s quota bucket. The statement itself must select `tenant`'s rows:
+    /// for a job that names its tenant without a caller's [`SecurityContext`],
+    /// or a read whose relations hold rows of no tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for the nil tenant: its usage would
+    /// land in the bucket of the whole service user.
+    pub fn tenant_query(&self, tenant: Uuid, sql: &str) -> Result<clickhouse::query::Query, Error> {
+        let scope = scope::TenantScope::named(tenant)?;
+        Ok(self
+            .system_query(sql)
+            .with_setting("quota_key", scope.quota_key()))
     }
 
     fn bounded(&self, mut q: clickhouse::query::Query) -> clickhouse::query::Query {

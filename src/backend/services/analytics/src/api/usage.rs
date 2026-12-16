@@ -97,6 +97,9 @@ fn admin_only() -> CanonicalError {
 }
 
 fn read_error(error: impl std::fmt::Display) -> CanonicalError {
+    if let Some(quota) = insight_clickhouse::QuotaExceeded::from_message(&error.to_string()) {
+        return insight_http_retry_after::quota_refusal("usage read", quota.retry_after());
+    }
     tracing::error!(error = %error, "usage summary query failed");
     CanonicalError::internal("failed to read usage").create()
 }

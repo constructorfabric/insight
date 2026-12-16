@@ -50,6 +50,7 @@ base64 = { workspace = true }
 # `Row` derive on the query row struct.
 insight-clickhouse = { workspace = true }
 insight-http-metrics = { workspace = true }
+insight-http-retry-after = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-migration = { workspace = true }

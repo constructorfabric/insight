@@ -31,7 +31,7 @@ fn caller() -> toolkit_security::SecurityContext {
 }
 
 async fn health(ch: &insight_clickhouse::Client) -> Result<LedgerFacts, insight_clickhouse::Error> {
-    read_health(ch, ch.scoped(&caller())?).await
+    read_health(ch.scoped(&caller())?).await
 }
 
 async fn syncs(

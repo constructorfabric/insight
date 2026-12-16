@@ -611,6 +611,9 @@ fn invalid(field: &str, message: &str) -> CanonicalError {
 }
 
 fn internal(error: &anyhow::Error, message: &str) -> CanonicalError {
+    if let Some(refusal) = super::error::quota_refusal(message, error) {
+        return refusal;
+    }
     tracing::error!(error = %error, "{message}");
     CanonicalError::internal(message).create()
 }

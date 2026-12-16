@@ -56,7 +56,7 @@ pub(crate) enum Error {
     #[error("schedule lock is busy")]
     LockBusy,
     #[error("sync history read failed")]
-    SyncHistory(#[from] clickhouse::error::Error),
+    SyncHistory(#[from] insight_clickhouse::Error),
     #[error("stored schedule is invalid")]
     StoredCrons(serde_json::Error),
     #[error("stored resource settings are invalid")]
