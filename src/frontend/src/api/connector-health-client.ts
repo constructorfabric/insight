@@ -136,12 +136,17 @@ export interface ConnectorResourceState {
 
 export interface ScheduleSuspension {
   manual: boolean;
-  technical: boolean;
-  tenant: boolean;
-  legacy: boolean;
   etag: string;
   pending: boolean;
 }
+
+export type PauseCause = "operator" | "upgrade" | "admin";
+
+export type InstanceStatus =
+  | { state: "checking" }
+  | { state: "working" }
+  | { state: "failing"; reason: string }
+  | { state: "paused"; cause: PauseCause };
 
 export interface ConnectorSchedule {
   resources?: ConnectorResourceState;
@@ -153,6 +158,7 @@ export interface ConnectorSchedule {
   live?: LiveSchedule | null;
   inherited?: InheritedSchedule | null;
   status: ScheduleStatus | null;
+  instance_status?: InstanceStatus | null;
   read_error?: string | null;
   pending_reason?: SchedulePendingReason | null;
   next_reconcile_at?: string | null;

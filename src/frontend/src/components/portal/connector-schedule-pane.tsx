@@ -174,6 +174,10 @@ export function ConnectorSchedulePane({
   const live = schedule ? schedule.live : row.schedule;
   const suspended = schedule?.live?.suspended;
   const pauseState = schedule?.suspension;
+  const pauseCause =
+    schedule?.instance_status?.state === "paused"
+      ? schedule.instance_status.cause
+      : null;
   const manualPaused = pauseState?.manual ?? suspended;
   const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
   const suspensionObserved =
@@ -279,8 +283,8 @@ export function ConnectorSchedulePane({
           </ConnectorScheduleHeader>
           {pauseState &&
             (pauseState.manual ||
-              pauseState.technical ||
-              pauseState.legacy ||
+              pauseCause === "upgrade" ||
+              pauseCause === "operator" ||
               pauseState.pending) && (
               <div
                 className="space-y-1 text-sm text-muted-foreground"
@@ -289,10 +293,10 @@ export function ConnectorSchedulePane({
                 {pauseState.manual && (
                   <p>{t("connectors.schedule.pause_manual")}</p>
                 )}
-                {pauseState.technical && (
+                {pauseCause === "upgrade" && (
                   <p>{t("connectors.schedule.pause_cutover")}</p>
                 )}
-                {pauseState.legacy && (
+                {pauseCause === "operator" && (
                   <p>{t("connectors.schedule.pause_legacy")}</p>
                 )}
                 {pauseState.pending && (

@@ -270,9 +270,6 @@ it("uses the stored acknowledgement while the cluster change is pending", async 
   const saved: api.ScheduleRead = observed(false, etag);
   saved.schedule.suspension = {
     manual: true,
-    technical: false,
-    tenant: false,
-    legacy: false,
     etag: '"suspend-saved"',
     pending: true,
   };

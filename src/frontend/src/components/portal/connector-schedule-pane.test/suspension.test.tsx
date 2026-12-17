@@ -95,15 +95,13 @@ it("shows a conflict even when the current job is already paused", () => {
   );
 });
 
-it("shows the saved manual choice separately from the effective technical pause", async () => {
+it("shows the saved manual choice separately from the effective upgrade pause", async () => {
   const paused = read();
   paused.schedule.live!.suspended = true;
   paused.schedule.status = "paused";
+  paused.schedule.instance_status = { state: "paused", cause: "upgrade" };
   paused.schedule.suspension = {
     manual: false,
-    technical: true,
-    tenant: false,
-    legacy: false,
     etag: '"suspend-manual-choice"',
     pending: true,
   };
@@ -118,4 +116,22 @@ it("shows the saved manual choice separately from the effective technical pause"
     suspended: true,
     etag: '"suspend-manual-choice"',
   });
+});
+
+it("names an operator pause and keeps the manual choice beside it", () => {
+  const paused = read();
+  paused.schedule.live!.suspended = true;
+  paused.schedule.status = "paused";
+  paused.schedule.instance_status = { state: "paused", cause: "operator" };
+  paused.schedule.suspension = {
+    manual: true,
+    etag: '"suspend-operator"',
+    pending: false,
+  };
+  mocks.query.data = paused;
+  render(pane());
+
+  expect(screen.getByText("An operator paused this schedule.")).toBeVisible();
+  expect(screen.getByText(/Manual pause is on/)).toBeVisible();
+  expect(screen.queryByText(/tenant migration is holding/)).toBeNull();
 });

@@ -48,9 +48,6 @@ export function createConnectorScheduleMocks(
         requested: null,
         suspension: {
           manual: false,
-          technical: false,
-          tenant: false,
-          legacy: false,
           etag: INITIAL_SUSPENSION_ETAG,
           pending: false,
         },
@@ -83,6 +80,9 @@ export function createConnectorScheduleMocks(
 
   function reply(state: ConnectorSchedule) {
     if (state.live?.suspended && !state.read_error) state.status = "paused";
+    state.instance_status = state.suspension?.manual
+      ? { state: "paused", cause: "admin" }
+      : { state: "working" };
     state.resources = {
       requested: {},
       live: state.live ? {} : null,
@@ -340,8 +340,7 @@ export function createConnectorScheduleMocks(
           state.suspension.manual = suspended;
           state.suspension.etag = `"suspend-${crypto.randomUUID()}"`;
         }
-        state.live.suspended =
-          suspended || state.suspension.technical || state.suspension.legacy;
+        state.live.suspended = suspended;
         state.live.suspension_etag = state.suspension.etag;
         state.live.observed_at = new Date().toISOString();
         suspensionChanges.add(key(connector, sourceId));
