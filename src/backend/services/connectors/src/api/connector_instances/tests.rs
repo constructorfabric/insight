@@ -340,6 +340,56 @@ async fn a_source_id_in_use_answers_409() -> R {
 }
 
 #[tokio::test]
+async fn two_creates_of_one_source_id_at_once_give_one_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let mut jira = github(Some("shared"));
+    jira["connector"] = json!("jira");
+    jira["fields"] = json!({
+        "jira_instance_url": "https://example.atlassian.net",
+        "jira_email": "user@example.com",
+        "jira_api_token": "example-jira-token",
+    });
+
+    let (first, second) = tokio::join!(
+        harness.create(TENANT_A, github(Some("shared"))),
+        harness.create(TENANT_A, jira),
+    );
+
+    let mut statuses = [first?.0, second?.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_never_takes_over_a_secret_that_has_its_name() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let operator = json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-c-{TENANT_A}-shared"),
+            "labels": {"app.kubernetes.io/part-of": "insight"},
+            "annotations": {"insight.cyberfabric.com/connector": "jira"}
+        },
+        "data": {"jira_api_token": base64(b"example-operator-token")}
+    });
+    harness.stub.put_secret(operator.clone()).await;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(secrets[0]["data"], operator["data"]);
+    assert_eq!(
+        secrets[0]["metadata"]["labels"],
+        operator["metadata"]["labels"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     harness

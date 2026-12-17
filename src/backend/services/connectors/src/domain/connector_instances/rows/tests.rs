@@ -32,6 +32,7 @@ fn github(
         .map_err(|v| format!("{v:?}"))?
         .encode();
     Ok(Stored {
+        name: format!("insight-c-example-{source_id}"),
         instance: Instance::parse("github", source_id)?,
         display_name: "Example".to_owned(),
         managed_by: ManagedBy::ConnectorsApi,

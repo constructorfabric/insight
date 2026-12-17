@@ -7,7 +7,7 @@ use crate::domain::connector_schedules::{Instance, Tenant};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StoreError {
-    #[error("another connector Secret has the name of this instance")]
+    #[error("another connector Secret has the tenant and the source id of this instance")]
     NameInUse,
     #[error("the connector Secret changed after it was read")]
     Stale,
@@ -19,6 +19,7 @@ pub(crate) enum StoreError {
 
 #[derive(Debug)]
 pub(crate) struct Stored {
+    pub(crate) name: String,
     pub(crate) instance: Instance,
     pub(crate) display_name: String,
     pub(crate) managed_by: ManagedBy,
@@ -56,12 +57,12 @@ pub(crate) trait ConnectorStore: Send + Sync + std::fmt::Debug {
 
     async fn create(&self, write: &Write<'_>) -> Result<Stored, StoreError>;
 
-    async fn update(&self, write: &Write<'_>, revision: &Revision) -> Result<Stored, StoreError>;
-
-    async fn delete(
+    async fn update(
         &self,
-        tenant: Tenant,
-        instance: &Instance,
+        name: &str,
+        write: &Write<'_>,
         revision: &Revision,
-    ) -> Result<(), StoreError>;
+    ) -> Result<Stored, StoreError>;
+
+    async fn delete(&self, name: &str, revision: &Revision) -> Result<(), StoreError>;
 }

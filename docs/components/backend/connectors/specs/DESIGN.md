@@ -596,8 +596,9 @@ comes from the session. An instance of another tenant answers 404. The full cont
 [management/SPEC.md](management/SPEC.md), sections 5 to 7.
 
 - **Store.** The `ConnectorStore` trait holds the instances. Its Kubernetes implementation writes the
-  Secret `insight-c-<tenant>-<connector>-<source_id>` in `connector_secrets_namespace`. Without a
-  cluster or a namespace, the routes answer 503.
+  Secret `insight-c-<tenant>-<source_id>` in `connector_secrets_namespace`. It finds the Secret of an
+  instance by its labels and annotations, not by its name. Without a cluster or a namespace, the
+  routes answer 503.
 - **Encoding.** The Secret data has the encoding that reconcile reads from operator Secrets: text as
   is, a number or a boolean as its text, and a list as JSON. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.

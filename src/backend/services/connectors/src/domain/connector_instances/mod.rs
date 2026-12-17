@@ -50,8 +50,6 @@ pub(crate) enum Error {
 pub(crate) enum Conflict {
     #[error("Another connector instance of this tenant uses this source id.")]
     SourceIdInUse,
-    #[error("Another connector instance of this tenant has the object names of this one.")]
-    NameInUse,
     #[error("The tenant has the largest number of connector instances it can have.")]
     Limit,
     #[error(
@@ -64,7 +62,6 @@ impl Conflict {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::SourceIdInUse => "SOURCE_ID_IN_USE",
-            Self::NameInUse => "NAME_IN_USE",
             Self::Limit => "INSTANCE_LIMIT",
             Self::ReadOnly => "READ_ONLY",
         }
@@ -85,7 +82,7 @@ pub(crate) struct Caller<'a> {
 impl From<StoreError> for Error {
     fn from(error: StoreError) -> Self {
         match error {
-            StoreError::NameInUse => Self::Conflict(Conflict::NameInUse),
+            StoreError::NameInUse => Self::Conflict(Conflict::SourceIdInUse),
             StoreError::Stale => Self::Stale,
             StoreError::NotFound => Self::NotFound,
             StoreError::Unavailable(_) => Self::Store(error),
@@ -126,7 +123,7 @@ pub(crate) async fn create(
     let existing = list(caller).await?;
     if existing
         .iter()
-        .any(|row| row.source_id == form.instance.source_id())
+        .any(|row| form.instance.matches(&row.connector, &row.source_id))
     {
         return Err(Conflict::SourceIdInUse.into());
     }
@@ -179,6 +176,7 @@ pub(crate) async fn update(
 
     let changed = store
         .update(
+            &stored.name,
             &Write {
                 tenant: caller.tenant,
                 instance,
@@ -201,8 +199,8 @@ pub(crate) async fn delete(
     revision: &Revision,
 ) -> Result<(), Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    editable(caller, store, instance).await?;
-    store.delete(caller.tenant, instance, revision).await?;
+    let (stored, _) = editable(caller, store, instance).await?;
+    store.delete(&stored.name, revision).await?;
     submit_run(caller, instance).await;
     Ok(())
 }

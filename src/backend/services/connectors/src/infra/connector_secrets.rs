@@ -46,12 +46,10 @@ impl KubernetesStore {
     }
 }
 
+// INVARIANT: one name for each tenant and source id, so Kubernetes refuses a
+// second instance with them in one atomic create.
 fn secret_name(tenant: Tenant, instance: &Instance) -> String {
-    format!(
-        "insight-c-{tenant}-{}-{}",
-        instance.connector(),
-        instance.source_id()
-    )
+    format!("insight-c-{tenant}-{}", instance.source_id())
 }
 
 pub(crate) fn secret(write: &Write<'_>) -> Secret {
@@ -125,6 +123,7 @@ fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
         .map(|(key, ByteString(bytes))| (key, bytes))
         .collect();
     Some(Stored {
+        name: metadata.name?,
         display_name: annotations
             .get(DISPLAY_NAME)
             .cloned()
@@ -206,20 +205,20 @@ impl ConnectorStore for KubernetesStore {
         readable(write.tenant, created)
     }
 
-    async fn update(&self, write: &Write<'_>, revision: &Revision) -> Result<Stored, StoreError> {
+    async fn update(
+        &self,
+        name: &str,
+        write: &Write<'_>,
+        revision: &Revision,
+    ) -> Result<Stored, StoreError> {
         let mut object = secret(write);
+        object.metadata.name = Some(name.to_owned());
         object.metadata.resource_version = Some(revision.as_str().to_owned());
-        let name = secret_name(write.tenant, write.instance);
-        let replaced = call(self.api.replace(&name, &post_params(), &object)).await?;
+        let replaced = call(self.api.replace(name, &post_params(), &object)).await?;
         readable(write.tenant, replaced)
     }
 
-    async fn delete(
-        &self,
-        tenant: Tenant,
-        instance: &Instance,
-        revision: &Revision,
-    ) -> Result<(), StoreError> {
+    async fn delete(&self, name: &str, revision: &Revision) -> Result<(), StoreError> {
         let params = DeleteParams {
             preconditions: Some(Preconditions {
                 resource_version: Some(revision.as_str().to_owned()),
@@ -227,7 +226,7 @@ impl ConnectorStore for KubernetesStore {
             }),
             ..DeleteParams::default()
         };
-        call(self.api.delete(&secret_name(tenant, instance), &params)).await?;
+        call(self.api.delete(name, &params)).await?;
         Ok(())
     }
 }

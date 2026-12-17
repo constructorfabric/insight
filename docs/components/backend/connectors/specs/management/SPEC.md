@@ -122,7 +122,7 @@ The service reaches the store through one interface (`ConnectorStore`: list, get
 ```mermaid
 classDiagram
     class ConnectorSecret {
-        name = insight-c-TENANT-CONNECTOR-SOURCE_ID
+        name = insight-c-TENANT-SOURCE_ID
         namespace = NAMESPACE-connector-secrets
         label part-of: insight
         label tenant: TENANT_UUID
@@ -150,6 +150,8 @@ classDiagram
 ```
 
 - The tenant is in the name and in a label, so two tenants never collide.
+- The name holds the tenant and the `source_id`, not the connector. So Kubernetes refuses a second Secret of one tenant and `source_id` in one atomic create, and the API answers 409. A create never replaces or takes over a Secret that exists.
+- The service finds the Secret of an instance by its labels and annotations, not by its name. An operator Secret keeps its name.
 - `resourceVersion` of the Secret is the instance revision and the API `ETag`.
 
 ### 5.3 Own namespace
