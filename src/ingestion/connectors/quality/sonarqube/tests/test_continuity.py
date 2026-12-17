@@ -8,11 +8,7 @@ from source_sonarqube.api import Client, Object, ReadError
 from source_sonarqube.snapshots import snapshots
 
 
-def test_replay_after_interrupted_delivery(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
-    requests_mock.get(
-        URL + "measures/component?component=file&metricKeys=quality_profiles",
-        json={"component": {"key": "file", "measures": []}},
-    )
+def test_replay_after_interrupted_delivery(client: Client, api: dict[str, Object]) -> None:
     state: dict[str, str] = {}
     stream = snapshots(client, state)
     delivered = list(islice(stream, 3))

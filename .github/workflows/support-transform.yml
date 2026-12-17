@@ -17,6 +17,8 @@ on:
       - src/ingestion/connectors/hr-directory/bamboohr/**
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
+      - src/ingestion/connectors/quality/sonarqube/**
+      - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/attribute_claims.sql
       - src/ingestion/dbt/macros/instance_incremental_watermark.sql
@@ -47,6 +49,8 @@ on:
       - src/ingestion/connectors/hr-directory/bamboohr/**
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
+      - src/ingestion/connectors/quality/sonarqube/**
+      - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/attribute_claims.sql
       - src/ingestion/dbt/macros/instance_incremental_watermark.sql
@@ -146,6 +150,15 @@ jobs:
         run: |
           set -euo pipefail
           "${VENV}/bin/pytest" -q --durations=10
+
+      - name: SonarQube staging tests
+        if: ${{ !cancelled() }}
+        working-directory: src/ingestion/dbt/tests/quality/transform
+        env:
+          DBT_EXECUTABLE: ${{ env.VENV }}/bin/dbt
+        run: |
+          set -euo pipefail
+          "${VENV}/bin/pytest" -q test_sonarqube_staging.py
 
       - name: Active Directory transformation tests
         if: ${{ !cancelled() }}

@@ -4,7 +4,7 @@ import pytest
 from airbyte_cdk.models import SyncMode
 from conftest import URL
 from requests_mock import Mocker
-from source_sonarqube.api import Client, Object, ReadError
+from source_sonarqube.api import Client, Object, Paging, ReadError
 from source_sonarqube.snapshots import snapshots
 from source_sonarqube.source import Snapshots
 
@@ -107,3 +107,66 @@ def test_other_branches_never_use_default_branch_blame(
     blame = next(r for r in records if r["record_type"] == "blame")
     assert blame["branch"] == "feature"
     assert json.loads(blame["metadata"])["scm"][0] == [1, "branch-author", "today", "older"]
+    for request in requests_mock.request_history:
+        if request.path.endswith(("/project_analyses/search", "/sources/lines")):
+            assert request.qs["branch"] == ["feature"]
+        if request.path.endswith("/sources/lines"):
+            assert request.qs["key"] == ["file"]
+
+
+@pytest.mark.parametrize("path", ["components/tree", "measures/component_tree"])
+def test_overlapping_pages_abort_before_delivery_and_allow_retry(
+    client: Client, api: dict[str, Object], requests_mock: Mocker, path: str
+) -> None:
+    file = api[path]["components"][-1]
+    for index in (1, 2):
+        paging = Paging(pageIndex=index, pageSize=1, total=2)
+        requests_mock.get(URL + f"{path}?p={index}", json={"paging": paging.model_dump(), "components": [file]})
+
+    state = {'["sample", "main"]': "a"}
+    emitted = []
+    with pytest.raises(ReadError, match="Duplicate component"):
+        emitted.extend(snapshots(client, state))
+    assert not emitted
+    assert state == {'["sample", "main"]': "a"}
+
+    requests_mock.get(URL + path, json=api[path])
+    retry = list(snapshots(client, state))
+    assert retry[-1]["record_type"] == "complete"
+    assert json.loads(retry[-1]["metadata"])["records"] == len({row["unique_key"] for row in retry[:-1]})
+    assert state == {'["sample", "main"]': "b"}
+
+
+def test_checkpoints_are_independent_per_project_and_branch(
+    client: Client, api: dict[str, Object], requests_mock: Mocker
+) -> None:
+    projects = api["components/search"]
+    projects["components"].append({"key": "other"})
+    projects["paging"]["total"] = 2
+    requests_mock.get(URL + "components/search", json=projects)
+    branches = [{"name": "main", "isMain": True}, {"name": "feature", "isMain": False}]
+    requests_mock.get(URL + "project_branches/list", json={"branches": branches})
+    state = {'["sample", "main"]': "b"}
+    records = list(snapshots(client, state))
+    expected = {("other", "feature"), ("other", "main"), ("sample", "feature")}
+    assert {(r["project_key"], r["branch"]) for r in records if r["record_type"] == "complete"} == expected
+    assert state == {json.dumps(pair): "b" for pair in expected | {("sample", "main")}}
+    assert not list(snapshots(client, state))
+
+
+def test_conflicting_blame_aborts_snapshot(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
+    binding = api["sources/scm"]
+    binding["scm"][0][3] = "conflicting"
+    requests_mock.get(URL + "sources/scm?from=1", json=binding)
+    state = {}
+    with pytest.raises(ReadError, match="revisions differ"):
+        list(snapshots(client, state))
+    assert not state
+
+
+def test_line_hits_keep_their_count(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
+    page = api["sources/lines"]
+    page["sources"][1]["lineHits"] = 17
+    requests_mock.get(URL + "sources/lines?from=1", json=page)
+    lines = [json.loads(r["metadata"]) for r in snapshots(client, {}) if r["record_type"] == "coverage"]
+    assert [line.get("lineHits") for line in lines] == [None, 17, 1]

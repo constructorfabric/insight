@@ -2,10 +2,11 @@ import logging
 from unittest.mock import Mock
 
 import pytest
+import requests
 from conftest import URL
 from jsonschema import ValidationError, validate
 from requests_mock import Mocker
-from source_sonarqube.api import Client
+from source_sonarqube.api import Client, ReadError
 from source_sonarqube.source import SonarQube
 
 
@@ -65,3 +66,31 @@ def test_streams_and_retries_share_one_limit(
     streams[0].client.get("components/search")
     assert now == pytest.approx(7.75)
     assert requests_mock.call_count == 6
+
+
+def test_timeouts_back_off_and_retry_after_is_capped(
+    client: Client, requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waits = []
+    monkeypatch.setattr("source_sonarqube.api.sleep", waits.append)
+    requests_mock.get(
+        URL + "metrics/search",
+        [
+            {"exc": requests.Timeout},
+            {"status_code": 429, "headers": {"Retry-After": "3600"}},
+            {"json": {"metrics": []}},
+        ],
+    )
+    assert client.get("metrics/search") == {"metrics": []}
+    assert waits == [1, 30]
+
+
+def test_response_limit_applies_across_chunks(
+    client: Client, requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("source_sonarqube.api.MAX_BYTES", 65536)
+    body = b"{}".ljust(65536)
+    requests_mock.get(URL + "metrics/search", [{"content": body}, {"content": body + b" "}])
+    assert client.get("metrics/search") == {}
+    with pytest.raises(ReadError, match="page limit"):
+        client.get("metrics/search")

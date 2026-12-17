@@ -31,6 +31,10 @@ def api(requests_mock: Mocker) -> dict[str, Object]:
     for path, body in data.items():
         requests_mock.get(URL + path, json=body)
     requests_mock.get(URL + "rules/search?activation=true", json=data["rules/active"])
+    requests_mock.get(
+        URL + "measures/component?component=file&metricKeys=quality_profiles",
+        json={"component": {"key": "file", "measures": []}},
+    )
     requests_mock.get(URL + "sources/lines?from=3", json=data["sources/lines-next"])
     requests_mock.get(URL + "sources/scm?from=3", json=data["sources/scm-next"])
     return data

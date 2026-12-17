@@ -51,7 +51,7 @@ def profile_details(root: Scope, profile: Object) -> Iterator[Record]:
 
 
 def project_list(client: Client) -> Iterator[Object]:
-    yield from client.items("components/search", "components", qualifiers="TRK")
+    yield from client.components("components/search", qualifiers="TRK")
 
 
 def branches(project: Scope) -> list[Object]:
@@ -236,8 +236,8 @@ def current_inventory(scope: Scope, metrics: list[str]) -> Iterator[Record]:
     except Unavailable as exc:
         yield scope.unavailable(exc)
     try:
-        for component in scope.client.items(
-            "components/tree", "components", component=scope.project, strategy="all", **scope.params
+        for component in scope.client.components(
+            "components/tree", component=scope.project, strategy="all", **scope.params
         ):
             file = key(component)
             yield scope.record("component", component, file=file)

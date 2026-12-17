@@ -183,3 +183,12 @@ class Client:
             total = paging.paging.total if paging.paging else paging.total
         if seen != total:
             raise ReadError(f"Incomplete results for {path}")
+
+    def components(self, path: str, **params: str | int) -> Iterator[Object]:
+        seen: set[str] = set()
+        for component in self.items(path, "components", **params):
+            identifier = key(component)
+            if identifier in seen:
+                raise ReadError(f"Duplicate component in {path}")
+            seen.add(identifier)
+            yield component

@@ -8,7 +8,7 @@ from conftest import TENANT, URL
 from pydantic import HttpUrl
 from requests_mock import Mocker
 from source_sonarqube.api import Client, Object, Page, Paging, ReadError
-from source_sonarqube.projects import catalogue, projects
+from source_sonarqube.projects import catalogue, projects, search
 from source_sonarqube.records import Scope
 from source_sonarqube.source import SonarQube
 
@@ -173,8 +173,6 @@ def test_pages_reach_partial_page_beyond_100000(client: Client, monkeypatch: pyt
 def test_large_search_reads_keys_then_fetches_full_details(
     client: Client, api: dict[str, Object], requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch, group: str
 ) -> None:
-    from source_sonarqube.projects import search
-
     monkeypatch.setattr("source_sonarqube.projects.SEARCH_LIMIT", 0)
     body = api[group + "/search"]
     requests_mock.get(URL + group + "/list", json=body)
@@ -197,3 +195,34 @@ def test_inaccessible_details_do_not_replace_known_rule(
     records = list(catalogue(client))
     assert len([r for r in records if r["record_type"] == "rule"]) == 1
     assert any(r["record_type"] == "rule_summary" for r in records)
+
+
+def test_items_reject_a_short_page_with_unchanged_total(client: Client, requests_mock: Mocker) -> None:
+    for index in (1, 2):
+        page = Page(p=index, ps=2, total=3).model_dump(exclude_none=True)
+        requests_mock.get(URL + f"metrics/search?p={index}", json=page | {"metrics": [{"key": str(index)}]})
+    with pytest.raises(ReadError, match="Incomplete results"):
+        list(client.items("metrics/search", "metrics"))
+
+
+def test_large_search_reads_all_pages_and_checks_detail_keys(
+    client: Client, requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("source_sonarqube.projects.SEARCH_LIMIT", 100)
+    scope = Scope(client, "sample")
+    issues = [{"key": str(i)} for i in range(101)]
+    path = URL + "issues/search"
+    requests_mock.get(path, json=Page(p=1, ps=100, total=101).model_dump(exclude_none=True))
+    requests_mock.get(URL + "issues/list?p=1", json={"issues": issues[:100]})
+    requests_mock.get(URL + "issues/list?p=2", json={"issues": issues[100:]})
+    for start in range(0, len(issues), 50):
+        batch = issues[start : start + 50]
+        keys = ",".join(issue["key"] for issue in batch)
+        page = Page(p=1, ps=100, total=len(batch)).model_dump(exclude_none=True)
+        requests_mock.get(path + "?issues=" + keys, json=page | {"issues": batch})
+    assert list(search(scope, "issues")) == issues
+
+    wrong = Page(p=1, ps=100, total=1).model_dump(exclude_none=True)
+    requests_mock.get(path + "?issues=100", json=wrong | {"issues": [{"key": "other"}]})
+    with pytest.raises(ReadError, match="Incomplete issues details"):
+        list(search(scope, "issues"))

@@ -85,9 +85,8 @@ def snapshot_rows(scope: Scope, metrics: list[Object]) -> Iterator[Record]:
     lengths: dict[str, int] = {}
     yield from current_measures(scope, bulk + single)
     for batch in batched(bulk, 15):
-        components = scope.client.items(
+        components = scope.client.components(
             "measures/component_tree",
-            "components",
             component=scope.project,
             qualifiers="FIL",
             strategy="all",
@@ -99,8 +98,8 @@ def snapshot_rows(scope: Scope, metrics: list[Object]) -> Iterator[Record]:
                 if key(measure, "metric") == "lines" and measure.get("value") is not None:
                     lengths[key(component)] = parse(LENGTH, measure["value"])
                 yield scope.record("measure", measure, key(measure, "metric"), file=key(component))
-    for component in scope.client.items(
-        "components/tree", "components", component=scope.project, strategy="all", **scope.params
+    for component in scope.client.components(
+        "components/tree", component=scope.project, strategy="all", **scope.params
     ):
         file = key(component)
         yield scope.record("component", component, file=file)
