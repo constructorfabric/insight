@@ -30,6 +30,10 @@ from insight_stand import (
 from . import scratch
 from .operations import deployed_operations
 from .schemas import CustomMetric
+from .v3.personal_lines import (  # noqa: F401  (fixtures for v3/ and tenancy/)
+    personal_lines,
+    personal_metric,
+)
 
 #: Written beside the coverage ledger at session end (see the root conftest for
 #: the ledger itself). The gate compares the two, so it needs no import from

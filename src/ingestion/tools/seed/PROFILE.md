@@ -17,7 +17,7 @@ builder that writes `manifest.json`, so the two cannot disagree.
 | realm | `insight` |
 | anchor_date | `2026-06-30` |
 | data_window | `2026-05-02..2026-06-30` |
-| seed_revision | `1f36929baa27ef81` |
+| seed_revision | `4a3ec3f71d63aabd` |
 | manifest_version | 2 |
 
 `anchor_date` is the last day carrying seeded activity. It is resolved
@@ -29,10 +29,12 @@ page was rendered against, not necessarily the one on your stand.
 
 ## Roster
 
-27 people, all but one in the default tenant. The
-exception is `other_tenant_lead`, who exists ONLY so cross-tenant refusal
-has a caller to refuse — no team, no org-chart edge, no activity, so they
-cannot appear in another persona's subtree or move a metric.
+28 people who sign in. Two are in the second tenant.
+`other_tenant_lead` has no team, no org-chart edge and no activity: the
+product must refuse it. `other_tenant_reader` is the lead above the
+8 twins of the second tenant. A twin has the email
+and the connector sources of a demo person, but its own person ID and
+activity. Twins do not sign in, so they are not in this table.
 
 `uuid` is both the Keycloak user id and the
 `identity.persons` person id, so a login and an API row refer to the same
@@ -67,6 +69,7 @@ person.
 | `email_support_05@company.nonpresent` | Wren Keir | support | ic | insight-member | `bbbbbbbb-0000-0000-0000-000000040005` |
 | `email_admin_operator@company.nonpresent` | Beau Lowe | — | admin | insight-admin | `cccccccc-0000-0000-0000-000000000001` |
 | `email_other_tenant_lead@company.nonpresent` | Vera Kovac | — | lead | insight-lead | `dddddddd-0000-0000-0000-000000000001` |
+| `email_other_tenant_reader@company.nonpresent` | Ivo Marek | — | lead | insight-lead | `dddddddd-0000-0000-0000-000000000002` |
 
 No password appears here or in `manifest.json`. Personas are referenced
 by identity; the shared local login secret lives in the compose env and
@@ -87,6 +90,7 @@ renaming one breaks every test that declares it.
 | `hr_ic` | `email_hr_01@company.nonpresent` | hr | ic | `bbbbbbbb-0000-0000-0000-000000030001` |
 | `hr_lead` | `email_hr_lead@company.nonpresent` | hr | lead | `aaaaaaaa-0000-0000-0000-000000000030` |
 | `other_tenant_lead` | `email_other_tenant_lead@company.nonpresent` | — | lead | `dddddddd-0000-0000-0000-000000000001` |
+| `other_tenant_reader` | `email_other_tenant_reader@company.nonpresent` | — | lead | `dddddddd-0000-0000-0000-000000000002` |
 | `sales_ic` | `email_sales_01@company.nonpresent` | sales | ic | `bbbbbbbb-0000-0000-0000-000000020001` |
 | `sales_lead` | `email_sales_lead@company.nonpresent` | sales | lead | `aaaaaaaa-0000-0000-0000-000000000020` |
 | `support_ic` | `email_support_01@company.nonpresent` | support | ic | `bbbbbbbb-0000-0000-0000-000000040001` |
@@ -106,6 +110,7 @@ renaming one breaks every test that declares it.
 | `portal_widgets` | yes |
 | `service_principals` | yes |
 | `sql_api` | no |
+| `v3_core` | yes |
 
 `ingestion: no` — compose seeds the silver and gold layers directly; no
 connector runs, so the ingestion path is not exercised on this stand.

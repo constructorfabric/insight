@@ -346,13 +346,19 @@ it":
   every response and gates the ledger against the committed OpenAPI document, so a
   route that gains a status code no test exercises is reported. `api/operations.py`
   remains the catalogue of the surface and is kept honest by hand.
-- **Cross-tenant refusal.** Covered on compose, and only there: the second
-  tenant's caller is a fixture the seed writes when
-  `SEED_CROSS_TENANT_FIXTURE` is on, which `docker-compose.yml` sets. A cluster
-  stand has one tenant (`tenants[]` of the chart), so the second-tenant persona
-  has no realm to sign in to, and `seed-stand.sh` refuses `--cross-tenant`. The
-  seed's manifest then omits `other_tenant_lead`, so tests that declare
-  `requires_seed("other_tenant_lead")` skip rather than fail.
+- **Cross-tenant isolation.** Covered on compose, and only there. The seed
+  writes the second tenant when `SEED_CROSS_TENANT_FIXTURE` is on, which
+  `docker-compose.yml` sets. The second tenant holds:
+  - `other_tenant_lead`, a caller with no role that the product must refuse;
+  - twins of the demo leads and of one IC per team, with the same emails and
+    connector sources, but their own person IDs and activity;
+  - `other_tenant_reader`, the lead above every twin.
+
+  `api/tenancy/` asserts that each tenant resolves, sees and counts only its
+  own persons. A cluster stand has one tenant (`tenants[]` of the chart), so
+  the second-tenant personas have no realm to sign in to, and `seed-stand.sh`
+  refuses `--cross-tenant`. The manifest then omits these fixtures, and the
+  tests that declare them skip.
 - **JWT verification** — an expired token, a wrong audience, an untrusted
   issuer, a signature from a key the JWKS never published. Minting tokens is
   ruled out here by design (see `../lib/insight_stand/session.py`): this suite

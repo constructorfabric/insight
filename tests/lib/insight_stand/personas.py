@@ -74,10 +74,12 @@ OPERATOR_PERSON_ROLE: Final[str] = "admin"
 #: The manifest fixture name for that account.
 ADMIN_OPERATOR_FIXTURE: Final[str] = "admin_operator"
 
-#: The manifest fixture name for the second tenant's only person. Their whole
-#: purpose is to be a caller the product refuses, so they hold no role, no team
-#: and no org-chart edge — see `src/ingestion/tools/seed/profiles.py::build_other_tenant_roster`.
+#: The second tenant's caller the product refuses: no role, no team, no
+#: org-chart edge. See `src/ingestion/tools/seed/insight_seed/profiles.py`.
 OTHER_TENANT_FIXTURE: Final[str] = "other_tenant_lead"
+
+#: The second tenant's lead above every twin: it reads that tenant's own data.
+OTHER_TENANT_READER_FIXTURE: Final[str] = "other_tenant_reader"
 
 
 def realm_export_path() -> Path:
@@ -351,6 +353,7 @@ __all__: Sequence[str] = (
     "MEMBER_ROLE",
     "OPERATOR_PERSON_ROLE",
     "OTHER_TENANT_FIXTURE",
+    "OTHER_TENANT_READER_FIXTURE",
     "PASSWORD_ENV",
     "REALM_EXPORT_PATH",
     "ROLE_TO_REALM_ROLES",

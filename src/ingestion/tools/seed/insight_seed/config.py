@@ -211,11 +211,11 @@ def parse_flag(env: Mapping[str, str], name: str, *, default: bool) -> bool:
 
 
 def cross_tenant_fixture_enabled(env: Mapping[str, str]) -> bool:
-    """Whether to write the second tenant's cross-tenant refusal fixture.
+    """Whether to write the second tenant: its caller and the twins.
 
     On by default, because the compose stand's test suite asserts against it. A
-    cluster stand turns it off: the fixture trips identity-resolution's
-    tenant-mismatch guard, which then aborts every scheduled projection run.
+    cluster stand turns it off: its chart has one tenant, so the caller has no
+    realm to sign in to.
     """
     return parse_flag(env, CROSS_TENANT_FIXTURE_ENV, default=True)
 

@@ -873,7 +873,9 @@ def seed_field_value_map(
                         source_key,
                         epoch,
                         now,
-                        deterministic_uuid("task.fieldvaluemap", src_id, field, source_key),
+                        deterministic_uuid(
+                            "task.fieldvaluemap", tenant_uuid, src_id, field, source_key
+                        ),
                         kind,
                         name,
                         0,
@@ -923,7 +925,7 @@ def seed_field_value_defaults(
                     field,
                     epoch,
                     now,
-                    deterministic_uuid("task.fieldvaluedefault", src_id, field),
+                    deterministic_uuid("task.fieldvaluedefault", tenant_uuid, src_id, field),
                     "unknown",
                     0,
                     "",

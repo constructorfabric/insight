@@ -991,9 +991,9 @@ services:
       MARIADB_V3_DB: "${MARIADB_V3_DB:-insight_v3}"
       # This stack always runs insight-v3-core.
       SEED_V3_CORE: "1"
-      # The second-tenant refusal fixture. ON here because tests/stand asserts
-      # cross-tenant refusal against it; a cluster stand turns it off, where a
-      # second tenant would abort identity-resolution's scheduled projection.
+      # The second tenant: a caller that must be refused, and twins that share
+      # emails and connector sources with demo persons. tests/stand reads both.
+      # A cluster stand turns it off: its chart has one tenant and one realm.
       SEED_CROSS_TENANT_FIXTURE: "${SEED_CROSS_TENANT_FIXTURE:-1}"
       # INVARIANT: set this flag only on a stand that holds the schedule fixture.
       # `dev-compose.sh test-stand up` inserts the fixture and sets the flag.

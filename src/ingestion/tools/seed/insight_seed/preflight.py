@@ -65,6 +65,7 @@ from .config import (
     EnvContractError,
     MariaDb,
 )
+from .profiles import seeded_tenants
 
 LOG = logging.getLogger("seed.preflight")
 
@@ -245,7 +246,9 @@ TENANT_COLUMNS = ("insight_tenant_id",)
 _IDENTIFIER = re.compile(r"^[a-z0-9_]+$")
 
 
-def foreign_silver_problem(rows: int, tables: Sequence[tuple[str, int]], tenant: str) -> str:
+def foreign_silver_problem(
+    rows: int, tables: Sequence[tuple[str, int]], tenants: Sequence[str]
+) -> str:
     """The message for reset targets holding another tenant's rows.
 
     The silver step TRUNCATEs before it inserts — a reset, not a merge, and not
@@ -255,7 +258,7 @@ def foreign_silver_problem(rows: int, tables: Sequence[tuple[str, int]], tenant:
     """
     worst = ", ".join(f"{name} ({count})" for name, count in tables)
     return (
-        f"the silver step clears {rows} row(s) belonging to another tenant than {tenant} "
+        f"the silver step clears {rows} row(s) of tenants other than {', '.join(tenants)} "
         f"({worst}). It TRUNCATEs every table it writes, so those rows would be destroyed. "
         f"Seed a stand of your own, or set {config.FORCE_ENV}=1 to clear them deliberately."
     )
@@ -285,7 +288,7 @@ def _tenant_columns(client: object) -> dict[tuple[str, str], str]:
 
 
 def _foreign_silver_rows(
-    client: object, tenant: str, *, limit: int = 4
+    client: object, tenants: Sequence[str], *, limit: int = 4
 ) -> tuple[int, list[tuple[str, int]], list[tuple[str, str]]]:
     """Foreign rows in the reset surface, plus the targets that cannot be judged.
 
@@ -307,7 +310,7 @@ def _foreign_silver_rows(
     # somebody else's and refuse every re-seed of a stand it seeded itself.
     parts = [
         f"SELECT '{schema}.{table}' AS tbl, count() AS n FROM `{schema}`.`{table}` "
-        f"WHERE `{column}` IS NOT NULL AND `{column}` != {{tenant:String}}"
+        f"WHERE `{column}` IS NOT NULL AND `{column}` NOT IN {{tenants:Array(String)}}"
         for (schema, table), column in sorted(tenant_column.items())
         if _IDENTIFIER.match(schema) and _IDENTIFIER.match(table) and _IDENTIFIER.match(column)
     ]
@@ -316,7 +319,7 @@ def _foreign_silver_rows(
 
     result = client.query(  # type: ignore[attr-defined]
         f"SELECT tbl, n FROM ({' UNION ALL '.join(parts)}) WHERE n > 0 ORDER BY n DESC",
-        parameters={"tenant": tenant},
+        parameters={"tenants": list(tenants)},
     )
     rows = [(str(row[0]), int(row[1])) for row in result.result_rows]
     return sum(count for _, count in rows), rows[:limit], unattributable
@@ -372,7 +375,9 @@ def _reset_surface_rows(client: object) -> int:
     return int(rows[0][0]) if rows and rows[0][0] is not None else 0
 
 
-def _check_clickhouse(target: ClickHouse, scripts: Path, tenant: str, *, force: bool) -> list[str]:
+def _check_clickhouse(
+    target: ClickHouse, scripts: Path, tenants: Sequence[str], *, force: bool
+) -> list[str]:
     problems: list[str] = []
 
     # Imported here, not at module scope: the identity step alone must not need
@@ -398,7 +403,7 @@ def _check_clickhouse(target: ClickHouse, scripts: Path, tenant: str, *, force: 
             LOG.warning("%s=1: skipping the foreign-silver-rows check", config.FORCE_ENV)
         else:
             try:
-                rows, worst, unattributable = _foreign_silver_rows(client, tenant)
+                rows, worst, unattributable = _foreign_silver_rows(client, tenants)
             except Exception as exc:
                 # A guard that cannot run is not a guard that passed. The fresh
                 # stand needs no tolerance here — `system.columns` answers with
@@ -412,7 +417,7 @@ def _check_clickhouse(target: ClickHouse, scripts: Path, tenant: str, *, force: 
                     f"{config.FORCE_ENV}=1 proceeds anyway."
                 )
             if rows:
-                problems.append(foreign_silver_problem(rows, worst, tenant))
+                problems.append(foreign_silver_problem(rows, worst, tenants))
             if not problems:
                 # Visible even on a clean pass: this is the one step that
                 # destroys, and an operator should be told what it is about to
@@ -421,9 +426,9 @@ def _check_clickhouse(target: ClickHouse, scripts: Path, tenant: str, *, force: 
                 if total:
                     LOG.warning(
                         "the silver step clears %d row(s) across the tables it writes; "
-                        "all of them belong to tenant %s or carry no tenant",
+                        "all of them belong to tenants %s or carry no tenant",
                         total,
-                        tenant,
+                        ", ".join(tenants),
                     )
             if unattributable:
                 # Said out loud rather than silently ignored: these targets are
@@ -534,7 +539,7 @@ def check(env: dict[str, str] | None = None, steps: Iterable[str] = STEPS) -> No
         problems += _check_clickhouse(
             config.parse_clickhouse(environ),
             _ingestion_scripts_dir(),
-            tenant,
+            seeded_tenants(environ),
             force=config.force_enabled(environ),
         )
 
