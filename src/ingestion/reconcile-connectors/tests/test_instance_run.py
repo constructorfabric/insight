@@ -196,6 +196,23 @@ def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, v
     assert calls == ["CHECK", "LOCK", "SUSPEND", f"RESULT 4711 check_failed {reason}", "UNLOCK"]
 
 
+@pytest.mark.parametrize(
+    ("stub", "calls"),
+    [
+        ('reconcile_sources() { calls "SOURCE"; return 3; }', ["CHECK", "LOCK", "LIFT", "SOURCE", "UNLOCK"]),
+        (
+            'reconcile_connections() { calls "CONNECTION"; return 3; }',
+            ["CHECK", "LOCK", "LIFT", "SOURCE", "CONNECTION", "UNLOCK"],
+        ),
+    ],
+    ids=["source-step", "connection-step"],
+)
+def test_a_busy_shared_object_lock_records_no_result_and_does_not_suspend(run: Run, stub: str, calls: list[str]) -> None:
+    code, made = run(stubs=stub)
+
+    assert (code, made) == (0, calls)
+
+
 TYPED_SPEC = {"page_size": {"type": "integer"}, "dry_run": {"type": "boolean"}, "org": {"type": "string"}}
 SENT_CONFIG = """
 ab_check_source() { calls "CHECK $(jq -c '{page_size, dry_run, org}' "$3")"; cat "$STATE/verdict"; }

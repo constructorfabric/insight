@@ -193,7 +193,8 @@ ab__curl() {
 ab__destination_write() {
   local operation="$1" destination="$2" body="$3" token response="" status transfer=0
   if token="$(ab__token_for_request)"; then
-    response="$(ab__curl POST "/api/v1/destinations/${operation}" "${body}" $'\n%{http_code}' "${token}")" || transfer=$?
+    response="$(ab__curl POST "/api/v1/destinations/${operation}" "${body}" $'\n%{http_code}' "${token}" \
+      "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || transfer=$?
   fi
 
   status="${response##*$'\n'}"
@@ -277,12 +278,12 @@ print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
 }
 
 # ---------------------------------------------------------------------------
-# ab_workspace_id — return the single workspace id; assert exactly one.
+# ab_workspace_id [max_time_secs] — return the single workspace id; assert exactly one.
 # ---------------------------------------------------------------------------
 ab_workspace_id() {
   local resp
   resp="$(ab__curl POST /api/v1/workspaces/list_by_organization_id \
-    '{"organizationId":"00000000-0000-0000-0000-000000000000"}')"
+    '{"organizationId":"00000000-0000-0000-0000-000000000000"}' "" "" "${1:-}")"
   printf '%s' "${resp}" | python3 -c '
 import sys, json
 ws = json.load(sys.stdin).get("workspaces", [])
@@ -863,20 +864,23 @@ ab_destination_version() {
 # when its stored connectionConfiguration differs. Airbyte lists a secret as
 # "**********". A dedicated sync account uses the Secret revision to detect drift.
 # Other masked values are skipped. One decision line goes to stderr per call.
+# Each call has a time limit, because the caller holds the shared lock of the
+# destination.
 # ---------------------------------------------------------------------------
+AB_DESTINATION_CALL_TIMEOUT_SECS=60
 ab_ensure_destination() {
   local name="$1"
   local definition_id="$2"
   local config_json="$3"
   local workspace_id
-  workspace_id="$(ab_workspace_id)" || return 1
+  workspace_id="$(ab_workspace_id "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || return 1
 
   local list_resp found
   list_resp="$(ab__curl POST /api/v1/destinations/list \
-    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")")" || return 1
+    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")" "" "" "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || return 1
   # "<destinationId>\t<drifted keys>" for the named destination, or nothing.
   found="$(printf '%s\0%s' "$config_json" "$list_resp" \
-    | python3 "${_AIRBYTE_PY_DIR}/destination_credentials.py" drift "${name}")" || return $?
+    | python3 "${_AIRBYTE_PY_DIR}/destination_credentials.py" drift "${name}")" || return 1
 
   local body resp dest_id
   if [[ -n "${found}" ]]; then

@@ -152,11 +152,16 @@ reconcile_resolve_destination_id() {
       return 1
     fi
 
+    local ensure_rc=0
     dest_id="$(reconcile_with_object_lock "destination/${dest_name}" \
-      ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || {
+      ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || ensure_rc=$?
+    if [[ "${ensure_rc}" -eq 3 ]]; then
+      reconcile__log INFO "${subject}" "The lock of destination ${dest_name} is busy. The next tick reconciles it."
+      return 3
+    elif [[ "${ensure_rc}" -ne 0 ]]; then
       reconcile__log ERROR "${subject}" "ab_ensure_destination failed for ${dest_name}"
       return 1
-    }
+    fi
     if [[ -z "${dest_id}" ]]; then
       reconcile__log ERROR "${subject}" "ab_ensure_destination returned empty id for ${dest_name}"
       return 1
@@ -904,10 +909,13 @@ for s in listed:
         reconcile__log CHANGE "${connector_name}" \
           "would recreate source ${source_id} (config change is breaking — state preserved across recreate)"
       else
-        local recreate_result new_src_id
-        if ! recreate_result="$(reconcile_recreate_with_state "" "${source_id}" "${definition_id}" \
+        local recreate_result new_src_id recreate_rc=0
+        recreate_result="$(reconcile_recreate_with_state "" "${source_id}" "${definition_id}" \
               "${expected_source_name}" "${target_cfg_json}" "${secret_cfg_hash}" \
-              "${connector_name}" "${namespace_format}")"; then
+              "${connector_name}" "${namespace_format}")" || recreate_rc=$?
+        if [[ "${recreate_rc}" -eq 3 ]]; then
+          return 3
+        elif [[ "${recreate_rc}" -ne 0 ]]; then
           reconcile__log ERROR "${connector_name}" \
             "reconcile_recreate_with_state failed for source ${source_id}"
           return 1
@@ -1055,9 +1063,7 @@ reconcile_connections() {
       return 0
     fi
     local destination_id
-    if ! destination_id="$(reconcile_resolve_destination_id "${connector_name}")"; then
-      return 1
-    fi
+    destination_id="$(reconcile_resolve_destination_id "${connector_name}")" || return
     local discover_json sync_catalog source_catalog_id
     # disable_cache=true: bootstrap discover for a source whose definition may
     # have just been (re)created at a new image. Avoid a stale cached catalog.
@@ -1419,9 +1425,7 @@ reconcile_recreate_with_state() {
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
 
   local destination_id
-  if ! destination_id="$(reconcile_resolve_destination_id "${connector_name}")"; then
-    return 1
-  fi
+  destination_id="$(reconcile_resolve_destination_id "${connector_name}")" || return
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
@@ -1877,6 +1881,10 @@ _reconcile_one_connector() {
   _reconcile_provision_instance "${name}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" "${ns_format}" \
     "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
     "${data_changed}" "${opt_no_sync_trigger}" "${expected_source_name}" "${source_cfg_json}" || rc=$?
+  if [[ "${rc}" -eq 3 ]]; then
+    reconcile_unlock_instance
+    return 0
+  fi
   [[ "${rc}" -eq 0 ]] || outcome=provisioning_failed
   _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" "${outcome}" "${opt_source_id}" "${managed_by}" </dev/null
   reconcile_unlock_instance
@@ -1898,9 +1906,12 @@ _reconcile_provision_instance() {
   local expected_source_name="${15}" source_cfg_json="${16}"
   local rc=0
 
-  local src_result src_id src_action
-  if ! src_result="$(reconcile_sources "${name}" "${source_cfg_json}" "${cfg_hash}" \
-                "${def_id}" "${expected_source_name}" "${ns_format}")"; then
+  local src_result src_id src_action src_rc=0
+  src_result="$(reconcile_sources "${name}" "${source_cfg_json}" "${cfg_hash}" \
+                "${def_id}" "${expected_source_name}" "${ns_format}")" || src_rc=$?
+  if [[ "${src_rc}" -eq 3 ]]; then
+    return 3
+  elif [[ "${src_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile source"
     return 1
   fi
@@ -1925,9 +1936,12 @@ _reconcile_provision_instance() {
   #      "tag-only" in the sense that we do not recreate the connection, but
   #      a credential rotation is still a genuine reason to re-sync (the new
   #      credentials may scope to a different account / dataset).
-  local conn_result conn_action conn_id
-  if ! conn_result="$(reconcile_connections "${name}" "${src_id}" "${cfg_hash}" "${ns_format}" "${expected_source_name}" \
-                        "${source_cfg_json}")"; then
+  local conn_result conn_action conn_id conn_rc=0
+  conn_result="$(reconcile_connections "${name}" "${src_id}" "${cfg_hash}" "${ns_format}" "${expected_source_name}" \
+                        "${source_cfg_json}")" || conn_rc=$?
+  if [[ "${conn_rc}" -eq 3 ]]; then
+    return 3
+  elif [[ "${conn_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile connection"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 1
