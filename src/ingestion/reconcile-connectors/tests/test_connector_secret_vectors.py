@@ -88,3 +88,12 @@ def test_a_secret_value_takes_the_type_of_its_spec_field_only_when_it_is_one(
     text: str, kind: str | None, value: object
 ) -> None:
     assert compose_source_config.typed(text, kind) == value
+
+
+@pytest.mark.parametrize(
+    "connector_dir",
+    sorted(path.parent for path in CONNECTORS.rglob("descriptor.yaml")),
+    ids=lambda path: path.name,
+)
+def test_reconcile_reads_the_field_types_of_every_shipped_connector(connector_dir: Path) -> None:
+    assert compose_source_config.spec_types(connector_dir), connector_dir

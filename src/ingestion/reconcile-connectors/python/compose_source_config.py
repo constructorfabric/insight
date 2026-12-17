@@ -67,7 +67,10 @@ def spec_types(connector_dir: Path) -> dict[str, str | None]:
         document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
         spec = _Nocode.model_validate(document).spec.connection_specification
     else:
-        (path,) = connector_dir.glob("source_*/spec.json")
+        paths = list(connector_dir.glob("source_*/spec.json"))
+        if not paths:
+            return {}
+        (path,) = paths
         spec = _Cdk.model_validate_json(path.read_text(encoding="utf-8")).connection_specification
     return {key: field.scalar_type() for key, field in spec.properties.items()}
 
