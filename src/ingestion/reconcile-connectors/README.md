@@ -191,15 +191,22 @@ row for the instance to `ingestion_history.sync_events`, with the
 - `connector.configured` when the check passed and the provisioning succeeded.
 - `connector.check_failed` with the `reason` when the check or the provisioning
   failed. After a failed check, the run changes nothing in Airbyte. The `reason`
-  is a fixed sentence or the message of Airbyte. The message shows `***` in
-  place of each secret value of 4 or more characters, also in its escaped,
-  URL-quoted and base64 forms, in any case. A secret value is the value of a
-  field that the spec of the definition marks `airbyte_secret`. The run reads
-  this spec from Airbyte before the check, and this read stops after 30
-  seconds. When the run cannot read the spec, each config value is a secret
-  value. When a decoding of the masked message still shows a secret value, the
-  `reason` is "The check failed. The message from Airbyte held a credential
-  and is not shown."
+  is a fixed sentence or the message of Airbyte.
+
+  The message shows `***` in place of each secret value of 4 or more
+  characters, also in its escaped, URL-quoted and base64 forms, in any case. A
+  plain value is the value of a field that the spec of the definition lists
+  without the `airbyte_secret` key. Airbyte masks a field with this key on the
+  field, on its `items`, or on a branch of its `oneOf`, `anyOf` or `allOf`.
+  Each other config value is a secret value. This includes each value inside a
+  secret field, and each value of a field that the spec does not list.
+
+  The run reads this spec from Airbyte before the check. This read stops after
+  30 seconds. When the read fails, the run logs a WARN with the
+  `definition_id`. When the run cannot read the spec, or the spec marks no
+  field, each config value is a secret value. When a decoding of the masked
+  message still shows a secret value, the `reason` is "The check failed. The
+  message from Airbyte held a credential and is not shown."
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
