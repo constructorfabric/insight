@@ -224,8 +224,8 @@ Rules:
 - A tenant has at most 20 instances in version 1. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
 - The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator splits a field key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and the descriptor does not list the field. A bare subdomain such as `zendesk_subdomain` is not a network field: the vendor domain is fixed. Fields that reconcile injects are not in the catalog.
-- On write the API checks a `network` field by its text only, as git-cli-proxy does (`engine/url.rs`): `https` for a URL, no IP literal in a private, loopback or link-local range, no host without a dot, no cluster-internal suffix. The API does no DNS lookup.
-- This check only gives the admin an early error. It does not stop DNS rebinding: a public name can resolve to an internal address at sync time. The real control is the egress NetworkPolicy of #4388. A hosted tenant does not add connectors before #4388 is done.
+- On write the API checks that a `network` field is well formed, by its text only. A URL must use `https`, have a host, and have no user name, password, space or control character. A host is a host name or an IP address, with no scheme and no path. In a list field, the API checks each item.
+- The API accepts a private, loopback, link-local or internal address, and does no DNS lookup. The check does not limit where a connector connects. The egress NetworkPolicy of #4388 is the control. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - When the write succeeds but the submit of the run fails, the answer is still a success, with the state Pending. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
@@ -410,7 +410,7 @@ The same connector, `source_id` and tenant give the same config hash. The source
 | Tenant A reads or changes tenant B's connectors | Tenant from the token only; tenant in the Secret name and label; 404 for another tenant's instance; two-tenant tests |
 | A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; the service removes secret field values from a check reason |
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
-| A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The text check on write only gives an early error |
+| A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The API accepts an internal address |
 | A non-admin manages connectors | Admin role checked on every route; the portal hides the actions |
 
 Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airbyte's Postgres, the same as today. The operator turns on etcd encryption at rest on a hosted cluster.

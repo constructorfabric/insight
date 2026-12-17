@@ -39,6 +39,8 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
                   json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
             field("example_label", "string", false, json!({"min_length": 2, "max_length": 5})),
             field("example_filter", "string", false, json!({})),
+            field("example_mirrors", "array", false,
+                  json!({"items": "string", "network": "url"})),
         ]
     }))
 }
@@ -162,7 +164,11 @@ fn a_pattern_a_date_format_and_a_network_address_are_checked() -> R {
         ("example_start_date", json!("15.01.2026")),
         ("example_start_date", json!("2026-1-5")),
         ("example_url", json!("http://tracker.example.com")),
-        ("example_url", json!("https://10.0.0.5")),
+        ("example_url", json!("https://user@tracker.example.com")),
+        (
+            "example_mirrors",
+            json!(["https://mirror.example.com", "http://mirror.example.com"]),
+        ),
     ] {
         let mut raw = complete();
         raw.insert(key.to_owned(), value.clone());

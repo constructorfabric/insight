@@ -180,6 +180,11 @@ fn parse_list(field: &CatalogField, items: &[Value]) -> Result<String, &'static 
     if !typed {
         return Err(list_problem(field));
     }
+    if let Some(kind) = field.network {
+        for item in items.iter().filter_map(Value::as_str) {
+            network::check(kind, item)?;
+        }
+    }
     Ok(Value::from(items).to_string())
 }
 
