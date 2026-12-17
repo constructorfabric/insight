@@ -218,6 +218,13 @@ account claims. `gitlab__identity_inputs` publishes them into
 `silver.identity_inputs`, keyed on the numeric user id — the same key
 `gitlab__pull_requests` puts on a merge request's author.
 
+`gitlab__account_identity_inputs` states the id row of each account. The id
+row is closed while the account is a bot or its `state` in the user directory
+is not `active`. The persons-seed mints no person for a closed account. An
+account without a directory row counts as active. This applies to every
+account when the `users` stream is off, as on gitlab.com. When the status
+changes, the next sync opens or closes the id row again.
+
 ## Tests
 
 ```bash

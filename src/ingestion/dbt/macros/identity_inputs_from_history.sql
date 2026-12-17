@@ -78,6 +78,7 @@
                                 whatever is listed here — do not repeat it.
                               - value_field_name: fully-qualified field path
                                 (e.g., 'bronze_bamboohr.employees.workEmail')
+                            An empty list emits the `id` binding rows only.
     deactivation_condition: optional SQL expression evaluated against a
                             fields_history row. A matching row deletes that
                             source account's identity inputs; it does not change
@@ -124,6 +125,7 @@ WITH history AS (
     {% endif %}
 ),
 
+{% if identity_fields %}
 -- Current-value event: identity field changed or was cleared.
 -- DISTINCT: one member appearing as several history entities at one instant
 -- (e.g. a GitHub member of two configured orgs) is one observation, not two
@@ -175,6 +177,7 @@ upserts AS (
     FROM identity_field_events
     WHERE operation_type = 'UPSERT'
 ),
+{% endif %}
 
 -- DELETE: account deactivation detected — emit DELETE for all identity fields
 account_deactivation_events AS (
@@ -285,6 +288,7 @@ person_profile_events AS (
 ),
 {% endif %}
 
+{% if identity_fields %}
 deletes AS (
     {% for f in identity_fields %}
     SELECT
@@ -311,6 +315,7 @@ deletes AS (
     {{ 'UNION ALL' if not loop.last }}
     {% endfor %}
 ),
+{% endif %}
 
 -- UPSERT: canonical binding row (value_type='id', value=source_account_id) per
 -- ADR-0002 — emitted by the macro on every activity so every connector
@@ -369,6 +374,7 @@ id_deletes AS (
     FROM account_deactivation_events d
 )
 
+{% if identity_fields %}
 SELECT
     unique_key,
     insight_tenant_id,
@@ -397,6 +403,7 @@ SELECT
     _version
 FROM deletes
 UNION ALL
+{% endif %}
 SELECT
     unique_key,
     insight_tenant_id,

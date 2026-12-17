@@ -25,9 +25,15 @@
 -- author of a request and the author of a commit it carries are different
 -- identities. The claim is append-only, so a wrong one could not be withdrawn.
 --
--- Only `email` and `display_name` rows, never the `value_type='id'` binding
--- the shared macro also emits: what an account means is the persons-seed's
--- decision, not this model's.
+-- INVARIANT: this model states no `value_type='id'` row. Its rows are newer than
+-- the DELETE of gitlab__account_identity_inputs, so an id row here reopens the id
+-- of a bot or an inactive user. On a `gitlab-commit-email` account, an id row
+-- mints a person for an address.
+--
+-- INVARIANT: this model runs after gitlab__account_identity_inputs. Both models
+-- share one silver watermark, so a row of this model that reaches silver first
+-- makes silver drop the older id rows.
+-- depends_on: {{ ref('gitlab__account_identity_inputs') }}
 --
 -- Column order matches the macro's output — silver.identity_inputs is a
 -- positional UNION ALL, and check-field-parity.py audits the shape.

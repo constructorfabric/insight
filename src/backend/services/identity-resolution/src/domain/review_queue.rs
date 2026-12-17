@@ -5,7 +5,8 @@ use uuid::Uuid;
 use super::provenance::Provenance;
 use super::resolution::EXCLUDED_PERSON;
 use super::seed::{
-    AddressClaim, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, casefold_email,
+    AddressClaim, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_claim,
+    casefold_email, group_claim, group_key,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +114,7 @@ pub enum EvidenceReach {
 
 #[must_use]
 pub fn build(
-    evidence: Vec<EvidenceAccount>,
+    evidence: &[EvidenceAccount],
     reach: EvidenceReach,
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
 ) -> Review {
@@ -121,10 +122,11 @@ pub fn build(
         evidence.iter().map(|e| (&e.account, e.emails.as_slice())),
         bindings,
     );
-    let active: Vec<EvidenceAccount> = evidence.into_iter().filter(|e| !e.is_closed).collect();
+    let groups = unbound_groups(evidence, bindings);
+    let active: Vec<&EvidenceAccount> = evidence.iter().filter(|e| !e.is_closed).collect();
 
     let mut by_email: HashMap<NormalizedEmail, Vec<&EvidenceAccount>> = HashMap::new();
-    for account in &active {
+    for &account in &active {
         if let Some(email) = account.email.as_deref().map(casefold_email) {
             by_email.entry(email).or_default().push(account);
         }
@@ -136,7 +138,7 @@ pub fn build(
         ..ResolutionRates::default()
     };
 
-    for account in &active {
+    for &account in &active {
         match bindings.get(&account.account) {
             Some(binding) if binding.person_id == EXCLUDED_PERSON => rates.excluded += 1,
             Some(binding) => {
@@ -148,15 +150,10 @@ pub fn build(
                 items.push(item(ItemKind::NoEvidence, account, None, Vec::new()));
             }
             None => {
-                let claim = account
-                    .email
-                    .as_deref()
-                    .map(casefold_email)
-                    .and_then(|email| claims.get(&email));
-                match claim {
+                match unbound_claim(account, &groups, &claims) {
                     Some(AddressClaim::Contested(persons)) => {
                         rates.pending += 1;
-                        items.push(item(ItemKind::Contested, account, None, persons.clone()));
+                        items.push(item(ItemKind::Contested, account, None, persons));
                     }
 
                     Some(AddressClaim::Person(person)) => {
@@ -166,7 +163,7 @@ pub fn build(
                         match reach {
                             EvidenceReach::Whole => {}
                             EvidenceReach::Prefix => {
-                                items.push(item(ItemKind::Contested, account, None, vec![*person]));
+                                items.push(item(ItemKind::Contested, account, None, vec![person]));
                             }
                         }
                     }
@@ -277,12 +274,40 @@ fn binding_conflicts(
 }
 
 fn has_matchable_evidence(account: &EvidenceAccount) -> bool {
-    account.email.is_some()
+    !account.emails.is_empty()
+}
+
+fn unbound_groups<'a>(
+    evidence: &'a [EvidenceAccount],
+    bindings: &HashMap<SourceAccountKey, KnownBinding>,
+) -> HashMap<NormalizedEmail, Vec<&'a [NormalizedEmail]>> {
+    let mut groups: HashMap<NormalizedEmail, Vec<&[NormalizedEmail]>> = HashMap::new();
+    for account in evidence {
+        if bindings.contains_key(&account.account) {
+            continue;
+        }
+        if let Some(key) = group_key(account.email.as_deref()) {
+            groups.entry(key).or_default().push(&account.emails);
+        }
+    }
+    groups
+}
+
+fn unbound_claim(
+    account: &EvidenceAccount,
+    groups: &HashMap<NormalizedEmail, Vec<&[NormalizedEmail]>>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
+) -> Option<AddressClaim> {
+    let group = group_key(account.email.as_deref()).and_then(|key| groups.get(&key));
+    match group {
+        Some(members) => group_claim(members.iter().copied(), claims),
+        None => carried_claim(&account.emails, claims),
+    }
 }
 
 #[must_use]
 pub(crate) fn address_holder(
-    email: Option<&str>,
+    addresses: &[NormalizedEmail],
     binding: Option<&KnownBinding>,
     claims: &HashMap<NormalizedEmail, AddressClaim>,
 ) -> Option<Uuid> {
@@ -290,8 +315,8 @@ pub(crate) fn address_holder(
         return None;
     }
 
-    match claims.get(&casefold_email(email?))? {
-        AddressClaim::Person(person) => Some(*person),
+    match carried_claim(addresses, claims)? {
+        AddressClaim::Person(person) => Some(person),
         AddressClaim::Contested(_) => None,
     }
 }
@@ -338,7 +363,7 @@ mod tests {
     use crate::domain::seed::Author;
 
     fn build(
-        evidence: Vec<EvidenceAccount>,
+        evidence: &[EvidenceAccount],
         bindings: &HashMap<SourceAccountKey, KnownBinding>,
     ) -> Review {
         super::build(evidence, EvidenceReach::Whole, bindings)
@@ -426,7 +451,7 @@ mod tests {
         let mut bindings = HashMap::new();
         bindings.insert(account("bamboohr", "e-1"), roster_bound(7));
 
-        let review = build(vec![described("bamboohr", "e-1", "Sam Example")], &bindings);
+        let review = build(&[described("bamboohr", "e-1", "Sam Example")], &bindings);
 
         assert_eq!(review.items.len(), 1);
         assert_eq!(review.items[0].kind, ItemKind::MintedFromRoster);
@@ -456,7 +481,7 @@ mod tests {
             },
         );
 
-        let review = build(vec![observed("bamboohr", "e-1", None)], &bindings);
+        let review = build(&[observed("bamboohr", "e-1", None)], &bindings);
 
         assert!(
             review.items.is_empty(),
@@ -470,7 +495,7 @@ mod tests {
         bindings.insert(account("bamboohr", "e-1"), seed_bound(7));
 
         let review = build(
-            vec![observed("bamboohr", "e-1", Some("sam@example.com"))],
+            &[observed("bamboohr", "e-1", Some("sam@example.com"))],
             &bindings,
         );
 
@@ -497,7 +522,7 @@ mod tests {
         bindings.insert(roster.account.clone(), roster_bound(37));
 
         let review = build(
-            vec![
+            &[
                 contested_a,
                 contested_b,
                 newcomer,
@@ -528,7 +553,7 @@ mod tests {
     #[test]
     fn an_account_whose_source_states_no_id_is_queued_not_left_to_automation() {
         let review = build(
-            vec![without_source_id(
+            &[without_source_id(
                 "github-commit-email",
                 "sam@corp.com",
                 Some("sam@corp.com"),
@@ -545,7 +570,7 @@ mod tests {
     #[test]
     fn a_source_stated_id_keeps_an_unbound_account_off_the_queue() {
         let review = build(
-            vec![observed("bamboohr", "e-1", Some("sam@corp.com"))],
+            &[observed("bamboohr", "e-1", Some("sam@corp.com"))],
             &HashMap::new(),
         );
 
@@ -562,7 +587,7 @@ mod tests {
         let mut bindings = HashMap::new();
         bindings.insert(held.account.clone(), seed_bound(17));
 
-        let review = build(vec![held, claim], &bindings);
+        let review = build(&[held, claim], &bindings);
 
         assert!(review.items.is_empty(), "got {:?}", review.items);
         assert_eq!(review.rates.no_source_id, 0);
@@ -577,7 +602,7 @@ mod tests {
             let mut bindings = HashMap::new();
             bindings.insert(held.account.clone(), seed_bound(17));
 
-            let review = super::build(vec![held, newcomer.clone()], reach, &bindings);
+            let review = super::build(&[held, newcomer.clone()], reach, &bindings);
 
             let candidates: Vec<Vec<Uuid>> = review
                 .items
@@ -611,7 +636,7 @@ mod tests {
         let mut bindings = HashMap::new();
         bindings.insert(held.account.clone(), seed_bound(17));
 
-        let review = build(vec![held, claim], &bindings);
+        let review = build(&[held, claim], &bindings);
 
         assert!(review.items.is_empty(), "got {:?}", review.items);
         assert_eq!(review.rates.no_source_id, 0);
@@ -627,7 +652,7 @@ mod tests {
         bindings.insert(ann.account.clone(), seed_bound(5));
         bindings.insert(bob.account.clone(), seed_bound(6));
 
-        let review = build(vec![ann, bob, newcomer.clone()], &bindings);
+        let review = build(&[ann, bob, newcomer.clone()], &bindings);
 
         let queued: Vec<(ItemKind, &[Uuid])> = review
             .items
@@ -663,7 +688,7 @@ mod tests {
             },
         );
 
-        let review = build(vec![bot, claim], &bindings);
+        let review = build(&[bot, claim], &bindings);
 
         assert_eq!(review.items.len(), 1);
         assert_eq!(review.items[0].kind, ItemKind::NoSourceId);
@@ -683,7 +708,7 @@ mod tests {
         bindings.insert(a.account.clone(), seed_bound(17));
         bindings.insert(b.account.clone(), seed_bound(23));
 
-        let review = build(vec![a, b, claim.clone()], &bindings);
+        let review = build(&[a, b, claim.clone()], &bindings);
 
         let claim_items: Vec<ItemKind> = review
             .items
@@ -700,7 +725,7 @@ mod tests {
 
     #[test]
     fn accounts_without_identity_evidence_are_surfaced_not_hidden() {
-        let review = build(vec![observed("jira", "jr-1", None)], &HashMap::new());
+        let review = build(&[observed("jira", "jr-1", None)], &HashMap::new());
 
         assert_eq!(review.items.len(), 1);
         assert_eq!(review.items[0].kind, ItemKind::NoEvidence);
@@ -713,7 +738,7 @@ mod tests {
         let mut orphan = observed("github", "gh-1", None);
         orphan.username = Some("octocat".to_owned());
 
-        let review = build(vec![orphan], &HashMap::new());
+        let review = build(&[orphan], &HashMap::new());
 
         assert_eq!(review.items.len(), 1);
         assert_eq!(review.items[0].kind, ItemKind::NoEvidence);
@@ -724,10 +749,7 @@ mod tests {
 
     #[test]
     fn a_no_evidence_item_carries_what_the_source_says_the_account_is() {
-        let review = build(
-            vec![described("bamboohr", "921", "Ann Lee")],
-            &HashMap::new(),
-        );
+        let review = build(&[described("bamboohr", "921", "Ann Lee")], &HashMap::new());
 
         assert_eq!(review.items[0].kind, ItemKind::NoEvidence);
         assert_eq!(
@@ -750,7 +772,7 @@ mod tests {
             (boris.account.clone(), operator_bound(6)),
         ]);
 
-        let review = build(vec![anna, boris, newcomer.clone()], &bindings);
+        let review = build(&[anna, boris, newcomer.clone()], &bindings);
 
         let contested: Vec<(SourceAccountKey, Vec<Uuid>)> = review
             .items
@@ -780,7 +802,7 @@ mod tests {
         bindings.insert(anna.account.clone(), seed_bound(5));
         bindings.insert(boris.account.clone(), operator_bound(6));
 
-        let review = build(vec![anna, boris], &bindings);
+        let review = build(&[anna, boris], &bindings);
 
         assert!(
             !review
@@ -798,7 +820,7 @@ mod tests {
         bindings.insert(account("chat", "2"), seed_bound(2));
 
         let review = build(
-            vec![
+            &[
                 observed("hr", "1", Some("a@example.com")),
                 observed("chat", "2", Some("a@example.com")),
             ],
@@ -822,7 +844,7 @@ mod tests {
         let mut bindings = HashMap::new();
         bindings.insert(account("github", "gh-1"), login_bound(7));
 
-        let review = build(vec![observed("github", "gh-1", None)], &bindings);
+        let review = build(&[observed("github", "gh-1", None)], &bindings);
 
         assert_eq!(review.items.len(), 1);
         assert_eq!(review.items[0].kind, ItemKind::ProvisionedAtLogin);
@@ -848,7 +870,7 @@ mod tests {
             },
         );
 
-        let review = build(vec![observed("github", "gh-1", None)], &bindings);
+        let review = build(&[observed("github", "gh-1", None)], &bindings);
 
         assert!(
             review.items.is_empty(),
@@ -858,7 +880,7 @@ mod tests {
 
     #[test]
     fn an_unbound_queue_item_is_bound_to_nobody() {
-        let review = build(vec![observed("jira", "jr-1", None)], &HashMap::new());
+        let review = build(&[observed("jira", "jr-1", None)], &HashMap::new());
 
         assert_eq!(review.items[0].bound_to, None);
     }
@@ -871,7 +893,7 @@ mod tests {
         bindings.insert(a.account.clone(), seed_bound(17));
         bindings.insert(b.account.clone(), seed_bound(23));
 
-        let review = build(vec![a, b], &bindings);
+        let review = build(&[a, b], &bindings);
 
         let conflicts: Vec<&QueueItem> = review
             .items
@@ -894,8 +916,8 @@ mod tests {
         bindings.insert(a.account.clone(), seed_bound(17));
         bindings.insert(b.account.clone(), seed_bound(23));
 
-        let first = build(vec![a.clone(), b.clone(), orphan.clone()], &bindings);
-        let again = build(vec![orphan, b, a], &bindings);
+        let first = build(&[a.clone(), b.clone(), orphan.clone()], &bindings);
+        let again = build(&[orphan, b, a], &bindings);
 
         assert_eq!(
             first.items, again.items,
@@ -908,7 +930,7 @@ mod tests {
         let mut closed = observed("github", "gh-9", None);
         closed.is_closed = true;
 
-        let review = build(vec![closed], &HashMap::new());
+        let review = build(&[closed], &HashMap::new());
 
         assert!(
             review.items.is_empty(),
@@ -930,7 +952,7 @@ mod tests {
             },
         );
 
-        let review = build(vec![bot], &bindings);
+        let review = build(&[bot], &bindings);
 
         assert!(review.items.is_empty());
         assert_eq!(review.rates.excluded, 1);
@@ -1065,8 +1087,193 @@ mod tests {
         assert_eq!(ItemKind::ALL.len(), 6);
     }
 
+    const ANN: u128 = 0xA1;
+    const BOB: u128 = 0xB0;
+
+    type Entries = Vec<(ItemKind, Vec<Uuid>)>;
+
+    fn queued_beside_ann_and_bob(
+        reach: EvidenceReach,
+        accounts: &[EvidenceAccount],
+    ) -> (Vec<Entries>, usize) {
+        let ann = observed("directory", "D1", Some("ann@example.com"));
+        let bob = observed("directory", "D2", Some("bob@example.com"));
+        let bindings = HashMap::from([
+            (ann.account.clone(), seed_bound(ANN)),
+            (bob.account.clone(), seed_bound(BOB)),
+        ]);
+        let mut evidence = vec![ann, bob];
+        evidence.extend_from_slice(accounts);
+
+        let review = super::build(&evidence, reach, &bindings);
+
+        let entries = accounts
+            .iter()
+            .map(|account| {
+                review
+                    .items
+                    .iter()
+                    .filter(|i| i.account == account.account)
+                    .map(|i| (i.kind, i.candidates.clone()))
+                    .collect()
+            })
+            .collect();
+        (entries, review.rates.pending)
+    }
+
+    fn contested(persons: &[u128]) -> Entries {
+        vec![(
+            ItemKind::Contested,
+            persons.iter().copied().map(Uuid::from_u128).collect(),
+        )]
+    }
+
     #[test]
-    fn the_address_holder_is_the_one_person_whose_accounts_claim_the_address() {
+    fn an_unbound_account_is_queued_by_every_address_it_carries() {
+        let cases = [
+            (
+                "an older address names a person, whole evidence",
+                EvidenceReach::Whole,
+                carrying("gitlab", "G1", &["noreply@example.com", "ann@example.com"]),
+                (Vec::new(), 1),
+            ),
+            (
+                "an older address names a person, a prefix of the evidence",
+                EvidenceReach::Prefix,
+                carrying("gitlab", "G1", &["noreply@example.com", "ann@example.com"]),
+                (contested(&[ANN]), 1),
+            ),
+            (
+                "an older address of an account without an id names a person",
+                EvidenceReach::Whole,
+                EvidenceAccount {
+                    states_binding_id: false,
+                    ..carrying("gitlab", "G1", &["noreply@example.com", "ann@example.com"])
+                },
+                (Vec::new(), 1),
+            ),
+            (
+                "no current address, a carried one names a person",
+                EvidenceReach::Whole,
+                EvidenceAccount {
+                    email: None,
+                    ..carrying("gitlab", "G1", &["ann@example.com"])
+                },
+                (Vec::new(), 1),
+            ),
+            (
+                "the addresses name two persons",
+                EvidenceReach::Whole,
+                carrying("gitlab", "G1", &["ann@example.com", "bob@example.com"]),
+                (contested(&[ANN, BOB]), 1),
+            ),
+            (
+                "no address names a person",
+                EvidenceReach::Whole,
+                carrying("gitlab", "G1", &["noreply@example.com", "old@example.com"]),
+                (Vec::new(), 1),
+            ),
+        ];
+
+        let queued: Vec<(&str, (Entries, usize))> = cases
+            .iter()
+            .map(|(case, reach, account, _)| {
+                let (mut entries, pending) =
+                    queued_beside_ann_and_bob(*reach, std::slice::from_ref(account));
+                (*case, (entries.remove(0), pending))
+            })
+            .collect();
+
+        let expected: Vec<(&str, (Entries, usize))> = cases
+            .into_iter()
+            .map(|(case, _, _, entry)| (case, entry))
+            .collect();
+        assert_eq!(queued, expected, "(items, pending) per case");
+    }
+
+    #[test]
+    fn a_group_of_unbound_accounts_is_contested_unless_each_names_the_same_person() {
+        let cases = [
+            (
+                "one account names a person, the others only share its current address",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    observed("jira", "J1", Some("team@example.com")),
+                    without_source_id("gitlab-commit-email", "C1", Some("team@example.com")),
+                ],
+                (
+                    vec![contested(&[ANN]), contested(&[ANN]), contested(&[ANN])],
+                    3,
+                ),
+            ),
+            (
+                "each account names the same person",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    carrying("jira", "J1", &["team@example.com", "ann@example.com"]),
+                ],
+                (vec![Vec::new(), Vec::new()], 2),
+            ),
+            (
+                "the accounts name two persons",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    carrying("jira", "J1", &["team@example.com", "bob@example.com"]),
+                ],
+                (vec![contested(&[ANN, BOB]), contested(&[ANN, BOB])], 2),
+            ),
+            (
+                "one account is contested, the other names a person",
+                vec![
+                    carrying(
+                        "gitlab",
+                        "G1",
+                        &["team@example.com", "ann@example.com", "bob@example.com"],
+                    ),
+                    carrying("jira", "J1", &["team@example.com", "ann@example.com"]),
+                ],
+                (vec![contested(&[ANN, BOB]), contested(&[ANN, BOB])], 2),
+            ),
+            (
+                "a closed account only shares the current address",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    EvidenceAccount {
+                        is_closed: true,
+                        ..observed("jira", "J1", Some("team@example.com"))
+                    },
+                ],
+                (vec![contested(&[ANN]), Vec::new()], 1),
+            ),
+            (
+                "no account names a person",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "old@example.com"]),
+                    carrying("jira", "J1", &["team@example.com"]),
+                ],
+                (vec![Vec::new(), Vec::new()], 2),
+            ),
+        ];
+
+        let queued: Vec<(&str, (Vec<Entries>, usize))> = cases
+            .iter()
+            .map(|(case, accounts, _)| {
+                (
+                    *case,
+                    queued_beside_ann_and_bob(EvidenceReach::Whole, accounts),
+                )
+            })
+            .collect();
+
+        let expected: Vec<(&str, (Vec<Entries>, usize))> = cases
+            .into_iter()
+            .map(|(case, _, entries)| (case, entries))
+            .collect();
+        assert_eq!(queued, expected, "(items per account, pending) per case");
+    }
+
+    #[test]
+    fn the_address_holder_is_the_one_person_that_the_addresses_of_an_account_name() {
         let ann = carrying("directory", "U1", &["ann@example.com", "team@example.com"]);
         let bob = carrying(
             "directory",
@@ -1093,44 +1300,52 @@ mod tests {
         );
         let bound = seed_bound(9);
 
-        for (case, email, binding, expected) in [
+        for (case, addresses, binding, expected) in [
             (
-                "unbound, one person carries it",
-                Some("bob@example.com"),
+                "unbound, one person carries its address",
+                &["bob@example.com"][..],
                 None,
                 Some(Uuid::from_u128(6)),
             ),
             (
-                "an address differing only in case",
-                Some("Bob@Example.COM"),
+                "an older address names one person",
+                &["carol@example.com", "bob@example.com"],
                 None,
                 Some(Uuid::from_u128(6)),
             ),
             (
                 "an operator decision beside an automatic carrier",
-                Some("ops@example.com"),
+                &["ops@example.com"],
                 None,
                 None,
             ),
-            ("a contested address", Some("team@example.com"), None, None),
-            ("bound", Some("bob@example.com"), Some(&bound), None),
+            ("a contested address", &["team@example.com"], None, None),
+            (
+                "the addresses name two persons",
+                &["ann@example.com", "bob@example.com"],
+                None,
+                None,
+            ),
+            ("bound", &["bob@example.com"], Some(&bound), None),
             (
                 "bound to the excluded person",
-                Some("bob@example.com"),
+                &["bob@example.com"],
                 Some(&excluded),
                 None,
             ),
             (
                 "only an excluded account carries it",
-                Some("bot@example.com"),
+                &["bot@example.com"],
                 None,
                 None,
             ),
-            ("no address", None, None, None),
-            ("nobody carries it", Some("carol@example.com"), None, None),
+            ("no address", &[], None, None),
+            ("nobody carries it", &["carol@example.com"], None, None),
         ] {
+            let addresses: Vec<NormalizedEmail> =
+                addresses.iter().copied().map(casefold_email).collect();
             assert_eq!(
-                address_holder(email, binding, &claims),
+                address_holder(&addresses, binding, &claims),
                 expected,
                 "wrong holder for: {case}"
             );

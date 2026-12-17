@@ -288,3 +288,74 @@ models:
         description: "The account's numeric GitLab id as a string, or the e-mail itself when no account claims it"
       - name: value
         description: "The claimed e-mail address or display name"
+
+  - name: gitlab__accounts_latest
+    description: "One row for each GitLab account that gitlab__account_emails or gitlab__account_names names, with the status of the account. Feeds gitlab__accounts_snapshot."
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: unique_key
+        description: "One row per (tenant, source, account)"
+        data_tests:
+          - not_null
+          - unique
+      - name: account_id
+        description: "GitLab's immutable numeric user id, stringified"
+        data_tests:
+          - not_null
+      - name: status
+        description: "`bot` for a bot account, else the `state` from the users directory. `active` when the directory has no row or no state for the account."
+        data_tests:
+          - not_null
+
+  - name: gitlab__accounts_snapshot
+    description: "SCD2 snapshot of gitlab__accounts_latest. A new version comes only when the status of an account changes."
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: gitlab__accounts_fields_history
+    description: "Each change of status of a GitLab account, from gitlab__accounts_snapshot. Feeds gitlab__account_identity_inputs."
+    columns:
+      - name: insight_tenant_id
+        data_tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+
+  - name: gitlab__account_identity_inputs
+    description: "The `value_type='id'` row of each `gitlab` account -> staging, feeds silver.identity_inputs. An UPSERT opens the id while the status is `active`. A DELETE closes it while the account is a bot or GitLab does not list it as `active`. The persons-seed mints no person for a closed account."
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant UUID the row belongs to; never NULL."
+        data_tests:
+          - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        data_tests:
+          - not_null
+      - name: unique_key
+        description: "One row per (tenant, source, account, operation, status change)"
+        data_tests:
+          - not_null
+          - unique
+      - name: insight_source_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["gitlab"]
