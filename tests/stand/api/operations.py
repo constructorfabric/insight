@@ -162,9 +162,8 @@ ANALYTICS_OPERATIONS: Final[tuple[Operation, ...]] = (
     _a("GET", "/v1/feedback"),
 )
 
-#: `/health` and `/healthz` are the host router's, not the product API, and are
-#: deliberately absent: the real probes address the pod directly rather than
-#: passing the gateway.
+#: `/health` and `/healthz` are the host router's, not the product API. The
+#: probes address the pod directly.
 IDENTITY_OPERATIONS: Final[tuple[Operation, ...]] = (
     _i("POST", "/v1/profiles"),
     _i("POST", "/v1/profiles/batch"),

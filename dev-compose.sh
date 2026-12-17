@@ -273,13 +273,10 @@ detect_host_ip() {
 # gateway-JWT verification (over the committed placeholder config the image
 # bakes), the self-signed CA for the authn-tls discovery front, the per-run
 # authenticator signing key, and the compose route table. Dropping them leaves
-# a service on the placeholder config — an auth-disabled stand, which is
-# precisely what this stand exists to disprove, and it would have looked like a
-# pass.
+# a service on the placeholder config: an auth-disabled stand.
 #
 # Compose replaces the whole list rather than subtracting from it, so the
-# survivors have to be restated. They are READ BACK from docker-compose.yml
-# rather than listed here: a hand-kept copy is a second source of truth.
+# survivors have to be restated. They are READ BACK from docker-compose.yml.
 ghcr_volumes_block() {
   local svc="$1" mounts
   mounts="$(ghcr_kept_mounts "$svc")" || return 1

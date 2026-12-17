@@ -90,8 +90,6 @@ dev = [
 exclude-newer = "7 days"
 conflicts = [[{ group = "datapath" }, { group = "dev" }]]
 
-# The library lives under lib/; the suite under stand/ is collected by pytest
-# and is deliberately not packaged.
 [tool.setuptools.packages.find]
 where = ["lib"]
 
