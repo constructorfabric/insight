@@ -607,7 +607,8 @@ fn entity_field(rows: &Value, person: Uuid, field: &str) -> Value {
 #[ignore = "requires live MariaDB + ClickHouse (INTEGRATION_TESTS_MARIADB_URL / _CLICKHOUSE_URL)"]
 async fn another_tenants_identity_never_claims_this_tenants_observations() -> TestResult {
     // Both tenants know the same address and the same account, each as its own
-    // person. Only the reading tenant's person may receive the observations.
+    // person, and each holds observations under them. Only the reading tenant's
+    // person may receive the reading tenant's observations.
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
@@ -627,20 +628,25 @@ async fn another_tenants_identity_never_claims_this_tenants_observations() -> Te
         source_id: &account_source,
         account_id: &account_id,
     };
+    let other_tenant = Uuid::now_v7();
+    let other_tenants_person = Uuid::now_v7();
     ch.system_query(&format!(
         "INSERT INTO {relation} VALUES \
          ('{tenant}', 'test_{suffix}', 'person', '{shared_email}', '', '', '', \
           toDate('2026-07-05'), 'value_count', now64(3), 1, NULL, []), \
          ('{tenant}', 'test_{suffix}', 'person', 'unmapped-{suffix}@example.test', \
           'github', '{account_source}', '{account_id}', \
-          toDate('2026-07-06'), 'value_count', now64(3), 10, NULL, [])",
+          toDate('2026-07-06'), 'value_count', now64(3), 10, NULL, []), \
+         ('{other_tenant}', 'test_{suffix}', 'person', '{shared_email}', '', '', '', \
+          toDate('2026-07-05'), 'value_count', now64(3), 100, NULL, []), \
+         ('{other_tenant}', 'test_{suffix}', 'person', 'unmapped-{suffix}@example.test', \
+          'github', '{account_source}', '{account_id}', \
+          toDate('2026-07-07'), 'value_count', now64(3), 1000, NULL, [])",
         tenant = fixture.tenant_id,
     ))
     .execute()
     .await?;
 
-    let other_tenant = Uuid::now_v7();
-    let other_tenants_person = Uuid::now_v7();
     create_identity_relations(&ch).await?;
     for (tenant, person) in [
         (fixture.tenant_id, VISIBLE_PERSON),
@@ -974,6 +980,78 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
         .await;
     fixture.delete(&db).await?;
     result.map_err(Into::into)
+}
+
+#[tokio::test]
+#[ignore = "requires live ClickHouse (INTEGRATION_TESTS_CLICKHOUSE_URL)"]
+async fn a_person_is_named_only_from_the_reading_tenants_identity_rows() -> TestResult {
+    // Both tenants name the same person id, each its own way, and the neighbour
+    // also names a person this tenant does not know.
+    let Some(ch) = live_ch_or_skip() else {
+        return Ok(());
+    };
+    create_identity_journal(&ch).await?;
+    let tenant = Uuid::now_v7();
+    let other_tenant = Uuid::now_v7();
+    let shared_person = Uuid::now_v7();
+    let neighbours_person = Uuid::now_v7();
+    name_person(&ch, tenant, shared_person, "Example Reader").await?;
+    name_person(&ch, other_tenant, shared_person, "Example Other").await?;
+    name_person(&ch, other_tenant, neighbours_person, "Example Neighbour").await?;
+
+    let asked = [shared_person, neighbours_person];
+    let display_names =
+        |names: &std::collections::HashMap<Uuid, super::person_names::PersonName>| {
+            let mut found: Vec<(Uuid, String)> = names
+                .iter()
+                .map(|(person, name)| (*person, name.display_name.clone()))
+                .collect();
+            found.sort();
+            found
+        };
+
+    let ctx = crate::domain::metric_results::test_ctx(tenant);
+    let ours = super::person_names::lookup_or_empty(&ch, &ctx, &asked).await;
+    let theirs = super::person_names::lookup_or_empty(
+        &ch,
+        &crate::domain::metric_results::test_ctx(other_tenant),
+        &asked,
+    )
+    .await;
+    assert_eq!(
+        display_names(&ours),
+        [(shared_person, "Example Reader".to_owned())],
+        "the reading tenant names only its own person, under its own name"
+    );
+    assert_eq!(
+        display_names(&theirs),
+        {
+            let mut expected = vec![
+                (shared_person, "Example Other".to_owned()),
+                (neighbours_person, "Example Neighbour".to_owned()),
+            ];
+            expected.sort();
+            expected
+        },
+        "the neighbour keeps its own names"
+    );
+
+    let relation: Vec<String> = ch
+        .scoped(&ctx)?
+        .query(&format!(
+            "SELECT display_name FROM {} WHERE person_id IN ? ORDER BY display_name",
+            super::person_names::named_persons()
+        ))?
+        .bind(tenant.to_string())
+        .bind(&asked[..])
+        .fetch_all::<String>()
+        .await?;
+    assert_eq!(
+        relation,
+        ["Example Reader"],
+        "the shared relation of names holds the reading tenant's rows alone"
+    );
+    Ok(())
 }
 
 #[tokio::test]

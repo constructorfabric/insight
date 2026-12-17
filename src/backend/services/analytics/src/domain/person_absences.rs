@@ -338,4 +338,118 @@ mod tests {
         assert!(super::load(&client, &request).await.is_empty());
         Ok(())
     }
+
+    async fn bind(
+        client: &insight_clickhouse::Client,
+        tenant: Uuid,
+        source: &str,
+        account: &str,
+        person: Uuid,
+    ) -> R {
+        client
+            .system_query(
+                "INSERT INTO identity.account_assignment
+             (insight_tenant_id, source_type, insight_source_id, account_id, person_id, created_at)
+             SELECT ?, 'bamboohr', toUUID(UUIDNumToString(sipHash128(?))), ?, toUUID(?), now64(6)",
+            )
+            .bind(tenant.to_string())
+            .bind(source)
+            .bind(account)
+            .bind(person.to_string())
+            .execute()
+            .await?;
+        Ok(())
+    }
+
+    async fn absent(
+        client: &insight_clickhouse::Client,
+        tenant: Uuid,
+        source: &str,
+        account: &str,
+        (from, to): (&str, &str),
+    ) -> R {
+        client
+            .system_query(
+                "INSERT INTO silver.class_person_absences
+                 SELECT ?, ?, 'bamboohr', ?, ?, toDate(?), toDate(?)",
+            )
+            .bind(tenant.to_string())
+            .bind(Uuid::new_v4().to_string())
+            .bind(source)
+            .bind(account)
+            .bind(from)
+            .bind(to)
+            .execute()
+            .await?;
+        Ok(())
+    }
+
+    fn overlaps(context: &[PersonAbsenceContext]) -> Vec<(String, bool, Option<bool>)> {
+        let mut found: Vec<_> = context
+            .iter()
+            .map(|c| (c.person_id.clone(), c.period_overlap, c.compare_to_overlap))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated ClickHouse; set INTEGRATION_TESTS_CLICKHOUSE_URL to enable"]
+    async fn a_neighbours_absences_and_bindings_never_reach_this_tenants_people() -> R {
+        let Some(client) = warehouse_client() else {
+            return Ok(());
+        };
+        prepare_warehouse(&client).await?;
+
+        let mut request = request()?;
+        let tenant = Uuid::new_v4();
+        let neighbour = Uuid::new_v4();
+        let person = Uuid::new_v4();
+        let neighbours_person = Uuid::new_v4();
+        request.entity = ValidatedEntitySelection::Person {
+            ids: vec![person, neighbours_person],
+        };
+        request.compare_to = Some(crate::domain::metric_results::DateWindow {
+            from: NaiveDate::parse_from_str("2025-04-01", "%Y-%m-%d")?,
+            to: NaiveDate::parse_from_str("2025-04-30", "%Y-%m-%d")?,
+        });
+        let source = Uuid::new_v4().to_string();
+        let source = source.as_str();
+        let may = ("2025-05-10", "2025-05-12");
+        let april = ("2025-04-10", "2025-04-12");
+
+        bind(&client, tenant, source, "account-example", person).await?;
+        absent(&client, tenant, source, "account-example", may).await?;
+        bind(
+            &client,
+            neighbour,
+            source,
+            "account-example",
+            neighbours_person,
+        )
+        .await?;
+        absent(&client, neighbour, source, "account-example", april).await?;
+        bind(&client, neighbour, source, "neighbour-account", person).await?;
+        absent(&client, neighbour, source, "neighbour-account", april).await?;
+
+        request.ctx = crate::domain::metric_results::test_ctx(tenant);
+        assert_eq!(
+            overlaps(&super::load(&client, &request).await),
+            [(person.to_string(), true, Some(false))],
+            "the neighbour's April absences, under the same account or bound to this person id, stay the neighbour's"
+        );
+
+        request.ctx = crate::domain::metric_results::test_ctx(neighbour);
+        let mut expected = vec![
+            (person.to_string(), false, Some(true)),
+            (neighbours_person.to_string(), false, Some(true)),
+        ];
+        expected.sort();
+        assert_eq!(
+            overlaps(&super::load(&client, &request).await),
+            expected,
+            "the neighbour reads its own April absences and none of this tenant's May one"
+        );
+        Ok(())
+    }
 }
