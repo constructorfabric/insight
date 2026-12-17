@@ -203,7 +203,7 @@ async fn authz_names_the_tenant_of_each_sessions_own_jwt() -> R {
             seed_session_with_jwt(&state.sessions, tenant, person, issuer, "sub", &jwt).await?;
         let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, seeded.token));
 
-        let resp = authz(Extension(state.clone()), jar).await;
+        let resp = authz(Extension(state.clone()), jar, HeaderMap::new()).await;
 
         assert_eq!(resp.status(), StatusCode::OK);
         let header = resp
@@ -225,7 +225,7 @@ async fn authz_without_a_session_names_no_tenant() -> R {
     let state = state(AuthenticatorConfig::default()).await?;
     let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, Uuid::now_v7().to_string()));
 
-    let resp = authz(Extension(state), jar).await;
+    let resp = authz(Extension(state), jar, HeaderMap::new()).await;
 
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     assert!(resp.headers().get("x-gateway-tenant").is_none());

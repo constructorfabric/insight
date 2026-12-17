@@ -118,6 +118,7 @@ async fn a_user_of_the_host_tenant_gets_a_session_on_that_host() {
     let authz = common::client()
         .get(format!("{auth_base}/internal/authz"))
         .header(reqwest::header::COOKIE, format!("{COOKIE}={token}"))
+        .header("X-Gateway-Host", HOST_A)
         .send()
         .await
         .unwrap();

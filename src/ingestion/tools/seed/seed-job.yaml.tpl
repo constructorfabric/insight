@@ -125,9 +125,8 @@ spec:
               value: "${SEED_DEV_USER_EMAIL}"
             - name: IDP_SOURCE_TYPE
               value: "${SEED_IDP_SOURCE_TYPE}"
-            # Off on a cluster stand: a second tenant makes
-            # identity-resolution's scheduled projection abort on its
-            # tenant-mismatch guard.
+            # Off on a cluster stand: its chart has one tenant, so the
+            # second-tenant caller has no realm to sign in to.
             - name: SEED_CROSS_TENANT_FIXTURE
               value: "${SEED_CROSS_TENANT}"
             - name: SEED_V3_CORE

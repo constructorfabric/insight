@@ -13,7 +13,12 @@ TENANT_B = "00000000-0000-4000-8000-00000000000b"
 TENANT_B_MARK = "tenantb"
 MALFORMED_TENANT_MARK = "badtenant"
 LOCK = threading.Lock()
-CALLS = {"total": 0, "by_token": {}, "resources": {}, "scopes": {}}
+HOST_B = "tenant-b.example"
+CALLS = {"total": 0, "by_token": {}, "resources": {}, "scopes": {}, "hosts": {}}
+
+
+def _tenant_of_host(host):
+    return TENANT_B if host == HOST_B else TENANT_A
 
 
 def _tenant_of(secret):
@@ -51,7 +56,11 @@ class Handler(BaseHTTPRequestHandler):
             CALLS["by_token"][token] = CALLS["by_token"].get(token, 0) + 1
             CALLS["resources"].setdefault(token, []).append(resource)
             CALLS["scopes"].setdefault(token, []).append(scope)
+            CALLS["hosts"].setdefault(token, []).append(self.headers.get("X-Gateway-Host", ""))
         secret = token.partition(".")[2]
+        host = self.headers.get("X-Gateway-Host", "")
+        if MALFORMED_TENANT_MARK not in secret and _tenant_of(secret) != _tenant_of_host(host):
+            return self._send(401, {"Cache-Control": "no-store"})
         if secret.startswith(SQL_ONLY_SECRET) and scope != "sql:read":
             return self._send(403, {"Cache-Control": "no-store"})
         if secret.startswith((KNOWN_SECRET, SQL_ONLY_SECRET)):
