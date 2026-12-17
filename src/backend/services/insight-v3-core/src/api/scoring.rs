@@ -2125,6 +2125,23 @@ mod tests {
         (status, parsed)
     }
 
+    fn assert_every_metric_median(detail: &Value, expected: f64) {
+        let empty = Vec::new();
+        let medians: Vec<Option<f64>> = detail["person"]["pillars"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .flat_map(|pillar| pillar["metrics"].as_array().unwrap_or(&empty))
+            .map(|metric| metric["median"].as_f64())
+            .collect();
+
+        assert!(!medians.is_empty(), "{detail}");
+        assert!(
+            medians.iter().all(|median| *median == Some(expected)),
+            "every metric median is {expected}: {medians:?}"
+        );
+    }
+
     #[tokio::test]
     async fn the_list_keeps_only_people_identity_marks_visible() {
         let readings = || {
@@ -2197,7 +2214,11 @@ mod tests {
         .await;
         assert_eq!(shown, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["person_id"], REPORT);
-        assert_eq!(detail["scored"], 3, "{detail}");
+        assert_every_metric_median(&detail, 2.5);
+        assert_eq!(
+            detail["scored"], 4,
+            "the profile counts the whole role: {detail}"
+        );
         assert_eq!(detail["person"]["rank"], 2, "{detail}");
         assert!(
             detail["person"]["change"]["from_peers"].is_null(),
