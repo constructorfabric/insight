@@ -450,6 +450,81 @@ async fn an_instance_of_a_connector_the_portal_cannot_configure_refuses_a_change
     Ok(())
 }
 
+fn base64(bytes: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+}
+
+#[tokio::test]
+async fn a_change_keeps_every_stored_key_that_it_does_not_change() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let data = json!({
+        "github_token": base64(TOKEN.as_bytes()),
+        "github_organizations": base64(br#"["example-org"]"#),
+        "github_start_date": base64(b"2026-01-15"),
+        "github_operator_setting": base64(b"example-operator-value"),
+        "github_binary_setting": base64(&[0xff, 0xfe, 0x00]),
+    });
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-github-github-example"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": "github-example"
+                }
+            },
+            "data": data
+        }))
+        .await;
+    let url = "/v1/connectors/github/github-example";
+
+    for patch in [
+        json!({"fields": {"github_operator_setting": "example-new-value"}}),
+        json!({"fields": {"github_operator_setting": null}}),
+    ] {
+        let (status, _, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", "\"1\"")],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+        assert_eq!(violations(&body), ["github_operator_setting"], "{patch}");
+    }
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"fields": {"github_token": NEW_TOKEN}})),
+        )
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let written = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(written["github_token"], base64(NEW_TOKEN.as_bytes()));
+    for key in [
+        "github_organizations",
+        "github_start_date",
+        "github_operator_setting",
+        "github_binary_setting",
+    ] {
+        assert_eq!(written[key], data[key], "{key}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_tenant_with_20_instances_cannot_add_another() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;

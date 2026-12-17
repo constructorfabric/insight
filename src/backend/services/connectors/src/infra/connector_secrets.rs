@@ -78,7 +78,7 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
         .data
         .entries()
         .iter()
-        .map(|(key, value)| (key.clone(), ByteString(value.clone().into_bytes())))
+        .map(|(key, value)| (key.clone(), ByteString(value.clone())))
         .collect();
     Secret {
         metadata: ObjectMeta {
@@ -122,7 +122,7 @@ fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
         .data
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(key, ByteString(bytes))| Some((key, String::from_utf8(bytes).ok()?)))
+        .map(|(key, ByteString(bytes))| (key, bytes))
         .collect();
     Some(Stored {
         display_name: annotations

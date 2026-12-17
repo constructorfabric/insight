@@ -95,7 +95,7 @@ fn a_valid_form_is_stored_in_the_string_encoding_reconcile_reads() -> R {
     let actual: Vec<(&str, &str)> = data
         .entries()
         .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .map(|(key, value)| (key.as_str(), std::str::from_utf8(value).unwrap_or_default()))
         .collect();
     assert_eq!(actual, expected);
     Ok(())
@@ -268,9 +268,12 @@ fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R
         .map_err(|v| format!("{v:?}"))?
         .encode();
 
-    assert_eq!(data.entries()["example_token"], "example-new-token");
-    assert_eq!(data.entries()["example_url"], "https://tracker.example.com");
-    assert_eq!(data.entries()["example_project_ids"], "[7,12]");
+    assert_eq!(data.entries()["example_token"], b"example-new-token");
+    assert_eq!(
+        data.entries()["example_url"],
+        b"https://tracker.example.com"
+    );
+    assert_eq!(data.entries()["example_project_ids"], b"[7,12]");
     assert!(!data.entries().contains_key("example_page_size"));
     Ok(())
 }

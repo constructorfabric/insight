@@ -33,10 +33,10 @@ pub(crate) struct Fields(BTreeMap<String, String>);
 // INVARIANT: the string encoding that reconcile reads from a connector Secret
 // (`extract_secret_data.py`). Both sides read `testdata/connector-secrets.json`.
 #[derive(Debug)]
-pub(crate) struct SecretData(BTreeMap<String, String>);
+pub(crate) struct SecretData(BTreeMap<String, Vec<u8>>);
 
 #[derive(Debug)]
-pub(crate) struct StoredData(BTreeMap<String, String>);
+pub(crate) struct StoredData(BTreeMap<String, Vec<u8>>);
 
 impl Fields {
     pub(crate) fn validate(
@@ -45,7 +45,7 @@ impl Fields {
     ) -> Result<Self, Vec<Violation>> {
         let mut violations: Vec<Violation> = raw
             .keys()
-            .filter(|key| !entry.fields.iter().any(|field| &field.key == *key))
+            .filter(|key| !in_catalog(entry, key))
             .map(|key| Violation::new(key.clone(), UNKNOWN))
             .collect();
         let mut fields = BTreeMap::new();
@@ -74,19 +74,37 @@ impl Fields {
     }
 
     pub(crate) fn encode(&self) -> SecretData {
-        SecretData(self.0.clone())
+        let data = self
+            .0
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone().into_bytes()))
+            .collect();
+        SecretData(data)
+    }
+
+    pub(crate) fn encode_over(&self, entry: &CatalogEntry, stored: &StoredData) -> SecretData {
+        let SecretData(mut data) = self.encode();
+        let kept = stored.0.iter().filter(|(key, _)| !in_catalog(entry, key));
+        for (key, value) in kept {
+            data.insert(key.clone(), value.clone());
+        }
+        SecretData(data)
     }
 }
 
 impl SecretData {
-    pub(crate) fn entries(&self) -> &BTreeMap<String, String> {
+    pub(crate) fn entries(&self) -> &BTreeMap<String, Vec<u8>> {
         &self.0
     }
 }
 
 impl StoredData {
-    pub(crate) fn new(data: BTreeMap<String, String>) -> Self {
+    pub(crate) fn new(data: BTreeMap<String, Vec<u8>>) -> Self {
         Self(data)
+    }
+
+    fn text(&self, key: &str) -> Option<&str> {
+        std::str::from_utf8(self.0.get(key)?).ok()
     }
 
     pub(crate) fn plain_fields(&self, entry: &CatalogEntry) -> BTreeMap<String, Value> {
@@ -94,7 +112,7 @@ impl StoredData {
             .fields
             .iter()
             .filter(|field| !field.secret)
-            .filter_map(|field| Some((field.key.clone(), decode(field, self.0.get(&field.key)?))))
+            .filter_map(|field| Some((field.key.clone(), decode(field, self.text(&field.key)?))))
             .collect()
     }
 
@@ -121,11 +139,10 @@ impl StoredData {
         let mut merged: Map<String, Value> = entry
             .fields
             .iter()
-            .filter_map(|field| Some((field.key.clone(), decode(field, self.0.get(&field.key)?))))
+            .filter_map(|field| Some((field.key.clone(), decode(field, self.text(&field.key)?))))
             .collect();
         for (key, value) in patch {
-            let known = entry.fields.iter().any(|field| &field.key == key);
-            if known && value.is_null() {
+            if in_catalog(entry, key) && value.is_null() {
                 merged.remove(key);
             } else {
                 merged.insert(key.clone(), value.clone());
@@ -133,6 +150,10 @@ impl StoredData {
         }
         merged
     }
+}
+
+fn in_catalog(entry: &CatalogEntry, key: &str) -> bool {
+    entry.fields.iter().any(|field| field.key == key)
 }
 
 fn parse(field: &CatalogField, value: &Value) -> Result<Option<String>, String> {
