@@ -314,6 +314,39 @@ fn a_pattern_must_match_the_whole_value_as_in_the_browser() -> R {
 }
 
 #[test]
+fn a_digit_word_or_space_class_matches_what_the_browser_matches() -> R {
+    for (pattern, value, accepted) in [
+        (r"\d{4}-\d{2}-\d{2}", "2026-01-15", true),
+        (
+            r"\d{4}-\d{2}-\d{2}",
+            "\u{662}\u{660}\u{662}\u{666}-\u{660}\u{661}-\u{661}\u{665}",
+            false,
+        ),
+        (r"[\d.]+", "2026.01", true),
+        (r"[\d.]+", "\u{662}\u{660}", false),
+        (r"\D+", "\u{662}\u{660}", true),
+        (r"\w+", "example_1", true),
+        (r"\w+", "ex\u{e4}mple", false),
+        (r"\W", "\u{e4}", true),
+        (r"a\sb", "a\u{feff}b", true),
+        (r"a\sb", "a\u{85}b", false),
+        (r"a\Sb", "a\u{85}b", true),
+        (r"\\d", r"\d", true),
+    ] {
+        let entry: CatalogEntry = serde_json::from_value(json!({
+            "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
+            "schedule": [], "ui_supported": true, "bundled_connectors": [],
+            "fields": [field("example_value", "string", true, json!({"pattern": pattern}))]
+        }))?;
+        let raw = form(json!({"example_value": value}));
+
+        let matched = Fields::validate(&entry, &raw).is_ok();
+        assert_eq!(matched, accepted, "{pattern} against {value:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn every_pattern_of_the_catalog_can_be_checked() -> R {
     let catalog = load(true)?;
     for entry in &catalog.connectors {

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use chrono::NaiveDate;
 use serde_json::{Map, Value};
@@ -15,6 +16,8 @@ const SECRET_DATA_MAX_BYTES: usize = 1024 * BYTES_PER_KIB;
 const VALUE_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const LIST_MAX_ITEMS: u64 = 1_000;
 const FIELDS: &str = "fields";
+const ECMASCRIPT_SPACE: &str =
+    r"\t\n\v\f\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
 
 const UNKNOWN: &str = "The connector has no field with this key.";
 const REQUIRED: &str = "Enter a value. This field is required.";
@@ -273,7 +276,34 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
 // INVARIANT: the browser reads a catalog pattern as an HTML `pattern`
 // attribute, which must match the whole value.
 fn whole_value(pattern: &str) -> Result<regex::Regex, regex::Error> {
-    regex::Regex::new(&format!("^(?:{pattern})$"))
+    regex::Regex::new(&format!("^(?:{})$", ecmascript_classes(pattern)))
+}
+
+// WORKAROUND: the regex crate reads `\d`, `\w` and `\s` as Unicode classes. A
+// browser reads `\d` and `\w` as ASCII and `\s` as the ECMAScript white space set.
+fn ecmascript_classes(pattern: &str) -> String {
+    let mut rewritten = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            rewritten.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('d') => rewritten.push_str("[0-9]"),
+            Some('D') => rewritten.push_str("[^0-9]"),
+            Some('w') => rewritten.push_str("[0-9A-Za-z_]"),
+            Some('W') => rewritten.push_str("[^0-9A-Za-z_]"),
+            Some('s') => _ = write!(rewritten, "[{ECMASCRIPT_SPACE}]"),
+            Some('S') => _ = write!(rewritten, "[^{ECMASCRIPT_SPACE}]"),
+            Some(other) => {
+                rewritten.push(c);
+                rewritten.push(other);
+            }
+            None => rewritten.push(c),
+        }
+    }
+    rewritten
 }
 
 fn check_number(field: &CatalogField, number: i64) -> Result<(), String> {
