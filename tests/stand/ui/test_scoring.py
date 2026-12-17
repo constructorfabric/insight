@@ -286,7 +286,7 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
         page.get_by_role("button", name="n/a", exact=True).click()
         expect(page.locator("p").filter(has_text=_NA_TOOLTIP)).to_be_visible()
         expect(page.get_by_text("(was 50%)").first).to_be_visible()
-        expect(page.get_by_role("button", name="n/a · no metric gives a score")).to_be_visible()
+        expect(page.get_by_role("button", name="n/a · 1 metric")).to_be_visible()
         page.get_by_role("button", name="How it was calculated").click()
         expect(page.get_by_text("0 · no points")).to_be_visible()
         expect(page.get_by_text("Tasks reopened: n/a")).to_be_visible()

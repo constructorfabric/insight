@@ -1000,18 +1000,9 @@ function pillarSummary(
   t: (key: string, values?: Record<string, unknown>) => string,
   pillar: ScorePillar,
 ): string {
-  const scoring = pillar.metrics.filter(givesScore).length;
-  if (pillarIsNa(pillar) || scoring === 0) return t("scoring.pillar_none");
-  const share = pillar.share ?? pillar.weight;
-  const shown = formatPercent(share);
-  const was =
-    shown === formatPercent(pillar.weight)
-      ? ""
-      : ` ${t("scoring.was_percent", { weight: formatPercent(pillar.weight) })}`;
-  return `${shown}%${was} · ${t("scoring.metrics_give_score", {
-    scoring,
-    total: pillar.metrics.length,
-  })}`;
+  const na = pillarIsNa(pillar) || !pillar.metrics.some(givesScore);
+  const share = na ? t("scoring.na") : pillarShareLabel(t, pillar);
+  return `${share} · ${t("scoring.metric_count", { count: pillar.metrics.length })}`;
 }
 
 function displayedShares(metrics: ScoreMetric[]): Map<string, number> {
