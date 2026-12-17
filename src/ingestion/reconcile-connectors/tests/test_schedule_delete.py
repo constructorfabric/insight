@@ -206,25 +206,14 @@ def test_orphan_sweep_failures_reach_the_structured_log_with_the_instance(tmp_pa
     assert result.stderr == ""
 
 
-def test_an_empty_secret_listing_during_a_tenant_pass_deletes_no_schedule(tmp_path: Path) -> None:
-    helper = tmp_path / "sweep_connector_schedules.py"
-    helper.write_text(f"open({str(tmp_path / 'swept')!r}, 'w').close()\nprint(0)\n")
-    script = f"""
-    set -euo pipefail
-    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))}
-    export AIRBYTE_URL=http://127.0.0.1:1
-    source {shlex.quote(str(ROOT / "lib/reconcile.sh"))}
-    _RECONCILE_PY_DIR={shlex.quote(str(tmp_path))}
-    _RECONCILE_FAILED=0
-    disc_load_secrets() {{ :; }}
-    reconcile_sweep_orphan_schedules
-    [[ "$_RECONCILE_FAILED" -eq 1 ]]
-    """
-    result = subprocess.run(["bash", "-c", script], text=True, capture_output=True, check=False)
+def test_an_empty_secret_listing_during_a_tenant_pass_deletes_no_schedule(
+    database: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database.fetchall.return_value = [("example", "main")]
 
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not (tmp_path / "swept").exists()
-    assert [json.loads(line)["level"] for line in result.stdout.splitlines()] == ["error"]
+    assert sweeper.run(ENV, "") == 1
+    assert not database.execute.called
+    assert capsys.readouterr().err.strip() == sweeper.EMPTY_LISTING
 
 
 @pytest.mark.parametrize("release_failure", ["answer", "exception"])

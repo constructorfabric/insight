@@ -2466,14 +2466,6 @@ reconcile_sweep_orphan_schedules() {
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 0
   fi
-  # SAFETY: a tenant pass runs only when the listing of the tick held a Secret,
-  # so an empty listing here is a failed read, not the removal of every instance.
-  if ! awk -F'\t' '$3 != "" { found = 1 } END { exit !found }' "${secrets_file}"; then
-    rm -f "${secrets_file}" "${errors_file}"
-    log_line ERROR "The connector Secret listing is empty, but it held a Secret at the start of this tick. This pass deletes no schedule."
-    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
-    return 0
-  fi
   if ! failures="$(python3 "${_RECONCILE_PY_DIR}/sweep_connector_schedules.py" "${secrets_file}" --connector "${opt_connector}" 2>"${errors_file}")" \
       || [[ ! "${failures}" =~ ^[0-9]+$ ]]; then
     failures=1
