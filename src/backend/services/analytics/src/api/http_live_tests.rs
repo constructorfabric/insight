@@ -971,7 +971,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
 async fn a_person_is_named_only_from_the_reading_tenants_identity_rows() -> TestResult {
     // Both tenants name the same person id, each its own way, and the neighbour
     // also names a person this tenant does not know.
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     create_identity_journal(&ch).await?;
