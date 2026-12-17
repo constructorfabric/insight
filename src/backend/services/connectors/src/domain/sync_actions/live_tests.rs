@@ -580,3 +580,37 @@ async fn a_bundled_connector_cannot_sync_now_while_its_main_instance_checks() ->
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_working_instance_whose_sync_cron_workflow_is_suspended_cannot_sync_now()
+-> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    let tenant = "10000000-0000-4000-8000-000000000009";
+    let (cron_name, mut cron) = cron_of("example", tenant)?;
+    cron["spec"]["suspend"] = json!(true);
+    let runs = Workflows::default();
+    let (cluster, url, server) = cluster_with(Arc::clone(&runs), vec![(cron_name, cron)]).await?;
+    let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger =
+        crate::test_support::ledger_front(warehouse.url(), &[["example", tenant, "main"]]).await?;
+    let app = app_of(db, cluster, &url, &ledger, None).await?;
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let refused = request_as(&app, tenant, START, Uuid::now_v7(), Value::Null).await?;
+
+    assert_eq!(refused.0, StatusCode::CONFLICT, "{refused:?}");
+    assert!(
+        refused
+            .1
+            .to_string()
+            .contains("Resume the schedule to start a sync."),
+        "{refused:?}"
+    );
+    assert!(runs.lock().await.is_empty());
+    server.abort();
+    Ok(())
+}

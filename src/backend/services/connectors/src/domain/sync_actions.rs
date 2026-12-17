@@ -105,6 +105,14 @@ async fn submit(
     if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
         return Err(Error::NotFound);
     }
+    // SAFETY: the status misses a suspend by reconcile before a delete, by hand, or after the read.
+    if cron
+        .data
+        .pointer("/spec/suspend")
+        .is_some_and(|value| value != false)
+    {
+        return Err(Error::Paused);
+    }
     match status {
         Some(status) if status.allows_sync() => {}
         Some(Status::Paused { .. }) => return Err(Error::Paused),
