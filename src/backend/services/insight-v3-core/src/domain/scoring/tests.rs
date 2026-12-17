@@ -1077,11 +1077,12 @@ fn a_hidden_peer_hides_both_change_parts() {
 }
 
 #[test]
-fn a_hidden_value_does_not_set_the_visible_median() {
+fn a_viewer_sees_the_metric_median_of_the_whole_role() {
     let formula = one_metric(Better::More);
     let now = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
         person("hidden", &[(METRIC_A, 10.0)]),
-        person("ada", &[]),
+        person("other", &[(METRIC_A, 20.0)]),
         person("bea", &[]),
     ];
     let report = must_score(
@@ -1091,21 +1092,42 @@ fn a_hidden_value_does_not_set_the_visible_median() {
         &HashSet::new(),
         &fill_rules(&formula, NoValue::NotApplicable),
     );
-    let stored = report
-        .people
-        .iter()
-        .find(|person| person.id == "ada")
-        .and_then(|person| person.pillars[0].metrics[0].median);
-    assert_eq!(stored.map(f64::to_bits), Some(10.0_f64.to_bits()));
 
     let visible = ["ada".to_owned(), "bea".to_owned()].into_iter().collect();
     let viewed = view_for(&report, &visible);
-    let median = viewed
-        .people
-        .iter()
-        .find(|person| person.id == "ada")
-        .and_then(|person| person.pillars[0].metrics[0].median);
-    assert!(median.is_none(), "{median:?}");
+
+    for id in ["ada", "bea"] {
+        let median = viewed
+            .people
+            .iter()
+            .find(|person| person.id == id)
+            .and_then(|person| person.pillars[0].metrics[0].median);
+        assert_eq!(
+            median.map(f64::to_bits),
+            Some(10.0_f64.to_bits()),
+            "{id} sees {median:?}"
+        );
+    }
+}
+
+#[test]
+fn a_viewer_sees_the_score_median_and_count_of_the_whole_role() {
+    let formula = one_metric(Better::More);
+    let now = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 2.0)]),
+        person("hidden", &[(METRIC_A, 3.0)]),
+        person("other", &[(METRIC_A, 4.0)]),
+        person("last", &[(METRIC_A, 5.0)]),
+    ];
+    let report = score(&formula, &now, &[], &HashSet::new());
+
+    let visible = ["ada".to_owned(), "bea".to_owned()].into_iter().collect();
+    let viewed = view_for(&report, &visible);
+
+    assert_eq!(viewed.people.len(), 2, "{viewed:?}");
+    assert_eq!(viewed.scored, 5, "{viewed:?}");
+    assert_eq!(viewed.median, Some(50), "{viewed:?}");
 }
 
 #[test]

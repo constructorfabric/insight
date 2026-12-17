@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::scale::{Scale, WINSOR_HIGH, WINSOR_LOW, floor_i32, median_of, round_i32};
+use super::scale::{Scale, WINSOR_HIGH, WINSOR_LOW, floor_i32, round_i32};
 use super::{Better, Formula, InputPerson, MetricSource, NoValue};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -172,18 +172,8 @@ pub(crate) fn view_for(report: &Report, visible: &HashSet<String>) -> Report {
             change.from_this_person = None;
         }
     }
-    let medians = metric_medians(&people);
-    for person in &mut people {
-        for pillar in &mut person.pillars {
-            for metric in &mut pillar.metrics {
-                metric.median = medians.get(&metric.id).copied().flatten();
-            }
-        }
-    }
     assign_ranks(&mut people);
     Report {
-        scored: count_scored(&people),
-        median: median_score(&people),
         people,
         ..report.clone()
     }
@@ -664,29 +654,6 @@ fn assign_ranks(people: &mut [PersonReport]) {
         previous = Some(score);
         people[*index].rank = Some(rank);
     }
-}
-
-fn metric_medians(people: &[PersonReport]) -> HashMap<String, Option<f64>> {
-    let mut raws: HashMap<String, Vec<f64>> = HashMap::new();
-    for person in people {
-        for pillar in &person.pillars {
-            for metric in &pillar.metrics {
-                let entry = raws.entry(metric.id.clone()).or_default();
-                if let Some(raw) = metric.raw.filter(|value| value.is_finite()) {
-                    entry.push(raw);
-                }
-            }
-        }
-    }
-    raws.into_iter()
-        .map(|(id, mut values)| {
-            if values.is_empty() {
-                return (id, None);
-            }
-            values.sort_by(f64::total_cmp);
-            (id, Some(median_of(&values)))
-        })
-        .collect()
 }
 
 fn count_scored(people: &[PersonReport]) -> u32 {
