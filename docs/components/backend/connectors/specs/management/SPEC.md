@@ -295,7 +295,7 @@ The run for one instance:
 - **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection, and when the config hash changed. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. The check call stops after 5 minutes, and then fails with the reason "The check did not finish". Until a check passes, the connection keeps the last config that passed.
 - **Result.** Each run that gets the lock ends in one result event for the instance, with the `resourceVersion` that it read: `connector.configured`, or `connector.check_failed` when the check or the provisioning failed. A write that changes no config field, for example the display name, gets `connector.configured` without a new check. Reconcile writes the applied `resourceVersion` on the sync CronWorkflow (label `insight.cyberfabric.com/secret-revision`). Each scheduled tick handles every instance that has no sync CronWorkflow, or whose label differs from the `resourceVersion` of its Secret. So a failed check is tried again every 15 minutes, with no action of the admin, and a lost run is repaired.
 - **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
-- **Reason.** The reason is the message of the Airbyte check. The service removes every secret field value of the instance from the message before it stores or returns it.
+- **Reason.** The reason is the message of the Airbyte check. Reconcile removes every secret value of the merged config from the message before it stores the reason. When the message holds a secret value in an encoded form, reconcile stores a fixed reason. The service does not remove secret values. It returns the stored reason without the spaces at the two ends, cut to 1000 characters.
 - **Reach.** The check opens the same connections as a sync of the instance. The egress NetworkPolicy of #4388 is the control for both. A hosted tenant does not add connectors before #4388 is done (section 6).
 
 ### 7.2 Change and delete
@@ -341,6 +341,7 @@ stateDiagram-v2
 The service reads the state from the connector-health data that reconcile and the sync runs write, and from the `resourceVersion` of the Secret. It does not store a state of its own:
 
 - **Pending**, while no result event carries the current `resourceVersion` of the Secret. So after a write the row shows "Checking", and the result of an older revision never shows as the state of the new one.
+  When no result event remains but the sync CronWorkflow carries that `resourceVersion` in its `secret-revision` label, the state is not Pending. Reconcile writes this label only after the check passed and reconcile applied the config. So the state stays correct after the TTL of the ledger deletes the result event.
 - **Failing**, when the latest result event for that revision is `connector.check_failed`. Only a later passed check ends it. A sync result does not end it.
 - **Configured** otherwise, or Failing while the latest sync failed. A failed sync ends when a later sync succeeds.
 
@@ -408,7 +409,7 @@ The same connector, `source_id` and tenant give the same config hash. The source
 | Threat | Control |
 |---|---|
 | Tenant A reads or changes tenant B's connectors | Tenant from the token only; tenant in the Secret name and label; 404 for another tenant's instance; two-tenant tests |
-| A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; the service removes secret field values from a check reason |
+| A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; reconcile removes secret values from a check reason before it stores the reason |
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
 | A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The text check on write only gives an early error |
 | A non-admin manages connectors | Admin role checked on every route; the portal hides the actions |
