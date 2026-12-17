@@ -43,7 +43,11 @@ pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
             "The sync run is accepted",
         )
         .standard_errors(openapi)
-        .error_409(openapi)
+        .problem_response(
+            openapi,
+            StatusCode::CONFLICT,
+            "The actions of the instance do not hold sync_now, or a sync of the instance runs",
+        )
         .error_503(openapi)
         .handler(start)
         .register(router, openapi);

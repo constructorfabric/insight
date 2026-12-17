@@ -3651,7 +3651,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "The actions of the instance do not hold sync_now, or a sync of the instance runs"
           },
           "429": {
             "content": {
