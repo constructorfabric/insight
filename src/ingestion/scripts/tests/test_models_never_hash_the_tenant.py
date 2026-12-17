@@ -8,23 +8,11 @@ equals the session tenant, so its rows build and then match nobody.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
-
-INGESTION = Path(__file__).resolve().parents[2]
-MODEL_ROOTS = (INGESTION / "connectors", INGESTION / "dbt", INGESTION / "silver", INGESTION / "gold")
+from dbt_models import INGESTION, models
 
 HASHED_TENANT = re.compile(r"sipHash128\s*\(\s*(?:(?:coalesce|ifNull)\s*\(\s*)?[a-z_.]*tenant", re.IGNORECASE)
-
-
-def models() -> list[Path]:
-    return sorted(
-        path
-        for root in MODEL_ROOTS
-        for path in root.rglob("*.sql")
-        if ".venv" not in path.parts and "target" not in path.parts
-    )
 
 
 def hashes_the_tenant(sql: str) -> bool:

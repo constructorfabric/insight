@@ -21,6 +21,8 @@
   silver_incremental_watermark.
 -#}
 {% macro instance_incremental_watermark(column, row_keys=none, this_keys=['insight_tenant_id', 'insight_source_id'], lookback=none) %}
+{{- _require_tenant_key(this_keys, 'instance_incremental_watermark') -}}
+{{- _require_tenant_key(row_keys or this_keys, 'instance_incremental_watermark') -}}
 (
     SELECT mapFromArrays(groupArray(instance), groupArray(watermark))
     FROM (
