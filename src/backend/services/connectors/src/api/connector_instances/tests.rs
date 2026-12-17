@@ -4,9 +4,10 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use insight_audit::{Action, Category, Envelope, Outcome, Record};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::Receiver;
 use toolkit::api::OpenApiRegistryImpl;
-use toolkit_security::SecurityContext;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -14,6 +15,7 @@ use super::Store;
 use crate::api::AppState;
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
 use crate::infra::instance_stub::InstanceStub;
+use crate::test_support::{audited_caller, drain};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 type Answer = (StatusCode, HeaderMap, Value);
@@ -24,6 +26,7 @@ const TOKEN: &str = "example-github-token-6f1d";
 const NEW_TOKEN: &str = "example-github-token-9a2c";
 const TENANT_A: Uuid = Uuid::from_u128(0x0a);
 const TENANT_B: Uuid = Uuid::from_u128(0x0b);
+const PERSON: Uuid = Uuid::from_u128(0x5eed);
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
@@ -33,6 +36,7 @@ struct Harness {
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
     store: Store,
+    records: Receiver<Record>,
     upstream: tokio::task::JoinHandle<()>,
 }
 
@@ -59,6 +63,7 @@ impl Harness {
             let _ = axum::serve(listener, upstream).await;
         });
         let stub = InstanceStub::start().await?;
+        let (audit, records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
         let state = Arc::new(AppState {
             db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "default")),
@@ -66,7 +71,7 @@ impl Harness {
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
             ingestion_read_slots: tokio::sync::Semaphore::new(4),
-            audit: insight_audit::Emitter::disabled("connectors"),
+            audit,
         });
         let store: Store = Some(Arc::new(stub.store()));
         Ok(Self {
@@ -74,6 +79,7 @@ impl Harness {
             state,
             catalog: Arc::new(load(false)?),
             store,
+            records,
             upstream,
         })
     }
@@ -86,10 +92,7 @@ impl Harness {
         headers: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<Answer, Box<dyn std::error::Error>> {
-        let ctx = SecurityContext::builder()
-            .subject_id(Uuid::from_u128(0x5eed))
-            .subject_tenant_id(tenant)
-            .build()?;
+        let ctx = audited_caller(tenant, PERSON, None)?;
         let app = super::super::build_operations(Router::new(), &OpenApiRegistryImpl::new())
             .layer(Extension(Arc::clone(&self.state)))
             .layer(Extension(Arc::clone(&self.catalog)))
@@ -159,6 +162,10 @@ fn etag(headers: &HeaderMap) -> Result<String, Box<dyn std::error::Error>> {
         .ok_or("missing ETag")?
         .to_str()?
         .to_owned())
+}
+
+fn events(records: &mut Receiver<Record>) -> Result<Vec<Envelope>, serde_json::Error> {
+    drain(records).iter().map(Record::envelope).collect()
 }
 
 fn violations(body: &Value) -> Vec<String> {
@@ -731,5 +738,158 @@ async fn a_value_that_one_secret_cannot_store_is_refused_before_the_write() -> R
         assert_eq!(violations(&answer), [field]);
     }
     assert!(harness.stub.secrets().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_instance_write_emits_one_event_with_keys_and_no_secret_value() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let url = "/v1/connectors/github/github-example-org";
+
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let patch = json!({"display_name": "Renamed", "fields": {"github_token": NEW_TOKEN}});
+    let (_, headers, changed) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            Some(patch),
+        )
+        .await?;
+    let (deleted, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            None,
+        )
+        .await?;
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+
+    let records = drain(&mut harness.records);
+    for record in &records {
+        let payload = String::from_utf8_lossy(&record.payload);
+        for secret in [TOKEN, NEW_TOKEN] {
+            assert!(!payload.contains(secret), "{payload}");
+        }
+    }
+    let events = records
+        .iter()
+        .map(Record::envelope)
+        .collect::<Result<Vec<_>, _>>()?;
+    let expected = [
+        (
+            Action::ConnectorInstanceCreated,
+            json!({
+                "revision": created["revision"],
+                "fields": ["github_organizations", "github_start_date", "github_token"],
+            }),
+        ),
+        (
+            Action::ConnectorInstanceUpdated,
+            json!({
+                "revision": changed["revision"],
+                "renamed": true,
+                "fields": ["github_token"],
+            }),
+        ),
+        (Action::ConnectorInstanceDeleted, json!({})),
+    ];
+    assert_eq!(events.len(), expected.len(), "{events:?}");
+    for (event, (action, details)) in events.iter().zip(expected) {
+        assert_eq!(event.action, action);
+        assert_eq!(event.details, details, "{action:?}");
+        assert_eq!(event.tenant_id.as_uuid(), TENANT_A, "{action:?}");
+        assert_eq!(event.actor.id, PERSON.to_string(), "{action:?}");
+        assert_eq!(event.category, Category::Admin);
+        assert_eq!(event.outcome, Outcome::Success);
+        assert_eq!(event.service, "connectors");
+        assert_eq!(event.target.target_type, "connector_instance");
+        assert_eq!(event.target.id, "github/github-example-org");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_instance_write_emits_no_event() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let url = "/v1/connectors/github/github-example-org";
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    drain(&mut harness.records);
+    let token = json!({"fields": {"github_token": NEW_TOKEN}});
+    let mut invalid_form = github(Some("invalid"));
+    invalid_form["fields"]["github_start_date"] = json!("15.01.2026");
+
+    let refused = [
+        (
+            TENANT_A,
+            Method::POST,
+            "/v1/connectors",
+            None,
+            Some(invalid_form),
+        ),
+        (
+            TENANT_A,
+            Method::POST,
+            "/v1/connectors",
+            None,
+            Some(github(None)),
+        ),
+        (TENANT_A, Method::PATCH, url, None, Some(token.clone())),
+        (
+            TENANT_A,
+            Method::PATCH,
+            url,
+            Some("\"999\""),
+            Some(token.clone()),
+        ),
+        (
+            TENANT_A,
+            Method::PATCH,
+            url,
+            Some(revision.as_str()),
+            Some(json!({"display_name": " "})),
+        ),
+        (TENANT_A, Method::DELETE, url, Some("\"999\""), None),
+        (
+            TENANT_B,
+            Method::PATCH,
+            url,
+            Some(revision.as_str()),
+            Some(token),
+        ),
+        (TENANT_B, Method::DELETE, url, Some(revision.as_str()), None),
+    ];
+    for (tenant, method, url, if_match, body) in refused {
+        let headers: Vec<_> = if_match.map(|tag| ("If-Match", tag)).into_iter().collect();
+        let (status, _, answer) = harness
+            .call(tenant, method.clone(), url, &headers, body)
+            .await?;
+        assert!(
+            status.is_client_error(),
+            "{method} {url}: {status} {answer}"
+        );
+    }
+
+    let after_refusals = events(&mut harness.records)?;
+    assert!(after_refusals.is_empty(), "{after_refusals:?}");
+    let (status, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            url,
+            &[("If-Match", &revision)],
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let deleted: Vec<_> = events(&mut harness.records)?
+        .iter()
+        .map(|event| event.action)
+        .collect();
+    assert_eq!(deleted, [Action::ConnectorInstanceDeleted]);
     Ok(())
 }
