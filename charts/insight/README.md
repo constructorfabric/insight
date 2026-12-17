@@ -398,6 +398,11 @@ helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
   --wait --timeout 10m
 ```
 
+The chart creates the `<namespace>-connector-secrets` namespace for connector Secrets, for example `insight-connector-secrets`.
+`helm uninstall` keeps this namespace and the connector Secrets in it.
+To remove them, delete the namespace after the uninstall.
+If the namespace exists before the first install, Helm refuses to take it over until it carries the ownership label and annotations of the release.
+
 Omit `--version` for the latest published release. The full prerequisite list
 (Gateway API, OIDC IdP, external L2 systems, required Secrets) is in
 [`deploy/HELM_DEPLOY.md`](../../deploy/HELM_DEPLOY.md).
@@ -433,7 +438,7 @@ Before going to prod:
 
 ## Cluster-scoped objects
 
-When ingestion templates are enabled, the chart renders these cluster-scoped objects.
+The chart renders these cluster-scoped objects. All rows except `Namespace` need ingestion templates.
 `<fullname>` is the release fullname, and `<namespace>` is the release namespace.
 
 | Kind | Name | Purpose |
@@ -443,6 +448,7 @@ When ingestion templates are enabled, the chart renders these cluster-scoped obj
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-connectors-workflows.<namespace>` | Limits the Workflow writes of the connectors account. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger.<namespace>` | Limits the Workflow writes of the Airbyte launch steps. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger-lease.<namespace>` | Limits the Lease creates of the Airbyte trigger account to the capacity Lease. The capacity check must be enabled. |
+| `Namespace` | `<namespace>-connector-secrets` | Holds the connector Secrets. `helm uninstall` keeps it. When `clusterResources.create` is `false`, create this namespace before the install. |
 
 Set `clusterResources.create` to `false` when the deploy account cannot manage cluster-scoped objects.
 The chart then renders none of them. All namespaced objects stay the same.

@@ -1617,15 +1617,14 @@ _reconcile_one_connector() {
 
   # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
   local missing_field=""
-  if ! missing_field="$(valsec_check_secret "${name}" "${INSIGHT_NAMESPACE}" "${connector_dir}" "${secret_name}" 2>/dev/null)"; then
+  if ! missing_field="$(valsec_check_secret "${name}" "${connector_dir}" "${secret_name}" 2>/dev/null)"; then
     log_line WARN "${name}/${source_id_label}: required field \"${missing_field:-unknown}\" missing in Secret — skipping"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
     return 0
   fi
 
   local secret_data_json
-  secret_data_json="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" \
-    -o json 2>/dev/null \
+  secret_data_json="$(disc_get_secret "${secret_name}" -o json 2>/dev/null \
     | python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py")"
 
   local data_changed=0

@@ -196,6 +196,7 @@ Spec: `docs/components/backend/connectors/specs/connector-health`.
 |-----|---------|---------|
 | AIRBYTE_API_URL | — | Airbyte server URL (in-cluster) |
 | INSIGHT_NAMESPACE | `insight` | Namespace for K8s Secrets + CronWorkflows |
+| CONNECTOR_SECRETS_NAMESPACE | — (required) | Namespace of the connector Secrets that the connectors service writes. Reconcile does not start without it. The chart sets `<namespace>-connector-secrets`, named after the app namespace |
 | INSIGHT_RECONCILE_TOKEN_TTL | `600` | Airbyte API token cache TTL (seconds) |
 | RECONCILE_RUN_ID | — | Correlation id stamped on every log line (the chart injects the workflow pod name) |
 | RECONCILE_DEST_CLICKHOUSE_CLUSTER_MODE | `false` | Warehouse topology (`clickhouse.clusterMode`): `compose_destination_config.py` sets the destination's `use_replicated_engines`; the sweep's `ledger.py` then writes with quorum session settings and reads the catalogue through `clusterAllReplicas` |

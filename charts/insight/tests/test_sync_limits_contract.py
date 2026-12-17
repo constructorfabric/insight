@@ -634,6 +634,7 @@ CLUSTER_SCOPED_KINDS = {
     "ClusterRoleBinding",
     "ValidatingAdmissionPolicy",
     "ValidatingAdmissionPolicyBinding",
+    "Namespace",
 }
 
 

@@ -123,7 +123,7 @@ The service reaches the store through one interface (`ConnectorStore`: list, get
 classDiagram
     class ConnectorSecret {
         name = insight-c-TENANT-CONNECTOR-SOURCE_ID
-        namespace = RELEASE-connector-secrets
+        namespace = NAMESPACE-connector-secrets
         label part-of: insight
         label tenant: TENANT_UUID
         label managed-by: connectors-api
@@ -156,11 +156,11 @@ classDiagram
 
 Kubernetes RBAC cannot limit Secret access by name prefix or label, and a `patch` returns the whole object. In the app namespace the connectors service could read every Secret: database passwords, the OIDC client secret, the signing key.
 
-So connector Secrets live in their own namespace, `<release>-connector-secrets`. The pattern is the same as for the Airbyte auth Secret today: a Role in that namespace and a RoleBinding to a ServiceAccount of the app namespace.
+So connector Secrets live in their own namespace, `<namespace>-connector-secrets`, where `<namespace>` is the app namespace. The chart creates this namespace and keeps it on `helm uninstall`. The pattern is the same as for the Airbyte auth Secret today: a Role in that namespace and a RoleBinding to a ServiceAccount of the app namespace.
 
 | ServiceAccount | Secrets in `connector-secrets` | Secrets in the app namespace |
 |---|---|---|
-| connectors service | get, list, watch, create, update, patch, delete | none (only the Airbyte reader Secret, as today) |
+| connectors service | list, create, update, delete | none (only the Airbyte reader Secret, as today) |
 | reconcile | get, list | as today |
 
 ### 5.4 Reconcile with many tenants

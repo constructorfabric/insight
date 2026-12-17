@@ -7,6 +7,8 @@ on:
       - "charts/insight/**"
       - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
       - "deploy/gitops/scripts/compose-app-secrets.sh"
+      - "deploy/gitops/Makefile"
+      - "deploy/gitops/environments/test-stand/ci-deployer-rbac.yaml"
       - "src/backend/services/**/helm/**"
       - "src/frontend/helm/**"
       - "src/frontend/Dockerfile"
