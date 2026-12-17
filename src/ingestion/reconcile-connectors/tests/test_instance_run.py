@@ -492,7 +492,7 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
             1,
             "This version of Insight cannot run this connector. Ask your operator.",
         ),
-        ("reconcile_instance_settings() { return 2; }", 1, "The settings of this instance are not valid."),
+        ("reconcile_instance_settings() { return 2; }", 1, "The settings of this connector are not valid."),
         (
             'python3() { [[ "$1" != *compose_source_config.py ]] || return 1; command python3 "$@"; }',
             1,

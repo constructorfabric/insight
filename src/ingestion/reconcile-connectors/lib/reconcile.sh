@@ -1762,7 +1762,7 @@ _reconcile_one_connector() {
     || settings_rc=$?
   if [[ "${settings_rc}" -ne 0 ]]; then
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
-    [[ "${settings_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "The settings of this instance are not valid."
+    [[ "${settings_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "The settings of this connector are not valid."
     return 1
   fi
   # INVARIANT: a settings value can exceed the size of one exec argument, so
