@@ -655,6 +655,7 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /All profiles/ })).not.toBeInTheDocument();
   });
 
   it("lists the people identity returned and opens one score", async () => {
