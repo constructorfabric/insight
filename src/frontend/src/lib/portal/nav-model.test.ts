@@ -255,12 +255,22 @@ describe("peopleItemsFor", () => {
   });
 
   it.each([false, true])(
-    "keeps Metrics view and hides the cohort views when the viewer cannot see other people (flat: %s)",
+    "keeps Metrics view and the own Work profile when the viewer cannot see other people (flat: %s)",
     (flat) => {
-      const items = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: false });
+      const items = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: false, hasReports: false });
 
-      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics"]);
-      expect(resolveText(i18n.t, items[0]!.label), `flat=${flat}`).toBe("Metrics view");
+      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics", "scoring"]);
+      expect(items.map((item) => resolveText(i18n.t, item.label)), `flat=${flat}`).toEqual(["Metrics view", "Work profile"]);
+    },
+  );
+
+  it.each([false, true])(
+    "names Work profile for a viewer with no reports who can see other people (flat: %s)",
+    (flat) => {
+      const scoring = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: true, hasReports: false })
+        .find((item) => item.id === "scoring");
+
+      expect(resolveText(i18n.t, scoring!.label)).toBe("Work profile");
     },
   );
 

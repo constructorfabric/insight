@@ -309,52 +309,70 @@ export function starterDashboards(
   return itemHidden("overview", STARTER_DASHBOARDS.id, policy) ? null : STARTER_DASHBOARDS;
 }
 
+type PeopleItem = PaneItem & { ownLabel?: DisplayText };
+
 type PeopleItems = readonly [
-  PaneItem & { id: "roster" },
-  PaneItem & { id: "employees" },
-  PaneItem & { id: "metrics" },
-  PaneItem & { id: "scoring" },
+  PeopleItem & { id: "roster" },
+  PeopleItem & { id: "employees" },
+  PeopleItem & { id: "metrics" },
+  PeopleItem & { id: "scoring" },
 ];
 
 export const PEOPLE_ITEMS: PeopleItems = [
   { id: "roster", label: { key: "nav.items.my_team" }, icon: Users },
   { id: "employees", label: { key: "nav.items.roster_by_role" }, icon: List },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
-  { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
+  {
+    id: "scoring",
+    label: { key: "nav.items.scoring" },
+    ownLabel: { key: "nav.items.scoring_own" },
+    icon: Gauge,
+  },
 ];
 
 const FLAT_PEOPLE_ITEMS: PeopleItems = [
   { id: "roster", label: { key: "nav.items.overview" }, icon: LayoutGrid },
   { id: "employees", label: { key: "nav.items.roster" }, icon: Users },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
-  { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
+  {
+    id: "scoring",
+    label: { key: "nav.items.scoring" },
+    ownLabel: { key: "nav.items.scoring_own" },
+    icon: Gauge,
+  },
 ];
 
 const COHORT_PEOPLE_ITEM_IDS: ReadonlySet<string> = new Set([
   "roster",
   "employees",
-  "scoring",
 ]);
 
 export interface PeopleItemGates {
   canSeeOthers: boolean;
+  hasReports: boolean;
 }
 
 export function peopleItemsFor(
   isFlat: boolean,
   policy: InstanceNavPolicy = navPolicy(),
-  gates: PeopleItemGates = { canSeeOthers: true },
+  gates: PeopleItemGates = { canSeeOthers: true, hasReports: true },
 ): readonly PaneItem[] {
   const items = isFlat ? FLAT_PEOPLE_ITEMS : PEOPLE_ITEMS;
-  // INVARIANT: roster, employees and scoring are the cohort views.
-  // Metrics view stays when the viewer cannot see other people.
+  // INVARIANT: roster and employees are the cohort views.
+  // Metrics view and scoring stay when the viewer cannot see other people.
   return items
     .filter(
       (item) =>
         (gates.canSeeOthers || !COHORT_PEOPLE_ITEM_IDS.has(item.id)) &&
         !itemHidden("people", item.id, policy),
     )
-    .map((item) => withConfigReadiness("people", item, policy));
+    .map(({ ownLabel, ...item }) =>
+      withConfigReadiness(
+        "people",
+        ownLabel && !gates.hasReports ? { ...item, label: ownLabel } : item,
+        policy,
+      ),
+    );
 }
 
 export interface ManageGates {

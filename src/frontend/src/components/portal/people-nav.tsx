@@ -67,7 +67,10 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
   const cohortViews = reach.canSeeOthers || reach.isPending;
   const teamViews = peopleZone
     ? orderByReadiness(
-        peopleItemsFor(isFlat, navPolicy(), { canSeeOthers: cohortViews }),
+        peopleItemsFor(isFlat, navPolicy(), {
+          canSeeOthers: cohortViews,
+          hasReports: reach.isManager || reach.isPending,
+        }),
         showPlanned,
       )
     : [];

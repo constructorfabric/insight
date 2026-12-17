@@ -380,6 +380,16 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/me%40x/team/metrics");
   });
 
+  it("offers the own Work profile to a viewer with no reports", async () => {
+    mocks.canSeeOthers = false;
+    inZone("person");
+    pane();
+
+    await userEvent.click(screen.getByText("Work profile"));
+
+    expect(portalRouter.pathname).toBe("/people/me%40x/team/score");
+  });
+
   it("keeps the cohort views while the reach answer is in flight", () => {
     mocks.canSeeOthers = false;
     mocks.reachPending = true;
