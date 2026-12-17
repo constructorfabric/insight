@@ -292,7 +292,6 @@ services:
       APP__gears__analytics__config__ai_assist__model: "${AI_ASSIST_MODEL:-claude-sonnet-5}"
       APP__gears__analytics__config__mcp__enabled: "${MCP_ENABLED:-false}"
       APP__gears__analytics__config__sql_api__enabled: "${SQL_API_ENABLED:-false}"
-      APP__gears__analytics__config__sql_api__token: "${SQL_API_TOKEN:-}"
       APP__gears__analytics__config__mcp__public_url: "${MCP_PUBLIC_URL:-}"
       # localhost inside this container is not the gateway, so keys come over
       # the compose network while tokens still name the advertised origin.
@@ -508,10 +507,6 @@ services:
       # The metric, widget and dashboard definitions live here.
       APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
       APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
-      # INVARIANT: migrate's DDL never reads this, but ValidatedConfig
-      # validates the whole gear section (32-byte-minimum token included), so
-      # migrate fails without it.
-      APP__gears__insight_v3_core__config__ingest_token: "${INSIGHT_V3_INGEST_TOKEN:-insight-v3-core-local-dev-ingest-token}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
       APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
     command:
@@ -555,8 +550,6 @@ services:
       APP__gears__insight_v3_core__config__service_token_endpoint: "http://authenticator:8093/internal/token"
       APP__gears__insight_v3_core__config__service_private_key_path: "/keys/insight-v3.key.pem"
       APP__gears__insight_v3_core__config__tenant_id: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
-      # Dev-only value — see .env.compose.example.
-      APP__gears__insight_v3_core__config__ingest_token: "${INSIGHT_V3_INGEST_TOKEN:-insight-v3-core-local-dev-ingest-token}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"
       APP__gears__insight_v3_core__config__chat_model: "${INSIGHT_V3_CHAT_MODEL:-claude-sonnet-5}"
       # The same MCP_ENABLED that serves the warehouse server serves this one;

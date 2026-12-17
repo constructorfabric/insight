@@ -1171,7 +1171,7 @@
     }
   },
   "info": {
-    "description": "Raw-data ingestion under a static instance token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3.",
+    "description": "Raw-data ingestion under a personal API token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3.",
     "title": "Insight v3 Core API",
     "version": "0.1.0"
   },
@@ -6889,17 +6889,6 @@
     "/v1/raw-data": {
       "post": {
         "operationId": "insight_v3_core.raw_data.ingest",
-        "parameters": [
-          {
-            "description": "Static per-instance token configured on this service; it is not obtained from an authentication endpoint. Omit it when `Authorization` carries the gateway token of an administrator",
-            "in": "header",
-            "name": "X-Insight-Token",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {

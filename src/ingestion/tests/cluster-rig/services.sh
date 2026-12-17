@@ -18,7 +18,8 @@ SERVICES_BIN="${RIG_SERVICES_BIN:-${CARGO_TARGET_DIR:-${BACKEND}/target}/debug}"
 MARIADB_URL="mysql://insight:insight@127.0.0.1:18306"
 V3_CORE_PORT=18086
 IDENTITY_STUB_PORT=18099
-V3_CORE_INGEST_TOKEN="cluster-rig-ingest-token-0123456789abcdef"
+# INVARIANT: the bearer is JWT-shaped. insight-v3-core reads `sub_type` from its claims before a data write.
+V3_CORE_WRITER_BEARER="Bearer e30.eyJzdWJfdHlwZSI6InVzZXIifQ.c3ludGhldGlj"
 RIG_TENANT="a4d11000-0000-4000-8000-00000000c1a0"
 RIG_SOURCE="a4d11000-0000-4000-8000-00000000c1a1"
 PERSONS=5
@@ -66,7 +67,6 @@ v3_core_env() {
     "APP__gears__insight_v3_core__config__clickhouse_query_password=${CLICKHOUSE_V3_READER_PASSWORD}"
     "APP__gears__insight_v3_core__config__clickhouse_cluster_mode=${CLICKHOUSE_CLUSTER_MODE}"
     "APP__gears__insight_v3_core__config__clickhouse_cluster_name=${CLICKHOUSE_CLUSTER_NAME}"
-    "APP__gears__insight_v3_core__config__ingest_token=${V3_CORE_INGEST_TOKEN}"
     "APP__gears__insight_v3_core__config__identity_url=http://127.0.0.1:${IDENTITY_STUB_PORT}"
     "APP__gears__api_gateway__config__bind_addr=127.0.0.1:${V3_CORE_PORT}"
     "${SERVICES_BIN}/insight-v3-core" -c "${BACKEND}/services/insight-v3-core/config/insight.yaml"
@@ -177,7 +177,7 @@ dataset_declared() {
   statuses="${WORKDIR}/dataset-${round}.statuses"
   seq 1 "${DATASET_RECORDS}" | xargs -P "${DATASET_WRITERS}" -I{} \
     curl -s -o /dev/null -w '%{http_code}\n' --max-time 20 \
-      --header 'content-type: application/json' --header "x-insight-token: ${V3_CORE_INGEST_TOKEN}" \
+      --header 'content-type: application/json' --header "authorization: ${V3_CORE_WRITER_BEARER}" \
       --data-binary "{\"dataset\":\"${name}\",\"raw_data\":{\"n\":{}}}" "${url}/v1/raw-data" > "${statuses}" || return 1
   if [[ "$(grep -c '^204$' "${statuses}")" != "${DATASET_RECORDS}" ]]; then
     echo "  ${DATASET_RECORDS} records posted by ${DATASET_WRITERS} writers, statuses: $(sort "${statuses}" | uniq -c | tr -s ' \n' ' ')" >&2

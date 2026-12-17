@@ -4,11 +4,10 @@ use std::task::Poll;
 
 use axum::body::{Body, to_bytes};
 use axum::http::header::CACHE_CONTROL;
-use axum::http::{HeaderMap, HeaderValue, Request};
+use axum::http::{HeaderValue, Request};
 use chrono::{DateTime, Utc};
 use clickhouse::test::{Mock, handlers, status};
 use futures::stream;
-use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
 use toolkit::api::{OpenApiInfo, OpenApiRegistryImpl};
@@ -17,16 +16,11 @@ use uuid::Uuid;
 
 use super::*;
 use crate::api::AppState;
-use crate::api::admission::{
-    INGEST_TOKEN_HEADER, IngestAdmission, MAX_CONCURRENT_WRITES, MAX_REQUEST_BODY_BYTES,
-    TokenVerifier,
-};
+use crate::api::admission::{IngestAdmission, MAX_CONCURRENT_WRITES, MAX_REQUEST_BODY_BYTES};
 use crate::chat::ChatClient;
 use crate::domain::datasets::Datasets as _;
 use crate::domain::query::metric_query::MetricRunner;
 use crate::store::definitions::memory::MemoryDefinitions;
-
-const TEST_TOKEN: &str = "correct-token-0123456789abcdefghi";
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct CapturedRawDataRow {
@@ -36,10 +30,6 @@ struct CapturedRawDataRow {
     raw_data: String,
     #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
     received_at: DateTime<Utc>,
-}
-
-fn verifier() -> TokenVerifier {
-    TokenVerifier::new(&SecretString::from(TEST_TOKEN.to_owned()))
 }
 
 async fn a_ready_dataset(url: &str, table: &str) -> crate::api::Datasets {
@@ -106,7 +96,7 @@ fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
         Router::new(),
         &openapi,
         state(mock, datasets),
-        IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
+        IngestAdmission::new(),
     )
 }
 
@@ -118,7 +108,7 @@ async fn app_as(mock: &Mock, is_admin: bool) -> Router {
         Router::new(),
         &openapi,
         state_as(mock, datasets, is_admin),
-        IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
+        IngestAdmission::new(),
     )
 }
 
@@ -143,16 +133,11 @@ fn record_body() -> Body {
     Body::from(r#"{"dataset":"synthetic_events","raw_data":{"n":1}}"#)
 }
 
-fn post(body: Body, token: Option<&str>) -> Request<Body> {
-    let mut request = Request::builder()
+fn post(body: Body) -> Request<Body> {
+    Request::builder()
         .method("POST")
         .uri("/v1/raw-data")
-        .header("content-type", "application/json");
-    if let Some(token) = token {
-        request = request.header(INGEST_TOKEN_HEADER, token);
-    }
-
-    request
+        .header("content-type", "application/json")
         .body(body)
         .unwrap_or_else(|error| panic!("test request must be valid: {error}"))
 }
@@ -165,51 +150,13 @@ fn unpollable_body() -> Body {
     ))
 }
 
-#[test]
-fn configured_instance_token_is_accepted() {
-    let mut headers = HeaderMap::new();
-    headers.insert(INGEST_TOKEN_HEADER, HeaderValue::from_static(TEST_TOKEN));
-
-    assert!(verifier().authorizes(&headers));
-}
-
-#[test]
-fn malformed_or_wrong_instance_token_is_rejected() {
-    for value in [
-        None,
-        Some("short-token"),
-        Some("wrong-token-0123456789abcdefghijk"),
-        Some("correct token 0123456789abcdefghij"),
-    ] {
-        let mut headers = HeaderMap::new();
-        if let Some(value) = value {
-            headers.insert(
-                INGEST_TOKEN_HEADER,
-                HeaderValue::from_str(value)
-                    .unwrap_or_else(|error| panic!("test header must be valid: {error}")),
-            );
-        }
-
-        assert!(!verifier().authorizes(&headers), "must reject: {value:?}");
-    }
-}
-
-#[test]
-fn duplicate_instance_token_headers_are_rejected() {
-    let mut headers = HeaderMap::new();
-    headers.append(INGEST_TOKEN_HEADER, HeaderValue::from_static(TEST_TOKEN));
-    headers.append(INGEST_TOKEN_HEADER, HeaderValue::from_static(TEST_TOKEN));
-
-    assert!(!verifier().authorizes(&headers));
-}
-
 #[tokio::test]
 async fn unauthorized_request_does_not_reach_clickhouse() {
     let mock = Mock::new();
 
     let response = app(&mock)
         .await
-        .oneshot(post(Body::from(r#"{"dataset":"a","raw_data":1}"#), None))
+        .oneshot(post(Body::from(r#"{"dataset":"a","raw_data":1}"#)))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -228,7 +175,7 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
 
     let response = app(&mock)
         .await
-        .oneshot(post(Body::from(body), Some(TEST_TOKEN)))
+        .oneshot(with_bearer(post(Body::from(body))))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
     let rows: Vec<CapturedRawDataRow> = recording.collect().await;
@@ -242,13 +189,13 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
 }
 
 #[tokio::test]
-async fn the_bearer_of_an_administrator_stores_a_record_without_the_instance_token() {
+async fn the_bearer_of_an_administrator_stores_a_record() {
     let mock = Mock::new();
     let recording = mock.add(handlers::record::<CapturedRawDataRow>());
 
     let response = app_as(&mock, true)
         .await
-        .oneshot(with_bearer(post(record_body(), None)))
+        .oneshot(with_bearer(post(record_body())))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
     let rows: Vec<CapturedRawDataRow> = recording.collect().await;
@@ -273,7 +220,7 @@ async fn a_personal_token_stores_a_record_only_with_the_data_write_scope() {
 
         let response = app_as(&mock, true)
             .await
-            .oneshot(with_named_bearer(post(record_body(), None), &bearer))
+            .oneshot(with_named_bearer(post(record_body()), &bearer))
             .await
             .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -287,7 +234,7 @@ async fn the_bearer_of_a_member_is_refused_before_clickhouse() {
 
     let response = app_as(&mock, false)
         .await
-        .oneshot(with_bearer(post(record_body(), None)))
+        .oneshot(with_bearer(post(record_body())))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -299,15 +246,19 @@ async fn the_bearer_of_a_member_is_refused_before_clickhouse() {
 }
 
 #[tokio::test]
-async fn a_wrong_instance_token_is_refused_even_beside_an_administrator_bearer() {
+async fn the_former_instance_token_header_admits_nothing() {
     let mock = Mock::new();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/raw-data")
+        .header("content-type", "application/json")
+        .header("x-insight-token", "former-token-0123456789abcdefghijk")
+        .body(record_body())
+        .unwrap_or_else(|error| panic!("test request must be valid: {error}"));
 
-    let response = app_as(&mock, true)
+    let response = app(&mock)
         .await
-        .oneshot(with_bearer(post(
-            record_body(),
-            Some("wrong-token-0123456789abcdefghijk"),
-        )))
+        .oneshot(request)
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -320,10 +271,9 @@ async fn a_name_no_dataset_could_have_is_not_found_and_reaches_no_table() {
 
     let response = app(&mock)
         .await
-        .oneshot(post(
-            Body::from(r#"{"dataset":"   ","raw_data":null}"#),
-            Some(TEST_TOKEN),
-        ))
+        .oneshot(with_bearer(post(Body::from(
+            r#"{"dataset":"   ","raw_data":null}"#,
+        ))))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -340,7 +290,7 @@ async fn oversized_request_is_rejected_before_an_insert() {
 
     let response = app(&mock)
         .await
-        .oneshot(post(Body::from(body), Some(TEST_TOKEN)))
+        .oneshot(with_bearer(post(Body::from(body))))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -351,7 +301,7 @@ async fn oversized_request_is_rejected_before_an_insert() {
 async fn a_saturated_gate_refuses_a_bearer_before_asking_identity() {
     let mock = Mock::new();
     let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
-    let admission = IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned()));
+    let admission = IngestAdmission::new();
     let _permits: Vec<_> = (0..MAX_CONCURRENT_WRITES)
         .map(|_| {
             admission
@@ -370,7 +320,7 @@ async fn a_saturated_gate_refuses_a_bearer_before_asking_identity() {
     );
 
     let response = app
-        .oneshot(with_bearer(post(unpollable_body(), None)))
+        .oneshot(with_bearer(post(unpollable_body())))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -388,7 +338,7 @@ async fn saturated_gate_rejects_without_polling_the_body_or_clickhouse() {
         &mock,
         a_ready_dataset(mock.url(), "ds_synthetic_events_1").await,
     );
-    let admission = IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned()));
+    let admission = IngestAdmission::new();
     let _permits: Vec<_> = (0..MAX_CONCURRENT_WRITES)
         .map(|_| {
             admission
@@ -403,14 +353,11 @@ async fn saturated_gate_rejects_without_polling_the_body_or_clickhouse() {
 
     let unauthorized = app
         .clone()
-        .oneshot(post(
-            unpollable_body(),
-            Some("wrong-token-0123456789abcdefghijk"),
-        ))
+        .oneshot(post(unpollable_body()))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
     let saturated = app
-        .oneshot(post(unpollable_body(), Some(TEST_TOKEN)))
+        .oneshot(with_bearer(post(unpollable_body())))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
@@ -428,7 +375,10 @@ async fn missing_json_content_type_remains_unsupported_media_type() {
     let request = Request::builder()
         .method("POST")
         .uri("/v1/raw-data")
-        .header(INGEST_TOKEN_HEADER, TEST_TOKEN)
+        .header(
+            axum::http::header::AUTHORIZATION,
+            crate::api::data_write::synthetic_bearer("user", None),
+        )
         .body(Body::from(r#"{"dataset":"synthetic_events","raw_data":1}"#))
         .unwrap_or_else(|error| panic!("test request must be valid: {error}"));
 
@@ -448,10 +398,9 @@ async fn clickhouse_failure_returns_only_a_generic_error() {
 
     let response = app(&mock)
         .await
-        .oneshot(post(
-            Body::from(r#"{"dataset":"synthetic_events","raw_data":1}"#),
-            Some(TEST_TOKEN),
-        ))
+        .oneshot(with_bearer(post(Body::from(
+            r#"{"dataset":"synthetic_events","raw_data":1}"#,
+        ))))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
     let status = response.status();
@@ -466,19 +415,14 @@ async fn clickhouse_failure_returns_only_a_generic_error() {
 }
 
 #[tokio::test]
-async fn openapi_documents_the_instance_token_and_timeout_response() {
+async fn openapi_documents_no_instance_token_and_the_timeout_response() {
     let mock = Mock::new();
     let openapi = OpenApiRegistryImpl::new();
     let state = state(
         &mock,
         a_ready_dataset(mock.url(), "ds_synthetic_events_1").await,
     );
-    let _ = register_routes(
-        Router::new(),
-        &openapi,
-        state,
-        IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
-    );
+    let _ = register_routes(Router::new(), &openapi, state, IngestAdmission::new());
     let document = openapi
         .build_openapi(&OpenApiInfo::default())
         .unwrap_or_else(|error| panic!("OpenAPI document must build: {error}"));
@@ -487,13 +431,15 @@ async fn openapi_documents_the_instance_token_and_timeout_response() {
     let operation = &document["paths"]["/v1/raw-data"]["post"];
     let parameters = operation["parameters"]
         .as_array()
-        .unwrap_or_else(|| panic!("raw-data parameters must be documented"));
+        .cloned()
+        .unwrap_or_default();
 
-    assert!(parameters.iter().any(|parameter| {
-        parameter["name"] == "X-Insight-Token"
-            && parameter["in"] == "header"
-            && parameter["required"] == false
-    }));
+    assert!(
+        parameters
+            .iter()
+            .all(|parameter| parameter["name"] != "X-Insight-Token"),
+        "the instance token header is gone: {parameters:?}"
+    );
     assert!(operation["responses"].get("403").is_some());
     assert!(operation["responses"].get("504").is_some());
 }

@@ -693,7 +693,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_dataset",
-        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric."
+        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric. Records do not go through MCP: send each one over HTTP as `POST /api/v3/v1/raw-data` with the body {\"dataset\": \"<name>\", \"raw_data\": {...}} and a personal API token that holds the v3:data-write scope."
     )]
     async fn put_dataset(
         &self,
@@ -1229,7 +1229,8 @@ impl ServerHandler for CustomSurfaces {
                  metric's columns by their as_name; a dashboard names its widgets by id; and a \
                  definition still in use \
                  cannot be deleted until its dependents are. put_dataset declares a dataset for \
-                 metrics to read. Dashboards sit in folders: list_folders shows \
+                 metrics to read; its records arrive over HTTP, `POST /api/v3/v1/raw-data`, \
+                 not over MCP. Dashboards sit in folders: list_folders shows \
                  them, create_folder makes one, and add_to_folder and remove_from_folder put a \
                  dashboard in one or take it out. Dashboards also carry tags: list_tags shows them, and \
                  set_dashboard_tags replaces a dashboard's set. create_alert watches the rows a metric \

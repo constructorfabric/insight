@@ -3138,3 +3138,21 @@ mod person_role_rows {
         assert_eq!(scoring.assignments().await.ok(), Some(before));
     }
 }
+
+#[test]
+fn a_client_learns_that_dataset_records_arrive_over_http_not_mcp() {
+    const RAW_DATA_ROUTE: &str = "POST /api/v3/v1/raw-data";
+    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let Some(instructions) = info.instructions else {
+        panic!("the server carries instructions");
+    };
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_dataset) = tools.iter().find(|tool| tool.name == "put_dataset") else {
+        panic!("put_dataset is a tool");
+    };
+    let description = put_dataset.description.as_deref().unwrap_or_default();
+
+    assert!(instructions.contains(RAW_DATA_ROUTE), "{instructions}");
+    assert!(description.contains(RAW_DATA_ROUTE), "{description}");
+    assert!(description.contains("v3:data-write"), "{description}");
+}

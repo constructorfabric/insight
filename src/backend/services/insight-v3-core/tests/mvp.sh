@@ -91,18 +91,14 @@ http() {
     "$base_url$path"
 }
 
-step 0 "read the ingest token and confirm the stack is reachable"
+step 0 "read the personal API token and confirm the stack is reachable"
 
-token="${INSIGHT_V3_INGEST_TOKEN:-}"
+token="${INSIGHT_V3_API_TOKEN:-}"
 if [[ -z "$token" ]]; then
-  echo "INSIGHT_V3_INGEST_TOKEN is not set. Export it to the value insight-v3-core was started with." >&2
+  echo "INSIGHT_V3_API_TOKEN is not set. Export a personal API token with the v3:data-write scope." >&2
   exit 1
 fi
-if (( ${#token} < 32 )); then
-  echo "INSIGHT_V3_INGEST_TOKEN must be at least 32 bytes (got ${#token})." >&2
-  exit 1
-fi
-echo "ingest token present (${#token} bytes)"
+echo "personal API token present"
 
 status="$(http GET /health)"
 if [[ "$status" != "200" ]]; then
@@ -135,7 +131,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   line_count=$((line_count + 1))
   request_body="$(jq -c --arg dataset "$table_name" '{dataset: $dataset, raw_data: .}' <<<"$line")"
   status="$(http POST /v1/raw-data \
-    --header "X-Insight-Token: $token" \
+    --header "Authorization: Bearer $token" \
     --header 'content-type: application/json' \
     --data-binary "$request_body")"
   expect_equal "204" "$status" "raw-data insertion (line $line_count)"
@@ -229,7 +225,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   pull_count=$((pull_count + 1))
   request_body="$(jq -c --arg dataset "$pulls_table_name" '{dataset: $dataset, raw_data: .}' <<<"$line")"
   status="$(http POST /v1/raw-data \
-    --header "X-Insight-Token: $token" \
+    --header "Authorization: Bearer $token" \
     --header 'content-type: application/json' \
     --data-binary "$request_body")"
   expect_equal "204" "$status" "pull-request insertion (line $pull_count)"
