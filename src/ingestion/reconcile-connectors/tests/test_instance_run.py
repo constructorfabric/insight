@@ -1077,8 +1077,16 @@ def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
 
 @pytest.mark.parametrize(
     ("answer", "rc", "status"),
-    [('{"message": "boom"}\n500', 0, 500), ('{"message": "busy"}\n503', 0, 503), ("\n000", 7, 0)],
-    ids=["server-error", "unavailable", "no-answer"],
+    [
+        ('{"message": "boom"}\n500', 0, 500),
+        ('{"message": "busy"}\n503', 0, 503),
+        ("\n000", 7, 0),
+        ('{"message": "token"}\n401', 0, 401),
+        ('{"message": "denied"}\n403', 0, 403),
+        ('{"message": "slow"}\n408', 0, 408),
+        ('{"message": "limit"}\n429', 0, 429),
+    ],
+    ids=["server-error", "unavailable", "no-answer", "unauthorized", "forbidden", "request-timeout", "rate-limit"],
 )
 def test_an_airbyte_error_on_the_check_call_is_logged_for_the_operator_and_gives_no_verdict(
     tmp_path: Path, answer: str, rc: int, status: int

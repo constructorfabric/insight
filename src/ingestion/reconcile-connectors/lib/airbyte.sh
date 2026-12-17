@@ -263,7 +263,8 @@ print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
   [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
   fields="$(jq -cn --arg definition_id "${definition_id}" --argjson http_status "$((10#${status}))" \
     '{definition_id: $definition_id, http_status: $http_status}')"
-  if [[ "${transfer}" -ne 28 && "${status}" == 4[0-9][0-9] ]]; then
+  # SAFETY: 401, 403, 408 and 429 are faults of the call, not of the settings of the admin.
+  if [[ "${transfer}" -ne 28 && "${status}" == 4[0-9][0-9] && ! "${status}" =~ ^(401|403|408|429)$ ]]; then
     _log_json WARN "" "Airbyte refused the connection check call. The run records a failed check." "${fields}" >&2
     printf 'failed\tThe connection check failed.\n'
     return 0

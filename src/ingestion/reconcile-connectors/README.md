@@ -263,6 +263,8 @@ row for the instance to `ingestion_history.sync_events`, with the
 When Airbyte answers the check call with a 4xx status, the run records a
 failed check with the reason "The connection check failed." It logs a WARN with
 the status in the field `http_status`.
+The statuses 401, 403, 408 and 429 are faults of the call, not of the settings.
+For these the run records no result, as for a 5xx status.
 
 When Airbyte gives no answer or another status than 200, the run writes no
 result. It logs an ERROR with the status in the field `http_status`. The
