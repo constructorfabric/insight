@@ -106,6 +106,9 @@ pub enum Action {
     ScheduleResourcesSaved,
     SyncStarted,
     SyncCancelled,
+    ConnectorInstanceCreated,
+    ConnectorInstanceUpdated,
+    ConnectorInstanceDeleted,
     MetricCreated,
     MetricReplaced,
     MetricsImported,
@@ -149,6 +152,9 @@ impl Action {
             Self::ScheduleResourcesSaved => "schedule_resources_saved",
             Self::SyncStarted => "sync_started",
             Self::SyncCancelled => "sync_cancelled",
+            Self::ConnectorInstanceCreated => "connector_instance_created",
+            Self::ConnectorInstanceUpdated => "connector_instance_updated",
+            Self::ConnectorInstanceDeleted => "connector_instance_deleted",
             Self::MetricCreated => "metric_created",
             Self::MetricReplaced => "metric_replaced",
             Self::MetricsImported => "metrics_imported",
@@ -192,6 +198,9 @@ impl Action {
             | Self::ScheduleResourcesSaved
             | Self::SyncStarted
             | Self::SyncCancelled
+            | Self::ConnectorInstanceCreated
+            | Self::ConnectorInstanceUpdated
+            | Self::ConnectorInstanceDeleted
             | Self::MetricCreated
             | Self::MetricReplaced
             | Self::MetricsImported
