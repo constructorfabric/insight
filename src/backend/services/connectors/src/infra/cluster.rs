@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::api::{ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
+use kube::api::{
+    ApiResource, DynamicObject, GroupVersionKind, ListParams, ObjectList, Patch, PatchParams,
+};
 use kube::{Api, Client};
 use serde_json::Value;
 
@@ -135,11 +137,13 @@ impl Cluster {
         }
     }
 
-    pub(crate) async fn list_sync_metadata(&self, labels: &str) -> Result<Vec<ObjectMeta>, Error> {
+    pub(crate) async fn list_sync_jobs(&self, labels: &str) -> Result<Vec<DynamicObject>, Error> {
         let Some(api) = &self.api else {
             return Err(Error::Disabled);
         };
-        list_tenant_metadata(api, &format!("{SYNC_SELECTOR},{labels}"), self.call_timeout).await
+        let params = tenant_page(&format!("{SYNC_SELECTOR},{labels}"));
+        let page = tokio::time::timeout(self.call_timeout, api.list(&params)).await??;
+        whole(page)
     }
 
     pub(crate) async fn patch(&self, name: &str, patch: &Value) -> Result<(), Error> {
@@ -163,10 +167,17 @@ pub(crate) async fn list_tenant_metadata(
     selector: &str,
     timeout: Duration,
 ) -> Result<Vec<ObjectMeta>, Error> {
-    let params = ListParams::default()
+    let page = tokio::time::timeout(timeout, api.list_metadata(&tenant_page(selector))).await??;
+    Ok(whole(page)?.into_iter().map(|item| item.metadata).collect())
+}
+
+fn tenant_page(selector: &str) -> ListParams {
+    ListParams::default()
         .labels(selector)
-        .limit(MAX_TENANT_OBJECTS);
-    let page = tokio::time::timeout(timeout, api.list_metadata(&params)).await??;
+        .limit(MAX_TENANT_OBJECTS)
+}
+
+fn whole<T: Clone>(page: ObjectList<T>) -> Result<Vec<T>, Error> {
     if page
         .metadata
         .continue_
@@ -174,7 +185,7 @@ pub(crate) async fn list_tenant_metadata(
     {
         return Err(Error::Limit);
     }
-    Ok(page.items.into_iter().map(|item| item.metadata).collect())
+    Ok(page.items)
 }
 
 impl std::fmt::Debug for Cluster {

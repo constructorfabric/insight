@@ -172,7 +172,6 @@ export function ConnectorSchedulePane({
   const override = isScheduleOverride(request);
   const differs = schedule?.status === "pending" || schedule?.status === null;
   const live = schedule ? schedule.live : row.schedule;
-  const suspended = schedule?.live?.suspended;
   const pauseState = schedule?.suspension;
   const pauseCause =
     schedule?.instance_status?.state === "paused"
@@ -244,7 +243,6 @@ export function ConnectorSchedulePane({
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {suspensionETag &&
                   manualPaused !== undefined &&
-                  suspended !== undefined &&
                   schedule.status !== null &&
                   !query.isError && (
                     <Button

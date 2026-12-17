@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use kube::api::DynamicObject;
+use serde_json::Value;
 
 use super::dto::{ConnectorInstance, SecretFieldState};
 use super::model::ManagedBy;
@@ -10,7 +11,7 @@ use super::store::Stored;
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{ConnectorSummary, InstanceKey, RunResult, SyncStatus};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
-use crate::domain::connector_status::{Check, Decision, Part, decide};
+use crate::domain::connector_status::{Check, Decision, Job, Part, decide};
 
 const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
 
@@ -21,7 +22,7 @@ pub(crate) struct Facts<'a> {
     pub(crate) results: &'a [RunResult],
     pub(crate) pauses: &'a Pauses,
     pub(crate) runs: &'a [Instance],
-    pub(crate) cron_workflows: &'a [ObjectMeta],
+    pub(crate) cron_workflows: &'a [DynamicObject],
     pub(crate) now: DateTime<Utc>,
 }
 
@@ -67,11 +68,12 @@ pub(crate) fn statuses(
                     &row.source_id,
                 ),
             };
+            let job = job(facts.cron_workflows, tenant, &bundled.name, &row.source_id);
             let pauses = facts.pauses.of(&bundled.name, &row.source_id);
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
-                decision: decide(check, &pauses, &[part], facts.now),
+                decision: decide(check, job, &pauses, &[part], facts.now),
             });
         }
         statuses.push(InstanceStatus {
@@ -130,6 +132,7 @@ fn listed<'a>(
         let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
         decide(
             check,
+            job(facts.cron_workflows, tenant, connector, source_id),
             &facts.pauses.of(connector, source_id),
             &parts,
             facts.now,
@@ -251,22 +254,46 @@ fn saved_at(stored: &Stored) -> DateTime<Utc> {
         .unwrap_or(DateTime::UNIX_EPOCH)
 }
 
+fn job(cron_workflows: &[DynamicObject], tenant: Tenant, connector: &str, source_id: &str) -> Job {
+    let found = Instance::parse(connector, source_id)
+        .ok()
+        .and_then(|instance| sync_job(cron_workflows, tenant, &instance));
+    let Some(object) = found else {
+        return Job::Missing;
+    };
+    let suspended = object
+        .data
+        .pointer("/spec/suspend")
+        .and_then(Value::as_bool);
+    Job::Scheduled {
+        suspended: suspended == Some(true),
+    }
+}
+
 fn sync_label<'a>(
-    cron_workflows: &'a [ObjectMeta],
+    cron_workflows: &'a [DynamicObject],
     tenant: Tenant,
     instance: &Instance,
     key: &str,
 ) -> Option<&'a str> {
-    let name = instance.workflow_name(tenant).ok()?;
-    let labels = cron_workflows
-        .iter()
-        .find(|meta| meta.name.as_deref() == Some(name.as_str()))?
+    let labels = sync_job(cron_workflows, tenant, instance)?
+        .metadata
         .labels
         .as_ref()?;
-    if labels.get(TENANT_LABEL) != Some(&tenant.to_string()) {
-        return None;
-    }
     labels.get(key).map(String::as_str)
+}
+
+fn sync_job<'a>(
+    cron_workflows: &'a [DynamicObject],
+    tenant: Tenant,
+    instance: &Instance,
+) -> Option<&'a DynamicObject> {
+    let name = instance.workflow_name(tenant).ok()?;
+    let object = cron_workflows
+        .iter()
+        .find(|object| object.metadata.name.as_deref() == Some(name.as_str()))?;
+    let labels = object.metadata.labels.as_ref()?;
+    (labels.get(TENANT_LABEL) == Some(&tenant.to_string())).then_some(object)
 }
 
 pub(crate) fn written(
@@ -277,7 +304,7 @@ pub(crate) fn written(
     let check = Check::Waiting {
         saved_at: saved_at(&stored),
     };
-    secret_row(catalog, stored, decide(check, &[], &[], now))
+    secret_row(catalog, stored, decide(check, Job::Missing, &[], &[], now))
 }
 
 fn secret_row(catalog: &ConnectorCatalog, stored: Stored, decision: Decision) -> ConnectorInstance {

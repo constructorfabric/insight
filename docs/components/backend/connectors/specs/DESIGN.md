@@ -636,6 +636,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
   `connector_cutover_pause` and the list of suspended tenants. A suspended tenant or a legacy pause
   gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`.
+- **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
+  bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
+  actions, because each of these gates needs the CronWorkflow. Its status does not change. A
+  CronWorkflow with `spec.suspend: true` and no recorded pause gives the cause `operator`.
 - **Finished syncs.** One query reads the latest `sync.completed` event with a finished status for
   each instance that the answer lists, and for each bundled connector of it. The query has no row
   limit. A running or a cancelled sync is not a finished sync.
@@ -659,17 +663,18 @@ comes from the session. An instance of another tenant answers 404. The full cont
     runs only for the instances that it manages.
 
   Either signal shows that the API deleted the Secret and that reconcile removes the instance.
-- **Reads.** The list reads only the names and labels of two Argo lists. Both lists select the
-  tenant label of the caller:
-  - the sync CronWorkflows;
-  - the reconcile runs, by the label `app.kubernetes.io/component: connector-reconcile`.
+- **Reads.** The list reads two Argo lists. Both lists select the tenant label of the caller:
+  - the sync CronWorkflows, with their labels and `spec.suspend`;
+  - the names and labels of the reconcile runs, by the label
+    `app.kubernetes.io/component: connector-reconcile`.
 
   Each read gets one page of at most 1000 objects. When a read fails or has more objects, the service
   logs a warning that names the list and the tenant. The list then shows its rows without the signals
   of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
-  instance, until the read succeeds again. A failed Secret list, ClickHouse read or pause read still
-  answers 503. The health rows and the schedule answer then have no status, and the service logs a
-  warning. A sync now without a status is refused. A resume reads only the admin pause.
+  instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
+  without a CronWorkflow, so no row has schedule actions. A failed Secret list, ClickHouse read or
+  pause read still answers 503. The health rows and the schedule answer then have no status, and
+  the service logs a warning. A sync now without a status is refused. A resume reads only the admin pause.
 
 ## 4. Compose Stand and CI
 

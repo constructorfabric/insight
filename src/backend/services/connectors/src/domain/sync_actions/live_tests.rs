@@ -114,6 +114,13 @@ async fn cluster_with(
             Json(json!({"roles":[{"role_id":"a4d11000-0000-4000-8000-000000000001"}]}))
         }),
     );
+    let items: Vec<Value> = crons.iter().map(|(_, cron)| cron.clone()).collect();
+    server = server.route(
+        &format!("{KUBE}/cronworkflows"),
+        get(move || async move {
+            Json(json!({"apiVersion":"argoproj.io/v1alpha1","kind":"CronWorkflowList","metadata":{},"items":items}))
+        }),
+    );
     for (cron_name, cron) in crons {
         server = server.route(
             &format!("{KUBE}/cronworkflows/{cron_name}"),

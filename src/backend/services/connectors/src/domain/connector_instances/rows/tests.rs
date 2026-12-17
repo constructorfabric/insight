@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use kube::api::DynamicObject;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Facts, rows};
+use super::{Facts, InstanceStatus, rows, statuses};
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
 use crate::domain::connector_health::{
     ConnectorSummary, InstanceKey, RunOutcome, RunResult, SyncStatus,
@@ -14,6 +14,7 @@ use crate::domain::connector_instances::dto::ConnectorInstance;
 use crate::domain::connector_instances::store::Stored;
 use crate::domain::connector_instances::{Fields, ManagedBy, Revision, StoredData};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
+use crate::domain::connector_status::{Action, Decision, PauseCause, Status};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -83,7 +84,20 @@ struct Given {
     finished: HashMap<InstanceKey, SyncStatus>,
     results: Vec<RunResult>,
     runs: Vec<Instance>,
-    cron_workflows: Vec<ObjectMeta>,
+    pauses: Pauses,
+    cron_workflows: Vec<DynamicObject>,
+}
+
+fn facts(given: &Given) -> Result<Facts<'_>, chrono::ParseError> {
+    Ok(Facts {
+        health: &given.health,
+        finished: &given.finished,
+        results: &given.results,
+        pauses: &given.pauses,
+        runs: &given.runs,
+        cron_workflows: &given.cron_workflows,
+        now: saved_at()? + Duration::minutes(10),
+    })
 }
 
 fn listed(
@@ -92,16 +106,14 @@ fn listed(
     stored: Vec<Stored>,
     given: &Given,
 ) -> Result<Vec<ConnectorInstance>, chrono::ParseError> {
-    let facts = Facts {
-        health: &given.health,
-        finished: &given.finished,
-        results: &given.results,
-        pauses: &Pauses::default(),
-        runs: &given.runs,
-        cron_workflows: &given.cron_workflows,
-        now: saved_at()? + Duration::minutes(10),
-    };
-    Ok(rows(catalog, tenant, stored, &facts))
+    Ok(rows(catalog, tenant, stored, &facts(given)?))
+}
+
+fn decision_of(statuses: &[InstanceStatus], connector: &str) -> Option<Decision> {
+    statuses
+        .iter()
+        .find(|status| status.connector == connector)
+        .map(|status| status.decision.clone())
 }
 
 fn failing(reason: &str) -> serde_json::Value {
@@ -132,18 +144,31 @@ fn sync_cron_workflow(
     tenant: Tenant,
     source_id: &str,
     labels: &[(&str, &str)],
-) -> Result<ObjectMeta, Box<dyn std::error::Error>> {
+) -> Result<DynamicObject, Box<dyn std::error::Error>> {
+    cron_workflow(tenant, "github", source_id, labels, false)
+}
+
+fn cron_workflow(
+    tenant: Tenant,
+    connector: &str,
+    source_id: &str,
+    labels: &[(&str, &str)],
+    suspended: bool,
+) -> Result<DynamicObject, Box<dyn std::error::Error>> {
     let mut all = json!({
         "insight.cyberfabric.com/tenant": tenant.to_string(),
-        "insight.cyberfabric.com/connector": "github",
+        "insight.cyberfabric.com/connector": connector,
         "insight.cyberfabric.com/source-id": source_id,
     });
     for (key, value) in labels {
         all[*key] = json!(value);
     }
     Ok(serde_json::from_value(json!({
-        "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
-        "labels": all,
+        "metadata": {
+            "name": Instance::parse(connector, source_id)?.workflow_name(tenant)?,
+            "labels": all,
+        },
+        "spec": {"suspend": suspended},
     }))?)
 }
 
@@ -468,6 +493,40 @@ fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
     assert_eq!(
         names,
         [("github", "labelled-elsewhere"), ("jira", "jira-main")]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bundled_connector_reads_its_own_sync_job() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let given = Given {
+        health: vec![
+            summary(owner, "zoom", "zoom-main", true),
+            summary(owner, "zoom-joined", "zoom-main", true),
+        ],
+        cron_workflows: vec![cron_workflow(owner, "zoom-joined", "zoom-main", &[], true)?],
+        ..Given::default()
+    };
+
+    let statuses = statuses(&catalog, owner, Vec::new(), &facts(&given)?);
+
+    assert_eq!(
+        decision_of(&statuses, "zoom"),
+        Some(Decision {
+            status: Status::Working,
+            actions: vec![],
+        })
+    );
+    assert_eq!(
+        decision_of(&statuses, "zoom-joined"),
+        Some(Decision {
+            status: Status::Paused {
+                cause: PauseCause::Operator,
+            },
+            actions: vec![Action::Pause],
+        })
     );
     Ok(())
 }

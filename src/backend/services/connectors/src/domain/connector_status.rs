@@ -40,20 +40,40 @@ pub(crate) struct Decision {
     pub(crate) actions: Vec<Action>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Job {
+    Missing,
+    Scheduled { suspended: bool },
+}
+
 pub(crate) fn decide(
     check: Check<'_>,
-    pauses: &[PauseCause],
+    job: Job,
+    recorded: &[PauseCause],
     parts: &[Part<'_>],
     now: DateTime<Utc>,
 ) -> Decision {
-    let status = status(check, pauses, parts, now);
-    let actions = actions(&status, pauses);
+    let pauses = pauses(job, recorded);
+    let status = status(check, &pauses, parts, now);
+    let actions = actions(&status, job, &pauses);
     Decision { status, actions }
 }
 
-fn actions(status: &Status, pauses: &[PauseCause]) -> Vec<Action> {
-    let sync_now = status.allows_sync().then_some(Action::SyncNow);
-    sync_now.into_iter().chain([pause_action(pauses)]).collect()
+fn pauses(job: Job, recorded: &[PauseCause]) -> Vec<PauseCause> {
+    match job {
+        Job::Scheduled { suspended: true } if recorded.is_empty() => vec![PauseCause::Operator],
+        Job::Scheduled { .. } | Job::Missing => recorded.to_vec(),
+    }
+}
+
+fn actions(status: &Status, job: Job, pauses: &[PauseCause]) -> Vec<Action> {
+    match job {
+        Job::Missing => Vec::new(),
+        Job::Scheduled { .. } => {
+            let sync_now = status.allows_sync().then_some(Action::SyncNow);
+            sync_now.into_iter().chain([pause_action(pauses)]).collect()
+        }
+    }
 }
 
 pub(crate) fn pause_action(pauses: &[PauseCause]) -> Action {

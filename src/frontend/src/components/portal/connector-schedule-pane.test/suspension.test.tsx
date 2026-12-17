@@ -48,6 +48,7 @@ it("keeps the control disabled while a change is outstanding", () => {
 it("does not offer to pause an instance without a live job", () => {
   const unavailable = read();
   unavailable.schedule.live = null;
+  unavailable.schedule.actions = [];
   mocks.query.data = unavailable;
   render(pane());
   expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();

@@ -9,7 +9,7 @@ pub(crate) mod store;
 use chrono::Utc;
 use futures_util::{FutureExt, TryFutureExt};
 use insight_clickhouse::Scoped;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use kube::api::DynamicObject;
 use sea_orm::DatabaseConnection;
 use tokio::sync::Semaphore;
 
@@ -149,9 +149,9 @@ async fn reconcile_runs(caller: &Caller<'_>) -> Vec<Instance> {
     or_no_signal(listed, "Workflow", caller.tenant)
 }
 
-async fn sync_cron_workflows(caller: &Caller<'_>) -> Vec<ObjectMeta> {
+async fn sync_cron_workflows(caller: &Caller<'_>) -> Vec<DynamicObject> {
     let tenant = format!("{}={}", reconcile_run::TENANT_LABEL, caller.tenant);
-    match caller.cluster.list_sync_metadata(&tenant).await {
+    match caller.cluster.list_sync_jobs(&tenant).await {
         Err(cluster::Error::Disabled) => Vec::new(),
         listed => or_no_signal(listed, "CronWorkflow", caller.tenant),
     }

@@ -1,7 +1,8 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{
-    Action, Check, Decision, Failure, Part, PauseCause, Status, actions, pause_action, status,
+    Action, Check, Decision, Failure, Job, Part, PauseCause, Status, actions, decide, pause_action,
+    status,
 };
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
 
@@ -216,7 +217,9 @@ fn the_api_serialises_the_status_as_a_tagged_union_without_the_failure_kind() {
     }
 }
 
-pub(crate) fn action_cases() -> Vec<(Status, Vec<PauseCause>, Vec<Action>)> {
+const SCHEDULED: Job = Job::Scheduled { suspended: false };
+
+fn action_cases() -> Vec<(Status, Vec<PauseCause>, Vec<Action>)> {
     use Action::{Pause, Resume, SyncNow};
     use PauseCause::{Admin, Operator, Upgrade};
 
@@ -241,33 +244,120 @@ pub(crate) fn action_cases() -> Vec<(Status, Vec<PauseCause>, Vec<Action>)> {
 #[test]
 fn sync_now_needs_a_working_status_and_resume_needs_an_admin_pause() {
     for (status, pauses, expected) in action_cases() {
-        assert_eq!(actions(&status, &pauses), expected, "{status:?} {pauses:?}");
-    }
-}
-
-#[test]
-fn the_resume_gate_accepts_exactly_when_resume_is_listed() {
-    for (status, pauses, listed) in action_cases() {
         assert_eq!(
-            pause_action(&pauses) == Action::Resume,
-            listed.contains(&Action::Resume),
+            actions(&status, SCHEDULED, &pauses),
+            expected,
             "{status:?} {pauses:?}"
         );
     }
 }
 
+fn checks(now: DateTime<Utc>) -> [(Check<'static>, Vec<Part<'static>>); 5] {
+    let two_hours_ago = now - TimeDelta::hours(2);
+    [
+        (Check::Waiting { saved_at: now }, vec![]),
+        (
+            Check::Waiting {
+                saved_at: two_hours_ago,
+            },
+            vec![],
+        ),
+        (Check::Failed { reason: REFUSED }, vec![]),
+        (Check::Passed, vec![main(Some(SyncStatus::Succeeded))]),
+        (Check::Passed, vec![main(Some(SyncStatus::Failed))]),
+    ]
+}
+
+const JOBS: [Job; 3] = [
+    Job::Missing,
+    Job::Scheduled { suspended: false },
+    Job::Scheduled { suspended: true },
+];
+
+fn recorded_pauses() -> [Vec<PauseCause>; 5] {
+    use PauseCause::{Admin, Operator, Upgrade};
+
+    [
+        vec![],
+        vec![Admin],
+        vec![Operator],
+        vec![Upgrade],
+        vec![Upgrade, Admin],
+    ]
+}
+
 #[test]
-fn the_sync_now_gate_accepts_exactly_when_sync_now_is_listed() {
-    for (status, pauses, _) in action_cases() {
-        let decision = Decision {
-            actions: actions(&status, &pauses),
-            status,
-        };
+fn a_connector_without_a_sync_job_has_no_schedule_actions_and_the_same_status() {
+    let now = now();
+
+    for (check, parts) in checks(now) {
+        for recorded in recorded_pauses() {
+            let without = decide(check, Job::Missing, &recorded, &parts, now);
+            let with = decide(
+                check,
+                Job::Scheduled { suspended: false },
+                &recorded,
+                &parts,
+                now,
+            );
+
+            assert_eq!(without.actions, [], "{check:?} {recorded:?}");
+            assert_eq!(without.status, with.status, "{check:?} {recorded:?}");
+        }
+    }
+}
+
+#[test]
+fn a_job_suspended_without_a_recorded_pause_is_an_operator_pause() {
+    use Action::{Pause, Resume, SyncNow};
+    use PauseCause::{Admin, Operator, Upgrade};
+
+    let now = now();
+    let parts = [main(Some(SyncStatus::Succeeded))];
+    let paused = |cause| Status::Paused { cause };
+
+    for (suspended, recorded, status, actions) in [
+        (false, vec![], Status::Working, vec![SyncNow, Pause]),
+        (true, vec![], paused(Operator), vec![Pause]),
+        (true, vec![Admin], paused(Admin), vec![Resume]),
+        (true, vec![Upgrade], paused(Upgrade), vec![Pause]),
+    ] {
+        let job = Job::Scheduled { suspended };
 
         assert_eq!(
-            crate::domain::sync_actions::sync_gate(Some(&decision)).is_ok(),
-            decision.actions.contains(&Action::SyncNow),
-            "{decision:?}"
+            decide(Check::Passed, job, &recorded, &parts, now),
+            Decision { status, actions },
+            "{job:?} {recorded:?}"
         );
+    }
+}
+
+#[test]
+fn the_served_actions_are_exactly_the_actions_that_the_gates_accept() {
+    let now = now();
+
+    for (check, parts) in checks(now) {
+        for job in JOBS {
+            for recorded in recorded_pauses() {
+                let decision = decide(check, job, &recorded, &parts, now);
+                let scheduled = matches!(job, Job::Scheduled { .. });
+                let resume = scheduled && pause_action(&recorded) == Action::Resume;
+                let sync_now = job == Job::Scheduled { suspended: false }
+                    && crate::domain::sync_actions::sync_gate(Some(&decision)).is_ok();
+                let accepted: Vec<Action> = [
+                    (sync_now, Action::SyncNow),
+                    (scheduled && !resume, Action::Pause),
+                    (resume, Action::Resume),
+                ]
+                .into_iter()
+                .filter_map(|(accepts, action)| accepts.then_some(action))
+                .collect();
+
+                assert_eq!(
+                    decision.actions, accepted,
+                    "{check:?} {job:?} {recorded:?} {parts:?}"
+                );
+            }
+        }
     }
 }
