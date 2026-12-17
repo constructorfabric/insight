@@ -114,9 +114,9 @@ static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| {
 static RUN_RESULTS_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT {INSTANCE_COLUMNS}, secret_revision, latest.1 AS result_event, \
-           latest.2 AS result_reason, latest.3 AS result_at \
+           latest.2 AS result_reason \
          FROM (SELECT {INSTANCE_COLUMNS}, secret_revision, \
-                      argMax(tuple(event, reason, ts), ts) AS latest \
+                      argMax(tuple(event, reason), ts) AS latest \
                FROM {TABLE} \
                WHERE event IN ('{CONNECTOR_CONFIGURED}', '{CONNECTOR_CHECK_FAILED}') \
                  AND has(?, secret_revision) \
@@ -225,8 +225,6 @@ struct RunResultRow {
     secret_revision: String,
     result_event: String,
     result_reason: String,
-    #[serde(with = "clickhouse::serde::chrono::datetime64::millis")]
-    result_at: DateTime<Utc>,
 }
 
 impl RunResultRow {
@@ -245,7 +243,6 @@ impl RunResultRow {
                 source_id: self.source_id,
             },
             revision: self.secret_revision,
-            at: self.result_at,
             outcome,
         })
     }

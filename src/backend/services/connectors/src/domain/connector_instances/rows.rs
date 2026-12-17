@@ -132,7 +132,7 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, state: State) -> Conne
 
 fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> ConnectorInstance {
     let instance = &summary.instance;
-    let (state, reason) = dto_state(sync_state(summary, None));
+    let (state, reason) = dto_state(sync_state(summary));
     ConnectorInstance {
         connector: instance.connector.clone(),
         source_id: instance.source_id.clone(),
@@ -160,24 +160,19 @@ fn saved_state(
     applied: bool,
     summary: Option<&ConnectorSummary>,
 ) -> State {
-    let checked_at = match result.map(|result| (&result.outcome, result.at)) {
-        Some((RunOutcome::CheckFailed { reason }, _)) => {
-            return State::Failing(Reason::reported(reason));
-        }
-        Some((RunOutcome::Configured, at)) => Some(at),
-        None if applied => None,
-        None => return State::Pending,
-    };
-    summary.map_or(State::Configured, |summary| sync_state(summary, checked_at))
+    match result.map(|result| &result.outcome) {
+        Some(RunOutcome::CheckFailed { reason }) => State::Failing(Reason::reported(reason)),
+        Some(RunOutcome::Configured) => summary.map_or(State::Configured, sync_state),
+        None if applied => summary.map_or(State::Configured, sync_state),
+        None => State::Pending,
+    }
 }
 
-fn sync_state(summary: &ConnectorSummary, after: Option<DateTime<Utc>>) -> State {
-    let Some(sync) = summary.last_sync.as_ref() else {
-        return State::Configured;
-    };
-    let ended_after = after.is_none_or(|after| sync.job_updated_at.is_some_and(|at| at > after));
-    failure(sync.status)
-        .filter(|_| ended_after)
+fn sync_state(summary: &ConnectorSummary) -> State {
+    summary
+        .last_sync
+        .as_ref()
+        .and_then(|sync| failure(sync.status))
         .map_or(State::Configured, |sentence| {
             State::Failing(Reason::fixed(sentence))
         })

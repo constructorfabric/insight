@@ -84,7 +84,6 @@ pub(crate) enum RunOutcome {
 pub(crate) struct RunResult {
     pub instance: InstanceKey,
     pub revision: String,
-    pub at: DateTime<Utc>,
     pub outcome: RunOutcome,
 }
 

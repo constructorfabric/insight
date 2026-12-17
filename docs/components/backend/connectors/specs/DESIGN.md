@@ -615,8 +615,14 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **State.** The service reads the latest reconcile result for each `resourceVersion` of a listed
   Secret. An instance is Pending until a result has the current `resourceVersion`. A result for an
   older `resourceVersion` never sets the state. `connector.check_failed` makes the instance Failing,
-  with the reason that reconcile stored, cut to 1000 characters. `connector.configured` makes it
-  Configured. A sync that fails after that result makes it Failing.
+  with the reason that reconcile stored, cut to 1000 characters. Only a later passed check ends it.
+  `connector.configured` makes it Configured, or Failing while the latest sync failed or did not
+  finish. A failed sync ends when a later sync succeeds.
+- **Applied revision.** When no result remains for the current `resourceVersion`, the service reads
+  the `insight.cyberfabric.com/secret-revision` label of the sync CronWorkflow of the instance. When
+  the label has the current `resourceVersion`, the instance is Configured, or Failing while the
+  latest sync failed. Reconcile writes this label only after the check passed. Thus the state stays
+  correct after the TTL of the ledger deletes the result.
 - **Reason.** The service does not remove values from the stored reason. If the stored reason is
   empty, the service shows "The connection check failed." Reconcile removes the config values of the
   same `resourceVersion` from the reason before it stores it. Reconcile has the merged config, so it

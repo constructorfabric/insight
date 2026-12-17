@@ -104,13 +104,12 @@ fn result(
     source_id: &str,
     revision: &str,
     outcome: RunOutcome,
-) -> Result<RunResult, chrono::ParseError> {
-    Ok(RunResult {
+) -> RunResult {
+    RunResult {
         instance: key(tenant, "github", source_id),
         revision: revision.to_owned(),
-        at: checked_at()?,
         outcome,
-    })
+    }
 }
 
 fn refused() -> RunOutcome {
@@ -155,10 +154,10 @@ fn a_saved_instance_shows_only_the_result_of_its_current_revision() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
     let results = [
-        result(owner, "stale-pass", OLDER_REVISION, RunOutcome::Configured)?,
-        result(owner, "stale-failure", OLDER_REVISION, refused())?,
-        result(owner, "working", REVISION, RunOutcome::Configured)?,
-        result(owner, "failing", REVISION, refused())?,
+        result(owner, "stale-pass", OLDER_REVISION, RunOutcome::Configured),
+        result(owner, "stale-failure", OLDER_REVISION, refused()),
+        result(owner, "working", REVISION, RunOutcome::Configured),
+        result(owner, "failing", REVISION, refused()),
     ];
     let cases = [
         ("checking", InstanceState::Pending, None),
@@ -186,7 +185,7 @@ fn a_saved_instance_shows_only_the_result_of_its_current_revision() -> R {
 fn a_result_of_another_tenant_never_sets_the_state() -> R {
     let catalog = load(false)?;
     let (owner, other) = (tenant(1)?, tenant(2)?);
-    let results = [result(other, "shared", REVISION, refused())?];
+    let results = [result(other, "shared", REVISION, refused())];
 
     let rows = rows(
         &catalog,
@@ -250,7 +249,7 @@ fn after_a_passed_check_the_latest_sync_sets_the_state() -> R {
             *status,
             checked + Duration::hours(*hours),
         ));
-        results.push(result(owner, source_id, REVISION, RunOutcome::Configured)?);
+        results.push(result(owner, source_id, REVISION, RunOutcome::Configured));
     }
 
     let rows = rows(&catalog, owner, stored, &health, &results, &[], &[]);
@@ -312,7 +311,7 @@ fn a_reported_reason_is_cut_to_1000_characters_and_never_blank() -> R {
             RunOutcome::CheckFailed {
                 reason: long.clone(),
             },
-        )?,
+        ),
         result(
             owner,
             "blank",
@@ -320,7 +319,7 @@ fn a_reported_reason_is_cut_to_1000_characters_and_never_blank() -> R {
             RunOutcome::CheckFailed {
                 reason: " ".to_owned(),
             },
-        )?,
+        ),
     ];
     let stored = vec![
         github(&catalog, "long", TOKEN)?,
