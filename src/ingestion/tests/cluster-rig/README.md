@@ -101,8 +101,8 @@ A MariaDB beside the warehouse holds the two services' definitions.
    place); insight-v3-core migrates and runs, a dataset is declared, filled by
    eight callers posting at once, paged back whole, and dropped;
 7. `dbt run --select tag:github+ tag:sync:always`, the way the Argo dbt-run
-   step runs it: the profile from `dbt_profiles.py`, the unbuildable models
-   excluded;
+   step runs it: the profile from `dbt_profiles.py`, logged in as the sync
+   user the deploy hook provisions, the unbuildable models excluded;
 8. a snapshot of every table's row count on every node;
 9. the second sync: the same records, extracted later, and the commits
    carrying a column the connector did not have before;

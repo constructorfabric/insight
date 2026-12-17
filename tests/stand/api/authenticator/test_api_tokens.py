@@ -10,8 +10,8 @@
 A personal token is a bearer credential for the SQL API and the v3 API that outlives the
 session that made it. Each token reaches only the surfaces its scopes name.
 The deployed path matters twice: the admin gate reads the
-identity role through the gateway JWT, and a revoke must reach the gateway's
-token cache, which only a real gateway has. A regression here either hands a
+identity role through the gateway JWT, and a revoke must stop the token within the grant
+cache of a real gateway. A regression here either hands a
 token to a caller without the admin role or leaves a revoked token working.
 
 Every token belongs to its creator. No request names a holder, so the tokens in
@@ -22,11 +22,9 @@ tests.
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Final
 
 import pytest
@@ -39,7 +37,6 @@ from insight_stand import (
     v3_path,
     wait_until,
 )
-from insight_stand.stand import candidate_env_files, parse_env_file
 from pydantic import BaseModel
 
 from .. import scratch
@@ -49,15 +46,14 @@ from ..schemas import (
     ApiTokenPage,
     CreatedApiToken,
     ProblemDocument,
-    RevokeReason,
     TokenScope,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
 TOKENS: Final[str] = authenticator_path("/v1/api-tokens")
 SQL_QUERY: Final[str] = "/api/sql/query"
+# INVARIANT: the gateway keeps a grant at most 5 s (GRANT_CACHE_MAX_AGE_SECS); the rest covers one slow poll.
+REVOCATION_DEADLINE_S: Final[float] = 10.0
 READ_ONLY_QUERY: Final[str] = "SELECT 1 AS one"
-REVOCATION_DEADLINE_S: Final[float] = 35.0
 MAX_PAGES: Final[int] = 200
 TOKEN_SHAPE: Final[re.Pattern[str]] = re.compile(r"iapi_v1_([0-9a-f]{32})\.[A-Za-z0-9_-]{43}")
 GEARS_PAGE_LIMIT_MAX: Final[int] = 1000
@@ -83,10 +79,6 @@ def _create_body(
     }
 
 
-def _revoke_body(reason: RevokeReason = RevokeReason.no_longer_needed) -> dict[str, JsonValue]:
-    return {"reason": reason.value}
-
-
 def _create(
     client: ApiClient,
     label: str,
@@ -100,13 +92,13 @@ def _create(
     return token
 
 
-def _revoke(client: ApiClient, token_id: str, reason: RevokeReason) -> ApiResponse:
-    return client.post(_revoke_path(token_id), json_body=_revoke_body(reason))
+def _revoke(client: ApiClient, token_id: str) -> ApiResponse:
+    return client.post(_revoke_path(token_id))
 
 
 def _release(client: ApiClient, token_id: str) -> None:
     """Teardown revoke, unchecked: a revoke-case test already deleted its token."""
-    _revoke(client, token_id, RevokeReason.no_longer_needed)
+    _revoke(client, token_id)
 
 
 def _listed(client: ApiClient) -> list[ApiTokenEntry]:
@@ -159,7 +151,7 @@ def test_an_admin_creates_reads_lists_and_deletes_an_own_token(
         listing = client.get(TOKENS).text
         assert token.token not in listing, "the list carries the token itself"
 
-        revoked = _revoke(client, token.token_id, RevokeReason.superseded)
+        revoked = _revoke(client, token.token_id)
         assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
         assert token.token_id not in {e.token_id for e in _listed(client)}, (
@@ -178,10 +170,10 @@ def test_a_second_revoke_of_one_token_also_answers_204(
     client = admin_operator_session.client
     token = _create(client, scratch.scratch_name("api-token"))
     try:
-        first = _revoke(client, token.token_id, RevokeReason.key_compromise)
+        first = _revoke(client, token.token_id)
         assert first.status_code == 204, f"revoke: {first.status_code} {first.text[:300]}"
 
-        second = _revoke(client, token.token_id, RevokeReason.no_longer_needed)
+        second = _revoke(client, token.token_id)
         assert second.status_code == 204, f"second revoke: {second.status_code} {second.text[:300]}"
         _problem(client.get(_token_path(token.token_id)), 404, "a read of a revoked token")
     finally:
@@ -362,7 +354,7 @@ def test_an_unknown_token_id_is_not_found_and_its_revoke_is_a_no_op(
     client = admin_operator_session.client
 
     _problem(client.get(_token_path(scratch.UNKNOWN_ID)), 404, "GET on an unknown token id")
-    revoked = _revoke(client, scratch.UNKNOWN_ID, RevokeReason.no_longer_needed)
+    revoked = _revoke(client, scratch.UNKNOWN_ID)
     assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
 
@@ -370,7 +362,7 @@ def _valid_body(operation: Operation) -> dict[str, JsonValue] | None:
     if operation.method == "GET":
         return None
     if operation.template.endswith("/revoke"):
-        return _revoke_body()
+        return None
     return _create_body(scratch.scratch_name("api-token"))
 
 
@@ -394,29 +386,8 @@ class PersonalToken:
     token_id: str
 
 
-@pytest.fixture(scope="session")
-def instance_token() -> str:
-    token = os.environ.get("INSIGHT_SQL_API_TOKEN", "").strip()
-    if token:
-        return token
-
-    candidates = candidate_env_files(_REPO_ROOT, os.environ)
-    env_file = next((path for path in candidates if path.is_file()), None)
-    stand_env = parse_env_file(env_file) if env_file else {}
-    token = stand_env.get("SQL_API_TOKEN", "").strip()
-    if not token:
-        pytest.fail(
-            "The manifest declares sql_api. Set INSIGHT_SQL_API_TOKEN or supply "
-            "SQL_API_TOKEN in the compose env file.",
-            pytrace=False,
-        )
-    return token
-
-
 @pytest.fixture
-def personal_token(
-    instance_token: str, admin_operator_session: PersonaSession
-) -> Iterator[PersonalToken]:
+def personal_token(admin_operator_session: PersonaSession) -> Iterator[PersonalToken]:
     client = admin_operator_session.client
     token = _create(client, scratch.scratch_name("api-token"))
     try:
@@ -448,28 +419,23 @@ def _rows(client: ApiClient, token: str, sql: str = READ_ONLY_QUERY) -> list[Jso
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.requires_sql_api
 @pytest.mark.versatility
-def test_a_personal_token_returns_the_rows_the_instance_token_does(
-    api_client: ApiClient, instance_token: str, personal_token: PersonalToken
+def test_a_personal_token_reads_the_sql_api(
+    api_client: ApiClient, personal_token: PersonalToken
 ) -> None:
-    assert (
-        _rows(api_client, personal_token.token) == _rows(api_client, instance_token) == [{"one": 1}]
-    )
+    assert _rows(api_client, personal_token.token) == [{"one": 1}]
 
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.requires_sql_api
 @pytest.mark.security
-def test_a_revoked_token_gets_401_within_the_cache_window(
-    instance_token: str,
+def test_a_revoked_token_gets_401_within_the_grant_cache(
     admin_operator_session: PersonaSession,
     api_client: ApiClient,
     personal_token: PersonalToken,
 ) -> None:
     assert _query(api_client, personal_token.token) == 200
 
-    revoked = _revoke(
-        admin_operator_session.client, personal_token.token_id, RevokeReason.key_compromise
-    )
+    revoked = _revoke(admin_operator_session.client, personal_token.token_id)
     assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
     wait_until(
@@ -478,14 +444,19 @@ def test_a_revoked_token_gets_401_within_the_cache_window(
         interval_s=1.0,
         description="the revoked personal token to get 401",
     )
-    assert _query(api_client, instance_token) == 200
 
 
 @pytest.mark.security
 @pytest.mark.requires_sql_api
-def test_an_unknown_well_formed_token_gets_401(api_client: ApiClient, instance_token: str) -> None:
+def test_an_unknown_well_formed_token_gets_401(api_client: ApiClient) -> None:
     assert TOKEN_SHAPE.fullmatch(UNKNOWN_TOKEN) is not None
     assert _query(api_client, UNKNOWN_TOKEN) == 401
+
+
+@pytest.mark.security
+@pytest.mark.requires_sql_api
+def test_a_bearer_that_is_not_a_personal_token_gets_401(api_client: ApiClient) -> None:
+    assert _query(api_client, "0" * 64) == 401
 
 
 class _V3Board(BaseModel):
@@ -534,21 +505,19 @@ def test_a_personal_token_sees_the_v3_boards_its_owner_sees(
 @pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.security
-def test_a_revoked_token_loses_the_v3_api_within_the_cache_window(
+def test_a_revoked_token_loses_the_v3_api_within_the_grant_cache(
     admin_operator_session: PersonaSession, api_client: ApiClient, owned_token: PersonalToken
 ) -> None:
     assert _v3_boards(api_client, owned_token.token).status_code == 200
 
-    revoked = _revoke(
-        admin_operator_session.client, owned_token.token_id, RevokeReason.key_compromise
-    )
+    revoked = _revoke(admin_operator_session.client, owned_token.token_id)
     assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
     wait_until(
         lambda: _v3_boards(api_client, owned_token.token).status_code == 401,
         timeout_s=REVOCATION_DEADLINE_S,
         interval_s=1.0,
-        description="the revoked personal token to get 401 on the v3 API",
+        description="the revoked personal token to lose the v3 API",
     )
 
 
@@ -592,7 +561,7 @@ def test_a_token_without_the_v3_api_scope_is_refused_on_the_v3_api(
 @pytest.mark.requires_v3_core
 @pytest.mark.security
 def test_a_token_without_the_sql_scope_is_refused_on_the_sql_api(
-    admin_operator_session: PersonaSession, api_client: ApiClient, instance_token: str
+    admin_operator_session: PersonaSession, api_client: ApiClient
 ) -> None:
     client = admin_operator_session.client
     token = _create(client, scratch.scratch_name("api-token"), scopes=(TokenScope.v3_api,))

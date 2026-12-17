@@ -264,7 +264,7 @@ impl Gear for InsightV3CoreGear {
             config.datasets_database(),
             config.dataset_preview_rows(),
         );
-        let admission = crate::api::admission::IngestAdmission::new(config.ingest_token());
+        let admission = crate::api::admission::IngestAdmission::new();
         let chat = crate::chat::ChatClient::new(config.anthropic_token(), config.chat_model());
         let mut app = crate::api::AppState::new(
             crate::domain::query::metric_query::MetricRunner::new(

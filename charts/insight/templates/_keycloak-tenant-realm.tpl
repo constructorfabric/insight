@@ -13,7 +13,30 @@ tenants becomes two Keycloak users, each with its own tenant.
 {{- if hasKey (default dict (default dict .Values.authenticator).oidc) "brokeredIdps" -}}
   {{- fail "authenticator.oidc.brokeredIdps is removed: set sourceType and externalIdClaim on each identity provider in `tenants` (#4384)." -}}
 {{- end -}}
+{{- $removed := dict
+      "keycloakConfig.filesLocations" "the chart renders every realm from `tenants`: move the realm to a `tenants` entry"
+      "keycloakConfig.realmsConfigMap" "the chart renders every realm from `tenants`: move the realm to a `tenants` entry"
+      "authenticator.oidc.sourceType" "set sourceType on each identity provider in `tenants`, or in tenants[].localLogin for the users of the realm"
+      "authenticator.oidc.externalIdClaim" "set externalIdClaim on each identity provider in `tenants`, or in tenants[].localLogin for the users of the realm"
+      "authenticator.oidc.issuerUrl" "the issuer of a tenant is <scheme of keycloak.hostname>://<tenants[].host><path of keycloak.hostname>/realms/<tenants[].realm>"
+      "authenticator.oidc.redirectUri" "the callback of a tenant is <scheme of keycloak.hostname>://<tenants[].host>/auth/callback" -}}
+{{- range $path, $replacement := $removed -}}
+  {{- $parent := $.Values -}}
+  {{- $keys := splitList "." $path -}}
+  {{- range $key := initial $keys -}}
+    {{- $parent = (kindIs "map" $parent) | ternary $parent dict -}}
+    {{- $parent = get $parent $key -}}
+  {{- end -}}
+  {{- $value := (kindIs "map" $parent) | ternary $parent dict | dig (last $keys) "" -}}
+  {{- if and (not (kindIs "invalid" $value)) (ne (toString $value) "") -}}
+    {{- fail (printf "%s is removed: %s (#4459)." $path $replacement) -}}
+  {{- end -}}
+{{- end -}}
 {{- $tenants := .Values.tenants | default list -}}
+{{- if not $tenants -}}
+  {{- fail "tenants is required: list one entry per tenant. Each tenant gets its own Keycloak realm, and it is the only sign-in path (#4459)." -}}
+{{- end -}}
+{{- $allowLocalLogin := (default dict .Values.keycloakConfig).allowLocalLogin -}}
 {{- $uuid := "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" -}}
 {{- $seen := dict "realm" dict "tenantId" dict "host" dict -}}
 {{- range $i, $t := $tenants -}}
@@ -44,8 +67,24 @@ tenants becomes two Keycloak users, each with its own tenant.
   {{- if and (hasKey $t "suspended") (not (kindIs "bool" $t.suspended)) -}}
     {{- fail (printf "%s.suspended must be true or false, got %q." $at (toString $t.suspended)) -}}
   {{- end -}}
-  {{- if not $t.identityProviders -}}
-    {{- fail (printf "%s.identityProviders is empty: a tenant realm without an identity provider has no sign-in." $at) -}}
+  {{- with $t.localLogin -}}
+    {{- if not (kindIs "map" .) -}}
+      {{- fail (printf "%s.localLogin must be {sourceType, externalIdClaim, passwordEnv}." $at) -}}
+    {{- end -}}
+    {{- if ne $allowLocalLogin true -}}
+      {{- fail (printf "%s.localLogin needs keycloakConfig.allowLocalLogin: true. A local login gives the realm a password form: use it on test stands only." $at) -}}
+    {{- end -}}
+    {{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString (.passwordEnv | default ""))) -}}
+      {{- fail (printf "%s.localLogin.passwordEnv must be the name of the keycloakConfig Job variable with the password of the users, got %q." $at (toString (.passwordEnv | default ""))) -}}
+    {{- end -}}
+    {{- range $field := list "sourceType" "externalIdClaim" -}}
+      {{- if and (hasKey $t.localLogin $field) (not (kindIs "invalid" (get $t.localLogin $field))) (not (regexMatch "^[A-Za-z0-9_.:-]+$" (toString (get $t.localLogin $field)))) -}}
+        {{- fail (printf "%s.localLogin.%s must be a non-empty name, got %q." $at $field (toString (get $t.localLogin $field))) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if not (or $t.identityProviders $t.localLogin) -}}
+    {{- fail (printf "%s has no sign-in: set identityProviders, or localLogin on a test stand." $at) -}}
   {{- end -}}
   {{- $aliases := dict -}}
   {{- range $j, $idp := $t.identityProviders -}}
@@ -72,7 +111,7 @@ tenants becomes two Keycloak users, each with its own tenant.
       {{- fail (printf "%s.trustEmail must be true or false, got %q." $idpAt (toString $idp.trustEmail)) -}}
     {{- end -}}
     {{- range $field := list "sourceType" "externalIdClaim" -}}
-      {{- if and (hasKey $idp $field) (not (regexMatch "^[A-Za-z0-9_.:-]+$" (toString (get $idp $field)))) -}}
+      {{- if and (hasKey $idp $field) (not (kindIs "invalid" (get $idp $field))) (not (regexMatch "^[A-Za-z0-9_.:-]+$" (toString (get $idp $field)))) -}}
         {{- fail (printf "%s.%s must be a non-empty name, got %q." $idpAt $field (toString (get $idp $field))) -}}
       {{- end -}}
     {{- end -}}
@@ -116,16 +155,20 @@ schedules (#4390).
 
 {{/*
 insight.keycloakTenantRealm renders the realm of one tenant as a
-keycloak-config-cli file. Input: dict "tenant" <entry> "kcPath" <path of
-keycloak.hostname, e.g. /kc>.
+keycloak-config-cli file. Input: dict "tenant" <entry> "kcUrl" <keycloak
+URL of the tenant, e.g. https://<host>/kc> "users" <localLoginUsers of the
+realm>. A realm with localLogin gets the stock password form and its users.
 */}}
 {{- define "insight.keycloakTenantRealm" -}}
 {{- $t := .tenant -}}
-{{- $onlyIdp := ternary (first $t.identityProviders).alias "" (eq (len $t.identityProviders) 1) -}}
+{{- $idps := $t.identityProviders | default list -}}
+{{- $onlyIdp := ternary (first $idps).alias "" (and (eq (len $idps) 1) (not $t.localLogin)) -}}
 realm: {{ $t.realm | quote }}
 enabled: {{ not $t.suspended }}
 displayName: {{ $t.displayName | default $t.realm | quote }}
+{{- if not $t.localLogin }}
 loginTheme: insight
+{{- end }}
 sslRequired: external
 {{- /* SAFETY: the import keeps realm keys that the file does not list, so a
        realm moved from a realm file must turn its lockout off here. */}}
@@ -140,8 +183,11 @@ offlineSessionMaxLifespanEnabled: true
 offlineSessionMaxLifespan: 28800
 browserFlow: insight-tenant-browser
 attributes:
-  frontendUrl: {{ printf "https://%s%s" $t.host .kcPath | quote }}
+  frontendUrl: {{ .kcUrl | quote }}
   insightTenantId: {{ $t.tenantId | quote }}
+  {{- if $t.localLogin }}
+  insightLocalLogin: "true"
+  {{- end }}
 clientScopes:
   - name: insight
     description: Canonical Insight claim allow-list (email + single-string tenant_id)
@@ -220,11 +266,12 @@ clients:
     optionalClientScopes:
       - offline_access
     redirectUris:
-      - {{ printf "https://%s/auth/callback" $t.host | quote }}
+      - {{ printf "%s://%s/auth/callback" (urlParse .kcUrl).scheme $t.host | quote }}
     webOrigins: []
     baseUrl: "/"
 identityProviders:
-{{- range $idp := $t.identityProviders }}
+{{- if not $idps }} []{{ end }}
+{{- range $idp := $idps }}
   - alias: {{ $idp.alias | quote }}
     displayName: {{ $idp.displayName | default $idp.alias | quote }}
     providerId: {{ $idp.providerId | quote }}
@@ -236,7 +283,8 @@ identityProviders:
       {{- toYaml $idp.config | nindent 6 }}
 {{- end }}
 identityProviderMappers:
-{{- range $idp := $t.identityProviders }}
+{{- if not $idps }} []{{ end }}
+{{- range $idp := $idps }}
   - name: tenant-id
     identityProviderAlias: {{ $idp.alias | quote }}
     identityProviderMapper: hardcoded-attribute-idp-mapper
@@ -270,8 +318,8 @@ identityProviderMappers:
 {{/*
 SAFETY: a tenant with one provider redirects to it. Otherwise
 auth-username-password-form renders login.ftl of the insight theme: provider
-buttons, no form. The step still checks a posted password, and no tenant user
-has one. Brute-force protection stays off: posts of wrong passwords would lock
+buttons, no form. The step still checks a posted password, and only the users
+of a localLogin realm have one; that realm keeps the stock form. Brute-force protection stays off: posts of wrong passwords would lock
 out users who sign in with a provider.
 */}}
 authenticationFlows:
@@ -314,6 +362,28 @@ authenticationFlows:
       - authenticator: idp-auto-link
         requirement: ALTERNATIVE
         priority: 20
+{{- if $t.localLogin }}
+users:
+{{- if not $.users }} []{{ end }}
+{{- range $u := $.users }}
+  - username: {{ lower $u.email | quote }}
+    email: {{ lower $u.email | quote }}
+    firstName: {{ $u.firstName | default "" | quote }}
+    lastName: {{ $u.lastName | default "" | quote }}
+    enabled: true
+    emailVerified: true
+    attributes:
+      tenant_id: [{{ $t.tenantId | quote }}]
+      idp_sub: [{{ $u.id | quote }}]
+      {{- with $u.orgUnit }}
+      org_unit: [{{ . | quote }}]
+      {{- end }}
+    credentials:
+      - type: password
+        value: {{ printf "$(env:%s)" $t.localLogin.passwordEnv | quote }}
+        temporary: false
+{{- end }}
+{{- end }}
 {{- if $onlyIdp }}
 authenticatorConfig:
   - alias: insight-tenant-default-idp
@@ -360,4 +430,49 @@ may give no name), and unmanaged attributes (tenant_id, idp_sub) kept.
     (dict "name" "firstName" "displayName" "${firstName}" "permissions" $edit "multivalued" false "validations" $name)
     (dict "name" "lastName" "displayName" "${lastName}" "permissions" $edit "multivalued" false "validations" $name))
   "groups" (list (dict "name" "user-metadata" "displayHeader" "User metadata" "displayDescription" "Attributes, which refer to user metadata"))) -}}
+{{- end -}}
+
+{{/*
+insight.localLoginUsers returns localLoginUsers after the checks below, as
+YAML: realm -> users. Each realm is a tenant realm with localLogin.
+*/}}
+{{- define "insight.localLoginUsers" -}}
+{{- $byRealm := .Values.localLoginUsers | default dict -}}
+{{- $localRealms := dict -}}
+{{- range $t := include "insight.tenants" . | fromYamlArray -}}
+  {{- if $t.localLogin -}}
+    {{- $_ := set $localRealms $t.realm true -}}
+  {{- end -}}
+{{- end -}}
+{{- range $realm, $users := $byRealm -}}
+  {{- if not (hasKey $localRealms $realm) -}}
+    {{- fail (printf "localLoginUsers.%s: %q is not the realm of a tenant with localLogin." $realm $realm) -}}
+  {{- end -}}
+  {{- $emails := dict -}}
+  {{- range $i, $u := $users -}}
+    {{- $at := printf "localLoginUsers.%s[%d]" $realm $i -}}
+    {{- if not (and (kindIs "map" $u) (regexMatch "^\\S+$" (toString ($u.id | default "")))) -}}
+      {{- fail (printf "%s.id must be the external ID of the user: the login is looked up by it (idp_sub)." $at) -}}
+    {{- end -}}
+    {{- if not (regexMatch "^[^@\\s]+@[^@\\s]+$" (toString ($u.email | default ""))) -}}
+      {{- fail (printf "%s.email must be an e-mail address: it is also the username." $at) -}}
+    {{- end -}}
+    {{- $email := lower $u.email -}}
+    {{- if hasKey $emails $email -}}
+      {{- fail (printf "%s.email %q is also in localLoginUsers.%s[%v]." $at $email $realm (get $emails $email)) -}}
+    {{- end -}}
+    {{- $_ := set $emails $email $i -}}
+  {{- end -}}
+{{- end -}}
+{{- toYaml $byRealm -}}
+{{- end -}}
+
+{{/*
+insight.tenantKeycloakUrl returns the Keycloak URL of a tenant:
+<scheme of keycloak.hostname>://<host><path of keycloak.hostname>.
+Input: dict "root" <$> "tenant" <entry>.
+*/}}
+{{- define "insight.tenantKeycloakUrl" -}}
+{{- $base := urlParse (tpl (required "keycloak.hostname is required: each tenant realm serves its issuer on the tenant host under its path" .root.Values.keycloak.hostname) .root) -}}
+{{- printf "%s://%s%s" $base.scheme .tenant.host $base.path -}}
 {{- end -}}

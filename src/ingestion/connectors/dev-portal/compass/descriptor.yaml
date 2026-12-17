@@ -4,6 +4,7 @@
 # `compass__components` and nothing downstream of it. Silver class families are
 # sketched in SPEC.md §7 and deliberately deferred.
 name: compass
+title: "Compass"
 type: nocode
 # Strict semver per ADR-0015 — three components, no leading zeros.
 # 1.1.0: connections carry destinationSyncMode append_dedup with

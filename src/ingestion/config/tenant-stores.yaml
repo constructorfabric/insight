@@ -5,6 +5,7 @@
 # no entry: a tenant delete or export finds it in system.columns or information_schema.
 # Every other relation needs an entry in `exceptions`.
 #
+# src/ingestion/scripts/tenant_delete.py reads this file to delete the rows of one tenant.
 # tests/datapath/meta/test_tenant_stores.py compares this file with the databases after every
 # migration and a dbt build of every model. It fails on a relation with no standard column
 # and no entry, and on an exact entry for a relation that has the standard column.

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 from insight_stand import PersonaSession
+from insight_stand.transport import RetryResetTransport
 
 VERIFIER = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
 CALLBACK = "http://127.0.0.1:3210/callback"
@@ -141,14 +142,24 @@ def _authorize(http: httpx.Client, cookie: str) -> tuple[httpx.Response, str, st
 
 
 def mcp_consent(session: PersonaSession) -> httpx.Response:
-    with httpx.Client(base_url=_origin(session), timeout=30.0, follow_redirects=False) as http:
+    with httpx.Client(
+        base_url=_origin(session),
+        timeout=30.0,
+        follow_redirects=False,
+        transport=RetryResetTransport(),
+    ) as http:
         consent, _, _ = _authorize(http, _cookie(session))
         return consent
 
 
 def scoring_admin(session: PersonaSession) -> ScoringAdmin:
     cookie = _cookie(session)
-    with httpx.Client(base_url=_origin(session), timeout=30.0, follow_redirects=False) as http:
+    with httpx.Client(
+        base_url=_origin(session),
+        timeout=30.0,
+        follow_redirects=False,
+        transport=RetryResetTransport(),
+    ) as http:
         consent, client_id, resource = _authorize(http, cookie)
         assert consent.status_code == 200, consent.text[:400]
 

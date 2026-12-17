@@ -419,23 +419,14 @@ Invoked from NOTES.txt so they fire on every install.
     {{- fail "credentials.deploymentMode=gitops is incompatible with credentials.autoGenerate=true. ArgoCD renders via `helm template` where `lookup` returns nil — auto-gen would rotate every DB password on each sync. Set credentials.autoGenerate: false and pre-create `insight-db-creds` (ExternalSecrets / sealed-secrets / SOPS)." -}}
   {{- end -}}
 
-  {{- /* Auth is ALWAYS on (NGINX_BFF EPIC #1583 — no auth_disabled path).
-         Every request enters through the nginx `gateway`, which runs
-         auth_request against the `authenticator`; the authenticator's OIDC
-         upstream + browser callback are REQUIRED. Defensive `default dict`
-         guards against override files that strip the whole authenticator
-         block (a nil-map deref would mask the fail with a cryptic error).
-         The leaf values are also `required` in templates/secrets.yaml; this
-         is the earlier, friendlier message. */ -}}
+  {{- /* Auth is always on: each tenant realm in `tenants` is the only sign-in path. */ -}}
   {{- $auth := default dict .Values.authenticator -}}
   {{- $aoidc := default dict $auth.oidc -}}
-  {{- if and (not (include "insight.tenants" . | fromYamlArray)) (or (not $aoidc.issuerUrl) (not $aoidc.redirectUri)) -}}
-    {{- fail "authenticator.oidc: issuerUrl (the IdP) and redirectUri (the browser callback) are REQUIRED — auth is always on (no auth_disabled). Point issuerUrl at the broker realm of the bundled Keycloak, for example https://<host>/kc/realms/<realm of the tenant>." -}}
-  {{- end -}}
+  {{- $_ := include "insight.tenants" . -}}
 
   {{- /* INVARIANT: the authenticator refuses a token without a tenant_id claim, and only the broker realm's IdP mappers stamp it. */ -}}
   {{- if not (and (default dict .Values.keycloak).deploy (default dict .Values.keycloakConfig).enabled) -}}
-    {{- fail "keycloak.deploy and keycloakConfig.enabled must both be true: the bundled Keycloak broker is the only sign-in path. Each identity provider registration in the broker realm stamps the tenant_id claim from authenticator.oidc.defaultTenantId. A token straight from an upstream identity provider has no tenant_id, and the authenticator refuses it. See deploy/HELM_DEPLOY.md." -}}
+    {{- fail "keycloak.deploy and keycloakConfig.enabled must both be true: the bundled Keycloak broker is the only sign-in path. Each tenant realm stamps the tenant_id claim from tenants[].tenantId. A token straight from an upstream identity provider has no tenant_id, and the authenticator refuses it. See deploy/HELM_DEPLOY.md." -}}
   {{- end -}}
   {{- if hasKey $aoidc "tenantClaim" -}}
     {{- fail "authenticator.oidc.tenantClaim is removed: the broker realm always stamps the tenant_id claim, and the authenticator reads only that claim. Delete the key." -}}
@@ -449,26 +440,11 @@ Invoked from NOTES.txt so they fire on every install.
   {{- if not (default dict .Values.identityResolution).deploy -}}
     {{- fail "identityResolution.deploy must be true — the authenticator's login-bootstrap resolve only exists on identity-resolution (constructorfabric/insight#1960)." -}}
   {{- end -}}
-  {{- /* sourceType scopes the external-id resolve, so it is required only in
-         that mode. The email mode resolves against the roster instead and
-         reads neither knob — demanding one there would make an install name a
-         source_type its login never asks about. */ -}}
   {{- $resolveBy := $aoidc.resolveBy | default "external_id" -}}
   {{- if not (has $resolveBy (list "external_id" "email")) -}}
     {{- fail (printf "authenticator.oidc.resolveBy must be \"external_id\" or \"email\", got %q" $resolveBy) -}}
   {{- end -}}
-  {{- $brokeredIdps := include "insight.brokeredIdps" . | fromJson -}}
-  {{- if and (eq $resolveBy "external_id") (not $aoidc.sourceType) (not $brokeredIdps) -}}
-    {{- fail "authenticator.oidc.sourceType is required — the identity-resolution source_type (e.g. \"ms-entra\") the login-bootstrap resolve is scoped to. Set sourceType and externalIdClaim on each identity provider in `tenants` instead for one source type per brokered IdP, or authenticator.oidc.resolveBy=email if this IdP has no connector of its own and logins should resolve against the roster's addresses." -}}
-  {{- end -}}
-  {{- if $brokeredIdps -}}
-    {{- if ne $resolveBy "external_id" -}}
-      {{- fail "tenants: an identity provider with sourceType cannot be used with authenticator.oidc.resolveBy=email — an email login reads no source type." -}}
-    {{- end -}}
-    {{- if $aoidc.sourceType -}}
-      {{- fail "authenticator.oidc.sourceType must be empty when an identity provider in `tenants` sets sourceType — each brokered IdP names its own source type." -}}
-    {{- end -}}
-  {{- end -}}
+  {{- $_ := include "insight.loginSources" . -}}
   {{- if eq $resolveBy "email" -}}
     {{- if not (default dict .Values.identityResolution).rosterSourceType -}}
       {{- fail "authenticator.oidc.resolveBy=email requires identityResolution.rosterSourceType — the email lookup is confined to the roster, and identity refuses it with no roster declared rather than matching an address any source happened to state. Every sign-in would be denied." -}}

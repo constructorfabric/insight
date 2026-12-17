@@ -6,6 +6,7 @@ export interface ScoreRole {
   name: string;
   score?: number | null;
   band?: string | null;
+  no_data?: boolean;
 }
 
 export interface ScorePillarHead {
@@ -20,6 +21,7 @@ export interface ScorePillarPoints {
   points: number;
   level: number;
   band: string | null;
+  applicable?: boolean;
 }
 
 export interface ScoreRow {
@@ -32,6 +34,7 @@ export interface ScoreRow {
   delta: number | null;
   main_role: ScoreRole | null;
   is_additional: boolean;
+  no_data?: boolean;
   pillars: ScorePillarPoints[];
 }
 
@@ -57,11 +60,14 @@ export interface ScoreMetric {
   label: string;
   unit: string | null;
   raw: number | null;
-  percentile: number;
+  percentile: number | null;
   median: number | null;
   weight: number;
   better: "more" | "less";
   source?: ScoreMetricSource | null;
+  no_value?: "zero" | "not_applicable";
+  applicable?: boolean;
+  share?: number | null;
 }
 
 export type ScoreMetricSource =
@@ -75,6 +81,8 @@ export interface ScorePillar {
   points: number;
   level: number;
   band: string | null;
+  applicable?: boolean;
+  share?: number | null;
   metrics: ScoreMetric[];
 }
 
@@ -96,6 +104,7 @@ export interface ScorePerson {
   rank: number | null;
   main_role: ScoreRole | null;
   is_additional: boolean;
+  no_data?: boolean;
   pillars: ScorePillar[];
   change: ScoreChange | null;
 }

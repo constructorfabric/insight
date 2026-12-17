@@ -299,8 +299,7 @@ failed) with a reason, on a stand whose manifest does not declare that
 capability.
 
 Tests with `requires_sql_api` need the manifest's `sql_api` capability.
-When it is true, the fixture reads `INSIGHT_SQL_API_TOKEN` or uses `SQL_API_TOKEN` from the compose env file.
-The fixture fails if neither source provides a token.
+They call the SQL API with a personal API token that the admin operator creates.
 
 These markers are registered in `tests/pyproject.toml`
 (`[tool.pytest.ini_options] markers`, with `--strict-markers`) — that is the
@@ -350,9 +349,10 @@ it":
 - **Cross-tenant refusal.** Covered on compose, and only there: the second
   tenant's caller is a fixture the seed writes when
   `SEED_CROSS_TENANT_FIXTURE` is on, which `docker-compose.yml` sets. A cluster
-  stand turns it off (a second tenant aborts identity-resolution's scheduled
-  projection), and the seed's manifest then omits `other_tenant_lead`, so tests
-  declaring `requires_seed("other_tenant_lead")` skip rather than fail.
+  stand has one tenant (`tenants[]` of the chart), so the second-tenant persona
+  has no realm to sign in to, and `seed-stand.sh` refuses `--cross-tenant`. The
+  seed's manifest then omits `other_tenant_lead`, so tests that declare
+  `requires_seed("other_tenant_lead")` skip rather than fail.
 - **JWT verification** — an expired token, a wrong audience, an untrusted
   issuer, a signature from a key the JWKS never published. Minting tokens is
   ruled out here by design (see `../lib/insight_stand/session.py`): this suite

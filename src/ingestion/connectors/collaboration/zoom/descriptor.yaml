@@ -1,4 +1,5 @@
 name: zoom
+title: "Zoom"
 # 1.2.1 (patch): republish the manifest carrying the Cloudflare-WAF skip filter
 # on the participants stream (#1933). The fix landed in connector.yaml without a
 # version bump, and reconcile publishes a new manifest only on descriptor-version

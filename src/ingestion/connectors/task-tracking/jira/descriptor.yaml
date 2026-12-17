@@ -1,4 +1,5 @@
 name: jira
+title: "Jira"
 # 2.0.0 (major): project scope moved from the jira_project_keys allowlist to
 # runtime auto-discovery; per-project partitioning resets incremental state —
 # reconcile dispatches a full refresh on major bumps (ADR-0015), which is the
@@ -201,3 +202,5 @@ secret:
     - jira_instance_url
     - jira_email
     - jira_api_token
+egress_fields:
+  jira_instance_url: url

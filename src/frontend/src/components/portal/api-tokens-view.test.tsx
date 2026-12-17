@@ -318,6 +318,44 @@ describe("ApiTokensView", () => {
     });
   });
 
+  it("aims each scope row at the visible checkbox so a toggle keeps the dialog's scroll", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+
+    const dialog = await openCreateDialog(user);
+    const box = scopeBox(dialog, "SQL API");
+    const row = box.closest("label");
+    if (row === null) throw new Error("no row for the SQL API scope");
+
+    expect(row.control).toBe(box);
+    await user.click(within(row).getByText("SQL API"));
+    expect(box).toHaveAttribute("aria-checked", "true");
+    await user.click(within(row).getByText("SQL API"));
+    expect(box).toHaveAttribute("aria-checked", "false");
+    expect(document.activeElement).not.toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("scrolls the dialog to the top when it shows the new token", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    let scrollTop = 0;
+    Object.defineProperty(dialog, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    dialog.scrollTop = 480;
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+
+    expect(dialog.scrollTop).toBe(0);
+  });
+
   it("shows an example for each surface the new token reaches", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
@@ -451,7 +489,7 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
   });
 
-  it("revokes a token only once a reason is chosen", async () => {
+  it("revokes a token when the admin confirms", async () => {
     const user = userEvent.setup();
     list.mockResolvedValueOnce(page([entry()])).mockResolvedValue(page([]));
     revoke.mockResolvedValue(undefined);
@@ -465,17 +503,13 @@ describe("ApiTokensView", () => {
     );
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/within 30 seconds/)).toBeInTheDocument();
-    const confirm = within(dialog).getByRole("button", { name: "Revoke" });
-    expect(confirm).toBeDisabled();
-    await chooseOption(
-      user,
-      within(dialog).getByRole("combobox", { name: "Reason" }),
-      "Token leaked or compromised"
-    );
-    await user.click(confirm);
+    expect(
+      within(dialog).getByText(/stop working within 5 seconds/)
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
 
-    expect(revoke).toHaveBeenCalledWith("t-1", "key_compromise");
+    expect(revoke).toHaveBeenCalledWith("t-1");
     expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
   });
 });

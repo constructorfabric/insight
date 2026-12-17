@@ -1,4 +1,5 @@
 name: zoom-joined
+title: "Zoom Joined Meetings"
 # 1.0.0: the `joined_meetings` stream (external meetings), moved from `zoom`.
 #   It reads one Zoom report per user and 28 days, which can reach the Zoom
 #   rate limit. An hourly schedule lets a sync stop at a 429 and the next sync

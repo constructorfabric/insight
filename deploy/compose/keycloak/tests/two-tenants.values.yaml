@@ -17,6 +17,8 @@ tenants:
     displayName: Tenant A
     identityProviders:
       - alias: upstream
+        sourceType: corp-directory
+        externalIdClaim: idp_sub
         displayName: Tenant A SSO
         providerId: oidc
         config: &upstream
@@ -41,19 +43,27 @@ tenants:
     clientSecretEnv: TENANT_B_AUTHENTICATOR_CLIENT_SECRET
     identityProviders:
       - alias: upstream
+        sourceType: corp-directory
+        externalIdClaim: idp_sub
         displayName: Tenant B SSO
         providerId: oidc
         config: *upstream
       - alias: partner
+        sourceType: partner-directory
+        externalIdClaim: idp_sub
         displayName: Tenant B partner SSO
         providerId: oidc
         trustEmail: true
         config: *upstream
       - alias: outsider
+        sourceType: outsider-directory
+        externalIdClaim: idp_sub
         displayName: Tenant B outsider SSO
         providerId: oidc
         config: *upstream
       - alias: github
+        sourceType: github
+        externalIdClaim: idp_sub
         displayName: Tenant B GitHub
         providerId: github
         config:

@@ -32,6 +32,10 @@ pub(super) struct ConnectorScheduleError;
 #[resource_error("gts.cf.insight.connectors_api.sync.v1~")]
 pub(super) struct ConnectorSyncError;
 
+#[derive(Debug)]
+#[resource_error("gts.cf.insight.connectors_api.catalog.v1~")]
+pub(super) struct ConnectorCatalogError;
+
 #[cfg(test)]
 mod tests {
     use axum::http::{StatusCode, header};
