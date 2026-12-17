@@ -323,13 +323,13 @@ async fn verifier_accepts_admin_tokens_and_rejects_other_claims() -> anyhow::Res
     let verifier = TokenVerifier::new(&issuer, "", false)?;
 
     let valid = sign(&material, &claims(&issuer)?)?;
-    assert!(verifier.verify(&valid).await.is_ok());
+    assert!(verifier.verify(&valid, "").await.is_ok());
 
     let mut insufficient = claims(&issuer)?;
     insufficient["roles"] = json!("user");
     let insufficient = sign(&material, &insufficient)?;
     assert!(matches!(
-        verifier.verify(&insufficient).await,
+        verifier.verify(&insufficient, "").await,
         Err(super::AuthFailure::InsufficientScope)
     ));
 
@@ -337,12 +337,12 @@ async fn verifier_accepts_admin_tokens_and_rejects_other_claims() -> anyhow::Res
     future_issued["iat"] = json!(future_issued["exp"].as_u64().unwrap_or_default() + 1);
     let future_issued = sign(&material, &future_issued)?;
     assert!(matches!(
-        verifier.verify(&future_issued).await,
+        verifier.verify(&future_issued, "").await,
         Err(super::AuthFailure::InsufficientScope)
     ));
 
     assert!(matches!(
-        verifier.verify("not-a-token").await,
+        verifier.verify("not-a-token", "").await,
         Err(super::AuthFailure::Unauthorized)
     ));
     let token_without_kid = encode(
@@ -351,7 +351,7 @@ async fn verifier_accepts_admin_tokens_and_rejects_other_claims() -> anyhow::Res
         &material.key,
     )?;
     assert!(matches!(
-        verifier.verify(&token_without_kid).await,
+        verifier.verify(&token_without_kid, "").await,
         Err(super::AuthFailure::Unauthorized)
     ));
     let wrong_algorithm = encode(
@@ -360,7 +360,7 @@ async fn verifier_accepts_admin_tokens_and_rejects_other_claims() -> anyhow::Res
         &EncodingKey::from_secret(b"test-secret"),
     )?;
     assert!(matches!(
-        verifier.verify(&wrong_algorithm).await,
+        verifier.verify(&wrong_algorithm, "").await,
         Err(super::AuthFailure::Unauthorized)
     ));
     server.abort();
@@ -387,16 +387,16 @@ async fn keys_come_from_the_configured_jwks_url_while_tokens_still_name_the_publ
 
     let configured =
         TokenVerifier::new(public, &format!("{internal}/.well-known/jwks.json"), false)?;
-    assert!(configured.verify(&token).await.is_ok());
+    assert!(configured.verify(&token, "").await.is_ok());
     let issued_for_internal = sign(&material, &claims(&internal)?)?;
     assert!(matches!(
-        configured.verify(&issued_for_internal).await,
+        configured.verify(&issued_for_internal, "").await,
         Err(super::AuthFailure::Unauthorized)
     ));
 
     let derived = TokenVerifier::new(public, "", false)?;
     assert!(matches!(
-        derived.verify(&token).await,
+        derived.verify(&token, "").await,
         Err(super::AuthFailure::Unavailable)
     ));
     server.abort();
@@ -567,4 +567,40 @@ fn decode_errors_split_backend_outage_from_bad_tokens() {
             super::AuthFailure::Unauthorized
         ));
     }
+}
+
+#[tokio::test]
+async fn verifier_accepts_a_token_only_on_the_host_its_audience_names() -> anyhow::Result<()> {
+    let material = signing_material()?;
+    let app = axum::Router::new().route(
+        "/.well-known/jwks.json",
+        get({
+            let jwks = material.jwks.clone();
+            move || {
+                let jwks = jwks.clone();
+                async move { Json(jwks) }
+            }
+        }),
+    );
+    let (issuer, server) = spawn_app(app).await?;
+    let verifier = TokenVerifier::new(&issuer, "", false)?;
+    let mut on_a = claims(&issuer)?;
+    on_a["aud"] = json!(verifier.audience_on("tenant-a.example"));
+    let token = sign(&material, &on_a)?;
+    let cases = [
+        ("tenant-a.example", true),
+        ("tenant-b.example", false),
+        ("", false),
+    ];
+
+    for (host, accepted) in cases {
+        assert_eq!(
+            verifier.verify(&token, host).await.is_ok(),
+            accepted,
+            "host {host:?}"
+        );
+    }
+
+    server.abort();
+    Ok(())
 }

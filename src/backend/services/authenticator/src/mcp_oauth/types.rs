@@ -31,6 +31,21 @@ pub const MCP_RESOURCES: [McpResource; 2] = [
     },
 ];
 
+// INVARIANT: analytics and insight-v3-core derive the MCP audience from the Host the same way.
+pub fn origin_for_host(public_url: &str, request_host: &str) -> Option<String> {
+    let mut url = Url::parse(public_url).ok()?;
+    let host = crate::issuers::normalize_host(request_host);
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host
+    };
+    if !host.is_empty() {
+        url.set_host(Some(&host)).ok()?;
+    }
+    Some(url.origin().ascii_serialization())
+}
+
 pub fn mcp_resource_for(origin: &str, resource: &str) -> Option<&'static McpResource> {
     MCP_RESOURCES
         .iter()
@@ -261,6 +276,40 @@ fn is_loopback(uri: &Url) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_mcp_origin_is_the_request_host_with_the_scheme_and_port_of_the_public_url() {
+        let cases = [
+            (
+                "https://insight.example",
+                "tenant-b.example",
+                Some("https://tenant-b.example"),
+            ),
+            (
+                "https://insight.example",
+                "Tenant-B.example.:443",
+                Some("https://tenant-b.example"),
+            ),
+            (
+                "http://localhost:8080",
+                "localhost",
+                Some("http://localhost:8080"),
+            ),
+            (
+                "https://insight.example",
+                "",
+                Some("https://insight.example"),
+            ),
+            ("not a url", "tenant-b.example", None),
+        ];
+        for (public_url, host, expected) in cases {
+            assert_eq!(
+                super::origin_for_host(public_url, host).as_deref(),
+                expected,
+                "case: {public_url} on {host:?}"
+            );
+        }
+    }
+
     use std::error::Error;
 
     use super::{

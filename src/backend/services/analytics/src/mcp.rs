@@ -61,8 +61,7 @@ struct TokenVerifier {
 
 struct TokenVerifierInner {
     issuer: String,
-    audience: String,
-    resource_metadata: String,
+    public_url: url::Url,
     jwks_url: String,
     client: reqwest::Client,
     jwks: RwLock<Option<JwkSet>>,
@@ -173,17 +172,21 @@ async fn authenticate(
     next: Next,
 ) -> Response {
     let result = match bearer_token(&headers) {
-        Some(token) => verifier.verify(token).await,
+        Some(token) => verifier.verify(token, forwarded_host(&headers)).await,
         None => Err(AuthFailure::Unauthorized),
     };
     match result {
         Ok(_) => next.run(request).await,
-        Err(AuthFailure::Unauthorized) => {
-            verifier.challenge(StatusCode::UNAUTHORIZED, "invalid_token")
-        }
-        Err(AuthFailure::InsufficientScope) => {
-            verifier.challenge(StatusCode::FORBIDDEN, "insufficient_scope")
-        }
+        Err(AuthFailure::Unauthorized) => verifier.challenge(
+            StatusCode::UNAUTHORIZED,
+            "invalid_token",
+            forwarded_host(&headers),
+        ),
+        Err(AuthFailure::InsufficientScope) => verifier.challenge(
+            StatusCode::FORBIDDEN,
+            "insufficient_scope",
+            forwarded_host(&headers),
+        ),
         Err(AuthFailure::Unavailable) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
@@ -206,8 +209,7 @@ impl TokenVerifier {
             .build()?;
         Ok(Self {
             inner: Arc::new(TokenVerifierInner {
-                audience: format!("{issuer}/mcp"),
-                resource_metadata: format!("{issuer}/.well-known/oauth-protected-resource/mcp"),
+                public_url: url::Url::parse(public_url)?,
                 jwks_url,
                 issuer,
                 client,
@@ -217,7 +219,11 @@ impl TokenVerifier {
         })
     }
 
-    async fn verify(&self, token: &str) -> Result<McpAccessClaims, AuthFailure> {
+    async fn verify(
+        &self,
+        token: &str,
+        request_host: &str,
+    ) -> Result<McpAccessClaims, AuthFailure> {
         let header = decode_header(token).map_err(|_| AuthFailure::Unauthorized)?;
         if header.alg != Algorithm::ES256 {
             return Err(AuthFailure::Unauthorized);
@@ -232,7 +238,10 @@ impl TokenVerifier {
 
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[self.inner.issuer.as_str()]);
-        validation.set_audience(&[self.inner.audience.as_str()]);
+        let audience = self
+            .audience_on(request_host)
+            .ok_or(AuthFailure::Unauthorized)?;
+        validation.set_audience(&[audience.as_str()]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         let claims = toolkit_security::jwt::decode::<McpAccessClaims>(token, &key, &validation)
             .map_err(|error| decode_failure(&error))?
@@ -244,12 +253,30 @@ impl TokenVerifier {
                 .all(|scope| scope != MCP_SCOPE)
             || claims.roles.split_whitespace().all(|role| role != "admin")
             || claims.iss != self.inner.issuer
-            || claims.aud != self.inner.audience
+            || claims.aud != audience
             || claims.iat > claims.exp
         {
             return Err(AuthFailure::InsufficientScope);
         }
         Ok(claims)
+    }
+
+    // INVARIANT: the authenticator derives the MCP resource from the Host the same way (`origin_for_host`).
+    fn origin_on(&self, request_host: &str) -> Option<String> {
+        let mut url = self.inner.public_url.clone();
+        let host = request_host
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if !host.is_empty() {
+            url.set_host(Some(&host)).ok()?;
+        }
+        Some(url.origin().ascii_serialization())
+    }
+
+    fn audience_on(&self, request_host: &str) -> Option<String> {
+        self.origin_on(request_host)
+            .map(|origin| format!("{origin}/mcp"))
     }
 
     async fn cached_jwks(&self) -> Result<JwkSet, AuthFailure> {
@@ -318,10 +345,12 @@ impl TokenVerifier {
         Ok(jwks)
     }
 
-    fn challenge(&self, status: StatusCode, error: &str) -> Response {
+    fn challenge(&self, status: StatusCode, error: &str, request_host: &str) -> Response {
+        let origin = self
+            .origin_on(request_host)
+            .unwrap_or_else(|| self.inner.issuer.clone());
         let value = format!(
-            "Bearer resource_metadata=\"{}\", scope=\"{MCP_SCOPE}\", error=\"{error}\"",
-            self.inner.resource_metadata
+            "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource/mcp\", scope=\"{MCP_SCOPE}\", error=\"{error}\""
         );
         let mut response = status.into_response();
         if let Ok(value) = HeaderValue::from_str(&value) {
@@ -357,6 +386,13 @@ pub(crate) fn validate_public_url(
         "MCP public URL must be an HTTPS origin or an allowed local HTTP origin"
     );
     Ok(())
+}
+
+fn forwarded_host(headers: &HeaderMap) -> &str {
+    headers
+        .get("x-forwarded-host")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<&str> {

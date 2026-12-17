@@ -17,8 +17,9 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::api::handlers::correlation_id;
+use crate::api::handlers::{correlation_id, request_host};
 use crate::cookie;
+use crate::host_binding::HostTenant;
 use crate::jwt::signable_tenant;
 use crate::ratelimit::BucketSpec;
 use crate::session::SessionRecord;
@@ -29,7 +30,7 @@ use super::types::{
     AuthorizationCodeGrant, AuthorizationDecision, AuthorizeQuery, ClientRegistrationRequest,
     GRANT_LIFETIME_SECONDS, MAX_PARAMETER_LENGTH, MCP_RESOURCES, OAuthError, PendingAuthorization,
     RefreshGrant, RegisteredClient, RevocationRequest, TokenRequest, TokenResponse,
-    mcp_resource_for, mcp_scopes, redirect_uri_matches, valid_code_verifier,
+    mcp_resource_for, mcp_scopes, origin_for_host, redirect_uri_matches, valid_code_verifier,
     validated_registration,
 };
 
@@ -105,12 +106,17 @@ pub async fn register_client(
     json_response(StatusCode::CREATED, &client)
 }
 
-pub async fn authorization_server_metadata(Extension(state): Extension<Arc<AppState>>) -> Response {
+pub async fn authorization_server_metadata(
+    Extension(state): Extension<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
     if !state.cfg.mcp_oauth.enabled {
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let origin = public_origin(&state);
+    let Some(origin) = request_origin(&state, &headers) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     json_response(
         StatusCode::OK,
         &json!({
@@ -132,6 +138,7 @@ pub async fn authorization_server_metadata(Extension(state): Extension<Arc<AppSt
 
 pub async fn protected_resource_metadata(
     Extension(state): Extension<Arc<AppState>>,
+    headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> Response {
     if !state.cfg.mcp_oauth.enabled {
@@ -151,7 +158,9 @@ pub async fn protected_resource_metadata(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let origin = public_origin(&state);
+    let Some(origin) = request_origin(&state, &headers) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     json_response(
         StatusCode::OK,
         &json!({
@@ -166,18 +175,23 @@ pub async fn protected_resource_metadata(
 pub async fn authorize(
     Extension(state): Extension<Arc<AppState>>,
     jar: CookieJar,
+    headers: HeaderMap,
     Query(query): Query<AuthorizeQuery>,
 ) -> Response {
     if !state.cfg.mcp_oauth.enabled {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let Some(origin) = request_origin(&state, &headers) else {
+        return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "unknown host");
+    };
 
-    let (request_id, pending) = match authorization_request(&state, query).await {
+    let (request_id, pending) = match authorization_request(&state, &headers, &origin, query).await
+    {
         Ok(value) => value,
         Err(response) => return response,
     };
-    let Some((session_id, record)) = browser_session(&state, &jar).await else {
-        return redirect_to_login(&state, &request_id);
+    let Some((session_id, record)) = browser_session(&state, &jar, &headers).await else {
+        return redirect_to_login(&origin, &request_id);
     };
     if !fresh_admin(&state, &record).await {
         return authorization_redirect(&pending, Some(("access_denied", "admin access required")));
@@ -196,7 +210,7 @@ pub async fn decide(
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let Some((session_id, record)) = browser_session(&state, &jar).await else {
+    let Some((session_id, record)) = browser_session(&state, &jar, &headers).await else {
         return oauth_error(StatusCode::UNAUTHORIZED, "access_denied", "session expired");
     };
     let pending = match state.mcp_oauth.take_pending(&decision.request_id).await {
@@ -217,6 +231,13 @@ pub async fn decide(
             );
         }
     };
+    if !serves_host(&state, &headers, &pending.resource) {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "authorization request of another host",
+        );
+    }
     if decision.decision != "approve" {
         audit(
             &state,
@@ -323,6 +344,8 @@ pub async fn revoke(
 )]
 async fn authorization_request(
     state: &AppState,
+    headers: &HeaderMap,
+    origin: &str,
     query: AuthorizeQuery,
 ) -> Result<(String, PendingAuthorization), Response> {
     if let Some(request_id) = query.request_id {
@@ -334,7 +357,14 @@ async fn authorization_request(
             ));
         }
         return match state.mcp_oauth.pending(&request_id).await {
-            Ok(Some(pending)) => Ok((request_id, pending)),
+            Ok(Some(pending)) if serves_host(state, headers, &pending.resource) => {
+                Ok((request_id, pending))
+            }
+            Ok(Some(_)) => Err(oauth_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "authorization request of another host",
+            )),
             Ok(None) => Err(oauth_error(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
@@ -371,7 +401,7 @@ async fn authorization_request(
         .state
         .clone()
         .filter(|state| state.len() <= MAX_PARAMETER_LENGTH);
-    let pending = match validate_authorize_query(state, query, client, redirect_uri.clone()) {
+    let pending = match validate_authorize_query(origin, query, client, redirect_uri.clone()) {
         Ok(pending) => pending,
         Err(error) => {
             return Err(authorization_error_redirect(
@@ -416,7 +446,7 @@ async fn authorization_request(
 }
 
 fn validate_authorize_query(
-    state: &AppState,
+    origin: &str,
     query: AuthorizeQuery,
     client: RegisteredClient,
     redirect_uri: String,
@@ -439,7 +469,7 @@ fn validate_authorize_query(
         return Err(failure("invalid_request", "state is too long"));
     }
     let resource = required(query.resource, "resource")?;
-    let Some(known) = mcp_resource_for(&public_origin(state), &resource) else {
+    let Some(known) = mcp_resource_for(origin, &resource) else {
         return Err(failure("invalid_target", "resource is not supported"));
     };
     let scope = query.scope.unwrap_or_else(|| known.scope.to_owned());
@@ -487,12 +517,16 @@ async fn exchange_code(state: &AppState, headers: &HeaderMap, request: TokenRequ
         || grant.redirect_uri != redirect_uri
         || !constant_time_eq(grant.code_challenge.as_bytes(), challenge.as_bytes())
         || request.resource.as_deref() != Some(grant.resource.as_str())
+        || !serves_host(state, headers, &grant.resource)
     {
         return invalid_grant();
     }
     let Some(record) = active_admin_session(state, &grant.session_id).await else {
         return invalid_grant();
     };
+    if !tenant_of_host(state, headers, &record.tenant_id) {
+        return invalid_grant();
+    }
     if let Err(response) = activate_client(state, &grant.client_id).await {
         return response;
     }
@@ -586,7 +620,10 @@ async fn exchange_refresh(
             return temporarily_unavailable();
         }
     };
-    if grant.client_id != client_id || request.resource.as_deref() != Some(grant.resource.as_str())
+    if grant.client_id != client_id
+        || request.resource.as_deref() != Some(grant.resource.as_str())
+        || !serves_host(state, headers, &grant.resource)
+        || !tenant_of_host(state, headers, &grant.tenant_id.to_string())
     {
         return invalid_grant();
     }
@@ -792,7 +829,11 @@ async fn load_client(state: &AppState, client_id: &str) -> Result<RegisteredClie
     }
 }
 
-async fn browser_session(state: &AppState, jar: &CookieJar) -> Option<(String, SessionRecord)> {
+async fn browser_session(
+    state: &AppState,
+    jar: &CookieJar,
+    headers: &HeaderMap,
+) -> Option<(String, SessionRecord)> {
     let token = cookie::read(jar)?;
     let (session_id, record) = match state.sessions.resolve_by_token(&token).await {
         Ok(value) => value?,
@@ -804,6 +845,7 @@ async fn browser_session(state: &AppState, jar: &CookieJar) -> Option<(String, S
     if record.has_expired(now_secs())
         || record.impersonator.is_some()
         || state.cfg.idp.is_suspended_str(&record.tenant_id)
+        || !tenant_of_host(state, headers, &record.tenant_id)
     {
         return None;
     }
@@ -920,8 +962,8 @@ pub(crate) fn login_continuation_page(return_to: &str) -> Response {
     response
 }
 
-fn redirect_to_login(state: &AppState, request_id: &str) -> Response {
-    let Ok(mut url) = Url::parse(&public_origin(state)) else {
+fn redirect_to_login(origin: &str, request_id: &str) -> Response {
+    let Ok(mut url) = Url::parse(origin) else {
         return temporarily_unavailable();
     };
     url.set_path("/auth/login");
@@ -1084,6 +1126,41 @@ fn public_origin(state: &AppState) -> String {
         .public_url
         .trim_end_matches('/')
         .to_owned()
+}
+
+fn request_origin(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let host = request_host(headers);
+    state.oidc.for_host(&host)?;
+    origin_for_host(&state.cfg.mcp_oauth.public_url, &host)
+}
+
+// SAFETY: with a host map each resource belongs to one host. A single-issuer install serves
+// every host, so a proxy that rewrites the Host (the compose dev frontend) keeps working.
+fn serves_host(state: &AppState, headers: &HeaderMap, resource: &str) -> bool {
+    match HostTenant::of(&state.oidc, &request_host(headers)) {
+        HostTenant::AnyTenant => true,
+        HostTenant::UnknownHost => false,
+        HostTenant::Tenant(_) => request_origin(state, headers)
+            .is_some_and(|origin| mcp_resource_for(&origin, resource).is_some()),
+    }
+}
+
+// SAFETY: a grant of one tenant is never authorized, issued or refreshed on the host of another.
+fn tenant_of_host(state: &AppState, headers: &HeaderMap, tenant: &str) -> bool {
+    let host = request_host(headers);
+    match crate::host_binding::check_request_host(&state.oidc, &host, tenant) {
+        Ok(()) => true,
+        Err(denial) => {
+            tracing::warn!(
+                target: "audit",
+                event = "mcp_denied_other_host",
+                reason = denial.reason(),
+                tenant_id = %tenant,
+                "MCP authorization refused: the request Host does not belong to the tenant."
+            );
+            false
+        }
+    }
 }
 
 fn endpoint(origin: &str, path: &str) -> String {

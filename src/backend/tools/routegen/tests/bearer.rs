@@ -117,3 +117,13 @@ routes:
         "a session route must live under /api/"
     );
 }
+
+#[test]
+fn a_bearer_route_tells_its_service_the_host_the_token_must_name() {
+    let conf = generate(two_mcp_routes(), &settings_with_origin()).expect("the document is valid");
+
+    let forwarded = conf
+        .matches("proxy_set_header X-Forwarded-Host $host;")
+        .count();
+    assert_eq!(forwarded, 2, "{conf}");
+}

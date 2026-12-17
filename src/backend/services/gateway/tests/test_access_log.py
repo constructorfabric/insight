@@ -56,7 +56,7 @@ def test_each_personal_token_logs_only_its_own_tenant(client):
 
     for attempt in ("exchange", "cache hit"):
         line_a = _access_log_line(_correlation_id(_sql(client, token_a)))
-        line_b = _access_log_line(_correlation_id(_sql(client, token_b)))
+        line_b = _access_log_line(_correlation_id(_sql(client, token_b, host="tenant-b.example")))
         assert (line_a["tenant_id"], line_b["tenant_id"]) == (STUB_TENANT_A, STUB_TENANT_B), attempt
 
 
