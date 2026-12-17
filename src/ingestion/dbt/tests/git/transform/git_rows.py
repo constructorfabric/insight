@@ -7,7 +7,6 @@ from two_tenants import SOURCE, Warehouse
 EMAIL = "author@example.com"
 GOLD = "+git_metric_observations"
 MEASURES = ("commit_count", "lines_added", "pr_merged", "pr_commit_count")
-WATERMARK_LEAK = "tenant leak #4486: identity_inputs_from_history keeps one watermark per table"
 
 
 def key(tenant: str | None, *parts: object) -> str:

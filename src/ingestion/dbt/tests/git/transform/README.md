@@ -15,7 +15,7 @@ The real destination creates the bronze tables of GitHub, GitHub directory, GitL
 - Bitbucket: the merge time comes from the merge commit of the same tenant.
 - Account emails: an email or a login that one tenant owns does not resolve in the other tenant.
 - `test_github_directory.py`: member profiles and identity inputs per tenant.
-- The identity inputs of GitLab accounts and GitHub directory members keep one watermark for each table (#4486). The incremental case is a strict `xfail` that expects only `TenantLeak`: the other tenant has no rows. Any other failure fails the suite. The full-refresh case passes.
+- The identity inputs of GitLab accounts and GitHub directory members keep one watermark for each tenant and source.
 
 ## Run the suite
 

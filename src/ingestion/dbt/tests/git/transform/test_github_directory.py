@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from git_rows import EMAIL, WATERMARK_LEAK, key
-from two_tenants import OTHER_TENANT, TENANT, TENANTS, TenantLeak, Warehouse, assert_rows_or_leak
+from git_rows import EMAIL, key
+from two_tenants import OTHER_TENANT, TENANT, TENANTS, Warehouse, assert_rows_or_leak
 
 BRONZE = "bronze_github_directory"
 ORG = "acme"
@@ -88,11 +88,7 @@ def test_a_member_login_known_only_in_another_tenant_does_not_claim_a_noreply_em
     assert owners == {OTHER_TENANT: [], TENANT: [{"account_id": str(MEMBER)}]}, owners
 
 
-@pytest.mark.parametrize(
-    "full_refresh",
-    [pytest.param(False, marks=pytest.mark.xfail(strict=True, raises=TenantLeak, reason=WATERMARK_LEAK)), True],
-    ids=["incremental", "full-refresh"],
-)
+@pytest.mark.parametrize("full_refresh", [False, True], ids=["incremental", "full-refresh"])
 def test_identity_inputs_keep_a_tenant_whose_history_is_older_than_another_tenants_watermark(
     case: Warehouse, full_refresh: bool
 ) -> None:
