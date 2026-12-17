@@ -14,7 +14,7 @@ import pymysql
 from instance_resources import AIRBYTE_MANAGED, DEPLOYMENT_RESOURCES
 from read_connector_schedules import ScheduleReadError
 from schedule_database import connect, install_tenant
-from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
+from schedule_lock import LOCK_TIMEOUT_SECS, PARENT_SESSION_ENV, cutover_lock, instance_lock
 
 MANAGED = "insight.cyberfabric.com/suspension-managed"
 CHOICE = "insight.cyberfabric.com/suspension-choice"
@@ -30,10 +30,11 @@ class Suspension:
     technical: bool
     choice: str
     tenant: bool = False
+    check_failed: bool = False
 
     @property
     def effective(self) -> bool:
-        return self.manual or self.legacy or self.technical or self.tenant
+        return self.manual or self.legacy or self.technical or self.tenant or self.check_failed
 
     @property
     def blocks_runs(self) -> bool:
@@ -51,15 +52,17 @@ def read(connection: pymysql.Connection, tenant: bytes, connector: str, source_i
             """SELECT COALESCE(s.manual_paused, FALSE), COALESCE(s.legacy_paused, FALSE),
                  COALESCE(p.phase = 'active' OR (p.phase = 'catalog'
                    AND NOT (s.catalog_generation <=> p.generation)), FALSE),
-                 COALESCE(s.manual_revision, '0')
+                 COALESCE(s.manual_revision, '0'), COALESCE(s.check_failed, FALSE)
                FROM (SELECT 1 AS id) AS scope
                LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                LEFT JOIN connector_suspensions s
                  ON s.insight_tenant_id = %s AND s.connector = %s AND s.source_id = %s""",
             (tenant, connector, source_id),
         )
-        manual, legacy, technical, choice = cursor.fetchone()
-    return Suspension(bool(manual), bool(legacy), bool(technical), choice, tenant in suspended_tenants(os.environ))
+        manual, legacy, technical, choice, check_failed = cursor.fetchone()
+    return Suspension(
+        bool(manual), bool(legacy), bool(technical), choice, tenant in suspended_tenants(os.environ), bool(check_failed)
+    )
 
 
 def catalog_generation(connection: pymysql.Connection) -> str | None:
@@ -168,6 +171,36 @@ def sync(
                 raise
 
 
+def check(
+    connection: pymysql.Connection,
+    tenant: bytes,
+    connector: str,
+    source_id: str,
+    *,
+    failed: bool,
+    namespace: str,
+    name: str,
+) -> None:
+    with instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)):
+        with connection.cursor() as cursor:
+            if failed:
+                cursor.execute(
+                    """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, check_failed)
+                       VALUES (%s, %s, %s, TRUE) ON DUPLICATE KEY UPDATE check_failed = TRUE""",
+                    (tenant, connector, source_id),
+                )
+            else:
+                cursor.execute(
+                    """UPDATE connector_suspensions SET check_failed = FALSE
+                       WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s""",
+                    (tenant, connector, source_id),
+                )
+        # INVARIANT: a lift leaves the CronWorkflow suspended. The apply after the catalog refresh resumes it.
+        job = cronworkflow(namespace, name) if failed else None
+        if job is not None:
+            sync(connection, tenant, connector, source_id, job)
+
+
 def set_phase(connection: pymysql.Connection, command: Literal["start", "catalog", "abort"]) -> None:
     with cutover_lock(connection), connection.cursor() as cursor:
         if command == "abort":
@@ -209,9 +242,14 @@ def apply_cutover(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("start", "catalog", "abort", "suspend", "restore", "generation"))
+    parser.add_argument(
+        "command",
+        choices=("start", "catalog", "abort", "suspend", "restore", "generation", "check-failed", "check-passed"),
+    )
     parser.add_argument("--namespace")
     parser.add_argument("--name")
+    parser.add_argument("--connector")
+    parser.add_argument("--source-id")
     parser.add_argument("--was-suspended", action="store_true")
     args = parser.parse_args()
     try:
@@ -226,6 +264,20 @@ def main() -> int:
                     args.name,
                     starting=args.command == "suspend",
                     was_suspended=args.was_suspended,
+                )
+            elif args.command in ("check-failed", "check-passed"):
+                if not args.namespace or not args.name or not args.connector or not args.source_id:
+                    parser.error(
+                        "check-failed and check-passed require --namespace, --name, --connector and --source-id"
+                    )
+                check(
+                    connection,
+                    install_tenant(os.environ),
+                    args.connector,
+                    args.source_id,
+                    failed=args.command == "check-failed",
+                    namespace=args.namespace,
+                    name=args.name,
                 )
             elif args.command == "generation":
                 print(catalog_generation(connection) or "")

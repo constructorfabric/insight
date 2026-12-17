@@ -40,8 +40,10 @@ def table_grants(database: str, principal: str) -> set[str]:
         # INVARIANT: MariaDB checks UPDATE on every inserted column of INSERT ... ON DUPLICATE KEY UPDATE.
         (
             f"GRANT SELECT, "
-            f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
-            f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
+            f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
+            f"`check_failed`), "
+            f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
+            f"`check_failed`) "
             f"ON `{database}`.`connector_suspensions` TO {principal}"
         ),
         f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{database}`.`connector_cutover_pause` TO {principal}",
@@ -53,9 +55,15 @@ def view_grant(database: str, view: str, principal: str) -> str:
 
 
 def older_release_grants(database: str, principal: str) -> set[str]:
-    # INVARIANT: the role grants of releases without #247 or #4386; provisioning widens the tables and revokes the
-    # views. Delete once every install ran #4386.
+    # INVARIANT: the role grants of releases without #247, #4386 or #497; provisioning widens the tables and revokes
+    # the views. Delete once every install ran #497.
     return {view_grant(database, view, principal) for view in TENANTLESS_VIEWS} | {
+        (
+            f"GRANT SELECT, "
+            f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
+            f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
+            f"ON `{database}`.`connector_suspensions` TO {principal}"
+        ),
         f"GRANT SELECT (`connector`, `source_id`), DELETE ON `{database}`.`connector_schedules` TO {principal}",
         f"GRANT SELECT, INSERT (`connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
         f"UPDATE (`legacy_paused`, `catalog_generation`) ON `{database}`.`connector_suspensions` TO {principal}",

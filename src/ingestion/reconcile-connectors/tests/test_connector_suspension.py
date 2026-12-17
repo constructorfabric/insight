@@ -23,7 +23,7 @@ def test_one_shot_is_gated_by_technical_pause_only(database: MagicMock, monkeypa
     workflow = yaml.safe_dump({"spec": yaml.safe_load(manifest)["spec"]["workflowSpec"]})
 
     for technical in (True, False):
-        database.fetchone.return_value = (1, 0, int(technical), "saved-choice")
+        database.fetchone.return_value = (1, 0, int(technical), "saved-choice", 0)
         database.fetchall.side_effect = (
             [[(1,)], [(1,)], [(1,)], [(1,)]] if technical else [[(1,)], [(1,)], [], [(1,)], [(1,)]]
         )
@@ -35,7 +35,7 @@ OTHER_TENANT = UUID("b0000000-0000-4000-8000-000000000002")
 
 
 def test_suspended_tenant_pauses_only_its_own_schedules(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
-    database.fetchone.return_value = (0, 0, 0, "0")
+    database.fetchone.return_value = (0, 0, 0, "0", 0)
     monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
     connection = MagicMock()
     connection.cursor.return_value.__enter__.return_value = database
@@ -61,7 +61,7 @@ def test_one_shot_of_a_suspended_tenant_is_refused(database: MagicMock, monkeypa
     monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
     manifest = _render("0 2 * * *").stdout
     workflow = yaml.safe_dump({"spec": yaml.safe_load(manifest)["spec"]["workflowSpec"]})
-    database.fetchone.return_value = (0, 0, 0, "saved-choice")
+    database.fetchone.return_value = (0, 0, 0, "saved-choice", 0)
 
     database.fetchall.side_effect = [[(1,)], [(1,)], [(1,)], [(1,)]]
     assert applier.run(ENV, "example", "main", workflow, submit=True) is False
@@ -76,7 +76,7 @@ def test_one_shot_of_a_suspended_tenant_is_refused(database: MagicMock, monkeypa
 def test_new_cronworkflow_of_a_suspended_tenant_is_created_paused(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    database.fetchone.return_value = (0, 0, 0, "saved-choice")
+    database.fetchone.return_value = (0, 0, 0, "saved-choice", 0)
     create = MagicMock()
     monkeypatch.setattr(applier, "create", create)
     monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=None))
@@ -94,7 +94,7 @@ def test_new_cronworkflow_carries_effective_pause_before_creation(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
-    database.fetchone.return_value = (0, 0, 1, "saved-choice")
+    database.fetchone.return_value = (0, 0, 1, "saved-choice", 0)
     create = MagicMock()
     manifest = _render("0 2 * * *").stdout
     monkeypatch.setattr(applier, "create", create)
@@ -176,7 +176,7 @@ def test_deleted_update_cannot_recreate_without_a_suspension_flag(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
-    database.fetchone.return_value = (1, 0, 0, "saved-choice")
+    database.fetchone.return_value = (1, 0, 0, "saved-choice", 0)
     job = {"metadata": {"annotations": {suspension.MANAGED: "true"}}, "spec": {"suspend": True}}
     monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=job))
     monkeypatch.setattr(

@@ -17,6 +17,7 @@ pub(super) struct Suspension {
     technical: bool,
     /// `tenants[].suspended` in the chart (#4390).
     tenant: bool,
+    check_failed: bool,
 }
 
 impl Suspension {
@@ -38,7 +39,7 @@ impl Suspension {
     }
 
     pub(super) fn expected(&self) -> bool {
-        self.manual || self.legacy || self.technical || self.tenant
+        self.manual || self.legacy || self.technical || self.tenant || self.check_failed
     }
 
     pub(super) fn take_legacy(&mut self, observed: &apply::Observation) {
@@ -80,7 +81,8 @@ pub(super) async fn read(
                  CAST(COALESCE(s.legacy_paused, FALSE) AS UNSIGNED) AS legacy,
                  CAST(COALESCE(p.phase = 'active' OR
                      (p.phase = 'catalog' AND NOT (s.catalog_generation <=> p.generation)), FALSE)
-                     AS UNSIGNED) AS technical
+                     AS UNSIGNED) AS technical,
+                 CAST(COALESCE(s.check_failed, FALSE) AS UNSIGNED) AS check_failed
              FROM (SELECT 1 AS id) AS scope
              LEFT JOIN connector_cutover_pause p ON p.id = scope.id
              LEFT JOIN connector_suspensions s
@@ -99,6 +101,7 @@ pub(super) async fn read(
         legacy: row.try_get::<u64>("", "legacy")? != 0,
         technical: row.try_get::<u64>("", "technical")? != 0,
         tenant: cluster.suspended_tenants.contains(&tenant.id()),
+        check_failed: row.try_get::<u64>("", "check_failed")? != 0,
     })
 }
 
@@ -150,5 +153,17 @@ mod tests {
             assert_eq!(suspension.expected(), tenant || technical);
             assert_eq!((state.tenant, state.technical), (tenant, technical));
         }
+    }
+
+    #[test]
+    fn a_failed_check_pauses_the_schedule_and_is_not_reported_as_a_manual_pause() {
+        let suspension = Suspension {
+            check_failed: true,
+            ..Suspension::default()
+        };
+        let state = suspension.state(suspension.etag(), false);
+
+        assert!(suspension.expected());
+        assert!(!state.manual);
     }
 }

@@ -104,14 +104,19 @@ class Run:
         (self.state / name).write_text(str(rc))
 
     def __call__(
-        self, source_id: str = "main", dry_run: bool = False, stubs: str = "", secret: str = "example-secret"
+        self,
+        source_id: str = "main",
+        dry_run: bool = False,
+        stubs: str = "",
+        secret: str = "example-secret",
+        trigger: bool = False,
     ) -> tuple[int, list[str]]:
         return self.script(
             f"""
         {"export RECONCILE_DRY_RUN=1" if dry_run else ""}
         {stubs}
         _reconcile_one_connector example-connector {shlex.quote(str(self.root))} 1 nocode '' '' \\
-          bronze_example main {shlex.quote(secret)} 0 1 example-connector {shlex.quote(source_id)}
+          bronze_example main {shlex.quote(secret)} 0 {0 if trigger else 1} example-connector {shlex.quote(source_id)}
         """
         )
 
@@ -151,6 +156,7 @@ def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revisio
     assert calls == [
         "CHECK",
         "LOCK",
+        "LIFT",
         "SOURCE",
         "CONNECTION",
         "APPLY",
@@ -184,7 +190,7 @@ def test_a_republish_with_a_failed_check_refreshes_nothing_and_syncs_nothing(run
     run.cronworkflow("4700")
     run.verdict("failed\tGitHub refused the token")
 
-    code, calls = run(source_id=source_id, stubs=REPUBLISHED)
+    code, calls = run(source_id=source_id, stubs=REPUBLISHED, trigger=True)
 
     assert code == 0
     assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
@@ -195,7 +201,7 @@ def test_a_later_passed_check_lifts_the_check_suspension_and_provisions_in_full(
     run.cronworkflow("4700")
     catalog_older_than_the_definition = REPUBLISHED.replace("republish", "noop")
 
-    code, calls = run(source_id="", stubs=catalog_older_than_the_definition)
+    code, calls = run(source_id="", stubs=catalog_older_than_the_definition, trigger=True)
 
     assert code == 0
     assert calls == [
@@ -397,7 +403,7 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
 def test_a_run_that_stops_before_the_check_records_why(run: Run, stub: str, code: int, reason: str) -> None:
     result, calls = run(stubs=stub)
 
-    assert (result, calls) == (code, ["LOCK", f"RESULT 4711 check_failed {reason}", "UNLOCK"])
+    assert (result, calls) == (code, ["LOCK", "SUSPEND", f"RESULT 4711 check_failed {reason}", "UNLOCK"])
 
 
 @pytest.mark.parametrize(
@@ -500,6 +506,7 @@ def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: R
 
     assert calls == [
         "LOCK",
+        "SUSPEND",
         "RESULT 4711 check_failed This install has no git proxy, and the connector needs it.",
         "UNLOCK",
     ]
@@ -543,7 +550,7 @@ def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_c
     code, calls = run(source_id=source_id, stubs=other_run_configures)
 
     assert code == 0
-    assert calls == ["CHECK", "LOCK", "SOURCE", "CONNECTION", *tail]
+    assert calls == ["CHECK", "LOCK", "LIFT", "SOURCE", "CONNECTION", *tail]
 
 
 def test_an_unreadable_airbyte_after_a_failed_check_records_nothing(run: Run) -> None:
@@ -676,7 +683,7 @@ def test_a_tick_owes_no_result_for_the_revision_its_cronworkflow_carries(run: Ru
     code, calls = run(source_id="")
 
     assert code == 0
-    assert calls == ["LOCK", "SOURCE", "CONNECTION", "APPLY", "UNLOCK"]
+    assert calls == ["LOCK", "LIFT", "SOURCE", "CONNECTION", "APPLY", "UNLOCK"]
 
 
 @pytest.mark.parametrize("applied", ["4700", None], ids=["older-revision", "no-cronworkflow"])

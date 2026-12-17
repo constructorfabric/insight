@@ -111,6 +111,7 @@ reconcile__check_needed() { return 1; }
 reconcile_lock_instance() { :; }
 reconcile_unlock_instance() { :; }
 _reconcile_end_instance() { cat >/dev/null; }
+argo_lift_check_suspension() { :; }
 """
 
 SECRETS_STILL_GONE = """

@@ -5,7 +5,7 @@ import re
 import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import connector_suspension as suspension
@@ -42,6 +42,8 @@ def create_schedule_schema(cursor: SSCursor) -> None:
     statements.extend(re.findall(r'\.execute_unprepared\(\s*"([^"]+)"\s*,?\s*\)', suspension))
     tenant = migration.with_name("m20261211_000001_connector_tenant.rs").read_text().split("async fn down", 1)[0]
     statements.extend(re.findall(r'^            "([^"]+)",', tenant, re.MULTILINE))
+    check = migration.with_name("m20261217_000001_connector_check_suspension.rs").read_text()
+    statements.extend(re.findall(r'\.execute_unprepared\(\s*"([^"]+)"\s*,?\s*\)', check))
     for statement in statements:
         cursor.execute(statement, None)
 
@@ -153,11 +155,16 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
                 for _ in range(2):
                     suspension.mark_catalog_ready(connection, TENANT.bytes, "example", "main", GENERATION)
                     suspension.remember_legacy(connection, TENANT.bytes, "example", "main", suspended_job)
+                with patch.object(suspension, "cronworkflow", return_value=None):
+                    for failed in (True, True, False):
+                        suspension.check(
+                            connection, TENANT.bytes, "example", "main", failed=failed, namespace="example", name="x"
+                        )
             cursor.execute(
-                "SELECT insight_tenant_id, connector, source_id, catalog_generation, legacy_paused "
+                "SELECT insight_tenant_id, connector, source_id, catalog_generation, legacy_paused, check_failed "
                 "FROM connector_suspensions"
             )
-            assert list(cursor) == [(TENANT.bytes, "example", "main", GENERATION, 1)]
+            assert list(cursor) == [(TENANT.bytes, "example", "main", GENERATION, 1, 0)]
             forbidden = [
                 "SELECT * FROM connector_schedules",
                 "SELECT * FROM connector_schedule_requests_v1",

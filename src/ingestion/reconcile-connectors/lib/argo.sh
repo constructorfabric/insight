@@ -242,6 +242,29 @@ argo_cutover_generation() {
   fi
 }
 
+# argo_suspend_for_check <connector> <tenant> <source_id>
+# Records the failed check of the instance in its suspensions row and suspends
+# its sync CronWorkflow. Without the schedule database there is no row, and the
+# CronWorkflow is not changed.
+argo_suspend_for_check() {
+  argo__check_suspension check-failed "$@"
+}
+
+# argo_lift_check_suspension <connector> <tenant> <source_id>
+# Clears the failed check of the instance. The next apply of the CronWorkflow
+# resumes it, unless another suspension holds it.
+argo_lift_check_suspension() {
+  argo__check_suspension check-passed "$@"
+}
+
+argo__check_suspension() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  local command="$1" connector="$2" tenant="$3" source_id="$4" name
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" "$command" --namespace "${INSIGHT_NAMESPACE}" --name "$name" \
+    --connector "$connector" --source-id "$source_id"
+}
+
 argo_apply_cronworkflow() {
   local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"
