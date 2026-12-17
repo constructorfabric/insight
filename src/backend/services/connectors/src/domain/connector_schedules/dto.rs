@@ -72,9 +72,11 @@ pub(crate) struct ScheduleResponse {
     pub suspension: Option<SuspensionState>,
     pub inherited: Option<InheritedSchedule>,
     pub status: Option<ScheduleStatus>,
-    /// The status of the instance, as the instance list shows it. Absent when it cannot be read.
+    /// The status of the instance, as the instance list shows it. Absent when it cannot be read
+    /// or the instance list does not list the instance.
     pub instance_status: Option<Status>,
-    /// The actions that the service accepts now. Absent when the status cannot be read.
+    /// The actions that the service accepts now. Absent when the status cannot be read or the
+    /// instance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.
     pub actions: Option<Vec<Action>>,
     pub read_error: Option<String>,
     pub pending_reason: Option<PendingReason>,

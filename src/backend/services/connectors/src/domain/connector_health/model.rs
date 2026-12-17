@@ -217,9 +217,10 @@ pub struct ConnectorHealth {
     pub latest_run: Option<crate::domain::run_history::history::Run>,
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
     /// The status of the connector of this row. A bundled connector has a status of its own.
-    /// Absent when it cannot be read.
+    /// Absent when it cannot be read or the instance list does not list the instance.
     pub status: Option<crate::domain::connector_status::Status>,
-    /// The actions that the service accepts now. Absent when the status cannot be read.
+    /// The actions that the service accepts now. Absent when the status is absent. Empty when the
+    /// connector has no sync `CronWorkflow`.
     pub actions: Option<Vec<crate::domain::connector_status::Action>>,
 }
 

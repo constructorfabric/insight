@@ -31,6 +31,7 @@ pub(crate) struct ConnectorInstance {
     /// The bundled connectors that come with this instance.
     pub(crate) bundled: Vec<String>,
     pub(crate) status: Status,
+    /// The actions that the service accepts now. Empty when the instance has no sync `CronWorkflow`.
     pub(crate) actions: Vec<Action>,
     pub(crate) created_by: Option<String>,
     pub(crate) created_at: Option<String>,

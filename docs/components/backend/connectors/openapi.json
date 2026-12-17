@@ -268,7 +268,7 @@
       "ConnectorHealth": {
         "properties": {
           "actions": {
-            "description": "The actions that the service accepts now. Absent when the status cannot be read.",
+            "description": "The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.",
             "items": {
               "$ref": "#/components/schemas/Action"
             },
@@ -350,7 +350,7 @@
               },
               {
                 "$ref": "#/components/schemas/Status",
-                "description": "The status of the connector of this row. A bundled connector has a status of its own.\nAbsent when it cannot be read."
+                "description": "The status of the connector of this row. A bundled connector has a status of its own.\nAbsent when it cannot be read or the instance list does not list the instance."
               }
             ]
           },
@@ -425,6 +425,7 @@
       "ConnectorInstance": {
         "properties": {
           "actions": {
+            "description": "The actions that the service accepts now. Empty when the instance has no sync `CronWorkflow`.",
             "items": {
               "$ref": "#/components/schemas/Action"
             },
@@ -1305,7 +1306,7 @@
       "ScheduleResponse": {
         "properties": {
           "actions": {
-            "description": "The actions that the service accepts now. Absent when the status cannot be read.",
+            "description": "The actions that the service accepts now. Absent when the status cannot be read or the\ninstance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.",
             "items": {
               "$ref": "#/components/schemas/Action"
             },
@@ -1334,7 +1335,7 @@
               },
               {
                 "$ref": "#/components/schemas/Status",
-                "description": "The status of the instance, as the instance list shows it. Absent when it cannot be read."
+                "description": "The status of the instance, as the instance list shows it. Absent when it cannot be read\nor the instance list does not list the instance."
               }
             ]
           },
