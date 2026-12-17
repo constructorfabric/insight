@@ -23,9 +23,7 @@ use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
-use crate::domain::scoring::calculate::{
-    PersonReport, Report, no_value_from_builtin, personal_no_value, view_for,
-};
+use crate::domain::scoring::calculate::{PersonReport, Report, personal_no_value, view_for};
 use crate::domain::scoring::publish::{
     PlannedRun, PreparedRun, ReportChoice, main_role_id, select_report,
 };
@@ -1004,12 +1002,12 @@ async fn read_builtin(
         })?;
         values.extend(rows);
         let asked = requested_keys(&body);
-        rules.extend(computations_of(&answer, &asked).map_err(|failure| {
+        rules.extend(no_value_rules_of(&answer, &asked).map_err(|failure| {
             tracing::error!(
                 metric_key = failure.metric_key,
-                "calculation read of a built-in metric stopped the run"
+                "The analytics answer has no no-value rule for a built-in metric. The run stops."
             );
-            unread_calculation(&failure.metric_key)
+            unread_no_value(&failure.metric_key)
         })?);
     }
     Ok(FactorRead { values, rules })
@@ -1027,7 +1025,7 @@ fn requested_keys(body: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn computations_of(
+fn no_value_rules_of(
     answer: &Value,
     keys: &[String],
 ) -> Result<HashMap<String, NoValue>, ViewFailure> {
@@ -1036,7 +1034,7 @@ fn computations_of(
         let Some(key) = keys.first() else {
             return Ok(rules);
         };
-        return Err(missing_calculation(key));
+        return Err(missing_no_value(key));
     };
     for metric in metrics {
         let Some(key) = metric.get("metric_key").and_then(Value::as_str) else {
@@ -1045,20 +1043,27 @@ fn computations_of(
         if !keys.iter().any(|asked| asked == key) {
             continue;
         }
-        let Some(kind) = metric.get("computation").and_then(Value::as_str) else {
-            return Err(missing_calculation(key));
-        };
-        let Some(rule) = no_value_from_builtin(kind) else {
-            return Err(missing_calculation(key));
+        let Some(rule) = metric
+            .get("no_value")
+            .and_then(|value| NoValue::deserialize(value).ok())
+        else {
+            return Err(missing_no_value(key));
         };
         rules.insert(key.to_owned(), rule);
     }
     for key in keys {
         if !rules.contains_key(key) {
-            return Err(missing_calculation(key));
+            return Err(missing_no_value(key));
         }
     }
     Ok(rules)
+}
+
+fn unread_no_value(metric: &str) -> CanonicalError {
+    CanonicalError::internal(format!(
+        "the run cannot read the no-value rule of metric `{metric}`"
+    ))
+    .create()
 }
 
 fn unread_calculation(metric: &str) -> CanonicalError {
@@ -1068,11 +1073,11 @@ fn unread_calculation(metric: &str) -> CanonicalError {
     .create()
 }
 
-fn missing_calculation(key: &str) -> ViewFailure {
+fn missing_no_value(key: &str) -> ViewFailure {
     ViewFailure {
         metric_key: key.to_owned(),
-        code: "missing_calculation".to_owned(),
-        message: "the calculation is missing".to_owned(),
+        code: "missing_no_value".to_owned(),
+        message: "the no-value rule is missing".to_owned(),
     }
 }
 
@@ -4292,22 +4297,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_night_run_stops_when_analytics_omits_the_calculation() {
+    async fn a_night_run_stops_when_analytics_omits_the_no_value_rule() {
         let url = serve_analytics(false).await;
         let state = live_scores(url);
         let Err(error) = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await
         else {
-            panic!("a missing calculation stops the run");
+            panic!("a missing no-value rule stops the run");
         };
         let text = format!("{error:?}");
         assert_eq!(error.status_code(), 500, "{text}");
         assert!(
-            text.contains("tasks.closed_task") || text.contains("cannot read the calculation"),
+            text.contains("tasks.closed_task") || text.contains("cannot read the no-value rule"),
             "{text}"
         );
     }
 
-    async fn serve_analytics(include_computation: bool) -> String {
+    async fn serve_analytics(include_no_value: bool) -> String {
         use axum::routing::post;
         use tokio::net::TcpListener;
 
@@ -4322,19 +4327,19 @@ mod tests {
                             .iter()
                             .filter_map(|metric| {
                                 let key = metric.get("metric_key")?.as_str()?;
-                                let kind = if key == "git.default_branch_merge_rate"
+                                let rule = if key == "git.default_branch_merge_rate"
                                     || key == "tasks.reopen_rate"
                                 {
-                                    "ratio"
+                                    "not_applicable"
                                 } else {
-                                    "sum"
+                                    "zero"
                                 };
                                 let mut row = serde_json::json!({
                                     "metric_key": key,
                                     "views": [{ "view": "period", "values": [] }],
                                 });
-                                if include_computation {
-                                    row["computation"] = serde_json::json!(kind);
+                                if include_no_value {
+                                    row["no_value"] = serde_json::json!(rule);
                                 }
                                 Some(row)
                             })
@@ -4458,22 +4463,22 @@ mod tests {
     }
 
     #[test]
-    fn a_metric_with_no_calculation_refuses_the_read_and_names_the_metric() {
+    fn a_metric_with_no_readable_no_value_rule_refuses_the_read_and_names_the_metric() {
         let missing = serde_json::json!({
             "metrics": [{ "metric_key": "tasks.closed_task", "views": [] }]
         });
-        let Err(failure) = super::computations_of(&missing, &["tasks.closed_task".to_owned()])
+        let Err(failure) = super::no_value_rules_of(&missing, &["tasks.closed_task".to_owned()])
         else {
-            panic!("a missing calculation refuses the read");
+            panic!("a missing no-value rule refuses the read");
         };
         assert_eq!(failure.metric_key, "tasks.closed_task");
 
         let unknown = serde_json::json!({
-            "metrics": [{ "metric_key": "tasks.closed_task", "computation": "maybe" }]
+            "metrics": [{ "metric_key": "tasks.closed_task", "no_value": "maybe" }]
         });
-        let Err(failure) = super::computations_of(&unknown, &["tasks.closed_task".to_owned()])
+        let Err(failure) = super::no_value_rules_of(&unknown, &["tasks.closed_task".to_owned()])
         else {
-            panic!("an unknown calculation refuses the read");
+            panic!("an unknown no-value rule refuses the read");
         };
         assert_eq!(failure.metric_key, "tasks.closed_task");
     }

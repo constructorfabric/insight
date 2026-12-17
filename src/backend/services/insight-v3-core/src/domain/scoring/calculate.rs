@@ -101,14 +101,6 @@ pub(crate) fn personal_no_value(calculation: crate::domain::personal::Calculatio
     }
 }
 
-pub(crate) fn no_value_from_builtin(kind: &str) -> Option<NoValue> {
-    match kind {
-        "sum" | "distinct_count" => Some(NoValue::Zero),
-        "ratio" | "median" | "percentile" | "stddev" => Some(NoValue::NotApplicable),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn stated_rules<'a>(
     formulas: impl IntoIterator<Item = &'a Formula>,
