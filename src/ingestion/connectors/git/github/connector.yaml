@@ -2,23 +2,11 @@ version: 7.0.4
 
 type: DeclarativeSource
 
-# GitHub connector built on the git-cli-proxy (issue #2224).
-#
-# Two upstreams in ONE manifest: repository discovery and the PR/issue/CI
-# streams talk to api.github.com, while commit-level extraction talks to the
-# proxy, which serves it from a bare blobless clone instead of one API call
-# per commit.
-#
 # YAML anchors (not $ref) carry the shared requesters and the slim parent
 # streams: anchors resolve at parse time, so the Builder strict validator sees
 # plain inlined objects — the same shape github-directory ships with.
 #
-# org_members is deliberately ABSENT: the deployed github-directory connector
-# already syncs the org roster for identity resolution. Folding it in here is
-# a separate migration.
-#
-# Jinja rule inherited from the github-directory "None" incident: every
-# computed nullable string field coalesces with `or ''` — a rendered Jinja
+# Every computed nullable string field coalesces with `or ''` — a rendered Jinja
 # `none` under value_type: string stores the literal text "None" as a value.
 
 # GitHub meters REST and GraphQL as two separate 5000/hour budgets, both
@@ -306,8 +294,7 @@ definitions:
       value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
       value_type: string
 
-  # Slim repository roster the proxy streams and repo-scoped substreams
-  # partition over. Client-side incremental on pushed_at (the endpoint has no
+  # Client-side incremental on pushed_at (the endpoint has no
   # server-side filter; sort=pushed asc keeps the cursor monotonic), so with
   # incremental_dependency only repositories pushed since the last sync are
   # visited. The CDK auto-caches parents, so the aliased copies share one
@@ -427,7 +414,6 @@ definitions:
         values: "{{ config['github_organizations'] }}"
         cursor_field: org
 
-  # Lightweight board enumerator the Projects V2 substreams partition over.
   # Closed boards are kept: they hold history and never change again, so
   # dropping them would lose the record without saving a sync.
   projects_all_parent: &projects_all_parent
@@ -490,12 +476,10 @@ definitions:
   # issue back into the timeline's partition set, and its status history is lost
   # for good rather than late. This parent is the board-side way back in.
   #
-  # Deliberately not the `project_items` stream. That one sweeps board
-  # membership in full, and re-walking every card's timeline every sync is the
-  # cost `incremental_dependency` exists to avoid. The server-side `items(query:)`
-  # filter is skipped too — its index can disagree with the card's own
-  # `updatedAt`, and a card it drops would never be walked — so the whole board
-  # is read and the cut is made client-side on the field the record carries.
+  # The server-side `items(query:)` filter is skipped — its index can disagree
+  # with the card's own `updatedAt`, and a card it drops would never be walked —
+  # so the whole board is read and the cut is made client-side on the field the
+  # record carries.
   project_card_issues_parent: &project_card_issues_parent
     type: DeclarativeStream
     name: project_card_issues
@@ -605,7 +589,6 @@ check:
     - branches
 
 streams:
-  # ── Repository roster (GitHub API) ──────────────────────────────────────
   # Full refresh: metadata of push-quiet repositories must not freeze, so the
   # roster is never gated on pushed_at (the proxy parents are — separately).
   - type: DeclarativeStream
@@ -720,14 +703,12 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [license]
           - [owner]
           - [permissions]
           - [custom_properties]
 
-  # ── commits (git-cli-proxy) ────────────────────────────────────────
   - type: DeclarativeStream
     name: commits
     primary_key:
@@ -844,7 +825,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_clone_url | replace(':', '%3A') }}:{{ record['sha'] | replace(':', '%3A') }}
 
-  # ── file_changes (git-cli-proxy) ───────────────────────────────────
   - type: DeclarativeStream
     name: file_changes
     primary_key:
@@ -961,7 +941,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_clone_url | replace(':', '%3A') }}:{{ record['sha'] | replace(':', '%3A') }}:{{ record['filename'] | replace(':', '%3A') }}
 
-  # ── branches (git-cli-proxy) ──────────────────────────────────
   - type: DeclarativeStream
     name: branches
     primary_key:
@@ -1038,7 +1017,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_clone_url | replace(':', '%3A') }}:{{ record['name'] | replace(':', '%3A') }}
 
-  # ── Commit authors (git-cli-proxy + GitHub API) ─────────────────────────
   # A commit names an e-mail and no account, so a commit reaches a person only
   # once something claims that e-mail for one. The proxy enumerates the
   # distinct authors of a repository from the clone it already holds, and this
@@ -1083,7 +1061,6 @@ streams:
       record_selector:
         type: RecordSelector
         extractor:
-          # The response is one commit object, not a list.
           type: DpathExtractor
           field_path: []
         record_filter:
@@ -1251,7 +1228,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:author:{{ stream_slice.extra_fields['author_email'] | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the commit payload itself belongs to the proxy streams.
         field_pointers:
           - [commit]
           - [author]
@@ -1265,7 +1241,6 @@ streams:
           - [html_url]
           - [comments_url]
 
-  # ── Pull requests (GitHub API) ──────────────────────────────────────────
   # LIST endpoint only: /pulls has no `since`, so newest-first plus the
   # data-feed stop halts pagination at the stored per-repo state, and the
   # client-side filter drops the stale tail of the boundary page.
@@ -1461,7 +1436,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
           - [head]
@@ -1474,7 +1448,6 @@ streams:
           - [auto_merge]
           - [_links]
 
-  # ── Pull request reviews (GitHub API) ───────────────────────────────────
   # No repo-level reviews endpoint exists in REST, so this is one call per PR
   # updated inside the sliding window.
   - type: DeclarativeStream
@@ -1662,12 +1635,10 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.pull_number }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
           - [_links]
 
-  # ── Pull request commits (GitHub API) ───────────────────────────────────
   # PR<->commit membership is vendor metadata: it does not exist in git, and a
   # squash- or rebase-merged PR leaves its original commits unreachable from
   # every ref the proxy clones. One light call per PR in the window.
@@ -1854,7 +1825,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.pull_number }}:{{ record['sha'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [commit]
           - [author]
@@ -1865,7 +1835,6 @@ streams:
           - [html_url]
           - [comments_url]
 
-  # ── Pull request diff totals (GitHub GraphQL) ───────────────────────────
   # REST carries additions/deletions/changed_files on the PR DETAIL response
   # only, which would cost one call per pull request. The GraphQL list node
   # carries all three, so a page of 100 pull requests costs one request and
@@ -2027,7 +1996,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:{{ record['number'] }}
       - type: RemoveFields
-        # Hoisted above; the camelCase originals stay out of bronze.
         field_pointers:
           - [number]
           - [changedFiles]
@@ -2038,7 +2006,6 @@ streams:
           - [totalCommentsCount]
           - [isCrossRepository]
 
-  # ── Issue & PR conversation comments (GitHub API) ───────────────────────
   # ONE repo-level endpoint covers both: PR conversation comments are issue
   # comments in GitHub's model. Server-side `since` makes it O(changed).
   # Inline code-review comments come from `pull_request_review_comments`.
@@ -2162,14 +2129,12 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:comment:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
           - [issue_url]
           - [reactions]
           - [performed_via_github_app]
 
-  # ── Inline code-review comments (GitHub API) ────────────────────────────
   # Repo-level, so one partition per repo rather than one call per PR. These
   # are the only comments carrying a file path and line, which is what the
   # silver comment contract's is_inline branch needs.
@@ -2325,7 +2290,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:review_comment:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
           - [pull_request_url]
@@ -2336,7 +2300,6 @@ streams:
           - [performed_via_github_app]
           - [_links]
 
-  # ── Issues (GitHub API) ─────────────────────────────────────────────────
   # The endpoint returns PRs too; the record filter drops them (a PR carries
   # a `pull_request` key). Server-side `since` = updated-after.
   - type: DeclarativeStream
@@ -2519,7 +2482,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:issue:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [user]
           - [assignees]
@@ -2532,7 +2494,6 @@ streams:
           - [sub_issues_summary]
           - [issue_field_values]
 
-  # ── Projects V2 (GitHub GraphQL) ────────────────────────────────────────
   # Projects V2 has no REST API. Cursor rides in the request body — the
   # pattern github-directory ships with.
   - type: DeclarativeStream
@@ -2662,11 +2623,9 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.org | replace(':', '%3A') }}:project:{{ (record.get('id') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the nested count shapes stay out of bronze.
         field_pointers:
           - [all_items]
 
-  # ── Issue links, current state (GitHub GraphQL) ─────────────────────────
   # One row per issue carrying every link it holds right now, each set as JSON.
   #
   # This exists because the timeline is NOT sufficient for every link kind.
@@ -2851,7 +2810,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:issue_links:{{ record.get('number') }}
       - type: RemoveFields
-        # Hoisted above; the camelCase and nested originals stay out of bronze.
         field_pointers:
           - [number]
           - [updatedAt]
@@ -2861,7 +2819,6 @@ streams:
           - [blocking]
           - [closedByPullRequestsReferences]
 
-  # ── Projects V2 field catalogue (GitHub GraphQL) ─────────────────────────
   # Every board's own field definitions. A board field is NOT shared: two
   # projects' same-named `Status` are different fields with different ids, and
   # `ProjectV2FieldType` has no STATUS member — a status is an ordinary
@@ -3029,7 +2986,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:project:{{ (stream_partition.project_id or '') | replace(':', '%3A') }}:field:{{ (record.get('id') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the camelCase and nested originals stay out of bronze.
         field_pointers:
           - [__typename]
           - [id]
@@ -3042,7 +2998,6 @@ streams:
           - [multiSelectOptions]
           - [configuration]
 
-  # ── Projects V2 cards (GitHub GraphQL) ──────────────────────────────────
   # One row per card, carrying its current field values. Two reasons this
   # stream exists rather than riding the issue streams:
   #
@@ -3062,12 +3017,10 @@ streams:
   # board and never touched again is not in any window, so it would be absent
   # for good rather than late.
   #
-  # The server-side `items(query: "updated:>=…")` filter that used to narrow it
-  # is gone for a second reason as well — its index can disagree with the
-  # card's own `updatedAt`, dropping a card that qualifies, and the filtered
-  # `totalCount` agrees with the drop, so nothing inside the response reveals
-  # it. Sweeping is also what the volume allows: a board is read at 50 cards a
-  # page, and the whole estate is tens of requests.
+  # The server-side `items(query: "updated:>=…")` filter is not used: its index
+  # can disagree with the card's own `updatedAt`, dropping a card that
+  # qualifies, and the filtered `totalCount` agrees with the drop, so nothing
+  # inside the response reveals it.
   - type: DeclarativeStream
     name: project_items
     primary_key:
@@ -3241,7 +3194,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:project:{{ (stream_partition.project_id or '') | replace(':', '%3A') }}:item:{{ (record.get('id') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the camelCase and nested originals stay out of bronze.
         field_pointers:
           - [id]
           - [fullDatabaseId]
@@ -3253,7 +3205,6 @@ streams:
           - [content]
           - [fieldValues]
 
-  # ── Native issue fields (GitHub GraphQL) ────────────────────────────────
   # The organization's own issue-field catalogue: every field an issue can
   # carry, its data type, and — for the select types — the options it admits.
   # A timeline event names the field it changed by node id; without this
@@ -3377,7 +3328,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.org | replace(':', '%3A') }}:issue_field:{{ (record.get('id') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the camelCase and nested originals stay out of bronze.
         field_pointers:
           - [__typename]
           - [id]
@@ -3386,7 +3336,6 @@ streams:
           - [dataType]
           - [options]
 
-  # ── Native issue types (GitHub GraphQL) ─────────────────────────────────
   # The organization's issue-type catalogue. The REST issue payload states the
   # type by display name only, so without this the type has no stable key and
   # a rename orphans every mapping built on it.
@@ -3481,13 +3430,11 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.org | replace(':', '%3A') }}:issue_type:{{ (record.get('id') or '') | replace(':', '%3A') }}
       - type: RemoveFields
-        # Hoisted above; the camelCase originals stay out of bronze.
         field_pointers:
           - [id]
           - [name]
           - [isEnabled]
 
-  # ── Actions workflow runs (GitHub API) ──────────────────────────────────
   # The `created` range goes in a plain request parameter: start_time_option
   # cannot emit the `A..B` search syntax. VERIFIED CAVEAT: with `created` the
   # endpoint caps at 1000 results per query — the weekly step keeps windows
@@ -3649,7 +3596,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:run:{{ record['id'] }}:{{ record.get('run_attempt', 1) }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [actor]
           - [triggering_actor]
@@ -3659,7 +3605,6 @@ streams:
           - [head_repository]
           - [referenced_workflows]
 
-  # ── Deployments (GitHub API) ────────────────────────────────────────────
   # No date filter and no outcome on this endpoint: newest-first + data-feed
   # stop keeps it O(new); outcome comes from deployment_statuses below.
   - type: DeclarativeStream
@@ -3782,7 +3727,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_partition.repo_full_name | replace(':', '%3A') }}:deploy:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested and renamed originals stay out of bronze.
         field_pointers:
           - [creator]
           - [payload]
@@ -3790,7 +3734,6 @@ streams:
           - [production_environment]
           - [performed_via_github_app]
 
-  # ── Deployment statuses (GitHub API) ────────────────────────────────────
   # A deployment record has no outcome; this child fetches success/failure
   # for every deployment created inside the sliding window — the one cost
   # term that scales with deploy frequency.
@@ -3985,12 +3928,10 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:{{ stream_partition.deployment_id }}:status:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the nested originals stay out of bronze.
         field_pointers:
           - [creator]
           - [performed_via_github_app]
 
-  # ── Pull request timeline events (GitHub GraphQL) ───────────────────────
   # One call per pull request in the sliding window rather than one per page:
   # most timeline types carry no reference back to their item (ClosedEvent has
   # `closable`, AssignedEvent `assignable`, and IssueFieldChangedEvent nothing
@@ -4194,7 +4135,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:pull_request:{{ stream_partition.pull_number }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the camelCase and nested originals stay out of bronze.
         field_pointers:
           - [__typename]
           - [id]
@@ -4208,7 +4148,6 @@ streams:
           - [subject]
           - [isCrossRepository]
 
-  # ── Issue timeline events (GitHub GraphQL) ──────────────────────────────
   # Same per-item shape as the pull-request stream, but a different item-type
   # set: inline fragments may only name types in the connection's own union,
   # so the two cannot share one query. Carries the board-status and native
@@ -4578,7 +4517,6 @@ streams:
             value: >-
               {{ config['insight_tenant_id'] }}:{{ config['insight_source_id'] }}:{{ stream_slice.extra_fields['repo_full_name'] | replace(':', '%3A') }}:issue:{{ stream_partition.issue_number }}:{{ record['id'] }}
       - type: RemoveFields
-        # Hoisted above; the camelCase and nested originals stay out of bronze.
         field_pointers:
           - [__typename]
           - [id]

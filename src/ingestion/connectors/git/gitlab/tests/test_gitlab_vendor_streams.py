@@ -94,9 +94,6 @@ def _urls(http_mocker: HttpMocker, fragment: str) -> list[str]:
     return [r.url for r in http_mocker._mocker.request_history if fragment in r.url]
 
 
-# ── scope modes ──────────────────────────────────────────────────────────
-
-
 @freezegun.freeze_time(_FROZEN)
 def test_repositories_hoist_the_namespace_and_key_on_the_project_id(http_mocker: HttpMocker) -> None:
     config = GitlabConfigBuilder().build()
@@ -180,9 +177,6 @@ def test_a_group_the_token_cannot_see_fails_as_a_config_error(http_mocker: HttpM
 
     assert output.errors
     assert output.errors[-1].trace.error.failure_type == FailureType.config_error
-
-
-# ── merge requests ───────────────────────────────────────────────────────
 
 
 @freezegun.freeze_time(_FROZEN)
@@ -561,9 +555,6 @@ def test_a_resumed_child_sync_resumes_the_parent_window_too(http_mocker: HttpMoc
     )
 
 
-# ── GraphQL ──────────────────────────────────────────────────────────────
-
-
 def _graphql_body(stream_name: str, variables: dict[str, Any], cursor: str | None = None) -> dict[str, Any]:
     """The exact request body the manifest sends — POST mocks match on it."""
     stream = next(st for st in load_manifest(_CONNECTOR)["streams"] if st["name"] == stream_name)
@@ -739,9 +730,6 @@ def test_a_graphql_null_project_yields_no_rows_and_no_crash(http_mocker: HttpMoc
     assert output.records == []
 
 
-# ── pipeline jobs ────────────────────────────────────────────────────────
-
-
 def _pipelines_window_body(variables: dict[str, Any]) -> dict[str, Any]:
     parent = load_manifest(_CONNECTOR)["definitions"]["pipelines_window_parent"]
     body = dict(parent["retriever"]["requester"]["request_body_json"])
@@ -873,9 +861,6 @@ def test_a_pipeline_gone_before_its_jobs_are_read_yields_no_rows(http_mocker: Ht
 
     assert not output.errors
     assert output.records == []
-
-
-# ── deployments, members, users ──────────────────────────────────────────
 
 
 @freezegun.freeze_time(_FROZEN)

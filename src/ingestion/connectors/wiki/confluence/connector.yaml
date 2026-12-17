@@ -13,16 +13,12 @@ definitions:
     username: "{{ config['confluence_email'] }}"
     password: "{{ config['confluence_api_token'] }}"
 
-  # Error handling per DESIGN §2.2 (cpt-insightspec-constraint-conf-rate-limit)
-  # and §3.6 (rows 530-534): 401/403 halt the run; 429 honours Retry-After; 503
-  # is also rate-limit on Atlassian, retry with backoff; other 5xx retry with
-  # exponential backoff.
+  # 503 is also rate-limit on Atlassian, retry with backoff.
   #
   # max_waiting_time_in_seconds caps the Retry-After honoured by the backoff: if
   # Atlassian returns a wait larger than this, stop the stream instead of
   # sleeping. Without it a single oversized Retry-After silently blocks the
-  # source for that whole duration (observed ~22min hang mid-sync, job stuck
-  # "running" with no progress and no error). 600s tolerates normal throttling
+  # source for that whole duration. 600s tolerates normal throttling
   # while turning a pathological wait into a fast, visible failure.
   error_handler:
     type: DefaultErrorHandler
@@ -41,9 +37,9 @@ definitions:
   # Substream children only: a parent page/comment deleted between the parent
   # enumeration and the child fetch returns 404 on /pages/{id}/* or
   # /*-comments/{id}/children. Without IGNORE, one deleted parent fails the
-  # whole sync (the Jira/Zendesk substream lesson). Parents (spaces/pages)
-  # deliberately keep the strict handler so a wrong instance_url (404 on the
-  # list endpoint) surfaces instead of silently syncing empty.
+  # whole sync. Parents (spaces/pages) deliberately keep the strict handler so
+  # a wrong instance_url (404 on the list endpoint) surfaces instead of
+  # silently syncing empty.
   child_error_handler:
     type: DefaultErrorHandler
     backoff_strategies:
@@ -160,14 +156,6 @@ definitions:
       collected_at: {type: ["string", "null"]}
     additionalProperties: true
 
-  # Comments (issue #285): four streams in a 2x2 matrix.
-  #   footer vs inline   — kind of comment (page-bottom vs highlight-anchored)
-  #   top-level vs reply — page-level listing endpoints return ONLY top-level
-  #                        comments. Replies are fetched via a separate
-  #                        /{kind}-comments/{id}/children endpoint per
-  #                        top-level comment.
-  # All four schemas share a common base; inline top-level adds the highlight
-  # anchor fields; reply schemas carry parent_comment_id.
   wiki_footer_comments_schema:
     type: object
     $schema: http://json-schema.org/schema#
@@ -438,9 +426,7 @@ streams:
               {{ config['insight_tenant_id'] }}-{{ config['insight_source_id']
               }}-{{ stream_partition.page_id }}-{{ record['number'] }}
 
-  # ─── Comments (issue #285) ────────────────────────────────────────────
-  # Streams 4, 5, 6, 7 — top-level + replies for both footer and inline
-  # comments. Replies require a separate API call per top-level comment
+  # Replies require a separate API call per top-level comment
   # because the page-level listing endpoints don't include them; this is
   # implemented as a 2-level SubstreamPartitionRouter chain
   # (wiki_pages → top-level comments → replies).
@@ -695,10 +681,7 @@ streams:
 # self-deadlocks once a sync generates >= ~10k partitions (the CDK futures
 # limit): the only worker thread runs generate_partitions and throttles on
 # "futures limit reached" while the partition-read futures have no other
-# worker to run them. This connector hit it in production via the
-# wiki_page_versions fan-out over wiki_pages — every sync froze at exactly
-# "Records read: 10000" (the futures limit) with CPU-busy spin and zero I/O.
-# See the jira connector for the full diagnosis.
+# worker to run them.
 concurrency_level:
   type: ConcurrencyLevel
   default_concurrency: 4

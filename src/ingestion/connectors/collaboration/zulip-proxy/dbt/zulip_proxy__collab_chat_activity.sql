@@ -9,8 +9,6 @@
     tags=['zulip-proxy', 'silver:class_collab_chat_activity']
 ) }}
 
--- Zulip-Proxy chat activity rolled up per (tenant, source, sender email, date).
---
 -- Source granularity: `bronze_zulip_proxy.messages` already arrives aggregated
 -- by the proxy — one row per `uniq` carries a `count` of messages for a single
 -- `sender_id` within one aggregation bucket anchored at `created_at`. The
@@ -46,7 +44,6 @@ SELECT
     CAST(NULL AS Nullable(Int64)) AS direct_messages,
     CAST(NULL AS Nullable(Int64)) AS group_chat_messages,
     CAST(NULL AS Nullable(Int64)) AS direct_and_group_messages,
-    -- Proxy reports a single aggregated count per (sender, bucket).
     toInt64(sum(coalesce(m.count, 0))) AS total_chat_messages,
     CAST(NULL AS Nullable(Int64)) AS channel_posts,
     CAST(NULL AS Nullable(Int64)) AS channel_replies,
@@ -78,8 +75,7 @@ WHERE u.email IS NOT NULL AND u.email != ''
   -- is dropped, an unknown role keeps the row.
   AND coalesce(u.role, 0) != 600
 {% if is_incremental() %}
-  -- Watermark on the source EXTRACT time, not the business date (see zoom model header
-  -- for the backfill-strand failure mode this fixes). Re-pulled rows carry a fresh
+  -- Watermark on the source EXTRACT time, not the business date. Re-pulled rows carry a fresh
   -- `_airbyte_extracted_at`, so reprocess every business date touched by a recent extract.
   AND toDate(parseDateTimeBestEffortOrNull(m.created_at)) IN (
     SELECT DISTINCT toDate(parseDateTimeBestEffortOrNull(created_at))

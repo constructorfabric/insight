@@ -9,10 +9,7 @@
 -- Maps every Jira status id to the source-neutral lifecycle `status_category`
 -- (new / in_progress / done / undefined), so Gold detects "done" without matching
 -- localized status display names. See docs task-tracking silver DESIGN
--- (`cpt-insightspec-dbtable-tt-silver-statuses`) and issue #1541.
---
--- View, not table: the current state of bronze is the current state of
--- staging. Bronze is ReplacingMergeTree, so the read carries FINAL.
+-- (`cpt-insightspec-dbtable-tt-silver-statuses`).
 --
 -- Jira statusCategory is stable and locale-independent:
 --   key='new'          (id 2) -> new

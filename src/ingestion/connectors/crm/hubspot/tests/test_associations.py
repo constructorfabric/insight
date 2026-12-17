@@ -50,7 +50,7 @@ class TestEnrich:
         records = [{"name": "no-id"}]
         out = fetcher.enrich(records)
         assert out[0]["associations_companies"] == []
-        assert client.calls == []  # nothing fetchable → no batch call
+        assert client.calls == []
 
     def test_associations_inlined_per_target(self):
         fetcher, client = make_fetcher(
@@ -64,7 +64,6 @@ class TestEnrich:
         assert records[1]["associations_contacts"] == ["20"]
         assert client.calls[0]["url"] == (f"{BASE_URL}/crm/v4/associations/deals/companies/batch/read")
         assert client.calls[1]["url"].endswith("/deals/contacts/batch/read")
-        # ids are stringified in the request body
         assert client.calls[0]["json"] == {"inputs": [{"id": "1"}, {"id": "2"}]}
 
     def test_batches_split_at_chunk_size(self, monkeypatch):

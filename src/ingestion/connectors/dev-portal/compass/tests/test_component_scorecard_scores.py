@@ -100,7 +100,6 @@ def test_criteria_scores_carry_data_source_freshness(http_mocker: HttpMocker):
     assert [c["criterionId"] for c in rec["criteria_scores"]] == ["cr1", "cr2", "cr3"]
     assert rec["criteria_scores"][0]["dataSourceLastUpdated"] == "2026-08-10T14:51:00.233Z"
     assert rec["criteria_scores"][2]["status"] == "FAILING"
-    # The raw union members are dropped once flattened.
     assert "node" not in rec
     assert "score" not in rec
 

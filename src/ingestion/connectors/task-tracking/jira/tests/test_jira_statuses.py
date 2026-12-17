@@ -51,7 +51,7 @@ def test_tenant_source_stamping(http_mocker: HttpMocker) -> None:
     assert rec["unique_key"] == (f"{config['insight_tenant_id']}-{config['insight_source_id']}-6")
     assert rec["status_id"] == 6
     # statusCategory flattening — the done-category detection downstream
-    # (issue #1541) reads category_key, never the display name.
+    # reads category_key, never the display name.
     assert rec["category_key"] == "done"
     assert rec["category_name"] == "Done"
 
