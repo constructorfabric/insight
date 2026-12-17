@@ -211,8 +211,6 @@ class TestAnUnreadableListing:
         ids=["items-not-a-list", "connector-not-a-string", "not-json"],
     )
     def test_fails_naming_the_field_but_never_its_value(self, listing: str, field: str, error: str) -> None:
-        """An unreadable listing is never an empty one: the loop deletes every
-        source that the desired state does not name."""
         result = run_extract_listing(listing)
 
         assert result.returncode == 1, f"should refuse: {listing!r}"
