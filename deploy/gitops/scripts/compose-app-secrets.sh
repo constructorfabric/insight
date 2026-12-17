@@ -540,6 +540,9 @@ stringData:
   APP__gears__authenticator__config__service_tokens__audience: "${AUTH_TOKEN_AUD}"
   APP__gears__authenticator__config__override_enabled: "${AUTH_OVERRIDE_ENABLED}"
   APP__gears__authenticator__config__token_login_enabled: "${AUTH_TOKEN_LOGIN_ENABLED}"
+  APP__gears__authenticator__config__audit__brokers: "${AUDIT_BROKERS}"
+  APP__gears__authenticator__config__audit__retention_ms: "${AUDIT_RETENTION_MS}"
+  APP__gears__authenticator__config__audit__replication_factor: "${AUDIT_REPLICATION_FACTOR}"
 EOF
   # The resolution mode, emitted ONLY when it is not the gear's own default.
   #
