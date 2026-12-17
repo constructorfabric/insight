@@ -227,11 +227,11 @@ def test_a_failed_check_suspends_the_schedule_and_a_passed_check_lifts_only_that
             )
 
         for _ in range(2):
-            suspension.check(connection, TENANT.bytes, "example", "main", failed=True, namespace="example", name="x")
+            suspension.suspend_for_check(connection, TENANT.bytes, "example", "main", "example", "x")
         assert patched == [True, True]
         assert suspension.read(connection, TENANT.bytes, "example", "main").effective
 
-        suspension.check(connection, TENANT.bytes, "example", "main", failed=False, namespace="example", name="x")
+        suspension.lift_check_suspension(connection, TENANT.bytes, "example", "main")
         assert patched == [True, True], "the apply after the catalog refresh resumes the schedule, not the lift"
         state = suspension.read(connection, TENANT.bytes, "example", "main")
         assert (state.manual, state.effective) == (manual, manual)

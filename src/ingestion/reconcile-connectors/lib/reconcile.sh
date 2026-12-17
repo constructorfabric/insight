@@ -1838,7 +1838,7 @@ _reconcile_one_connector() {
     printf '%s' "${check#failed$'\t'}" \
       | _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" check_failed "${opt_source_id}"
     reconcile_unlock_instance
-    reconcile__log WARN "${name}" "The connection check of instance ${source_id_label} failed. Its sync schedule stays suspended until a check passes."
+    reconcile__log WARN "${name}" "The connection check of instance ${source_id_label} failed."
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
     return 0
   fi
@@ -2158,9 +2158,8 @@ _reconcile_refuse_instance() {
 # CronWorkflow does not carry <secret_revision> or the run failed. <outcome>
 # `refused` is a run that stopped before the check, and a tick owes no result
 # for it while the CronWorkflow carries <secret_revision>. It is recorded as
-# check_failed. A check_failed result suspends the schedule first. The reason of
-# a failure is on stdin. A configured instance gets the managed-by label of its
-# Secret with the revision.
+# check_failed. The reason of a failure is on stdin. A configured instance gets
+# the managed-by label of its Secret with the revision.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
   local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"

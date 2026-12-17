@@ -156,10 +156,9 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
                     suspension.mark_catalog_ready(connection, TENANT.bytes, "example", "main", GENERATION)
                     suspension.remember_legacy(connection, TENANT.bytes, "example", "main", suspended_job)
                 with patch.object(suspension, "cronworkflow", return_value=None):
-                    for failed in (True, True, False):
-                        suspension.check(
-                            connection, TENANT.bytes, "example", "main", failed=failed, namespace="example", name="x"
-                        )
+                    for _ in range(2):
+                        suspension.suspend_for_check(connection, TENANT.bytes, "example", "main", "example", "x")
+                    suspension.lift_check_suspension(connection, TENANT.bytes, "example", "main")
             cursor.execute(
                 "SELECT insight_tenant_id, connector, source_id, catalog_generation, legacy_paused, check_failed "
                 "FROM connector_suspensions"

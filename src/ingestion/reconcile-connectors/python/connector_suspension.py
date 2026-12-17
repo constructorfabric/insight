@@ -171,34 +171,31 @@ def sync(
                 raise
 
 
-def check(
-    connection: pymysql.Connection,
-    tenant: bytes,
-    connector: str,
-    source_id: str,
-    *,
-    failed: bool,
-    namespace: str,
-    name: str,
+def suspend_for_check(
+    connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, namespace: str, name: str
 ) -> None:
     with instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)):
         with connection.cursor() as cursor:
-            if failed:
-                cursor.execute(
-                    """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, check_failed)
-                       VALUES (%s, %s, %s, TRUE) ON DUPLICATE KEY UPDATE check_failed = TRUE""",
-                    (tenant, connector, source_id),
-                )
-            else:
-                cursor.execute(
-                    """UPDATE connector_suspensions SET check_failed = FALSE
-                       WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s""",
-                    (tenant, connector, source_id),
-                )
-        # INVARIANT: a lift leaves the CronWorkflow suspended. The apply after the catalog refresh resumes it.
-        job = cronworkflow(namespace, name) if failed else None
+            cursor.execute(
+                """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, check_failed)
+                   VALUES (%s, %s, %s, TRUE) ON DUPLICATE KEY UPDATE check_failed = TRUE""",
+                (tenant, connector, source_id),
+            )
+        job = cronworkflow(namespace, name)
         if job is not None:
             sync(connection, tenant, connector, source_id, job)
+
+
+def lift_check_suspension(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> None:
+    with (
+        instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            """UPDATE connector_suspensions SET check_failed = FALSE
+               WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s""",
+            (tenant, connector, source_id),
+        )
 
 
 def set_phase(connection: pymysql.Connection, command: Literal["start", "catalog", "abort"]) -> None:
@@ -265,20 +262,16 @@ def main() -> int:
                     starting=args.command == "suspend",
                     was_suspended=args.was_suspended,
                 )
-            elif args.command in ("check-failed", "check-passed"):
+            elif args.command == "check-failed":
                 if not args.namespace or not args.name or not args.connector or not args.source_id:
-                    parser.error(
-                        "check-failed and check-passed require --namespace, --name, --connector and --source-id"
-                    )
-                check(
-                    connection,
-                    install_tenant(os.environ),
-                    args.connector,
-                    args.source_id,
-                    failed=args.command == "check-failed",
-                    namespace=args.namespace,
-                    name=args.name,
+                    parser.error("check-failed requires --namespace, --name, --connector and --source-id")
+                suspend_for_check(
+                    connection, install_tenant(os.environ), args.connector, args.source_id, args.namespace, args.name
                 )
+            elif args.command == "check-passed":
+                if not args.connector or not args.source_id:
+                    parser.error("check-passed requires --connector and --source-id")
+                lift_check_suspension(connection, install_tenant(os.environ), args.connector, args.source_id)
             elif args.command == "generation":
                 print(catalog_generation(connection) or "")
             else:
