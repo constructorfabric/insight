@@ -4,8 +4,6 @@ CLI:
   instance_result.py verdict --status CODE [--timed-out] --config-file PATH --spec-file PATH
       stdin: the answer of `POST /api/v1/scheduler/sources/check_connection`
       --spec-file: the answer of `POST /api/v1/source_definition_specifications/get`.
-        The reason shows only the values of the fields it lists without `airbyte_secret: true`.
-        When the spec is unreadable or marks no field, the reason hides every config value.
       stdout: `passed`, or `failed<TAB><reason>` on one line
   instance_result.py record --connector C --source-id S --tenant T --revision R --outcome O
       stdin: the reason of a failed check
@@ -114,7 +112,9 @@ def plain_keys(spec_answer: str) -> frozenset[str]:
             pending.extend(node.values())
         elif isinstance(node, list):
             pending.extend(node)
-    return frozenset(listed - secret) if secret else frozenset()
+    if not secret:
+        return frozenset()
+    return frozenset(listed - secret)
 
 
 def _secret_values(config: JsonValue, plain: frozenset[str]) -> set[str]:
