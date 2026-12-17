@@ -329,10 +329,13 @@ pub(super) async fn instance_status(
     ctx: &SecurityContext,
     instance: &Instance,
 ) -> Option<Status> {
+    let main = catalog
+        .main_of(instance.connector())
+        .map_or(instance.connector(), |entry| entry.name.as_str());
     instance_rows(state, catalog, store, ctx)
         .await?
         .into_iter()
-        .find(|row| instance.matches(&row.connector, &row.source_id))
+        .find(|row| row.connector == main && row.source_id == instance.source_id())
         .map(|row| row.status)
 }
 

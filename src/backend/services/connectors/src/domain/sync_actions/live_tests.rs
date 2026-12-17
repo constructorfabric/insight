@@ -55,14 +55,18 @@ fn parse_tenant(raw: &str) -> anyhow::Result<Tenant> {
 }
 
 fn cron(tenant: &str) -> anyhow::Result<(String, Value)> {
-    let cron_name = Instance::parse("example", "main")?.workflow_name(parse_tenant(tenant)?)?;
+    cron_of("example", tenant)
+}
+
+fn cron_of(connector: &str, tenant: &str) -> anyhow::Result<(String, Value)> {
+    let cron_name = Instance::parse(connector, "main")?.workflow_name(parse_tenant(tenant)?)?;
     let cron = json!({
         "apiVersion":"argoproj.io/v1alpha1",
         "kind":"CronWorkflow",
         "metadata":{
             "name":cron_name,"namespace":"example",
             "labels":{
-                "insight.cyberfabric.com/connector":"example",
+                "insight.cyberfabric.com/connector":connector,
                 "insight.cyberfabric.com/tenant":tenant,
                 "app.kubernetes.io/component":"connector-sync"
             }
@@ -71,8 +75,8 @@ fn cron(tenant: &str) -> anyhow::Result<(String, Value)> {
             "serviceAccountName":"example-reconcile",
             "workflowTemplateRef":{"name":"ingestion-pipeline"},
             "arguments":{"parameters":[
-                {"name":"connection_name","value":format!("example-main-{tenant}-conn")},
-                {"name":"data_source","value":"example"},
+                {"name":"connection_name","value":format!("{connector}-main-{tenant}-conn")},
+                {"name":"data_source","value":connector},
                 {"name":"insight_source_id","value":"main"},
                 {"name":"sync_dedup","value":"true"}
             ]}
@@ -89,14 +93,28 @@ async fn cluster_of(
     String,
     tokio::task::JoinHandle<std::io::Result<()>>,
 )> {
+    let crons = tenants
+        .iter()
+        .map(|tenant| cron(tenant))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    cluster_with(workflows, crons).await
+}
+
+async fn cluster_with(
+    workflows: Workflows,
+    crons: Vec<(String, Value)>,
+) -> anyhow::Result<(
+    Cluster,
+    String,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+)> {
     let mut server = Router::new().route(
         "/v1/me",
         get(|| async {
             Json(json!({"roles":[{"role_id":"a4d11000-0000-4000-8000-000000000001"}]}))
         }),
     );
-    for tenant in tenants {
-        let (cron_name, cron) = cron(tenant)?;
+    for (cron_name, cron) in crons {
         server = server.route(
             &format!("{KUBE}/cronworkflows/{cron_name}"),
             get(move || async { Json(cron) }),
@@ -190,6 +208,35 @@ async fn request_as(
     let status = response.status();
     let data = serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await?)?;
     Ok((status, data))
+}
+
+const ZOOM_JOINED: &str = "/v1/connectors/zoom-joined/main/syncs";
+
+type SecretStore = Option<Arc<dyn crate::domain::connector_instances::store::ConnectorStore>>;
+
+async fn app_of(
+    db: DatabaseConnection,
+    cluster: Cluster,
+    url: &str,
+    ledger: &str,
+    store: SecretStore,
+) -> anyhow::Result<Router> {
+    crate::migration::Migrator::up(&db, None).await?;
+    Ok(register_routes(
+        Router::new(),
+        &OpenApiRegistryImpl::new(),
+        Arc::new(AppState {
+            identity: IdentityClient::new(url)?,
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(ledger, "example")),
+            schedule_slots: tokio::sync::Semaphore::new(2),
+            ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
+            cluster,
+            db,
+        }),
+        Arc::new(crate::domain::connector_catalog::load(false)?),
+        store,
+    ))
 }
 
 async fn record(db: &DatabaseConnection, name: &str) -> anyhow::Result<()> {
@@ -453,6 +500,83 @@ async fn a_suspended_tenant_gets_paused_and_another_tenant_starts_its_sync() -> 
         run["metadata"]["labels"]["insight.cyberfabric.com/tenant"],
         neighbour
     );
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_bundled_connector_syncs_now_while_its_main_instance_works() -> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    let runs = Workflows::default();
+    let (cluster, url, server) =
+        cluster_with(Arc::clone(&runs), vec![cron_of("zoom-joined", TENANT)?]).await?;
+    let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger =
+        crate::test_support::ledger_front(warehouse.url(), &[["zoom", TENANT, "main"]]).await?;
+    let app = app_of(db, cluster, &url, &ledger, None).await?;
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "zoom-joined",
+    }]));
+    let started = request(&app, ZOOM_JOINED, Uuid::now_v7(), Value::Null).await?;
+
+    assert_eq!(started.0, StatusCode::ACCEPTED, "{started:?}");
+    assert_eq!(runs.lock().await.len(), 1);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_bundled_connector_cannot_sync_now_while_its_main_instance_checks() -> anyhow::Result<()>
+{
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    let runs = Workflows::default();
+    let (cluster, url, server) =
+        cluster_with(Arc::clone(&runs), vec![cron_of("zoom-joined", TENANT)?]).await?;
+    let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger =
+        crate::test_support::ledger_front(warehouse.url(), &[["zoom", TENANT, "main"]]).await?;
+    let secrets = crate::infra::instance_stub::InstanceStub::start()
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    secrets
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": "insight-zoom-main",
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "zoom",
+                    "insight.cyberfabric.com/source-id": "main",
+                    "insight.cyberfabric.com/updated-at": chrono::Utc::now().to_rfc3339()
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let app = app_of(db, cluster, &url, &ledger, Some(Arc::new(secrets.store()))).await?;
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "zoom-joined",
+    }]));
+    let refused = request(&app, ZOOM_JOINED, Uuid::now_v7(), Value::Null).await?;
+
+    assert_eq!(refused.0, StatusCode::CONFLICT, "{refused:?}");
+    assert!(
+        refused
+            .1
+            .to_string()
+            .contains("Start a sync after the connection check passes."),
+        "{refused:?}"
+    );
+    assert!(runs.lock().await.is_empty());
     server.abort();
     Ok(())
 }
