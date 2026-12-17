@@ -27,6 +27,7 @@ ENV = {
     "AIRBYTE_URL": "http://127.0.0.1:1",
     "ARGO_SERVICE_ACCOUNT": "insight-reconcile",
     "INSIGHT_NAMESPACE": "insight",
+    "CONNECTOR_SECRETS_NAMESPACE": "insight-connector-secrets",
     "CONNECTORS_DIR": str(ROOT.parent / "connectors"),
 }
 
@@ -128,6 +129,7 @@ class TestTheScopeFlags:
         result = run("reconcile", "--tenant", tenant, "--connector", "jira", "--source-id", "main")
 
         assert result.returncode != 64, result.stderr
+        assert "must be set" not in result.stderr, result.stderr
 
     def test_a_scoped_run_gets_as_far_as_reaching_for_the_mover(self) -> None:
         """The pair is accepted, so the run fails where a run with no mover
@@ -136,3 +138,4 @@ class TestTheScopeFlags:
 
         assert result.returncode != 64, result.stderr
         assert "--source-id requires --connector" not in result.stderr
+        assert "must be set" not in result.stderr, result.stderr
