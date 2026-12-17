@@ -20,8 +20,10 @@ import pytest
 from insight_datapath import clickhouse as ch
 from insight_datapath import tenant_rows as tr
 from insight_datapath import tenant_stores as ts
+from insight_datapath.ch_seeder import CHSeeder
 from insight_datapath.dbt_runner import DbtRunner
 from insight_datapath.instance import InstanceConfig
+from insight_datapath.reset import clear
 
 SCRIPT = Path(__file__).resolve().parents[3] / "src/ingestion/scripts/tenant_delete.py"
 EXIT_REFUSED = 2
@@ -136,8 +138,11 @@ def _counts(cfg: InstanceConfig, seeded: Seeded) -> Counts:
 
 
 @pytest.fixture(scope="module")
-def seeded(instance_cfg: InstanceConfig, dbt_runner: DbtRunner) -> Iterator[Seeded]:
+def seeded(
+    instance_cfg: InstanceConfig, dbt_runner: DbtRunner, ch_seeder: CHSeeder
+) -> Iterator[Seeded]:
     """One row of A and one of B in every tenant table, after a dbt build of every model."""
+    clear(instance_cfg, ch_seeder.ledger.drain())
     catalogue = ts.load()
     tenant_a = uuid.uuid4()
     tenant_b = uuid.uuid4()
