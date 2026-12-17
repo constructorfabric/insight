@@ -17,6 +17,7 @@ use crate::domain::run_history::observer::kubernetes_time;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_SIZE: u32 = 100;
 const MAX_SECRETS: usize = 1_000;
+const MAX_SCANNED_SECRETS: usize = 10_000;
 const FIELD_MANAGER: &str = "insight-connectors";
 
 const PART_OF: &str = "app.kubernetes.io/part-of";
@@ -191,8 +192,15 @@ impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
         let mut params = connector_secrets().limit(PAGE_SIZE);
         let mut instances = Vec::new();
+        let mut scanned = 0;
         loop {
             let page = call(self.api.list(&params)).await?;
+            scanned += page.items.len();
+            if scanned > MAX_SCANNED_SECRETS {
+                return Err(StoreError::Unavailable(
+                    "the namespace has too many connector Secrets".into(),
+                ));
+            }
             instances.extend(
                 page.items
                     .into_iter()

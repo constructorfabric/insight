@@ -450,3 +450,26 @@ fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_namespace_with_more_secrets_than_one_read_may_scan_is_refused() -> R {
+    let stub = InstanceStub::start().await?;
+    let other = tenant(2)?;
+    for index in 0..=super::MAX_SCANNED_SECRETS {
+        stub.put_secret(json!({
+            "metadata": {
+                "name": format!("insight-example-{index}"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": other.to_string(),
+                },
+            },
+        }))
+        .await;
+    }
+
+    let listed = stub.store().list(tenant(1)?).await;
+
+    assert!(matches!(listed, Err(StoreError::Unavailable(_))), "{listed:?}");
+    Ok(())
+}
