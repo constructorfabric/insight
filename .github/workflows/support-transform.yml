@@ -18,8 +18,10 @@ on:
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
+      - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/dbt/macros/attribute_claims.sql
       - src/ingestion/dbt/macros/instance_incremental_watermark.sql
+      - src/ingestion/dbt/macros/require_tenant_key.sql
       - src/ingestion/silver/hr/**
       - src/ingestion/dbt/tests/bamboohr/**
       - src/ingestion/dbt/tests/chatgpt_team/**
@@ -48,8 +50,10 @@ on:
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
+      - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/dbt/macros/attribute_claims.sql
       - src/ingestion/dbt/macros/instance_incremental_watermark.sql
+      - src/ingestion/dbt/macros/require_tenant_key.sql
       - src/ingestion/silver/hr/**
       - src/ingestion/dbt/tests/bamboohr/**
       - src/ingestion/dbt/tests/chatgpt_team/**

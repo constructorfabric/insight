@@ -14,6 +14,8 @@ on:
       - src/ingestion/connectors/git/bitbucket-cloud/dbt/**
       - src/ingestion/connectors/git/bitbucket-cloud/connector.yaml
       - src/ingestion/dbt/tests/github/**
+      - src/ingestion/dbt/macros/bronze_tenant.sql
+      - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/dbt/tests/bronze.py
       - src/ingestion/dbt/dbt_project.yml
       - src/ingestion/scripts/bootstrap-db/**
@@ -33,6 +35,8 @@ on:
       - src/ingestion/connectors/git/bitbucket-cloud/dbt/**
       - src/ingestion/connectors/git/bitbucket-cloud/connector.yaml
       - src/ingestion/dbt/tests/github/**
+      - src/ingestion/dbt/macros/bronze_tenant.sql
+      - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/dbt/tests/bronze.py
       - src/ingestion/dbt/dbt_project.yml
       - src/ingestion/scripts/bootstrap-db/**

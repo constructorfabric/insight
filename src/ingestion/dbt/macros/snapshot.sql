@@ -1,5 +1,6 @@
 {% macro snapshot(source_ref, unique_key_col, check_cols, check_raw_data_cols=[], check_raw_data_all=false, raw_data_exclude_keys=[]) %}
 {{ config(tags=['history'], full_refresh=false) }}
+{{- _require_tenant_key([unique_key_col], 'snapshot') -}}
 {#
   Incremental append-only SCD2 snapshot.
   Appends a new row only when tracked columns change. Refuses a full refresh:
