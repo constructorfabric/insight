@@ -340,6 +340,37 @@ async fn a_source_id_in_use_answers_409() -> R {
 }
 
 #[tokio::test]
+async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": "insight-jira-shared",
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string()
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "shared"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+    let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("SOURCE_ID_IN_USE"), "{body}");
+    assert_eq!(other_tenant, StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_creates_of_one_source_id_at_once_give_one_instance() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     let mut jira = github(Some("shared"));
