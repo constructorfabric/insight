@@ -1,5 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
-use kube::api::DynamicObject;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -123,7 +123,7 @@ fn sync_cron_workflow(
     tenant: Tenant,
     source_id: &str,
     labels: &[(&str, &str)],
-) -> Result<DynamicObject, Box<dyn std::error::Error>> {
+) -> Result<ObjectMeta, Box<dyn std::error::Error>> {
     let mut all = json!({
         "insight.cyberfabric.com/tenant": tenant.to_string(),
         "insight.cyberfabric.com/connector": "github",
@@ -133,11 +133,8 @@ fn sync_cron_workflow(
         all[*key] = json!(value);
     }
     Ok(serde_json::from_value(json!({
-        "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
-        "metadata": {
-            "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
-            "labels": all,
-        },
+        "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
+        "labels": all,
     }))?)
 }
 

@@ -8,7 +8,9 @@ mod rows;
 pub(crate) mod store;
 
 use chrono::Utc;
+use futures_util::TryFutureExt;
 use insight_clickhouse::Scoped;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use tokio::sync::Semaphore;
 
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
@@ -99,20 +101,17 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    let stored = store.list(caller.tenant).await?;
-    let runs = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await?;
-    let cron_workflows = match caller.cluster.list().await {
-        Err(cluster::Error::Disabled) => Vec::new(),
-        listed => listed?,
-    };
+    let (stored, runs, cron_workflows, health) = tokio::try_join!(
+        store.list(caller.tenant).map_err(Error::from),
+        reconcile_run::instances_with_runs(caller.cluster, caller.tenant).map_err(Error::from),
+        sync_cron_workflows(caller),
+        read_health(caller.ledger).map_err(Error::from),
+    )?;
     let revisions: Vec<&str> = stored
         .iter()
         .map(|stored| stored.revision.as_str())
         .collect();
-    let (health, results) = tokio::try_join!(
-        read_health(caller.ledger),
-        read_results(caller.ledger, &revisions)
-    )?;
+    let results = read_results(caller.ledger, &revisions).await?;
     Ok(rows::rows(
         caller.catalog,
         caller.tenant,
@@ -122,6 +121,14 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
         &runs,
         &cron_workflows,
     ))
+}
+
+async fn sync_cron_workflows(caller: &Caller<'_>) -> Result<Vec<ObjectMeta>, Error> {
+    let tenant = format!("{}={}", reconcile_run::TENANT_LABEL, caller.tenant);
+    match caller.cluster.list_sync_metadata(&tenant).await {
+        Err(cluster::Error::Disabled) => Ok(Vec::new()),
+        listed => Ok(listed?),
+    }
 }
 
 pub(crate) async fn get(

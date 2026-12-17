@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use kube::api::DynamicObject;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 
 use super::dto::{ConnectorInstance, InstanceState, SecretFieldState};
 use super::model::{ManagedBy, State};
@@ -21,7 +21,7 @@ pub(crate) fn rows(
     health: &[ConnectorSummary],
     results: &[RunResult],
     runs: &[Instance],
-    cron_workflows: &[DynamicObject],
+    cron_workflows: &[ObjectMeta],
 ) -> Vec<ConnectorInstance> {
     let tenant_id = tenant.to_string();
     let health: Vec<&ConnectorSummary> = health
@@ -42,26 +42,14 @@ pub(crate) fn rows(
                     .matches(&result.instance.connector, &result.instance.source_id)
         })
     };
-    let sync_label = |instance: &Instance, key: &str| {
-        let name = instance.workflow_name(tenant).ok()?;
-        let labels = cron_workflows
-            .iter()
-            .find(|object| object.metadata.name.as_deref() == Some(name.as_str()))?
-            .metadata
-            .labels
-            .as_ref()?;
-        if labels.get(TENANT_LABEL) != Some(&tenant_id) {
-            return None;
-        }
-        labels.get(key).cloned()
-    };
     let applied = |stored: &Stored| {
-        sync_label(&stored.instance, REVISION_LABEL).as_deref() == Some(stored.revision.as_str())
+        sync_label(cron_workflows, tenant, &stored.instance, REVISION_LABEL) == Some(stored.revision.as_str())
     };
     let made_by_api = |connector: &str, source_id: &str| {
         runs.iter().any(|run| run.matches(connector, source_id))
             || Instance::parse(connector, source_id).is_ok_and(|instance| {
-                sync_label(&instance, ManagedBy::LABEL).as_deref() == Some(ManagedBy::API_LABEL)
+                sync_label(cron_workflows, tenant, &instance, ManagedBy::LABEL)
+                    == Some(ManagedBy::API_LABEL)
             })
     };
 
@@ -92,6 +80,24 @@ pub(crate) fn rows(
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
     });
     rows
+}
+
+fn sync_label<'a>(
+    cron_workflows: &'a [ObjectMeta],
+    tenant: Tenant,
+    instance: &Instance,
+    key: &str,
+) -> Option<&'a str> {
+    let name = instance.workflow_name(tenant).ok()?;
+    let labels = cron_workflows
+        .iter()
+        .find(|meta| meta.name.as_deref() == Some(name.as_str()))?
+        .labels
+        .as_ref()?;
+    if labels.get(TENANT_LABEL) != Some(&tenant.to_string()) {
+        return None;
+    }
+    labels.get(key).map(String::as_str)
 }
 
 pub(crate) fn pending(catalog: &ConnectorCatalog, stored: Stored) -> ConnectorInstance {

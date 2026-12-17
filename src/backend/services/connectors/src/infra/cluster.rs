@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
 use kube::{Api, Client};
 use serde_json::Value;
@@ -13,6 +14,8 @@ const SAVE_CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const PAGE_SIZE: u32 = 100;
 const MAX_OBJECTS: usize = 10_000;
+const MAX_TENANT_OBJECTS: u32 = 1_000;
+const SYNC_SELECTOR: &str = "app.kubernetes.io/component=connector-sync";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -118,7 +121,7 @@ impl Cluster {
             return Err(Error::Disabled);
         };
         let mut params = ListParams::default()
-            .labels("app.kubernetes.io/component=connector-sync")
+            .labels(SYNC_SELECTOR)
             .limit(PAGE_SIZE);
         let mut objects = Vec::new();
         loop {
@@ -132,6 +135,20 @@ impl Cluster {
             };
             params = params.continue_token(&token);
         }
+    }
+
+    pub(crate) async fn list_sync_metadata(&self, labels: &str) -> Result<Vec<ObjectMeta>, Error> {
+        let Some(api) = &self.api else {
+            return Err(Error::Disabled);
+        };
+        let params = ListParams::default()
+            .labels(&format!("{SYNC_SELECTOR},{labels}"))
+            .limit(MAX_TENANT_OBJECTS);
+        let page = tokio::time::timeout(self.call_timeout, api.list_metadata(&params)).await??;
+        if page.metadata.continue_.is_some_and(|token| !token.is_empty()) {
+            return Err(Error::Limit);
+        }
+        Ok(page.items.into_iter().map(|item| item.metadata).collect())
     }
 
     pub(crate) async fn patch(&self, name: &str, patch: &Value) -> Result<(), Error> {

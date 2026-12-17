@@ -69,7 +69,7 @@ pub(crate) async fn start(
     Ok(created.metadata.name.unwrap_or_default())
 }
 
-pub(crate) async fn instances_with_runs(
+pub(super) async fn instances_with_runs(
     cluster: &Cluster,
     tenant: Tenant,
 ) -> Result<Vec<Instance>, RunError> {
