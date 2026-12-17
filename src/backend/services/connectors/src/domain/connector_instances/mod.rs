@@ -120,11 +120,11 @@ pub(crate) async fn create(
     let form = NewInstance::parse(caller.catalog, &request).map_err(Error::Invalid)?;
     let store = caller.store.ok_or(Error::Unavailable)?;
 
-    let existing = list(caller).await?;
+    let existing = store.list(caller.tenant).await?;
     // INVARIANT: not atomic for a Secret of another name shape until every Secret has the API name shape.
     if existing
         .iter()
-        .any(|row| row.source_id == form.instance.source_id())
+        .any(|stored| stored.instance.source_id() == form.instance.source_id())
     {
         return Err(Conflict::SourceIdInUse.into());
     }

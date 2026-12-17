@@ -30,6 +30,10 @@ const PERSON: Uuid = Uuid::from_u128(0x5eed);
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
+// WORKAROUND: a `clickhouse` client with `test-util` sends a request for this host to loopback, in header-less `RowBinary`.
+const MOCKED_CLICKHOUSE: &str = "http://mocked.clickhouse.test";
+
+type ConfiguredInLedger = (&'static str, &'static str);
 
 struct Harness {
     stub: InstanceStub,
@@ -48,8 +52,16 @@ impl Drop for Harness {
 
 impl Harness {
     async fn start(role: &'static str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_ledger(role, None).await
+    }
+
+    async fn with_ledger(
+        role: &'static str,
+        configured: Option<ConfiguredInLedger>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
+        let ledger_url = format!("{MOCKED_CLICKHOUSE}:{}", listener.local_addr()?.port());
         let upstream = Router::new()
             .route(
                 "/v1/me",
@@ -57,7 +69,7 @@ impl Harness {
             )
             .route(
                 "/",
-                post(|| async { (StatusCode::NOT_FOUND, ABSENT_LEDGER) }),
+                post(move |sql: String| async move { ledger(configured, &sql) }),
             );
         let upstream = tokio::spawn(async move {
             let _ = axum::serve(listener, upstream).await;
@@ -66,7 +78,10 @@ impl Harness {
         let (audit, records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
         let state = Arc::new(AppState {
             db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
-            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "default")),
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                &ledger_url,
+                "default",
+            )),
             identity: crate::infra::identity::IdentityClient::new(&url)?,
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
@@ -138,6 +153,28 @@ impl Harness {
         self.call(tenant, Method::POST, "/v1/connectors", &[], Some(body))
             .await
     }
+}
+
+fn ledger(configured: Option<ConfiguredInLedger>, sql: &str) -> (StatusCode, Vec<u8>) {
+    let Some((connector, source_id)) = configured else {
+        return (StatusCode::NOT_FOUND, ABSENT_LEDGER.into());
+    };
+    let tenant = TENANT_A.to_string();
+    let mut row = Vec::new();
+    if sql.contains("connector.configured") {
+        for text in [connector, tenant.as_str(), source_id] {
+            row.push(u8::try_from(text.len()).unwrap_or(u8::MAX));
+            row.extend(text.as_bytes());
+        }
+        let (no_schedules, no_time_zone, no_origin, not_suspended) = (0, 0, 0, 0);
+        row.extend([no_schedules, no_time_zone, no_origin, not_suspended]);
+    } else if sql.contains("AS sealed_at") {
+        row.push(0);
+        row.extend(0_i64.to_le_bytes());
+    } else if sql.contains("AS gaps") {
+        row.extend([0; 16]);
+    }
+    (StatusCode::OK, row)
 }
 
 fn github(source_id: Option<&str>) -> Value {
@@ -367,6 +404,50 @@ async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() ->
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.to_string().contains("SOURCE_ID_IN_USE"), "{body}");
     assert_eq!(other_tenant, StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it() -> R {
+    let harness = Harness::with_ledger(ADMIN_ROLE, Some(("github", "shared"))).await?;
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-shared"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": "shared"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let (deleted, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            "/v1/connectors/github/shared",
+            &[("If-Match", "\"1\"")],
+            None,
+        )
+        .await?;
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert_eq!(listed["instances"][0]["source_id"], "shared", "{listed}");
+    assert_eq!(listed["instances"][0]["managed_by"], "operator", "{listed}");
+    assert_eq!(status, StatusCode::CREATED, "{body}");
     Ok(())
 }
 
