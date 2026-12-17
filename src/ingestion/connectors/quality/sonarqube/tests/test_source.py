@@ -197,6 +197,19 @@ def test_inaccessible_details_do_not_replace_known_rule(
     assert any(r["record_type"] == "rule_summary" for r in records)
 
 
+@pytest.mark.parametrize("path", ["components/search", "components/tree"])
+def test_project_inventory_rejects_duplicate_components(
+    client: Client, api: dict[str, Object], requests_mock: Mocker, path: str
+) -> None:
+    empty = Paging(pageIndex=1, pageSize=100, total=0)
+    requests_mock.get(URL + "project_analyses/search", json={"paging": empty.model_dump(), "analyses": []})
+    paging = Paging(pageIndex=1, pageSize=100, total=2)
+    component = api[path]["components"][-1]
+    requests_mock.get(URL + path, json={"paging": paging.model_dump(), "components": [component, component]})
+    with pytest.raises(ReadError, match="Duplicate component"):
+        list(projects(client))
+
+
 def test_items_reject_a_short_page_with_unchanged_total(client: Client, requests_mock: Mocker) -> None:
     for index in (1, 2):
         page = Page(p=index, ps=2, total=3).model_dump(exclude_none=True)

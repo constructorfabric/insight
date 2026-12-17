@@ -47,7 +47,20 @@ def seed(client: Client, tenant: str) -> None:
             snapshots.append([*scope, prefix + "-done", "complete", "", None, marker])
 
     client.insert("bronze_sonarqube.project_data", history, column_names=columns)
-    client.insert("bronze_sonarqube.file_snapshots", snapshots + snapshots, column_names=columns)
+    client.insert(
+        "bronze_sonarqube.file_snapshots",
+        snapshots + snapshots,
+        column_names=columns,
+        settings={"optimize_on_insert": 0},
+    )
+    raw = client.query(
+        """
+        SELECT count(), uniqExact(unique_key) FROM bronze_sonarqube.file_snapshots
+        WHERE insight_tenant_id = {tenant:String}
+        """,
+        parameters={"tenant": tenant},
+    )
+    assert raw.result_rows == [(2 * len(snapshots), len(snapshots))]
 
 
 def test_only_complete_snapshots_expose_files_and_lines_after_replay(tmp_path: Path) -> None:
