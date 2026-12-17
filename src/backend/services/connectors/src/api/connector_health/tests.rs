@@ -340,18 +340,14 @@ async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Re
 }
 
 #[test]
-fn a_health_row_shows_the_status_of_its_instance_and_a_bundled_row_that_of_its_main()
--> Result<(), Box<dyn std::error::Error>> {
-    let catalog = crate::domain::connector_catalog::load(false)?;
-    let main = catalog
-        .main_of("zoom-joined")
-        .ok_or("zoom-joined is bundled")?;
+fn a_health_row_shows_the_status_of_its_own_instance() {
     let failing = Status::Failing {
-        reason: "The last sync of Zoom failed.".to_owned(),
+        reason: "The last sync of Zoom Joined Meetings failed.".to_owned(),
         of: crate::domain::connector_status::Failure::Sync,
     };
     let statuses = HashMap::from([
-        ((main.name.as_str(), "main"), &failing),
+        (("zoom", "main"), &Status::Working),
+        (("zoom-joined", "main"), &failing),
         (("github", "main"), &Status::Working),
     ]);
     let row = |connector: &str, source_id: Option<&str>| ConnectorHealth {
@@ -367,25 +363,24 @@ fn a_health_row_shows_the_status_of_its_instance_and_a_bundled_row_that_of_its_m
         status: None,
     };
     let mut rows = vec![
-        row(&main.name, Some("main")),
+        row("zoom", Some("main")),
         row("zoom-joined", Some("main")),
         row("github", Some("main")),
         row("github", Some("other")),
         row("github", None),
     ];
 
-    attach_statuses(&mut rows, &statuses, &catalog);
+    attach_statuses(&mut rows, &statuses);
 
     let shown: Vec<Option<Status>> = rows.into_iter().map(|row| row.status).collect();
     assert_eq!(
         shown,
         [
-            Some(failing.clone()),
+            Some(Status::Working),
             Some(failing),
             Some(Status::Working),
             None,
             None
         ]
     );
-    Ok(())
 }

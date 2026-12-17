@@ -25,7 +25,7 @@ use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
 };
 use crate::domain::connector_instances::store::ConnectorStore;
-use crate::domain::connector_instances::{self, Caller, Error, Revision};
+use crate::domain::connector_instances::{self, Caller, Error, InstanceStatus, Revision};
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::connector_status::Status;
 
@@ -312,7 +312,7 @@ pub(super) async fn instance_rows(
     catalog: &ConnectorCatalog,
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
-) -> Option<Vec<ConnectorInstance>> {
+) -> Option<Vec<InstanceStatus>> {
     let caller = caller(state, catalog, store, ctx).ok()?;
     connector_instances::statuses(&caller)
         .await
@@ -329,13 +329,10 @@ pub(super) async fn instance_status(
     ctx: &SecurityContext,
     instance: &Instance,
 ) -> Option<Status> {
-    let main = catalog
-        .main_of(instance.connector())
-        .map_or(instance.connector(), |entry| entry.name.as_str());
     instance_rows(state, catalog, store, ctx)
         .await?
         .into_iter()
-        .find(|row| row.connector == main && row.source_id == instance.source_id())
+        .find(|row| instance.matches(&row.connector, &row.source_id))
         .map(|row| row.status)
 }
 

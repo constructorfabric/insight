@@ -362,7 +362,15 @@ The rules, in this order:
    - `admin`: an admin paused the schedule. The admin can resume it.
 4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync of <part> failed." When it did not finish, the reason is "The last sync of <part> did not finish." The part is the catalog title of the main connector, or the name of the bundled connector. Otherwise, and before the first sync, the status is `working`.
 
-An operator instance has no Secret. The same function decides its status, and its check counts as passed. A health row of a bundled connector shows the status of its main instance.
+An operator instance has no Secret. The same function decides its status, and its check counts as passed.
+
+A bundled connector has a status of its own. Its health row, its schedule answer and its sync now use this status. The same function decides it from these inputs:
+
+- the check of the main instance, because the two share one Secret;
+- the pauses of the bundled connector;
+- the latest finished sync of the bundled connector only.
+
+The row of the main instance in the instance list does not change. Its parts are the main connector and each bundled connector, and it reads only the pauses of the main instance.
 
 The status controls sync now. Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`.
 

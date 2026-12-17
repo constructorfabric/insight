@@ -216,8 +216,8 @@ pub struct ConnectorHealth {
     pub last_sync: Option<SyncFact>,
     pub latest_run: Option<crate::domain::run_history::history::Run>,
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
-    /// The status of the instance this row belongs to, as the instance list shows it. A bundled
-    /// connector shows the status of its main instance. Absent when it cannot be read.
+    /// The status of the connector of this row. A bundled connector has a status of its own.
+    /// Absent when it cannot be read.
     pub status: Option<crate::domain::connector_status::Status>,
 }
 

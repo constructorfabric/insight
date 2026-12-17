@@ -25,20 +25,79 @@ pub(crate) struct Facts<'a> {
     pub(crate) now: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstanceStatus {
+    pub(crate) connector: String,
+    pub(crate) source_id: String,
+    pub(crate) status: Status,
+}
+
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
     tenant: Tenant,
     stored: Vec<Stored>,
     facts: &Facts<'_>,
 ) -> Vec<ConnectorInstance> {
+    listed(catalog, tenant, stored, facts)
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect()
+}
+
+pub(crate) fn statuses(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: Vec<Stored>,
+    facts: &Facts<'_>,
+) -> Vec<InstanceStatus> {
     let tenant_id = tenant.to_string();
+    let mut statuses = Vec::new();
+    for (row, check) in listed(catalog, tenant, stored, facts) {
+        let bundled = catalog
+            .entry(&row.connector)
+            .into_iter()
+            .flat_map(|entry| &entry.bundled_connectors);
+        for bundled in bundled {
+            let part = Part {
+                title: &bundled.title,
+                last_finished: last_finished(
+                    facts.finished,
+                    &tenant_id,
+                    &bundled.name,
+                    &row.source_id,
+                ),
+            };
+            let pauses = facts.pauses.of(&bundled.name, &row.source_id);
+            statuses.push(InstanceStatus {
+                connector: bundled.name.clone(),
+                source_id: row.source_id.clone(),
+                status: status(check, &pauses, &[part], facts.now),
+            });
+        }
+        statuses.push(InstanceStatus {
+            connector: row.connector,
+            source_id: row.source_id,
+            status: row.status,
+        });
+    }
+    statuses
+}
+
+fn listed<'a>(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: Vec<Stored>,
+    facts: &Facts<'a>,
+) -> Vec<(ConnectorInstance, Check<'a>)> {
+    let tenant_id = tenant.to_string();
+    let results: &'a [RunResult] = facts.results;
     let health: Vec<&ConnectorSummary> = facts
         .health
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
         .collect();
     let result_of = |stored: &Stored| {
-        facts.results.iter().find(|result| {
+        results.iter().find(|result| {
             result.instance.tenant_id == tenant_id
                 && result.revision == stored.revision.as_str()
                 && stored
@@ -74,7 +133,7 @@ pub(crate) fn rows(
         )
     };
 
-    let mut rows: Vec<ConnectorInstance> = stored
+    let mut rows: Vec<(ConnectorInstance, Check<'a>)> = stored
         .into_iter()
         .map(|stored| {
             let outcome = result_of(&stored).map(|result| &result.outcome);
@@ -84,16 +143,16 @@ pub(crate) fn rows(
                 stored.instance.source_id(),
                 check,
             );
-            secret_row(catalog, stored, status)
+            (secret_row(catalog, stored, status), check)
         })
         .collect();
-    let operator_rows: Vec<ConnectorInstance> = health
+    let operator_rows: Vec<(ConnectorInstance, Check<'a>)> = health
         .iter()
         .filter(|summary| {
             summary.configured && catalog.main_of(&summary.instance.connector).is_none()
         })
         .filter(|summary| {
-            !rows.iter().any(|row| {
+            !rows.iter().any(|(row, _)| {
                 row.connector == summary.instance.connector
                     && row.source_id == summary.instance.source_id
             })
@@ -102,11 +161,11 @@ pub(crate) fn rows(
         .map(|summary| {
             let instance = &summary.instance;
             let status = status_of(&instance.connector, &instance.source_id, Check::Passed);
-            operator_row(catalog, summary, status)
+            (operator_row(catalog, summary, status), Check::Passed)
         })
         .collect();
     rows.extend(operator_rows);
-    rows.sort_by(|left, right| {
+    rows.sort_by(|(left, _), (right, _)| {
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
     });
     rows
@@ -132,15 +191,24 @@ fn parts<'a>(
         .chain(bundled)
         .map(|(name, title)| Part {
             title,
-            last_finished: finished
-                .get(&InstanceKey {
-                    connector: name.to_owned(),
-                    tenant_id: tenant_id.to_owned(),
-                    source_id: source_id.to_owned(),
-                })
-                .copied(),
+            last_finished: last_finished(finished, tenant_id, name, source_id),
         })
         .collect()
+}
+
+fn last_finished(
+    finished: &HashMap<InstanceKey, SyncStatus>,
+    tenant_id: &str,
+    connector: &str,
+    source_id: &str,
+) -> Option<SyncStatus> {
+    finished
+        .get(&InstanceKey {
+            connector: connector.to_owned(),
+            tenant_id: tenant_id.to_owned(),
+            source_id: source_id.to_owned(),
+        })
+        .copied()
 }
 
 fn saved_at(stored: &Stored) -> DateTime<Utc> {

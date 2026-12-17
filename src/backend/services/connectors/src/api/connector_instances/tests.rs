@@ -218,9 +218,23 @@ fn pause_reads(pauses: Vec<PauseRow>) -> sea_orm::DatabaseConnection {
 }
 
 fn pause(source_id: Option<&str>, manual: bool, technical: bool) -> PauseRow {
+    pause_of(
+        source_id.map(|source_id| ("github", source_id)),
+        manual,
+        technical,
+    )
+}
+
+fn pause_of(instance: Option<(&str, &str)>, manual: bool, technical: bool) -> PauseRow {
     BTreeMap::from([
-        ("connector", source_id.map(|_| "github".to_owned()).into()),
-        ("source_id", source_id.map(str::to_owned).into()),
+        (
+            "connector",
+            instance.map(|(connector, _)| connector.to_owned()).into(),
+        ),
+        (
+            "source_id",
+            instance.map(|(_, source_id)| source_id.to_owned()).into(),
+        ),
         ("manual", u64::from(manual).into()),
         ("legacy", 0_u64.into()),
         ("technical", u64::from(technical).into()),
@@ -1946,5 +1960,95 @@ async fn a_refused_instance_write_emits_no_event() -> R {
         .map(|event| event.action)
         .collect();
     assert_eq!(deleted, [Action::ConnectorInstanceDeleted]);
+    Ok(())
+}
+
+fn zoom_secret(saved_at: chrono::DateTime<chrono::Utc>) -> Value {
+    json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": "insight-zoom-main",
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": TENANT_A.to_string()
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "zoom",
+                "insight.cyberfabric.com/source-id": "main",
+                "insight.cyberfabric.com/updated-at": saved_at.to_rfc3339()
+            }
+        },
+        "data": {}
+    })
+}
+
+async fn health_statuses(
+    harness: &Harness,
+) -> Result<BTreeMap<String, Value>, Box<dyn std::error::Error>> {
+    if let Ok(mut configured) = harness.configured.lock() {
+        for connector in ["zoom", "zoom-joined"] {
+            configured.push([connector, &TENANT_A.to_string(), "main"].map(str::to_owned));
+        }
+    }
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{health}");
+    Ok(health["connectors"]
+        .as_array()
+        .ok_or("connectors")?
+        .iter()
+        .filter_map(|row| {
+            let connector = row["connector"].as_str()?.to_owned();
+            Some((connector, row["status"].clone()))
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn a_bundled_connector_shows_its_own_pause_and_not_the_pause_of_its_main() -> R {
+    let admin = json!({"state": "paused", "cause": "admin"});
+    let working = json!({"state": "working"});
+    for (paused, zoom, zoom_joined) in [
+        ("zoom-joined", &working, &admin),
+        ("zoom", &admin, &working),
+    ] {
+        let pauses = vec![
+            pause_of(Some((paused, "main")), true, false),
+            pause(None, false, false),
+        ];
+        let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+
+        let shown = health_statuses(&harness).await?;
+
+        assert_eq!(
+            shown.get("zoom"),
+            Some(zoom),
+            "pause on {paused}: {shown:?}"
+        );
+        assert_eq!(
+            shown.get("zoom-joined"),
+            Some(zoom_joined),
+            "pause on {paused}: {shown:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bundled_connector_checks_while_the_check_of_its_main_waits() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(zoom_secret(chrono::Utc::now()))
+        .await;
+
+    let shown = health_statuses(&harness).await?;
+
+    assert_eq!(
+        shown.get("zoom-joined"),
+        Some(&json!({"state": "checking"})),
+        "{shown:?}"
+    );
     Ok(())
 }

@@ -83,24 +83,17 @@ pub async fn get_connector_health(
                 )
             })
             .collect();
-        attach_statuses(&mut response.connectors, &statuses, &catalog);
+        attach_statuses(&mut response.connectors, &statuses);
     }
     Ok(Json(response))
 }
 
-fn attach_statuses(
-    connectors: &mut [ConnectorHealth],
-    statuses: &HashMap<(&str, &str), &Status>,
-    catalog: &ConnectorCatalog,
-) {
+fn attach_statuses(connectors: &mut [ConnectorHealth], statuses: &HashMap<(&str, &str), &Status>) {
     for row in connectors {
-        let main = catalog
-            .main_of(&row.connector)
-            .map_or(row.connector.as_str(), |entry| entry.name.as_str());
         row.status = row
             .source_id
             .as_deref()
-            .and_then(|source_id| statuses.get(&(main, source_id)))
+            .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)))
             .map(|&status| status.clone());
     }
 }

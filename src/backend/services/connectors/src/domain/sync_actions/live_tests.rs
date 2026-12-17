@@ -614,3 +614,34 @@ async fn a_working_instance_whose_sync_cron_workflow_is_suspended_cannot_sync_no
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_bundled_connector_syncs_now_while_an_admin_paused_its_main_instance()
+-> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    let tenant = "10000000-0000-4000-8000-00000000000b";
+    let runs = Workflows::default();
+    let (cluster, url, server) =
+        cluster_with(Arc::clone(&runs), vec![cron_of("zoom-joined", tenant)?]).await?;
+    let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger =
+        crate::test_support::ledger_front(warehouse.url(), &[["zoom", tenant, "main"]]).await?;
+    let app = app_of(db.clone(), cluster, &url, &ledger, None).await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'zoom','main',TRUE)",
+        [Uuid::parse_str(tenant)?.into()],
+    ))
+    .await?;
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "zoom-joined",
+    }]));
+    let started = request_as(&app, tenant, ZOOM_JOINED, Uuid::now_v7(), Value::Null).await?;
+
+    assert_eq!(started.0, StatusCode::ACCEPTED, "{started:?}");
+    server.abort();
+    Ok(())
+}

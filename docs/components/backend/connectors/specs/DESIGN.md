@@ -624,8 +624,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Status.** The pure function `connector_status::status` decides the status of each instance.
   Its inputs are values: the check of the saved `resourceVersion`, the pause causes, the latest
   finished sync of each part, the time of the last save and the time of the request. The instance
-  list gathers these values once for the tenant and calls the function for each row. The health
-  rows and the schedule answer read the rows of the list. Thus no other code decides a status.
+  list gathers these values once for the tenant and calls the function for each row. For each
+  bundled connector of a row, it calls the function again with the check of the row, the pauses of
+  the bundled connector and its latest finished sync. The health rows, the schedule answer and sync
+  now read these statuses. Thus no other code decides a status.
   Section 7.4 of the management spec gives the rules. A result for an older `resourceVersion` never
   sets the status. The reason of a failed check is cut to 1000 characters.
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,

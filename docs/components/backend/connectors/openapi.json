@@ -332,7 +332,7 @@
               },
               {
                 "$ref": "#/components/schemas/Status",
-                "description": "The status of the instance this row belongs to, as the instance list shows it. A bundled\nconnector shows the status of its main instance. Absent when it cannot be read."
+                "description": "The status of the connector of this row. A bundled connector has a status of its own.\nAbsent when it cannot be read."
               }
             ]
           },

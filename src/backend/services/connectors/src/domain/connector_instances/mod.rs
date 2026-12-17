@@ -22,6 +22,7 @@ use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
 use model::SourceId;
 pub(crate) use model::{DisplayName, ManagedBy, Revision};
+pub(crate) use rows::InstanceStatus;
 use store::{ConnectorStore, StoreError, Stored, Write};
 
 const INSTANCE_LIMIT: usize = 20;
@@ -97,17 +98,18 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    rows_of(caller, Some(store)).await
+    rows_of(caller, Some(store), rows::rows).await
 }
 
-pub(crate) async fn statuses(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
-    rows_of(caller, caller.store).await
+pub(crate) async fn statuses(caller: &Caller<'_>) -> Result<Vec<InstanceStatus>, Error> {
+    rows_of(caller, caller.store, rows::statuses).await
 }
 
-async fn rows_of(
+async fn rows_of<T>(
     caller: &Caller<'_>,
     store: Option<&dyn ConnectorStore>,
-) -> Result<Vec<ConnectorInstance>, Error> {
+    build: impl FnOnce(&ConnectorCatalog, Tenant, Vec<Stored>, &rows::Facts<'_>) -> T,
+) -> Result<T, Error> {
     let stored = async {
         match store {
             Some(store) => store.list(caller.tenant).await.map_err(Error::from),
@@ -136,7 +138,7 @@ async fn rows_of(
         cron_workflows: &cron_workflows,
         now: Utc::now(),
     };
-    Ok(rows::rows(caller.catalog, caller.tenant, stored, &facts))
+    Ok(build(caller.catalog, caller.tenant, stored, &facts))
 }
 
 async fn reconcile_runs(caller: &Caller<'_>) -> Vec<Instance> {
