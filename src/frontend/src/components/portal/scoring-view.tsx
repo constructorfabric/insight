@@ -77,7 +77,7 @@ export function ScoringScreen({ person }: { person: string }) {
         error={detail.error}
         hideRank={ownProfile || detail.data?.has_reports === false}
         onOpenRole={(role) => changeSearch({ role })}
-        onBack={() => changeSearch({ focus: undefined })}
+        onBack={ownProfile ? undefined : () => changeSearch({ focus: undefined })}
       />
     );
   }
@@ -236,7 +236,7 @@ export function ScoreDetailView({
   detail: ScoreDetail | undefined;
   pending: boolean;
   error: unknown;
-  onBack: () => void;
+  onBack?: () => void;
   onOpenRole?: (role: string | undefined) => void;
   hideRank?: boolean;
 }) {
@@ -254,10 +254,6 @@ export function ScoreDetailView({
     });
   }
 
-  function back() {
-    onBack();
-  }
-
   if (pending) return <Status labelKey="scoring.loading" />;
   if (isDenied(error)) return <Status labelKey="scoring.cannot_see" />;
   if (error instanceof CustomApiError && error.status === 404) {
@@ -271,9 +267,11 @@ export function ScoreDetailView({
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-      <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
-        ← {t("scoring.all_scores")}
-      </button>
+      {onBack ? (
+        <button type="button" className="self-start text-sm text-muted-foreground" onClick={onBack}>
+          ← {t("scoring.all_scores")}
+        </button>
+      ) : null}
       <h1 className="text-xl font-semibold">
         {t("scoring.person_title", { name: subject.name })}
         {titleRole(detail) ? (
