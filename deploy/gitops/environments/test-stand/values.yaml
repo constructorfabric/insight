@@ -2,7 +2,7 @@
 ## Insight umbrella — test-stand overlay (insight-test.cfabric.org).
 ##
 ## The values file CI passes to `helm upgrade --install` after publishing a
-## new umbrella chart from `main` (constructorfabric/insight#2244). It is
+## new umbrella chart from `main`. It is
 ## also the file a human passes for a manual upgrade — there is no second,
 ## hidden copy anywhere.
 ##
@@ -16,11 +16,6 @@
 ## credentials the operators own, a seeded tenant), and anything this file
 ## says differently from the live release is a change that lands the moment
 ## CI first fires — unreviewed, at merge speed, on a published stand.
-##
-## Every value below was reconciled against the running release's
-## user-supplied values (`helm get values insight -n insight`). Where the
-## originating deployment repo and the live release disagreed, the LIVE
-## value wins and the difference is called out in a comment.
 ##
 ## Verify before changing anything here:
 ##     helm get values insight -n insight -o yaml            # what runs now
@@ -103,11 +98,7 @@ credentials:
 # It is published at /kc by the `keycloak.route` block below — still inside
 # this `keycloak:` key, past the database wiring — which the umbrella renders
 # as an HTTPRoute the RELEASE owns. Not an Ingress: the chart's `ingress` keys
-# are gone, and one written here would be silently ignored. And no longer a
-# manifest applied beside the release either — this directory used to carry
-# manifests/httproute-keycloak.yaml and does not any more. See that block for
-# why the hand-applied copy had to go rather than stay on as a belt-and-braces
-# duplicate.
+# are gone, and one written here would be silently ignored.
 keycloak:
   deploy: true
   # Advertised issuer base — the URL the browser AND the authenticator pod
@@ -136,12 +127,9 @@ keycloak:
   # keycloak.route — the /kc edge, and the ONLY thing that publishes it
   # ───────────────────────────────────────────────────────────────────────
   # The umbrella renders this block as an HTTPRoute owned by the release, so
-  # `helm upgrade` creates it and patches it on every deploy. That is exactly
-  # why the hand-written manifests/httproute-keycloak.yaml this directory used
-  # to carry was DELETED rather than kept alongside as a second copy: two
-  # writers on one object means whoever ran last decides where /kc points, and
-  # neither writer reports the conflict. The old manifest's reasoning did not
-  # disappear with it — it is restated here and in the `route:` keys below.
+  # `helm upgrade` creates it and patches it on every deploy. Two writers on one
+  # object means whoever ran last decides where /kc points, and neither writer
+  # reports the conflict.
   #
   # Keycloak rides the APPLICATION's hostname because it has no DNS record of
   # its own. That is safe only because Gateway API gives the longest matching
@@ -210,10 +198,6 @@ keycloakConfig:
       valueFrom:
         secretKeyRef: {name: insight-seed-persona, key: password}
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  Tenants
-# ═══════════════════════════════════════════════════════════════════════════
-#
 # The one tenant of the stand. The realm keeps the name `insight`, so the
 # issuer is https://insight-test.cfabric.org/kc/realms/insight (scheme and
 # path from keycloak.hostname). `host` must be the host of gateway.route and
@@ -236,9 +220,6 @@ tenants:
       externalIdClaim: idp_sub
       passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  Global
-# ═══════════════════════════════════════════════════════════════════════════
 global:
   insightV3Core:
     deploy: true
@@ -328,10 +309,6 @@ redis:
   # not optional: a Redis the authenticator cannot address means nobody can
   # log in, which is exactly what the smoke gate is there to catch.
   #
-  # docs/components/backend/specs/DESIGN.md states the same contract
-  # ("Redis: Single instance; Sentinel for HA"), and every other environment
-  # in this tree points at a `redis-master` Service.
-  #
   # `-master` selects on the operator's redis-role=master label, so it
   # follows a failover without the client noticing.
   host: redis-master.redis.svc.cluster.local
@@ -347,9 +324,6 @@ redpanda:
   #     -o jsonpath='{range .spec.ports[*]}{.name}={.port}{"\n"}{end}'
   brokers: redpanda.redpanda.svc.cluster.local:9093
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  Ingestion
-# ═══════════════════════════════════════════════════════════════════════════
 ingestion:
   templates:
     # The umbrella's Argo WorkflowTemplates / CronWorkflows. On this stand
@@ -386,10 +360,6 @@ airbyte:
   # this stand. Set it only for a non-standard URL.
   apiUrl: ""
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  Application services
-# ═══════════════════════════════════════════════════════════════════════════
-#
 # No image overrides anywhere in this file, on purpose. Each subchart renders
 # `image.tag | default .Chart.AppVersion`, so a published chart version
 # already names a coherent, tested set of images — which is the whole premise
@@ -418,7 +388,7 @@ gitCliProxy:
       - key: kubernetes.io/metadata.name
         values: [airbyte]
 
-frontend: # the web UI (dashboard)
+frontend:
   replicaCount: 1
   route:
     # Correct, and also the chart's own default: the UI is never published
@@ -426,11 +396,8 @@ frontend: # the web UI (dashboard)
     # this Service, so a second entry point here would bypass the auth edge
     # entirely.
     #
-    # `route`, not `ingress`: the chart grew native Gateway API HTTPRoute
-    # templates, so the edge is expressed in values rather than in manifests
-    # applied beside the release. The `ingress` keys are gone; leaving one
-    # here would be silently ignored, which is the failure mode that keeps
-    # dead keys alive in values files for months.
+    # `route`, not `ingress`: the `ingress` keys are gone; leaving one here
+    # would be silently ignored.
     enabled: false
 
 gateway:
@@ -438,10 +405,8 @@ gateway:
   metrics:
     enabled: true
   route:
-    # The public entry point, and now rendered BY THE CHART. This replaces the
-    # pair of HTTPRoute manifests this directory used to carry: the umbrella
-    # gained native Gateway API templates, so the release owns the routes, and
-    # a hand-applied copy beside it would be a second writer on one object.
+    # The public entry point, rendered BY THE CHART. A hand-applied copy beside
+    # it would be a second writer on one object.
     #
     # `host` must be the host of the tenant in `tenants` above. The chart
     # refuses a tenant host that no route serves.
@@ -484,12 +449,6 @@ authenticator:
   # alone — no role check, and it resolves an email regardless of tenant. On
   # a stand reachable from the internet that is a standing impersonation
   # primitive available to anyone who can complete a login.
-  #
-  # Changing it to false is a behaviour change to a published stand and does
-  # not belong in the change that introduces this environment; it is filed as
-  # a follow-up. If the smoke suite ends up depending on this flag to reach
-  # multiple personas, that dependency must be stated out loud rather than
-  # inherited quietly.
   overrideEnabled: true
 
   # Origins accepted for state-changing requests. Exactly the public origin —
@@ -532,14 +491,7 @@ authenticator:
     #   --set-string authenticator.oidc.clientSecret="$(kubectl -n insight \
     #       get secret insight-oidc -o jsonpath='{.data.client-secret}' \
     #       | base64 -d)"
-    #
-    # Reading it out of the cluster rather than out of a GitHub secret is
-    # deliberate: the cluster copy is the one the realm was configured with,
-    # so there is exactly one source of truth and no second copy to rotate.
-    # It costs the CI credential a `get` on this one Secret. If that grant is
-    # unacceptable, the alternative is a value in the `insight-test-stand`
-    # GitHub environment — but then rotating the realm's client secret means
-    # rotating two places, and forgetting one breaks login silently.
+    # It costs the CI credential a `get` on this one Secret.
     clientSecret: ""
 
     # `openid` alone is correct. The tenant realm gives the
