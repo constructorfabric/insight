@@ -240,3 +240,18 @@ def test_the_sync_user_may_create_and_drop_tables_in_the_destination_database(
         f"ON `{granted}`.* TO `sync_fixture`"
     )
     assert expected in statements, f"should grant the destination database {granted!r}"
+
+
+@pytest.mark.parametrize("cluster", [True, False], ids=["cluster", "standalone"])
+def test_the_sync_user_may_sync_replicas_of_dbt_tables_only_in_cluster_mode(tmp_path: Path, cluster: bool) -> None:
+    result, statements = _provision_with_memory_metrics(tmp_path, "", cluster=cluster, total="12345")
+
+    assert result.returncode == 0, result.stderr
+    granted = [statement for statement in statements if "SYSTEM SYNC REPLICA" in statement]
+    if cluster:
+        assert granted == [
+            f"GRANT SYSTEM SYNC REPLICA ON `{target}`.* TO `sync_fixture`"
+            for target in ("staging", "silver", "identity", "insight")
+        ]
+    else:
+        assert granted == []
