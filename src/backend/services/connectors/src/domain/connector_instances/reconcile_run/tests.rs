@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::{RunError, start};
+use super::{RunError, instances_with_runs, start};
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::infra::instance_stub::{InstanceStub, RECONCILE_ACCOUNT};
 
@@ -9,6 +9,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 
 const TENANT: &str = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f";
 const KEY: &str = "9df6d4da4e9c9141d4f6";
+const OTHER_TENANT: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 
 #[tokio::test]
 async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
@@ -66,5 +67,47 @@ async fn no_free_sync_action_slot_submits_no_run() -> R {
 
     assert!(matches!(result, Err(RunError::Busy)), "{result:?}");
     assert_eq!(stub.workflows().await, Vec::<Value>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_runs_of_a_tenant_name_only_the_instances_that_the_api_started_for_it() -> R {
+    let stub = InstanceStub::start().await?;
+    let tenant = Tenant::parse_label(TENANT).ok_or("tenant")?;
+    let other = Tenant::parse_label(OTHER_TENANT).ok_or("other tenant")?;
+    let slots = Semaphore::new(1);
+    start(
+        &stub.cluster(),
+        &slots,
+        tenant,
+        &Instance::parse("jira", "main")?,
+    )
+    .await?;
+    start(
+        &stub.cluster(),
+        &slots,
+        other,
+        &Instance::parse("github", "shared")?,
+    )
+    .await?;
+    stub.put_workflow(json!({
+        "metadata": {
+            "name": "zoom-sync-manual-1",
+            "labels": {
+                "insight.cyberfabric.com/tenant": TENANT,
+                "insight.cyberfabric.com/connector": "zoom",
+                "insight.cyberfabric.com/source-id": "zoom-main",
+            }
+        }
+    }))
+    .await;
+
+    let runs = instances_with_runs(&stub.cluster(), tenant).await?;
+
+    let named: Vec<(&str, &str)> = runs
+        .iter()
+        .map(|run| (run.connector(), run.source_id()))
+        .collect();
+    assert_eq!(named, [("jira", "main")]);
     Ok(())
 }

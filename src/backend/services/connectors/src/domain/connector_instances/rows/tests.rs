@@ -148,7 +148,7 @@ fn a_saved_instance_shows_only_the_result_of_its_current_revision() -> R {
         .map(|(source_id, _, _)| github(&catalog, source_id, TOKEN))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let rows = rows(&catalog, owner, stored, &[], &results);
+    let rows = rows(&catalog, owner, stored, &[], &results, &[]);
 
     for (source_id, state, reason) in cases {
         let row = find(&rows, "github", source_id).ok_or(source_id)?;
@@ -170,6 +170,7 @@ fn a_result_of_another_tenant_never_sets_the_state() -> R {
         vec![github(&catalog, "shared", TOKEN)?],
         &[],
         &results,
+        &[],
     );
 
     let row = find(&rows, "github", "shared").ok_or("row")?;
@@ -227,7 +228,7 @@ fn only_a_sync_that_ended_after_the_passed_check_makes_a_saved_instance_fail() -
         results.push(result(owner, source_id, REVISION, RunOutcome::Configured)?);
     }
 
-    let rows = rows(&catalog, owner, stored, &health, &results);
+    let rows = rows(&catalog, owner, stored, &health, &results, &[]);
 
     for (source_id, _, _, state, reason) in cases {
         let row = find(&rows, "github", source_id).ok_or(source_id)?;
@@ -265,7 +266,7 @@ fn a_reported_reason_is_cut_to_1000_characters_and_never_blank() -> R {
         github(&catalog, "blank", TOKEN)?,
     ];
 
-    let rows = rows(&catalog, owner, stored, &[], &results);
+    let rows = rows(&catalog, owner, stored, &[], &results, &[]);
 
     let long_reason = find(&rows, "github", "long")
         .and_then(|row| row.reason.as_deref())
@@ -289,6 +290,7 @@ fn a_row_shows_plain_values_and_only_whether_each_secret_is_set() -> R {
         &catalog,
         owner,
         vec![github(&catalog, "github-example", TOKEN)?],
+        &[],
         &[],
         &[],
     );
@@ -322,6 +324,7 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
         vec![github(&catalog, "github-example", TOKEN)?],
         &health,
         &[],
+        &[],
     );
 
     let names: Vec<(&str, &str)> = rows
@@ -345,5 +348,32 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
         find(&rows, "zoom", "zoom-main").ok_or("zoom")?.bundled,
         ["zoom-joined"]
     );
+    Ok(())
+}
+
+#[test]
+fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
+    let catalog = load(false)?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let health = [
+        summary(
+            owner,
+            "github",
+            "deleted",
+            true,
+            Some(SyncStatus::Succeeded),
+        ),
+        summary(owner, "jira", "jira-main", true, None),
+        summary(other, "github", "deleted", true, None),
+    ];
+    let api_runs = [Instance::parse("github", "deleted")?];
+
+    let rows = rows(&catalog, owner, Vec::new(), &health, &[], &api_runs);
+
+    let names: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.connector.as_str(), row.source_id.as_str()))
+        .collect();
+    assert_eq!(names, [("jira", "jira-main")]);
     Ok(())
 }

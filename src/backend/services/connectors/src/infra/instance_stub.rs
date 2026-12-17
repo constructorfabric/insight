@@ -61,7 +61,10 @@ impl InstanceStub {
                 &format!("{argo}/cronworkflows/{{name}}"),
                 get(reconcile_loop),
             )
-            .route(&format!("{argo}/workflows"), axum::routing::post(submit))
+            .route(
+                &format!("{argo}/workflows"),
+                get(list_workflows).post(submit),
+            )
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let config = kube::Config::new(format!("http://{}", listener.local_addr()?).parse()?);
@@ -102,6 +105,10 @@ impl InstanceStub {
 
     pub(crate) async fn workflows(&self) -> Vec<Value> {
         self.state.lock().await.workflows.clone()
+    }
+
+    pub(crate) async fn put_workflow(&self, workflow: Value) {
+        self.state.lock().await.workflows.push(workflow);
     }
 
     pub(crate) async fn refuse_workflows(&self) {
@@ -229,6 +236,23 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
         "spec": {"schedules": ["*/15 * * * *"], "workflowSpec": {"serviceAccountName": RECONCILE_ACCOUNT}}
     }))
     .into_response()
+}
+
+async fn list_workflows(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Query(query): Query<ListQuery>,
+) -> Json<Value> {
+    let state = state.lock().await;
+    let selector = query.label_selector.unwrap_or_default();
+    let items: Vec<Value> = state
+        .workflows
+        .iter()
+        .filter(|workflow| selected(workflow, &selector))
+        .cloned()
+        .collect();
+    Json(
+        json!({"apiVersion": "argoproj.io/v1alpha1", "kind": "WorkflowList", "metadata": {}, "items": items}),
+    )
 }
 
 async fn submit(

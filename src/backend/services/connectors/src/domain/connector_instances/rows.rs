@@ -8,7 +8,7 @@ use super::reason::Reason;
 use super::store::Stored;
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{ConnectorSummary, RunOutcome, RunResult, SyncStatus};
-use crate::domain::connector_schedules::Tenant;
+use crate::domain::connector_schedules::{Instance, Tenant};
 
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
@@ -16,6 +16,7 @@ pub(crate) fn rows(
     stored: Vec<Stored>,
     health: &[ConnectorSummary],
     results: &[RunResult],
+    api_runs: &[Instance],
 ) -> Vec<ConnectorInstance> {
     let tenant = tenant.to_string();
     let health: Vec<&ConnectorSummary> = health
@@ -55,6 +56,13 @@ pub(crate) fn rows(
                 row.connector == summary.instance.connector
                     && row.source_id == summary.instance.source_id
             })
+        })
+        // INVARIANT: the service starts a run only for an instance that it manages, so a run
+        // without a Secret marks an instance that the API deleted.
+        .filter(|summary| {
+            !api_runs
+                .iter()
+                .any(|run| run.matches(&summary.instance.connector, &summary.instance.source_id))
         })
         .map(|summary| operator_row(catalog, summary))
         .collect();

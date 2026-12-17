@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use kube::api::{DynamicObject, PostParams};
+use kube::api::{DynamicObject, ListParams, PostParams};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -13,6 +13,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const TEMPLATE: &str = "reconcile-instance";
 const RETENTION_SECS: u64 = 86_400;
 const CONTROLLER: &str = "workflows.argoproj.io/controller-instanceid";
+const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
+const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
+const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {
@@ -66,6 +69,33 @@ pub(crate) async fn start(
     Ok(created.metadata.name.unwrap_or_default())
 }
 
+pub(crate) async fn instances_with_runs(
+    cluster: &Cluster,
+    tenant: Tenant,
+) -> Result<Vec<Instance>, RunError> {
+    let Some(api) = observer::workflow_api(cluster) else {
+        return Ok(Vec::new());
+    };
+    let params = ListParams::default().labels(&format!("{TENANT_LABEL}={tenant}"));
+    let runs = tokio::time::timeout(CALL_TIMEOUT, api.list_metadata(&params)).await??;
+    Ok(runs
+        .items
+        .iter()
+        .filter_map(|run| {
+            let labels = run.metadata.labels.as_ref()?;
+            let instance =
+                Instance::parse(labels.get(CONNECTOR_LABEL)?, labels.get(SOURCE_ID_LABEL)?).ok()?;
+            let name = run.metadata.name.as_deref()?;
+            name.starts_with(&run_prefix(tenant, &instance))
+                .then_some(instance)
+        })
+        .collect())
+}
+
+fn run_prefix(tenant: Tenant, instance: &Instance) -> String {
+    format!("reconcile-{}-", instance.key(tenant))
+}
+
 fn workflow(
     tenant: Tenant,
     instance: &Instance,
@@ -73,14 +103,14 @@ fn workflow(
     controller: Option<&str>,
 ) -> Result<DynamicObject, serde_json::Error> {
     let name = format!(
-        "reconcile-{}-{}",
-        instance.key(tenant),
+        "{}{}",
+        run_prefix(tenant, instance),
         Uuid::now_v7().simple()
     );
     let mut labels = json!({
-        "insight.cyberfabric.com/tenant": tenant.to_string(),
-        "insight.cyberfabric.com/connector": instance.connector(),
-        "insight.cyberfabric.com/source-id": instance.source_id(),
+        TENANT_LABEL: tenant.to_string(),
+        CONNECTOR_LABEL: instance.connector(),
+        SOURCE_ID_LABEL: instance.source_id(),
     });
     if let Some(controller) = controller {
         labels[CONTROLLER] = json!(controller);
