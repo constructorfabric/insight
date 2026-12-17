@@ -1,0 +1,95 @@
+{{/*
+==============================================================================
+ Tenant delete (#4390)
+==============================================================================
+
+A hook Job that counts, or with tenantDelete.apply deletes, the ClickHouse and
+MariaDB rows of tenantDelete.tenantId (src/ingestion/scripts/tenant_delete.py
+in the toolbox image). It renders only while tenantDelete.tenantId is set, and
+runs after the ClickHouse migrations on each install and upgrade.
+
+The script refuses (exit 2, the upgrade fails) a tenant that is not in the
+chart, not suspended, or in an install with more than one tenant. Read the
+report in the log of the Job pod: the pod stays after success.
+Runbook: "Delete the data of a tenant" in deploy/gitops/README.md.
+*/}}
+{{- with .Values.tenantDelete }}
+{{- if .tenantId }}
+{{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" .tenantId) }}
+{{- fail (printf "tenantDelete.tenantId must be a lowercase UUID, got %q." .tenantId) }}
+{{- end }}
+{{- if not $.Values.ingestion.toolboxImage }}
+{{- fail "tenantDelete needs ingestion.toolboxImage: the image ships the delete script." }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "insight.fullname" $ }}-tenant-delete
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "300"
+    helm.sh/hook-delete-policy: before-hook-creation
+  labels:
+    {{- include "insight.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: tenant-delete
+    insight.cyberfabric.com/tenant: {{ .tenantId | quote }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 7200
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "insight.fullname" $ }}-tenant-delete
+        app.kubernetes.io/component: tenant-delete
+        insight.cyberfabric.com/tenant: {{ .tenantId | quote }}
+    spec:
+      enableServiceLinks: false
+      restartPolicy: Never
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tenant-delete
+          image: {{ $.Values.ingestion.toolboxImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [python3, /ingestion/scripts/tenant_delete.py]
+          args:
+            - --tenant
+            - {{ .tenantId | quote }}
+            {{- if .apply }}
+            - --apply
+            {{- end }}
+          env:
+            - name: INSIGHT_TENANTS
+              value: {{ include "insight.knownTenants" $ | quote }}
+            - name: INSIGHT_SUSPENDED_TENANTS
+              value: {{ include "insight.suspendedTenants" $ | quote }}
+            - name: CLICKHOUSE_URL
+              value: {{ include "insight.clickhouse.url" $ | quote }}
+            - name: CLICKHOUSE_CLUSTER_MODE
+              value: {{ include "insight.clickhouse.clusterMode" $ | quote }}
+            - name: CLICKHOUSE_USER
+              value: {{ required "clickhouse.username is required" $.Values.clickhouse.username | quote }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "clickhouse.passwordSecret.name is required" $.Values.clickhouse.passwordSecret.name | quote }}
+                  key: {{ required "clickhouse.passwordSecret.key is required" $.Values.clickhouse.passwordSecret.key | quote }}
+            - name: MARIADB_HOST
+              value: {{ include "insight.mariadb.host" $ | quote }}
+            - name: MARIADB_PORT
+              value: {{ include "insight.mariadb.port" $ | quote }}
+            - name: MARIADB_USER
+              value: root
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: insight-db-creds
+                  key: mariadb-root-password
+{{- end }}
+{{- end }}

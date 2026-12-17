@@ -520,6 +520,62 @@ To resume, set `suspended: false` or remove the key, and deploy. The
 users sign in again. The schedules run again, unless a schedule has its
 own pause.
 
+### Delete the data of a tenant
+
+The tenant delete removes every ClickHouse and MariaDB row of one tenant
+(#4390). It keeps no export. Do not run it on a tenant that you want to
+resume: the data does not come back.
+
+The delete refuses to run, and changes nothing, when:
+
+- the tenant is not in `tenants`, or it is not `suspended: true`;
+- the install has more than one tenant (the install tenant and each
+  `tenants[].tenantId`). insight-v3-core keeps no tenant on its rows
+  (#4379), so the delete cannot separate the tenants.
+
+The delete does not change a relation with no tenant column: the
+`insight_v3` tables, `insight_datasets` and `presentation` (`class:
+blocker` in `src/ingestion/config/tenant-stores.yaml`). The report lists
+each one that holds rows under "Kept". insight-v3-core adds built-in
+scoring rows on each install, so these tables are seldom empty.
+
+Do these steps:
+
+1. Suspend the tenant (see "Suspend a tenant") and deploy.
+2. Set `tenantDelete.tenantId` to the UUID of the tenant and deploy.
+   A hook Job counts the rows and deletes nothing.
+3. Read the report in the log of the Job pod:
+   `kubectl logs job/<release>-tenant-delete`. It lists each relation
+   with rows of the tenant, and a total for each database.
+4. Wait until no sync workflow of the tenant runs (`kubectl get workflows`).
+   A sync that runs can write rows during the delete.
+5. Set `tenantDelete.apply: true` and deploy. The Job deletes the rows
+   and prints the same report with the deleted counts.
+6. Remove `tenantDelete` and the tenant from `tenants`, and deploy.
+
+What the delete does, for each relation in the catalogue:
+
+- `tenant` and `builtin`: delete the rows of the tenant. A `builtin` row
+  with no tenant stays.
+- `child`: delete the rows whose parent row is a row of the tenant.
+- `transient` (`dbt_test__audit`): drop the table. The next data quality
+  run makes it again.
+- `install` and `external`: no change. The Keycloak realm, the Airbyte
+  objects, the CronWorkflows and the Redis keys of the tenant stay.
+
+The reconcile loop writes no history rows for a suspended tenant. After the
+delete, the Job counts the rows of the tenant in each table again. This
+includes the tables that were empty at the first count. The Job deletes
+the rows that arrived late. It fails when rows of the tenant stay.
+
+All MariaDB deletes are one transaction. ClickHouse deletes are mutations
+that wait for every replica. If the Job fails, examine the log and deploy
+again: a second run deletes only the rows that are left. A run with no
+rows to delete reports 0.
+
+A refused or failed Job fails the upgrade hook. Read the reason in the
+log of the Job pod.
+
 ### Move a one-realm install to tenants
 
 Do these steps in one change. If you skip one, the upgrade hook fails or
