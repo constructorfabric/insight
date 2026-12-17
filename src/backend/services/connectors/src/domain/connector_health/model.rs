@@ -28,6 +28,8 @@ impl SyncStatus {
         }
     }
 
+    pub(crate) const FINISHED: [Self; 3] = [Self::Succeeded, Self::Failed, Self::Incomplete];
+
     pub(crate) const TERMINAL: [Self; 4] = [
         Self::Succeeded,
         Self::Failed,

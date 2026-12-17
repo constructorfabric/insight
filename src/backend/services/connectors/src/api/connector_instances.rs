@@ -327,6 +327,7 @@ fn caller<'a>(
         store,
         catalog,
         ledger,
+        db: &state.db,
         cluster: &state.cluster,
         slots: &state.schedule_slots,
     })
@@ -465,6 +466,10 @@ fn domain_error(error: Error) -> CanonicalError {
                 return refusal;
             }
             tracing::error!(%error, "Connector health read for the instance list did not complete.");
+            unavailable()
+        }
+        Error::Pauses(error) => {
+            tracing::error!(%error, "Schedule pause read for the instance list did not complete.");
             unavailable()
         }
     }

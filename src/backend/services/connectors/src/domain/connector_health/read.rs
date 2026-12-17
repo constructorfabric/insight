@@ -103,6 +103,22 @@ static LAST_SYNC_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+static LAST_FINISHED_SQL: LazyLock<String> = LazyLock::new(|| {
+    let finished = SyncStatus::FINISHED
+        .iter()
+        .map(|status| format!("'{}'", status.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {INSTANCE_COLUMNS}, argMax(status, ord) AS finished_status \
+         FROM (SELECT {INSTANCE_COLUMNS}, status, {order} AS ord \
+               FROM {TABLE} WHERE event = '{SYNC_COMPLETED}' AND status IN ({finished})) \
+         GROUP BY {INSTANCE_COLUMNS} \
+         ORDER BY {INSTANCE_COLUMNS} LIMIT ?",
+        order = *ROW_ORDER
+    )
+});
+
 static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT DISTINCT {INSTANCE_COLUMNS}, schedules, schedule_timezone, schedule_origin, schedule_suspended \
@@ -204,6 +220,14 @@ struct HistoryRow {
     duration_ms: Option<u64>,
     #[serde(rename = "resolved_records_reported")]
     records_reported: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, clickhouse::Row)]
+struct FinishedRow {
+    connector: String,
+    insight_tenant_id: String,
+    source_id: String,
+    finished_status: String,
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -340,6 +364,32 @@ pub(crate) async fn read_results(
     Ok(rows
         .into_iter()
         .filter_map(RunResultRow::into_result)
+        .collect())
+}
+
+pub(crate) async fn read_finished(
+    tenant: Scoped<'_>,
+) -> Result<HashMap<InstanceKey, SyncStatus>, insight_clickhouse::Error> {
+    let rows = match tenant
+        .query(&LAST_FINISHED_SQL)?
+        .bind(SYNC_ROW_LIMIT)
+        .fetch_all::<FinishedRow>()
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if absent_ledger(&error) => return Ok(HashMap::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let key = InstanceKey {
+                connector: row.connector,
+                tenant_id: row.insight_tenant_id,
+                source_id: row.source_id,
+            };
+            (key, SyncStatus::parse(&row.finished_status))
+        })
         .collect())
 }
 
@@ -491,9 +541,10 @@ mod guards {
         include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
     const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
-    fn statements() -> [(&'static str, &'static str); 7] {
+    fn statements() -> [(&'static str, &'static str); 8] {
         [
             ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
+            ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
             ("SEALED_TICK_SQL", SEALED_TICK_SQL.as_str()),
             ("READ_INTERVAL_SQL", READ_INTERVAL_SQL.as_str()),
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
@@ -571,6 +622,7 @@ mod guards {
     fn every_read_of_tenant_rows_is_one_the_tenant_scope_can_bind() {
         for (name, sql) in [
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
+            ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
             ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
             ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
             ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),

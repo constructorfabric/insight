@@ -22,6 +22,7 @@ use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
 pub(crate) use instance::{Instance, SLUG_MAX_CHARS, SLUG_PATTERN, Tenant, is_slug};
 use resources::{ResourcePatch, ResourceState, Resources};
+pub(crate) use suspension::Pauses;
 use validation::Crons;
 
 #[derive(Debug, thiserror::Error)]
@@ -143,6 +144,14 @@ pub(crate) async fn is_paused(
     Ok(suspension::read(db, cluster, tenant, instance)
         .await?
         .expected())
+}
+
+pub(crate) async fn pauses(
+    db: &DatabaseConnection,
+    cluster: &Cluster,
+    tenant: Tenant,
+) -> Result<Pauses, Error> {
+    suspension::read_tenant(db, cluster, tenant).await
 }
 
 pub(crate) async fn get(

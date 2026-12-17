@@ -1,40 +1,44 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 
-use super::dto::{ConnectorInstance, InstanceState, SecretFieldState};
-use super::model::{ManagedBy, State};
-use super::reason::Reason;
+use super::dto::{ConnectorInstance, SecretFieldState};
+use super::model::ManagedBy;
 use super::reconcile_run::TENANT_LABEL;
 use super::store::Stored;
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
-use crate::domain::connector_health::{ConnectorSummary, RunOutcome, RunResult, SyncStatus};
-use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_health::{ConnectorSummary, InstanceKey, RunResult, SyncStatus};
+use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
+use crate::domain::connector_status::{Check, Part, Status, status};
 
 const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
+
+#[derive(Debug)]
+pub(crate) struct Facts<'a> {
+    pub(crate) health: &'a [ConnectorSummary],
+    pub(crate) finished: &'a HashMap<InstanceKey, SyncStatus>,
+    pub(crate) results: &'a [RunResult],
+    pub(crate) pauses: &'a Pauses,
+    pub(crate) runs: &'a [Instance],
+    pub(crate) cron_workflows: &'a [ObjectMeta],
+    pub(crate) now: DateTime<Utc>,
+}
 
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
     tenant: Tenant,
     stored: Vec<Stored>,
-    health: &[ConnectorSummary],
-    results: &[RunResult],
-    runs: &[Instance],
-    cron_workflows: &[ObjectMeta],
+    facts: &Facts<'_>,
 ) -> Vec<ConnectorInstance> {
     let tenant_id = tenant.to_string();
-    let health: Vec<&ConnectorSummary> = health
+    let health: Vec<&ConnectorSummary> = facts
+        .health
         .iter()
         .filter(|summary| summary.instance.tenant_id == tenant_id)
         .collect();
-    let summary_of = |connector: &str, source_id: &str| {
-        health.iter().copied().find(|summary| {
-            summary.instance.connector == connector && summary.instance.source_id == source_id
-        })
-    };
     let result_of = |stored: &Stored| {
-        results.iter().find(|result| {
+        facts.results.iter().find(|result| {
             result.instance.tenant_id == tenant_id
                 && result.revision == stored.revision.as_str()
                 && stored
@@ -43,23 +47,44 @@ pub(crate) fn rows(
         })
     };
     let applied = |stored: &Stored| {
-        sync_label(cron_workflows, tenant, &stored.instance, REVISION_LABEL)
-            == Some(stored.revision.as_str())
+        sync_label(
+            facts.cron_workflows,
+            tenant,
+            &stored.instance,
+            REVISION_LABEL,
+        ) == Some(stored.revision.as_str())
     };
     let made_by_api = |connector: &str, source_id: &str| {
-        runs.iter().any(|run| run.matches(connector, source_id))
+        facts
+            .runs
+            .iter()
+            .any(|run| run.matches(connector, source_id))
             || Instance::parse(connector, source_id).is_ok_and(|instance| {
-                sync_label(cron_workflows, tenant, &instance, ManagedBy::LABEL)
+                sync_label(facts.cron_workflows, tenant, &instance, ManagedBy::LABEL)
                     == Some(ManagedBy::API_LABEL)
             })
+    };
+    let status_of = |connector: &str, source_id: &str, check: Check<'_>| {
+        let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
+        status(
+            check,
+            &facts.pauses.of(connector, source_id),
+            &parts,
+            facts.now,
+        )
     };
 
     let mut rows: Vec<ConnectorInstance> = stored
         .into_iter()
         .map(|stored| {
-            let summary = summary_of(stored.instance.connector(), stored.instance.source_id());
-            let state = saved_state(result_of(&stored), applied(&stored), summary);
-            secret_row(catalog, stored, state)
+            let outcome = result_of(&stored).map(|result| &result.outcome);
+            let check = Check::of(outcome, applied(&stored), saved_at(&stored));
+            let status = status_of(
+                stored.instance.connector(),
+                stored.instance.source_id(),
+                check,
+            );
+            secret_row(catalog, stored, status)
         })
         .collect();
     let operator_rows: Vec<ConnectorInstance> = health
@@ -74,13 +99,57 @@ pub(crate) fn rows(
             })
         })
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
-        .map(|summary| operator_row(catalog, summary))
+        .map(|summary| {
+            let instance = &summary.instance;
+            let status = status_of(&instance.connector, &instance.source_id, Check::Passed);
+            operator_row(catalog, summary, status)
+        })
         .collect();
     rows.extend(operator_rows);
     rows.sort_by(|left, right| {
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
     });
     rows
+}
+
+fn parts<'a>(
+    catalog: &'a ConnectorCatalog,
+    tenant_id: &str,
+    connector: &'a str,
+    source_id: &str,
+    finished: &HashMap<InstanceKey, SyncStatus>,
+) -> Vec<Part<'a>> {
+    let entry = catalog.entry(connector);
+    let main = (
+        connector,
+        entry.map_or(connector, |entry| entry.title.as_str()),
+    );
+    // shortcut: the catalog has no title for a bundled connector, so its name stands in. Serve its title from the catalog when the admin needs it.
+    let bundled = entry
+        .into_iter()
+        .flat_map(|entry| &entry.bundled_connectors)
+        .map(|name| (name.as_str(), name.as_str()));
+    std::iter::once(main)
+        .chain(bundled)
+        .map(|(name, title)| Part {
+            title,
+            last_finished: finished
+                .get(&InstanceKey {
+                    connector: name.to_owned(),
+                    tenant_id: tenant_id.to_owned(),
+                    source_id: source_id.to_owned(),
+                })
+                .copied(),
+        })
+        .collect()
+}
+
+fn saved_at(stored: &Stored) -> DateTime<Utc> {
+    // INVARIANT: Kubernetes always sets creationTimestamp, so the fallback never shows a check as running without end.
+    stored
+        .updated_at
+        .or(stored.created_at)
+        .unwrap_or(DateTime::UNIX_EPOCH)
 }
 
 fn sync_label<'a>(
@@ -101,13 +170,19 @@ fn sync_label<'a>(
     labels.get(key).map(String::as_str)
 }
 
-pub(crate) fn pending(catalog: &ConnectorCatalog, stored: Stored) -> ConnectorInstance {
-    secret_row(catalog, stored, State::Pending)
+pub(crate) fn written(
+    catalog: &ConnectorCatalog,
+    stored: Stored,
+    now: DateTime<Utc>,
+) -> ConnectorInstance {
+    let check = Check::Waiting {
+        saved_at: saved_at(&stored),
+    };
+    secret_row(catalog, stored, status(check, &[], &[], now))
 }
 
-fn secret_row(catalog: &ConnectorCatalog, stored: Stored, state: State) -> ConnectorInstance {
+fn secret_row(catalog: &ConnectorCatalog, stored: Stored, status: Status) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
-    let (state, reason) = dto_state(state);
     let read_only = read_only(stored.managed_by, entry);
     ConnectorInstance {
         connector: stored.instance.connector().to_owned(),
@@ -128,8 +203,7 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, state: State) -> Conne
         bundled: entry
             .map(|entry| entry.bundled_connectors.clone())
             .unwrap_or_default(),
-        state,
-        reason,
+        status,
         created_by: stored.created_by,
         created_at: stored.created_at.map(stamp),
         updated_by: stored.updated_by,
@@ -141,9 +215,12 @@ pub(super) fn read_only(managed_by: ManagedBy, entry: Option<&CatalogEntry>) -> 
     managed_by == ManagedBy::Operator || !entry.is_some_and(|entry| entry.ui_supported)
 }
 
-fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> ConnectorInstance {
+fn operator_row(
+    catalog: &ConnectorCatalog,
+    summary: &ConnectorSummary,
+    status: Status,
+) -> ConnectorInstance {
     let instance = &summary.instance;
-    let (state, reason) = dto_state(sync_state(summary));
     ConnectorInstance {
         connector: instance.connector.clone(),
         source_id: instance.source_id.clone(),
@@ -157,54 +234,11 @@ fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> Conne
             .entry(&instance.connector)
             .map(|entry| entry.bundled_connectors.clone())
             .unwrap_or_default(),
-        state,
-        reason,
+        status,
         created_by: None,
         created_at: None,
         updated_by: None,
         updated_at: None,
-    }
-}
-
-fn saved_state(
-    result: Option<&RunResult>,
-    applied: bool,
-    summary: Option<&ConnectorSummary>,
-) -> State {
-    match result.map(|result| &result.outcome) {
-        Some(RunOutcome::CheckFailed { reason }) => State::Failing(Reason::reported(reason)),
-        None if !applied => State::Pending,
-        Some(RunOutcome::Configured) | None => summary.map_or(State::Configured, sync_state),
-    }
-}
-
-fn sync_state(summary: &ConnectorSummary) -> State {
-    summary
-        .last_sync
-        .as_ref()
-        .and_then(|sync| failure(sync.status))
-        .map_or(State::Configured, |sentence| {
-            State::Failing(Reason::fixed(sentence))
-        })
-}
-
-fn failure(status: SyncStatus) -> Option<&'static str> {
-    match status {
-        SyncStatus::Failed => Some("The last sync failed."),
-        SyncStatus::Incomplete => Some("The last sync did not finish."),
-        SyncStatus::Pending
-        | SyncStatus::Running
-        | SyncStatus::Succeeded
-        | SyncStatus::Cancelled
-        | SyncStatus::Unknown => None,
-    }
-}
-
-fn dto_state(state: State) -> (InstanceState, Option<String>) {
-    match state {
-        State::Pending => (InstanceState::Pending, None),
-        State::Configured => (InstanceState::Configured, None),
-        State::Failing(reason) => (InstanceState::Failing, Some(reason.as_str().to_owned())),
     }
 }
 

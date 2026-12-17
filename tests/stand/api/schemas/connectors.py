@@ -56,12 +56,6 @@ class IngestionPoint(BaseModel):
     rows: int = Field(..., ge=0)
 
 
-class InstanceState(StrEnum):
-    pending = 'pending'
-    configured = 'configured'
-    failing = 'failing'
-
-
 class ItemType(StrEnum):
     string = 'string'
     integer = 'integer'
@@ -90,6 +84,16 @@ class PatchRequest(BaseModel):
     )
     display_name: str | None = None
     fields: dict[str, Any] | None = None
+
+
+class PauseCause(StrEnum):
+    """
+    `admin`: an admin paused the schedule and can resume it. `operator`: the operator suspended the
+    tenant. `upgrade`: an upgrade paused the schedule, and the pause ends without an action.
+    """
+    operator = 'operator'
+    upgrade = 'upgrade'
+    admin = 'admin'
 
 
 class PendingReason(StrEnum):
@@ -187,6 +191,59 @@ class Series(StrEnum):
     total = 'total'
 
 
+class State(StrEnum):
+    checking = 'checking'
+
+
+class Status1(BaseModel):
+    """
+    No connection check result exists yet for the saved settings.
+    """
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State
+
+
+class State1(StrEnum):
+    working = 'working'
+
+
+class Status2(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State1
+
+
+class State2(StrEnum):
+    failing = 'failing'
+
+
+class Status3(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reason: str = Field(..., description='A plain sentence for the admin. Never holds a secret value.')
+    state: State2
+
+
+class State3(StrEnum):
+    paused = 'paused'
+
+
+class Status4(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cause: PauseCause
+    state: State3
+
+
+class Status(RootModel[Status1 | Status2 | Status3 | Status4]):
+    root: Status1 | Status2 | Status3 | Status4
+
+
 class SuspensionRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -264,11 +321,10 @@ class ConnectorInstance(BaseModel):
     fields: dict[str, Any] = Field(..., description='The plain catalog fields with their values.')
     managed_by: ManagedBy
     read_only: bool = Field(..., description='True for an instance that only an operator can change.')
-    reason: str | None = Field(None, description='Why the instance is failing. Never holds a secret value.')
     revision: str | None = Field(None, description='The Secret `resourceVersion`, also sent as the `ETag`. Absent for an operator instance.')
     secret_fields: dict[str, SecretFieldState]
     source_id: str
-    state: InstanceState
+    status: Status
     updated_at: str | None = None
     updated_by: str | None = None
 

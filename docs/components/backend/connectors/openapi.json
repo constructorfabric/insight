@@ -420,13 +420,6 @@
             "description": "True for an instance that only an operator can change.",
             "type": "boolean"
           },
-          "reason": {
-            "description": "Why the instance is failing. Never holds a secret value.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "revision": {
             "description": "The Secret `resourceVersion`, also sent as the `ETag`. Absent for an operator instance.",
             "type": [
@@ -446,8 +439,8 @@
           "source_id": {
             "type": "string"
           },
-          "state": {
-            "$ref": "#/components/schemas/InstanceState"
+          "status": {
+            "$ref": "#/components/schemas/Status"
           },
           "updated_at": {
             "type": [
@@ -471,7 +464,7 @@
           "fields",
           "secret_fields",
           "bundled",
-          "state"
+          "status"
         ],
         "type": "object"
       },
@@ -659,14 +652,6 @@
         ],
         "type": "object"
       },
-      "InstanceState": {
-        "enum": [
-          "pending",
-          "configured",
-          "failing"
-        ],
-        "type": "string"
-      },
       "ItemType": {
         "enum": [
           "string",
@@ -785,6 +770,15 @@
           }
         },
         "type": "object"
+      },
+      "PauseCause": {
+        "description": "`admin`: an admin paused the schedule and can resume it. `operator`: the operator suspended the\ntenant. `upgrade`: an upgrade paused the schedule, and the pause ends without an action.",
+        "enum": [
+          "operator",
+          "upgrade",
+          "admin"
+        ],
+        "type": "string"
       },
       "PendingReason": {
         "enum": [
@@ -1391,6 +1385,76 @@
           "total"
         ],
         "type": "string"
+      },
+      "Status": {
+        "oneOf": [
+          {
+            "description": "No connection check result exists yet for the saved settings.",
+            "properties": {
+              "state": {
+                "enum": [
+                  "checking"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "state": {
+                "enum": [
+                  "working"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "description": "A plain sentence for the admin. Never holds a secret value.",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "failing"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "cause": {
+                "$ref": "#/components/schemas/PauseCause"
+              },
+              "state": {
+                "enum": [
+                  "paused"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause",
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "SuspensionRequest": {
         "additionalProperties": false,

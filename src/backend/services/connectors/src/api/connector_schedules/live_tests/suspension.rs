@@ -153,3 +153,61 @@ async fn manual_pause_api_changes_a_real_cronworkflow() -> R {
     jobs.delete(&name, &DeleteParams::default()).await?;
     result
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable INTEGRATION_TESTS_MARIADB_URL database"]
+async fn the_pauses_of_a_tenant_give_each_instance_its_own_causes() -> R {
+    use crate::domain::connector_status::PauseCause::{Admin, Operator, Upgrade};
+
+    let Some(db) = connect_or_skip().await? else {
+        return Ok(());
+    };
+    let (manual, legacy) = (
+        crate::test_support::connector_name(),
+        crate::test_support::connector_name(),
+    );
+    let neighbour = Uuid::from_u128(0xb000_0000_0000_4000_8000_0000_0000_0002);
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::MySql,
+        "INSERT INTO connector_suspensions
+             (insight_tenant_id, connector, source_id, manual_paused, legacy_paused)
+         VALUES (?, ?, 'main', TRUE, FALSE), (?, ?, 'main', FALSE, TRUE), (?, ?, 'other', TRUE, FALSE)",
+        [
+            TENANT.id().into(),
+            manual.clone().into(),
+            TENANT.id().into(),
+            legacy.clone().into(),
+            neighbour.into(),
+            manual.clone().into(),
+        ],
+    ))
+    .await?;
+    let mut cluster = crate::infra::cluster::Cluster::disabled();
+
+    let pauses = crate::domain::connector_schedules::pauses(&db, &cluster, TENANT).await?;
+    assert_eq!(pauses.of(&manual, "main"), [Admin]);
+    assert_eq!(pauses.of(&legacy, "main"), [Upgrade]);
+    assert_eq!(pauses.of(&manual, "other"), []);
+
+    cluster.suspended_tenants = std::sync::Arc::new([TENANT.id()].into_iter().collect());
+    let pauses = crate::domain::connector_schedules::pauses(&db, &cluster, TENANT).await?;
+    assert_eq!(pauses.of(&manual, "main"), [Operator, Admin]);
+    assert_eq!(pauses.of(&manual, "other"), [Operator]);
+
+    db.execute_unprepared(
+        "INSERT INTO connector_cutover_pause (id, phase, generation) VALUES (1, 'active', UUID())",
+    )
+    .await?;
+    let during_cutover = crate::domain::connector_schedules::pauses(
+        &db,
+        &crate::infra::cluster::Cluster::disabled(),
+        TENANT,
+    )
+    .await;
+    db.execute_unprepared("DELETE FROM connector_cutover_pause WHERE id = 1")
+        .await?;
+    let during_cutover = during_cutover?;
+    assert_eq!(during_cutover.of(&manual, "main"), [Upgrade, Admin]);
+    assert_eq!(during_cutover.of(&manual, "other"), [Upgrade]);
+    Ok(())
+}

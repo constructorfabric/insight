@@ -2,7 +2,6 @@ pub(crate) mod dto;
 mod fields;
 mod model;
 mod network;
-mod reason;
 mod reconcile_run;
 mod rows;
 pub(crate) mod store;
@@ -11,12 +10,13 @@ use chrono::Utc;
 use futures_util::{FutureExt, TryFutureExt};
 use insight_clickhouse::Scoped;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use sea_orm::DatabaseConnection;
 use tokio::sync::Semaphore;
 
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
-use crate::domain::connector_health::{read_health, read_results};
+use crate::domain::connector_health::{read_finished, read_health, read_results};
 use crate::domain::connector_schedules::validation::Violation;
-use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_schedules::{self, Instance, Tenant};
 use crate::infra::cluster::{self, Cluster};
 use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
@@ -46,6 +46,8 @@ pub(crate) enum Error {
     Store(StoreError),
     #[error(transparent)]
     Ledger(#[from] insight_clickhouse::Error),
+    #[error(transparent)]
+    Pauses(#[from] connector_schedules::Error),
 }
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -77,6 +79,7 @@ pub(crate) struct Caller<'a> {
     pub(crate) store: Option<&'a dyn ConnectorStore>,
     pub(crate) catalog: &'a ConnectorCatalog,
     pub(crate) ledger: Scoped<'a>,
+    pub(crate) db: &'a DatabaseConnection,
     pub(crate) cluster: &'a Cluster,
     pub(crate) slots: &'a Semaphore,
 }
@@ -94,26 +97,29 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    let (stored, runs, cron_workflows, health) = tokio::try_join!(
+    let (stored, runs, cron_workflows, health, finished, pauses) = tokio::try_join!(
         store.list(caller.tenant).map_err(Error::from),
         reconcile_runs(caller).map(Ok),
         sync_cron_workflows(caller).map(Ok),
         read_health(caller.ledger).map_err(Error::from),
+        read_finished(caller.ledger).map_err(Error::from),
+        connector_schedules::pauses(caller.db, caller.cluster, caller.tenant).map_err(Error::from),
     )?;
     let revisions: Vec<&str> = stored
         .iter()
         .map(|stored| stored.revision.as_str())
         .collect();
     let results = read_results(caller.ledger, &revisions).await?;
-    Ok(rows::rows(
-        caller.catalog,
-        caller.tenant,
-        stored,
-        &health.summaries,
-        &results,
-        &runs,
-        &cron_workflows,
-    ))
+    let facts = rows::Facts {
+        health: &health.summaries,
+        finished: &finished,
+        results: &results,
+        pauses: &pauses,
+        runs: &runs,
+        cron_workflows: &cron_workflows,
+        now: Utc::now(),
+    };
+    Ok(rows::rows(caller.catalog, caller.tenant, stored, &facts))
 }
 
 async fn reconcile_runs(caller: &Caller<'_>) -> Vec<Instance> {
@@ -187,7 +193,7 @@ pub(crate) async fn create(
         })
         .await?;
     submit_run(caller, &form.instance).await;
-    Ok(rows::pending(caller.catalog, created))
+    Ok(rows::written(caller.catalog, created, Utc::now()))
 }
 
 pub(crate) async fn update(
@@ -234,7 +240,7 @@ pub(crate) async fn update(
         )
         .await?;
     submit_run(caller, instance).await;
-    Ok(rows::pending(caller.catalog, changed))
+    Ok(rows::written(caller.catalog, changed, Utc::now()))
 }
 
 pub(crate) async fn delete(

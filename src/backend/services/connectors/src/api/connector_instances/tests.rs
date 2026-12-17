@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -59,6 +60,13 @@ impl Drop for Harness {
 
 impl Harness {
     async fn start(role: &'static str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_pauses(role, Vec::new()).await
+    }
+
+    async fn with_pauses(
+        role: &'static str,
+        pauses: Vec<PauseRow>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
         let upstream = Router::new().route(
@@ -80,7 +88,7 @@ impl Harness {
         let stub = InstanceStub::start().await?;
         let (audit, records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
         let state = Arc::new(AppState {
-            db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
+            db: pause_reads(pauses),
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                 &ledger_url,
                 "default",
@@ -199,6 +207,26 @@ async fn ledger(State(configured): State<Configured>, sql: Bytes) -> Response {
     rows.into_response()
 }
 
+type PauseRow = BTreeMap<&'static str, sea_orm::Value>;
+
+// WORKAROUND: a mock database answers a fixed number of reads. Each instance list reads the pauses once.
+fn pause_reads(pauses: Vec<PauseRow>) -> sea_orm::DatabaseConnection {
+    const LISTS_PER_TEST: usize = 64;
+    sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql)
+        .append_query_results(std::iter::repeat_n(pauses, LISTS_PER_TEST))
+        .into_connection()
+}
+
+fn pause(source_id: Option<&str>, manual: bool, technical: bool) -> PauseRow {
+    BTreeMap::from([
+        ("connector", source_id.map(|_| "github".to_owned()).into()),
+        ("source_id", source_id.map(str::to_owned).into()),
+        ("manual", u64::from(manual).into()),
+        ("legacy", 0_u64.into()),
+        ("technical", u64::from(technical).into()),
+    ])
+}
+
 fn github(source_id: Option<&str>) -> Value {
     let mut body = json!({
         "connector": "github",
@@ -246,7 +274,7 @@ async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
     let (status, headers, created) = harness.create(TENANT_A, github(None)).await?;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["source_id"], "github-example-org");
-    assert_eq!(created["state"], "pending");
+    assert_eq!(created["status"], json!({"state": "checking"}));
     assert_eq!(created["secret_fields"]["github_token"]["set"], true);
     let first = etag(&headers)?;
     assert_eq!(
@@ -277,7 +305,7 @@ async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
         .await?;
     assert_eq!(status, StatusCode::OK, "{changed}");
     assert_eq!(changed["display_name"], "Renamed");
-    assert_eq!(changed["state"], "pending");
+    assert_eq!(changed["status"], json!({"state": "checking"}));
     let second = etag(&headers)?;
     assert_ne!(second, first);
     let secrets = harness.stub.secrets().await;
@@ -1048,8 +1076,7 @@ async fn a_form_with_problems_names_each_field_and_writes_nothing() -> R {
 }
 
 #[tokio::test]
-async fn an_instance_whose_sync_cron_workflow_carries_its_revision_is_configured_without_a_result()
--> R {
+async fn an_instance_whose_sync_cron_workflow_carries_its_revision_works_without_a_result() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
     for (source_id, applied) in [("current", None), ("older", Some("0"))] {
@@ -1085,22 +1112,71 @@ async fn an_instance_whose_sync_cron_workflow_carries_its_revision_is_configured
         listed["instances"]
             .as_array()
             .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
-            .map(|row| row["state"].clone())
+            .map(|row| row["status"]["state"].clone())
     };
-    assert_eq!(state_of("current"), Some(json!("configured")), "{listed}");
-    assert_eq!(state_of("older"), Some(json!("pending")), "{listed}");
+    assert_eq!(state_of("current"), Some(json!("working")), "{listed}");
+    assert_eq!(state_of("older"), Some(json!("checking")), "{listed}");
     Ok(())
 }
 
 #[tokio::test]
-async fn a_failed_run_submit_still_saves_the_instance_as_pending() -> R {
+async fn an_instance_with_working_settings_shows_the_pause_the_admin_cannot_lift_first() -> R {
+    let pauses = vec![
+        pause(Some("paused"), true, false),
+        pause(Some("both"), true, true),
+        pause(None, false, false),
+    ];
+    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
+    for source_id in ["paused", "both", "free"] {
+        let (_, _, created) = harness.create(TENANT_A, github(Some(source_id))).await?;
+        let revision = created["revision"].as_str().ok_or("revision")?;
+        harness
+            .stub
+            .put_cron_workflow(json!({
+                "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+                "metadata": {
+                    "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
+                    "labels": {
+                        "app.kubernetes.io/component": "connector-sync",
+                        "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                        "insight.cyberfabric.com/secret-revision": revision,
+                    }
+                },
+                "spec": {"schedules": ["0 5 * * *"]}
+            }))
+            .await;
+    }
+
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    let status_of = |source_id: &str| {
+        listed["instances"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
+            .map(|row| row["status"].clone())
+    };
+    for (source_id, status) in [
+        ("paused", json!({"state": "paused", "cause": "admin"})),
+        ("both", json!({"state": "paused", "cause": "upgrade"})),
+        ("free", json!({"state": "working"})),
+    ] {
+        assert_eq!(status_of(source_id), Some(status), "{source_id}: {listed}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_run_submit_still_saves_the_instance_as_checking() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     harness.stub.refuse_workflows().await;
 
     let (status, _, created) = harness.create(TENANT_A, github(None)).await?;
 
     assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["state"], "pending");
+    assert_eq!(created["status"], json!({"state": "checking"}));
     assert_eq!(harness.stub.secrets().await.len(), 1);
     Ok(())
 }
