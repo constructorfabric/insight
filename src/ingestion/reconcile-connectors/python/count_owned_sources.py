@@ -26,7 +26,7 @@ def main() -> int:
         sys.stderr.write(f"{SUBJECT}: expected <plan_tsv> <definitions_file>\n")
         return 2
     lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-    connectors = {line.split("\t", 1)[0] for line in lines if line.split("\t", 1)[0]}
+    connectors = {line.split("\t", 1)[0] for line in lines} - {""}
     definitions = load_definitions(sys.argv[2], SUBJECT)
     if definitions is None:
         return 1

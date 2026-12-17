@@ -74,7 +74,10 @@ def _decoded_once(text: str) -> Iterator[str]:
 def _forms(text: str) -> set[str] | None:
     forms = pending = {text}
     for _ in range(DECODE_ROUNDS):
-        pending = {decoded for form in pending for decoded in _decoded_once(form)} - forms
+        decoded: set[str] = set()
+        for form in pending:
+            decoded.update(_decoded_once(form))
+        pending = decoded - forms
         forms = forms | pending
         if sum(map(len, forms)) > FORMS_MAX_CHARS:
             return None
@@ -85,7 +88,9 @@ def holds_a_secret(text: str, secrets: Iterable[str]) -> bool:
     forms = _forms(text[:EXAMINED_MAX_CHARS])
     if forms is None:
         return True
-    pieces = {form[start : start + PIECE_CHARS] for form in forms for start in range(len(form) - PIECE_CHARS + 1)}
+    pieces: set[str] = set()
+    for form in forms:
+        pieces.update(form[start : start + PIECE_CHARS] for start in range(len(form) - PIECE_CHARS + 1))
     for secret in map(_folded, secrets):
         if len(secret) < MIN_SECRET_CHARS:
             continue

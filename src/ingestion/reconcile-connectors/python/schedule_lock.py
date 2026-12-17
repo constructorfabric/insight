@@ -22,7 +22,6 @@ def instance_key(tenant: bytes, connector: str, source_id: str) -> str:
 
 
 def object_key(name: str) -> str:
-    """The key of an object that every tenant shares, such as `definition/<connector>`."""
     return f"#{name}"
 
 

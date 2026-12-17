@@ -2107,7 +2107,6 @@ reconcile_with_object_lock() (
   return "${rc}"
 )
 
-# _reconcile_lock <schedule_lock.py hold arguments...>
 _reconcile_lock() {
   _RECONCILE_LOCK_SESSION=""
   [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
@@ -2630,9 +2629,8 @@ reconcile_run() {
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
 }
 
-# _reconcile_secrets_namespace_readable
-# Returns 1 with an ERROR when CONNECTOR_SECRETS_NAMESPACE does not exist or
-# its read fails. A listing of a missing namespace answers "no Secret".
+# SAFETY: a list of the Secrets of a namespace that does not exist answers with
+# no Secret, so a run stops before it lists them in such a namespace.
 _reconcile_secrets_namespace_readable() {
   local namespace="${CONNECTOR_SECRETS_NAMESPACE:-}" answer fields
   [[ -n "${namespace}" && "${namespace}" != "${INSIGHT_NAMESPACE}" ]] || return 0
@@ -2647,10 +2645,8 @@ _reconcile_secrets_namespace_readable() {
 }
 
 # _reconcile_no_owned_sources <plan_tsv> <workspace_id>
-# For a plan that names no Secret. Returns 1 with an ERROR when Airbyte holds a
-# source of a connector of <plan_tsv>, or when that cannot be read: an empty
-# listing then is a misconfiguration, not the removal of every instance. An
-# empty <workspace_id> is a failed read.
+# SAFETY: a plan with no Secret while Airbyte can hold a source of its
+# connectors is a misconfiguration, not the removal of every instance.
 _reconcile_no_owned_sources() {
   local plan_tsv="$1" workspace_id="$2" namespace="${CONNECTOR_SECRETS_NAMESPACE:-${INSIGHT_NAMESPACE}}"
   local sources_json plan_file definitions_file owned="" fields
@@ -2746,10 +2742,8 @@ _reconcile_isolated_tenant() {
 }
 
 # _reconcile_retry_unapplied_last <plan_tsv>
-# Prints <plan_tsv> with the instances whose settings are unapplied last, in an
-# order that changes each tick. So a new instance gets its check before a
-# failed instance can use up the check budget. Prints <plan_tsv> unchanged when
-# the read of the marks fails.
+# Puts the instances with the settings_unapplied mark last, in an order that
+# changes each tick, so that they cannot use up the check budget of a new one.
 _reconcile_retry_unapplied_last() {
   local plan_tsv="$1" unapplied ordered
   if ! unapplied="$(argo_unapplied_instances)"; then
