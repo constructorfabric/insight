@@ -4277,7 +4277,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_night_run_reads_the_calculation_from_analytics() {
+    async fn a_night_run_reads_the_no_value_rule_from_analytics() {
         let url = serve_analytics(true).await;
         let state = Arc::new(live_scores(url));
         let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
