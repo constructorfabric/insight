@@ -1573,7 +1573,7 @@
     "now": "Now",
     "delta": "Change",
     "score_pillars": "Score pillars",
-    "score_pillars_help": "What the score is made of. Open a pillar to compare its metrics with the median of the {{scored}} scored people you can see.",
+    "score_pillars_help": "What the score is made of. Open a pillar to compare its metrics with the median of the {{scored}} scored people in the role.",
     "score_made_of": "What the score is made of.",
     "no_data": "No data",
     "na": "n/a",

@@ -1422,7 +1422,7 @@ describe("ScoringScreen", () => {
 
     expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 0.43 share · Median 0.2 share100% of pillar$/);
     expect(
-      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
+      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people in the role."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/team median/)).not.toBeInTheDocument();
   });
@@ -1643,7 +1643,7 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Manager · No data")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open the Manager role profile. No data" })).toBeInTheDocument();
     expect(screen.getByText("What the score is made of.")).toBeInTheDocument();
-    expect(screen.queryByText(/scored people you can see/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/scored people in the role/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("scoring-total")).not.toBeInTheDocument();
   });
 
