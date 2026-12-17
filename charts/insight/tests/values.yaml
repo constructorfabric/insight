@@ -18,12 +18,23 @@ ingestion:
     enabled: true
 authenticator:
   oidc:
-    issuerUrl: https://app.example.test/kc/realms/insight-broker
     clientId: test-client
     clientSecret: test-secret
-    redirectUri: https://app.example.test/callback
     defaultTenantId: "00000000-0000-4000-8000-000000000001"
-    sourceType: ms-entra
+tenants:
+  - realm: insight-broker
+    tenantId: "00000000-0000-4000-8000-000000000001"
+    host: app.example.test
+    identityProviders:
+      - alias: entra
+        providerId: oidc
+        idpSubClaim: oid
+        sourceType: ms-entra
+        externalIdClaim: idp_sub
+        config:
+          issuer: https://login.example.test/v2.0
+          clientId: test-entra-client
+          clientSecret: $(env:TEST_ENTRA_CLIENT_SECRET)
 keycloak:
   deploy: true
   hostname: https://app.example.test/kc

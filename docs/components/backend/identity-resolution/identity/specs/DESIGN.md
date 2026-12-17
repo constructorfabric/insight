@@ -537,7 +537,7 @@ each install and upgrade. Its input comes from `tenants[].admins`:
 ```
 
 The `sourceType` of an admin is the `sourceType` of its identity
-provider, or `authenticator.oidc.sourceType`. For each admin, in the
+provider. For each admin, in the
 tenant of that admin, the runner (`src/admin_seed_runner.rs`):
 
 1. Writes an `id` binding in `persons` when the tenant has no `id`

@@ -221,23 +221,19 @@ jobs:
       - name: Confirm the environment is wired up
         env:
           HAVE_KUBECONFIG: ${{ secrets.TEST_STAND_KUBECONFIG != '' }}
-          # An override on top of the realm, not a source — see INFRA.md,
+          # The dev-lead address of the roster — see INFRA.md,
           # "TEST_STAND_SEED_EMAIL drift".
           HAVE_SEED_EMAIL: ${{ secrets.TEST_STAND_SEED_EMAIL != '' }}
           HAVE_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD != '' }}
           HAVE_BASE_URL: ${{ vars.TEST_STAND_BASE_URL != '' }}
-          RUN_SMOKE: ${{ steps.stages.outputs.run_smoke }}
         run: |
           set -euo pipefail
           missing=""
           [ "$HAVE_KUBECONFIG" = "true" ] || missing="$missing secrets.TEST_STAND_KUBECONFIG"
           [ "$HAVE_BASE_URL" = "true" ]   || missing="$missing vars.TEST_STAND_BASE_URL"
 
-          if [ "$RUN_SMOKE" != "true" ]; then
-            echo "smoke stage not selected — its credentials are not required for this run"
-          else
-            [ "$HAVE_PERSONA_PASSWORD" = "true" ] || missing="$missing secrets.TEST_STAND_PERSONA_PASSWORD"
-          fi
+          # The deploy writes the persona password into the realm, so every run needs it.
+          [ "$HAVE_PERSONA_PASSWORD" = "true" ] || missing="$missing secrets.TEST_STAND_PERSONA_PASSWORD"
 
           if [ -n "$missing" ]; then
             echo "::error::the insight-test-stand environment is missing:$missing"
@@ -256,16 +252,12 @@ jobs:
           fi
 
           if [ "$HAVE_SEED_EMAIL" = "true" ]; then
-            echo "dev-lead address: OVERRIDDEN by secrets.TEST_STAND_SEED_EMAIL."
-            echo "  The seeder would otherwise read it out of the realm this deploy applies."
-            echo "  An override that names anybody but the realm's dev-lead reproduces exactly"
-            echo "  the drift this stopped being a required secret to prevent: unset it unless"
-            echo "  this stand's realm is provisioned outside deploy/gitops."
+            echo "dev-lead address: from secrets.TEST_STAND_SEED_EMAIL."
           else
-            echo "dev-lead address: discovered by seed-stand.sh from the stand's realm ConfigMap."
-            echo "  Set secrets.TEST_STAND_SEED_EMAIL only to override that, for a stand whose"
-            echo "  realm the seeder cannot read."
+            echo "dev-lead address: the roster default."
           fi
+          echo "  The deploy writes it to the realm users, and seed-stand.sh reads it back"
+          echo "  from the release values (localLoginUsers)."
 
       # Before anything touches the cluster: a broken lockfile or a missing
       # binary must not surface after an upgrade has already landed.
@@ -382,9 +374,27 @@ jobs:
             exit 1
           fi
 
+      # The realm users get $(env:INSIGHT_SEED_PERSONA_PASSWORD); the
+      # keycloakConfig Job reads it from this Secret (values.yaml, extraEnv).
+      - name: 'Stage 1/5 — write the persona password Secret'
+        id: deploy_persona_secret
+        env:
+          PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
+        run: |
+          set -euo pipefail
+          secret_file="$RUNNER_TEMP/persona-password"
+          trap 'rm -f "$secret_file"' EXIT
+          ( umask 077; printf '%s' "$PERSONA_PASSWORD" > "$secret_file" )
+          kubectl -n "$STAND_NAMESPACE" create secret generic insight-seed-persona \
+            --from-file=password="$secret_file" --dry-run=client -o yaml \
+            | kubectl -n "$STAND_NAMESPACE" apply -f -
+
+      # `make deploy` writes the roster users (local-login-values) before helm.
       - name: 'Stage 1/5 — upgrade the release through the official gitops target'
         id: deploy_upgrade
         timeout-minutes: 14
+        env:
+          SEED_EMAIL: ${{ secrets.TEST_STAND_SEED_EMAIL }}
         run: |
           set -euo pipefail
           make -C deploy/gitops --no-print-directory deploy \
@@ -392,6 +402,7 @@ jobs:
             CHART="$CHART_REF" \
             CONFIRM=yes-deploy-test-stand \
             INSIGHT_VERSION="$CHART_VERSION" \
+            LOCAL_LOGIN_DEV_EMAIL="${SEED_EMAIL:-}" \
             TIMEOUT=10m \
             2>&1 | python3 "$REDACT"
 
@@ -433,9 +444,17 @@ jobs:
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          issuer="$(yq -r '.authenticator.oidc.issuerUrl' "$VALUES_FILE")"
+          # The issuer of the tenant realm: <scheme of keycloak.hostname>://<tenant host><path of keycloak.hostname>/realms/<realm>.
+          kc_base="$(yq -r '.keycloak.hostname // ""' "$VALUES_FILE")"
+          tenant_host="$(yq -r '.tenants[0].host // ""' "$VALUES_FILE")"
+          tenant_realm="$(yq -r '.tenants[0].realm // ""' "$VALUES_FILE")"
+          [ -n "$kc_base" ] && [ -n "$tenant_host" ] && [ -n "$tenant_realm" ] \
+            || { echo "::error::$VALUES_FILE needs keycloak.hostname, tenants[0].host and tenants[0].realm"; exit 1; }
+          kc_rest="${kc_base#*://}"
+          kc_path=""
+          case "$kc_rest" in */*) kc_path="/${kc_rest#*/}" ;; esac
+          issuer="${kc_base%%://*}://${tenant_host}${kc_path%/}/realms/${tenant_realm}"
           base="$(yq -r '.gateway.route.host' "$VALUES_FILE")"
-          [ -n "$issuer" ] && [ "$issuer" != "null" ] || { echo "::error::$VALUES_FILE has no authenticator.oidc.issuerUrl"; exit 1; }
           [ -n "$base" ] && [ "$base" != "null" ] || { echo "::error::$VALUES_FILE has no gateway.route.host"; exit 1; }
           base="https://$base"
           echo "edge: $base   issuer: $issuer"
@@ -456,7 +475,7 @@ jobs:
           if [ "$advertised" = "$issuer" ]; then
             echo "  issuer matches $VALUES_FILE"
           else
-            echo "::error::the IdP advertises issuer '$advertised', not '$issuer' (authenticator.oidc.issuerUrl)."
+            echo "::error::the IdP advertises issuer '$advertised', not '$issuer' (the issuer of tenants[0])."
             failed=1
           fi
           if [ "$failed" -ne 0 ]; then
@@ -478,7 +497,6 @@ jobs:
         if: steps.stages.outputs.run_seed == 'true' && inputs.candidate_artifact == ''
         timeout-minutes: 110
         env:
-          SEED_EMAIL: ${{ secrets.TEST_STAND_SEED_EMAIL }}
           # Unset on a workflow_call, so this branch is never taken there.
           SEED_FORCE: ${{ inputs.seed_force }}
         run: |
@@ -491,12 +509,6 @@ jobs:
             echo "::warning::seeding with --force — the seeder's foreign-person-rows guard is overridden for this run."
           fi
 
-          email_args=()
-          if [ -n "${SEED_EMAIL:-}" ]; then
-            email_args+=(--email "$SEED_EMAIL")
-            echo "::warning::seeding with an explicit --email from secrets.TEST_STAND_SEED_EMAIL — the dev-lead address is NOT being read from the realm this deploy applied. Unset that secret unless this stand's realm is provisioned outside deploy/gitops."
-          fi
-
           # Two years, matching the compose stand. Wider than any one request
           # the API will answer — it refuses a period of 400 days or more — so
           # a suite asking about "the seeded period" clamps to the queryable
@@ -506,7 +518,6 @@ jobs:
           ./src/ingestion/tools/seed/seed-stand.sh \
             -n "$STAND_NAMESPACE" \
             --context "$kube_context" \
-            "${email_args[@]}" \
             --days 730 \
             "${force_args[@]}" \
             --manifest-out "$RUNNER_TEMP/stand-manifest.json" \
@@ -541,22 +552,14 @@ jobs:
         id: gold
         if: steps.stages.outputs.run_seed == 'true' && inputs.candidate_artifact != ''
         timeout-minutes: 20
-        env:
-          SEED_EMAIL: ${{ secrets.TEST_STAND_SEED_EMAIL }}
         run: |
           set -euo pipefail
-
-          email_args=()
-          if [ -n "${SEED_EMAIL:-}" ]; then
-            email_args+=(--email "$SEED_EMAIL")
-          fi
 
           kube_context="$(yq -r '.kubeContext' "$INVENTORY_FILE")"
           gold_rc=0
           ./src/ingestion/tools/seed/seed-stand.sh \
             -n "$STAND_NAMESPACE" \
             --context "$kube_context" \
-            "${email_args[@]}" \
             --step gold \
             --deadline 720 \
             > "$RUNNER_TEMP/gold.log" 2>&1 || gold_rc=$?

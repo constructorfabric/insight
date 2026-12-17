@@ -278,37 +278,31 @@ Every env runs a real OIDC login — the chart has no auth-off toggle.
 The authenticator signs in only through the in-stack Keycloak broker,
 and the chart refuses to render unless `keycloak.deploy` and
 `keycloakConfig.enabled` are both `true`. To use an upstream identity
-provider (Okta, Entra, GitHub, …), register it in the env's broker realm
-(next section). Do not point `authenticator.oidc.issuerUrl` at the
-upstream provider: its tokens carry no `tenant_id`, and the
+provider (Okta, Entra, GitHub, …), register it on the tenant in
+`tenants` (next section). The authenticator never signs in against the
+upstream provider directly: its tokens carry no `tenant_id`, and the
 authenticator refuses them. Seal the authenticator's client secret of the broker realm in an
 `insight-oidc` Secret — see
 [`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template).
 
 ## Keycloak broker realms as code
 
-Realm content is versioned keycloak-config-cli YAML under
-`environments/<env>/keycloak/realms/` (ADR-0003,
-constructorfabric/insight#2193) — a realm change is a pull request,
-never an admin-UI session. With `keycloakConfig.enabled: true` and
-`keycloakConfig.url` set in the env values, every `make deploy` packs
-the files into the `<release>-keycloak-config-realms` ConfigMap and the
-umbrella's hook Job re-applies them (cache off — drift reverts on sync).
+Realm content is the top-level `tenants` value of the env values
+(ADR-0003, #4459) — a realm change is a pull request, never an admin-UI
+session. With `keycloakConfig.enabled: true` and `keycloakConfig.url`
+set in the env values, the umbrella's hook Job re-applies the realms on
+every deploy (cache off — drift reverts on sync).
 
 Secrets enter only as `$(env:VAR)` placeholders, resolved from the
 sealed `insight-keycloak-config` Secret (shape:
 [`environments/local/sealed-secrets/insight/insight-keycloak-config-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-keycloak-config-sealedsecret.yaml.template))
-or from other existing Secrets via `keycloakConfig.extraEnv`. Never put
-placeholder syntax in realm YAML comments — config-cli substitution
-scans comments and fails the import.
+or from other existing Secrets via `keycloakConfig.extraEnv`.
 
 Each tenant has its own Keycloak realm (#4455). Declare the tenants in
-the top-level `tenants` value of the env values (#4384): realm name,
-tenant UUID, host, identity providers and first admins. The chart
-renders each realm into the
-`<release>-keycloak-tenant-realms` ConfigMap, and the hook Job applies
-it beside the env realm files. Set `keycloakConfig.filesLocations: ""`
-when the env has no realm files of its own.
+the top-level `tenants` value of the env values (#4384). It is required:
+realm name, tenant UUID, host, identity providers and first admins. The
+chart renders each realm into the `<release>-keycloak-tenant-realms`
+ConfigMap, and the hook Job applies only these files.
 
 ```yaml
 tenants:
@@ -319,7 +313,7 @@ tenants:
       - alias: entra
         providerId: oidc
         idpSubClaim: oid
-        sourceType: ms-entra          # optional: see "Source type of each provider"
+        sourceType: ms-entra          # see "Source type of each provider"
         externalIdClaim: idp_sub
         config:
           # from the discovery document of the provider; Keycloak does not resolve them
@@ -346,7 +340,8 @@ The rendered realm of a tenant:
 - stamps the alias of the provider as `idp_sub_alias` on each sign-in,
   so a token pairs `idp_sub` with the provider that wrote it.
 - serves its issuer on the tenant host: the realm attribute
-  `frontendUrl` is `https://<host>` plus the path of `keycloak.hostname`.
+  `frontendUrl` is `<scheme>://<host>` plus the path of
+  `keycloak.hostname`. The scheme is the scheme of `keycloak.hostname`.
   Keycloak 26 uses it for that realm instead of `KC_HOSTNAME`.
 - lists all its identity providers on the login page. No flow redirects
   to one default provider.
@@ -362,8 +357,12 @@ The rendered realm of a tenant:
   provider entry sets it. With `true`, one e-mail in two providers of the
   tenant becomes one user, and `idp_sub` changes at each sign-in.
 
-The chart refuses `keycloakConfig.tenants` and
-`authenticator.oidc.brokeredIdps`. Move them to `tenants`.
+The chart refuses these values and names the replacement in the error:
+
+- `keycloakConfig.tenants`, `keycloakConfig.filesLocations` and
+  `keycloakConfig.realmsConfigMap`;
+- `authenticator.oidc.brokeredIdps`, `sourceType`, `externalIdClaim`,
+  `issuerUrl` and `redirectUri`.
 
 `admins` names the first admins of the tenant. `idp` is the alias of a
 provider of the same tenant. `externalId` is the value of the
@@ -385,23 +384,52 @@ The admin then signs in with no connector data. The chart refuses
 
 ### Source type of each provider
 
-A tenant with more than one identity provider sets `sourceType` and
-`externalIdClaim` on each provider. The authenticator looks up a login by
-the source type of its tenant and provider alias. The realm stamps the
-alias as the `idp_alias` claim. Then:
-
-- set the two fields on every provider of every tenant, or on none;
-- leave `authenticator.oidc.sourceType` empty;
-- use `resolveBy: external_id`.
+With `authenticator.oidc.resolveBy: external_id` (the default), each
+identity provider sets `sourceType` and `externalIdClaim`. The
+authenticator looks up a login by the source type of its tenant and
+provider alias. The realm stamps the alias as the `idp_alias` claim.
+With `resolveBy: email`, no provider sets the two fields.
 
 A login without an alias, for example a user of the realm itself, is
-refused. Without the fields, every login uses
-`authenticator.oidc.sourceType` and `externalIdClaim`.
+refused, unless the tenant has a local login.
 
-An install without `tenants` keeps one realm from the env
-realm files. The Job then sets `INSIGHT_TENANT_ID` from
-`authenticator.oidc.defaultTenantId` for those files. With tenants, the
-Job does not set it.
+### Local login on a test stand
+
+A test stand signs in its personas with a password. Give the tenant a
+`localLogin` and list the users in `localLoginUsers`:
+
+```yaml
+keycloakConfig:
+  allowLocalLogin: true
+  extraEnv:
+    - name: INSIGHT_SEED_PERSONA_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: INSIGHT_SEED_PERSONA_PASSWORD}
+tenants:
+  - realm: insight
+    tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+    host: insight-test.example
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
+localLoginUsers:
+  insight:
+    - id: 9b2c0d4e-0000-4000-8000-000000000001   # the idp_sub of the user
+      email: lead@example.com
+      firstName: Lead
+      lastName: Example
+```
+
+- The chart refuses `localLogin` without `keycloakConfig.allowLocalLogin:
+  true`. Do not set it on a real install.
+- The realm keeps the stock Keycloak password form. It does not redirect
+  to a provider, even if it has only one.
+- Each user gets the tenant UUID as the `tenant_id` attribute, `id` as
+  the `idp_sub` attribute and the password from `passwordEnv`.
+- The authenticator looks up a login with no `idp_alias` claim by the
+  `sourceType` and `externalIdClaim` of `localLogin`.
+- `make keycloak-realm` writes `localLoginUsers` for the seeded roster.
 
 ### One host per tenant
 
@@ -441,9 +469,8 @@ authenticator:
 
 The authenticator reads the discovery document of each issuer, so each
 tenant host must resolve inside the cluster too.
-`authenticator.oidc.issuerUrl` and `redirectUri` are not used with
-tenants, and they can be empty. The chart adds `https://<host>` of each tenant
-to the CSRF origins of the authenticator. The authenticator accepts the
+The chart adds `<scheme>://<host>` of each tenant to the CSRF origins of
+the authenticator. The authenticator accepts the
 origin of a tenant host only on that host. Tenant hosts share one site, so
 `SameSite` does not stop a page of one tenant that posts to another.
 
@@ -505,15 +532,17 @@ the users lose their accounts.
    `https://<host>/kc/realms/insight-broker/broker/<alias>/endpoint`
    then does not change.
 3. Keep the alias of each provider.
-4. Set `keycloakConfig.filesLocations: ""` and remove the env realm file.
-   With tenants, the Job does not set `INSIGHT_TENANT_ID`, so a realm
-   file that names it fails the import.
+4. Remove `keycloakConfig.filesLocations`, `keycloakConfig.realmsConfigMap`
+   and the env realm file. The chart refuses both keys. The Job does not
+   set `INSIGHT_TENANT_ID`, so a realm file that names it fails the import.
 5. Put each provider secret in `insight-keycloak-config` under the name
    that its `$(env:...)` placeholder in `config` uses.
 6. Keep `host` a hostname of `gateway.route` and `keycloak.route`. The
-   authenticator now selects the realm by host and ignores
-   `authenticator.oidc.issuerUrl`.
-7. Copy `trustEmail` of each provider from the old realm. Only a provider
+   authenticator selects the realm by host. Remove
+   `authenticator.oidc.issuerUrl` and `redirectUri`: the chart refuses them.
+7. Move `authenticator.oidc.sourceType` and `externalIdClaim` to each
+   provider of the tenant. The chart refuses the install-wide keys.
+8. Copy `trustEmail` of each provider from the old realm. Only a provider
    with `trustEmail: true` links a first sign-in to an account with the
    same e-mail.
 

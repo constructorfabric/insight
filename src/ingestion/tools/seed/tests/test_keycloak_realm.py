@@ -1,9 +1,18 @@
 import json
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from insight_seed.keycloak_realm import build_realm
+from insight_seed import config
+from insight_seed.keycloak_realm import (
+    build_local_login_users,
+    build_realm,
+    build_values_overlay,
+    main,
+)
+from insight_seed.profiles import OTHER_TENANT_PERSON_UUID
 
 
 @pytest.fixture
@@ -50,3 +59,78 @@ def test_user_profile_preserves_attributes_for_admin_editing(realm: dict[str, An
         "lastName",
     }
     assert profile["unmanagedAttributePolicy"] == "ADMIN_EDIT"
+
+
+_TENANT = "00000000-df51-5b42-9538-d2b56b7ee953"
+
+
+def _main_tenant_users(realm: dict[str, Any]) -> list[dict[str, Any]]:
+    return [user for user in realm["users"] if user["attributes"]["tenant_id"] == [_TENANT]]
+
+
+@pytest.mark.parametrize("headcount", [0, config.CANONICAL_ROSTER_SIZE + 3])
+def test_values_overlay_holds_the_main_tenant_roster_of_the_realm(headcount: int) -> None:
+    realm = build_realm("user@example.com", _TENANT, [], "example-secret", headcount)
+    overlay = build_values_overlay(
+        "insight", build_local_login_users("user@example.com", headcount)
+    )
+
+    expected = [
+        {
+            "id": user["id"],
+            "email": user["email"],
+            "firstName": user["firstName"],
+            "lastName": user["lastName"],
+            "orgUnit": user["attributes"]["org_unit"][0],
+        }
+        for user in _main_tenant_users(realm)
+    ]
+    assert overlay == {"localLoginUsers": {"insight": expected}}, f"headcount={headcount}"
+
+
+def test_values_overlay_leaves_out_the_second_tenant() -> None:
+    users = build_local_login_users("user@example.com", 0)
+
+    assert OTHER_TENANT_PERSON_UUID not in {user.id for user in users}
+
+
+def test_values_overlay_carries_no_credential() -> None:
+    overlay = build_values_overlay("insight", build_local_login_users("user@example.com", 0))
+    keys = {key for user in overlay["localLoginUsers"]["insight"] for key in user}
+
+    assert keys == {"id", "email", "firstName", "lastName", "orgUnit"}
+
+
+@pytest.mark.parametrize("realm_name", ["insight", "acme"])
+def test_values_out_writes_an_overlay_without_a_tenant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, realm_name: str
+) -> None:
+    monkeypatch.delenv(config.TENANT_ENV, raising=False)
+    monkeypatch.delenv(config.ORG_HEADCOUNT_ENV, raising=False)
+    out = tmp_path / "overlay.yaml"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "insight-seed-realm",
+            "--dev-email",
+            "user@example.com",
+            "--realm",
+            realm_name,
+            "--values-out",
+            str(out),
+        ],
+    )
+
+    main()
+
+    written = json.loads(out.read_text())
+    assert list(written["localLoginUsers"]) == [realm_name], realm_name
+    assert len(written["localLoginUsers"][realm_name]) == config.CANONICAL_ROSTER_SIZE
+
+
+def test_cli_refuses_a_run_with_no_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["insight-seed-realm", "--dev-email", "user@example.com"])
+
+    with pytest.raises(SystemExit):
+        main()

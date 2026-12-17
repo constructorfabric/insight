@@ -259,20 +259,10 @@ authenticator:
                                       # default only exists in the local k3s sandbox
       kind: ClusterIssuer             # or Issuer, if yours is namespaced into `insight`
   oidc:
-    issuerUrl: "https://<HOST>/kc/realms/<REALM>"          # the tenant realm, never the upstream provider
     clientId: "insight-authenticator"                       # the client the tenant realm defines
     clientSecret: "<AUTHENTICATOR_CLIENT_SECRET>"           # the value from Step 0; Step 2 gives Keycloak the same value
-    redirectUri: "https://<HOST>/auth/callback"   # MUST be set — browser-facing callback through the gateway
     defaultTenantId: "<TENANT_ID>"    # MUST be set — the UUID from Step 0; the broker stamps it on every token
     scopes: ["openid"]                # the tenant realm adds email, tenant_id and idp_sub itself
-    sourceType: "<IDP_SOURCE_TYPE>"   # MUST be set — the identity-resolution source_type
-                                      # your upstream provider's connector seeds `persons` under (e.g. "ms-entra").
-                                      # Scopes the login-bootstrap resolve (constructorfabric/insight#1960).
-    externalIdClaim: "idp_sub"        # the broker copies the upstream stable user id into idp_sub
-                                      # (idpSubClaim below). Entra: map `oid`, not `sub`.
-                                      # A tenant with more than one IdP: set sourceType and
-                                      # externalIdClaim on each provider in `tenants` instead,
-                                      # and leave these two empty.
     # provisionOnLogin: true         # let a roster member enter on first login instead of waiting
                                       # for the nightly persons-seed — which links by e-mail, so a
                                       # member whose directory publishes none never gets a person.
@@ -305,9 +295,8 @@ keycloakConfig:                      # applies the tenant realms on every instal
   url: "http://insight-keycloak:8085/kc"   # in-cluster Service of the bundled Keycloak
   allowInsecureUrl: true             # plain HTTP is accepted only on the cluster network
   existingSecret: insight-keycloak-config  # Step 2
-  filesLocations: ""                 # the chart renders every realm; no realm files of your own
 
-tenants:                             # one Keycloak realm for each tenant (top level, not under keycloakConfig)
+tenants:                             # REQUIRED: one Keycloak realm for each tenant (top level, not under keycloakConfig)
   - realm: "<REALM>"
     tenantId: "<TENANT_ID>"        # the same UUID as authenticator.oidc.defaultTenantId
     host: "<HOST>"                 # Keycloak serves the realm at https://<HOST>/kc
@@ -317,10 +306,9 @@ tenants:                             # one Keycloak realm for each tenant (top l
         providerId: oidc           # the Keycloak provider type: oidc, keycloak-oidc or github
         idpSubClaim: "<IDP_SUB_CLAIM>"   # the upstream stable user id, e.g. oid for Entra.
                                    # Default: sub; for github, the profile field id
-        # sourceType: "<IDP_SOURCE_TYPE>"  # a tenant with more than one IdP: the source type
-        # externalIdClaim: "idp_sub"       # and claim of this provider. Set them on every
-                                   # provider or on none; with them, authenticator.oidc.sourceType
-                                   # stays empty. A login through a provider without them is refused.
+        sourceType: "<IDP_SOURCE_TYPE>"  # MUST be set — the identity-resolution source_type your
+                                   # upstream provider's connector seeds `persons` under (e.g. "ms-entra")
+        externalIdClaim: "idp_sub" # the realm copies the upstream stable user id (idpSubClaim) into idp_sub
         config:                    # the Keycloak settings of the provider, as is
           issuer: "<UPSTREAM_ISSUER>"
           authorizationUrl: "<UPSTREAM_AUTHORIZATION_URL>"   # authorization_endpoint
@@ -387,10 +375,9 @@ For infrastructure in the same cluster, use `<service>.<namespace>.svc.cluster.l
 Check these before installing:
 
 - `identityResolution.deploy: true` is the chart default — leave it alone unless you have a specific reason to disable it. This is what the authenticator's login-bootstrap resolve actually depends on; `insight.validate` refuses to render without it.
-- Set real values for `authenticator.oidc.issuerUrl`, `redirectUri`, and `sourceType`. The chart wraps all three in Helm's `required`, and there is no auth-off switch. With `tenants`, the chart takes the issuer and the callback of each tenant host from the tenant entry instead (see "One host per tenant" in `deploy/gitops/README.md`).
+- Set `tenants`. The chart requires it, and there is no auth-off switch. The chart takes the issuer and the callback of each tenant from the tenant entry (see "One host per tenant" in `deploy/gitops/README.md`). Set `sourceType` and `externalIdClaim` on each identity provider.
 - Keep `keycloak.deploy: true` and `keycloakConfig.enabled: true`. The chart refuses to render without the broker.
 - Create the Secret named in `authenticator.signingKeysSecret` before installing (Step 2). The chart does not generate it.
-- Point `authenticator.oidc.issuerUrl` at the tenant realm. Do not point it at the upstream provider: its tokens carry no `tenant_id`, and the authenticator refuses them.
 
 ## Step 2 — Fill the secret files
 
@@ -513,7 +500,6 @@ kubectl -n insight apply -f secrets/
 
 # verify
 kubectl -n insight get secret insight-db-creds insight-authenticator-signing-keys insight-keycloak-admin insight-keycloak-config
-kubectl -n insight get configmap insight-keycloak-config-realms
 ```
 
 Check for six keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
@@ -625,10 +611,10 @@ This is demo data. The seeder refuses a tenant that already holds `persons` rows
 | `<GATEWAY_NAME>` / `<GATEWAY_NAMESPACE>` | `gateway.route.parentRef.name`/`namespace` | The Gateway API `Gateway` the route attaches to; TLS terminates at its HTTPS listener, not in this chart |
 | `<CLUSTER_ISSUER>` | `authenticator.tlsDiscovery.issuerRef.name` | A cert-manager `ClusterIssuer` that exists in your cluster; internal cert, so self-signed is fine |
 | `<AUTHENTICATOR_CLIENT_SECRET>` | `authenticator.oidc.clientSecret`, `INSIGHT_AUTHENTICATOR_CLIENT_SECRET` in `insight-keycloak-config` | The secret of the `insight-authenticator` client in each tenant realm. Both places hold the same value. The authenticator is the only OIDC client of the broker — the frontend does not register one |
-| `<IDP_SOURCE_TYPE>` | `authenticator.oidc.sourceType`, or `tenants[].identityProviders[].sourceType` for a tenant with more than one IdP | The identity-resolution source_type your upstream provider's connector seeds `persons` under; required, no default |
+| `<IDP_SOURCE_TYPE>` | `tenants[].identityProviders[].sourceType` | The identity-resolution source_type your upstream provider's connector seeds `persons` under; required, no default |
 | `<IDP_ALIAS>` | `tenants[].identityProviders[].alias`, the upstream redirect URI | The alias of your provider in the tenant realm, for example `entra` |
 | `<ADMIN_IDP_SUBJECT>` | `tenants[].admins[].externalId` | The value of the `idpSubClaim` of the provider `<IDP_ALIAS>` for the first admin, for example the Entra object ID with `idpSubClaim: oid` |
-| `<REALM>` | `tenants[].realm`, `authenticator.oidc.issuerUrl`, the upstream redirect URI | The Keycloak realm of the tenant, for example `acme` |
+| `<REALM>` | `tenants[].realm`, the upstream redirect URI | The Keycloak realm of the tenant, for example `acme` |
 
 Other notable (non-placeholder) settings in this file:
 
@@ -651,7 +637,7 @@ Other notable (non-placeholder) settings in this file:
   the source-native id alone until the next seed run attaches the roster's name
   and org placement to it.
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.
-- There is no auth-off toggle anywhere in this chart. Without `tenants`, `authenticator.oidc.issuerUrl` and `authenticator.oidc.redirectUri` are hard `required` fields.
+- There is no auth-off toggle anywhere in this chart. `tenants` is required. The chart refuses `authenticator.oidc.issuerUrl`, `redirectUri`, `sourceType` and `externalIdClaim`, and names the replacement in the error.
 - The Keycloak broker is required. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`. A direct connection from the authenticator to an upstream provider is not supported: its tokens carry no `tenant_id` claim, and the authenticator refuses them.
 
 ### secrets/insight-db-creds.yaml keys
