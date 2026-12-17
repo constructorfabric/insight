@@ -508,12 +508,12 @@ def test_the_checks_of_a_tick_leave_two_thirds_of_its_deadline_to_the_rest_of_th
     script = f"""
     export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://127.0.0.1:1
     source "{ROOT}/lib/reconcile.sh"
-    printf '%s %s' "$RECONCILE_TICK_CHECK_BUDGET_SECS" "$AB_CHECK_TIMEOUT_SECS"
+    printf '%s %s %s' "$RECONCILE_TICK_CHECK_BUDGET_SECS" "$AB_SPEC_TIMEOUT_SECS" "$AB_CHECK_TIMEOUT_SECS"
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
-    budget, last_check = map(int, result.stdout.split())
+    budget, spec_read, last_check = map(int, result.stdout.split())
 
-    assert budget + last_check <= int(deadline) // 3
+    assert budget + spec_read + last_check <= int(deadline) // 3
 
 
 def test_the_check_that_uses_up_the_budget_of_a_tick_names_its_instance(run: Run) -> None:
@@ -762,11 +762,43 @@ def test_a_lease_that_never_answers_is_ended_and_the_run_holds_no_lock(tmp_path:
 
 
 CURL = r"""#!/usr/bin/env bash
-printf '%s\n' "$@" > "$STATE/curl.args"
-cat > "$STATE/curl.body"
-cat "$STATE/curl.answer"
-exit "$(cat "$STATE/curl.rc")"
+url="${!#}"
+call="$STATE/${url##*/}"
+printf '%s\n' "$@" > "$call.args"
+cat > "$call.body"
+cat "$call.answer"
+exit "$(cat "$call.rc")"
 """
+SPEC = json.dumps({"connectionSpecification": {"properties": {"token": {"airbyte_secret": True}, "org": {}}}})
+
+
+def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) -> str:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "curl").write_text(CURL)
+    (tmp_path / "bin" / "curl").chmod(0o755)
+    for call, (answer, rc) in {"check_connection": check, "get": spec}.items():
+        (tmp_path / f"{call}.answer").write_text(answer)
+        (tmp_path / f"{call}.rc").write_text(str(rc))
+    (tmp_path / "config.json").write_text(json.dumps({"token": "example-token-value", "org": "example-org"}))
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://airbyte.example
+    source "{ROOT}/lib/reconcile.sh"
+    ab__token_for_request() {{ printf 'example-bearer'; }}
+    ab_check_source example-workspace example-definition {shlex.quote(str(tmp_path / "config.json"))}
+    """
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "STATE": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert not result.stderr, result.stderr
+    return result.stdout
 
 
 @pytest.mark.parametrize(
@@ -785,36 +817,35 @@ exit "$(cat "$STATE/curl.rc")"
 def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
     tmp_path: Path, answer: str, rc: int, verdict: str
 ) -> None:
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "curl").write_text(CURL)
-    (tmp_path / "bin" / "curl").chmod(0o755)
-    (tmp_path / "curl.answer").write_text(answer)
-    (tmp_path / "curl.rc").write_text(str(rc))
-    (tmp_path / "config.json").write_text(json.dumps({"token": "example-token-value"}))
-    script = f"""
-    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://airbyte.example
-    source "{ROOT}/lib/reconcile.sh"
-    ab__token_for_request() {{ printf 'example-bearer'; }}
-    ab_check_source example-workspace example-definition {shlex.quote(str(tmp_path / "config.json"))}
-    """
-    result = subprocess.run(
-        ["bash", "-c", script],
-        env={
-            **os.environ,
-            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
-            "STATE": str(tmp_path),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    stdout = check_source(tmp_path, (answer, rc), (SPEC, 0))
 
-    assert result.stdout == verdict + "\n", result.stderr
-    args = (tmp_path / "curl.args").read_text().splitlines()
+    assert stdout == verdict + "\n"
+    args = (tmp_path / "check_connection.args").read_text().splitlines()
     assert args[args.index("--max-time") + 1] == "300"
     assert args[-1] == "http://airbyte.example/api/v1/scheduler/sources/check_connection"
-    assert json.loads((tmp_path / "curl.body").read_text()) == {
+    assert json.loads((tmp_path / "check_connection.body").read_text()) == {
         "workspaceId": "example-workspace",
         "sourceDefinitionId": "example-definition",
-        "connectionConfiguration": {"token": "example-token-value"},
+        "connectionConfiguration": {"token": "example-token-value", "org": "example-org"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("spec", "verdict"),
+    [((SPEC, 0), "failed\tGitHub refused *** for example-org"), (("", 22), "failed\tGitHub refused *** for ***")],
+    ids=["spec-read", "spec-unreadable"],
+)
+def test_a_check_reason_hides_the_secret_fields_of_the_definition_spec_and_every_value_without_it(
+    tmp_path: Path, spec: tuple[str, int], verdict: str
+) -> None:
+    message = "GitHub refused example-token-value for example-org"
+    check = (json.dumps({"status": "failed", "message": message}) + "\n200", 0)
+
+    assert check_source(tmp_path, check, spec) == verdict + "\n"
+    args = (tmp_path / "get.args").read_text().splitlines()
+    assert args[args.index("--max-time") + 1] == "30"
+    assert args[-1] == "http://airbyte.example/api/v1/source_definition_specifications/get"
+    assert json.loads((tmp_path / "get.body").read_text()) == {
+        "workspaceId": "example-workspace",
+        "sourceDefinitionId": "example-definition",
     }

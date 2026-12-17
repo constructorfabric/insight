@@ -222,8 +222,9 @@ NESTED_CONFIG = {"org": "example-org", "credentials": {"auth_type": "token", "ac
         (json.dumps(NESTED_SPEC), "token *** of example-org refused"),
         ("", "*** *** of *** refused"),
         (json.dumps({"message": "Internal Server Error"}), "*** *** of *** refused"),
+        (json.dumps({"connectionSpecification": None}), "*** *** of *** refused"),
     ],
-    ids=["nested-secret-field", "no-spec", "unreadable-spec"],
+    ids=["nested-secret-field", "no-spec", "error-answer", "null-spec"],
 )
 def test_the_spec_of_the_definition_names_the_values_to_hide_and_without_it_every_value_is_hidden(
     spec: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

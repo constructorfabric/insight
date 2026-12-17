@@ -192,10 +192,14 @@ row for the instance to `ingestion_history.sync_events`, with the
 - `connector.check_failed` with the `reason` when the check or the provisioning
   failed. After a failed check, the run changes nothing in Airbyte. The `reason`
   is a fixed sentence or the message of Airbyte. The message shows `***` in
-  place of each config value of 4 or more characters, also in its escaped,
-  URL-quoted and base64 forms, in any case. When a decoding of the masked
-  message still shows a config value, the `reason` is "The check failed. The
-  message from Airbyte held a credential and is not shown."
+  place of each secret value of 4 or more characters, also in its escaped,
+  URL-quoted and base64 forms, in any case. A secret value is the value of a
+  field that the spec of the definition marks `airbyte_secret`. The run reads
+  this spec from Airbyte before the check, and this read stops after 30
+  seconds. When the run cannot read the spec, each config value is a secret
+  value. When a decoding of the masked message still shows a secret value, the
+  `reason` is "The check failed. The message from Airbyte held a credential
+  and is not shown."
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
@@ -203,7 +207,7 @@ failure removes the label. A tick writes a result row only for an instance whose
 label differs from the `resourceVersion` of its Secret, or whose run failed. So
 the tick checks a failed config again every 15 minutes.
 
-A tick starts no new check after its checks took 300 seconds. The tick logs a
+A tick starts no new check after its checks took 270 seconds. The tick logs a
 WARN that names the instance whose check used up this budget. The walk of a tick
 starts at a different instance each quarter hour, and keeps the instances of one
 tenant together. So with N instances, each instance is the first in the walk at

@@ -1,8 +1,11 @@
 """The result of one reconcile run for one instance (management SPEC section 7.1).
 
 CLI:
-  instance_result.py verdict --status CODE [--timed-out] --config-file PATH
+  instance_result.py verdict --status CODE [--timed-out] --config-file PATH --spec-file PATH
       stdin: the answer of `POST /api/v1/scheduler/sources/check_connection`
+      --spec-file: the answer of `POST /api/v1/source_definition_specifications/get`.
+        The reason hides the values of the fields it marks `airbyte_secret`.
+        When the spec is unreadable, the reason hides every config value.
       stdout: `passed`, or `failed<TAB><reason>` on one line
   instance_result.py record --connector C --source-id S --tenant T --revision R --outcome O
       stdin: the reason of a failed check
@@ -76,6 +79,12 @@ class ErrorAnswer(BaseModel):
     message: str | None = None
 
 
+class DefinitionSpec(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    connectionSpecification: dict[str, JsonValue]
+
+
 class Verdict(NamedTuple):
     passed: bool
     reason: str
@@ -86,22 +95,49 @@ class Failure(NamedTuple):
     airbyte_message: str
 
 
-def _secret_values(config: JsonValue) -> set[str]:
-    values: set[str] = set()
-    pending: list[JsonValue] = [config]
+def _secret_keys(spec_answer: str) -> frozenset[str] | None:
+    try:
+        schema = DefinitionSpec.model_validate_json(spec_answer).connectionSpecification
+    except ValidationError:
+        return None
+    keys: set[str] = set()
+    pending: list[JsonValue] = [schema]
     while pending:
-        value = pending.pop()
+        node = pending.pop()
+        if isinstance(node, dict):
+            fields = node.get("properties")
+            if isinstance(fields, dict):
+                keys.update(
+                    key
+                    for key, field in fields.items()
+                    if isinstance(field, dict) and field.get("airbyte_secret") is True
+                )
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    return frozenset(keys)
+
+
+def _secret_values(config: JsonValue, secret_keys: frozenset[str] | None) -> set[str]:
+    values: set[str] = set()
+    pending: list[tuple[JsonValue, bool]] = [(config, secret_keys is None)]
+    while pending:
+        value, secret = pending.pop()
         if isinstance(value, dict):
-            pending.extend(item for key, item in value.items() if key not in INSTANCE_ID_FIELDS)
+            pending.extend(
+                (item, secret or key in (secret_keys or ()))
+                for key, item in value.items()
+                if key not in INSTANCE_ID_FIELDS
+            )
         elif isinstance(value, list):
-            pending.extend(value)
-        elif isinstance(value, str):
+            pending.extend((item, secret) for item in value)
+        elif secret and isinstance(value, str):
             values.add(value)
             try:
-                pending.append(json.loads(value))
+                pending.append((json.loads(value), True))
             except (ValueError, RecursionError):
                 pass
-        elif isinstance(value, int | float) and not isinstance(value, bool):
+        elif secret and isinstance(value, int | float) and not isinstance(value, bool):
             values.add(json.dumps(value))
     return {value for value in values if len(value.strip()) >= MIN_SECRET_CHARS}
 
@@ -188,9 +224,9 @@ def _holds_a_value(text: str, values: set[str]) -> bool:
     return any(value in form for form in folded_forms for value in folded_values)
 
 
-def scrub(message: str, config: JsonValue) -> str:
+def scrub(message: str, config: JsonValue, secret_keys: frozenset[str] | None) -> str:
     message = _collapsed(message)
-    values = _secret_values(config)
+    values = _secret_values(config, secret_keys)
     parts, end = [], 0
     for start, stop in _union(_spans(message, values)):
         parts += [message[end:start], REDACTED]
@@ -220,12 +256,14 @@ def _failure(http_status: int, timed_out: bool, body: str) -> Failure | None:
     return Failure(CHECK_FAILED, answer.message or "")
 
 
-def verdict(http_status: int, timed_out: bool, body: str, config: JsonValue) -> Verdict:
+def verdict(
+    http_status: int, timed_out: bool, body: str, config: JsonValue, secret_keys: frozenset[str] | None = None
+) -> Verdict:
     """The verdict reads `status`. `jobInfo.succeeded` only says that the check job ran."""
     failure = _failure(http_status, timed_out, body)
     if failure is None:
         return Verdict(True, "")
-    return Verdict(False, scrub(failure.airbyte_message, config) or failure.fixed_reason)
+    return Verdict(False, scrub(failure.airbyte_message, config, secret_keys) or failure.fixed_reason)
 
 
 def record(instance: plan.Instance, revision: str, outcome: Outcome, reason: str) -> None:
@@ -243,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--status", type=int, required=True)
     check.add_argument("--timed-out", action="store_true")
     check.add_argument("--config-file", type=Path, required=True)
+    check.add_argument("--spec-file", type=Path, required=True)
     result = commands.add_parser("record")
     for name in ("--connector", "--source-id", "--tenant", "--revision"):
         result.add_argument(name, required=True)
@@ -251,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verdict":
         config = json.loads(args.config_file.read_text(encoding="utf-8"))
-        passed, reason = verdict(args.status, args.timed_out, sys.stdin.read(), config)
+        secret_keys = _secret_keys(args.spec_file.read_text(encoding="utf-8"))
+        passed, reason = verdict(args.status, args.timed_out, sys.stdin.read(), config, secret_keys)
         print("passed" if passed else f"failed\t{reason}")
         return 0
 

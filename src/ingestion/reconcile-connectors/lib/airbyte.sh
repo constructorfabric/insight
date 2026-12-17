@@ -219,9 +219,13 @@ ab__destination_write() {
 # `passed`, or `failed<TAB><reason>`.
 # ---------------------------------------------------------------------------
 AB_CHECK_TIMEOUT_SECS=300
+AB_SPEC_TIMEOUT_SECS=30
 ab_check_source() {
   local workspace_id="$1" definition_id="$2" config_file="$3"
-  local body response status transfer=0 timed_out=()
+  local body response status transfer=0 timed_out=() spec
+  spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
+    "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
+    "" "" "${AB_SPEC_TIMEOUT_SECS}")" || spec=""
   body="$(python3 -c 'import json, sys
 print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
                   "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
@@ -234,7 +238,7 @@ print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
   # curl exits 28 when --max-time ends the call.
   [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
   printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
-    --status "${status}" "${timed_out[@]}" --config-file "${config_file}"
+    --status "${status}" "${timed_out[@]}" --config-file "${config_file}" --spec-file <(printf '%s' "${spec}")
 }
 
 # ---------------------------------------------------------------------------

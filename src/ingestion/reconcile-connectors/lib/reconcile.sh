@@ -2020,7 +2020,7 @@ _reconcile_provision_instance() {
 # Asks Airbyte to check the config. Prints `passed`, or `failed<TAB><reason>`.
 # Returns non-zero when the workspace read failed.
 # ---------------------------------------------------------------------------
-RECONCILE_TICK_CHECK_BUDGET_SECS=300
+RECONCILE_TICK_CHECK_BUDGET_SECS=270
 reconcile_check_instance() {
   local definition_id="$1" config="$2" workspace_id config_file verdict
   workspace_id="$(ab_workspace_id)" || return 1
