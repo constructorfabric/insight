@@ -1,5 +1,16 @@
+"""Work profile journeys that only the rendered page can show.
+
+Why this is a browser test and not an API test, measured on this stand:
+GET /v1/scoring and GET /v1/scoring?person= each contain the sentence
+"n/a gives no score" 0 times, "No value stays" 0 times, "(was " 0 times,
+and "Nothing to measure" 0 times. The rule sentences, the n/a tooltip,
+and "(was N%)" exist only in the SPA locale and appear after the profile
+renders.
+"""
+
 from __future__ import annotations
 
+import copy
 import importlib.util
 import re
 import uuid
@@ -25,7 +36,7 @@ scoring_admin = _admin.scoring_admin
 pytestmark = [
     pytest.mark.reliability,
     pytest.mark.requires_v3_core,
-    pytest.mark.requires_seed("admin_operator", "dev_lead", "development_ic"),
+    pytest.mark.requires_seed("admin_operator", "ceo", "dev_lead", "development_ic"),
 ]
 
 RUNS = v3_path("/v1/scoring/runs")
@@ -222,3 +233,177 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
         page.get_by_role("button", name=cleared_name).click()
         expect(page.get_by_text("Not scored")).to_be_visible()
         expect(page.get_by_text("No main role, or this role has no formula.")).to_be_visible()
+
+
+_COUNT_RULE = "A count with no data is 0. Where more is better, 0 gives no points."
+_NA_RULE = "n/a gives no score. Its share goes to the other metrics of the pillar."
+_OLD_RULE = "No value stays, counts as 0, and lowers the score."
+_NA_TOOLTIP = (
+    "Nothing to measure in this period. This metric gives no score. "
+    "Its share goes to the other metrics of the pillar."
+)
+_CONFIG = v3_path("/v1/scoring/config")
+_SCORING = v3_path("/v1/scoring")
+
+
+def test_the_calculation_states_the_no_value_rules(
+    session_for: Callable[[str], PersonaSession],
+    browser_page_for: Callable[[str], Page],
+) -> None:
+    operator = session_for("admin_operator")
+    lead = session_for("dev_lead")
+    _publish(operator)
+
+    page = browser_page_for("dev_lead")
+    _open_profile(page, lead, lead.person.display_name)
+    page.get_by_role("button", name="How it was calculated").click()
+
+    expect(page.get_by_text(_COUNT_RULE)).to_be_visible()
+    expect(page.get_by_text(_NA_RULE)).to_be_visible()
+    expect(page.get_by_text(_OLD_RULE)).to_have_count(0)
+
+
+def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
+    session_for: Callable[[str], PersonaSession],
+    browser_page_for: Callable[[str], Page],
+) -> None:
+    operator = session_for("admin_operator")
+    admin = scoring_admin(operator)
+    viewer = session_for("ceo")
+    _publish(operator)
+    person = _person_with_no_close(viewer)
+    ic = admin.role_id("IC")
+    manager = admin.role_id("Manager")
+    originals = {ic: _formula(operator, ic), manager: _formula(operator, manager)}
+    added_manager = False
+
+    try:
+        _save(operator, ic, _flow_and_rates(originals[ic]))
+        _publish(operator)
+        page = browser_page_for("ceo")
+        _open_profile(page, viewer, person["name"])
+        page.get_by_role("button", name=re.compile(r"Rates")).click()
+        page.get_by_role("button", name="n/a", exact=True).click()
+        expect(page.locator("p").filter(has_text=_NA_TOOLTIP)).to_be_visible()
+        expect(page.get_by_text("(was 50%)").first).to_be_visible()
+        expect(page.get_by_role("button", name="n/a · no metric gives a score")).to_be_visible()
+        page.get_by_role("button", name="How it was calculated").click()
+        expect(page.get_by_text("0 · no points")).to_be_visible()
+        expect(page.get_by_text("Tasks reopened: n/a")).to_be_visible()
+
+        admin.call(
+            "add_person_additional_role",
+            {"person_id": person["person_id"], "role_id": manager},
+        )
+        added_manager = True
+        _save(operator, ic, _only_reopened(originals[ic]))
+        _save(operator, manager, _only_reopened(originals[manager]))
+        _publish(operator)
+
+        _open_profile(page, viewer, person["name"])
+        expect(page.get_by_text("No data").first).to_be_visible()
+        expect(page.get_by_text("Not scored")).to_have_count(0)
+        expect(
+            page.get_by_role("button", name="Open the Manager role profile. No data")
+        ).to_contain_text("Manager · No data")
+        PortalShell(page).go(f"/people/{viewer.person.uuid}/team/score?role={ic}")
+        row = page.get_by_role("row").filter(has_text=person["name"])
+        expect(row.get_by_role("cell", name="No data")).to_be_visible()
+        expect(row.get_by_role("cell", name="n/a", exact=True)).to_be_visible()
+    finally:
+        if added_manager:
+            admin.drop_additional_role(person["person_id"], manager)
+        for role_id, document in originals.items():
+            _save(operator, role_id, document)
+        _publish(operator)
+
+
+def _formula(operator: PersonaSession, role_id: str) -> dict[str, Any]:
+    current = operator.client.get(_CONFIG, params={"role": role_id})
+    assert current.status_code == 200, current.text[:400]
+    return current.json()["config"]
+
+
+def _save(operator: PersonaSession, role_id: str, document: dict[str, Any]) -> None:
+    saved = operator.client.put(_CONFIG, params={"role": role_id}, json_body=document)
+    assert saved.status_code == 200, saved.text[:400]
+
+
+def _flow_and_rates(document: dict[str, Any]) -> dict[str, Any]:
+    changed = copy.deepcopy(document)
+    closed = _labelled(document, "Tasks closed")
+    closed["weight"] = 100
+    reopened = _labelled(document, "Tasks reopened")
+    reopened["weight"] = 100
+    flow = copy.deepcopy(changed["pillars"][0])
+    flow["name"] = "Flow"
+    flow["weight"] = 50
+    flow["metrics"] = [closed]
+    rates = copy.deepcopy(changed["pillars"][1])
+    rates["name"] = "Rates"
+    rates["weight"] = 50
+    rates["metrics"] = [reopened]
+    changed["pillars"] = [flow, rates]
+    return changed
+
+
+def _only_reopened(document: dict[str, Any]) -> dict[str, Any]:
+    changed = copy.deepcopy(document)
+    reopened = _labelled(document, "Tasks reopened")
+    reopened["weight"] = 100
+    pillar = copy.deepcopy(changed["pillars"][0])
+    pillar["name"] = "Rates"
+    pillar["weight"] = 100
+    pillar["metrics"] = [reopened]
+    changed["pillars"] = [pillar]
+    return changed
+
+
+def _labelled(document: dict[str, Any], label: str) -> dict[str, Any]:
+    for pillar in document["pillars"]:
+        for metric in pillar["metrics"]:
+            if metric["label"] == label:
+                return copy.deepcopy(metric)
+    raise AssertionError(f"the formula has no metric {label}")
+
+
+def _person_with_no_close(lead: PersonaSession) -> dict[str, Any]:
+    listing = lead.client.get(_SCORING)
+    assert listing.status_code == 200, listing.text[:400]
+    body = listing.json()
+    ic = next(role["id"] for role in body["roles"] if role["name"] == "IC")
+    page = lead.client.get(_SCORING, params={"role": ic})
+    assert page.status_code == 200, page.text[:400]
+    seen: list[str] = []
+    for row in page.json()["people"]:
+        if not row.get("scored") or (row.get("main_role") or {}).get("name") != "IC":
+            continue
+        detail = lead.client.get(_SCORING, params={"person": row["person_id"], "role": ic})
+        assert detail.status_code == 200, detail.text[:400]
+        metrics = _builtin(detail.json()["person"])
+        closed = metrics.get("tasks.closed_task", {})
+        reopened = metrics.get("tasks.reopen_rate", {})
+        seen.append(f"{row['name']} closed={closed.get('raw')} reopened={reopened.get('raw')}")
+        if closed.get("raw") == 0 and reopened.get("raw") is None:
+            return {"person_id": row["person_id"], "name": row["name"]}
+    raise AssertionError("no IC with 0 closed tasks and no reopen rate: " + "; ".join(seen))
+
+
+def _builtin(person: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for pillar in person["pillars"]:
+        for metric in pillar["metrics"]:
+            source = metric.get("source") or {}
+            if source.get("kind") == "builtin":
+                found[source["metric_key"]] = metric
+    return found
+
+
+def _open_profile(page: Page, lead: PersonaSession, name: str) -> None:
+    PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
+    heading = page.get_by_role("heading", name=re.compile(rf"Work profile · {re.escape(name)}"))
+    ready = heading.or_(page.get_by_role("button", name=name))
+    expect(ready.first).to_be_visible()
+    if heading.count() == 0:
+        page.get_by_role("button", name=name).click()
+    expect(heading).to_be_visible()

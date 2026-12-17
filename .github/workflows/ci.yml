@@ -25,9 +25,11 @@ on:
       # The ingestion-scripts component root; also holds connectors-config.yaml
       # and pins.env, inputs to the connector wiring guard and the live ClickHouse.
       - "src/ingestion/scripts/**"
-      # The other input to the connector wiring guard beyond the connector tree
-      # itself: the shared class_people union.
-      - "src/ingestion/silver/_shared/**"
+      # The tenant guards scan every dbt model. The connector wiring guard also
+      # reads the shared class_people union in silver/_shared.
+      - "src/ingestion/dbt/**"
+      - "src/ingestion/silver/**"
+      - "src/ingestion/gold/**"
       # connector-tests-harness / connector-mock-tests component root.
       - "src/ingestion/tests/connectors/**"
       # insight-seed component root.
@@ -51,7 +53,9 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/scripts/start-clickhouse.sh"
       - "src/ingestion/scripts/**"
-      - "src/ingestion/silver/_shared/**"
+      - "src/ingestion/dbt/**"
+      - "src/ingestion/silver/**"
+      - "src/ingestion/gold/**"
       - "src/ingestion/tests/connectors/**"
       - "src/ingestion/tools/seed/**"
       - "src/ingestion/tools/mock-source/**"
@@ -256,6 +260,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/incremental_boundary.py
 
+      - name: dbt models keep tenants apart
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 -m pytest -q
+          src/ingestion/scripts/tests/test_models_never_hash_the_tenant.py
+          src/ingestion/scripts/tests/test_joins_always_match_the_tenant.py
+
       # The per-service logging bar (#2488 AC-6): every Rust service is judged
       # against shape / level / fields / leaks and one below the bar is reported,
       # not skipped.
@@ -400,7 +411,7 @@ jobs:
           # INVARIANT: migrations assume their databases exist, as on a deploy.
           bash src/ingestion/scripts/create-databases.sh
 
-      - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
+      - name: Tests with coverage (${{ matrix.entry.name }})
         if: ${{ matrix.entry.cover }}
         working-directory: ${{ matrix.entry.root }}
         # For live_db components: apply migrations once up front against the
@@ -546,7 +557,7 @@ jobs:
           export CLICKHOUSE_SERVER_IMAGE
           .github/workflows/scripts/start-clickhouse.sh insight-clickhouse
 
-      - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
+      - name: Tests with coverage (${{ matrix.entry.name }})
         working-directory: ${{ matrix.entry.root }}
         env:
           INGESTION_SCRIPTS_TEST_CH_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
@@ -664,7 +675,7 @@ jobs:
 
       # Both vitest projects in one pass, so their coverage merges into a single
       # Cobertura and a component exercised only by a story still counts.
-      - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
+      - name: Tests with coverage (${{ matrix.entry.name }})
         if: ${{ matrix.entry.cover }}
         working-directory: ${{ matrix.entry.root }}
         run: pnpm test:coverage:ci

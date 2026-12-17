@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use chrono::NaiveDate;
 use serde_json::{Map, Value};
@@ -15,6 +16,8 @@ const SECRET_DATA_MAX_BYTES: usize = 1024 * BYTES_PER_KIB;
 const VALUE_MAX_BYTES: usize = 64 * BYTES_PER_KIB;
 const LIST_MAX_ITEMS: u64 = 1_000;
 const FIELDS: &str = "fields";
+const ECMASCRIPT_SPACE: &str =
+    r"\t\n\v\f\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
 
 const UNKNOWN: &str = "The connector has no field with this key.";
 const REQUIRED: &str = "Enter a value. This field is required.";
@@ -26,6 +29,8 @@ const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
+const SEND_AGAIN: &str =
+    "Enter this value again. A changed destination does not get a saved secret value.";
 
 #[derive(Debug)]
 pub(crate) struct Fields(BTreeMap<String, String>);
@@ -33,10 +38,10 @@ pub(crate) struct Fields(BTreeMap<String, String>);
 // INVARIANT: the string encoding that reconcile reads from a connector Secret
 // (`extract_secret_data.py`). Both sides read `testdata/connector-secrets.json`.
 #[derive(Debug)]
-pub(crate) struct SecretData(BTreeMap<String, String>);
+pub(crate) struct SecretData(BTreeMap<String, Vec<u8>>);
 
 #[derive(Debug)]
-pub(crate) struct StoredData(BTreeMap<String, String>);
+pub(crate) struct StoredData(BTreeMap<String, Vec<u8>>);
 
 impl Fields {
     pub(crate) fn validate(
@@ -45,7 +50,7 @@ impl Fields {
     ) -> Result<Self, Vec<Violation>> {
         let mut violations: Vec<Violation> = raw
             .keys()
-            .filter(|key| !entry.fields.iter().any(|field| &field.key == *key))
+            .filter(|key| !in_catalog(entry, key))
             .map(|key| Violation::new(key.clone(), UNKNOWN))
             .collect();
         let mut fields = BTreeMap::new();
@@ -74,19 +79,41 @@ impl Fields {
     }
 
     pub(crate) fn encode(&self) -> SecretData {
-        SecretData(self.0.clone())
+        let data = self
+            .0
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone().into_bytes()))
+            .collect();
+        SecretData(data)
+    }
+
+    pub(crate) fn encode_over(
+        &self,
+        stored: &StoredData,
+        patch: &Map<String, Value>,
+    ) -> SecretData {
+        let SecretData(mut data) = self.encode();
+        let untouched = stored.0.iter().filter(|(key, _)| !patch.contains_key(*key));
+        for (key, value) in untouched {
+            data.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        SecretData(data)
     }
 }
 
 impl SecretData {
-    pub(crate) fn entries(&self) -> &BTreeMap<String, String> {
+    pub(crate) fn entries(&self) -> &BTreeMap<String, Vec<u8>> {
         &self.0
     }
 }
 
 impl StoredData {
-    pub(crate) fn new(data: BTreeMap<String, String>) -> Self {
+    pub(crate) fn new(data: BTreeMap<String, Vec<u8>>) -> Self {
         Self(data)
+    }
+
+    fn text(&self, key: &str) -> Option<&str> {
+        std::str::from_utf8(self.0.get(key)?).ok()
     }
 
     pub(crate) fn plain_fields(&self, entry: &CatalogEntry) -> BTreeMap<String, Value> {
@@ -94,7 +121,7 @@ impl StoredData {
             .fields
             .iter()
             .filter(|field| !field.secret)
-            .filter_map(|field| Some((field.key.clone(), decode(field, self.0.get(&field.key)?))))
+            .filter_map(|field| Some((field.key.clone(), decode(field, self.text(&field.key)?))))
             .collect()
     }
 
@@ -113,6 +140,34 @@ impl StoredData {
             .collect()
     }
 
+    // SAFETY: an admin must not send a secret value that someone else saved to
+    // a destination that the admin chooses.
+    pub(crate) fn secrets_to_send_again(
+        &self,
+        entry: &CatalogEntry,
+        patch: &Map<String, Value>,
+    ) -> Vec<Violation> {
+        let moved = entry
+            .fields
+            .iter()
+            .filter(|field| field.network.is_some() || field.credential_route)
+            .any(|field| {
+                let stored = self
+                    .text(&field.key)
+                    .map_or(Value::Null, |text| decode(field, text));
+                patch.get(&field.key).is_some_and(|sent| *sent != stored)
+            });
+        if !moved {
+            return Vec::new();
+        }
+        entry
+            .fields
+            .iter()
+            .filter(|field| field.secret && !patch.contains_key(&field.key))
+            .map(|field| Violation::new(field.key.clone(), SEND_AGAIN))
+            .collect()
+    }
+
     pub(crate) fn apply_merge_patch(
         &self,
         entry: &CatalogEntry,
@@ -121,11 +176,10 @@ impl StoredData {
         let mut merged: Map<String, Value> = entry
             .fields
             .iter()
-            .filter_map(|field| Some((field.key.clone(), decode(field, self.0.get(&field.key)?))))
+            .filter_map(|field| Some((field.key.clone(), decode(field, self.text(&field.key)?))))
             .collect();
         for (key, value) in patch {
-            let known = entry.fields.iter().any(|field| &field.key == key);
-            if known && value.is_null() {
+            if in_catalog(entry, key) && value.is_null() {
                 merged.remove(key);
             } else {
                 merged.insert(key.clone(), value.clone());
@@ -133,6 +187,10 @@ impl StoredData {
         }
         merged
     }
+}
+
+fn in_catalog(entry: &CatalogEntry, key: &str) -> bool {
+    entry.fields.iter().any(|field| field.key == key)
 }
 
 fn parse(field: &CatalogField, value: &Value) -> Result<Option<String>, String> {
@@ -180,6 +238,11 @@ fn parse_list(field: &CatalogField, items: &[Value]) -> Result<String, &'static 
     if !typed {
         return Err(list_problem(field));
     }
+    if let Some(kind) = field.network {
+        for item in items.iter().filter_map(Value::as_str) {
+            network::check(kind, item)?;
+        }
+    }
     Ok(Value::from(items).to_string())
 }
 
@@ -196,7 +259,7 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
     }
     check_length(field, text.chars().count())?;
     if let Some(pattern) = &field.pattern {
-        let matches = regex::Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text));
+        let matches = whole_value(pattern).is_ok_and(|pattern| pattern.is_match(text));
         if !matches {
             return Err(PATTERN.to_owned());
         }
@@ -208,6 +271,39 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
         network::check(kind, text)?;
     }
     Ok(())
+}
+
+// INVARIANT: the browser reads a catalog pattern as an HTML `pattern`
+// attribute, which must match the whole value.
+fn whole_value(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::Regex::new(&format!("^(?:{})$", ecmascript_classes(pattern)))
+}
+
+// WORKAROUND: the regex crate reads `\d`, `\w` and `\s` as Unicode classes. A
+// browser reads `\d` and `\w` as ASCII and `\s` as the ECMAScript white space set.
+fn ecmascript_classes(pattern: &str) -> String {
+    let mut rewritten = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            rewritten.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('d') => rewritten.push_str("[0-9]"),
+            Some('D') => rewritten.push_str("[^0-9]"),
+            Some('w') => rewritten.push_str("[0-9A-Za-z_]"),
+            Some('W') => rewritten.push_str("[^0-9A-Za-z_]"),
+            Some('s') => _ = write!(rewritten, "[{ECMASCRIPT_SPACE}]"),
+            Some('S') => _ = write!(rewritten, "[^{ECMASCRIPT_SPACE}]"),
+            Some(other) => {
+                rewritten.push(c);
+                rewritten.push(other);
+            }
+            None => rewritten.push(c),
+        }
+    }
+    rewritten
 }
 
 fn check_number(field: &CatalogField, number: i64) -> Result<(), String> {

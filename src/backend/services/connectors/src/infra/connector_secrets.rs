@@ -45,12 +45,10 @@ impl KubernetesStore {
     }
 }
 
+// INVARIANT: one name for each tenant and source id, so Kubernetes refuses a
+// second instance with them in one atomic create.
 fn secret_name(tenant: Tenant, instance: &Instance) -> String {
-    format!(
-        "insight-c-{tenant}-{}-{}",
-        instance.connector(),
-        instance.source_id()
-    )
+    format!("insight-c-{tenant}-{}", instance.source_id())
 }
 
 pub(crate) fn secret(write: &Write<'_>) -> Secret {
@@ -77,7 +75,7 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
         .data
         .entries()
         .iter()
-        .map(|(key, value)| (key.clone(), ByteString(value.clone().into_bytes())))
+        .map(|(key, value)| (key.clone(), ByteString(value.clone())))
         .collect();
     Secret {
         metadata: ObjectMeta {
@@ -121,9 +119,10 @@ fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
         .data
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(key, ByteString(bytes))| Some((key, String::from_utf8(bytes).ok()?)))
+        .map(|(key, ByteString(bytes))| (key, bytes))
         .collect();
     Some(Stored {
+        name: metadata.name?,
         display_name: annotations
             .get(DISPLAY_NAME)
             .cloned()
@@ -170,6 +169,10 @@ async fn call<T>(
     }
 }
 
+fn tenant_secrets(tenant: Tenant) -> ListParams {
+    ListParams::default().labels(&format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}={tenant}"))
+}
+
 fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
     stored(tenant, secret)
         .ok_or_else(|| StoreError::Unavailable("the written connector Secret is unreadable".into()))
@@ -178,8 +181,7 @@ fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
-        let selector = format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}={tenant}");
-        let mut params = ListParams::default().labels(&selector).limit(PAGE_SIZE);
+        let mut params = tenant_secrets(tenant).limit(PAGE_SIZE);
         let mut instances = Vec::new();
         loop {
             let page = call(self.api.list(&params)).await?;
@@ -205,20 +207,39 @@ impl ConnectorStore for KubernetesStore {
         readable(write.tenant, created)
     }
 
-    async fn update(&self, write: &Write<'_>, revision: &Revision) -> Result<Stored, StoreError> {
-        let mut object = secret(write);
-        object.metadata.resource_version = Some(revision.as_str().to_owned());
-        let name = secret_name(write.tenant, write.instance);
-        let replaced = call(self.api.replace(&name, &post_params(), &object)).await?;
+    async fn update(
+        &self,
+        name: &str,
+        write: &Write<'_>,
+        revision: &Revision,
+    ) -> Result<Stored, StoreError> {
+        // INVARIANT: the Role grants list but not get on connector Secrets.
+        let named = tenant_secrets(write.tenant).fields(&format!("metadata.name={name}"));
+        let current = call(self.api.list(&named))
+            .await?
+            .items
+            .into_iter()
+            .next()
+            .ok_or(StoreError::NotFound)?;
+        if current.metadata.resource_version.as_deref() != Some(revision.as_str()) {
+            return Err(StoreError::Stale);
+        }
+        let ours = secret(write);
+        let mut metadata = current.metadata;
+        metadata
+            .labels
+            .get_or_insert_default()
+            .extend(ours.metadata.labels.unwrap_or_default());
+        metadata
+            .annotations
+            .get_or_insert_default()
+            .extend(ours.metadata.annotations.unwrap_or_default());
+        let object = Secret { metadata, ..ours };
+        let replaced = call(self.api.replace(name, &post_params(), &object)).await?;
         readable(write.tenant, replaced)
     }
 
-    async fn delete(
-        &self,
-        tenant: Tenant,
-        instance: &Instance,
-        revision: &Revision,
-    ) -> Result<(), StoreError> {
+    async fn delete(&self, name: &str, revision: &Revision) -> Result<(), StoreError> {
         let params = DeleteParams {
             preconditions: Some(Preconditions {
                 resource_version: Some(revision.as_str().to_owned()),
@@ -226,7 +247,7 @@ impl ConnectorStore for KubernetesStore {
             }),
             ..DeleteParams::default()
         };
-        call(self.api.delete(&secret_name(tenant, instance), &params)).await?;
+        call(self.api.delete(name, &params)).await?;
         Ok(())
     }
 }

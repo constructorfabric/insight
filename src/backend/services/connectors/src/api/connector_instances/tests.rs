@@ -6,9 +6,10 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Extension, Json, Router};
+use insight_audit::{Action, Category, Envelope, Outcome, Record};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::Receiver;
 use toolkit::api::OpenApiRegistryImpl;
-use toolkit_security::SecurityContext;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -17,6 +18,7 @@ use crate::api::AppState;
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::infra::instance_stub::InstanceStub;
+use crate::test_support::{audited_caller, drain};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 type Answer = (StatusCode, HeaderMap, Value);
@@ -27,6 +29,7 @@ const TOKEN: &str = "example-github-token-6f1d";
 const NEW_TOKEN: &str = "example-github-token-9a2c";
 const TENANT_A: Uuid = Uuid::from_u128(0x0a);
 const TENANT_B: Uuid = Uuid::from_u128(0x0b);
+const PERSON: Uuid = Uuid::from_u128(0x5eed);
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
@@ -42,6 +45,7 @@ struct Harness {
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
     store: Store,
+    records: Receiver<Record>,
     upstream: tokio::task::JoinHandle<()>,
     ledger: tokio::task::JoinHandle<()>,
 }
@@ -74,6 +78,7 @@ impl Harness {
             let _ = axum::serve(listener, ledger).await;
         });
         let stub = InstanceStub::start().await?;
+        let (audit, records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
         let state = Arc::new(AppState {
             db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
@@ -84,7 +89,7 @@ impl Harness {
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
             ingestion_read_slots: tokio::sync::Semaphore::new(4),
-            audit: insight_audit::Emitter::disabled("connectors"),
+            audit,
         });
         let store: Store = Some(Arc::new(stub.store()));
         Ok(Self {
@@ -93,6 +98,7 @@ impl Harness {
             state,
             catalog: Arc::new(load(false)?),
             store,
+            records,
             upstream,
             ledger,
         })
@@ -106,10 +112,7 @@ impl Harness {
         headers: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<Answer, Box<dyn std::error::Error>> {
-        let ctx = SecurityContext::builder()
-            .subject_id(Uuid::from_u128(0x5eed))
-            .subject_tenant_id(tenant)
-            .build()?;
+        let ctx = audited_caller(tenant, PERSON, None)?;
         let app = super::super::build_operations(Router::new(), &OpenApiRegistryImpl::new())
             .layer(Extension(Arc::clone(&self.state)))
             .layer(Extension(Arc::clone(&self.catalog)))
@@ -218,6 +221,10 @@ fn etag(headers: &HeaderMap) -> Result<String, Box<dyn std::error::Error>> {
         .ok_or("missing ETag")?
         .to_str()?
         .to_owned())
+}
+
+fn events(records: &mut Receiver<Record>) -> Result<Vec<Envelope>, serde_json::Error> {
+    drain(records).iter().map(Record::envelope).collect()
 }
 
 fn violations(body: &Value) -> Vec<String> {
@@ -392,6 +399,135 @@ async fn a_source_id_in_use_answers_409() -> R {
 }
 
 #[tokio::test]
+async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": "insight-jira-shared",
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string()
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "shared"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+    let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("SOURCE_ID_IN_USE"), "{body}");
+    assert_eq!(other_tenant, StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.configured.lock().map_err(|_| "ledger")?.push([
+        "github".to_owned(),
+        TENANT_A.to_string(),
+        "shared".to_owned(),
+    ]);
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-shared"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": "shared"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let (deleted, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            "/v1/connectors/github/shared",
+            &[("If-Match", "\"1\"")],
+            None,
+        )
+        .await?;
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert_eq!(listed, json!({"instances": []}));
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_creates_of_one_source_id_at_once_give_one_instance() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let mut jira = github(Some("shared"));
+    jira["connector"] = json!("jira");
+    jira["fields"] = json!({
+        "jira_instance_url": "https://example.atlassian.net",
+        "jira_email": "user@example.com",
+        "jira_api_token": "example-jira-token",
+    });
+
+    let (first, second) = tokio::join!(
+        harness.create(TENANT_A, github(Some("shared"))),
+        harness.create(TENANT_A, jira),
+    );
+
+    let mut statuses = [first?.0, second?.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_never_takes_over_a_secret_that_has_its_name() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let operator = json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-c-{TENANT_A}-shared"),
+            "labels": {"app.kubernetes.io/part-of": "insight"},
+            "annotations": {"insight.cyberfabric.com/connector": "jira"}
+        },
+        "data": {"jira_api_token": base64(b"example-operator-token")}
+    });
+    harness.stub.put_secret(operator.clone()).await;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(secrets[0]["data"], operator["data"]);
+    assert_eq!(
+        secrets[0]["metadata"]["labels"],
+        operator["metadata"]["labels"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     harness
@@ -444,6 +580,394 @@ async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
     assert_eq!(delete, StatusCode::CONFLICT);
     assert_eq!(harness.stub.secrets().await.len(), 1);
     assert_eq!(harness.stub.workflows().await, Vec::<Value>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_instance_of_a_connector_the_portal_cannot_configure_refuses_a_change() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": "insight-c-gitlab-example",
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "gitlab",
+                    "insight.cyberfabric.com/source-id": "gitlab-example"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let url = "/v1/connectors/gitlab/gitlab-example";
+
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    let (patch, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"display_name": "Renamed"})),
+        )
+        .await?;
+    let (delete, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            url,
+            &[("If-Match", "\"1\"")],
+            None,
+        )
+        .await?;
+
+    let row = &listed["instances"][0];
+    assert_eq!(row["read_only"], true, "{row}");
+    assert_eq!(row["revision"], Value::Null, "{row}");
+    assert_eq!(patch, StatusCode::CONFLICT);
+    assert_eq!(delete, StatusCode::CONFLICT);
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    assert!(harness.stub.workflows().await.is_empty());
+    Ok(())
+}
+
+fn base64(bytes: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+}
+
+#[tokio::test]
+async fn a_change_keeps_every_stored_key_that_it_does_not_change() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let data = json!({
+        "github_token": base64(TOKEN.as_bytes()),
+        "github_organizations": base64(br#"["example-org"]"#),
+        "github_start_date": base64(b"2026-01-15"),
+        "github_operator_setting": base64(b"example-operator-value"),
+        "github_binary_setting": base64(&[0xff, 0xfe, 0x00]),
+    });
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-github-github-example"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": "github-example"
+                }
+            },
+            "data": data
+        }))
+        .await;
+    let url = "/v1/connectors/github/github-example";
+
+    for patch in [
+        json!({"fields": {"github_operator_setting": "example-new-value"}}),
+        json!({"fields": {"github_operator_setting": null}}),
+    ] {
+        let (status, _, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", "\"1\"")],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+        assert_eq!(violations(&body), ["github_operator_setting"], "{patch}");
+    }
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"fields": {"github_token": NEW_TOKEN}})),
+        )
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let written = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(written["github_token"], base64(NEW_TOKEN.as_bytes()));
+    for key in [
+        "github_organizations",
+        "github_start_date",
+        "github_operator_setting",
+        "github_binary_setting",
+    ] {
+        assert_eq!(written[key], data[key], "{key}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_keeps_a_catalog_value_that_is_not_text_until_it_names_the_key() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let binary = base64(&[0xff, 0xfe, 0x00]);
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-jira-example"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "jira-example"
+                }
+            },
+            "data": {
+                "jira_instance_url": base64(b"https://example.atlassian.net"),
+                "jira_email": base64(b"user@example.com"),
+                "jira_api_token": base64(b"example-jira-token"),
+                "jira_story_points_field_id": binary,
+            }
+        }))
+        .await;
+    let url = "/v1/connectors/jira/jira-example";
+
+    let (status, headers, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"fields": {"jira_email": "other@example.com"}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["jira_story_points_field_id"], binary);
+    assert_eq!(data["jira_email"], base64(b"other@example.com"));
+
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            Some(json!({"fields": {"jira_story_points_field_id": "customfield_10016"}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(
+        data["jira_story_points_field_id"],
+        base64(b"customfield_10016")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_changed_address_needs_the_secrets_again_in_the_same_change() -> R {
+    const JIRA_TOKEN: &str = "example-jira-token-3e7b";
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let jira = json!({
+        "connector": "jira",
+        "source_id": "jira-example",
+        "display_name": "Example Jira",
+        "fields": {
+            "jira_instance_url": "https://example.atlassian.net",
+            "jira_email": "user@example.com",
+            "jira_api_token": JIRA_TOKEN,
+        }
+    });
+    let (_, headers, _) = harness.create(TENANT_A, jira).await?;
+    let mut revision = etag(&headers)?;
+    let url = "/v1/connectors/jira/jira-example";
+    let elsewhere = "https://elsewhere.example.com";
+
+    for (fields, refused) in [
+        (
+            json!({"jira_instance_url": elsewhere}),
+            vec!["jira_api_token"],
+        ),
+        (
+            json!({"jira_instance_url": elsewhere, "jira_email": "other@example.com"}),
+            vec!["jira_api_token"],
+        ),
+        (
+            json!({"jira_instance_url": "https://example.atlassian.net"}),
+            vec![],
+        ),
+        (json!({"jira_email": "other@example.com"}), vec![]),
+        (
+            json!({"jira_instance_url": elsewhere, "jira_api_token": "example-jira-token-5c1d"}),
+            vec![],
+        ),
+    ] {
+        let patch = json!({"fields": fields});
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert!(!body.to_string().contains(JIRA_TOKEN), "{body}");
+        if refused.is_empty() {
+            assert_eq!(status, StatusCode::OK, "{patch}: {body}");
+            revision = etag(&headers)?;
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+            assert_eq!(violations(&body), refused, "{patch}");
+        }
+    }
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(
+        secrets[0]["data"]["jira_instance_url"],
+        base64(elsewhere.as_bytes())
+    );
+    Ok(())
+}
+
+fn active_directory(fields: Value) -> Value {
+    let mut body = json!({
+        "connector": "active-directory",
+        "source_id": "ad-example",
+        "display_name": "Example Directory",
+        "fields": {
+            "ad_server_host": "dc1.example.com",
+            "ad_bind_dn": "CN=svc-insight,DC=example,DC=com",
+            "ad_bind_password": "example-bind-password",
+            "ad_search_base": "DC=example,DC=com",
+        }
+    });
+    if let (Some(base), Value::Object(fields)) = (body["fields"].as_object_mut(), fields) {
+        base.extend(fields);
+    }
+    body
+}
+
+#[tokio::test]
+async fn a_changed_port_or_tls_switch_needs_the_secrets_again_in_the_same_change() -> R {
+    const PASSWORD: &str = "example-bind-password-8d2f";
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let typed = json!({"ad_port": 636, "ad_use_ssl": true});
+    let (_, headers, _) = harness.create(TENANT_A, active_directory(typed)).await?;
+    let mut revision = etag(&headers)?;
+    let url = "/v1/connectors/active-directory/ad-example";
+
+    for (fields, refused) in [
+        (json!({"ad_use_ssl": false}), vec!["ad_bind_password"]),
+        (json!({"ad_port": 389}), vec!["ad_bind_password"]),
+        (json!({"ad_port": null}), vec!["ad_bind_password"]),
+        (json!({"ad_port": 636, "ad_use_ssl": true}), vec![]),
+        (
+            json!({"ad_use_ssl": false, "ad_bind_password": PASSWORD}),
+            vec![],
+        ),
+    ] {
+        let patch = json!({"fields": fields});
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        if refused.is_empty() {
+            assert_eq!(status, StatusCode::OK, "{patch}: {body}");
+            revision = etag(&headers)?;
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+            assert_eq!(violations(&body), refused, "{patch}");
+        }
+    }
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["ad_use_ssl"], base64(b"false"));
+    assert_eq!(data["ad_bind_password"], base64(PASSWORD.as_bytes()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as_text() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    for (fields, refused) in [
+        (json!({"ad_port": "636"}), "ad_port"),
+        (json!({"ad_port": 636.5}), "ad_port"),
+        (json!({"ad_use_ssl": "true"}), "ad_use_ssl"),
+        (json!({"ad_page_size": 0}), "ad_page_size"),
+    ] {
+        let (status, _, body) = harness
+            .create(TENANT_A, active_directory(fields.clone()))
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{fields}: {body}");
+        assert_eq!(violations(&body), [refused], "{fields}");
+    }
+
+    let typed = json!({"ad_port": 636, "ad_use_ssl": true, "ad_page_size": 500});
+    let (status, headers, created) = harness
+        .create(TENANT_A, active_directory(typed.clone()))
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let url = "/v1/connectors/active-directory/ad-example";
+    let (_, _, read) = harness.call(TENANT_A, Method::GET, url, &[], None).await?;
+    for key in ["ad_port", "ad_use_ssl", "ad_page_size"] {
+        assert_eq!(created["fields"][key], typed[key], "create {key}");
+        assert_eq!(read["fields"][key], typed[key], "read {key}");
+    }
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["ad_port"], base64(b"636"));
+    assert_eq!(data["ad_use_ssl"], base64(b"true"));
+
+    let revision = etag(&headers)?;
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &revision)],
+            Some(json!({"fields": {"ad_bind_dn": null}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(violations(&body), ["ad_bind_dn"]);
+    let patch = json!({"fields": {
+        "ad_port": 389,
+        "ad_use_ssl": false,
+        "ad_page_size": null,
+        "ad_bind_password": "example-bind-password",
+    }});
+    let (status, _, changed) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &revision)],
+            Some(patch),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["fields"]["ad_port"], 389);
+    assert_eq!(changed["fields"]["ad_use_ssl"], false);
+    assert_eq!(changed["fields"]["ad_page_size"], Value::Null);
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["ad_port"], base64(b"389"));
+    assert_eq!(data["ad_use_ssl"], base64(b"false"));
+    assert_eq!(data["ad_page_size"], Value::Null);
     Ok(())
 }
 
@@ -879,6 +1403,45 @@ async fn a_body_that_is_not_a_json_object_is_refused() -> R {
 }
 
 #[tokio::test]
+async fn a_body_with_a_key_the_operation_does_not_have_is_refused() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let url = "/v1/connectors/github/github-example-org";
+    let mut with_tenant = github(Some("with-tenant"));
+    with_tenant["tenant"] = json!(TENANT_B.to_string());
+
+    for (method, url, body) in [
+        (Method::POST, "/v1/connectors", with_tenant),
+        (
+            Method::PATCH,
+            url,
+            json!({"display_name": "Renamed", "source_id": "renamed"}),
+        ),
+        (Method::PATCH, url, json!({"connector": "jira"})),
+    ] {
+        let (status, _, answer) = harness
+            .call(
+                TENANT_A,
+                method.clone(),
+                url,
+                &[("If-Match", &revision)],
+                Some(body.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {body}: {answer}");
+        assert_eq!(violations(&answer), ["body"], "{method} {body}");
+    }
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(
+        secrets[0]["metadata"]["resourceVersion"],
+        created["revision"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
@@ -968,5 +1531,232 @@ async fn a_value_that_one_secret_cannot_store_is_refused_before_the_write() -> R
         assert_eq!(violations(&answer), [field]);
     }
     assert!(harness.stub.secrets().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_instance_write_emits_one_event_with_keys_and_no_secret_value() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let url = "/v1/connectors/github/github-example-org";
+
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let patch = json!({"display_name": "Renamed", "fields": {"github_token": NEW_TOKEN}});
+    let (_, headers, changed) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            Some(patch),
+        )
+        .await?;
+    let (deleted, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            None,
+        )
+        .await?;
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+
+    let records = drain(&mut harness.records);
+    for record in &records {
+        let payload = String::from_utf8_lossy(&record.payload);
+        for secret in [TOKEN, NEW_TOKEN] {
+            assert!(!payload.contains(secret), "{payload}");
+        }
+    }
+    let events = records
+        .iter()
+        .map(Record::envelope)
+        .collect::<Result<Vec<_>, _>>()?;
+    let expected = [
+        (
+            Action::ConnectorInstanceCreated,
+            json!({
+                "revision": created["revision"],
+                "fields": ["github_organizations", "github_start_date", "github_token"],
+            }),
+        ),
+        (
+            Action::ConnectorInstanceUpdated,
+            json!({
+                "revision": changed["revision"],
+                "renamed": true,
+                "fields": ["github_token"],
+            }),
+        ),
+        (Action::ConnectorInstanceDeleted, json!({})),
+    ];
+    assert_eq!(events.len(), expected.len(), "{events:?}");
+    for (event, (action, details)) in events.iter().zip(expected) {
+        assert_eq!(event.action, action);
+        assert_eq!(event.details, details, "{action:?}");
+        assert_eq!(event.tenant_id.as_uuid(), TENANT_A, "{action:?}");
+        assert_eq!(event.actor.id, PERSON.to_string(), "{action:?}");
+        assert_eq!(event.category, Category::Admin);
+        assert_eq!(event.outcome, Outcome::Success);
+        assert_eq!(event.service, "connectors");
+        assert_eq!(event.target.target_type, "connector_instance");
+        assert_eq!(event.target.id, "github/github-example-org");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_the_fields_alone_is_audited_as_not_renamed() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    drain(&mut harness.records);
+
+    let (status, _, changed) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            "/v1/connectors/github/github-example-org",
+            &[("If-Match", &etag(&headers)?)],
+            Some(json!({"fields": {"github_token": NEW_TOKEN}})),
+        )
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let events = events(&mut harness.records)?;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        events[0].details,
+        json!({"revision": changed["revision"], "renamed": false, "fields": ["github_token"]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_run_after_each_write_selects_the_instance_by_the_tenant_of_the_caller() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.create(TENANT_A, github(None)).await?;
+    let url = "/v1/connectors/github/github-example-org";
+
+    let (_, headers, _) = harness.create(TENANT_B, github(None)).await?;
+    let (_, headers, _) = harness
+        .call(
+            TENANT_B,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            Some(json!({"display_name": "Renamed"})),
+        )
+        .await?;
+    harness
+        .call(
+            TENANT_B,
+            Method::DELETE,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            None,
+        )
+        .await?;
+
+    let runs = harness.stub.workflows().await;
+    assert_eq!(runs.len(), 4, "one run for each write");
+    for run in &runs[1..] {
+        let parameters = &run["spec"]["arguments"]["parameters"];
+        assert_eq!(
+            run["metadata"]["labels"]["insight.cyberfabric.com/tenant"],
+            TENANT_B.to_string(),
+            "{run}"
+        );
+        assert_eq!(
+            parameters[0],
+            json!({"name": "tenant", "value": TENANT_B.to_string()})
+        );
+    }
+    assert_eq!(
+        harness.stub.secrets().await.len(),
+        1,
+        "the instance of tenant A stays"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_instance_write_emits_no_event() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let url = "/v1/connectors/github/github-example-org";
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    drain(&mut harness.records);
+    let token = json!({"fields": {"github_token": NEW_TOKEN}});
+    let mut invalid_form = github(Some("invalid"));
+    invalid_form["fields"]["github_start_date"] = json!("15.01.2026");
+
+    let refused = [
+        (
+            TENANT_A,
+            Method::POST,
+            "/v1/connectors",
+            None,
+            Some(invalid_form),
+        ),
+        (
+            TENANT_A,
+            Method::POST,
+            "/v1/connectors",
+            None,
+            Some(github(None)),
+        ),
+        (TENANT_A, Method::PATCH, url, None, Some(token.clone())),
+        (
+            TENANT_A,
+            Method::PATCH,
+            url,
+            Some("\"999\""),
+            Some(token.clone()),
+        ),
+        (
+            TENANT_A,
+            Method::PATCH,
+            url,
+            Some(revision.as_str()),
+            Some(json!({"display_name": " "})),
+        ),
+        (TENANT_A, Method::DELETE, url, Some("\"999\""), None),
+        (
+            TENANT_B,
+            Method::PATCH,
+            url,
+            Some(revision.as_str()),
+            Some(token),
+        ),
+        (TENANT_B, Method::DELETE, url, Some(revision.as_str()), None),
+    ];
+    for (tenant, method, url, if_match, body) in refused {
+        let headers: Vec<_> = if_match.map(|tag| ("If-Match", tag)).into_iter().collect();
+        let (status, _, answer) = harness
+            .call(tenant, method.clone(), url, &headers, body)
+            .await?;
+        assert!(
+            status.is_client_error(),
+            "{method} {url}: {status} {answer}"
+        );
+    }
+
+    let after_refusals = events(&mut harness.records)?;
+    assert!(after_refusals.is_empty(), "{after_refusals:?}");
+    let (status, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            url,
+            &[("If-Match", &revision)],
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let deleted: Vec<_> = events(&mut harness.records)?
+        .iter()
+        .map(|event| event.action)
+        .collect();
+    assert_eq!(deleted, [Action::ConnectorInstanceDeleted]);
     Ok(())
 }

@@ -5,6 +5,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Hostname or IP of a domain controller / LDAP endpoint (no scheme, no port). E.g. 'dc1.corp.example.com'.",
           "format": null,
@@ -19,6 +20,7 @@
           "type": "string"
         },
         {
+          "credential_route": true,
           "default": null,
           "description": "LDAP port. Defaults to 636 when TLS is enabled, 389 otherwise.",
           "format": null,
@@ -33,6 +35,7 @@
           "type": "integer"
         },
         {
+          "credential_route": true,
           "default": true,
           "description": "Connect over LDAPS/TLS. Strongly recommended — a plaintext bind sends ad_bind_password in the clear.",
           "format": null,
@@ -47,6 +50,7 @@
           "type": "boolean"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Service-account bind identity. Accepts a full DN ('CN=svc-insight,OU=Service,DC=corp,DC=example,DC=com') or a UPN ('svc-insight@corp.example.com'). Use a read-only account.",
           "format": null,
@@ -61,6 +65,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Password for the bind account.",
           "format": null,
@@ -75,6 +80,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Base DN to search for users (e.g. 'DC=corp,DC=example,DC=com' or a narrower 'OU=Employees,DC=corp,DC=example,DC=com').",
           "format": null,
@@ -89,6 +95,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "(&(objectClass=user)(objectCategory=person)(!(sAMAccountName=krbtgt)))",
           "description": "LDAP filter selecting user objects. Default targets enabled and disabled person accounts but excludes computers, contacts, and krbtgt.",
           "format": null,
@@ -103,6 +110,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": 500,
           "description": "LDAP paged-results page size. AD's default MaxPageSize policy is 1000; 500 is safe.",
           "format": null,
@@ -131,6 +139,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "HTTPS base URL of the Allure TestOps instance without a trailing slash, e.g. https://allure.example.com.",
           "format": null,
@@ -145,6 +154,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Allure TestOps API token, sent on every request as the header Authorization \"Api-Token <token>\".",
           "format": null,
@@ -159,6 +169,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Optional. Numeric ids of the Allure TestOps projects to sync. Empty or unset syncs every project the token can see, including projects created later.",
           "format": null,
@@ -173,6 +184,7 @@
           "type": "array"
         },
         {
+          "credential_route": false,
           "default": "100",
           "description": "Page size requested from every paginated Allure TestOps endpoint, 1 to 1000.",
           "format": null,
@@ -187,6 +199,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Earliest lastModifiedDate (UTC, YYYY-MM-DD) the first sync of launches and test results reads from. Empty means 90 days back. Test cases are always read in full.",
           "format": null,
@@ -214,6 +227,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "BambooHR API key for authentication. Found in BambooHR > Account > API Keys.",
           "format": null,
@@ -229,6 +243,7 @@
           "type": "string"
         },
         {
+          "credential_route": true,
           "default": null,
           "description": "Your BambooHR subdomain (e.g., 'acme' from acme.bamboohr.com). The bare subdomain only — not a full hostname or URL.",
           "format": null,
@@ -244,6 +259,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "2020-01-01",
           "description": "Start date for leave requests and Who's Out history (ISO format YYYY-MM-DD). Defaults to 2020-01-01 if not set.",
           "format": null,
@@ -271,6 +287,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Atlassian account email/username. Set it for personal API tokens (HTTP Basic username:token, both against the API and the clone the proxy performs). Leave empty for workspace, project and repository access tokens, which authenticate as Bearer.",
           "format": null,
@@ -285,6 +302,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "An Atlassian API token (`read:repository:bitbucket` and `read:pullrequest:bitbucket`) or a workspace / project / repository access token (`repository` and `pullrequest`). Neither read implies the other: granted only the repository one, the connector lists repositories while every pull-request call is refused and skipped. Forwarded to the proxy per request for the clone and never stored there.",
           "format": null,
@@ -299,6 +317,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Workspace slugs to sync.",
           "format": null,
@@ -313,6 +332,7 @@
           "type": "array"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds the first-sync cost, so choosing it is a deployment decision. Nothing older than this is fetched by any stream.",
           "format": "date",
@@ -327,6 +347,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "https://api.bitbucket.org/2.0",
           "description": "Bitbucket API base URL.",
           "format": null,
@@ -341,6 +362,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "1000",
           "description": "Requests per hour the connector may spend against the Bitbucket API, paced so the vendor never has to refuse one. The default is the documented floor for repository data; Bitbucket grants more to some endpoints and plans, and raising this to what the token actually has shortens a sync. Calls to the git-cli-proxy are not counted.",
           "format": null,
@@ -355,6 +377,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": [],
           "description": "Regular expressions matched against a repository's slug; a repository matching any of them is never listed, cloned or walked. A workspace can carry thousands of mirrors whose updated_on moves without anyone committing, and the vendor exposes nothing that separates them — no archived flag, and they are not forks — so their name is the only signal. Matched with `search`, so anchor with `$` to mean \"ends with\". Empty collects everything.",
           "format": null,
@@ -382,6 +405,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "ChatGPT workspace account UUID — used by `/accounts/{account_id}/*`\nendpoints. Find it via the logged-in browser at\n`https://chatgpt.com/api/auth/session` or in DevTools.\n",
           "format": null,
@@ -396,6 +420,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "",
           "description": "ChatGPT organization UUID (e.g. `org-...`) — used ONLY by the\nsubscription streams (`/subscriptions/{org_id}/*`). Optional:\nleave blank if the operator account lacks billing visibility\n(e.g. an `analytics-viewer` role) — the subscription streams are\nthen skipped and the seat/chat/Codex streams still run.\n",
           "format": null,
@@ -410,6 +435,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Base URL of the chatgpt-team-proxy. The customer deploys and hosts this proxy, and Insight reaches it over the network. There is no default.",
           "format": null,
@@ -424,6 +450,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Shared bearer token used by Insight to authenticate to the\ncustomer-hosted proxy. Sent as `Authorization: Bearer <token>`\non every request. Matches the proxy's PROXY_AUTH_TOKEN env var.\n",
           "format": null,
@@ -438,6 +465,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "",
           "description": "Earliest date (YYYY-MM-DD) the per-day ANALYTICS streams backfill\nfrom: chat_activity, codex_user_daily and codex_user_daily_org.\nDefault: 7 days ago. There is no floor — how far back it reaches is\nwhatever history the workspace still holds.\n\nIt does NOT reach the subscription streams. Those ask for a fixed\nrolling 30-day window ending today, whatever this is set to, so\nmoving it back does not load historical billing periods. Historical\nsubscription backfill is not supported and has not been confirmed\nagainst a live workspace.\n\nThe seat roster and account settings are full snapshots and have no\nwindow at all.\n",
           "format": null,
@@ -465,6 +493,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Enterprise Analytics API key with read:analytics scope. Created at claude.ai/analytics/api-keys by an organization Primary Owner.",
           "format": null,
@@ -479,6 +508,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Optional earliest date to collect from (YYYY-MM-DD). Defaults to 14 days ago. Values earlier than 2026-01-01 are silently clamped to that floor (the API rejects pre-2026 dates).",
           "format": "date",
@@ -506,6 +536,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "UUID of the claude.ai organisation to read from. Find it via\nDevTools console on claude.ai: `fetch('/api/organizations').then(r=>r.json()).then(console.table)`.\n",
           "format": null,
@@ -520,6 +551,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Base URL of the claude-team-proxy. The customer deploys and hosts this proxy, and Insight reaches it over the network. There is no default.",
           "format": null,
@@ -534,6 +566,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Shared bearer token used by Insight to authenticate to the\ncustomer-hosted proxy. Sent as `Authorization: Bearer <token>`\non every request. Matches the proxy's PROXY_AUTH_TOKEN env var.\n",
           "format": null,
@@ -548,6 +581,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "",
           "description": "Earliest date to backfill the daily streams\n(`claude_team_code_metrics`, `claude_team_member_activity` and\ntheir `_org` envelopes) from (YYYY-MM-DD). Default: 7 days ago.\nEach stream starts no earlier than its own floor: \"2025-11-24\"\nfor the Claude Code streams, \"2026-01-01\" for the member\nactivity streams. Has no effect on the three full-snapshot\nstreams.\n",
           "format": null,
@@ -576,6 +610,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Base URL of the claude-team-proxy. The same proxy the claude-team connector uses; invoices are reached through its /api/* passthrough.",
           "format": null,
@@ -590,6 +625,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Shared bearer token the proxy expects.",
           "format": null,
@@ -604,6 +640,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "UUID of the claude.ai organisation. Equals the Stripe customer id in the invoices path.",
           "format": null,
@@ -631,6 +668,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Email of the Atlassian account owning the API token. Used as the Basic-auth username.",
           "format": null,
@@ -646,6 +684,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Atlassian account API token (id.atlassian.com → Security → API tokens).\nThe account needs Compass product access; the Teams streams need no\nextra grant. No OAuth application is required.\n",
           "format": null,
@@ -661,6 +700,7 @@
           "type": "string"
         },
         {
+          "credential_route": true,
           "default": null,
           "description": "Site identifier required by every Compass field, and the basis of the\nsite-scoped ARI the Teams streams use. Read it from the site itself:\n`curl -s https://<your-site>.atlassian.net/_edge/tenant_info`.\nNot discoverable through the GraphQL gateway, so it must be supplied.\n",
           "format": null,
@@ -689,6 +729,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Confluence Cloud instance URL (e.g. https://myorg.atlassian.net). Do not include a trailing slash.",
           "format": null,
@@ -703,6 +744,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Email address associated with the Atlassian API token.",
           "format": null,
@@ -717,6 +759,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Atlassian API token generated at id.atlassian.com.",
           "format": null,
@@ -731,6 +774,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "2020-01-01",
           "description": "Earliest date for incremental sync (YYYY-MM-DD). Defaults to 2020-01-01.",
           "format": "date",
@@ -745,6 +789,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": 100,
           "description": "Number of results per API page (default 100, max 250).",
           "format": null,
@@ -774,6 +819,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Cursor team API key",
           "format": null,
@@ -801,6 +847,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "GitHub personal access token or App installation token. Needs `repo`, `read:org` and `read:project` (classic) or equivalent fine-grained permissions; `read:project` is what the projects_v2 stream reads and is not implied by the other two. The same token is forwarded to the proxy for the clone and never stored there.",
           "format": null,
@@ -815,6 +862,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "GitHub organization logins to sync.",
           "format": null,
@@ -829,6 +877,7 @@
           "type": "array"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds the first-sync cost, so choosing it is a deployment decision.",
           "format": "date",
@@ -892,6 +941,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Jira Cloud instance URL (e.g., https://myorg.atlassian.net)",
           "format": null,
@@ -906,6 +956,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Email for Jira API token authentication",
           "format": null,
@@ -920,6 +971,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -934,6 +986,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "2020-01-01",
           "description": "Earliest date to sync issues from (YYYY-MM-DD). Default: 2020-01-01",
           "format": null,
@@ -948,6 +1001,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Optional operator override for the instance-specific Story Points custom field ID (e.g., customfield_10016). Leave unset to let dbt resolve it automatically from the /rest/api/3/field metadata.",
           "format": null,
@@ -975,6 +1029,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -989,6 +1044,7 @@
           "type": "string"
         },
         {
+          "credential_route": true,
           "default": null,
           "description": null,
           "format": null,
@@ -1003,6 +1059,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -1030,6 +1087,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -1044,6 +1102,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -1071,6 +1130,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Application (client) ID of the Entra App Registration. The app must have Microsoft Graph 'User.Read.All' as an APPLICATION permission with admin consent granted.",
           "format": null,
@@ -1085,6 +1145,7 @@
           "type": "string"
         },
         {
+          "credential_route": true,
           "default": null,
           "description": "Microsoft Entra tenant (directory) ID.",
           "format": null,
@@ -1099,6 +1160,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Client secret for the App Registration.",
           "format": null,
@@ -1126,6 +1188,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Outline instance URL (e.g. https://app.getoutline.com for cloud or https://wiki.example.com for self-hosted). Do not include a trailing slash or the /api suffix.",
           "format": null,
@@ -1140,6 +1203,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Outline API key generated in Settings -> API Keys. Sent as a Bearer token.",
           "format": null,
@@ -1154,6 +1218,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "2020-01-01",
           "description": "Earliest date for incremental sync (YYYY-MM-DD). Defaults to 2020-01-01.",
           "format": "date",
@@ -1168,6 +1233,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": 100,
           "description": "Number of results per API page (default 100, the Outline server-side maximum).",
           "format": null,
@@ -1209,6 +1275,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Base service URL without the API path.",
           "format": null,
@@ -1223,6 +1290,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -1237,6 +1305,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Earliest UTC date included in incremental history reads.",
           "format": null,
@@ -1251,6 +1320,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "100",
           "description": "Maximum number of records requested from paginated resources.",
           "format": null,
@@ -1265,6 +1335,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "200",
           "description": "Maximum number of activity records requested per page.",
           "format": null,
@@ -1292,6 +1363,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": true,
           "default": null,
           "description": "The `{subdomain}` of `{subdomain}.zendesk.com`.",
           "format": null,
@@ -1306,6 +1378,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Identifier of a confidential OAuth client created by an administrator, allowed the `read` scope.",
           "format": null,
@@ -1320,6 +1393,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -1334,6 +1408,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Earliest day to read (YYYY-MM-DD). Empty reads the whole account.",
           "format": null,
@@ -1348,6 +1423,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Only for an account on the Jira integration V2. Copy it from Admin Center, Apps and integrations, Integrations, Jira, Edit. Empty skips the V2 links.",
           "format": null,
@@ -1377,6 +1453,7 @@
       ],
       "fields": [
         {
+          "credential_route": true,
           "default": null,
           "description": "Zoom Server-to-Server OAuth account ID.",
           "format": null,
@@ -1391,6 +1468,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Zoom Server-to-Server OAuth client ID.",
           "format": null,
@@ -1405,6 +1483,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Zoom Server-to-Server OAuth client secret.",
           "format": null,
@@ -1419,6 +1498,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": 100,
           "description": "Requested page size for paginated Zoom endpoints.",
           "format": null,
@@ -1448,6 +1528,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Root URL of the Zulip-aggregating proxy. Must include scheme + host + API root (e.g. https://zulip.example.com/api). No trailing slash.",
           "format": null,
@@ -1462,6 +1543,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Opaque Bearer token minted by the proxy operator. Rotated independently of upstream Zulip credentials; a 401 response from the proxy means this token must be rotated.",
           "format": null,
@@ -1476,6 +1558,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": "Earliest `created_at` to request from the proxy on the very first sync. Subsequent syncs resume from the persisted cursor and ignore this anchor.",
           "format": "date",
@@ -1490,6 +1573,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": "5000",
           "description": "Server-side pacing hint forwarded to the proxy as the `throttle` query parameter on /messages requests. Controls the proxy's aggregation cadence, not the connector's client-side timer. Declared as string because K8s Secret stringData is always string; the proxy parses the value as an integer on its side.",
           "format": null,

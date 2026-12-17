@@ -282,12 +282,17 @@ restoration failures. It keeps the Reset reconcile instruction visible and puts 
 in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
 **Audit events.** Each successful admin write emits one event to the `insight.audit.events` topic.
-The writes are `PUT`, `PATCH` and `DELETE` on the schedule, `PUT` on the suspension, and the start
-and the cancel of a sync. The event names the tenant of the caller, the caller and, for a view-as
-request, the real admin. Its target is the `connector_instance` `{connector}/{source_id}`. Its
-details hold the new revision and the changed fields, or the `sync_id` of the run. A refused or
-failed request emits no event. [Audit events](../../audit/AUDIT-EVENTS.md) gives the envelope and
-the actions.
+These are the writes:
+
+- `POST` on the instances, and `PATCH` and `DELETE` on an instance.
+- `PUT`, `PATCH` and `DELETE` on the schedule, and `PUT` on the suspension.
+- The start and the cancel of a sync.
+
+The event names the tenant of the caller, the caller and, for a view-as request, the real admin. Its
+target is the `connector_instance` `{connector}/{source_id}`. Its details hold the new revision and
+the changed fields, or the `sync_id` of the run. An instance event holds the keys of the fields,
+never their values. A refused or failed request emits no event.
+[Audit events](../../audit/AUDIT-EVENTS.md) gives the envelope and the actions.
 
 ### 3.4 Applying a Schedule
 
@@ -439,7 +444,7 @@ retention task runs.
 | Gateway | route `/api/connectors` with `stripPrefix: true`, `timeoutMs: 135000` (as `/api/analytics`, for intensity), always rendered with the service; the compose table has the same route |
 | Replicas | exactly 1 (the render fails otherwise), `strategy: Recreate`; capabilities `[rest]` |
 | Database and passwords | host, port, user and names from `mariadb.*`, `clickhouse.*`, `connectors.databaseName` as Deployment env; passwords by `secretKeyRef` from `mariadb.passwordSecret` and `clickhouse.passwordSecret`; the migrate hook (weight 10) uses the same env; nothing added to `templates/secrets.yaml` or `compose-app-secrets.sh` |
-| RBAC | With cluster integration enabled, Role `<release>-connectors` grants `get`, `list`, `watch`, and `patch` on CronWorkflows, plus `create` on Workflows alongside the same four verbs. The observer lists pods and can get only the configured Airbyte credential Secret. Platform bindings cover the pod and Secret access if Airbyte runs in another namespace. Admission limits Workflow creates and updates by the connectors service account. These resources are absent when cluster integration is disabled |
+| RBAC | With cluster integration enabled, Role `<release>-connectors` grants `get`, `list`, `watch`, and `patch` on CronWorkflows, plus `create` on Workflows alongside the same four verbs. The observer lists pods and can get only the configured Airbyte credential Secret. Platform bindings cover the pod and Secret access if Airbyte runs in another namespace. Admission limits Workflow creates and updates by the connectors service account. Role `<release>-connectors-connector-secrets` grants `list`, `create`, `update` and `delete` on Secrets in `<namespace>-connector-secrets`. These resources are absent when cluster integration is disabled |
 | Probes | `/health`; the host reports REST readiness |
 
 Configuration keys (`APP__gears__connectors__config__…`): `database_host`, `database_port`,
@@ -591,10 +596,12 @@ comes from the session. An instance of another tenant answers 404. The full cont
 [management/SPEC.md](management/SPEC.md), sections 5 to 7.
 
 - **Store.** The `ConnectorStore` trait holds the instances. Its Kubernetes implementation writes the
-  Secret `insight-c-<tenant>-<connector>-<source_id>` in `connector_secrets_namespace`. Without a
-  cluster or a namespace, the routes answer 503.
+  Secret `insight-c-<tenant>-<source_id>` in `connector_secrets_namespace`. It finds the Secret of an
+  instance by its labels and annotations, not by its name. Without a cluster or a namespace, the
+  routes answer 503.
 - **Encoding.** The Secret data has the encoding that reconcile reads from operator Secrets: text as
-  is, a number or a boolean as its text, and a list as JSON. The vectors in
+  is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
+  the type of the connector spec. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.
 - **Validation.** Before a write, the service checks the fields against the catalog and the source id
   against the tenant. A field problem answers 400 and names the catalog key. A source id in use, a

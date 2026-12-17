@@ -12,18 +12,16 @@ description: >
   Building blocks per issue: simple = In Progress->Closed (1 close, 0 reopen);
   crc = In Progress->Closed->In Progress->Closed (2 closes, 1 reopen); cc3 =
   ...->Closed x3 (3 closes, 2 reopens). Department of 5:
-    alice(r=1): 5 simple                 -> 0 reopens / 5 -> rate NULL (see below)
+    alice(r=1): 5 simple                 -> 0 reopens / 5 -> rate 0 (missing numerator is 0)
     bob  (r=2): 3 simple + 1 crc         -> 1 reopen  / 5 -> 20%
     carol(r=3): 1 simple + 2 crc         -> 2 reopens / 5 -> 40%
     dave (r=4): 1 cc3 + 1 crc            -> 3 reopens / 5 -> 60%
     erin (r=5): 1 issue, 5-close chain   -> 4 reopens / 5 -> 80%
-  NOTE alice has closes but ZERO reopens, so the query_ref numerator
-  sumIf(metric_value < 0) is a sum over NO rows = NULL (not 0) → alice's rate is
-  NULL and she drops OUT of the distribution. The cohort is therefore the 4 people
-  {20,40,60,80}. Four is below MIN_PEER_N, so the peer view reports n=4 and
-  withholds every percentile — quartiles over a handful of people would be noise
-  presented as signal. The IC case requests erin (5): value=80, percentiles null.
-  Empty window 2026-06 -> no items.
+  NOTE alice has closes but ZERO reopens. missing_numerator is zero, so her
+  rate is 0 and she stays in the pool. The cohort is the 5 people {0,20,40,60,80}.
+  Five meets MIN_PEER_N (5), so the peer view reports n=5 and the quartiles.
+  The IC case requests erin (5): value=80. A day with a close and no reopen
+  reads 0. A day or a window with no close still reads no value.
 
 bronze:
   bronze_bamboohr.employees:

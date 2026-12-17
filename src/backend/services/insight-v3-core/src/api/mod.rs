@@ -49,7 +49,7 @@ pub(crate) trait AuthenticatedOutsideToolkit {
 
     fn authenticated_by_handler(self) -> Self::Authenticated;
 
-    fn authenticated_by_ingest_token(self) -> Self::Authenticated;
+    fn authenticated_by_admission(self) -> Self::Authenticated;
 }
 
 impl<H, R, S, L> AuthenticatedOutsideToolkit for OperationBuilder<H, R, S, AuthNotSet, L>
@@ -65,8 +65,8 @@ where
     }
 
     // SAFETY: toolkit auth is off, so `admission::protect` must wrap the route; it refuses a
-    // request without a valid ingest token or the bearer of an administrator.
-    fn authenticated_by_ingest_token(self) -> Self::Authenticated {
+    // request without the bearer of an administrator that holds the data-write scope.
+    fn authenticated_by_admission(self) -> Self::Authenticated {
         self.anonymous()
     }
 }
@@ -135,6 +135,8 @@ pub(crate) struct AppState {
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
     scoring_window_days: u32,
+    #[cfg(test)]
+    test_bearer: std::sync::Mutex<Option<&'static str>>,
 }
 
 #[derive(Debug)]
@@ -252,6 +254,8 @@ impl AppState {
             preset_scores: std::sync::Mutex::new(None),
             scoring_today: std::sync::Mutex::new(None),
             scoring_window_days: crate::domain::scoring::DEFAULT_WINDOW_DAYS,
+            #[cfg(test)]
+            test_bearer: std::sync::Mutex::new(None),
         }
     }
 
@@ -270,6 +274,23 @@ impl AppState {
 
     pub(crate) fn scoring_window_days(&self) -> u32 {
         self.scoring_window_days
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_bearer(self, token: &'static str) -> Self {
+        *self
+            .test_bearer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_bearer(&self) -> Option<&'static str> {
+        *self
+            .test_bearer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {
@@ -515,7 +536,7 @@ fn openapi_info() -> OpenApiInfo {
         title: "Insight v3 Core API".to_owned(),
         version: "0.1.0".to_owned(),
         description: Some(
-            "Raw-data ingestion under a static instance token, and the \
+            "Raw-data ingestion under a personal API token, and the \
              metric, widget and dashboard definitions the portal's custom \
              pages read. The API Gateway mounts this service at /api/v3."
                 .to_owned(),
@@ -551,14 +572,7 @@ pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
     ));
 
     let openapi = OpenApiRegistryImpl::new();
-    let _ = register_routes(
-        Router::new(),
-        &openapi,
-        state,
-        IngestAdmission::new(&secrecy::SecretString::from(
-            "openapi-document-token-not-a-credential".to_owned(),
-        )),
-    );
+    let _ = register_routes(Router::new(), &openapi, state, IngestAdmission::new());
 
     openapi.build_openapi(&openapi_info()).map_err(|error| {
         anyhow::anyhow!("failed to build insight-v3-core OpenAPI document: {error}")

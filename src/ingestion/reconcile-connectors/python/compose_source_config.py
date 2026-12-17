@@ -19,9 +19,13 @@ import json
 import sys
 from pathlib import Path
 
+TENANT_FIELD = "insight_tenant_id"
+SOURCE_FIELD = "insight_source_id"
+PLATFORM_FIELDS = frozenset({TENANT_FIELD, SOURCE_FIELD})
+
 
 def compose(secret_data: dict, tenant_id: str, source_id: str, injected: dict) -> dict:
-    return {**secret_data, **injected, "insight_tenant_id": tenant_id, "insight_source_id": source_id}
+    return {**secret_data, **injected, TENANT_FIELD: tenant_id, SOURCE_FIELD: source_id}
 
 
 def main() -> int:

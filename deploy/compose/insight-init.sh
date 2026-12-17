@@ -630,8 +630,7 @@ write_k8s_local() {
   fi
   echo "" >&2
 
-  local core_token signing_key
-  core_token=$(openssl rand -hex 32)
+  local signing_key
   signing_key=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve)
   signing_key=$(printf '%s\n' "$signing_key" | sed 's/^/      /')
 
@@ -740,16 +739,6 @@ insight-local-insight-db-creds: |
     clickhouse-sync-password: "$ch_sync_pass"${service_keys}
     redis-password:        "redis-local"
 
-insight-local-insight-v3-core-token: |
-  apiVersion: v1
-  kind: Secret
-  metadata:
-    name: insight-v3-core-token
-    namespace: insight
-  type: Opaque
-  stringData:
-    token: "$core_token"
-
 insight-local-insight-authenticator-signing-keys: |
   apiVersion: v1
   kind: Secret
@@ -793,12 +782,13 @@ EOF
 
   # ── Write values.yaml from template ──────────────────────────────
   # cp values.yaml.template → values.yaml, then inject the collected
-  # tenant id under .authenticator.oidc.defaultTenantId and the dev impersonation
+  # tenant id under .authenticator.oidc.defaultTenantId and .tenants[0].tenantId, the dev impersonation
   # email under .frontend.devUserEmail. The live values.yaml is
   # gitignored — the wizard regenerates it per-developer; the template
   # holds the committed sandbox config.
   cp "$values_tmpl" "$values_out"
   yq -i ".authenticator.oidc.defaultTenantId = \"$TENANT_DEFAULT_ID\"" "$values_out"
+  yq -i ".tenants[0].tenantId = \"$TENANT_DEFAULT_ID\"" "$values_out"
   if [[ "$sys_airbyte" == "false" || "$sys_argo" == "false" ]]; then
     yq -i '.ingestion.templates.enabled = false' "$values_out"
   fi

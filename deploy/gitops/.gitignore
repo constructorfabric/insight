@@ -29,15 +29,18 @@ secrets-store.yaml
 #   *-sealedsecret.yaml    — `make seal` writes via kubeseal
 environments/local/inventory.yaml
 environments/local/values.yaml
-environments/local/keycloak/realms/realm-insight.generated.json
+environments/local/keycloak/local-login-users.generated.yaml
 environments/local/pub-cert.pem
 environments/local/sealed-secrets/*/*-sealedsecret.yaml
 
 # CI smoke env keeps inventory/values committed, but fetch-cert/seal-from-file/
-# keycloak-realm still generate cluster-specific artifacts at runtime.
-environments/functional-ci/keycloak/realms/realm-insight.generated.json
+# keycloak-realm still generate per-run artifacts at runtime.
+environments/functional-ci/keycloak/local-login-users.generated.yaml
 environments/functional-ci/pub-cert.pem
 environments/functional-ci/sealed-secrets/*/*-sealedsecret.yaml
+
+# The test-stand deploy workflow writes the roster users with `make local-login-values`.
+environments/test-stand/keycloak/local-login-users.generated.yaml
 
 # Never commit the sealed-secrets-controller's private key.
 *.key

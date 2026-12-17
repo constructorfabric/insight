@@ -144,8 +144,11 @@ def _known_tenants(template: str, extra: list[str]) -> list[set[str]]:
 @pytest.mark.parametrize("template", DATA_QUALITY_STEPS)
 @pytest.mark.parametrize(
     ("extra", "expected"),
-    [([], {TENANT_A}), (["--values", str(TWO_TENANTS)], {TENANT_A, LISTED_A, LISTED_B})],
-    ids=["install-only", "two-listed-tenants"],
+    [
+        (["--set", f"tenants[0].tenantId={TENANT_A}"], {TENANT_A}),
+        (["--values", str(TWO_TENANTS)], {TENANT_A, LISTED_A, LISTED_B}),
+    ],
+    ids=["one-listed-tenant", "two-listed-tenants"],
 )
 def test_data_quality_steps_get_every_tenant_of_the_install(
     chart_dependencies: None, template: str, extra: list[str], expected: set[str]

@@ -22,8 +22,7 @@ environments/test-stand/
 └── values.yaml               # the umbrella overlay passed to helm
 ```
 
-There is deliberately no `sealed-secrets/`, no `keycloak/realms/`, no
-`<svc>-values.yaml` and — since the chart grew native Gateway API templates — no
+There is deliberately no `sealed-secrets/`, no `<svc>-values.yaml` and — since the chart grew native Gateway API templates — no
 `manifests/`. Each absence is a decision explained below or in `INFRA.md`.
 
 ## The ownership boundary
@@ -34,7 +33,8 @@ This tree owns the umbrella release and its application configuration.
 |---|---|---|---|
 | L0 | cert-manager + ClusterIssuer, Envoy Gateway + the `Gateway`, the namespaces | the deployment repo | a human |
 | L2 | Datastores (ClickHouse, MariaDB, Redis, Redpanda) under their operators; Airbyte; Argo | the deployment repo | a human |
-| L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`, `insight-v3-core-token`, `insight-v3-service-key`, `insight-mcp-creds`, `insight-sql-api-creds`) and the realm ConfigMap | the deployment repo | a human |
+| L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`, `insight-v3-service-key`, `insight-mcp-creds`) | the deployment repo | a human |
+| L2 | `Secret/insight-seed-persona` (the persona password) | the deploy workflow | CI, each deploy, from `TEST_STAND_PERSONA_PASSWORD` |
 | **L3** | **The umbrella release `insight`, including the edge routes, ingestion RBAC, and Workflow admission policy** | **this directory** | **CI, every merge to `main`** |
 | L3 | The `argo-workflow` SA + Role + RoleBinding the chart's WorkflowTemplates pin | the deployment repo | a human |
 
@@ -60,7 +60,7 @@ reports `deployed` and the stand is broken anyway:
 |---|---|
 | `Gateway/insight` (what both routes `parentRef`) | routes never attach (`Accepted` false), public URL answers nothing, every smoke check fails at the first request |
 | `ClusterIssuer/insight-ca` (`authenticator.tlsDiscovery.issuerRef`) | the authn-TLS cert never issues; analytics + identity-resolution sit `ContainerCreating` until `--wait` times out, naming no issuer |
-| `ConfigMap/insight-keycloak-config-realms` | the keycloak-config hook fails the upgrade; the seed stops naming `--email`. Present-but-wrong (lost `idp_sub` mapper) is worse: every persona authenticates then is denied |
+| `Secret/insight-seed-persona` | the keycloak-config hook Job does not start, and the upgrade fails |
 | `ServiceAccount/argo-workflow` (+ RBAC) | every scheduled transform fails `serviceaccount "argo-workflow" not found`; app pods stay healthy, nothing surfaces until a scheduled run |
 | The generate-once Secrets | services fail to start, or start blank-configured |
 
@@ -171,20 +171,18 @@ cluster:
 analytics API enforces is a cap on a single request's period, not on the seeded
 window, and a suite asking about "the seeded range" clamps itself to the
 queryable tail. Seeding a narrower window instead disarms that clamp — see
-INFRA.md, "730-day seed window". **No `--email`, and that's the point:** the address is
-read out of the applied realm (the `insight-keycloak-config-realms` ConfigMap,
-the user whose `id` is the roster's dev-lead UUID), so the realm is the source
-of truth and the seed follows it. The script prints where it came from —
+INFRA.md, "730-day seed window". **Do not give `--email`.** The script reads the address
+from the realm users of the release (`localLoginUsers` in the release values,
+the user whose `id` is the roster's dev-lead UUID). Thus the realm is the source
+of truth, and the seed follows it. The script prints where the address came from:
 
 ```text
-==> idp:       source_type=keycloak dev_user=<address> (from ConfigMap insight-keycloak-config-realms)
+==> idp:       source_type=keycloak dev_user=<address> (from release values localLoginUsers)
 ```
 
-— and that parenthesis is the check. `--email` still wins when passed (for a
-stand whose realm came from elsewhere); on *this* stand it prints a warning and
-seeds yours anyway, so pass it only deliberately. If discovery finds nothing the
-script stops and names `--email` — a statement about the stand (realm absent, or
-step 3 hasn't run), since seeding is downstream of deploying.
+That parenthesis is the check. An explicit `--email` wins, but on this stand
+the script prints a warning. If discovery finds nothing, the script stops and
+names `--email`. Then the release has no roster users, or step 3 did not run.
 
 The seeder's manifest (personas, fixtures, tenant, window — what the smoke suite
 reads) is printed to the seed Job's stdout and, on a completed `--step all`,
@@ -197,7 +195,7 @@ repo.
 
 ```bash
 export INSIGHT_STAND_BASE_URL=https://insight-test.cfabric.org
-export INSIGHT_STAND_PERSONA_PASSWORD=<the realm generator's persona password — see Known gaps>
+export INSIGHT_STAND_PERSONA_PASSWORD=<the value of Secret insight-seed-persona — see Known gaps>
 export INSIGHT_STAND_MANIFEST=<the manifest from step 6>
 uv run --project tests --frozen pytest tests/stand -m stand_smoke -ra
 ```
@@ -238,7 +236,7 @@ namespace, so they are untouched by anything helm does, and
 `identity.persons` is append-only, where one stale row once survived a reinstall
 and produced five API failures that read like product defects. What survives
 (not Helm-managed, and the rebuilt stand can't start without it): the
-generate-once Secrets and the realm ConfigMap — the script verifies every one
+generate-once Secrets and `insight-seed-persona` — the script verifies every one
 *before* it destroys anything and refuses if any is missing.
 
 `make status ENV=test-stand` and `make verify-release ENV=test-stand` inspect the
@@ -246,9 +244,11 @@ stand without changing it.
 
 ## How login works — the seeded realm
 
-The IdP is the bundled Keycloak at `/kc` on the same hostname, serving the
-`insight` realm **generated from the demo seed's own organisation** — one local
-user per roster person, each with a password. That is what makes automated
+The IdP is the bundled Keycloak at `/kc` on the same hostname. It serves the
+realm `insight` of the one tenant in `tenants`. The chart renders the realm, and
+`tenants[0].localLogin` gives it one local user per roster person, each with a
+password. `make deploy` writes these users from the demo seed's own
+organisation (`make local-login-values`). That is what makes automated
 multi-persona login possible, and why `password` is the correct smoke mode here.
 Consequences, roughly in the order they bite:
 
@@ -260,33 +260,32 @@ Consequences, roughly in the order they bite:
   a sequence, and the identity-resolution seed CronJob failing on an empty stand
   is the documented healthy state.
 - **The external id is `idp_sub`, not `sub`.** keycloak-config-cli creates users
-  via the admin REST API, where Keycloak assigns its own `sub` and discards the
-  document's; the bring-up copies the roster UUID into an `idp_sub` attribute +
-  mapper, and `authenticator.oidc.externalIdClaim` names it. Point it at `sub`
+  through the admin REST API, and Keycloak gives each user its own `sub`. The
+  chart puts the roster UUID into the user attribute `idp_sub`, and
+  `tenants[0].localLogin.externalIdClaim` names it. Point it at `sub`
   and every login authenticates then is denied against a full projection — the
   most expensive failure, because nothing looks like a config error. Full
   contract: [INFRA.md](INFRA.md#the-load-bearing-settings) §11–12.
 - **`sourceType` and the seeder must agree** — `keycloak` here; `seed-stand.sh`
-  reads it back from `insight-authenticator-config` rather than being told.
+  reads it back from `idp__local_login` in `insight-authenticator-config`.
   Changing one without the other reproduces the same authenticate-then-deny.
 - **The realm decides who exists; the seed follows.** The dev-lead is the only
   roster address not derived deterministically, so the only one that can drift;
-  `seed-stand.sh` reads it back from the applied realm ConfigMap keyed on
-  `DEV_LEAD_UUID`, one writer not two. `--email` overrides (supported for a
-  foreign realm, unsupported for breaking this one).
+  `seed-stand.sh` reads it back from `localLoginUsers` in the release values,
+  keyed on `DEV_LEAD_UUID`. The deploy takes it from `TEST_STAND_SEED_EMAIL`
+  when that secret is set, else from the roster default.
   [INFRA.md](INFRA.md#one-roster-two-projections) states the invariant.
-- **The persona password is one shared value.** The realm generator applies
-  `INSIGHT_SEED_PERSONA_PASSWORD` (default: the committed `insight-dev`, for
-  stands unreachable from outside) to every user, so
-  `INSIGHT_STAND_PERSONA_PASSWORD` / `TEST_STAND_PERSONA_PASSWORD` is one value
-  per stand. An internet-reachable stand must set it at realm-generation time
-  and hand the same value to CI. See Known gaps.
+- **The persona password is one shared value.** The deploy workflow writes
+  `TEST_STAND_PERSONA_PASSWORD` into `Secret/insight-seed-persona`. The
+  keycloakConfig Job gets it as `INSIGHT_SEED_PERSONA_PASSWORD`, and every
+  realm user gets it. The suite signs in with the same value
+  (`INSIGHT_STAND_PERSONA_PASSWORD`).
 
 ## Why `make deploy` works here, and CI uses it
 
 `make deploy ENV=test-stand` once aborted on a sealed-secrets prerequisite, then
 overwrote the chart-owned config Secrets from a key name this stand doesn't use
-(blank OIDC secret), packed a realm dir this env doesn't ship, hardcoded
+(blank OIDC secret), hardcoded
 `--atomic`/`--create-namespace`, and couldn't gate anything (helm piped to `tee`,
 recipe ended `|| true`). All fixed in the target, per the #2404 review — each
 difference is now a **declaration this environment makes**:
@@ -295,7 +294,6 @@ difference is now a **declaration this environment makes**:
 |---|---|---|
 | `secrets.services … enabled: false` | `inventory.yaml` | the sealed-manifest apply + controller wait |
 | `credentials.deploymentMode: helm` | `values.yaml` | `compose-app-secrets.sh` |
-| `keycloak.realms: external` | `inventory.yaml` | packing a realm ConfigMap owned elsewhere |
 | `deploy.atomic: false` | `inventory.yaml` | `--rollback-on-failure` |
 | `bootstrap.namespaces: false` | `inventory.yaml` | `--create-namespace` (the CI credential cannot create namespaces) |
 | `oidcClientSecret` | `inventory.yaml` | nothing — it says where to READ the client secret at deploy time |
@@ -323,22 +321,15 @@ revert.
 
 ## Known gaps
 
-- **The persona password is only as strong as what the realm was generated
-  with.** The generator takes `INSIGHT_SEED_PERSONA_PASSWORD` (16 characters
-  minimum) and falls back to a constant documented for local stands when it is
-  unset, so a realm generated without it gives every seeded persona a value
-  published in this repository — not the "no well-known passwords on a public
-  stand" posture. `TEST_STAND_PERSONA_PASSWORD` cannot fix that after the fact:
-  it has to *match* what the realm carries, so the two move together (see
+- **The persona password is only as strong as `TEST_STAND_PERSONA_PASSWORD`.**
+  Nothing checks its length on this path. Use a long random value (see
   `credentials-runbook.md`).
-- **Realm ownership sits outside this repo** — the ConfigMap is written by the
-  bring-up; the deploy only reads it, so a login failure can have a cause no
-  file here shows. The seed now reads that same object for the dev-lead address,
-  which is why `--email` survives as an override.
 - **Nothing asserts the realm and seeded rows agree** — discovery removes the
   one place they could be *told* to disagree; it doesn't compare them. The
   comparison exists (`tests/lib/insight_stand/personas.py`) and skips on a
-  cluster for want of a realm document, which the applied ConfigMap now is.
+  cluster, because a cluster stand has no realm export.
+- **Cross-tenant refusal is not tested here.** The stand has one tenant, so the
+  tests that sign in the second-tenant persona skip. The compose lane covers them.
 - **`authenticator.overrideEnabled: true`** is carried forward — a standing
   impersonation primitive on an internet-reachable stand. The smoke suite uses
   real password login and never sends `__override`, so turning it off is now an

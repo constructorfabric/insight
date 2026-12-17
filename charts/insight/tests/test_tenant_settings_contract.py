@@ -11,16 +11,15 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+from gitops_compose import GITOPS_VALUES, compose_secrets
 
 CHART = Path(__file__).resolve().parents[1]
-GITOPS_SCRIPT = CHART.parents[1] / "deploy/gitops/scripts/compose-app-secrets.sh"
 TWO_TENANTS = CHART.parents[1] / "deploy/compose/keycloak/tests/two-tenants.values.yaml"
 CONFIG_SECRET = "insight-analytics-config"
 SETTINGS_KEY = "APP__gears__analytics__config__tenant_settings"
@@ -123,55 +122,8 @@ def every_setting(value: bool) -> dict:
     return {group: dict.fromkeys(spec["properties"], value) for group, spec in groups.items() if group != "frontend"}
 
 
-STUB_KUBECTL = """#!/usr/bin/env bash
-case "$*" in
-  *"get sealedsecret"*) exit 1 ;;
-  *"-o jsonpath="*) printf '%s' "$STUB_SECRET_VALUE" ;;
-  *" get "*) exit 0 ;;
-  *"create -f -"*|*"replace -f -"*) { echo "---"; cat; } >> "$STUB_MANIFESTS" ;;
-esac
-"""
-
-GITOPS_VALUES = {
-    "mariadb": {"host": "mariadb.example", "port": 3306, "username": "insight", "database": "insight"},
-    "clickhouse": {"host": "clickhouse.example", "port": 8123, "database": "insight"},
-    "redis": {"host": "redis.example", "port": 6379},
-    "identityResolution": {"deploy": True},
-    "authenticator": {"oidc": {"defaultTenantId": TENANT_A, "sourceType": "example-directory"}},
-    "analytics": {"aiAssist": {"credentialsSecret": "insight-ai-assist"}},
-}
-
-
 def gitops_config(tenants: list[dict], tmp_path: Path) -> dict[str, str]:
-    """Run compose-app-secrets.sh against a stub kubectl; return the analytics config it composes."""
-    (tmp_path / "scripts").mkdir()
-    shutil.copy(GITOPS_SCRIPT, tmp_path / "scripts")
-    env_dir = tmp_path / "environments/contract"
-    env_dir.mkdir(parents=True)
-    (env_dir / "values.yaml").write_text(yaml.safe_dump({**GITOPS_VALUES, "tenants": tenants}))
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "kubectl").write_text(STUB_KUBECTL)
-    (bin_dir / "kubectl").chmod(0o755)
-    manifests = tmp_path / "manifests.yaml"
-
-    result = subprocess.run(
-        ["bash", str(tmp_path / "scripts/compose-app-secrets.sh")],
-        env={
-            **os.environ,
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "ENV": "contract", "NS_APP": "synthetic", "RELEASE": "contract-test",
-            "STUB_MANIFESTS": str(manifests),
-            # base64 of a base64 key of 32 bytes: every secret read decodes to a usable value.
-            "STUB_SECRET_VALUE": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQT0=",
-        },
-        capture_output=True, text=True, timeout=60, check=False,
-    )  # fmt: skip
-    assert result.returncode == 0, result.stderr
-    secret = next(
-        doc for doc in yaml.safe_load_all(manifests.read_text()) if doc and doc["metadata"]["name"] == CONFIG_SECRET
-    )
-    return secret["stringData"]
+    return compose_secrets({**GITOPS_VALUES, "tenants": tenants}, tmp_path)[CONFIG_SECRET]
 
 
 @pytest.mark.skipif(shutil.which("yq") is None, reason="compose-app-secrets.sh needs yq")

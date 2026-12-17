@@ -52,8 +52,6 @@ pub(crate) enum Error {
 pub(crate) enum Conflict {
     #[error("Another connector instance of this tenant uses this source id.")]
     SourceIdInUse,
-    #[error("Another connector instance of this tenant has the object names of this one.")]
-    NameInUse,
     #[error("The tenant has the largest number of connector instances it can have.")]
     Limit,
     #[error(
@@ -66,7 +64,6 @@ impl Conflict {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::SourceIdInUse => "SOURCE_ID_IN_USE",
-            Self::NameInUse => "NAME_IN_USE",
             Self::Limit => "INSTANCE_LIMIT",
             Self::ReadOnly => "READ_ONLY",
         }
@@ -87,7 +84,7 @@ pub(crate) struct Caller<'a> {
 impl From<StoreError> for Error {
     fn from(error: StoreError) -> Self {
         match error {
-            StoreError::NameInUse => Self::Conflict(Conflict::NameInUse),
+            StoreError::NameInUse => Self::Conflict(Conflict::SourceIdInUse),
             StoreError::Stale => Self::Stale,
             StoreError::NotFound => Self::NotFound,
             StoreError::Unavailable(_) => Self::Store(error),
@@ -166,10 +163,11 @@ pub(crate) async fn create(
     let form = NewInstance::parse(caller.catalog, &request).map_err(Error::Invalid)?;
     let store = caller.store.ok_or(Error::Unavailable)?;
 
-    let existing = list(caller).await?;
+    let existing = store.list(caller.tenant).await?;
+    // INVARIANT: not atomic for a Secret of another name shape until every Secret has the API name shape.
     if existing
         .iter()
-        .any(|row| row.source_id == form.instance.source_id())
+        .any(|stored| stored.instance.source_id() == form.instance.source_id())
     {
         return Err(Conflict::SourceIdInUse.into());
     }
@@ -199,11 +197,7 @@ pub(crate) async fn update(
     patch: PatchRequest,
 ) -> Result<ConnectorInstance, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    let stored = editable(caller, store, instance).await?;
-    let entry = caller
-        .catalog
-        .entry(instance.connector())
-        .ok_or(Conflict::ReadOnly)?;
+    let (stored, entry) = editable(caller, store, instance).await?;
 
     let display_name = DisplayName::parse(
         patch
@@ -212,22 +206,26 @@ pub(crate) async fn update(
             .unwrap_or(&stored.display_name),
     );
     let fields = Fields::validate(entry, &stored.data.apply_merge_patch(entry, &patch.fields));
-    let (Some(display_name), Ok(fields)) = (&display_name, &fields) else {
+    let send_again = stored.data.secrets_to_send_again(entry, &patch.fields);
+    let (Some(display_name), Ok(fields), true) = (&display_name, &fields, send_again.is_empty())
+    else {
         let mut violations = Vec::new();
         if display_name.is_none() {
             violations.push(Violation::new("display_name", DISPLAY_NAME));
         }
         violations.extend(fields.err().unwrap_or_default());
+        violations.extend(send_again);
         return Err(Error::Invalid(violations));
     };
 
     let changed = store
         .update(
+            &stored.name,
             &Write {
                 tenant: caller.tenant,
                 instance,
                 display_name,
-                data: &fields.encode(),
+                data: &fields.encode_over(&stored.data, &patch.fields),
                 created_by: stored.created_by.as_deref().unwrap_or(&caller.person),
                 author: &caller.person,
                 at: Utc::now(),
@@ -245,21 +243,24 @@ pub(crate) async fn delete(
     revision: &Revision,
 ) -> Result<(), Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    editable(caller, store, instance).await?;
-    store.delete(caller.tenant, instance, revision).await?;
+    let (stored, _) = editable(caller, store, instance).await?;
+    store.delete(&stored.name, revision).await?;
     submit_run(caller, instance).await;
     Ok(())
 }
 
-async fn editable(
-    caller: &Caller<'_>,
+async fn editable<'a>(
+    caller: &Caller<'a>,
     store: &dyn ConnectorStore,
     instance: &Instance,
-) -> Result<Stored, Error> {
-    match store.get(caller.tenant, instance).await? {
-        Some(stored) if stored.managed_by == ManagedBy::ConnectorsApi => Ok(stored),
-        Some(_) => Err(Conflict::ReadOnly.into()),
-        None => {
+) -> Result<(Stored, &'a CatalogEntry), Error> {
+    let entry = caller.catalog.entry(instance.connector());
+    match (store.get(caller.tenant, instance).await?, entry) {
+        (Some(stored), Some(entry)) if !rows::read_only(stored.managed_by, Some(entry)) => {
+            Ok((stored, entry))
+        }
+        (Some(_), _) => Err(Conflict::ReadOnly.into()),
+        (None, _) => {
             let listed = list(caller).await?;
             let known = listed
                 .iter()

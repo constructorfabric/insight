@@ -95,6 +95,9 @@ The authenticator logs these sign-in failures only, because they have no tenant:
 | `schedule_resources_saved` | `admin` | connectors | `connector_instance` | An admin changed the resource overrides of a connector instance. |
 | `sync_started` | `admin` | connectors | `connector_instance` | An admin started a sync. |
 | `sync_cancelled` | `admin` | connectors | `connector_instance` | An admin cancelled a sync. |
+| `connector_instance_created` | `admin` | connectors | `connector_instance` | An admin added a connector instance. The details hold the new Secret revision and the keys of the fields that the request sent, never their values. |
+| `connector_instance_updated` | `admin` | connectors | `connector_instance` | An admin changed the display name or the fields of a connector instance. The details hold the new Secret revision and the keys of the fields that the merge patch sent, never their values. `renamed` is true when the patch sent `display_name`. |
+| `connector_instance_deleted` | `admin` | connectors | `connector_instance` | An admin deleted a connector instance. |
 | `metric_created` | `admin` | analytics | `metric` | An admin created a custom metric. |
 | `metric_replaced` | `admin` | analytics | `metric` | An admin replaced a custom metric. |
 | `metrics_imported` | `admin` | analytics | `metric` | An admin imported custom metrics. One event for each import request. |

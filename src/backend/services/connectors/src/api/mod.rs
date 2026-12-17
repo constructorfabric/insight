@@ -21,6 +21,7 @@ use toolkit_security::SecurityContext;
 
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health as connector_health_domain;
+use crate::domain::connector_instances::dto::source_id_schema;
 use crate::infra::identity::IdentityClient;
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
@@ -178,7 +179,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
 pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
     let registry = OpenApiRegistryImpl::new();
     let _ = build_operations(Router::new(), &registry);
-    registry
+    let mut document = registry
         .build_openapi(&OpenApiInfo {
             title: "Connectors API".to_owned(),
             version: "1.0.0".to_owned(),
@@ -187,7 +188,28 @@ pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
             ),
             servers: Vec::new(),
         })
-        .map_err(|error| anyhow::anyhow!("failed to build connectors OpenAPI document: {error}"))
+        .map_err(|error| anyhow::anyhow!("failed to build connectors OpenAPI document: {error}"))?;
+    constrain_source_ids(&mut document);
+    Ok(document)
+}
+
+// WORKAROUND: a toolkit `ParamSpec` has no `pattern` and no `maxLength`.
+fn constrain_source_ids(document: &mut utoipa::openapi::OpenApi) {
+    let operations = document.paths.paths.values_mut().flat_map(|item| {
+        [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.patch,
+        ]
+        .into_iter()
+        .flatten()
+    });
+    let parameters = operations.flat_map(|operation| operation.parameters.iter_mut().flatten());
+    for parameter in parameters.filter(|parameter| parameter.name == "source_id") {
+        parameter.schema = Some(source_id_schema().into());
+    }
 }
 
 #[cfg(test)]

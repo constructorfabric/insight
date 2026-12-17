@@ -39,7 +39,6 @@ pub enum Authentication {
     #[default]
     Session,
     Bearer,
-    InstanceToken,
     ApiToken,
 }
 

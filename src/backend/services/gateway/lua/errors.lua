@@ -68,7 +68,7 @@ function _M.sql_api_unauthorized()
         TYPE_UNAUTHENTICATED,
         "Unauthenticated",
         "Authentication required",
-        { reason = "INVALID_INSTANCE_TOKEN" }
+        { reason = "INVALID_API_TOKEN" }
     )
 end
 

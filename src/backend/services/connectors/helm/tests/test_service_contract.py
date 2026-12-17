@@ -303,6 +303,16 @@ def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tu
     assert config["show_mock_connector"] is shown
 
 
+@pytest.mark.parametrize(("flags", "shown"), [((), False), (("--set", "showMockConnector=true"), True)])
+def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tuple[str, ...], shown: bool) -> None:
+    documents = connectors_documents(CONNECTORS_CHART, *flags)
+
+    configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
+    config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
+
+    assert config["show_mock_connector"] is shown
+
+
 def has_sleep_loop(source: str) -> bool:
     non_code = re.compile(
         r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",

@@ -70,15 +70,170 @@ async fn a_stored_instance_is_found_only_in_its_own_tenant() -> R {
 }
 
 #[tokio::test]
-async fn a_second_secret_of_one_name_is_refused() -> R {
+async fn a_second_secret_of_one_tenant_and_source_id_is_refused_and_changes_nothing() -> R {
     let stub = InstanceStub::start().await?;
     let store = stub.store();
+    let first = Instance::parse("github", "example")?;
+    let created = write(&store, tenant(1)?, &first, &github_data()?).await?;
+
+    let mut refused = Vec::new();
+    for connector in ["github", "jira"] {
+        let second = Instance::parse(connector, "example")?;
+        let again = write(&store, tenant(1)?, &second, &github_data()?).await;
+        if !matches!(again, Err(StoreError::NameInUse)) {
+            refused.push(format!("{connector}: {again:?}"));
+        }
+    }
+    let other_tenant = write(&store, tenant(2)?, &first, &github_data()?).await;
+
+    assert!(refused.is_empty(), "{refused:?}");
+    assert!(other_tenant.is_ok(), "{other_tenant:?}");
+    let listed = store.list(tenant(1)?).await?;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].instance.matches("github", "example"));
+    assert_eq!(listed[0].revision, created.revision);
+    Ok(())
+}
+
+#[test]
+fn secret_names_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, Deserialize)]
+    struct Vector {
+        case: String,
+        tenant: String,
+        connector: String,
+        source_id: String,
+        secret: String,
+    }
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/secret-names.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
+        let instance = Instance::parse(&vector.connector, &vector.source_id)?;
+
+        let name = super::secret_name(tenant, &instance);
+
+        assert_eq!(name, vector.secret, "{}", vector.case);
+        assert!(name.len() <= 253, "{}", vector.case);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_secret_of_another_name_shape_is_changed_and_deleted_by_its_labels() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+    stub.put_secret(json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": "insight-c-example-earlier-shape",
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": owner.to_string(),
+                "insight.cyberfabric.com/managed-by": "connectors-api"
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "github",
+                "insight.cyberfabric.com/source-id": "github-example"
+            }
+        },
+        "data": {}
+    }))
+    .await;
+    let store = stub.store();
     let instance = Instance::parse("github", "github-example")?;
-    write(&store, tenant(1)?, &instance, &github_data()?).await?;
+    let stored = store.get(owner, &instance).await?.ok_or("stored")?;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let data = github_data()?;
 
-    let again = write(&store, tenant(1)?, &instance, &github_data()?).await;
+    let change = Write {
+        tenant: owner,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
 
-    assert!(matches!(again, Err(StoreError::NameInUse)), "{again:?}");
+    let changed = store
+        .update(&stored.name, &change, &stored.revision)
+        .await?;
+    let names: Vec<Value> = stub
+        .secrets()
+        .await
+        .iter()
+        .map(|secret| secret["metadata"]["name"].clone())
+        .collect();
+    store.delete(&changed.name, &changed.revision).await?;
+
+    assert_eq!(changed.display_name, "Renamed");
+    assert_eq!(names, [json!("insight-c-example-earlier-shape")]);
+    assert!(stub.secrets().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_keeps_the_metadata_that_the_service_does_not_write() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+    let owner_references = json!([{
+        "apiVersion": "v1", "kind": "ConfigMap", "name": "example-owner",
+        "uid": "00000000-0000-4000-8000-0000000000aa"
+    }]);
+    stub.put_secret(json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-c-{owner}-github-example"),
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": owner.to_string(),
+                "insight.cyberfabric.com/managed-by": "connectors-api",
+                "example.com/team": "example-team"
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "github",
+                "insight.cyberfabric.com/source-id": "github-example",
+                "insight.cyberfabric.com/display-name": "Example",
+                "example.com/note": "example-note"
+            },
+            "ownerReferences": owner_references,
+            "finalizers": ["example.com/hold"]
+        },
+        "data": {}
+    }))
+    .await;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let stored = store.get(owner, &instance).await?.ok_or("stored")?;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let data = github_data()?;
+    let change = Write {
+        tenant: owner,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
+
+    store
+        .update(&stored.name, &change, &stored.revision)
+        .await?;
+
+    let metadata = &stub.secrets().await[0]["metadata"];
+    assert_eq!(metadata["labels"]["example.com/team"], "example-team");
+    assert_eq!(metadata["annotations"]["example.com/note"], "example-note");
+    assert_eq!(
+        metadata["annotations"]["insight.cyberfabric.com/display-name"],
+        "Renamed"
+    );
+    assert_eq!(metadata["ownerReferences"], owner_references);
+    assert_eq!(metadata["finalizers"], json!(["example.com/hold"]));
     Ok(())
 }
 
@@ -101,10 +256,14 @@ async fn a_change_or_a_delete_needs_the_current_revision() -> R {
         at: Utc::now(),
     };
 
-    let changed = store.update(&change, &created.revision).await?;
-    let stale_change = store.update(&change, &created.revision).await;
-    let stale_delete = store.delete(owner, &instance, &created.revision).await;
-    store.delete(owner, &instance, &changed.revision).await?;
+    let changed = store
+        .update(&created.name, &change, &created.revision)
+        .await?;
+    let stale_change = store
+        .update(&created.name, &change, &created.revision)
+        .await;
+    let stale_delete = store.delete(&created.name, &created.revision).await;
+    store.delete(&changed.name, &changed.revision).await?;
 
     assert_eq!(changed.display_name, "Renamed");
     assert_ne!(changed.revision, created.revision);

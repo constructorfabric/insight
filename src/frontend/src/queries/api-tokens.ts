@@ -9,7 +9,6 @@ import {
   listApiTokens,
   revokeApiToken,
   type ApiTokenRequest,
-  type RevokeReason,
 } from "@/api/api-tokens-client";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
@@ -40,13 +39,7 @@ export function useCreateApiToken() {
 export function useRevokeApiToken() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      tokenId,
-      reason,
-    }: {
-      tokenId: string;
-      reason: RevokeReason;
-    }) => revokeApiToken(tokenId, reason),
+    mutationFn: (tokenId: string) => revokeApiToken(tokenId),
     onSettled: () => client.invalidateQueries({ queryKey: LIST_KEY }),
   });
 }

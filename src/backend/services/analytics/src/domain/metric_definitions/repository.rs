@@ -11,8 +11,8 @@ use crate::domain::metric_definitions::evidence_presentation::StoredPresentation
 use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricComputation,
     MetricDefinition, MetricDirection, MetricFormat, MetricInput, MetricInputRole,
-    ObservationRelation, ObservationSource, RatioDenominatorAggregation, SourceKind,
-    ValueTransform,
+    MissingNumerator, ObservationRelation, ObservationSource, RatioDenominatorAggregation,
+    SourceKind, ValueTransform,
 };
 
 #[derive(Debug, FromQueryResult)]
@@ -31,6 +31,7 @@ struct DefinitionRow {
     computation_type: String,
     scale: Option<f64>,
     denominator_aggregation: String,
+    missing_numerator: String,
     transform_multiplier: Option<f64>,
     transform_offset: Option<f64>,
     transform_clamp_min: Option<f64>,
@@ -228,6 +229,7 @@ async fn fetch_definition_rows(
             d.computation_type AS computation_type, \
             CAST(d.scale AS DOUBLE) AS scale, \
             d.denominator_aggregation AS denominator_aggregation, \
+            d.missing_numerator AS missing_numerator, \
             CAST(d.transform_multiplier AS DOUBLE) AS transform_multiplier, \
             CAST(d.transform_offset AS DOUBLE) AS transform_offset, \
             CAST(d.transform_clamp_min AS DOUBLE) AS transform_clamp_min, \
@@ -553,11 +555,19 @@ fn build_definition(
                     row.metric_key
                 ))
             })?;
+            let missing_numerator =
+                MissingNumerator::from_db(&row.missing_numerator).ok_or_else(|| {
+                    config_error(&format!(
+                        "unknown ratio missing numerator for {}",
+                        row.metric_key
+                    ))
+                })?;
             ComputationSpec::Ratio {
                 numerator,
                 denominator,
                 scale,
                 denominator_aggregation,
+                missing_numerator,
             }
         }
         MetricComputation::Median => ComputationSpec::Median {
@@ -924,6 +934,7 @@ mod tests {
             computation_type: "sum".to_owned(),
             scale: None,
             denominator_aggregation: "sum".to_owned(),
+            missing_numerator: "null".to_owned(),
             transform_multiplier: None,
             transform_offset: None,
             transform_clamp_min: None,

@@ -8,7 +8,7 @@ use super::model::{ManagedBy, State};
 use super::reason::Reason;
 use super::reconcile_run::TENANT_LABEL;
 use super::store::Stored;
-use crate::domain::connector_catalog::ConnectorCatalog;
+use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{ConnectorSummary, RunOutcome, RunResult, SyncStatus};
 use crate::domain::connector_schedules::{Instance, Tenant};
 
@@ -108,7 +108,7 @@ pub(crate) fn pending(catalog: &ConnectorCatalog, stored: Stored) -> ConnectorIn
 fn secret_row(catalog: &ConnectorCatalog, stored: Stored, state: State) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
     let (state, reason) = dto_state(state);
-    let read_only = stored.managed_by == ManagedBy::Operator;
+    let read_only = read_only(stored.managed_by, entry);
     ConnectorInstance {
         connector: stored.instance.connector().to_owned(),
         source_id: stored.instance.source_id().to_owned(),
@@ -135,6 +135,10 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, state: State) -> Conne
         updated_by: stored.updated_by,
         updated_at: stored.updated_at.map(stamp),
     }
+}
+
+pub(super) fn read_only(managed_by: ManagedBy, entry: Option<&CatalogEntry>) -> bool {
+    managed_by == ManagedBy::Operator || !entry.is_some_and(|entry| entry.ui_supported)
 }
 
 fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> ConnectorInstance {

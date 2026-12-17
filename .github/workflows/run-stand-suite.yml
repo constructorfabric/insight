@@ -84,7 +84,7 @@ jobs:
 
       - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
 
-      # INVARIANT: seed-stand.sh reads the release values to select the seeder image.
+      # INVARIANT: seed-stand.sh reads the release values to select the seeder image and the dev-lead address.
       # Use the same Helm version as the deploy workflow.
       - name: Set up Helm
         if: ${{ inputs.reseed }}

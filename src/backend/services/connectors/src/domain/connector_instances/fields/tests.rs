@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::{Fields, StoredData};
+use super::{Fields, StoredData, whole_value};
 use crate::domain::connector_catalog::{CatalogEntry, load};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -11,7 +11,7 @@ fn field(key: &str, kind: &str, required: bool, extra: Value) -> Value {
     let mut field = json!({
         "key": key, "title": null, "description": null, "type": kind, "items": null,
         "required": required, "secret": false, "default": null, "order": null,
-        "format": null, "pattern": null, "network": null
+        "format": null, "pattern": null, "network": null, "credential_route": false
     });
     if let (Some(field), Value::Object(extra)) = (field.as_object_mut(), extra) {
         field.extend(extra);
@@ -39,6 +39,9 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
                   json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
             field("example_label", "string", false, json!({"min_length": 2, "max_length": 5})),
             field("example_filter", "string", false, json!({})),
+            field("example_code", "string", false, json!({"pattern": "[0-9]{3}|x"})),
+            field("example_mirrors", "array", false,
+                  json!({"items": "string", "network": "url"})),
         ]
     }))
 }
@@ -92,7 +95,7 @@ fn a_valid_form_is_stored_in_the_string_encoding_reconcile_reads() -> R {
     let actual: Vec<(&str, &str)> = data
         .entries()
         .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .map(|(key, value)| (key.as_str(), std::str::from_utf8(value).unwrap_or_default()))
         .collect();
     assert_eq!(actual, expected);
     Ok(())
@@ -162,7 +165,11 @@ fn a_pattern_a_date_format_and_a_network_address_are_checked() -> R {
         ("example_start_date", json!("15.01.2026")),
         ("example_start_date", json!("2026-1-5")),
         ("example_url", json!("http://tracker.example.com")),
-        ("example_url", json!("https://10.0.0.5")),
+        ("example_url", json!("https://user@tracker.example.com")),
+        (
+            "example_mirrors",
+            json!(["https://mirror.example.com", "http://mirror.example.com"]),
+        ),
     ] {
         let mut raw = complete();
         raw.insert(key.to_owned(), value.clone());
@@ -261,9 +268,12 @@ fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R
         .map_err(|v| format!("{v:?}"))?
         .encode();
 
-    assert_eq!(data.entries()["example_token"], "example-new-token");
-    assert_eq!(data.entries()["example_url"], "https://tracker.example.com");
-    assert_eq!(data.entries()["example_project_ids"], "[7,12]");
+    assert_eq!(data.entries()["example_token"], b"example-new-token");
+    assert_eq!(
+        data.entries()["example_url"],
+        b"https://tracker.example.com"
+    );
+    assert_eq!(data.entries()["example_project_ids"], b"[7,12]");
     assert!(!data.entries().contains_key("example_page_size"));
     Ok(())
 }
@@ -285,13 +295,64 @@ fn a_merge_patch_cannot_clear_a_required_secret_or_name_an_unknown_key() -> R {
 }
 
 #[test]
+fn a_pattern_must_match_the_whole_value_as_in_the_browser() -> R {
+    for (value, accepted) in [
+        ("123", true),
+        ("x", true),
+        ("a123", false),
+        ("1234", false),
+        ("123\n", false),
+        ("xx", false),
+    ] {
+        let mut raw = complete();
+        raw.insert("example_code".to_owned(), json!(value));
+
+        let expected: &[&str] = if accepted { &[] } else { &["example_code"] };
+        assert_eq!(problems(&raw)?, expected, "{value:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_digit_word_or_space_class_matches_what_the_browser_matches() -> R {
+    for (pattern, value, accepted) in [
+        (r"\d{4}-\d{2}-\d{2}", "2026-01-15", true),
+        (
+            r"\d{4}-\d{2}-\d{2}",
+            "\u{662}\u{660}\u{662}\u{666}-\u{660}\u{661}-\u{661}\u{665}",
+            false,
+        ),
+        (r"[\d.]+", "2026.01", true),
+        (r"[\d.]+", "\u{662}\u{660}", false),
+        (r"\D+", "\u{662}\u{660}", true),
+        (r"\w+", "example_1", true),
+        (r"\w+", "ex\u{e4}mple", false),
+        (r"\W", "\u{e4}", true),
+        (r"a\sb", "a\u{feff}b", true),
+        (r"a\sb", "a\u{85}b", false),
+        (r"a\Sb", "a\u{85}b", true),
+        (r"\\d", r"\d", true),
+    ] {
+        let entry: CatalogEntry = serde_json::from_value(json!({
+            "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
+            "schedule": [], "ui_supported": true, "bundled_connectors": [],
+            "fields": [field("example_value", "string", true, json!({"pattern": pattern}))]
+        }))?;
+        let raw = form(json!({"example_value": value}));
+
+        let matched = Fields::validate(&entry, &raw).is_ok();
+        assert_eq!(matched, accepted, "{pattern} against {value:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn every_pattern_of_the_catalog_can_be_checked() -> R {
     let catalog = load(true)?;
     for entry in &catalog.connectors {
         for field in &entry.fields {
             if let Some(pattern) = &field.pattern {
-                regex::Regex::new(pattern)
-                    .map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
+                whole_value(pattern).map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
             }
         }
     }

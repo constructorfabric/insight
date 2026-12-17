@@ -10,7 +10,7 @@ use super::roles::{
     MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleKind, RuleError,
     apply_run_resolutions, change_allowed, resolve_main_roles, score_assigned_roles,
 };
-use super::{Formula, InputPerson};
+use super::{Formula, InputPerson, NoValue};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RoleInput {
@@ -56,6 +56,7 @@ pub(crate) struct RunBuild<'a> {
     pub(crate) existing: &'a [PersonRole],
     pub(crate) on: NaiveDate,
     pub(crate) run_published: bool,
+    pub(crate) rules: &'a HashMap<Uuid, HashMap<String, NoValue>>,
 }
 
 pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PlannedRun, RuleError> {
@@ -91,7 +92,8 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PlannedRun, RuleError>
         prior_by_role,
         &assignments,
         &fresh,
-    );
+        build.rules,
+    )?;
     let run = PreparedRun {
         from,
         to,

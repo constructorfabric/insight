@@ -104,6 +104,10 @@
       },
       "CatalogField": {
         "properties": {
+          "credential_route": {
+            "description": "True when the field selects the account, port or transport security of a credential. A change to the field needs every secret field again in the same change.",
+            "type": "boolean"
+          },
           "default": {},
           "description": {
             "type": [
@@ -219,7 +223,8 @@
           "key",
           "type",
           "required",
-          "secret"
+          "secret",
+          "credential_route"
         ],
         "type": "object"
       },
@@ -488,6 +493,8 @@
           },
           "source_id": {
             "description": "Omit it to get `<connector>-<slug of display_name>`.",
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": [
               "string",
               "null"
@@ -1750,6 +1757,8 @@
             "name": "source_id",
             "required": false,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2096,6 +2105,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2239,6 +2250,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2368,6 +2381,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2549,6 +2564,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2715,6 +2732,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2844,6 +2863,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3041,6 +3062,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3230,6 +3253,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3429,6 +3454,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3561,6 +3588,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },

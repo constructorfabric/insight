@@ -175,26 +175,6 @@ pub(crate) struct TokenHolder {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RevokeReason {
-    NoLongerNeeded,
-    Superseded,
-    KeyCompromise,
-}
-
-impl RevokeReason {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::NoLongerNeeded => "no_longer_needed",
-            Self::Superseded => "superseded",
-            Self::KeyCompromise => "key_compromise",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Owner {
     pub(crate) tenant_id: Uuid,

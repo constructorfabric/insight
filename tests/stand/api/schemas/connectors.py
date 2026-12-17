@@ -27,7 +27,7 @@ class CreateRequest(BaseModel):
     connector: str
     display_name: str
     fields: dict[str, Any] | None = None
-    source_id: str | None = Field(None, description='Omit it to get `<connector>-<slug of display_name>`.')
+    source_id: str | None = Field(None, description='Omit it to get `<connector>-<slug of display_name>`.', max_length=63, pattern='^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
 
 
 class FieldType(StrEnum):
@@ -231,6 +231,7 @@ class CatalogField(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    credential_route: bool = Field(..., description='True when the field selects the account, port or transport security of a credential. A change to the field needs every secret field again in the same change.')
     default: Any | None = None
     description: str | None = None
     format: str | None = None

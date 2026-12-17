@@ -77,7 +77,6 @@ from .analytics import (
 from .authenticator import (
     ApiTokenEntry,
     CreatedApiToken,
-    RevokeReason,
     TokenScope,
 )
 from .authenticator import (
@@ -191,7 +190,6 @@ __all__: Sequence[str] = (
     "ProblemDocument",
     "Profile",
     "ReportPreviewResponse",
-    "RevokeReason",
     "Role",
     "RoleList",
     "RollupView",

@@ -28,6 +28,7 @@
   rows pass regardless of the boundary, for a vendor the model reconciles whole.
 -#}
 {% macro silver_incremental_watermark(source_keys, alias='candidate', always_reread=none) %}
+{{- _require_tenant_key(source_keys, 'silver_incremental_watermark') -}}
 {%- if is_incremental() %}
 LEFT JOIN (
     {#- INVARIANT: grouped by the NULL-safe key the join compares, so a NULL and an

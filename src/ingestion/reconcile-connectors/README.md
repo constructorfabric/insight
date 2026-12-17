@@ -227,6 +227,9 @@ The tick's last layer copies the mover's account of every sync into
 `lib/sweep.sh` gathers — connector to connection map, token — and
 `python3 -m sweep` plans and writes.
 
+The sweep writes no row for a connector of a tenant in `INSIGHT_SUSPENDED_TENANTS`.
+The tenant delete removes the rows of a suspended tenant, and a new row stays after it.
+
 Each `connector.configured` row carries `schedules`, `schedule_timezone`,
 `schedule_origin` and `schedule_suspended` from its live CronWorkflow's
 `spec.schedules`, `spec.timezone`, `insight.cyberfabric.com/schedule-origin`

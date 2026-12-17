@@ -16,10 +16,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@gears-frontx/ui-kit";
-import {
-  DASHBOARD_BROWSE_PLANNED,
-  STARTER_DASHBOARDS,
-} from "@/lib/portal/nav-model";
+import { dashboardBrowsePlanned, starterDashboards } from "@/lib/portal/nav-model";
 import { usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -60,7 +57,7 @@ export function CustomNav() {
               </SidebarMenuItem>
             ))}
             {showPlanned
-              ? DASHBOARD_BROWSE_PLANNED.map((item) => (
+              ? dashboardBrowsePlanned().map((item) => (
                   <UnbuiltRow key={item.id} item={item} />
                 ))
               : null}
@@ -114,8 +111,9 @@ export function HomeDashboardsGroup() {
   const { t } = useTranslation();
   const showPlanned = usePortalShowPlanned();
   const mine = useDashboardBrowse().find((row) => row.owned === "me");
+  const starter = showPlanned ? starterDashboards() : null;
 
-  if (!mine && !showPlanned) return null;
+  if (!mine && !starter) return null;
 
   return (
     <SidebarGroup>
@@ -135,7 +133,7 @@ export function HomeDashboardsGroup() {
               ) : null}
             </SidebarMenuItem>
           ) : null}
-          {showPlanned ? <UnbuiltRow item={STARTER_DASHBOARDS} /> : null}
+          {starter ? <UnbuiltRow item={starter} /> : null}
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>

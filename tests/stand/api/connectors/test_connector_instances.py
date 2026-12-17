@@ -35,10 +35,11 @@ from insight_stand import (
 )
 
 from ..operations import SOME_CONNECTOR, SOME_SOURCE_ID
-from ..schemas import ProblemDocument
+from ..schemas import ConnectorCatalog, ProblemDocument
 from ..schemas.connectors import InstanceList, ManagedBy
 
 INSTANCES = connectors_path("/v1/connectors")
+CATALOG = connectors_path("/v1/connector-catalog")
 UNKNOWN = connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}")
 MERGE_PATCH = "application/merge-patch+json"
 ROUTES: list[tuple[str, str, JsonValue]] = [
@@ -86,8 +87,10 @@ def test_an_admin_lists_the_instances_where_the_install_stores_them(
 
     There the list answers 503 and says why, instead of an empty list that
     would tell the admin that the tenant has no connector. Where the store
-    exists, an operator instance carries no revision, so the portal cannot
-    send a change for it, and no row serves a secret value.
+    exists, an operator instance, or an instance of a connector that the
+    catalog does not mark `ui_supported`, is read-only and carries no
+    revision, so the portal cannot send a change for it. No row serves a
+    secret value.
     """
     response = admin_operator_session.client.get(INSTANCES)
     if not stand_manifest.capabilities.ingestion:
@@ -96,10 +99,12 @@ def test_an_admin_lists_the_instances_where_the_install_stores_them(
         return
 
     assert response.status_code == 200, f"status={response.status_code} {response.text[:300]}"
+    catalog = admin_operator_session.client.get(CATALOG).parse(ConnectorCatalog)
+    configurable = {entry.name for entry in catalog.connectors if entry.ui_supported}
     for row in response.parse(InstanceList).instances:
-        operator = row.managed_by == ManagedBy.operator
-        assert row.read_only == operator, row
-        assert (row.revision is None) == operator, row
+        read_only = row.managed_by == ManagedBy.operator or row.connector not in configurable
+        assert row.read_only == read_only, row
+        assert (row.revision is None) == read_only, row
         assert set(row.secret_fields).isdisjoint(row.fields), row
 
 
@@ -133,6 +138,24 @@ def test_a_form_with_problems_names_each_field_and_is_not_saved(
         "github_token",
         "insight_tenant_id",
     ], fields
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.security
+def test_a_body_with_a_key_that_the_operation_does_not_have_is_refused(
+    admin_operator_session: PersonaSession,
+) -> None:
+    """The tenant comes from the token only, so a body cannot name one."""
+    response = admin_operator_session.client.post(
+        INSTANCES,
+        json_body={
+            "connector": "github",
+            "display_name": "Example",
+            "tenant": "00000000-0000-4000-8000-000000000001",
+        },
+    )
+    assert response.status_code == 400, f"status={response.status_code} {response.text[:300]}"
+    assert _violations(response) == ["body"]
 
 
 @pytest.mark.requires_seed("admin_operator")
