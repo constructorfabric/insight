@@ -936,9 +936,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent(
-      "100% · 1 of 1 metrics give a score",
-    );
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("100% · 1 metric");
   });
 
   it("centres each band name under its range on the bar", () => {
@@ -1481,7 +1479,7 @@ describe("ScoringScreen", () => {
     expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent("45.5% of pillar (was 25%)");
     expect(within(rows[2]!).getByTestId("scoring-metric-weight")).toHaveTextContent("45.5% of pillar (was 25%)");
     expect(within(rows[3]!).getByTestId("scoring-metric-weight")).toHaveTextContent("9.1% of pillar (was 5%)");
-    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("3 of 4 metrics give a score");
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("· 4 metrics");
   });
 
   it("rounds a share of 83.3 and 16.7 and drops a trailing zero", async () => {
@@ -1554,7 +1552,7 @@ describe("ScoringScreen", () => {
     mocks.detail = loaded(profile);
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("n/a · no metric gives a score");
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("n/a · 1 metric");
     expect(within(screen.getByRole("button", { name: /Flow/ })).getByTestId("scoring-pillar-dot")).toHaveClass(
       "bg-muted",
     );
