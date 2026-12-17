@@ -12,6 +12,7 @@ import binascii
 import html
 import re
 import sys
+import unicodedata
 from collections.abc import Iterable, Iterator
 from urllib.parse import unquote, unquote_plus
 
@@ -32,7 +33,7 @@ URLSAFE_ALPHABET = str.maketrans("-_", "+/")
 
 
 def _folded(text: str) -> str:
-    return " ".join(text.split()).casefold()
+    return " ".join(unicodedata.normalize("NFKC", text.replace("\0", "")).split()).casefold()
 
 
 def _unescaped(text: str) -> str:
@@ -65,8 +66,7 @@ def _decoded_once(text: str) -> Iterator[str]:
     yield html.unescape(text)
     yield _unescaped(text)
     for token in ENCODED_TOKEN.findall(text):
-        for piece in {token, *re.split(r"[/-]", token)}:
-            yield from (_base64(piece[offset:]) for offset in range(4))
+        yield from (_base64(token[offset:]) for offset in range(4))
     for run in HEX_RUN.findall(text):
         yield from (_hex(run[offset:]) for offset in range(2))
 

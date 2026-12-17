@@ -3,6 +3,9 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +14,7 @@ import pytest
 from instance_result import CHECK_FAILED, Verdict, plain_keys, verdict
 from sweep import ledger
 
+PY_DIR = Path(__file__).resolve().parents[1] / "python"
 TOKEN = "ghp_exampleTokenValue0000"
 CONFIG = {"credentials": {"token": TOKEN}, "org": "acme", "insight_source_id": "main"}
 
@@ -315,6 +319,34 @@ def test_a_config_value_nested_past_the_recursion_limit_leaves_the_verdict_reada
     assert verdict(False, answer("failed", "GitHub refused the token"), {"token": nested}) == Verdict(
         False, "GitHub refused the token"
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        (f"401 for {TOKEN[:5]}\0{TOKEN[5:12]}", CHECK_FAILED),
+        ("401 for\0 example-org", "401 for example-org"),
+        ("  401 for example-org \n\n", "401 for example-org"),
+    ],
+    ids=["nul-joins-a-piece", "nul-dropped", "outer-whitespace-dropped"],
+)
+def test_the_reason_is_the_text_that_was_checked_as_the_shell_and_the_ledger_keep_it(
+    message: str, reason: str, tmp_path: Path
+) -> None:
+    (tmp_path / "config.json").write_text(json.dumps(CONFIG))
+    (tmp_path / "spec.json").write_text("")
+    (tmp_path / "answer.json").write_text(answer("failed", message))
+    script = f"""
+    verdict="$(python3 {PY_DIR / "instance_result.py"} verdict --config-file {tmp_path / "config.json"} \\
+      --spec-file {tmp_path / "spec.json"} < {tmp_path / "answer.json"})"
+    printf '%s' "$verdict"
+    """
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+
+    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+
+    assert result.stdout == f"failed\t{reason}", result.stderr
+    assert verdict(False, answer("failed", message), CONFIG).reason == reason
 
 
 def test_a_reason_is_cut_to_what_the_portal_shows() -> None:

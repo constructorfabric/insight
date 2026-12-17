@@ -142,11 +142,14 @@ def verdict(timed_out: bool, body: str, config: JsonValue, plain: frozenset[str]
     failure = _failure(timed_out, body)
     if failure is None:
         return Verdict(True, "")
-    if not failure.airbyte_message.strip():
+    # INVARIANT: the text checked is the text stored. The shell drops each NUL,
+    # and the record drops the outer whitespace.
+    message = failure.airbyte_message.replace("\0", "").strip()
+    if not message:
         return Verdict(False, failure.fixed_reason)
-    if holds_a_secret(failure.airbyte_message, _secret_values(config, plain)):
+    if holds_a_secret(message, _secret_values(config, plain)):
         return Verdict(False, CHECK_FAILED)
-    return Verdict(False, failure.airbyte_message[:REASON_MAX_CHARS])
+    return Verdict(False, message[:REASON_MAX_CHARS])
 
 
 def record(instance: plan.Instance, revision: str, outcome: Outcome, reason: str) -> None:

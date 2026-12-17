@@ -218,8 +218,10 @@ row for the instance to `ingestion_history.sync_events`, with the
   is the same sentence. A piece is 8 characters in a row of a secret
   value, or all of a secret value of 4 to 7 characters. The run also looks for
   a piece in the escaped, URL-quoted, HTML, hex and base64 forms of the
-  message, in any case. The run examines only the first 2000 characters of the
-  message.
+  message, in any case and in the NFKC form. The run examines only the first
+  2000 characters of the message. Before the check, the run removes each NUL
+  character and the outer whitespace of the message, because the shell and the
+  ledger remove them. So the stored text is the checked text.
 
   A plain value is the value of a field that the spec of the definition lists
   without `airbyte_secret: true`. Each other config value is a secret value.
