@@ -170,6 +170,10 @@ async fn call<T>(
     }
 }
 
+fn tenant_secrets(tenant: Tenant) -> ListParams {
+    ListParams::default().labels(&format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}={tenant}"))
+}
+
 fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
     stored(tenant, secret)
         .ok_or_else(|| StoreError::Unavailable("the written connector Secret is unreadable".into()))
@@ -178,8 +182,7 @@ fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
-        let selector = format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}={tenant}");
-        let mut params = ListParams::default().labels(&selector).limit(PAGE_SIZE);
+        let mut params = tenant_secrets(tenant).limit(PAGE_SIZE);
         let mut instances = Vec::new();
         loop {
             let page = call(self.api.list(&params)).await?;
@@ -211,7 +214,14 @@ impl ConnectorStore for KubernetesStore {
         write: &Write<'_>,
         revision: &Revision,
     ) -> Result<Stored, StoreError> {
-        let current = call(self.api.get(name)).await?;
+        // INVARIANT: the Role grants list but not get on connector Secrets.
+        let named = tenant_secrets(write.tenant).fields(&format!("metadata.name={name}"));
+        let current = call(self.api.list(&named))
+            .await?
+            .items
+            .into_iter()
+            .next()
+            .ok_or(StoreError::NotFound)?;
         if current.metadata.resource_version.as_deref() != Some(revision.as_str()) {
             return Err(StoreError::Stale);
         }

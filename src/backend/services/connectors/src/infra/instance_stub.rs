@@ -55,7 +55,7 @@ impl InstanceStub {
             .route(&secrets, get(list).post(create))
             .route(
                 &format!("{secrets}/{{name}}"),
-                get(read).put(replace).delete(delete),
+                axum::routing::put(replace).delete(delete),
             )
             .route(
                 &format!("{argo}/cronworkflows/{{name}}"),
@@ -122,6 +122,8 @@ fn status(code: u16, reason: &str) -> Response {
 struct ListQuery {
     #[serde(rename = "labelSelector")]
     label_selector: Option<String>,
+    #[serde(rename = "fieldSelector")]
+    field_selector: Option<String>,
 }
 
 fn selected(secret: &Value, selector: &str) -> bool {
@@ -140,21 +142,18 @@ async fn list(
 ) -> Json<Value> {
     let state = state.lock().await;
     let selector = query.label_selector.unwrap_or_default();
+    let name = query
+        .field_selector
+        .as_deref()
+        .and_then(|fields| fields.strip_prefix("metadata.name="));
     let items: Vec<Value> = state
         .secrets
         .values()
         .filter(|secret| selected(secret, &selector))
+        .filter(|secret| name.is_none_or(|name| secret["metadata"]["name"] == name))
         .cloned()
         .collect();
     Json(json!({"apiVersion": "v1", "kind": "SecretList", "metadata": {}, "items": items}))
-}
-
-async fn read(State(state): State<Arc<Mutex<StubState>>>, Path(name): Path<String>) -> Response {
-    let state = state.lock().await;
-    state.secrets.get(&name).map_or_else(
-        || status(404, "NotFound"),
-        |secret| Json(secret.clone()).into_response(),
-    )
 }
 
 async fn create(
