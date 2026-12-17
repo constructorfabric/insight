@@ -493,6 +493,8 @@
           },
           "source_id": {
             "description": "Omit it to get `<connector>-<slug of display_name>`.",
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": [
               "string",
               "null"
@@ -1755,6 +1757,8 @@
             "name": "source_id",
             "required": false,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2101,6 +2105,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2244,6 +2250,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2373,6 +2381,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2554,6 +2564,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -2720,6 +2732,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           }
@@ -2849,6 +2863,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3046,6 +3062,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3235,6 +3253,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3434,6 +3454,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },
@@ -3566,6 +3588,8 @@
             "name": "source_id",
             "required": true,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
               "type": "string"
             }
           },

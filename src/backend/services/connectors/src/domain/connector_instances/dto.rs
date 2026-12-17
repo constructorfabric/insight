@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use utoipa::openapi::schema::SchemaType;
+use utoipa::openapi::{Object, ObjectBuilder, Type};
 
 use super::model::ManagedBy;
+use crate::domain::connector_schedules::{SLUG_MAX_CHARS, SLUG_PATTERN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -54,8 +57,8 @@ impl toolkit::api::api_dto::ResponseApiDto for InstanceList {}
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRequest {
     pub(crate) connector: String,
-    /// Omit it to get `<connector>-<slug of display_name>`.
     #[serde(default)]
+    #[schema(schema_with = requested_source_id_schema)]
     pub(crate) source_id: Option<String>,
     pub(crate) display_name: String,
     #[serde(default)]
@@ -74,6 +77,21 @@ pub(crate) struct PatchRequest {
     pub(crate) fields: Map<String, Value>,
 }
 impl toolkit::api::api_dto::RequestApiDto for PatchRequest {}
+
+pub(crate) fn source_id_schema() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .max_length(Some(SLUG_MAX_CHARS))
+        .pattern(Some(SLUG_PATTERN))
+        .build()
+}
+
+fn requested_source_id_schema() -> Object {
+    let mut schema = source_id_schema();
+    schema.schema_type = SchemaType::from_iter([Type::String, Type::Null]);
+    schema.description = Some("Omit it to get `<connector>-<slug of display_name>`.".to_owned());
+    schema
+}
 
 fn null_is_a_blank_name<'de, D: Deserializer<'de>>(
     deserializer: D,

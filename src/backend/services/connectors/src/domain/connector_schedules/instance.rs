@@ -9,6 +9,7 @@ const WORKFLOW_NAME_MAX_CHARS: usize = 52;
 const INSTANCE_KEY_HEX_CHARS: usize = 20;
 const UUID_TEXT_CHARS: usize = 32;
 pub(crate) const SLUG_MAX_CHARS: usize = 63;
+pub(crate) const SLUG_PATTERN: &str = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tenant(Uuid);
