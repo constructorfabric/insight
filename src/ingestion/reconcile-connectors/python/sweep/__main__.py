@@ -25,8 +25,10 @@ import logging
 import os
 import sys
 from typing import Any, NamedTuple
+from uuid import UUID
 
 import insight_logging
+from pydantic import TypeAdapter, ValidationError
 
 from . import heal, plan
 from .ledger import Ledger, LedgerError
@@ -34,6 +36,7 @@ from .mover import Mover, MoverError
 from .schedule import AppliedSchedule, read_schedule
 
 _LOG = logging.getLogger("sweep")
+_TENANTS = TypeAdapter(list[UUID])
 
 
 class UnreadableWork(ValueError):
@@ -111,6 +114,16 @@ def _read_work(stream: Any) -> tuple[str, list[Connector], dict[str, str]]:
     return tick_id.strip(), connectors, namespaces
 
 
+def _suspended_tenants() -> frozenset[str]:
+    """Tenants with tenants[].suspended in the chart, as lowercase UUID strings."""
+    try:
+        tenants = _TENANTS.validate_json(os.environ.get("INSIGHT_SUSPENDED_TENANTS") or "[]")
+    except ValidationError as error:
+        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['type']}" for e in error.errors(include_input=False))
+        raise UnreadableWork(f"INSIGHT_SUSPENDED_TENANTS is not a JSON list of UUIDs ({problems})") from None
+    return frozenset(str(tenant) for tenant in tenants)
+
+
 def _recover_from_recorded_data(ledger: Ledger, wanted: list[str], namespaces: dict[str, str]) -> list[plan.Instance]:
     """What connectors recorded about themselves, for the ones nothing else names.
 
@@ -182,9 +195,18 @@ def _adopt_unidentified_rows(ledger: Ledger, managed: list[plan.Instance], names
 def run(stream: Any) -> int:
     try:
         tick_id, connectors, namespaces = _read_work(stream)
+        suspended = _suspended_tenants()
     except UnreadableWork as error:
         _LOG.error(f"cannot read this tick's work: {error}")
         return 1
+
+    # SAFETY: the tenant delete removes every row of a suspended tenant.
+    # A row the sweep writes for that tenant after the delete stays in the ledger.
+    active = [c for c in connectors if c.tenant_id.lower() not in suspended]
+    if connectors and not active:
+        _LOG.info("every connector belongs to a suspended tenant; the sweep records nothing")
+        return 0
+    connectors = active
 
     # INVARIANT: an empty configured set is indistinguishable from "everything
     # was removed", so a tick with nothing to record records nothing at all —
