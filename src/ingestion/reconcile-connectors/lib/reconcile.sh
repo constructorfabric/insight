@@ -1708,7 +1708,7 @@ _reconcile_one_connector() {
 
   local source_cfg_json
   if ! source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
-      --tenant-id "${tenant_id}" --source-id "${source_id_label}" --connector-dir "${connector_dir}" \
+      --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
       --injected-file <(printf '%s' "${injected_json}") <<<"${secret_data_json}")" \
       || [[ -z "${source_cfg_json}" ]]; then
     reconcile__log ERROR "${name}" "cannot compose the source config — the source stays as it is"

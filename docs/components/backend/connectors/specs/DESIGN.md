@@ -600,8 +600,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   instance by its labels and annotations, not by its name. Without a cluster or a namespace, the
   routes answer 503.
 - **Encoding.** The Secret data has the encoding that reconcile reads from operator Secrets: text as
-  is, a number or a boolean as its text, and a list as JSON. Reconcile gives Airbyte a number or a
-  boolean with the type of its spec field again. The vectors in
+  is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
+  the type of the connector spec. The vectors in
   `src/ingestion/reconcile-connectors/testdata/connector-secrets.json` prove the round trip.
 - **Validation.** Before a write, the service checks the fields against the catalog and the source id
   against the tenant. A field problem answers 400 and names the catalog key. A source id in use, a

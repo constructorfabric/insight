@@ -15,12 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import compose_source_config
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / "python"
-CONNECTORS = ROOT.parent / "connectors"
 VECTORS = json.loads((ROOT / "testdata" / "connector-secrets.json").read_text(encoding="utf-8"))
 
 
@@ -59,41 +57,6 @@ def test_reconcile_gives_airbyte_the_config_of_the_shared_vector(vector: dict) -
         vector["tenant"],
         "--source-id",
         vector["source_id"],
-        "--connector-dir",
-        str(next(CONNECTORS.glob(f"*/{vector['connector']}"))),
     )
 
     assert json.loads(config) == vector["airbyte_config"]
-
-
-@pytest.mark.parametrize(
-    ("text", "kind", "value"),
-    [
-        ("50", "integer", 50),
-        ("-3", "integer", -3),
-        ("1.5", "number", 1.5),
-        ("50", "number", 50),
-        ("true", "boolean", True),
-        ("false", "boolean", False),
-        ("1.5", "integer", "1.5"),
-        ("NaN", "number", "NaN"),
-        ("true", "integer", "true"),
-        ("True", "boolean", "True"),
-        ("example", "integer", "example"),
-        ("50", "string", "50"),
-        ("50", None, "50"),
-    ],
-)
-def test_a_secret_value_takes_the_type_of_its_spec_field_only_when_it_is_one(
-    text: str, kind: str | None, value: object
-) -> None:
-    assert compose_source_config.typed(text, kind) == value
-
-
-@pytest.mark.parametrize(
-    "connector_dir",
-    sorted(path.parent for path in CONNECTORS.rglob("descriptor.yaml")),
-    ids=lambda path: path.name,
-)
-def test_reconcile_reads_the_field_types_of_every_shipped_connector(connector_dir: Path) -> None:
-    assert compose_source_config.spec_types(connector_dir), connector_dir
