@@ -470,6 +470,9 @@ async fn a_namespace_with_more_secrets_than_one_read_may_scan_is_refused() -> R 
 
     let listed = stub.store().list(tenant(1)?).await;
 
-    assert!(matches!(listed, Err(StoreError::Unavailable(_))), "{listed:?}");
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
     Ok(())
 }
