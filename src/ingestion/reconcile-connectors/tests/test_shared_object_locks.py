@@ -49,6 +49,21 @@ ab_get_definition() { printf '{"dockerRepository": "example.registry/source-alph
 run() { reconcile_definitions example-workspace alpha 1.0.0 cdk "$STORE" example.registry/source-alpha:1.0.0 > "$1"; }
 """
 
+MIGRATION = DEFINITION + """
+ab_list_sources() { printf '[]'; }
+ab_builder_find_by_definition() { :; }
+ab_delete_source_definition() { printf '[]' > "$STORE"; sleep 1; }
+run() {
+  if [[ "$1" == */first ]]; then
+    reconcile_migrate_definition_kind alpha def-old example.registry/source-alpha:1.0.0
+    reconcile_find_custom_definition_id example-workspace alpha > "$1"
+  else
+    sleep 0.3
+    reconcile_definitions example-workspace alpha 1.0.0 cdk "$STORE" example.registry/source-alpha:1.0.0 > "$1"
+  fi
+}
+"""
+
 DESTINATION = """
 export RECONCILE_DEST_CLICKHOUSE_HOST=clickhouse.example.test RECONCILE_DEST_CLICKHOUSE_PORT=8123
 export RECONCILE_DEST_CLICKHOUSE_DATABASE=insight RECONCILE_DEST_CLICKHOUSE_USERNAME=insight
@@ -64,10 +79,18 @@ run() { reconcile_resolve_destination_id example > "$1"; }
 """
 
 
-@pytest.mark.parametrize("step", [DEFINITION, DESTINATION], ids=["definition", "destination"])
-def test_two_runs_at_once_create_the_shared_object_once(tmp_path: Path, step: str) -> None:
+@pytest.mark.parametrize(
+    ("step", "stored"),
+    [
+        (DEFINITION, "[]"),
+        (MIGRATION, '[{"name": "alpha", "sourceDefinitionId": "def-old", "custom": true}]'),
+        (DESTINATION, ""),
+    ],
+    ids=["definition", "migration", "destination"],
+)
+def test_two_runs_at_once_create_the_shared_object_once(tmp_path: Path, step: str, stored: str) -> None:
     store = tmp_path / "store"
-    store.write_text("[]" if step is DEFINITION else "", encoding="utf-8")
+    store.write_text(stored, encoding="utf-8")
     (tmp_path / "locks").mkdir()
     script = f"""
     set -uo pipefail

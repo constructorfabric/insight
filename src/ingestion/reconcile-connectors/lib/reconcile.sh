@@ -540,6 +540,14 @@ for s in json.load(sys.stdin):
     reconcile__log CHANGE "${connector_name}" "deleted builder project ${builder_id}"
   fi
 
+  # INVARIANT: a run that finds no definition creates one under this lock, so
+  # it must not find the gap between the delete and the create.
+  reconcile_with_object_lock "definition/${connector_name}" \
+    _reconcile_replace_definition "${workspace_id}" "${connector_name}" "${old_definition_id}" "${cdk_image}"
+}
+
+_reconcile_replace_definition() {
+  local workspace_id="$1" connector_name="$2" old_definition_id="$3" cdk_image="$4"
   # RECONCILE_DRY_RUN guarded at top of reconcile_migrate_definition_kind.
   if ! ab_delete_source_definition "${old_definition_id}" >/dev/null; then
     reconcile__log ERROR "${connector_name}" \
