@@ -212,6 +212,8 @@ async fn request_as(
 
 const ZOOM_JOINED: &str = "/v1/connectors/zoom-joined/main/syncs";
 
+const RESUME_FIRST: &str = "Resume the schedule to start a sync.";
+
 type SecretStore = Option<Arc<dyn crate::domain::connector_instances::store::ConnectorStore>>;
 
 async fn app_of(
@@ -289,6 +291,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
     }]));
     let paused = request(&app, START, Uuid::now_v7(), Value::Null).await?;
     assert_eq!(paused.0, StatusCode::CONFLICT);
+    assert!(paused.1.to_string().contains(RESUME_FIRST), "{paused:?}");
     assert!(runs.lock().await.is_empty());
     db.execute_unprepared(
         "UPDATE connector_suspensions SET manual_paused=FALSE WHERE connector='example' AND source_id='main'",

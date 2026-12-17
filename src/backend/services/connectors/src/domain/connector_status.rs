@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
 
-pub(crate) const CHECK_RESULT_LIMIT_SECS: i64 = 3600;
+const CHECK_RESULT_LIMIT_SECS: i64 = 3600;
 const REASON_MAX_CHARS: usize = 1000;
 const CHECK_FAILED: &str = "The connection check failed.";
 const CHECK_DID_NOT_RUN: &str =

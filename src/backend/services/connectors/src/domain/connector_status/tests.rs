@@ -1,8 +1,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{
-    Action, CHECK_RESULT_LIMIT_SECS, Check, Decision, Failure, Part, PauseCause, Status, actions,
-    pause_action, status,
+    Action, Check, Decision, Failure, Part, PauseCause, Status, actions, pause_action, status,
 };
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
 
@@ -38,12 +37,12 @@ fn failing(reason: &str, of: Failure) -> Status {
 #[test]
 fn without_a_result_for_the_saved_settings_the_check_runs_for_one_hour_then_fails() {
     let now = now();
-    let limit = TimeDelta::seconds(CHECK_RESULT_LIMIT_SECS);
+    let one_hour_ago = DateTime::from_timestamp(1_796_996_400, 0).unwrap_or_default();
     let just_before = Check::Waiting {
-        saved_at: now - limit + TimeDelta::seconds(1),
+        saved_at: one_hour_ago + TimeDelta::seconds(1),
     };
     let at_the_limit = Check::Waiting {
-        saved_at: now - limit,
+        saved_at: one_hour_ago,
     };
 
     for (check, expected) in [
