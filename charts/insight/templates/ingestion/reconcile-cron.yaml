@@ -1,5 +1,4 @@
 {{- if .Values.ingestion.templates.enabled }}
-{{- /* Argo CronWorkflow that drives the connector reconcile loop on schedule. */}}
 apiVersion: argoproj.io/v1alpha1
 kind: CronWorkflow
 metadata:
@@ -31,7 +30,7 @@ spec:
   successfulJobsHistoryLimit: {{ default 3 .Values.ingestion.reconcile.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit:     {{ default 3 .Values.ingestion.reconcile.failedJobsHistoryLimit }}
   workflowSpec:
-    # Loki labels every line of the pods with this tenant (#4392).
+    # Loki labels every line of the pods with this tenant.
     podMetadata:
       labels:
         insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
@@ -75,7 +74,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            # Install-wide log level knob from the platform ConfigMap (#3191).
             - name: INSIGHT_LOG_LEVEL
               valueFrom:
                 configMapKeyRef:
@@ -88,7 +86,7 @@ spec:
             - name: RECONCILE_STATE_BACKUP_SECRET
               value: {{ printf "%s-reconcile-state" (include "insight.fullname" .) | quote }}
             # Airbyte's auth Secret lives in Airbyte's namespace, which may
-            # differ from the app's (issue #1885). lib/airbyte.sh reads it
+            # differ from the app's. lib/airbyte.sh reads it
             # from there via the K8s API; RBAC comes from
             # airbyte-auth-rbac.yaml.
             - name: AIRBYTE_AUTH_SECRET_NAME
@@ -128,8 +126,7 @@ spec:
             - name: RECONCILE_DEST_CLICKHOUSE_PORT
               value: {{ include "insight.clickhouse.port" . | quote }}
             # destination-clickhouse 2.x (Bulk-CDK) requires `protocol`
-            # (http|https) and rejects the legacy ssl/schema keys. http for
-            # the bundled plain-HTTP ClickHouse on 8123.
+            # (http|https) and rejects the legacy ssl/schema keys.
             - name: RECONCILE_DEST_CLICKHOUSE_PROTOCOL
               value: {{ include "insight.clickhouse.protocol" . | quote }}
             - name: RECONCILE_DEST_CLICKHOUSE_DATABASE
@@ -150,7 +147,7 @@ spec:
                 secretKeyRef:
                   name: {{ default "insight-db-creds" .Values.clickhouse.passwordSecret.name | quote }}
                   key: "clickhouse-reconcile-password"
-            # Topology of the target ClickHouse (epic #2010). The Bronze
+            # Topology of the target ClickHouse. The Bronze
             # destination is the only creator of bronze tables, so it has to
             # know whether to emit `Replicated*` engines and `ON CLUSTER`.
             # Defaults render "false" / "", and the destination config then
@@ -162,7 +159,7 @@ spec:
               value: {{ include "insight.clickhouse.clusterName" . | quote }}
             - name: INSIGHT_TENANT_ID
               value: {{ include "insight.tenantId" . | quote }}
-            # Schedules of these tenants stay paused (#4390).
+            # Schedules of these tenants stay paused.
             - name: INSIGHT_SUSPENDED_TENANTS
               value: {{ include "insight.suspendedTenants" . | quote }}
             # ARGO_INSTANCE_ID — set only when the cluster's Argo workflow

@@ -1,7 +1,4 @@
 {{/*
-==============================================================================
- AUTHENTICATOR HOST PER TENANT (#4456)
-==============================================================================
 insight.authenticatorHosts returns the authenticator idp.hosts map as JSON:
 one entry per `tenants` entry, keyed by the tenant host without
 its port. Each entry names the issuer of the tenant realm, the callback on the
