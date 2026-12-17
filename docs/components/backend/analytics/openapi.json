@@ -1452,6 +1452,9 @@
               "metric_key": {
                 "type": "string"
               },
+              "no_value": {
+                "$ref": "#/components/schemas/NoValue"
+              },
               "selection": {
                 "$ref": "#/components/schemas/MetricResultSelectionDto"
               },
@@ -1479,6 +1482,7 @@
               "label",
               "format",
               "direction",
+              "no_value",
               "views",
               "selection"
             ],
@@ -2154,6 +2158,13 @@
             "type": "object"
           }
         ]
+      },
+      "NoValue": {
+        "enum": [
+          "zero",
+          "not_applicable"
+        ],
+        "type": "string"
       },
       "NotReadyReason": {
         "description": "The marker an empty answer carries when its emptiness is not a reading.\n\nA relation the warehouse has not built yet is neither a failure nor a zero:\nno connector has synced, or the build has not reached it. A reader that\nsees this renders \"no data yet\"; one that renders `0` reports a measurement\nnobody took.\n\nINVARIANT: only absence sets it. A relation that exists and disagrees with\nthe deployed code (`UNKNOWN_IDENTIFIER`) still fails — that is the defect\nthe schema channel exists to catch, and an empty answer would hide it.",

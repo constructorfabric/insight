@@ -23,6 +23,13 @@ pub enum MetricFormat {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum NoValue {
+    Zero,
+    NotApplicable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum MetricComputation {
     Sum,
     Ratio,
@@ -366,6 +373,16 @@ impl MetricDefinition {
 }
 
 impl ComputationSpec {
+    pub fn no_value(&self) -> NoValue {
+        match self {
+            Self::Sum { .. } | Self::DistinctCount { .. } => NoValue::Zero,
+            Self::Ratio { .. }
+            | Self::Median { .. }
+            | Self::Percentile { .. }
+            | Self::Stddev { .. } => NoValue::NotApplicable,
+        }
+    }
+
     pub fn inputs(&self) -> Vec<&MetricInput> {
         match self {
             Self::Sum { value }

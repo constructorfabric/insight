@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::view::{Bucket, MetricResultViewKind};
-use crate::domain::metric_definitions::{MetricDirection, MetricFormat};
+use crate::domain::metric_definitions::{MetricDirection, MetricFormat, NoValue};
 use crate::domain::metric_drilldown::MetricDrilldownCapability;
 use crate::domain::not_ready::NotReadyReason;
 
@@ -129,6 +129,7 @@ pub struct MetricResultDto {
     pub direction: MetricDirection,
     #[serde(flatten)]
     pub computation: ComputationDto,
+    pub no_value: NoValue,
     pub views: Vec<MetricResultViewDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drilldown: Option<MetricDrilldownCapability>,
