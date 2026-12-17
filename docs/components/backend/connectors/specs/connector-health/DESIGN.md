@@ -768,7 +768,7 @@ customer extracts, which must never carry service rows.
 | `schedule_origin` | `LowCardinality(String) DEFAULT ''` | on configured rows, the live CronWorkflow's `insight.cyberfabric.com/schedule-origin` annotation; empty otherwise or when absent, unreadable or missing |
 | `schedule_suspended` | `Bool DEFAULT false` | on configured rows, the live CronWorkflow's `spec.suspend`; false otherwise or when absent, unreadable or missing |
 | `secret_revision` | `String DEFAULT ''` | on a result row, the `resourceVersion` of the connector Secret that the run read; empty on every other row |
-| `reason` | `String DEFAULT ''` | on a `connector.check_failed` result row, why the check or the provisioning failed, without config values of 8 or more characters; empty otherwise |
+| `reason` | `String DEFAULT ''` | on a `connector.check_failed` result row, why the check or the provisioning failed, without the value of a secret field of 4 or more characters; empty otherwise |
 
 `ENGINE = /*@@REPLICATED@@*/MergeTree` (`MergeTree` on a single node, `ReplicatedMergeTree` on a
 cluster), `PARTITION BY toYYYYMM(ts)`,
