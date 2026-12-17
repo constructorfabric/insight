@@ -77,7 +77,7 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
             .with_precondition_violation("schedule", error.to_string(), "EDIT_UNAVAILABLE")
             .with_override(Http::status_code(409))
             .create(),
-        Error::ResetUnavailable | Error::SuspensionUnavailable => {
+        Error::ResetUnavailable | Error::SuspensionUnavailable | Error::ResumeUnavailable => {
             let canonical = ConnectorScheduleError::failed_precondition()
                 .with_precondition_violation("schedule", error.to_string(), "EDIT_UNAVAILABLE")
                 .with_override(Http::status_code(409))

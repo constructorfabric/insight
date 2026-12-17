@@ -199,7 +199,7 @@ impl AppliedSchedule {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealth {
     pub connector: String,
     /// The caller's tenant. The summary holds only the rows of this tenant.
@@ -216,9 +216,12 @@ pub struct ConnectorHealth {
     pub last_sync: Option<SyncFact>,
     pub latest_run: Option<crate::domain::run_history::history::Run>,
     pub last_successful_run: Option<crate::domain::run_history::history::Run>,
+    /// The status of the instance this row belongs to, as the instance list shows it. A bundled
+    /// connector shows the status of its main instance. Absent when it cannot be read.
+    pub status: Option<crate::domain::connector_status::Status>,
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConnectorHealthResponse {
     /// When this answer was computed. Dates the answer; `checked_at` dates the
     /// facts in it.
@@ -324,6 +327,7 @@ impl From<ConnectorSummary> for ConnectorHealth {
             latest_run: None,
             last_successful_run: None,
             last_sync: summary.last_sync.map(Into::into),
+            status: None,
         }
     }
 }

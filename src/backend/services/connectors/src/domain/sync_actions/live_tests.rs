@@ -211,14 +211,16 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
     let runs = Workflows::default();
     let (cluster, url, server) = cluster(Arc::clone(&runs)).await?;
     let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger =
+        crate::test_support::ledger_front(warehouse.url(), &[["example", TENANT, "main"]]).await?;
     let app = register_routes(
         Router::new(),
         &OpenApiRegistryImpl::new(),
         Arc::new(AppState {
             identity: IdentityClient::new(&url)?,
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                warehouse.url(),
-                "example",
+                &ledger, "example",
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),
@@ -314,14 +316,19 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
     let runs = Workflows::default();
     let (cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT, neighbour]).await?;
     let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger = crate::test_support::ledger_front(
+        warehouse.url(),
+        &[["example", TENANT, "main"], ["example", neighbour, "main"]],
+    )
+    .await?;
     let app = register_routes(
         Router::new(),
         &OpenApiRegistryImpl::new(),
         Arc::new(AppState {
             identity: IdentityClient::new(&url)?,
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                warehouse.url(),
-                "example",
+                &ledger, "example",
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),
@@ -404,14 +411,19 @@ async fn a_suspended_tenant_gets_paused_and_another_tenant_starts_its_sync() -> 
     let (mut cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT, neighbour]).await?;
     cluster.suspended_tenants = Arc::new([Uuid::parse_str(TENANT)?].into_iter().collect());
     let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger = crate::test_support::ledger_front(
+        warehouse.url(),
+        &[["example", TENANT, "main"], ["example", neighbour, "main"]],
+    )
+    .await?;
     let app = register_routes(
         Router::new(),
         &OpenApiRegistryImpl::new(),
         Arc::new(AppState {
             identity: IdentityClient::new(&url)?,
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                warehouse.url(),
-                "example",
+                &ledger, "example",
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),

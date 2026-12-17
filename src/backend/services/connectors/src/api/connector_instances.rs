@@ -27,6 +27,7 @@ use crate::domain::connector_instances::dto::{
 use crate::domain::connector_instances::store::ConnectorStore;
 use crate::domain::connector_instances::{self, Caller, Error, Revision};
 use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_status::Status;
 
 const LIST: &str = "/v1/connectors";
 const ONE: &str = "/v1/connectors/{connector}/{source_id}";
@@ -304,6 +305,37 @@ async fn delete(
         json!({}),
     );
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The rows the instance list serves, for a surface that shows their status. `None` when they cannot
+/// be read.
+pub(super) async fn instance_rows(
+    state: &AppState,
+    catalog: &ConnectorCatalog,
+    store: Option<&dyn ConnectorStore>,
+    ctx: &SecurityContext,
+) -> Option<Vec<ConnectorInstance>> {
+    let caller = caller(state, catalog, store, ctx).ok()?;
+    connector_instances::statuses(&caller)
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
+        })
+        .ok()
+}
+
+pub(super) async fn instance_status(
+    state: &AppState,
+    catalog: &ConnectorCatalog,
+    store: Option<&dyn ConnectorStore>,
+    ctx: &SecurityContext,
+    instance: &Instance,
+) -> Option<Status> {
+    instance_rows(state, catalog, store, ctx)
+        .await?
+        .into_iter()
+        .find(|row| instance.matches(&row.connector, &row.source_id))
+        .map(|row| row.status)
 }
 
 fn caller<'a>(

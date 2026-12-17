@@ -310,6 +310,17 @@
               "null"
             ]
           },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Status",
+                "description": "The status of the instance this row belongs to, as the instance list shows it. A bundled\nconnector shows the status of its main instance. Absent when it cannot be read."
+              }
+            ]
+          },
           "tenant_id": {
             "description": "The caller's tenant. The summary holds only the rows of this tenant.",
             "type": "string"
@@ -1266,6 +1277,17 @@
               }
             ]
           },
+          "instance_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Status",
+                "description": "The status of the instance, as the instance list shows it. Absent when it cannot be read."
+              }
+            ]
+          },
           "live": {
             "oneOf": [
               {
@@ -1469,33 +1491,20 @@
         "type": "object"
       },
       "SuspensionState": {
+        "description": "The pause that an admin controls. `instance_status` tells which pause holds.",
         "properties": {
           "etag": {
             "type": "string"
-          },
-          "legacy": {
-            "type": "boolean"
           },
           "manual": {
             "type": "boolean"
           },
           "pending": {
             "type": "boolean"
-          },
-          "technical": {
-            "description": "The platform pauses the schedule during a connector cutover.",
-            "type": "boolean"
-          },
-          "tenant": {
-            "description": "The tenant is suspended in the chart (`tenants[].suspended`).",
-            "type": "boolean"
           }
         },
         "required": [
           "manual",
-          "technical",
-          "tenant",
-          "legacy",
           "etag",
           "pending"
         ],

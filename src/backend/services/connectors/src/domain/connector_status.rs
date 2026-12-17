@@ -26,6 +26,30 @@ pub(crate) enum Status {
     },
 }
 
+impl Status {
+    pub(crate) fn allows_sync(&self) -> bool {
+        match self {
+            Self::Working
+            | Self::Failing {
+                of: Failure::Sync, ..
+            } => true,
+            Self::Checking
+            | Self::Failing {
+                of: Failure::Settings,
+                ..
+            }
+            | Self::Paused { .. } => false,
+        }
+    }
+
+    pub(crate) fn resumable(&self) -> bool {
+        *self
+            == Self::Paused {
+                cause: PauseCause::Admin,
+            }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failure {
     Settings,

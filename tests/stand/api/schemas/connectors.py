@@ -252,15 +252,15 @@ class SuspensionRequest(BaseModel):
 
 
 class SuspensionState(BaseModel):
+    """
+    The pause that an admin controls. `instance_status` tells which pause holds.
+    """
     model_config = ConfigDict(
         extra='forbid',
     )
     etag: str
-    legacy: bool
     manual: bool
     pending: bool
-    technical: bool = Field(..., description='The platform pauses the schedule during a connector cutover.')
-    tenant: bool = Field(..., description='The tenant is suspended in the chart (`tenants[].suspended`).')
 
 
 class SyncFact(BaseModel):
@@ -421,6 +421,7 @@ class ScheduleResponse(BaseModel):
     )
     connector: str
     inherited: InheritedSchedule | None = None
+    instance_status: Status | None = None
     live: LiveSchedule | None = None
     next_reconcile_at: AwareDatetime | None = None
     pending_reason: PendingReason | None = None
@@ -525,6 +526,7 @@ class ConnectorHealth(BaseModel):
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
     source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent when the ledger row has no source id.")
+    status: Status | None = None
     tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
 
 

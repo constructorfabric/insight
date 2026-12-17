@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -9,13 +10,16 @@ use serde::Deserialize;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
+use super::connector_instances::{Store, instance_rows};
 use super::error::ConnectorHealthError;
 use super::{ADMIN_ONLY, AppState, require_admin};
+use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{
-    ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
+    ConnectorHealth, ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
     SyncHistoryResponse, read_health, read_syncs,
 };
 use crate::domain::connector_schedules::Tenant;
+use crate::domain::connector_status::Status;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
@@ -25,6 +29,8 @@ pub struct SyncScopeQuery {
 pub async fn get_connector_health(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(catalog): Extension<Arc<ConnectorCatalog>>,
+    Extension(store): Extension<Store>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
@@ -67,7 +73,37 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("Current connector configuration and schedules could not be read.".into());
     }
+    if let Some(rows) = instance_rows(&state, &catalog, store.as_deref(), &ctx).await {
+        let statuses = rows
+            .iter()
+            .map(|row| {
+                (
+                    (row.connector.as_str(), row.source_id.as_str()),
+                    &row.status,
+                )
+            })
+            .collect();
+        attach_statuses(&mut response.connectors, &statuses, &catalog);
+    }
     Ok(Json(response))
+}
+
+/// A bundled connector has no instance of its own, so its row shows the status of its main instance.
+fn attach_statuses(
+    connectors: &mut [ConnectorHealth],
+    statuses: &HashMap<(&str, &str), &Status>,
+    catalog: &ConnectorCatalog,
+) {
+    for row in connectors {
+        let main = catalog
+            .main_of(&row.connector)
+            .map_or(row.connector.as_str(), |entry| entry.name.as_str());
+        row.status = row
+            .source_id
+            .as_deref()
+            .and_then(|source_id| statuses.get(&(main, source_id)))
+            .map(|&status| status.clone());
+    }
 }
 
 pub async fn get_connector_syncs(

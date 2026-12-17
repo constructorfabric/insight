@@ -5,6 +5,7 @@ use crate::test_support::{audited_caller, drain};
 
 const TENANT_A: &str = "3a000000-0000-4000-8000-0000000000a1";
 const TENANT_B: &str = "3b000000-0000-4000-8000-0000000000b2";
+const CONFIGURED: [[&str; 3]; 2] = [["example", TENANT_A, "main"], ["example", TENANT_B, "main"]];
 const PERSON_A: Uuid = Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0a01);
 const PERSON_B: Uuid = Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0b02);
 
@@ -88,6 +89,8 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
     let runs = Workflows::default();
     let (cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT_A, TENANT_B]).await?;
     let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger = crate::test_support::ledger_front(warehouse.url(), &CONFIGURED).await?;
     let (audit, mut records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
     let app = register_routes(
         Router::new(),
@@ -95,8 +98,7 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
         Arc::new(AppState {
             identity: IdentityClient::new(&url)?,
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                warehouse.url(),
-                "example",
+                &ledger, "example",
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),

@@ -22,10 +22,11 @@ async fn put_pause(
 
 #[tokio::test]
 #[ignore = "requires a disposable INTEGRATION_TESTS_MARIADB_URL database"]
-async fn manual_pause_persists_after_refusal_and_its_etag_is_independent_of_cutover() -> R {
+async fn a_manual_pause_persists_after_refusal_and_resumes_only_when_no_cutover_holds() -> R {
     let Some(db) = connect_or_skip().await? else {
         return Ok(());
     };
+    let _cutover = crate::test_support::CUTOVER_LOCK.write().await;
     let (connector, uri) = identity();
     let uri = format!("{uri}/suspension");
     let history = Mock::new();
@@ -62,21 +63,24 @@ async fn manual_pause_persists_after_refusal_and_its_etag_is_independent_of_cuto
         "INSERT INTO connector_cutover_pause (id, phase, generation) VALUES (1, 'active', UUID())",
     )
     .await?;
-    let result = async {
-        let job = h.workflow.object().await;
-        h.workflow.replace(job, Scenario::Accept).await;
-        let (status, resumed) = put_pause(&h.app, &history, &uri, Some(etag), false).await?;
-        assert_eq!(status, StatusCode::OK, "{resumed}");
-        assert_eq!(resumed["suspension"]["manual"], false);
-        assert_eq!(resumed["suspension"]["technical"], true);
-        assert_eq!(resumed["suspension"]["pending"], false);
-        assert_eq!(resumed["live"]["suspended"], true);
-        Ok(())
-    }
-    .await;
+    let job = h.workflow.object().await;
+    h.workflow.replace(job, Scenario::Accept).await;
+    let during_cutover = put_pause(&h.app, &history, &uri, Some(etag), false).await;
     db.execute_unprepared("DELETE FROM connector_cutover_pause WHERE id = 1")
         .await?;
-    result
+    let (status, refused) = during_cutover?;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        refused["context"]["violations"][0]["type"],
+        "EDIT_UNAVAILABLE"
+    );
+
+    let (status, resumed) = put_pause(&h.app, &history, &uri, Some(etag), false).await?;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["suspension"]["manual"], false);
+    assert_eq!(resumed["suspension"]["pending"], false);
+    assert_eq!(resumed["instance_status"], json!({"state": "working"}));
+    Ok(())
 }
 
 #[tokio::test]
@@ -84,6 +88,7 @@ async fn manual_pause_persists_after_refusal_and_its_etag_is_independent_of_cuto
 async fn manual_pause_api_changes_a_real_cronworkflow() -> R {
     use kube::api::{Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, PostParams};
 
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
     let Ok(namespace) = std::env::var("SCHEDULE_TEST_KUBE_NAMESPACE") else {
         return Ok(());
     };
@@ -162,6 +167,7 @@ async fn the_pauses_of_a_tenant_give_each_instance_its_own_causes() -> R {
     let Some(db) = connect_or_skip().await? else {
         return Ok(());
     };
+    let _cutover = crate::test_support::CUTOVER_LOCK.write().await;
     let (manual, legacy) = (
         crate::test_support::connector_name(),
         crate::test_support::connector_name(),

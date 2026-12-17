@@ -146,6 +146,7 @@ async fn connector_summary_survives_a_history_read_error() {
             last_sync: None,
             latest_run: None,
             last_successful_run: None,
+            status: None,
         });
     let Some(tenant) = crate::domain::connector_schedules::Tenant::parse(TENANT) else {
         panic!("the test tenant is nil");
@@ -236,6 +237,7 @@ async fn saved_history_api(
                 .build()?,
         ))
         .layer(Extension(state));
+    let router = crate::test_support::with_instance_status(router)?;
     Ok((router, ids, upstream_task.abort_handle()))
 }
 
@@ -277,25 +279,17 @@ async fn summary_picks_the_latest_run_and_latest_ready_run_for_an_unconfigured_i
         false,
     )
     .await?;
-    let summary: ConnectorHealthResponse = get_json(&app, "/v1/connector-health").await?;
+    let summary: serde_json::Value = get_json(&app, "/v1/connector-health").await?;
     upstream.abort();
 
-    assert!(summary.history_available);
-    assert_eq!(summary.connectors.len(), 1);
-    let row = &summary.connectors[0];
-    assert!(!row.configured);
-    let latest = row
-        .latest_run
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("missing latest run"))?;
-    let ready = row
-        .last_successful_run
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("missing ready run"))?;
-    assert_eq!(latest.sync_id, ids[3]);
-    assert!(latest.finished_at.is_none());
-    assert_eq!(ready.sync_id, ids[1]);
-    assert_eq!(ready.status, "succeeded");
+    assert_eq!(summary["history_available"], true);
+    assert_eq!(summary["connectors"].as_array().map(Vec::len), Some(1));
+    let row = &summary["connectors"][0];
+    assert_eq!(row["configured"], false);
+    assert_eq!(row["latest_run"]["sync_id"], ids[3]);
+    assert!(row["latest_run"]["finished_at"].is_null());
+    assert_eq!(row["last_successful_run"]["sync_id"], ids[1]);
+    assert_eq!(row["last_successful_run"]["status"], "succeeded");
     Ok(())
 }
 
@@ -303,15 +297,9 @@ async fn summary_picks_the_latest_run_and_latest_ready_run_for_an_unconfigured_i
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
 async fn summary_keeps_the_active_sync_when_a_later_run_is_queued() -> anyhow::Result<()> {
     let (app, ids, upstream) = saved_history_api(&[(None, false), (None, false)], false).await?;
-    let summary: ConnectorHealthResponse = get_json(&app, "/v1/connector-health").await?;
+    let summary: serde_json::Value = get_json(&app, "/v1/connector-health").await?;
     upstream.abort();
-    assert_eq!(
-        summary.connectors[0]
-            .latest_run
-            .as_ref()
-            .map(|run| &run.sync_id),
-        ids.first()
-    );
+    assert_eq!(summary["connectors"][0]["latest_run"]["sync_id"], ids[0]);
     Ok(())
 }
 
@@ -332,15 +320,9 @@ async fn syncs_returns_only_the_fifty_newest_runs() -> anyhow::Result<()> {
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
 async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Result<()> {
     let (app, ids, upstream) = saved_history_api(&[(Some("failed"), false)], true).await?;
-    let summary: ConnectorHealthResponse = get_json(&app, "/v1/connector-health").await?;
-    assert!(summary.schedule_read_error.is_some());
-    assert_eq!(
-        summary.connectors[0]
-            .latest_run
-            .as_ref()
-            .map(|run| &run.sync_id),
-        ids.first()
-    );
+    let summary: serde_json::Value = get_json(&app, "/v1/connector-health").await?;
+    assert!(summary["schedule_read_error"].is_string());
+    assert_eq!(summary["connectors"][0]["latest_run"]["sync_id"], ids[0]);
 
     let history: SyncHistoryResponse = get_json(&app, SYNCS_PATH).await?;
     upstream.abort();
@@ -353,6 +335,57 @@ async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Re
             .map(|run| &run.sync_id)
             .collect::<Vec<_>>(),
         [&ids[0]]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_health_row_shows_the_status_of_its_instance_and_a_bundled_row_that_of_its_main()
+-> Result<(), Box<dyn std::error::Error>> {
+    let catalog = crate::domain::connector_catalog::load(false)?;
+    let main = catalog
+        .main_of("zoom-joined")
+        .ok_or("zoom-joined is bundled")?;
+    let failing = Status::Failing {
+        reason: "The last sync of Zoom failed.".to_owned(),
+        of: crate::domain::connector_status::Failure::Sync,
+    };
+    let statuses = HashMap::from([
+        ((main.name.as_str(), "main"), &failing),
+        (("github", "main"), &Status::Working),
+    ]);
+    let row = |connector: &str, source_id: Option<&str>| ConnectorHealth {
+        connector: connector.to_owned(),
+        tenant_id: TENANT.to_string(),
+        source_id: source_id.map(str::to_owned),
+        configured: true,
+        schedule: None,
+        schedule_request: None,
+        last_sync: None,
+        latest_run: None,
+        last_successful_run: None,
+        status: None,
+    };
+    let mut rows = vec![
+        row(&main.name, Some("main")),
+        row("zoom-joined", Some("main")),
+        row("github", Some("main")),
+        row("github", Some("other")),
+        row("github", None),
+    ];
+
+    attach_statuses(&mut rows, &statuses, &catalog);
+
+    let shown: Vec<Option<Status>> = rows.into_iter().map(|row| row.status).collect();
+    assert_eq!(
+        shown,
+        [
+            Some(failing.clone()),
+            Some(failing),
+            Some(Status::Working),
+            None,
+            None
+        ]
     );
     Ok(())
 }

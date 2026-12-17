@@ -213,3 +213,72 @@ fn the_api_serialises_the_status_as_a_tagged_union_without_the_failure_kind() {
         );
     }
 }
+
+#[test]
+fn only_a_working_instance_or_one_with_a_failed_sync_can_sync_now() {
+    let cases = [
+        (Status::Working, true),
+        (
+            failing("The last sync of Zoom failed.", Failure::Sync),
+            true,
+        ),
+        (Status::Checking, false),
+        (failing(REFUSED, Failure::Settings), false),
+        (failing(DID_NOT_RUN, Failure::Settings), false),
+        (
+            Status::Paused {
+                cause: PauseCause::Admin,
+            },
+            false,
+        ),
+        (
+            Status::Paused {
+                cause: PauseCause::Operator,
+            },
+            false,
+        ),
+        (
+            Status::Paused {
+                cause: PauseCause::Upgrade,
+            },
+            false,
+        ),
+    ];
+    for (status, allowed) in cases {
+        assert_eq!(status.allows_sync(), allowed, "{status:?}");
+    }
+}
+
+#[test]
+fn only_a_pause_by_an_admin_can_be_resumed() {
+    let cases = [
+        (
+            Status::Paused {
+                cause: PauseCause::Admin,
+            },
+            true,
+        ),
+        (
+            Status::Paused {
+                cause: PauseCause::Operator,
+            },
+            false,
+        ),
+        (
+            Status::Paused {
+                cause: PauseCause::Upgrade,
+            },
+            false,
+        ),
+        (Status::Working, false),
+        (Status::Checking, false),
+        (failing(REFUSED, Failure::Settings), false),
+        (
+            failing("The last sync of Zoom failed.", Failure::Sync),
+            false,
+        ),
+    ];
+    for (status, resumable) in cases {
+        assert_eq!(status.resumable(), resumable, "{status:?}");
+    }
+}

@@ -62,9 +62,6 @@ impl Suspension {
     fn state(&self, etag: String, pending: bool) -> SuspensionState {
         SuspensionState {
             manual: self.manual,
-            technical: self.technical,
-            tenant: self.tenant,
-            legacy: self.legacy,
             etag,
             pending,
         }

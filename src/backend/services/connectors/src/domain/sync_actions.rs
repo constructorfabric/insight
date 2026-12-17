@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
+use super::connector_status::Status;
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -24,6 +25,8 @@ pub(crate) enum Error {
     NotFound,
     #[error("Resume the schedule to start a sync.")]
     Paused,
+    #[error("Start a sync after the connection check passes.")]
+    NotReady,
     #[error("The sync is already running.")]
     Active,
     #[error("The sync execution changed.")]
@@ -63,6 +66,7 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
+    status: Option<&Status>,
 ) -> Result<Receipt, Error> {
     connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
@@ -71,7 +75,7 @@ pub(crate) async fn start(
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
     let lock = lock::acquire(&state.db, tenant, instance).await?;
-    let result = submit(state, &api, tenant, instance, request_id).await;
+    let result = submit(state, &api, tenant, instance, request_id, status).await;
     if let Err(error) = lock.release().await {
         tracing::warn!(%error, "The sync operation lock release did not complete.");
     }
@@ -84,6 +88,7 @@ async fn submit(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
+    status: Option<&Status>,
 ) -> Result<Receipt, Error> {
     let name = format!("manual-sync-{}", request_id.simple());
     let label = tenant.to_string();
@@ -100,13 +105,10 @@ async fn submit(
     if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
         return Err(Error::NotFound);
     }
-    if connector_schedules::is_paused(&state.db, &state.cluster, tenant, instance).await?
-        || cron
-            .data
-            .pointer("/spec/suspend")
-            .is_some_and(|value| value != false)
-    {
-        return Err(Error::Paused);
+    match status {
+        Some(status) if status.allows_sync() => {}
+        Some(Status::Paused { .. }) => return Err(Error::Paused),
+        Some(_) | None => return Err(Error::NotReady),
     }
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
@@ -396,6 +398,7 @@ mod tests {
             crate::infra::cluster_stub::TENANT,
             &instance,
             Uuid::now_v7(),
+            Some(&Status::Working),
         )
         .await;
 

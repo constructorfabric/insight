@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::domain::connector_status::Status;
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ScheduleRequest {
@@ -70,24 +72,18 @@ pub(crate) struct ScheduleResponse {
     pub suspension: Option<SuspensionState>,
     pub inherited: Option<InheritedSchedule>,
     pub status: Option<ScheduleStatus>,
+    /// The status of the instance, as the instance list shows it. Absent when it cannot be read.
+    pub instance_status: Option<Status>,
     pub read_error: Option<String>,
     pub pending_reason: Option<PendingReason>,
     pub next_reconcile_at: Option<DateTime<Utc>>,
     pub reconcile_interval_secs: Option<i64>,
 }
 
+/// The pause that an admin controls. `instance_status` tells which pause holds.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "The API exposes independent suspension flags."
-)]
 pub(crate) struct SuspensionState {
     pub manual: bool,
-    /// The platform pauses the schedule during a connector cutover.
-    pub technical: bool,
-    /// The tenant is suspended in the chart (`tenants[].suspended`).
-    pub tenant: bool,
-    pub legacy: bool,
     pub etag: String,
     pub pending: bool,
 }

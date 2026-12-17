@@ -97,8 +97,26 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
+    rows_of(caller, Some(store)).await
+}
+
+/// The rows of every instance of the tenant. Without a store, the rows of the operator instances.
+pub(crate) async fn statuses(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
+    rows_of(caller, caller.store).await
+}
+
+async fn rows_of(
+    caller: &Caller<'_>,
+    store: Option<&dyn ConnectorStore>,
+) -> Result<Vec<ConnectorInstance>, Error> {
+    let stored = async {
+        match store {
+            Some(store) => store.list(caller.tenant).await.map_err(Error::from),
+            None => Ok(Vec::new()),
+        }
+    };
     let (stored, runs, cron_workflows, health, finished, pauses) = tokio::try_join!(
-        store.list(caller.tenant).map_err(Error::from),
+        stored,
         reconcile_runs(caller).map(Ok),
         sync_cron_workflows(caller).map(Ok),
         read_health(caller.ledger).map_err(Error::from),

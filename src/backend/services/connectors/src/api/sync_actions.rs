@@ -12,7 +12,9 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::connector_instances::{Store, instance_status};
 use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, require_admin};
+use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::{
     connector_schedules::{self, Instance, Tenant, validation::Violation},
     sync_actions::{self, CancelRequest, Error, Receipt},
@@ -69,6 +71,8 @@ pub(super) fn register(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
 async fn start(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(catalog): Extension<Arc<ConnectorCatalog>>,
+    Extension(store): Extension<Store>,
     headers: HeaderMap,
     Path((connector, source)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<Receipt>), CanonicalError> {
@@ -80,7 +84,8 @@ async fn start(
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or_else(|| invalid(IDEMPOTENCY_KEY))?;
     let tenant = require_hosted_tenant(&state, &ctx)?;
-    let receipt = sync_actions::start(&state, tenant, &instance, id)
+    let status = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance).await;
+    let receipt = sync_actions::start(&state, tenant, &instance, id, status.as_ref())
         .await
         .map_err(domain_error)?;
     super::audit_instance(
@@ -158,10 +163,12 @@ fn domain_error(error: Error) -> CanonicalError {
                 .with_resource("connector sync")
                 .create()
         }
-        Error::Paused | Error::Active | Error::Stale => ConnectorSyncError::failed_precondition()
-            .with_precondition_violation("sync", error.to_string(), "SYNC_UNAVAILABLE")
-            .with_override(Http::status_code(409))
-            .create(),
+        Error::Paused | Error::NotReady | Error::Active | Error::Stale => {
+            ConnectorSyncError::failed_precondition()
+                .with_precondition_violation("sync", error.to_string(), "SYNC_UNAVAILABLE")
+                .with_override(Http::status_code(409))
+                .create()
+        }
         Error::Kubernetes(kube::Error::Api(ref response)) if response.code == 409 => {
             ConnectorSyncError::failed_precondition()
                 .with_precondition_violation(
