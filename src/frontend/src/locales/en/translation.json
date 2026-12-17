@@ -1216,7 +1216,7 @@
       "pause_manual": "Manual pause is on.",
       "pause_cutover": "The tenant migration is holding this schedule until its catalog is ready.",
       "pause_legacy": "An operator paused this schedule.",
-      "pause_pending": "Waiting for Argo to apply the saved schedule state.",
+      "pause_pending": "Waiting for the schedule to apply the change.",
       "suspension_busy": "The schedule is busy. Try again.",
       "suspension_conflict": "Someone changed the manual pause. Review the latest setting before trying again.",
       "suspension_error": "Could not confirm the schedule change. Check the current status and try again.",

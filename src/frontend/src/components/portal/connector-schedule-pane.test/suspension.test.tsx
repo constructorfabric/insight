@@ -113,7 +113,9 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
   render(pane());
 
   expect(screen.getByText(/tenant migration is holding/)).toBeVisible();
-  expect(screen.getByText(/Waiting for Argo/)).toBeVisible();
+  expect(
+    screen.getByText("Waiting for the schedule to apply the change.")
+  ).toBeVisible();
   expect(screen.queryByText(/Manual pause is on/)).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
   expect(mocks.suspend).toHaveBeenLastCalledWith({
