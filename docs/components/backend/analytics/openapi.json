@@ -1687,6 +1687,28 @@
             "type": "object"
           },
           {
+            "description": "One row for each asked person.",
+            "properties": {
+              "values": {
+                "items": {
+                  "$ref": "#/components/schemas/SourcePresenceValueDto"
+                },
+                "type": "array"
+              },
+              "view": {
+                "enum": [
+                  "source_presence"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "values",
+              "view"
+            ],
+            "type": "object"
+          },
+          {
             "description": "This view's computation failed; sibling views and metrics are\nunaffected. `message` detail depends on the caller's role: admins get\nthe underlying description, everyone else a generic one.",
             "properties": {
               "code": {
@@ -2144,6 +2166,21 @@
               "view": {
                 "enum": [
                   "unattributed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "view"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Whether the source of the metric has any row for each asked person in\n`period`, of any measure of that source. Person entities only.",
+            "properties": {
+              "view": {
+                "enum": [
+                  "source_presence"
                 ],
                 "type": "string"
               }
@@ -2656,6 +2693,21 @@
         "required": [
           "label",
           "points"
+        ],
+        "type": "object"
+      },
+      "SourcePresenceValueDto": {
+        "properties": {
+          "entity_id": {
+            "type": "string"
+          },
+          "present": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entity_id",
+          "present"
         ],
         "type": "object"
       },

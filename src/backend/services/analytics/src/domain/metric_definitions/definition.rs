@@ -363,6 +363,17 @@ impl MetricDefinition {
             ComputationSpec::Ratio { numerator, .. } => &numerator.observation,
         }
     }
+
+    pub fn source_key(&self) -> &str {
+        match &self.spec {
+            ComputationSpec::Sum { value }
+            | ComputationSpec::Median { value }
+            | ComputationSpec::Percentile { value, .. }
+            | ComputationSpec::Stddev { value }
+            | ComputationSpec::DistinctCount { value } => &value.source_key,
+            ComputationSpec::Ratio { numerator, .. } => &numerator.source_key,
+        }
+    }
 }
 
 impl ComputationSpec {

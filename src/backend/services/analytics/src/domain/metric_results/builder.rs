@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use toolkit_canonical_errors::CanonicalError;
 
@@ -9,14 +9,14 @@ use crate::domain::metric_definitions::{ComputationSpec, MetricDefinition};
 use super::batch::{RankedDimension, RankedGroup};
 use super::compiler::{
     BreakdownQueryRow, HistogramQueryRow, PRESENT, PRESENT_COMPARE, PeerQueryRow, PeriodQueryRow,
-    PooledHistogramQueryRow, RankingQueryRow, RollupQueryRow, TimeseriesQueryRow,
-    UNKNOWN_DIMENSION_LABEL, UNKNOWN_DIMENSION_VALUE, UnattributedQueryRow, VALUE_COMPARE,
-    dimension_aliases,
+    PooledHistogramQueryRow, RankingQueryRow, RollupQueryRow, SourcePresenceQueryRow,
+    TimeseriesQueryRow, UNKNOWN_DIMENSION_LABEL, UNKNOWN_DIMENSION_VALUE, UnattributedQueryRow,
+    VALUE_COMPARE, dimension_aliases,
 };
 use super::dto::{
     BreakdownValueDto, BreakdownWindowValueDto, ComputationDto, HistogramBinDto, HistogramValueDto,
     MetricDimensionDto, MetricResultDto, MetricResultViewDto, PeerValueDto, PeriodValueDto,
-    RollupValueDto, TimeseriesDto, TimeseriesPointDto,
+    RollupValueDto, SourcePresenceValueDto, TimeseriesDto, TimeseriesPointDto,
 };
 use super::validation::{
     HISTOGRAM_BINS, ValidatedMetricResultsRequest, enumerate_buckets, metric_result_too_large,
@@ -348,6 +348,26 @@ pub fn build_unattributed_view(
     Ok(MetricResultViewDto::Unattributed { value: row.value })
 }
 
+pub fn build_source_presence_view(
+    req: &ValidatedMetricResultsRequest,
+    rows: &[SourcePresenceQueryRow],
+) -> MetricResultViewDto {
+    let present: HashSet<String> = rows
+        .iter()
+        .map(|row| req.entity.canonicalize_entity_id(row.entity_id.clone()))
+        .collect();
+    let values = req
+        .entity
+        .entity_ids()
+        .into_iter()
+        .map(|entity_id| SourcePresenceValueDto {
+            present: present.contains(&entity_id),
+            entity_id,
+        })
+        .collect();
+    MetricResultViewDto::SourcePresence { values }
+}
+
 pub fn build_pooled_histogram_view(
     rows: Vec<PooledHistogramQueryRow>,
     dimensions: &[String],
@@ -485,6 +505,7 @@ fn view_size(view: &MetricResultViewDto) -> usize {
         MetricResultViewDto::Breakdown { values, .. } => values.len(),
         MetricResultViewDto::Rollup { values, .. } => values.len(),
         MetricResultViewDto::Unattributed { .. } => 1,
+        MetricResultViewDto::SourcePresence { values } => values.len(),
         MetricResultViewDto::Histogram { values, .. } => {
             values.iter().map(|value| value.bins.len()).sum()
         }
@@ -574,6 +595,29 @@ mod tests {
         ObservationRelation, ObservationSource,
     };
     use crate::domain::metric_results::view::Bucket;
+
+    #[test]
+    fn source_presence_lists_every_asked_person_and_marks_the_ones_with_rows() {
+        let with_rows = "00000000-0000-0000-0000-00000000000a";
+        let without_rows = "00000000-0000-0000-0000-00000000000b";
+        let req = request(vec![with_rows, without_rows], "2026-01-01", "2026-01-31");
+
+        let view = build_source_presence_view(
+            &req,
+            &[SourcePresenceQueryRow {
+                entity_id: with_rows.to_owned(),
+            }],
+        );
+
+        let MetricResultViewDto::SourcePresence { values } = view else {
+            panic!("expected a source presence view, got {view:?}");
+        };
+        let answered: Vec<(&str, bool)> = values
+            .iter()
+            .map(|value| (value.entity_id.as_str(), value.present))
+            .collect();
+        assert_eq!(answered, vec![(with_rows, true), (without_rows, false)]);
+    }
 
     #[test]
     fn unattributed_view_reads_its_one_aggregate_row() {

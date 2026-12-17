@@ -92,6 +92,9 @@ pub enum MetricViewRequest {
     /// person account or email, and accounts identity has not bound. Sum
     /// metrics only; work bound to the excluded person is not counted.
     Unattributed,
+    /// Whether the source of the metric has any row for each asked person in
+    /// `period`, of any measure of that source. Person entities only.
+    SourcePresence,
 }
 
 impl MetricViewRequest {
@@ -104,6 +107,7 @@ impl MetricViewRequest {
             Self::Rollup { .. } => MetricResultViewKind::Rollup,
             Self::Histogram { .. } => MetricResultViewKind::Histogram,
             Self::Unattributed => MetricResultViewKind::Unattributed,
+            Self::SourcePresence => MetricResultViewKind::SourcePresence,
         }
     }
 }
@@ -210,6 +214,10 @@ pub enum MetricResultViewDto {
     Unattributed {
         value: Option<f64>,
     },
+    /// One row for each asked person.
+    SourcePresence {
+        values: Vec<SourcePresenceValueDto>,
+    },
     /// This view's computation failed; sibling views and metrics are
     /// unaffected. `message` detail depends on the caller's role: admins get
     /// the underlying description, everyone else a generic one.
@@ -280,6 +288,12 @@ pub struct PeriodValueDto {
     /// case it is in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compare_to: Option<f64>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SourcePresenceValueDto {
+    pub entity_id: String,
+    pub present: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
