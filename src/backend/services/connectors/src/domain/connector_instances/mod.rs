@@ -156,11 +156,7 @@ pub(crate) async fn update(
     patch: PatchRequest,
 ) -> Result<ConnectorInstance, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    let stored = editable(caller, store, instance).await?;
-    let entry = caller
-        .catalog
-        .entry(instance.connector())
-        .ok_or(Conflict::ReadOnly)?;
+    let (stored, entry) = editable(caller, store, instance).await?;
 
     let display_name = DisplayName::parse(
         patch
@@ -208,15 +204,18 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-async fn editable(
-    caller: &Caller<'_>,
+async fn editable<'a>(
+    caller: &Caller<'a>,
     store: &dyn ConnectorStore,
     instance: &Instance,
-) -> Result<Stored, Error> {
-    match store.get(caller.tenant, instance).await? {
-        Some(stored) if stored.managed_by == ManagedBy::ConnectorsApi => Ok(stored),
-        Some(_) => Err(Conflict::ReadOnly.into()),
-        None => {
+) -> Result<(Stored, &'a CatalogEntry), Error> {
+    let entry = caller.catalog.entry(instance.connector());
+    match (store.get(caller.tenant, instance).await?, entry) {
+        (Some(stored), Some(entry)) if !rows::read_only(stored.managed_by, Some(entry)) => {
+            Ok((stored, entry))
+        }
+        (Some(_), _) => Err(Conflict::ReadOnly.into()),
+        (None, _) => {
             let listed = list(caller).await?;
             let known = listed
                 .iter()

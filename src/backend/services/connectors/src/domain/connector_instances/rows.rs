@@ -6,7 +6,7 @@ use super::dto::{ConnectorInstance, InstanceState, SecretFieldState};
 use super::model::{ManagedBy, State};
 use super::reason::Reason;
 use super::store::Stored;
-use crate::domain::connector_catalog::ConnectorCatalog;
+use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{Attention, ConnectorSummary, SyncStatus};
 use crate::domain::connector_schedules::Tenant;
 
@@ -65,7 +65,7 @@ fn secret_row(
 ) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
     let (state, reason) = dto_state(state(summary));
-    let read_only = stored.managed_by == ManagedBy::Operator;
+    let read_only = read_only(stored.managed_by, entry);
     ConnectorInstance {
         connector: stored.instance.connector().to_owned(),
         source_id: stored.instance.source_id().to_owned(),
@@ -92,6 +92,10 @@ fn secret_row(
         updated_by: stored.updated_by,
         updated_at: stored.updated_at.map(stamp),
     }
+}
+
+pub(super) fn read_only(managed_by: ManagedBy, entry: Option<&CatalogEntry>) -> bool {
+    managed_by == ManagedBy::Operator || !entry.is_some_and(|entry| entry.ui_supported)
 }
 
 fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> ConnectorInstance {

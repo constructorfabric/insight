@@ -395,6 +395,62 @@ async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
 }
 
 #[tokio::test]
+async fn an_instance_of_a_connector_the_portal_cannot_configure_refuses_a_change() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": "insight-c-gitlab-example",
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "gitlab",
+                    "insight.cyberfabric.com/source-id": "gitlab-example"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let url = "/v1/connectors/gitlab/gitlab-example";
+
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    let (patch, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"display_name": "Renamed"})),
+        )
+        .await?;
+    let (delete, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            url,
+            &[("If-Match", "\"1\"")],
+            None,
+        )
+        .await?;
+
+    let row = &listed["instances"][0];
+    assert_eq!(row["read_only"], true, "{row}");
+    assert_eq!(row["revision"], Value::Null, "{row}");
+    assert_eq!(patch, StatusCode::CONFLICT);
+    assert_eq!(delete, StatusCode::CONFLICT);
+    assert_eq!(harness.stub.secrets().await.len(), 1);
+    assert!(harness.stub.workflows().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_tenant_with_20_instances_cannot_add_another() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     for index in 0..20 {

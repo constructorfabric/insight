@@ -229,6 +229,7 @@ Rules:
 - On write the API checks that a `network` field is well formed, by its text only. A URL must use `https`, have a host, and have no user name, password, space or control character. A host is a host name or an IP address, with no scheme and no path. In a list field, the API checks each item.
 - The API accepts a private, loopback, link-local or internal address, and does no DNS lookup. The check does not limit where a connector connects. The egress NetworkPolicy of #4388 is the control. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.
+- An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - When the write succeeds but the submit of the run fails, the answer is still a success, with the state Pending. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
 
