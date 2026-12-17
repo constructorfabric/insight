@@ -1,0 +1,279 @@
+"""Delete the ClickHouse and MariaDB rows of one suspended tenant.
+
+    python3 tenant_delete.py --tenant <uuid>           # dry run: rows per relation
+    python3 tenant_delete.py --tenant <uuid> --apply   # delete them
+
+The chart decides whether the delete may run: INSIGHT_TENANTS holds every tenant of
+the install, INSIGHT_SUSPENDED_TENANTS the suspended ones (JSON lists of UUIDs).
+The catalogue (`src/ingestion/config/tenant-stores.yaml`) decides what to do with each
+relation. Runbook: "Delete the data of a tenant" in deploy/gitops/README.md.
+
+Env: CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, CLICKHOUSE_CLUSTER_MODE as
+`lib/ch-exec.sh` reads them; MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD.
+Exit codes: 0 done, 2 refused (nothing changed), 1 failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import uuid
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Protocol
+
+import pymysql
+from pydantic import TypeAdapter, ValidationError
+from tenant_delete_plan import (
+    Action,
+    ForeignKey,
+    Line,
+    PlanError,
+    Step,
+    Table,
+    clickhouse_steps,
+    mariadb_steps,
+    qualified,
+    refusal,
+    report,
+)
+from tenant_stores import CATALOGUE_PATH, Catalogue, Relation, load
+
+CH_EXEC = Path(__file__).resolve().parent / "lib/ch-exec.sh"
+CLICKHOUSE_SYSTEM_DATABASES = ("system", "INFORMATION_SCHEMA", "information_schema")
+MARIADB_SYSTEM_DATABASES = ("mysql", "information_schema", "performance_schema", "sys")
+
+EXIT_FAILED = 1
+EXIT_REFUSED = 2
+
+_TENANTS = TypeAdapter(list[uuid.UUID])
+
+
+class Refused(Exception):
+    """The delete may not run. Nothing was changed."""
+
+
+def _tables(rows: Iterable[Sequence[object]]) -> list[Table]:
+    """Rows of (database, table, kind, column, type) as one Table per relation."""
+    columns: dict[tuple[str, str], dict[str, str]] = {}
+    kinds: dict[tuple[str, str], str] = {}
+    for database, table, kind, column, column_type in rows:
+        key = (str(database), str(table))
+        columns.setdefault(key, {})[str(column)] = str(column_type)
+        kinds[key] = str(kind)
+    return [Table(Relation(*key, cols), kinds[key]) for key, cols in sorted(columns.items())]
+
+
+def _excluded(names: Sequence[str]) -> str:
+    return ", ".join(f"'{name}'" for name in names)
+
+
+class ClickHouse:
+    """Statements through `lib/ch-exec.sh`, which carries the cluster session when the install has one."""
+
+    def rows(self, sql: str) -> list[list[str]]:
+        done = subprocess.run(
+            ["bash", "-c", 'source "$0" && ch_rows "$1"', str(CH_EXEC), sql],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise RuntimeError(f"ClickHouse refused the statement: {sql}\n{done.stdout}{done.stderr}".rstrip())
+        return [line.split("\t") for line in done.stdout.splitlines() if line]
+
+    def tables(self) -> list[Table]:
+        return _tables(
+            self.rows(
+                "SELECT c.database, c.table, t.engine, c.name, c.type FROM system.columns AS c "
+                "INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table "
+                f"WHERE c.database NOT IN ({_excluded(CLICKHOUSE_SYSTEM_DATABASES)})"
+            )
+        )
+
+    def count(self, step: Step) -> int:
+        return int(self.rows(f"SELECT count() FROM {qualified(step.relation)} WHERE {step.where}")[0][0])
+
+    def run(self, step: Step) -> None:
+        if step.action is Action.DROP:
+            self.rows(f"DROP TABLE IF EXISTS {qualified(step.relation)}")
+            return
+        self.rows(f"ALTER TABLE {qualified(step.relation)} DELETE WHERE {step.where} SETTINGS mutations_sync = 2")
+
+
+class MariaDB:
+    def __init__(self) -> None:
+        self.connection = pymysql.connect(
+            host=_env("MARIADB_HOST"),
+            port=int(os.environ.get("MARIADB_PORT") or "3306"),
+            user=_env("MARIADB_USER"),
+            password=_env("MARIADB_PASSWORD"),
+            charset="utf8mb4",
+            autocommit=False,
+        )
+
+    def rows(self, sql: str) -> list[tuple[object, ...]]:
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql)
+            return list(cursor.fetchall())
+
+    def tables(self) -> list[Table]:
+        return _tables(
+            self.rows(
+                "SELECT c.table_schema, c.table_name, t.table_type, c.column_name, "
+                "CONCAT(c.column_type, IF(c.is_nullable = 'YES', ' NULL', ' NOT NULL')) "
+                "FROM information_schema.columns AS c INNER JOIN information_schema.tables AS t "
+                "ON t.table_schema = c.table_schema AND t.table_name = c.table_name "
+                f"WHERE c.table_schema NOT IN ({_excluded(MARIADB_SYSTEM_DATABASES)})"
+            )
+        )
+
+    def foreign_keys(self) -> list[ForeignKey]:
+        found = self.rows(
+            "SELECT table_schema, table_name, constraint_name, column_name, "
+            "referenced_table_schema, referenced_table_name, referenced_column_name "
+            "FROM information_schema.key_column_usage WHERE referenced_table_name IS NOT NULL "
+            "ORDER BY table_schema, table_name, constraint_name, ordinal_position"
+        )
+        keys: dict[tuple[str, str, str], tuple[list[str], str, list[str]]] = {}
+        for schema, table, constraint, column, parent_schema, parent_table, parent_column in found:
+            columns, _, parent_columns = keys.setdefault(
+                (str(schema), str(table), str(constraint)), ([], f"{parent_schema}.{parent_table}", [])
+            )
+            columns.append(str(column))
+            parent_columns.append(str(parent_column))
+        return [
+            ForeignKey(f"{schema}.{table}", tuple(columns), parent, tuple(parent_columns))
+            for (schema, table, _), (columns, parent, parent_columns) in keys.items()
+        ]
+
+    def changed(self, sql: str) -> int:
+        """Rows the statement changed, in the open transaction."""
+        with self.connection.cursor() as cursor:
+            return cursor.execute(sql)
+
+    def count(self, step: Step) -> int:
+        return int(self.rows(f"SELECT COUNT(*) FROM {qualified(step.relation)} WHERE {step.where}")[0][0])
+
+    def delete(self, steps: Sequence[Step]) -> list[Line]:
+        """Every delete in one transaction: a failed statement leaves every row in place."""
+        lines: list[Line] = []
+        try:
+            for step in steps:
+                lines.append(Line(step, self.changed(f"DELETE FROM {qualified(step.relation)} WHERE {step.where}")))
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            raise
+        return lines
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"{name} must be set")
+    return value
+
+
+def _tenant_list(name: str) -> list[uuid.UUID]:
+    try:
+        return _TENANTS.validate_json(os.environ.get(name) or "[]")
+    except ValidationError as error:
+        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['type']}" for e in error.errors(include_input=False))
+        raise SystemExit(f"{name} must be a JSON list of tenant UUIDs ({problems})") from None
+
+
+def _plan(catalogue: Catalogue, tenant: uuid.UUID, ch: ClickHouse, maria: MariaDB) -> tuple[list[Step], list[Step]]:
+    ch_plan = clickhouse_steps(catalogue.clickhouse, ch.tables(), tenant)
+    maria_plan = mariadb_steps(catalogue.mariadb, maria.tables(), maria.foreign_keys(), tenant)
+    return ch_plan, maria_plan
+
+
+class ClickHouseWrites(Protocol):
+    def count(self, step: Step) -> int: ...
+    def run(self, step: Step) -> None: ...
+
+
+class MariaDBWrites(Protocol):
+    def count(self, step: Step) -> int: ...
+    def delete(self, steps: Sequence[Step]) -> list[Line]: ...
+
+
+def _apply(
+    ch: ClickHouseWrites, maria: MariaDBWrites, ch_lines: Sequence[Line], maria_lines: Sequence[Line]
+) -> list[Line]:
+    maria_deletes = [line.step for line in maria_lines if line.step.action is Action.DELETE]
+    deleted = {line.step: line.rows for line in maria.delete(maria_deletes)}
+    for line in ch_lines:
+        if line.step.action is Action.BLOCKER:
+            continue
+        if line.rows > 0:
+            ch.run(line.step)
+        deleted[line.step] = line.rows
+
+    # SAFETY: a writer can add a row of the tenant after the first count. Count every
+    # table again, also a table that was empty, and delete the rows that arrived late.
+    ch_deletes = [line.step for line in ch_lines if line.step.action is Action.DELETE]
+    late_maria = {step: rows for step in maria_deletes if (rows := maria.count(step)) > 0}
+    late_ch = {step: rows for step in ch_deletes if (rows := ch.count(step)) > 0}
+    maria.delete(list(late_maria))
+    for step in late_ch:
+        ch.run(step)
+
+    left = [step.relation for step in late_maria if maria.count(step) > 0]
+    left += [step.relation for step in late_ch if ch.count(step) > 0]
+    if left:
+        raise RuntimeError(f"Rows of the tenant are still in the database after the delete: {', '.join(left)}")
+
+    for step, rows in (late_maria | late_ch).items():
+        deleted[step] += rows
+    blockers = [line for line in [*maria_lines, *ch_lines] if line.step.action is Action.BLOCKER]
+    return [*(Line(step, rows) for step, rows in deleted.items()), *blockers]
+
+
+def run(tenant: uuid.UUID, *, apply: bool, catalogue_path: Path) -> str:
+    """The report. Raises Refused when the delete may not run."""
+    refused = refusal(tenant, _tenant_list("INSIGHT_TENANTS"), _tenant_list("INSIGHT_SUSPENDED_TENANTS"))
+    if refused:
+        raise Refused(refused)
+
+    ch = ClickHouse()
+    maria = MariaDB()
+    try:
+        ch_plan, maria_plan = _plan(load(catalogue_path), tenant, ch, maria)
+        ch_lines = [Line(step, ch.count(step)) for step in ch_plan]
+        maria_lines = [Line(step, maria.count(step)) for step in maria_plan]
+        maria.connection.rollback()
+
+        if not apply:
+            return report([*maria_lines, *ch_lines], applied=False)
+        return report(_apply(ch, maria, ch_lines, maria_lines), applied=True)
+    finally:
+        maria.connection.close()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tenant", required=True, type=uuid.UUID, help="the tenant UUID")
+    parser.add_argument("--apply", action="store_true", help="delete; without it the run only counts")
+    parser.add_argument("--catalogue", type=Path, default=CATALOGUE_PATH, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+
+    try:
+        sys.stdout.write(run(args.tenant, apply=args.apply, catalogue_path=args.catalogue) + "\n")
+    except Refused as refused:
+        sys.stderr.write(f"Refused: {refused}\nNothing was changed.\n")
+        return EXIT_REFUSED
+    except PlanError as error:
+        sys.stderr.write(f"Refused: {error}\nNothing was changed.\n")
+        return EXIT_REFUSED
+    except (RuntimeError, pymysql.MySQLError) as error:
+        sys.stderr.write(f"Tenant delete failed: {error}\n")
+        return EXIT_FAILED
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
