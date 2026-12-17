@@ -1,0 +1,212 @@
+---
+status: drafting
+date: 2026-12-17
+---
+
+# SonarQube connector for Insight
+
+The connector copies SonarQube data into `bronze_sonarqube` in ClickHouse.
+Release engineers can inspect the evidence for a quality gate and the coverage of each file at a specific analysis.
+After the Bronze sync, dbt stages analyses, files and line hits.
+
+Insight polls SonarQube on a schedule. Each pull reads published results with the existing server configuration.
+The connector belongs in `src/ingestion/connectors/quality/sonarqube/`.
+The workflow templates live in [the Insight chart](../../../../../../charts/insight/templates/ingestion/).
+
+## 1. Scope and operator workflow
+
+A project coverage percentage cannot identify the lines that tests exercised.
+An analyst needs the file path, line number and analysis revision to compare coverage with a release later.
+
+1. Configure the SonarQube URL and a read token for the source.
+2. Check which projects, branches and API operations the account can read.
+3. Run the Airbyte sync. Inspect the records in ClickHouse and compare them with the same API scope.
+4. Repeat the sync after a new analysis. Check that the previous snapshot still identifies its own analysis.
+
+The operator can set `max_requests_per_second` per source. A single sync paces all API calls,
+including retries, at that rate. Without a configured limit, the client sends the next request when ready.
+
+The connector reads all projects visible to the account.
+It keeps the branch or pull request context where the API supplies it.
+Access to a branch does not imply access to pull requests or task history.
+
+### Boundary
+
+- Silver covers line hits and SonarQube file and project measures for each analysis. Gold is outside this scope.
+- It stores no source file text. It omits source text from line responses and never calls `/api/sources/raw`.
+- It collects no Git diffs and performs no repository joins. Identity resolution and release calculations remain outside this sync.
+- It creates no dashboards, per-test records or separate stream for test totals.
+
+## 2. Data in Bronze
+
+An **analysis** is one SonarQube result with its own ID.
+A **snapshot** records the data that the connector can read for one analysis while it is current.
+A **task** is a server job that processes a report. A successful task can produce a failed quality gate.
+
+The numbers identify data groups. One group can require several API calls.
+All paths below use GET under `/api/`. The lists group API calls by the data they supply.
+
+### 1. Projects and files
+
+Read `components/search`, `components/show` and `components/tree`.
+Keep the complete project catalogue and project details, including tags and available versions.
+Keep the directory structure. Preserve file keys, paths and languages for each accessible scope.
+Use the file key for API calls and the path to locate the file in a revision.
+
+### 2. Branches and pull requests
+
+Read `project_branches/list` and `project_pull_requests/list` where available.
+Keep branch names and the main branch flag. Keep each pull request key with its source and target branches.
+Preserve analysis dates and status when present.
+Keep the project key with each record.
+
+### 3. Analysis history
+
+Read all available pages of `project_analyses/search` for each project and branch.
+Keep the analysis key, date and revision. Preserve project version, CI information and events when present.
+The analysis key identifies a run even when two runs share a Git revision.
+
+### 4. Metrics, including test results
+
+Read the metric catalogue from `metrics/search`. Use all available keys.
+Preserve the type, domain and name of each metric.
+
+| Scope | API | Values |
+|---|---|---|
+| Project and branch | `measures/component` | Current and new code |
+| File | `measures/component_tree` | Current and new code |
+| Project and branch | `measures/search_history` | All available dates |
+
+Request current keys with `metricKeys` and history with `metrics`.
+Read files with `qualifiers=FIL`. Split large key lists into batches and read each page of each batch.
+Keep the period with each new code value. Keep the date of a historical point even when it lacks a value.
+The timestamp of a metric is not an analysis ID.
+
+Test totals use the same reads as other metrics.
+
+| Metric | Meaning |
+|---|---|
+| `tests` | Test count |
+| `test_failures` | Failures |
+| `test_errors` | Errors |
+| `skipped_tests` | Skipped tests |
+| `test_execution_time` | Duration in milliseconds |
+| `test_success_density` | Success percentage |
+
+An empty `measures` array supplies no values. Coverage can exist without test totals.
+
+### 5. Line coverage
+
+Read `sources/lines` for every file of each new analysis the connector observes, including unchanged files.
+Request file ranges with `key`, `from` and `to` in the same branch context.
+Keep each line number with its `lineHits` and `scmRevision` when available.
+Preserve `conditions` and `coveredConditions` when present.
+Keep the analysis ID and its revision separately from the commit that last changed a line.
+
+Synthetic example for `src/Total.cs` in analysis C at revision `abc1234`.
+
+| Line | API field | Bronze lineHits | scmRevision |
+|---|---|---|---|
+| 10 | Absent | `NULL` | `def5678` |
+| 11 | `lineHits: 0` | `0` | `def5678` |
+| 12 | `lineHits: 1` | `1` | `abc1234` |
+
+Line 10 has no coverage measurement. Line 11 has a measurement of zero.
+
+### 6. Issues
+
+Read `issues/search` with `additionalFields=_all` for comments and `issues/changelog` for each issue.
+Keep the issue key, rule and location. Preserve severity, status and effort.
+Include the assignee and dates when present.
+Keep the comments and change history with their issue key. Include resolved issues where available.
+
+### 7. Security Hotspots
+
+Read `hotspots/search` across review states and `hotspots/show` for each hotspot.
+Keep its key, rule and category. Preserve the location, review status and resolution.
+Keep the review history and comments, including empty lists.
+
+### 8. Quality Gates
+
+Read the project assignment from `qualitygates/get_by_project` and the conditions and thresholds from `qualitygates/show`.
+Read `qualitygates/project_status` by `analysisId` for every available analysis.
+Keep the overall result and the condition results that the API returns for that analysis.
+Do not apply the current thresholds to earlier results.
+
+### 9. Quality Profiles and rules
+
+Read `qualityprofiles/search` and `qualityprofiles/changelog` for the available profiles and languages.
+Keep project associations, profile identifiers and the full available change history.
+Read the complete rule catalogue with `rules/search` and rule details with `rules/show`.
+Request active rules with `qprofile`, `activation=true` and `f=actives`.
+Keep the active rules and parameter values per profile separately from the rule defaults.
+Include rules that no profile uses.
+
+### 10. Git blame and duplication
+
+Read `sources/scm` with `grouped=false`.
+Keep the complete ordered array in one record per file and analysis.
+Each entry identifies the line and gives its author, change date and commit SHA.
+Combine ranges of the same file without gaps or overlaps.
+
+Read `duplications/show` per file. Keep every group, its blocks and the response's `files` map together.
+Each block uses `_ref` within that response, `from` for its first line and `size` for its length.
+
+### 11. Report processing
+
+Read `ce/component` for the queue and the latest task in `current`. Use these records for diagnostics only.
+Read all available pages of `ce/activity` where permissions allow.
+
+Keep the task ID, type and status. Include the project and submitter when available.
+Keep the submission, start and end times. Preserve duration, warnings and error information when present.
+Keep `analysisId` when the task supplies it. Do not invent an analysis for a failed task.
+
+An empty queue and an inaccessible history convey different information.
+
+## 3. How a sync preserves evidence
+
+```mermaid
+sequenceDiagram
+    participant SQ as SonarQube API
+    participant AB as Airbyte connector
+    participant CH as ClickHouse Bronze
+    AB->>SQ: Read catalogues and available history
+    SQ-->>AB: Return records and analysis IDs
+    AB->>CH: Write catalogues and history
+    AB->>SQ: Read the current analysis and all files
+    SQ-->>AB: Return line data, blame and duplicate blocks
+    AB->>SQ: Check the analysis ID again
+    SQ-->>AB: Return the current ID
+    alt Same ID and complete data
+        AB->>CH: Finish the snapshot for this ID
+    else ID changed or read incomplete
+        AB->>AB: Leave this snapshot incomplete
+    end
+```
+
+### Record identity
+
+Every record carries `insight_tenant_id`, `insight_source_id` and `unique_key`.
+The key distinguishes the source scope and the identity of the source record.
+Project records retain their project key. Branch and pull request records distinguish the two kinds of scope.
+A file snapshot also identifies the analysis and file. Line coverage also identifies the line within that file.
+
+Repeat reads of the same record produce one logical record.
+A change to an issue retains its source identity and its separate history.
+A repeated read of a task must not count it twice when it moves from the queue to history.
+
+### History and failures
+
+- **First sync.** Read all history the API exposes. Read the current file snapshot where available.
+- **Later sync.** Read new history and changes. Read every page and file range before treating a snapshot as complete.
+- **Missed analysis.** If the API retains analysis B but only exposes lines for C, store B in history without a line snapshot.
+- **Concurrent analysis.** If C replaces B during a read, never combine their files or mark B complete.
+- **Interrupted read.** A retry must recover available records without duplicating them. Preserve earlier complete snapshots.
+- **Missing access.** Distinguish an unavailable operation from an empty result. Never report unread history as complete.
+
+## 4. Operational questions
+
+- What polling interval fits the server's load and the maximum acceptable delay for new analyses?
+- Which server editions and permissions should operators support?
+- How long should snapshots remain available after a project disappears?
+- Which roles can read authors and free text in Bronze?
