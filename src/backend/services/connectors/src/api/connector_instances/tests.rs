@@ -526,6 +526,71 @@ async fn a_change_keeps_every_stored_key_that_it_does_not_change() -> R {
 }
 
 #[tokio::test]
+async fn a_changed_address_needs_the_secrets_again_in_the_same_change() -> R {
+    const JIRA_TOKEN: &str = "example-jira-token-3e7b";
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let jira = json!({
+        "connector": "jira",
+        "source_id": "jira-example",
+        "display_name": "Example Jira",
+        "fields": {
+            "jira_instance_url": "https://example.atlassian.net",
+            "jira_email": "user@example.com",
+            "jira_api_token": JIRA_TOKEN,
+        }
+    });
+    let (_, headers, _) = harness.create(TENANT_A, jira).await?;
+    let mut revision = etag(&headers)?;
+    let url = "/v1/connectors/jira/jira-example";
+    let elsewhere = "https://elsewhere.example.com";
+
+    for (fields, refused) in [
+        (
+            json!({"jira_instance_url": elsewhere}),
+            vec!["jira_api_token"],
+        ),
+        (
+            json!({"jira_instance_url": elsewhere, "jira_email": "other@example.com"}),
+            vec!["jira_api_token"],
+        ),
+        (
+            json!({"jira_instance_url": "https://example.atlassian.net"}),
+            vec![],
+        ),
+        (json!({"jira_email": "other@example.com"}), vec![]),
+        (
+            json!({"jira_instance_url": elsewhere, "jira_api_token": "example-jira-token-5c1d"}),
+            vec![],
+        ),
+    ] {
+        let patch = json!({"fields": fields});
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert!(!body.to_string().contains(JIRA_TOKEN), "{body}");
+        if refused.is_empty() {
+            assert_eq!(status, StatusCode::OK, "{patch}: {body}");
+            revision = etag(&headers)?;
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+            assert_eq!(violations(&body), refused, "{patch}");
+        }
+    }
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(
+        secrets[0]["data"]["jira_instance_url"],
+        base64(elsewhere.as_bytes())
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_tenant_with_20_instances_cannot_add_another() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     for index in 0..20 {

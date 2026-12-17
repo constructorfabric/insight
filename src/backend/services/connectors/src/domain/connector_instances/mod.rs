@@ -165,12 +165,15 @@ pub(crate) async fn update(
             .unwrap_or(&stored.display_name),
     );
     let fields = Fields::validate(entry, &stored.data.apply_merge_patch(entry, &patch.fields));
-    let (Some(display_name), Ok(fields)) = (&display_name, &fields) else {
+    let send_again = stored.data.secrets_to_send_again(entry, &patch.fields);
+    let (Some(display_name), Ok(fields), true) = (&display_name, &fields, send_again.is_empty())
+    else {
         let mut violations = Vec::new();
         if display_name.is_none() {
             violations.push(Violation::new("display_name", DISPLAY_NAME));
         }
         violations.extend(fields.err().unwrap_or_default());
+        violations.extend(send_again);
         return Err(Error::Invalid(violations));
     };
 

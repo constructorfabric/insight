@@ -26,6 +26,8 @@ const INTEGERS: &str = "Enter a list of whole numbers.";
 const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
+const SEND_AGAIN: &str =
+    "Enter this value again. A changed address does not get a saved secret value.";
 
 #[derive(Debug)]
 pub(crate) struct Fields(BTreeMap<String, String>);
@@ -128,6 +130,34 @@ impl StoredData {
                     .is_some_and(|value| !value.is_empty());
                 (field.key.clone(), set)
             })
+            .collect()
+    }
+
+    // SAFETY: an admin must not send a secret value that someone else saved to
+    // an address that the admin chooses.
+    pub(crate) fn secrets_to_send_again(
+        &self,
+        entry: &CatalogEntry,
+        patch: &Map<String, Value>,
+    ) -> Vec<Violation> {
+        let moved = entry
+            .fields
+            .iter()
+            .filter(|field| field.network.is_some())
+            .any(|field| {
+                let stored = self
+                    .text(&field.key)
+                    .map_or(Value::Null, |text| decode(field, text));
+                patch.get(&field.key).is_some_and(|sent| *sent != stored)
+            });
+        if !moved {
+            return Vec::new();
+        }
+        entry
+            .fields
+            .iter()
+            .filter(|field| field.secret && !patch.contains_key(&field.key))
+            .map(|field| Violation::new(field.key.clone(), SEND_AGAIN))
             .collect()
     }
 
