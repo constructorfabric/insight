@@ -83,6 +83,16 @@ def test_the_narrower_suspensions_grant_of_an_older_release_is_accepted() -> Non
         )
 
 
+def test_the_suspensions_grant_of_the_release_before_check_suspensions_is_accepted() -> None:
+    older = (
+        "GRANT SELECT, "
+        "INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
+        "UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`) "
+        "ON `example`.`connector_suspensions` TO `example_role`"
+    )
+    account.check_grants([older], "example", "example_role", "example", for_role=True)
+
+
 def test_the_role_grants_of_a_release_without_tenants_are_accepted() -> None:
     older = [
         "GRANT SELECT ON `example`.`connector_schedule_requests_v1` TO `example_role`",

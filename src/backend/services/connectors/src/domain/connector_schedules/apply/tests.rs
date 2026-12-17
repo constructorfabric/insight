@@ -410,6 +410,7 @@ async fn refused_or_mismatched_resets_never_report_inherited_from_origin_alone()
                 ("revision", sea_orm::Value::from(None::<String>)),
                 ("legacy", sea_orm::Value::from(0_u64)),
                 ("technical", sea_orm::Value::from(0_u64)),
+                ("check_failed", sea_orm::Value::from(0_u64)),
             ])]])
             .append_exec_results([MockExecResult::default()])
             .into_connection();
