@@ -12,7 +12,7 @@ The real destination creates the bronze tables of Active Directory, BambooHR and
 - The Active Directory manager binding when both tenants hold the same DNs.
 - BambooHR leave events, working hours, absence snapshots and the org cohort of `metric_entity_cohorts_current`.
 - Rows of one tenant older than the watermark of the other tenant.
-- The table-wide watermark of `identity_inputs_from_history`. The incremental case is a strict `xfail` until the macro scopes it to the tenant and source.
+- The watermark of `identity_inputs_from_history` for each tenant and source.
 
 ## Run the suite
 

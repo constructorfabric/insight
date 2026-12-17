@@ -107,19 +107,7 @@ def test_a_tenant_still_reaches_silver_with_rows_older_than_another_tenants_wate
     }
 
 
-@pytest.mark.parametrize(
-    "full_refresh",
-    [
-        pytest.param(
-            False,
-            marks=pytest.mark.xfail(
-                strict=True, reason="tenant leak #4486: identity_inputs_from_history keeps one watermark per table"
-            ),
-            id="incremental",
-        ),
-        pytest.param(True, id="full-refresh"),
-    ],
-)
+@pytest.mark.parametrize("full_refresh", [pytest.param(False, id="incremental"), pytest.param(True, id="full-refresh")])
 def test_identity_inputs_tracked_before_another_tenants_watermark_still_arrive(
     case: Warehouse, full_refresh: bool
 ) -> None:

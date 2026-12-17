@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from git_rows import EMAIL, GOLD, WATERMARK_LEAK, ci_measures, commits, expected, key, measures, pull_requests
+from git_rows import EMAIL, GOLD, ci_measures, commits, expected, key, measures, pull_requests
 from two_tenants import OTHER_TENANT, TENANT, TENANTS, Warehouse
 
 BRONZE = "bronze_gitlab"
@@ -255,11 +255,7 @@ def test_a_squash_result_is_derived_only_in_the_tenant_whose_request_produced_it
     }
 
 
-@pytest.mark.parametrize(
-    "full_refresh",
-    [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason=WATERMARK_LEAK)), True],
-    ids=["incremental", "full-refresh"],
-)
+@pytest.mark.parametrize("full_refresh", [False, True], ids=["incremental", "full-refresh"])
 def test_account_identity_inputs_keep_a_tenant_whose_history_is_older_than_another_tenants_watermark(
     case: Warehouse, full_refresh: bool
 ) -> None:
