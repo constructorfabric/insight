@@ -6,8 +6,9 @@ use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use insight_audit::Action;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use toolkit::api::operation_builder::OperationSpec;
 use toolkit::api::{
     OpenApiRegistry, OperationBuilder, ParamSpec, ResponseHeaderSpec, ResponseHeaderType,
@@ -18,7 +19,7 @@ use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::Schema;
 
 use super::error::ConnectorInstanceError;
-use super::{ADMIN_ONLY, AppState, require_admin};
+use super::{ADMIN_ONLY, AppState, audit_instance, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
@@ -215,10 +216,19 @@ async fn create(
 ) -> Result<Response, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
     let request: CreateRequest = object(body)?;
+    let keys: Vec<String> = request.fields.keys().cloned().collect();
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
     let instance = connector_instances::create(&caller, request)
         .await
         .map_err(domain_error)?;
+    audit_instance(
+        &state,
+        &ctx,
+        &headers,
+        Action::ConnectorInstanceCreated,
+        (&instance.connector, &instance.source_id),
+        json!({"revision": instance.revision, "fields": keys}),
+    );
     Ok(tagged(StatusCode::CREATED, instance))
 }
 
@@ -253,10 +263,20 @@ async fn update(
     let revision = if_match_revision(&headers)?;
     require_media_type(&headers, MERGE_PATCH)?;
     let patch: PatchRequest = object(body)?;
+    let keys: Vec<String> = patch.fields.keys().cloned().collect();
+    let renamed = patch.display_name.is_some();
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
     let changed = connector_instances::update(&caller, &instance, &revision, patch)
         .await
         .map_err(domain_error)?;
+    audit_instance(
+        &state,
+        &ctx,
+        &headers,
+        Action::ConnectorInstanceUpdated,
+        (instance.connector(), instance.source_id()),
+        json!({"revision": changed.revision, "renamed": renamed, "fields": keys}),
+    );
     Ok(tagged(StatusCode::OK, changed))
 }
 
@@ -275,6 +295,14 @@ async fn delete(
     connector_instances::delete(&caller, &instance, &revision)
         .await
         .map_err(domain_error)?;
+    audit_instance(
+        &state,
+        &ctx,
+        &headers,
+        Action::ConnectorInstanceDeleted,
+        (instance.connector(), instance.source_id()),
+        json!({}),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

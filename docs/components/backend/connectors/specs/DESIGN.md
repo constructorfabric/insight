@@ -282,12 +282,17 @@ restoration failures. It keeps the Reset reconcile instruction visible and puts 
 in an expandable Details disclosure. Initial loading uses a neutral label; Unavailable requires a completed failed read.
 
 **Audit events.** Each successful admin write emits one event to the `insight.audit.events` topic.
-The writes are `PUT`, `PATCH` and `DELETE` on the schedule, `PUT` on the suspension, and the start
-and the cancel of a sync. The event names the tenant of the caller, the caller and, for a view-as
-request, the real admin. Its target is the `connector_instance` `{connector}/{source_id}`. Its
-details hold the new revision and the changed fields, or the `sync_id` of the run. A refused or
-failed request emits no event. [Audit events](../../audit/AUDIT-EVENTS.md) gives the envelope and
-the actions.
+These are the writes:
+
+- `POST` on the instances, and `PATCH` and `DELETE` on an instance.
+- `PUT`, `PATCH` and `DELETE` on the schedule, and `PUT` on the suspension.
+- The start and the cancel of a sync.
+
+The event names the tenant of the caller, the caller and, for a view-as request, the real admin. Its
+target is the `connector_instance` `{connector}/{source_id}`. Its details hold the new revision and
+the changed fields, or the `sync_id` of the run. An instance event holds the keys of the fields,
+never their values. A refused or failed request emits no event.
+[Audit events](../../audit/AUDIT-EVENTS.md) gives the envelope and the actions.
 
 ### 3.4 Applying a Schedule
 
