@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::Store;
 use crate::api::AppState;
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
+use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::infra::instance_stub::InstanceStub;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -461,6 +462,51 @@ async fn a_form_with_problems_names_each_field_and_writes_nothing() -> R {
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert!(harness.stub.secrets().await.is_empty());
     assert!(harness.stub.workflows().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_instance_whose_sync_cron_workflow_carries_its_revision_is_configured_without_a_result()
+-> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
+    for (source_id, applied) in [("current", None), ("older", Some("0"))] {
+        let (status, _, created) = harness.create(TENANT_A, github(Some(source_id))).await?;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let revision = created["revision"].as_str().ok_or("revision")?;
+        let instance = Instance::parse("github", source_id)?;
+        harness
+            .stub
+            .put_cron_workflow(json!({
+                "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+                "metadata": {
+                    "name": instance.workflow_name(tenant)?,
+                    "labels": {
+                        "app.kubernetes.io/component": "connector-sync",
+                        "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                        "insight.cyberfabric.com/connector": "github",
+                        "insight.cyberfabric.com/source-id": source_id,
+                        "insight.cyberfabric.com/secret-revision": applied.unwrap_or(revision),
+                    }
+                },
+                "spec": {"schedules": ["0 5 * * *"]}
+            }))
+            .await;
+    }
+
+    let (status, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let state_of = |source_id: &str| {
+        listed["instances"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
+            .map(|row| row["state"].clone())
+    };
+    assert_eq!(state_of("current"), Some(json!("configured")), "{listed}");
+    assert_eq!(state_of("older"), Some(json!("pending")), "{listed}");
     Ok(())
 }
 

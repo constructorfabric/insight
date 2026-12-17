@@ -23,6 +23,7 @@ struct StubState {
     secrets: BTreeMap<String, Value>,
     version: u64,
     workflows: Vec<Value>,
+    cron_workflows: Vec<Value>,
     refuse_workflows: bool,
 }
 
@@ -57,6 +58,7 @@ impl InstanceStub {
                 &format!("{secrets}/{{name}}"),
                 get(read).put(replace).delete(delete),
             )
+            .route(&format!("{argo}/cronworkflows"), get(list_cron_workflows))
             .route(
                 &format!("{argo}/cronworkflows/{{name}}"),
                 get(reconcile_loop),
@@ -109,6 +111,10 @@ impl InstanceStub {
 
     pub(crate) async fn put_workflow(&self, workflow: Value) {
         self.state.lock().await.workflows.push(workflow);
+    }
+
+    pub(crate) async fn put_cron_workflow(&self, cron_workflow: Value) {
+        self.state.lock().await.cron_workflows.push(cron_workflow);
     }
 
     pub(crate) async fn refuse_workflows(&self) {
@@ -236,6 +242,23 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
         "spec": {"schedules": ["*/15 * * * *"], "workflowSpec": {"serviceAccountName": RECONCILE_ACCOUNT}}
     }))
     .into_response()
+}
+
+async fn list_cron_workflows(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Query(query): Query<ListQuery>,
+) -> Json<Value> {
+    let state = state.lock().await;
+    let selector = query.label_selector.unwrap_or_default();
+    let items: Vec<Value> = state
+        .cron_workflows
+        .iter()
+        .filter(|cron_workflow| selected(cron_workflow, &selector))
+        .cloned()
+        .collect();
+    Json(
+        json!({"apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflowList", "metadata": {}, "items": items}),
+    )
 }
 
 async fn list_workflows(
