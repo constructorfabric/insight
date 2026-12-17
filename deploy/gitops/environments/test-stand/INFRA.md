@@ -51,7 +51,8 @@ that does not exist is created successfully and serves nothing.
 
 The cluster must serve `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` in `admissionregistration.k8s.io/v1`.
 The release creates both resources and binds the Workflow policy with the `Deny` action.
-Create the release, Airbyte and `insight-connector-secrets` namespaces before you apply the CI deployer RBAC.
+Create the release and Airbyte namespaces before you apply the CI deployer RBAC.
+Also create `insight-connector-secrets` with the ownership metadata of the `insight` release, as [the credentials runbook](credentials-runbook.md) shows. The chart owns this namespace, and the CI deployer cannot create namespaces.
 
 `deploy-all.sh` runs each `deploy-<svc>.sh` then its `validate-<svc>.sh`,
 stopping at the first failure. The order is not interchangeable:

@@ -10,7 +10,7 @@ import yaml
 CHART = Path(__file__).resolve().parents[1]
 CONNECTORS_CHART = CHART.parents[1] / "src/backend/services/connectors/helm"
 APP_NAMESPACE = "synthetic"
-SECRETS_NAMESPACE = "contract-test-connector-secrets"
+SECRETS_NAMESPACE = f"{APP_NAMESPACE}-connector-secrets"
 RECONCILE = "contract-test-reconcile"
 CONNECTORS = "contract-test-connectors"
 EVERY_SECRET = "*"
@@ -154,14 +154,22 @@ def test_the_ci_deployer_of_the_test_stand_can_deploy_the_connector_secrets_gran
         named = next(r for r in rules if kind in r["resources"] and "resourceNames" in r)
         assert set(named["resourceNames"]) == names
     held = {verb for r in rules if "secrets" in r["resources"] for verb in r["verbs"]}
+    assert {"get", "update", "patch"} <= {verb for r in rules if "namespaces" in r["resources"] for verb in r["verbs"]}
     for role in (doc for doc in rendered if doc["kind"] == "Role"):
         for rule in role["rules"]:
             assert set(rule["verbs"]) <= held, f"{role['metadata']['name']} grants more than the deployer holds"
 
 
-def test_the_deploy_creates_the_connector_secrets_namespace_before_the_release() -> None:
+def test_the_chart_owns_the_connector_secrets_namespace_of_its_app_namespace(umbrella: list[dict]) -> None:
+    namespaces = [doc for doc in umbrella if doc["kind"] == "Namespace"]
+
+    assert [doc["metadata"]["name"] for doc in namespaces] == [SECRETS_NAMESPACE]
+    assert namespaces[0]["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+
+
+def test_the_deploy_leaves_the_connector_secrets_namespace_to_the_chart() -> None:
     result = subprocess.run(
-        ["make", "-n", "deploy-insight", "ENV=test-stand", "KUBE_CTX=contract-test", "RELEASE=contract-test"],
+        ["make", "-n", "deploy-insight", "bootstrap-namespaces", "ENV=test-stand", "KUBE_CTX=contract-test"],
         cwd=CHART.parents[1] / "deploy/gitops",
         capture_output=True,
         text=True,
@@ -169,6 +177,5 @@ def test_the_deploy_creates_the_connector_secrets_namespace_before_the_release()
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    plan = result.stdout
-    created = plan.find(f"create namespace {SECRETS_NAMESPACE}")
-    assert -1 < created < plan.find("helm upgrade --install contract-test"), plan
+    assert "helm upgrade --install" in result.stdout, result.stdout
+    assert "connector-secrets" not in result.stdout, result.stdout
