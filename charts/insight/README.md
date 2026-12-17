@@ -443,6 +443,7 @@ When ingestion templates are enabled, the chart renders these cluster-scoped obj
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-connectors-workflows.<namespace>` | Limits the Workflow writes of the connectors account. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger.<namespace>` | Limits the Workflow writes of the Airbyte launch steps. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger-lease.<namespace>` | Limits the Lease creates of the Airbyte trigger account to the capacity Lease. The capacity check must be enabled. |
+| `Namespace` | `<namespace>-connector-secrets` | Holds the connector Secrets. The chart renders it also when ingestion templates are disabled, and `helm uninstall` keeps it. When `clusterResources.create` is `false`, create this namespace before the install. |
 
 Set `clusterResources.create` to `false` when the deploy account cannot manage cluster-scoped objects.
 The chart then renders none of them. All namespaced objects stay the same.

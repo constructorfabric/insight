@@ -154,7 +154,7 @@ def test_the_ci_deployer_of_the_test_stand_can_deploy_the_connector_secrets_gran
         named = next(r for r in rules if kind in r["resources"] and "resourceNames" in r)
         assert set(named["resourceNames"]) == names
     held = {verb for r in rules if "secrets" in r["resources"] for verb in r["verbs"]}
-    assert {"get", "update", "patch"} <= {verb for r in rules if "namespaces" in r["resources"] for verb in r["verbs"]}
+    assert {"get", "patch"} <= {verb for r in rules if "namespaces" in r["resources"] for verb in r["verbs"]}
     for role in (doc for doc in rendered if doc["kind"] == "Role"):
         for rule in role["rules"]:
             assert set(rule["verbs"]) <= held, f"{role['metadata']['name']} grants more than the deployer holds"
@@ -169,7 +169,7 @@ def test_the_chart_owns_the_connector_secrets_namespace_of_its_app_namespace(umb
 
 def test_the_deploy_leaves_the_connector_secrets_namespace_to_the_chart() -> None:
     result = subprocess.run(
-        ["make", "-n", "deploy-insight", "bootstrap-namespaces", "ENV=test-stand", "KUBE_CTX=contract-test"],
+        ["make", "-n", "deploy-insight", "bootstrap-namespaces", "ENV=test-stand", "KUBE_CTX=contract-test", "RELEASE=contract-test"],
         cwd=CHART.parents[1] / "deploy/gitops",
         capture_output=True,
         text=True,

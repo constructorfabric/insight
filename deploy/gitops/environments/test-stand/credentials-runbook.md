@@ -156,7 +156,7 @@ The cluster and Airbyte RBAC grants restrict `get`, `update`, `patch`, and `dele
 | Manage Roles and RoleBindings in Airbyte | Helm deploys the capacity, observer, and auth grants in Airbyte. |
 | Manage Leases in the release namespace | Helm deploys the Lease that serializes Airbyte submissions. |
 | All Secret verbs and Role management in `insight-connector-secrets` | Helm deploys the grants of the connectors service and reconcile on the connector Secrets. |
-| `get`, `update` and `patch` on the `insight-connector-secrets` namespace | The chart owns this namespace and updates its labels on each upgrade. |
+| `get` and `patch` on the `insight-connector-secrets` namespace | The chart owns this namespace and updates its labels on each upgrade. |
 
 If you change the capacity namespace list, update the CI deployer RBAC for those namespaces before you deploy.
 

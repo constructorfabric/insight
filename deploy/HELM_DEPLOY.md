@@ -59,7 +59,7 @@ You supply one values file, secret files, and optionally one Secret per connecto
 
 ### Cluster and CLI tools
 
-- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The same applies to `<release>-connector-secrets` (Step 3).
+- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The chart creates `<namespace>-connector-secrets` itself (Step 3).
 - Helm 4 to pull and install the OCI chart.
 - `kubectl`, plus `openssl`, `uuidgen` (or `python3`) and `base64` for the commands in Steps 0–3.
 
