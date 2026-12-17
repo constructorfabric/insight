@@ -26,7 +26,7 @@ Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
         instance per OWNER Secret, on the same credentials.
-Exit:   0 always; 1 when a listing is not JSON or not a Secret list.
+Exit:   1 when a listing is not JSON or not a Secret list; 0 otherwise.
 
 A secret that names its connector but no source id is that connector's `main`
 instance, which is the id its Airbyte source and connection are already named
@@ -46,7 +46,7 @@ import sys
 from dataclasses import dataclass
 
 import tenant_id
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 #: INVARIANT: the same fallback `reconcile_compute_source_id` applies. Two
 #: places deciding what an unannotated instance is called is two names for one
@@ -73,7 +73,7 @@ class Secret(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     metadata: Metadata = Metadata()
-    data: dict[str, str] = {}
+    data: dict[str, JsonValue] = {}
 
 
 class SecretList(BaseModel):
@@ -86,7 +86,7 @@ def _slug(value: str) -> bool:
     return SLUG.fullmatch(value) is not None
 
 
-def _canonical_cfg_hash(secret_data: dict[str, str]) -> str:
+def _canonical_cfg_hash(secret_data: dict[str, JsonValue]) -> str:
     canonical = json.dumps(secret_data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

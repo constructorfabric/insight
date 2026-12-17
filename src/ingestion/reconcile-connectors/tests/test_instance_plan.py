@@ -185,6 +185,15 @@ class TestASecretIsReadIntoAnInstance:
         assert "missing connector annotation" in result.stderr
 
 
+def test_a_secret_without_annotations_or_data_is_skipped_and_the_listing_is_read() -> None:
+    listing = json.dumps({"items": [{"metadata": {"name": "tls-cert"}, "type": "kubernetes.io/tls"}]})
+
+    result = run_extract_listing(listing)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+
+
 class TestAnUnreadableListing:
     @pytest.mark.parametrize(
         ("listing", "field", "error"),
