@@ -13,7 +13,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const TEMPLATE: &str = "reconcile-instance";
 const RETENTION_SECS: u64 = 86_400;
 const CONTROLLER: &str = "workflows.argoproj.io/controller-instanceid";
-const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
+pub(super) const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
 const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
 const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
 

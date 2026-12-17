@@ -15,7 +15,7 @@ use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{read_health, read_results};
 use crate::domain::connector_schedules::validation::Violation;
 use crate::domain::connector_schedules::{Instance, Tenant};
-use crate::infra::cluster::Cluster;
+use crate::infra::cluster::{self, Cluster};
 use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
 use model::SourceId;
@@ -46,6 +46,8 @@ pub(crate) enum Error {
     Ledger(#[from] insight_clickhouse::Error),
     #[error(transparent)]
     Runs(#[from] reconcile_run::RunError),
+    #[error(transparent)]
+    CronWorkflows(#[from] cluster::Error),
 }
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -99,6 +101,10 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
     let store = caller.store.ok_or(Error::Unavailable)?;
     let stored = store.list(caller.tenant).await?;
     let made_by_api = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await?;
+    let cron_workflows = match caller.cluster.list().await {
+        Err(cluster::Error::Disabled) => Vec::new(),
+        listed => listed?,
+    };
     let revisions: Vec<&str> = stored
         .iter()
         .map(|stored| stored.revision.as_str())
@@ -114,6 +120,7 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
         &health.summaries,
         &results,
         &made_by_api,
+        &cron_workflows,
     ))
 }
 

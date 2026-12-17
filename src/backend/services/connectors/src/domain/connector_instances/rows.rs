@@ -1,14 +1,18 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use kube::api::DynamicObject;
 
 use super::dto::{ConnectorInstance, InstanceState, SecretFieldState};
 use super::model::{ManagedBy, State};
 use super::reason::Reason;
+use super::reconcile_run::TENANT_LABEL;
 use super::store::Stored;
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health::{ConnectorSummary, RunOutcome, RunResult, SyncStatus};
 use crate::domain::connector_schedules::{Instance, Tenant};
+
+const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
 
 pub(crate) fn rows(
     catalog: &ConnectorCatalog,
@@ -17,11 +21,12 @@ pub(crate) fn rows(
     health: &[ConnectorSummary],
     results: &[RunResult],
     made_by_api: &[Instance],
+    cron_workflows: &[DynamicObject],
 ) -> Vec<ConnectorInstance> {
-    let tenant = tenant.to_string();
+    let tenant_id = tenant.to_string();
     let health: Vec<&ConnectorSummary> = health
         .iter()
-        .filter(|summary| summary.instance.tenant_id == tenant)
+        .filter(|summary| summary.instance.tenant_id == tenant_id)
         .collect();
     let summary_of = |connector: &str, source_id: &str| {
         health.iter().copied().find(|summary| {
@@ -30,11 +35,29 @@ pub(crate) fn rows(
     };
     let result_of = |stored: &Stored| {
         results.iter().find(|result| {
-            result.instance.tenant_id == tenant
+            result.instance.tenant_id == tenant_id
                 && result.revision == stored.revision.as_str()
                 && stored
                     .instance
                     .matches(&result.instance.connector, &result.instance.source_id)
+        })
+    };
+    let applied = |stored: &Stored| {
+        let Ok(name) = stored.instance.workflow_name(tenant) else {
+            return false;
+        };
+        cron_workflows.iter().any(|object| {
+            let label = |key| {
+                object
+                    .metadata
+                    .labels
+                    .as_ref()?
+                    .get(key)
+                    .map(String::as_str)
+            };
+            object.metadata.name.as_deref() == Some(name.as_str())
+                && label(TENANT_LABEL) == Some(tenant_id.as_str())
+                && label(REVISION_LABEL) == Some(stored.revision.as_str())
         })
     };
 
@@ -42,7 +65,7 @@ pub(crate) fn rows(
         .into_iter()
         .map(|stored| {
             let summary = summary_of(stored.instance.connector(), stored.instance.source_id());
-            let state = saved_state(result_of(&stored), summary);
+            let state = saved_state(result_of(&stored), applied(&stored), summary);
             secret_row(catalog, stored, state)
         })
         .collect();
@@ -132,16 +155,20 @@ fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> Conne
     }
 }
 
-fn saved_state(result: Option<&RunResult>, summary: Option<&ConnectorSummary>) -> State {
-    let Some(result) = result else {
-        return State::Pending;
+fn saved_state(
+    result: Option<&RunResult>,
+    applied: bool,
+    summary: Option<&ConnectorSummary>,
+) -> State {
+    let checked_at = match result.map(|result| (&result.outcome, result.at)) {
+        Some((RunOutcome::CheckFailed { reason }, _)) => {
+            return State::Failing(Reason::reported(reason));
+        }
+        Some((RunOutcome::Configured, at)) => Some(at),
+        None if applied => None,
+        None => return State::Pending,
     };
-    match &result.outcome {
-        RunOutcome::CheckFailed { reason } => State::Failing(Reason::reported(reason)),
-        RunOutcome::Configured => summary.map_or(State::Configured, |summary| {
-            sync_state(summary, Some(result.at))
-        }),
-    }
+    summary.map_or(State::Configured, |summary| sync_state(summary, checked_at))
 }
 
 fn sync_state(summary: &ConnectorSummary, after: Option<DateTime<Utc>>) -> State {
