@@ -9,7 +9,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
     let paths = json["paths"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paths object missing"))?;
-    assert_eq!(paths.len(), 7);
+    assert_eq!(paths.len(), 8);
     for (path, operation_id) in [
         (
             "/v1/connector-health",
@@ -127,5 +127,26 @@ fn openapi_registers_admin_sync_actions() -> anyhow::Result<()> {
         );
     }
 
+    Ok(())
+}
+
+#[test]
+fn openapi_registers_the_connector_catalog() -> anyhow::Result<()> {
+    let json = serde_json::to_value(super::openapi_document()?)?;
+    let operation = &json["paths"]["/v1/connector-catalog"]["get"];
+
+    assert_eq!(operation["operationId"], "connectors_api.catalog.list");
+    assert_eq!(
+        operation["security"],
+        serde_json::json!([{ "bearerAuth": [] }])
+    );
+    assert_eq!(
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/ConnectorCatalog"
+    );
+    assert_eq!(
+        json["components"]["schemas"]["FieldType"]["enum"],
+        serde_json::json!(["string", "integer", "boolean", "array"])
+    );
     Ok(())
 }

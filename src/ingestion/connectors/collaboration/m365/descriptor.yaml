@@ -1,4 +1,5 @@
 name: m365
+title: "Microsoft 365"
 # 1.0.0 (semver migration): adopted strict MAJOR.MINOR.PATCH (ADR-0015) from the
 # legacy "2026.05.04". Classified as `migration` (republish + re-discover, NO
 # full-refresh) — established the semver baseline only.

@@ -6,12 +6,14 @@ use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability, RunnableCapability};
 
 use crate::config::{GearConfig, extract_gear_config};
+use crate::domain::connector_catalog::{self, ConnectorCatalog};
 use crate::{api, infra};
 
 #[derive(Debug, Default)]
 #[toolkit::gear(name = "connectors", capabilities = [rest, stateful])]
 pub(crate) struct ConnectorsGear {
     state: OnceLock<Arc<api::AppState>>,
+    catalog: OnceLock<Arc<ConnectorCatalog>>,
 }
 
 #[async_trait]
@@ -19,6 +21,7 @@ impl Gear for ConnectorsGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
         let config: GearConfig = ctx.config()?;
         config.validate()?;
+        let catalog = connector_catalog::load(config.show_mock_connector)?;
         let database_url = config.database_url()?;
         let db = infra::db::connect(database_url.expose_secret()).await?;
         infra::db::assert_schema_compatible(&db).await?;
@@ -61,6 +64,9 @@ impl Gear for ConnectorsGear {
         self.state
             .set(Arc::new(state))
             .map_err(|_| anyhow::anyhow!("connectors gear already initialized"))?;
+        self.catalog
+            .set(Arc::new(catalog))
+            .map_err(|_| anyhow::anyhow!("connectors gear already initialized"))?;
         tracing::info!("starting connectors gear");
         Ok(())
     }
@@ -73,11 +79,15 @@ impl RestApiCapability for ConnectorsGear {
         router: axum::Router,
         openapi: &dyn OpenApiRegistry,
     ) -> anyhow::Result<axum::Router> {
-        let state = self
-            .state
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("connectors gear not initialized"))?;
-        Ok(api::register_routes(router, openapi, Arc::clone(state)))
+        let (Some(state), Some(catalog)) = (self.state.get(), self.catalog.get()) else {
+            anyhow::bail!("connectors gear not initialized");
+        };
+        Ok(api::register_routes(
+            router,
+            openapi,
+            Arc::clone(state),
+            Arc::clone(catalog),
+        ))
     }
 }
 

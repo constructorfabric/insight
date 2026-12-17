@@ -42,6 +42,7 @@ pub(crate) struct GearConfig {
     pub(crate) history_runs_per_instance: NonZeroU32,
     pub(crate) audit: insight_audit::AuditConfig,
     pub(crate) suspended_tenants: Vec<uuid::Uuid>,
+    pub(crate) show_mock_connector: bool,
 }
 
 impl Default for GearConfig {
@@ -70,6 +71,7 @@ impl Default for GearConfig {
             history_runs_per_instance: history_runs_default(),
             audit: insight_audit::AuditConfig::default(),
             suspended_tenants: Vec::new(),
+            show_mock_connector: false,
         }
     }
 }

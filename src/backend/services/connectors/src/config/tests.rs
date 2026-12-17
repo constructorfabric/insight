@@ -202,3 +202,21 @@ fn the_audit_section_of_the_chart_loads_and_an_absent_one_keeps_the_producer_off
     assert!(extract_gear_config(&app(config)).is_err());
     Ok(())
 }
+
+#[test]
+fn the_mock_connector_stays_hidden_unless_the_config_turns_it_on() -> R {
+    for (flag, shown) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut config = valid_config();
+        if let Some(flag) = flag {
+            config["show_mock_connector"] = serde_json::json!(flag);
+        }
+
+        let gear = extract_gear_config(&app(config))?;
+
+        assert_eq!(
+            gear.show_mock_connector, shown,
+            "show_mock_connector={flag:?}"
+        );
+    }
+    Ok(())
+}

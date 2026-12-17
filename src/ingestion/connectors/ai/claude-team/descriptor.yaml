@@ -1,4 +1,5 @@
 name: claude-team
+title: "Claude Team"
 # Strict semver per ADR-0015. 1.2.0: split the proxy out of this repo into
 # a customer-deployed Docker container (secure-enclave/proxies/claude_team).
 # Connector now requires `proxy_url` (no default) and `proxy_auth_token`
@@ -135,7 +136,9 @@ name: claude-team
 # 5.3.1: the two member activity streams stop at yesterday (UTC). claude.ai
 #   refuses today with a 400, which failed both streams and the sync. PATCH per
 #   ADR-0015: no schema or dbt output change; reconcile republishes the manifest.
-version: "5.3.1"
+# 5.3.2: the `proxy_url` description names no host. PATCH per ADR-0015: no
+#   schema or dbt output change; reconcile republishes the manifest.
+version: "5.3.2"
 # Daily at 23:50 UTC, as late in the day as the boundary allows. The seat
 # endpoint reports the billing month in progress and carries no history, so a
 # month's spend is frozen at the last read INSIDE it and whatever follows is
@@ -175,3 +178,5 @@ secret:
     - claude_org_id
     - proxy_url
     - proxy_auth_token
+egress_fields:
+  proxy_url: url

@@ -1,4 +1,5 @@
 name: confluence
+title: "Confluence"
 # 1.2.0: substream children (versions + footer/inline comments + replies)
 # now IGNORE HTTP 404 — a parent page/comment deleted mid-sync no longer
 # fails the whole sync (Jira/Zendesk substream large-data lesson). Parents
@@ -32,3 +33,5 @@ secret:
     - confluence_email
     - confluence_api_token
     - confluence_start_date
+egress_fields:
+  confluence_instance_url: url

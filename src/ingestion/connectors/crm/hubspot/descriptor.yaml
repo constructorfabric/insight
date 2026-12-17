@@ -1,4 +1,5 @@
 name: hubspot
+title: "HubSpot"
 # MAJOR per ADR-0015: the one-shot dbt --full-refresh it dispatches is what
 #   fills the new class_crm_* columns for rows stored before them.
 # 3.9.0: tickets and their property history also feed the support classes

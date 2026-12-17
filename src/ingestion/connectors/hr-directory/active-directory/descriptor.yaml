@@ -1,4 +1,5 @@
 name: active-directory
+title: "Active Directory"
 type: cdk
 # 1.15.0: connections carry destinationSyncMode append_dedup with
 #   primaryKey unique_key, so the Airbyte destination owns the bronze table
@@ -32,3 +33,7 @@ secret:
     - ad_bind_dn
     - ad_bind_password
     - ad_search_base
+egress_fields:
+  ad_server_host: host
+operator_fields:
+  - ad_ca_cert_path
