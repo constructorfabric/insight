@@ -42,3 +42,5 @@ secret:
     - proxy_auth_token
 egress_fields:
   proxy_url: url
+credential_route_fields:
+  - claude_org_id

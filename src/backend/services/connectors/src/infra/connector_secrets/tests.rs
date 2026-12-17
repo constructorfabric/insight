@@ -238,6 +238,83 @@ async fn a_change_keeps_the_metadata_that_the_service_does_not_write() -> R {
 }
 
 #[tokio::test]
+async fn a_change_for_another_tenant_does_not_find_the_secret() -> R {
+    let stub = InstanceStub::start().await?;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let data = github_data()?;
+    let created = write(&store, tenant(1)?, &instance, &data).await?;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let change = Write {
+        tenant: tenant(2)?,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
+
+    let changed = store
+        .update(&created.name, &change, &created.revision)
+        .await;
+
+    assert!(matches!(changed, Err(StoreError::NotFound)), "{changed:?}");
+    let metadata = &stub.secrets().await[0]["metadata"];
+    assert_eq!(metadata["resourceVersion"], created.revision.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_writes_the_tenant_and_managed_by_labels_of_the_service() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(0xab)?;
+    stub.put_secret(json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-c-{owner}-github-example"),
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": owner.to_string().to_uppercase(),
+                "insight.cyberfabric.com/managed-by": "example-tool"
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "github",
+                "insight.cyberfabric.com/source-id": "github-example"
+            }
+        },
+        "data": {}
+    }))
+    .await;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let stored = store.get(owner, &instance).await?.ok_or("stored")?;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let data = github_data()?;
+    let change = Write {
+        tenant: owner,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
+
+    store
+        .update(&stored.name, &change, &stored.revision)
+        .await?;
+
+    let labels = &stub.secrets().await[0]["metadata"]["labels"];
+    assert_eq!(labels["insight.cyberfabric.com/tenant"], owner.to_string());
+    assert_eq!(
+        labels["insight.cyberfabric.com/managed-by"],
+        "connectors-api"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_change_or_a_delete_needs_the_current_revision() -> R {
     let stub = InstanceStub::start().await?;
     let store = stub.store();
@@ -371,5 +448,31 @@ fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
             );
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_namespace_with_more_secrets_than_one_read_may_scan_is_refused() -> R {
+    let stub = InstanceStub::start().await?;
+    let other = tenant(2)?;
+    for index in 0..=super::MAX_SCANNED_SECRETS {
+        stub.put_secret(json!({
+            "metadata": {
+                "name": format!("insight-example-{index}"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": other.to_string(),
+                },
+            },
+        }))
+        .await;
+    }
+
+    let listed = stub.store().list(tenant(1)?).await;
+
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
     Ok(())
 }

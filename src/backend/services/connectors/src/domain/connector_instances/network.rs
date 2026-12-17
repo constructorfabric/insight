@@ -1,4 +1,6 @@
-use url::Url;
+use std::net::Ipv6Addr;
+
+use url::{Host, Url};
 
 use crate::domain::connector_catalog::Network;
 
@@ -31,6 +33,7 @@ pub(crate) fn check(kind: Network, raw: &str) -> Result<(), &'static str> {
         Network::Url if raw[HTTPS.len()..].starts_with('/') => return Err(NO_HOST),
         Network::Url => Url::parse(raw),
         Network::Host if raw.contains(['/', '?', '#']) => return Err(HOST_ONLY),
+        Network::Host if raw.starts_with('[') && !raw.contains(']') => return Err(HOST_FORM),
         Network::Host if raw.contains(':') && !(raw.starts_with('[') && raw.ends_with(']')) => {
             return Err(PORT);
         }
@@ -40,15 +43,16 @@ pub(crate) fn check(kind: Network, raw: &str) -> Result<(), &'static str> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err(CREDENTIALS);
     }
-    if url.host().is_none() {
-        return Err(NO_HOST);
-    }
     // SAFETY: the URL parser normalises the host. A client that reads the host as
     // written can connect to a different host.
     let written = written_host(kind, raw);
-    let kept = url
-        .host_str()
-        .is_some_and(|host| host.eq_ignore_ascii_case(written));
+    let kept = match url.host() {
+        None => return Err(NO_HOST),
+        Some(Host::Ipv6(address)) => written_ipv6(written) == Some(address),
+        Some(Host::Ipv4(_) | Host::Domain(_)) => url
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case(written)),
+    };
     if !kept || !plain_host(written) {
         return Err(HOST_FORM);
     }
@@ -68,6 +72,10 @@ fn written_host(kind: Network, raw: &str) -> &str {
         Some(end) if host.starts_with('[') => &host[..=end],
         _ => host.split(':').next().unwrap_or(host),
     }
+}
+
+fn written_ipv6(host: &str) -> Option<Ipv6Addr> {
+    host.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
 }
 
 fn plain_host(host: &str) -> bool {

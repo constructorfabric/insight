@@ -1,4 +1,4 @@
-use super::check;
+use super::{HOST_FORM, PORT, check};
 use crate::domain::connector_catalog::Network;
 
 fn accepted(kind: Network, values: &[&str]) -> Vec<String> {
@@ -100,7 +100,6 @@ fn a_host_is_accepted_only_in_the_form_that_a_url_parser_keeps() {
         (Network::Host, "0x7f.0.0.1"),
         (Network::Host, "010.0.0.5"),
         (Network::Host, "b\u{fc}cher.example.com"),
-        (Network::Host, "[0:0::1]"),
         (Network::Url, "https://*.example.com/"),
         (Network::Url, "https://jira..example.com/"),
         (Network::Url, "https://-jira.example.com/"),
@@ -140,4 +139,40 @@ fn a_backslash_is_refused_because_parsers_read_it_differently() {
     let hosts = accepted(Network::Host, &[r"10.0.0.1\.example.com"]);
     assert!(urls.is_empty(), "must be refused: {urls:?}");
     assert!(hosts.is_empty(), "must be refused: {hosts:?}");
+}
+
+#[test]
+fn an_ip_address_is_compared_by_its_value_and_an_ipv4_address_must_be_dotted_decimal() {
+    for (kind, raw) in [
+        (Network::Host, "[fd00:0:0:0:0:0:0:1]"),
+        (Network::Host, "[::ffff:10.0.0.1]"),
+        (Network::Host, "[0:0::1]"),
+        (Network::Url, "https://[fd00:0:0:0:0:0:0:1]/"),
+        (Network::Url, "https://[::ffff:10.0.0.1]:8443/"),
+    ] {
+        assert_eq!(check(kind, raw), Ok(()), "should accept {raw:?}");
+    }
+    for (kind, raw) in [
+        (Network::Host, "10.1"),
+        (Network::Host, "010.0.0.5"),
+        (Network::Host, "0x7f.0.0.1"),
+        (Network::Host, "[::ffff:010.0.0.1]"),
+        (Network::Url, "https://10.1/"),
+        (Network::Url, "https://0177.0.0.1/"),
+    ] {
+        assert!(check(kind, raw).is_err(), "must be refused: {raw:?}");
+    }
+}
+
+#[test]
+fn an_unclosed_bracket_asks_for_the_host_form_and_a_port_asks_to_remove_it() {
+    for (raw, expected) in [
+        ("[::1", HOST_FORM),
+        ("[fd00::1", HOST_FORM),
+        ("[dc1", HOST_FORM),
+        ("[::1]:636", PORT),
+        ("dc1.example.com:636", PORT),
+    ] {
+        assert_eq!(check(Network::Host, raw), Err(expected), "{raw:?}");
+    }
 }

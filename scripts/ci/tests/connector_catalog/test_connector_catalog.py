@@ -429,6 +429,30 @@ def test_the_form_requires_every_field_that_reconcile_requires_in_the_secret() -
     assert missing == [], "the API must refuse a create that reconcile would refuse"
 
 
+def test_the_catalog_marks_each_field_that_picks_where_a_saved_credential_goes() -> None:
+    marked = sorted(
+        f"{entry.name}.{form_field.key}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.credential_route
+    )
+
+    assert marked == [
+        "active-directory.ad_port",
+        "active-directory.ad_use_ssl",
+        "bamboohr.bamboohr_domain",
+        "chatgpt-team.chatgpt_account_id",
+        "chatgpt-team.chatgpt_org_id",
+        "claude-team-invoices.claude_org_id",
+        "claude-team.claude_org_id",
+        "compass.atlassian_cloud_id",
+        "m365.azure_tenant_id",
+        "ms-entra.azure_tenant_id",
+        "zendesk.zendesk_subdomain",
+        "zoom.zoom_account_id",
+    ]
+
+
 def test_the_claude_enterprise_stub_override_stays_out_of_the_form() -> None:
     entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
 

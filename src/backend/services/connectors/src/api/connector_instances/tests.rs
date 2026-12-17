@@ -458,6 +458,55 @@ async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() ->
 }
 
 #[tokio::test]
+async fn an_operator_secret_blocks_its_source_id_in_every_spelling_of_the_tenant_label() -> R {
+    for label in [
+        TENANT_A.to_string().to_uppercase(),
+        TENANT_A.simple().to_string(),
+    ] {
+        let harness = Harness::start(ADMIN_ROLE).await?;
+        harness
+            .stub
+            .put_secret(json!({
+                "apiVersion": "v1", "kind": "Secret",
+                "metadata": {
+                    "name": "insight-jira-shared",
+                    "labels": {
+                        "app.kubernetes.io/part-of": "insight",
+                        "insight.cyberfabric.com/tenant": label
+                    },
+                    "annotations": {
+                        "insight.cyberfabric.com/connector": "jira",
+                        "insight.cyberfabric.com/source-id": "shared"
+                    }
+                },
+                "data": {}
+            }))
+            .await;
+
+        let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+        let (_, _, listed) = harness
+            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+        let (_, _, other_listed) = harness
+            .call(TENANT_B, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+        let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
+
+        assert_eq!(status, StatusCode::CONFLICT, "{label}: {body}");
+        assert!(
+            body.to_string().contains("SOURCE_ID_IN_USE"),
+            "{label}: {body}"
+        );
+        let row = &listed["instances"][0];
+        assert_eq!(row["source_id"], "shared", "{label}: {listed}");
+        assert_eq!(row["read_only"], true, "{label}: {listed}");
+        assert_eq!(other_listed, json!({"instances": []}), "{label}");
+        assert_eq!(other_tenant, StatusCode::CREATED, "{label}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     harness.configured.lock().map_err(|_| "ledger")?.push([
@@ -801,6 +850,69 @@ async fn a_change_keeps_a_catalog_value_that_is_not_text_until_it_names_the_key(
         data["jira_story_points_field_id"],
         base64(b"customfield_10016")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_required_secret_that_is_not_text_counts_as_set_in_a_change_of_another_field() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let binary = base64(&[0xff, 0xfe, 0x00]);
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-jira-example"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "jira-example"
+                }
+            },
+            "data": {
+                "jira_instance_url": base64(b"https://example.atlassian.net"),
+                "jira_email": base64(b"user@example.com"),
+                "jira_api_token": binary,
+            }
+        }))
+        .await;
+    let url = "/v1/connectors/jira/jira-example";
+
+    let (_, _, served) = harness.call(TENANT_A, Method::GET, url, &[], None).await?;
+    let (status, headers, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"display_name": "Renamed"})),
+        )
+        .await?;
+    let (cleared, _, cleared_body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers).unwrap_or_default())],
+            Some(json!({"fields": {"jira_api_token": null}})),
+        )
+        .await?;
+
+    assert_eq!(
+        served["secret_fields"]["jira_api_token"]["set"], true,
+        "{served}"
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        harness.stub.secrets().await[0]["data"]["jira_api_token"],
+        binary
+    );
+    assert_eq!(cleared, StatusCode::BAD_REQUEST, "{cleared_body}");
+    assert_eq!(violations(&cleared_body), ["jira_api_token"]);
     Ok(())
 }
 
