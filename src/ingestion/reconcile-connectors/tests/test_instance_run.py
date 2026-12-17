@@ -540,8 +540,9 @@ kubectl() {
     [
         ('{"token": "dG9rZW4="}', "2", []),
         ("{}", "", ["RESULT 4711 check_failed The required field token has no value."]),
+        ('{"token": ""}', "", ["RESULT 4711 check_failed The required field token has no value."]),
     ],
-    ids=["a-later-read-fails", "field-missing"],
+    ids=["a-later-read-fails", "field-missing", "field-empty"],
 )
 def test_the_required_fields_are_checked_in_the_secret_the_run_read(
     run: Run, source_id: str, data: str, failing_reads: str, results: list[str]

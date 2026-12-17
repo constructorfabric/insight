@@ -48,6 +48,9 @@ def compose(tmp_path: Path, data: dict[str, Any], spec: str) -> subprocess.Compl
         ("page_size", 50, 50),
         ("ratio", "1.5", 1.5),
         ("ratio", "2", 2),
+        ("ratio", "0.5", 0.5),
+        ("ratio", "-0", 0),
+        ("ratio", "1e3", 1000.0),
         ("dry_run", "true", True),
         ("dry_run", "false", False),
         ("lookback", "7", 7),
@@ -69,9 +72,14 @@ def test_a_value_gets_the_type_that_the_spec_declares(tmp_path: Path, key: str, 
     [
         ("page_size", "fifty", "The field page_size needs a whole number."),
         ("page_size", "1.5", "The field page_size needs a whole number."),
-        ("page_size", "", "The field page_size needs a whole number."),
+        ("page_size", "9" * 5000, "The field page_size needs a whole number."),
         ("ratio", "NaN", "The field ratio needs a number."),
         ("ratio", "1,5", "The field ratio needs a number."),
+        ("ratio", "007", "The field ratio needs a number."),
+        ("ratio", "01.5", "The field ratio needs a number."),
+        ("ratio", "1e999", "The field ratio needs a number."),
+        ("ratio", "-1e999", "The field ratio needs a number."),
+        ("ratio", "1" + "0" * 5000, "The field ratio needs a number."),
         ("dry_run", "yes", "The field dry_run needs true or false."),
         ("dry_run", "True", "The field dry_run needs true or false."),
     ],
@@ -81,7 +89,17 @@ def test_a_value_without_the_type_of_the_spec_is_refused_with_its_key_only(
 ) -> None:
     done = compose(tmp_path, {key: value}, SPEC)
 
-    assert (done.returncode, done.stdout.strip()) == (3, reason), f"should refuse {value!r}"
+    assert (done.returncode, done.stdout.strip()) == (3, reason), f"should refuse {value[:20]!r}"
+
+
+def test_an_empty_value_for_a_typed_field_is_absent(tmp_path: Path) -> None:
+    data = {"page_size": "", "ratio": "", "dry_run": "", "lookback": "", "label": "", "org": ""}
+
+    done = compose(tmp_path, data, SPEC)
+
+    assert done.returncode == 0, done.stderr
+    composed = json.loads(done.stdout)
+    assert {key: composed[key] for key in data if key in composed} == {"label": "", "org": ""}
 
 
 @pytest.mark.parametrize("spec", ["", "{}", json.dumps({"connectionSpecification": {"properties": []}})])

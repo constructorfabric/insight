@@ -11,6 +11,7 @@ Exit:   0 on success, 1 on JSON decode error, 3 when a Secret value does not
 
 A Secret value is a string. A string for a direct property of type `integer`,
 `number` or `boolean` gets that type, unless the property also allows `string`.
+An empty string for such a property is an absent value.
 
 The Secret carries connector-specific credentials only. Identity
 (`insight_tenant_id`, `insight_source_id`) and the fields in `--injected-file` are
@@ -20,6 +21,7 @@ the Secret payload.
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -31,7 +33,8 @@ TENANT_FIELD = "insight_tenant_id"
 SOURCE_FIELD = "insight_source_id"
 PLATFORM_FIELDS = frozenset({TENANT_FIELD, SOURCE_FIELD})
 WHOLE_NUMBER = re.compile(r"-?[0-9]+")
-NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+NUMBER = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+CONVERTED_TYPES = frozenset({"integer", "number", "boolean"})
 
 
 class UntypedValue(ValueError):
@@ -56,11 +59,19 @@ def _typed_value(key: str, value: JsonValue, types: frozenset[str]) -> JsonValue
         return value
     if "integer" in types:
         if WHOLE_NUMBER.fullmatch(value):
-            return int(value)
+            try:
+                return int(value)
+            except ValueError:
+                pass
         raise UntypedValue(f"The field {key} needs a whole number.")
     if "number" in types:
         if NUMBER.fullmatch(value):
-            return json.loads(value)
+            try:
+                number = json.loads(value)
+            except ValueError:
+                number = math.inf
+            if math.isfinite(number):
+                return number
         raise UntypedValue(f"The field {key} needs a number.")
     if "boolean" in types:
         if value in ("true", "false"):
@@ -76,7 +87,13 @@ def typed(secret_data: dict[str, JsonValue], spec_answer: str) -> dict[str, Json
         return secret_data
     if not isinstance(fields, dict):
         return secret_data
-    return {key: _typed_value(key, value, _declared_types(fields.get(key))) for key, value in secret_data.items()}
+    converted: dict[str, JsonValue] = {}
+    for key, value in secret_data.items():
+        types = _declared_types(fields.get(key))
+        if value == "" and types & CONVERTED_TYPES and "string" not in types:
+            continue
+        converted[key] = _typed_value(key, value, types)
+    return converted
 
 
 def main() -> int:
