@@ -48,6 +48,14 @@ impl Fields {
         entry: &CatalogEntry,
         raw: &Map<String, Value>,
     ) -> Result<Self, Vec<Violation>> {
+        Self::validate_kept(entry, raw, |_| false)
+    }
+
+    fn validate_kept(
+        entry: &CatalogEntry,
+        raw: &Map<String, Value>,
+        kept: impl Fn(&CatalogField) -> bool,
+    ) -> Result<Self, Vec<Violation>> {
         let mut violations: Vec<Violation> = raw
             .keys()
             .filter(|key| !in_catalog(entry, key))
@@ -60,7 +68,7 @@ impl Fields {
                 Ok(Some(value)) => {
                     fields.insert(field.key.clone(), value);
                 }
-                Ok(None) if field.required => {
+                Ok(None) if field.required && !kept(field) => {
                     violations.push(Violation::new(field.key.clone(), REQUIRED));
                 }
                 Ok(None) => {}
@@ -116,6 +124,10 @@ impl StoredData {
         std::str::from_utf8(self.0.get(key)?).ok()
     }
 
+    fn is_set(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|value| !value.is_empty())
+    }
+
     pub(crate) fn plain_fields(&self, entry: &CatalogEntry) -> BTreeMap<String, Value> {
         entry
             .fields
@@ -130,13 +142,7 @@ impl StoredData {
             .fields
             .iter()
             .filter(|field| field.secret)
-            .map(|field| {
-                let set = self
-                    .0
-                    .get(&field.key)
-                    .is_some_and(|value| !value.is_empty());
-                (field.key.clone(), set)
-            })
+            .map(|field| (field.key.clone(), self.is_set(&field.key)))
             .collect()
     }
 
@@ -168,7 +174,19 @@ impl StoredData {
             .collect()
     }
 
-    pub(crate) fn apply_merge_patch(
+    // INVARIANT: a GET serves a secret with bytes that are not UTF-8 text as set, so a
+    // change of another field keeps it and does not ask for it.
+    pub(crate) fn validate_patch(
+        &self,
+        entry: &CatalogEntry,
+        patch: &Map<String, Value>,
+    ) -> Result<Fields, Vec<Violation>> {
+        Fields::validate_kept(entry, &self.apply_merge_patch(entry, patch), |field| {
+            field.secret && !patch.contains_key(&field.key) && self.is_set(&field.key)
+        })
+    }
+
+    fn apply_merge_patch(
         &self,
         entry: &CatalogEntry,
         patch: &Map<String, Value>,

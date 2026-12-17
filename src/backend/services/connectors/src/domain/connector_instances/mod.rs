@@ -162,7 +162,7 @@ pub(crate) async fn update(
             .as_deref()
             .unwrap_or(&stored.display_name),
     );
-    let fields = Fields::validate(entry, &stored.data.apply_merge_patch(entry, &patch.fields));
+    let fields = stored.data.validate_patch(entry, &patch.fields);
     let send_again = stored.data.secrets_to_send_again(entry, &patch.fields);
     let (Some(display_name), Ok(fields), true) = (&display_name, &fields, send_again.is_empty())
     else {
