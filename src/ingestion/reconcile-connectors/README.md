@@ -192,6 +192,14 @@ config. Airbyte checks a config only before the instance has a connection and
 when its config hash changed. The check stops after 5 minutes. The check runs
 before the instance lock, because it changes nothing.
 
+All tenants share one source definition for each connector and the ClickHouse
+destination. A run that finds no definition takes the lock
+`#definition/<connector>` and looks again before it creates one. The run
+resolves the destination under the lock `#destination/<name>`. These locks use
+the lease of the instance lock, with a key that names no tenant. A run takes
+such a lock under no lock or under the instance lock, and takes no other lock
+while it holds it.
+
 Under the lock, the run reads the Secret again. When the `resourceVersion`
 changed, the run stops without a result. A run that does not get the lock in
 60 seconds also stops without a result. Otherwise the run writes one result

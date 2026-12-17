@@ -578,7 +578,7 @@ def test_a_definition_this_release_cannot_publish_is_told_apart_from_a_failed_ai
     ab_get_definition_description() {{ {read}; }}
     ab_builder_find_by_definition() {{ printf example-builder; }}
     ab_builder_update_active_manifest() {{ :; }}
-    reconcile_definitions example-connector {version} nocode {shlex.quote(str(tmp_path))}
+    reconcile_definitions example-workspace example-connector {version} nocode {shlex.quote(str(tmp_path))}
     """
     env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
 

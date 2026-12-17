@@ -152,7 +152,8 @@ reconcile_resolve_destination_id() {
       return 1
     fi
 
-    dest_id="$(ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || {
+    dest_id="$(reconcile_with_object_lock "destination/${dest_name}" \
+      ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || {
       reconcile__log ERROR "${subject}" "ab_ensure_destination failed for ${dest_name}"
       return 1
     }
@@ -563,8 +564,10 @@ for s in json.load(sys.stdin):
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_definitions <connector_name> <target_version> <type> <connector_dir> [<cdk_image>]
-# diff-definition-version algorithm. Idempotent.
+# reconcile_definitions <workspace_id> <connector_name> <target_version> <type> <connector_dir> [<cdk_image>]
+# diff-definition-version algorithm. Idempotent. A run that finds no
+# definition looks again under the lock of `definition/<connector_name>`, so
+# two runs at once do not both create it.
 #
 # Per ADR-0015: target_version is strict semver MAJOR.MINOR.PATCH.
 # Validation is delegated to python/classify_bump.py — non-semver target
@@ -592,7 +595,7 @@ for s in json.load(sys.stdin):
 # connector: its version is not semver or its connector.yaml is missing.
 # ---------------------------------------------------------------------------
 reconcile_definitions() {
-  local connector_name="$1" target_version="$2" type="$3" connector_dir="${4:-}" cdk_image="${5:-}"
+  local workspace_id="$1" connector_name="$2" target_version="$3" type="$4" connector_dir="${5:-}" cdk_image="${6:-}"
   local definition_id current_value action manifest_path bump_kind
   local rc=0
 
@@ -620,9 +623,11 @@ reconcile_definitions() {
   bump_kind="none"
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-definition-version:p1:inst-ddv-if-none
-  local workspace_id
-  workspace_id="$(ab_workspace_id)"
   definition_id="$(reconcile_find_custom_definition_id "${workspace_id}" "${connector_name}")"
+  if [[ -z "${definition_id}" && "${RECONCILE_DRY_RUN:-0}" -eq 0 && -z "${_RECONCILE_DEFINITION_LOCKED:-}" ]]; then
+    _RECONCILE_DEFINITION_LOCKED=1 reconcile_with_object_lock "definition/${connector_name}" reconcile_definitions "$@"
+    return
+  fi
 
   if [[ -z "${definition_id}" ]]; then
     if [[ "${type}" == "nocode" ]]; then
@@ -1682,7 +1687,8 @@ _reconcile_one_connector() {
 
   # Layer 1 — definition
   local def_result def_id def_action def_bump_kind def_rc=0
-  def_result="$(reconcile_definitions "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")" || def_rc=$?
+  def_result="$(reconcile_definitions "${workspace_id}" "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")" \
+    || def_rc=$?
   if [[ "${def_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile connector definition"
     [[ "${def_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "This version of Insight cannot run this connector. Ask your operator."
@@ -2081,6 +2087,29 @@ reconcile__check_needed() {
 # ---------------------------------------------------------------------------
 RECONCILE_LOCK_REPLY_SECS=90
 reconcile_lock_instance() {
+  _reconcile_lock --connector "$1" --source-id "$2" || return
+  [[ -z "${_RECONCILE_LOCK_SESSION:-}" ]] || export RECONCILE_INSTANCE_LOCK_SESSION="${_RECONCILE_LOCK_SESSION}"
+}
+
+# reconcile_with_object_lock <object> <command> [args...]
+# Runs <command> under the lock of <object>, which every tenant shares, for
+# example `definition/<connector>`. Returns 3 when the lock stayed busy, 1 when
+# it failed, else the status of <command>. The body runs in a subshell, so the
+# lease does not replace a held instance lock.
+# INVARIANT: lock order. A run takes an object lock only under no lock or under
+# the instance lock, and takes no other lock while it holds an object lock.
+reconcile_with_object_lock() (
+  local object="$1" rc=0
+  shift
+  _reconcile_lock --object "${object}" || return
+  "$@" || rc=$?
+  reconcile_unlock_instance
+  return "${rc}"
+)
+
+# _reconcile_lock <schedule_lock.py hold arguments...>
+_reconcile_lock() {
+  _RECONCILE_LOCK_SESSION=""
   [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
   local fifos reply_fd reply=""
   fifos="$(mktemp -d -t insight-lock.XXXXXX)" || return 1
@@ -2088,8 +2117,7 @@ reconcile_lock_instance() {
     rm -rf "${fifos}"
     return 1
   fi
-  python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold --connector "$1" --source-id "$2" \
-    <"${fifos}/in" >"${fifos}/out" &
+  python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold "$@" <"${fifos}/in" >"${fifos}/out" &
   _RECONCILE_LOCK_PID=$!
   # INVARIANT: open "in" first, as the child does. A FIFO open waits until the
   # other end opens, so another order blocks both processes.
@@ -2099,7 +2127,7 @@ reconcile_lock_instance() {
   IFS= read -r -t "${RECONCILE_LOCK_REPLY_SECS}" reply <&"${reply_fd}" || true
   exec {reply_fd}<&-
   if [[ "${reply}" == "held "* ]]; then
-    export RECONCILE_INSTANCE_LOCK_SESSION="${reply#held }"
+    _RECONCILE_LOCK_SESSION="${reply#held }"
     return 0
   fi
   if [[ -z "${reply}" ]]; then

@@ -16,12 +16,21 @@ PARENT_SESSION_ENV = "RECONCILE_INSTANCE_LOCK_SESSION"
 BUSY_EXIT = 3
 
 
+def instance_key(tenant: bytes, connector: str, source_id: str) -> str:
+    # INVARIANT: the connectors service lock::key builds the same key.
+    return f"{UUID(bytes=tenant)}/{connector}/{source_id}"
+
+
+def object_key(name: str) -> str:
+    """The key of an object that every tenant shares, such as `definition/<connector>`."""
+    return f"#{name}"
+
+
 @contextmanager
 def instance_lock(
     connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, parent_session: str | None = None
 ) -> Iterator[None]:
-    # INVARIANT: the connectors service lock::key builds the same key.
-    key = f"{UUID(bytes=tenant)}/{connector}/{source_id}"
+    key = instance_key(tenant, connector, source_id)
     if parent_session and _holder(connection, key) == parent_session:
         yield
         return
@@ -58,11 +67,11 @@ def schedule_lock(connection: pymysql.Connection, key: str) -> Iterator[None]:
                 print(f"schedule lock release failed: {type(error).__name__}", file=sys.stderr)
 
 
-def hold(env: Mapping[str, str], connector: str, source_id: str) -> int:
-    """Hold the instance lock until stdin ends. Prints `held <session>` or `busy`."""
+def hold(env: Mapping[str, str], key: str) -> int:
+    """Hold the lock of <key> until stdin ends. Prints `held <session>` or `busy`."""
     with connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
         try:
-            with instance_lock(connection, install_tenant(env), connector, source_id):
+            with schedule_lock(connection, key):
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT CONNECTION_ID()")
                     session = cursor.fetchall()[0][0]
@@ -77,11 +86,17 @@ def hold(env: Mapping[str, str], connector: str, source_id: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("hold",))
-    parser.add_argument("--connector", required=True)
-    parser.add_argument("--source-id", required=True)
+    held = parser.add_mutually_exclusive_group(required=True)
+    held.add_argument("--connector")
+    held.add_argument("--object")
+    parser.add_argument("--source-id")
     args = parser.parse_args()
+    if args.connector is not None and args.source_id is None:
+        parser.error("--connector requires --source-id")
     try:
-        return hold(os.environ, args.connector, args.source_id)
+        if args.object is not None:
+            return hold(os.environ, object_key(args.object))
+        return hold(os.environ, instance_key(install_tenant(os.environ), args.connector, args.source_id))
     except (KeyError, OSError, ValueError, pymysql.MySQLError) as error:
         print(f"The instance lock lease failed: {type(error).__name__}", file=sys.stderr)
         return 1
