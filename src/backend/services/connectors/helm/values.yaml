@@ -57,7 +57,6 @@ suspendedTenants: []
 # Offer the mock connector in the catalog. Turn it on only for development.
 showMockConnector: false
 
-
 # Redpanda topic of the audit events. Empty brokers turn the producer off.
 audit:
   brokers: ""
