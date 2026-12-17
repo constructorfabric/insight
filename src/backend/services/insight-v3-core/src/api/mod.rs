@@ -135,6 +135,8 @@ pub(crate) struct AppState {
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
     scoring_window_days: u32,
+    #[cfg(test)]
+    test_bearer: std::sync::Mutex<Option<&'static str>>,
 }
 
 #[derive(Debug)]
@@ -252,6 +254,8 @@ impl AppState {
             preset_scores: std::sync::Mutex::new(None),
             scoring_today: std::sync::Mutex::new(None),
             scoring_window_days: crate::domain::scoring::DEFAULT_WINDOW_DAYS,
+            #[cfg(test)]
+            test_bearer: std::sync::Mutex::new(None),
         }
     }
 
@@ -270,6 +274,23 @@ impl AppState {
 
     pub(crate) fn scoring_window_days(&self) -> u32 {
         self.scoring_window_days
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_bearer(self, token: &'static str) -> Self {
+        *self
+            .test_bearer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_bearer(&self) -> Option<&'static str> {
+        *self
+            .test_bearer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {

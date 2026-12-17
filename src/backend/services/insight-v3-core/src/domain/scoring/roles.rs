@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::calculate::{Report, score};
-use super::{Formula, InputPerson};
+use super::calculate::{Report, ScoreError, score};
+use super::{Formula, InputPerson, NoValue};
 
 const MAX_REGEX: usize = 200;
 
@@ -17,6 +17,8 @@ pub(crate) enum RuleError {
     InvalidRegex { case: usize },
     #[error("case {case} is empty")]
     EmptyRegex { case: usize },
+    #[error(transparent)]
+    Score(#[from] ScoreError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,7 +328,8 @@ pub(crate) fn score_assigned_roles(
     prior: &HashMap<Uuid, Vec<InputPerson>>,
     rows: &[PersonRole],
     fresh: &HashSet<(String, Uuid)>,
-) -> Vec<RoleScore> {
+    resolved: &HashMap<Uuid, HashMap<String, NoValue>>,
+) -> Result<Vec<RoleScore>, ScoreError> {
     let mut scored = Vec::new();
     for (role_id, formula) in roles {
         let Some(formula) = formula else {
@@ -341,12 +344,15 @@ pub(crate) fn score_assigned_roles(
                 blocked.insert(person.clone());
             }
         }
+        let Some(role_rules) = resolved.get(role_id) else {
+            return Err(ScoreError::MissingRoleRules(role_id.to_string()));
+        };
         scored.push(RoleScore {
             role_id: *role_id,
-            report: score(formula, &now, &earlier, &blocked),
+            report: score(formula, &now, &earlier, &blocked, role_rules)?,
         });
     }
-    scored
+    Ok(scored)
 }
 
 fn in_peers(people: &[InputPerson], peers: &HashSet<String>) -> Vec<InputPerson> {

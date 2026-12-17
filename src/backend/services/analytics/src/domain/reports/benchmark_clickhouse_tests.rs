@@ -18,7 +18,7 @@ use super::query::ClickHouseReportQueryRunner;
 use super::telemetry::ReportTelemetry;
 use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, CustomObservationSql, MetricFormat, MetricInput,
-    MetricInputRole, ObservationSource, RatioDenominatorAggregation,
+    MetricInputRole, MissingNumerator, ObservationSource, RatioDenominatorAggregation,
 };
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
@@ -276,6 +276,7 @@ fn apply_synthetic_observations(
                 denominator: value,
                 scale: 100.0,
                 denominator_aggregation: RatioDenominatorAggregation::Sum,
+                missing_numerator: MissingNumerator::Null,
             },
             2 => ComputationSpec::Median { value },
             3 => ComputationSpec::Percentile { value, q: 0.75 },
