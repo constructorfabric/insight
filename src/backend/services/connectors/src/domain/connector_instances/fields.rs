@@ -201,7 +201,7 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
     }
     check_length(field, text.chars().count())?;
     if let Some(pattern) = &field.pattern {
-        let matches = regex::Regex::new(pattern).is_ok_and(|pattern| pattern.is_match(text));
+        let matches = whole_value(pattern).is_ok_and(|pattern| pattern.is_match(text));
         if !matches {
             return Err(PATTERN.to_owned());
         }
@@ -213,6 +213,12 @@ fn check_text(field: &CatalogField, text: &str) -> Result<(), String> {
         network::check(kind, text)?;
     }
     Ok(())
+}
+
+// INVARIANT: the browser reads a catalog pattern as an HTML `pattern`
+// attribute, which must match the whole value.
+fn whole_value(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::Regex::new(&format!("^(?:{pattern})$"))
 }
 
 fn check_number(field: &CatalogField, number: i64) -> Result<(), String> {

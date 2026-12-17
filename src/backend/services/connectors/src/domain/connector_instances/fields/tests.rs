@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::{Fields, StoredData};
+use super::{Fields, StoredData, whole_value};
 use crate::domain::connector_catalog::{CatalogEntry, load};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -39,6 +39,7 @@ fn entry() -> Result<CatalogEntry, serde_json::Error> {
                   json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
             field("example_label", "string", false, json!({"min_length": 2, "max_length": 5})),
             field("example_filter", "string", false, json!({})),
+            field("example_code", "string", false, json!({"pattern": "[0-9]{3}|x"})),
             field("example_mirrors", "array", false,
                   json!({"items": "string", "network": "url"})),
         ]
@@ -291,13 +292,31 @@ fn a_merge_patch_cannot_clear_a_required_secret_or_name_an_unknown_key() -> R {
 }
 
 #[test]
+fn a_pattern_must_match_the_whole_value_as_in_the_browser() -> R {
+    for (value, accepted) in [
+        ("123", true),
+        ("x", true),
+        ("a123", false),
+        ("1234", false),
+        ("123\n", false),
+        ("xx", false),
+    ] {
+        let mut raw = complete();
+        raw.insert("example_code".to_owned(), json!(value));
+
+        let expected: &[&str] = if accepted { &[] } else { &["example_code"] };
+        assert_eq!(problems(&raw)?, expected, "{value:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn every_pattern_of_the_catalog_can_be_checked() -> R {
     let catalog = load(true)?;
     for entry in &catalog.connectors {
         for field in &entry.fields {
             if let Some(pattern) = &field.pattern {
-                regex::Regex::new(pattern)
-                    .map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
+                whole_value(pattern).map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
             }
         }
     }
