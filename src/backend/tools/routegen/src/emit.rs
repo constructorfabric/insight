@@ -569,7 +569,11 @@ fn emit_api_location_block(
         Authentication::Session | Authentication::ApiToken => {
             c.push_str("            proxy_set_header Host $host;\n");
         }
-        Authentication::Bearer => c.push_str("            proxy_set_header Host localhost;\n"),
+        Authentication::Bearer => {
+            c.push_str("            proxy_set_header Host localhost;\n");
+            // SAFETY: the MCP token audience is per Host; the service compares it with this value.
+            c.push_str("            proxy_set_header X-Forwarded-Host $host;\n");
+        }
     }
     if route.websocket {
         c.push_str("            proxy_set_header Upgrade $http_upgrade;\n");

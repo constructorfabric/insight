@@ -13,7 +13,7 @@ async fn a_token_issued_for_this_server_by_an_administrator_is_accepted() {
 
     let token = issuer.sign(&issuer.claims());
 
-    assert!(issuer.verifier().verify(&token).await.is_ok());
+    assert!(issuer.verifier().verify(&token, "").await.is_ok());
 
     issuer.stop();
 }
@@ -26,7 +26,7 @@ async fn a_token_minted_for_another_resource_is_refused() {
     claims["aud"] = json!(format!("{}/mcp", issuer.origin));
     let token = issuer.sign(&claims);
 
-    let Err(failure) = issuer.verifier().verify(&token).await else {
+    let Err(failure) = issuer.verifier().verify(&token, "").await else {
         panic!("a token for the read-only server does not open this one");
     };
     assert!(matches!(failure, AuthFailure::Unauthorized), "{failure:?}");
@@ -42,7 +42,7 @@ async fn a_token_carrying_only_the_read_only_scope_is_refused() {
     claims["scope"] = json!("openid mcp:query");
     let token = issuer.sign(&claims);
 
-    let Err(failure) = issuer.verifier().verify(&token).await else {
+    let Err(failure) = issuer.verifier().verify(&token, "").await else {
         panic!("the read-only scope does not authorize authoring");
     };
     assert!(
@@ -61,7 +61,7 @@ async fn a_token_whose_roles_do_not_include_admin_is_refused() {
     claims["roles"] = json!("user");
     let token = issuer.sign(&claims);
 
-    let Err(failure) = issuer.verifier().verify(&token).await else {
+    let Err(failure) = issuer.verifier().verify(&token, "").await else {
         panic!("the custom surfaces are administrator-only");
     };
     assert!(
@@ -80,7 +80,7 @@ async fn a_token_for_a_service_rather_than_a_person_is_refused() {
     claims["sub_type"] = json!("service");
     let token = issuer.sign(&claims);
 
-    let Err(failure) = issuer.verifier().verify(&token).await else {
+    let Err(failure) = issuer.verifier().verify(&token, "").await else {
         panic!("an MCP grant belongs to a person, not a service");
     };
     assert!(
@@ -100,7 +100,7 @@ async fn a_token_from_a_personal_api_token_of_an_administrator_is_accepted() {
     let token = issuer.sign(&claims);
 
     assert!(
-        issuer.verifier().verify(&token).await.is_ok(),
+        issuer.verifier().verify(&token, "").await.is_ok(),
         "a personal API token acts as its owner"
     );
 
@@ -122,7 +122,7 @@ async fn only_a_personal_token_holding_the_data_write_scope_writes_data() {
         claims["scope"] = json!(scope);
         let token = issuer.sign(&claims);
 
-        let verified = issuer.verifier().verify(&token).await;
+        let verified = issuer.verifier().verify(&token, "").await;
 
         assert_eq!(
             verified.map(|claims| claims.may_write_data()).ok(),
@@ -148,7 +148,7 @@ async fn an_expired_token_is_refused() {
     claims["exp"] = json!(now - 600);
     let token = issuer.sign(&claims);
 
-    let Err(failure) = issuer.verifier().verify(&token).await else {
+    let Err(failure) = issuer.verifier().verify(&token, "").await else {
         panic!("an expired token is not a credential");
     };
     assert!(matches!(failure, AuthFailure::Unauthorized), "{failure:?}");
@@ -164,7 +164,7 @@ async fn a_token_from_another_issuer_is_refused() {
     claims["iss"] = json!("https://elsewhere.example.invalid");
     let token = issuer.sign(&claims);
 
-    let Err(failure) = issuer.verifier().verify(&token).await else {
+    let Err(failure) = issuer.verifier().verify(&token, "").await else {
         panic!("only this gateway issues tokens this server accepts");
     };
     assert!(matches!(failure, AuthFailure::Unauthorized), "{failure:?}");
@@ -176,7 +176,7 @@ async fn a_token_from_another_issuer_is_refused() {
 async fn a_token_that_is_not_a_token_at_all_is_refused() {
     let issuer = Issuer::start().await;
 
-    let Err(failure) = issuer.verifier().verify("not-a-token").await else {
+    let Err(failure) = issuer.verifier().verify("not-a-token", "").await else {
         panic!("an unparseable bearer is not a credential");
     };
     assert!(matches!(failure, AuthFailure::Unauthorized), "{failure:?}");
@@ -214,7 +214,7 @@ fn a_challenge_names_this_server_s_own_metadata_document_and_scope() {
         panic!("a plain https origin is a valid public URL");
     };
 
-    let response = verifier.challenge(StatusCode::UNAUTHORIZED, "invalid_token");
+    let response = verifier.challenge(StatusCode::UNAUTHORIZED, "invalid_token", "");
 
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let Some(header) = response
@@ -246,7 +246,10 @@ fn the_keys_can_be_fetched_from_somewhere_the_advertised_origin_is_not() {
         verifier.inner.jwks_url,
         "http://gateway:8080/.well-known/jwks.json"
     );
-    assert_eq!(verifier.inner.audience, "http://localhost:8080/mcp/v3");
+    assert_eq!(
+        verifier.audience_on("").as_deref(),
+        Some("http://localhost:8080/mcp/v3")
+    );
     assert_eq!(verifier.inner.issuer, "http://localhost:8080");
 }
 
@@ -280,4 +283,29 @@ fn decode_errors_split_backend_outage_from_bad_tokens() {
             super::AuthFailure::Unauthorized
         ));
     }
+}
+
+#[tokio::test]
+async fn a_token_serves_only_the_host_its_audience_names() {
+    let issuer = Issuer::start().await;
+    let verifier = issuer.verifier();
+    let mut claims = issuer.claims();
+    claims["aud"] = json!(verifier.audience_on("tenant-a.example"));
+    let token = issuer.sign(&claims);
+    let cases = [
+        ("tenant-a.example", true),
+        ("TENANT-A.example.", true),
+        ("tenant-b.example", false),
+        ("", false),
+    ];
+
+    for (host, accepted) in cases {
+        assert_eq!(
+            verifier.verify(&token, host).await.is_ok(),
+            accepted,
+            "host {host:?}"
+        );
+    }
+
+    issuer.stop();
 }

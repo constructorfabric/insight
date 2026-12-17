@@ -2,7 +2,8 @@ use std::error::Error;
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::http::StatusCode;
+use axum::http::header::HOST;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum_extra::extract::cookie::{Cookie, CookieJar};
 use secrecy::SecretString;
 use uuid::Uuid;
@@ -43,13 +44,16 @@ fn host(
 async fn me_body(
     state: &std::sync::Arc<crate::api::AppState>,
     tenant: Uuid,
+    request_host: &'static str,
 ) -> Result<serde_json::Value, Box<dyn Error>> {
     let issuer = format!("https://{tenant}/kc/realms/{tenant}");
     let session =
         seed_session_with_jwt(&state.sessions, tenant, Uuid::now_v7(), &issuer, "sub", "").await?;
     let jar = CookieJar::new().add(Cookie::new(COOKIE_NAME, session.token));
 
-    let response = me(Extension(state.clone()), jar).await;
+    let mut headers = HeaderMap::new();
+    headers.insert(HOST, HeaderValue::from_static(request_host));
+    let response = me(Extension(state.clone()), jar, headers).await;
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = to_bytes(response.into_body(), BODY_LIMIT_BYTES).await?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -81,9 +85,9 @@ async fn each_tenant_session_gets_its_own_title_and_nav_and_never_the_other() ->
         .insert(HOST_C.to_owned(), host(c, HOST_C, None, None));
     let state = state(cfg).await?;
 
-    let body_a = me_body(&state, a).await?;
-    let body_b = me_body(&state, b).await?;
-    let body_c = me_body(&state, c).await?;
+    let body_a = me_body(&state, a, HOST_A).await?;
+    let body_b = me_body(&state, b, HOST_B).await?;
+    let body_c = me_body(&state, c, HOST_C).await?;
 
     assert_eq!(body_a["tenant_id"], a.to_string());
     assert_eq!(body_a["tenant_display_name"], "Example A");
