@@ -160,7 +160,7 @@ So connector Secrets live in their own namespace, `<namespace>-connector-secrets
 
 | ServiceAccount | Secrets in `connector-secrets` | Secrets in the app namespace |
 |---|---|---|
-| connectors service | get, list, watch, create, update, patch, delete | none (only the Airbyte reader Secret, as today) |
+| connectors service | list, create, update, delete | none (only the Airbyte reader Secret, as today) |
 | reconcile | get, list | as today |
 
 ### 5.4 Reconcile with many tenants
