@@ -1,8 +1,6 @@
-# Tenant configs with real credentials (only .yaml.example is tracked)
 connections/*.yaml
 !connections/*.yaml.example
 
-# Generated schemas and catalogs (can be regenerated)
 connectors/**/schemas/
 # A CDK connector's schemas/ is not generated: the source package reads it at
 # discover time, so it has to ship with the code.
@@ -10,10 +8,9 @@ connectors/**/schemas/
 connectors/**/configured_catalog.json
 connectors/**/state.json
 
-# Legacy: per-tenant CronWorkflow dirs were generated locally by the
-# now-removed sync-flows.sh. Reconcile applies CronWorkflows in-cluster, so
-# nothing writes these anymore; pattern kept so any stale local dirs stay
-# ignored. (workflows/onetime/*.tpl are tracked and unaffected.)
+# Reconcile applies CronWorkflows in-cluster, so nothing writes these; the
+# pattern keeps any stale local dirs ignored. (workflows/onetime/*.tpl are
+# tracked and unaffected.)
 workflows/*/
 !workflows/templates/
 !workflows/schedules/

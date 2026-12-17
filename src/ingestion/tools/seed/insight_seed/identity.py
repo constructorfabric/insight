@@ -430,9 +430,7 @@ def run() -> None:
 
     # The second tenant's population, seeded by the SAME functions rather than
     # by a variant of them: every row they write is already tenant-scoped, so
-    # running them again under a different tenant is the whole difference. A
-    # per-person tenant field would have had to thread through five writers and
-    # every generator, to express one row.
+    # running them again under a different tenant is the whole difference.
     #
     # Off on a cluster stand: a second tenant makes identity-resolution's
     # scheduled projection abort on its tenant-mismatch guard, and the suite

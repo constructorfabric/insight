@@ -21,10 +21,6 @@ _SWEEP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _SWEEP_PY_DIR="$(cd "${_SWEEP_LIB_DIR}/../python" && pwd)"
 _SWEEP_SCRIPTS_DIR="$(cd "${_SWEEP_LIB_DIR}/../../scripts" && pwd)"
 
-# ---------------------------------------------------------------------------
-# sweep_run
-# Records this tick's syncs and configured set. Always returns 0.
-# ---------------------------------------------------------------------------
 sweep_run() {
   if [[ "${RECONCILE_DRY_RUN:-}" == "1" ]]; then
     log_line INFO "sweep: dry run, recording nothing"
@@ -79,8 +75,6 @@ sweep_run() {
   return 0
 }
 
-# ---------------------------------------------------------------------------
-# sweep__build_work <tick_id> <connections_json>
 # Emits the JSON the sweep reads on stdin:
 #   {"tick_id": "...",
 #    "connectors":  [{"name": ..., "tenant_id": ..., "source_id": ...,
@@ -105,7 +99,6 @@ sweep_run() {
 # connection id rather than dropped. It is configured — which is the first thing
 # the page answers — and simply has nothing to read yet; dropping it would make
 # "configured and never ran" a state the page could not show.
-# ---------------------------------------------------------------------------
 sweep__build_work() {
   local tick_id="$1"
   local connections="$2"
@@ -189,8 +182,6 @@ sweep__build_work() {
        (if $c != "" then {connection_id: $c} else {} end)')")
   done < <(printf '%s\n' "${plan_tsv}" | tr '\t' '\037')
 
-  # `jq -s` slurps the stream into an array, so the objects never have to be
-  # joined by hand — no separator to get wrong and no `IFS` to reassign.
   local connectors_json='[]' descriptors_json='[]'
   if (( ${#entries[@]} > 0 )); then
     connectors_json="$(printf '%s\n' "${entries[@]}" | jq -sc '.')"

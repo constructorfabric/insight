@@ -32,7 +32,6 @@ from dataclasses import dataclass, field, replace
 
 from . import config
 
-# ─── Fixed UUIDs ────────────────────────────────────────────────────────
 # The dev lead's UUID matches the value the original dev-compose.sh seed
 # inserts, so re-runs across both scripts converge on the same row.
 # Default tenant for the demo organisation. Mirrors TENANT_DEFAULT_ID in
@@ -89,9 +88,6 @@ _TEAM_INDEX: dict[str, int] = {"development": 1, "sales": 2, "hr": 3, "support":
 def _ic_uuid(team_id: int, n: int) -> str:
     """Build the IC UUID for the n-th IC on the given team."""
     return f"bbbbbbbb-0000-0000-0000-0000000{team_id}000{n}"
-
-
-# ─── Person model ────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -185,9 +181,6 @@ def _name_at(index: int) -> tuple[str, str]:
     )
 
 
-# ─── Team profile ────────────────────────────────────────────────────────
-
-
 @dataclass(frozen=True)
 class TeamProfile:
     name: str
@@ -201,7 +194,7 @@ TEAM_PROFILES: dict[str, TeamProfile] = {
     "development": TeamProfile(
         name="development",
         weights={
-            "github": 1.5,  # heavy
+            "github": 1.5,
             "jira": 0.8,
             "slack": 0.8,
             "m365": 0.6,

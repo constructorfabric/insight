@@ -28,7 +28,6 @@ done
 
 echo "Building ${IMAGE_NAME}..."
 if [[ -n "$PLATFORM" ]]; then
-  # buildx for cross-arch builds (e.g. amd64 image from Apple Silicon)
   if [[ "$PUSH" -eq 1 ]]; then
     docker buildx build --platform "$PLATFORM" -t "$IMAGE_NAME" \
       -f "$SCRIPT_DIR/Dockerfile" "$INGESTION_DIR" --push
@@ -42,7 +41,6 @@ else
   docker build -t "$IMAGE_NAME" -f "$SCRIPT_DIR/Dockerfile" "$INGESTION_DIR"
 fi
 
-# Load into Kind cluster if running locally
 if command -v kind &>/dev/null && kind get clusters 2>/dev/null | grep -q "^insight$"; then
   echo "Loading into Kind cluster..."
   kind load docker-image "$IMAGE_NAME" --name insight

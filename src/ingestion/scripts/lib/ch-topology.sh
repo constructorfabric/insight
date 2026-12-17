@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the declared ClickHouse topology means for the DDL this deploy emits,
-# and whether the server can serve it at all (epic #2010).
+# and whether the server can serve it at all.
 #
 # One decision reaches the shell as CLICKHOUSE_CLUSTER_MODE /
 # CLICKHOUSE_CLUSTER_NAME, and three things follow from it: a `CREATE DATABASE`
@@ -32,7 +32,6 @@
 # and CLICKHOUSE_PROVISION_ACCESS (unset or true -> roles and users are
 # provisioned here).
 
-# Idempotent source guard.
 [[ -n "${__CH_TOPOLOGY_SH:-}" ]] && return 0
 __CH_TOPOLOGY_SH=1
 
@@ -126,8 +125,6 @@ ch_replicated_prefix() {
 CH_TOPOLOGY_MARKER='/*@@REPLICATED@@*/'
 CH_ON_CLUSTER_MARKER='/*@@ON_CLUSTER@@*/'
 
-# Expand both markers in a SQL file read from stdin.
-#
 # INVARIANT: a Replicated database replays DDL on every replica but does not
 # replicate rows — only the table engine does. A migration whose engine stays
 # the plain family therefore stands on every replica holding different data.

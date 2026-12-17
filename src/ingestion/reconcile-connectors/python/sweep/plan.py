@@ -225,7 +225,6 @@ def records_reported(entry: Mapping[str, Any]) -> int | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, str):
-        # A count the listing sent as text is still a count.
         try:
             value = int(value)
         except ValueError:

@@ -56,8 +56,8 @@ source "$SCRIPT_DIR/lib/ch-topology.sh"
 # The app database holds gold and is named by the operator; the rest are fixed.
 # `staging` and `silver` are the dbt layers, `identity` the resolver's inputs
 # and its persons mirror, `config` the operator-authored mappings dbt reads as
-# sources, `presentation` the writable namespace for saved results (#1964),
-# `product_usage` adoption events (#2573), `ingestion_history` what the sweep
+# sources, `presentation` the writable namespace for saved results,
+# `product_usage` adoption events, `ingestion_history` what the sweep
 # copies out of the data mover, `insight_datasets` the record tables
 # insight-v3-core declares a dataset into, `dbt_test__audit` the failing rows
 # a `store_failures` test keeps.
@@ -100,7 +100,7 @@ provision_access() {
     bash "$SCRIPT_DIR/bootstrap-db/provision-sync-access.sh"
   fi
 
-  # Gated like the MCP reader below (#3558): `insight_v3_ro` reads every table,
+  # Gated like the MCP reader below: `insight_v3_ro` reads every table,
   # and an installation that never runs the custom assistant has no use for a
   # role that can.
   if [[ "${INSIGHT_V3_CORE_ENABLED:-false}" == "true" ]]; then

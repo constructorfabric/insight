@@ -3,9 +3,8 @@
 # applies DDL against the EXTERNAL ClickHouse over its HTTP interface.
 #
 # ClickHouse is always external (both clusters install the L2 infra as
-# separate releases via `make deploy` — the umbrella stopped bundling CH in
-# #1428), so there is no in-cluster pod to `kubectl exec` into. HTTP is the
-# only path.
+# separate releases via `make deploy`), so there is no in-cluster pod to
+# `kubectl exec` into. HTTP is the only path.
 #
 # Sourced by apply-ch-migrations.sh, lib/ch-topology.sh and the bootstrap-db
 # access-provisioning scripts.
@@ -33,7 +32,6 @@
 #                            settings below; unset or false -> the request is
 #                            exactly the standalone one.
 
-# Idempotent source guard.
 [[ -n "${__CH_EXEC_SH:-}" ]] && return 0
 __CH_EXEC_SH=1
 

@@ -1,20 +1,13 @@
 #!/usr/bin/env bash
-# ---------------------------------------------------------------------------
 # Shared helpers that resolve per-connector identity fields from the
 # declarative inputs (descriptor.yaml on disk + K8s Secret annotations)
 # without any dependency on reconcile.sh internals. Sourced by both
-# reconcile.sh and adopt.sh — previously these lived in reconcile.sh and
-# adopt.sh relied on the implicit fact that reconcile.sh sourced adopt.sh
-# first then continued running past the function definitions. That
-# created a circular dependency that broke if adopt.sh was sourced
-# standalone or if the load order changed; extracting the helpers makes
-# the dependency explicit and removes the cycle.
+# reconcile.sh and adopt.sh.
 #
 # Function naming: kept as `reconcile_compute_*` so existing call sites
 # (and `@cpt-*` markers in adopt.sh/reconcile.sh) stay valid; the prefix
 # refers to *what* the helpers compute, not to the library that hosts
 # them.
-# ---------------------------------------------------------------------------
 
 # NOTE: this file is sourced; no top-level `set -euo pipefail`.
 
@@ -31,15 +24,12 @@ _CN_PY_DIR="$(cd "${_CN_LIB_DIR}/../python" && pwd)"
 source "${_CN_LIB_DIR}/discover.sh"
 source "${_CN_LIB_DIR}/connector-schedules.sh"
 
-# ---------------------------------------------------------------------------
-# reconcile_compute_source_id <connector_name>
 # The connector instance's own id: the Secret's `source-id` annotation, or
 # `main` where no Secret names one.
 #
 # INVARIANT: every name an instance is addressed by, and the identity its rows
 # are recorded under, resolve through here. A call site that reads the
 # annotation itself can disagree with the name the same instance is stored as.
-# ---------------------------------------------------------------------------
 reconcile_compute_source_id() {
   local connector="$1"
   local namespace="${INSIGHT_NAMESPACE}"
@@ -53,8 +43,6 @@ reconcile_compute_source_id() {
   printf '%s' "${source_id:-main}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_compute_connection_name <connector_name> [source_id]
 # Derives the Airbyte connection name for one INSTANCE of a connector: pattern
 #   {connector}-{source_id_label}-{tenant_id}-conn
 # matching the name used when the connection was created.
@@ -62,7 +50,6 @@ reconcile_compute_source_id() {
 # The source id is passed in by every caller that has a plan; resolving it here
 # would answer with whichever instance the API listed first, which for a
 # connector installed twice is a coin toss.
-# ---------------------------------------------------------------------------
 reconcile_compute_connection_name() {
   local connector="$1"
   local source_id_label="${2:-}"
@@ -70,8 +57,6 @@ reconcile_compute_connection_name() {
   printf '%s-%s-%s-conn' "${connector}" "${source_id_label}" "${INSIGHT_TENANT_ID:-}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_compute_schedule <connector_name> [secret_name]
 # Schedule precedence: API > Secret annotation > descriptor.yaml.schedule > default.
 # Stdout: one cron per line — `descriptor.schedule` may be a list, so callers
 # MUST keep the value quoted end to end or the extra crons are lost.
@@ -79,7 +64,6 @@ reconcile_compute_connection_name() {
 # The Secret is named by the caller that has a plan: two instances of one
 # connector can be scheduled differently, and resolving the Secret here would
 # give both whichever schedule the API listed first.
-# ---------------------------------------------------------------------------
 reconcile_compute_schedule() {
   local resolved
   resolved="$(reconcile_resolve_schedule "$@")" || return 1
@@ -128,11 +112,8 @@ reconcile_resolve_deployment_schedule() {
   printf 'default\n0 0 * * *'
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_compute_tenant <connector_name>
 # The tenant of this pass: env INSIGHT_TENANT_ID. reconcile_run sets it to each
 # tenant of the connector Secrets in turn.
-# ---------------------------------------------------------------------------
 reconcile_compute_tenant() {
   if [[ -z "${INSIGHT_TENANT_ID:-}" ]]; then
     printf '%s: INSIGHT_TENANT_ID is empty. Reconcile stops for this connector.\n' "$1" >&2

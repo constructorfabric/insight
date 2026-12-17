@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# valsec_* — connector secret validation (sourceable; NO top-level CLI)
 # NOTE: this file is sourced; no top-level `set -euo pipefail`.
 
 : "${INSIGHT_NAMESPACE:?INSIGHT_NAMESPACE must be set, e.g. insight}"
@@ -11,7 +10,6 @@ VALSEC_PY_DIR="$( cd "${VALSEC_SCRIPT_DIR}/../python" && pwd )"
 # shellcheck source=./discover.sh
 source "${VALSEC_SCRIPT_DIR}/discover.sh"
 
-# valsec_check_secret <connector_name> [namespace] [connector_dir]
 # Returns 0 if Secret valid, 2 if invalid (prints first missing field on stdout).
 # Per ADR-0007: lookup K8s Secret by annotation insight.cyberfabric.com/connector
 # (real name pattern is insight-${connector}-${source_id}). Direct
