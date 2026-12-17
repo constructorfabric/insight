@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from datetime import date, timedelta
 
 import pytest
@@ -312,17 +313,20 @@ def _source_presence(
 
 
 @pytest.mark.reliability
+@pytest.mark.requires_seed("ceo")
 def test_stale_work_is_zero_with_task_rows_and_n_a_without_them(
     admin_operator_session: PersonaSession,
+    session_for: Callable[[str], PersonaSession],
 ) -> None:
+    viewer = session_for("ceo")
     _publish(admin_operator_session)
-    page = _ic_page(admin_operator_session)
+    page = _ic_page(viewer)
     role_id = page["role"]["id"]
     scored = [row for row in page["people"] if row["scored"]]
     assert scored, page["people"]
     last_day = (date.fromisoformat(page["to"]) - timedelta(days=1)).isoformat()
     present = _source_presence(
-        admin_operator_session,
+        viewer,
         [row["person_id"] for row in scored],
         page["from"],
         last_day,
@@ -332,7 +336,7 @@ def test_stale_work_is_zero_with_task_rows_and_n_a_without_them(
     with_rows: list[dict] = []
     without_rows: list[dict] = []
     for row in scored:
-        person = _person(admin_operator_session, row["person_id"], role_id)
+        person = _person(viewer, row["person_id"], role_id)
         stale = next(metric for metric in _metrics(person) if _metric_key(metric) == STALE)
         if present[row["person_id"]]:
             assert stale["applicable"] is True, stale
