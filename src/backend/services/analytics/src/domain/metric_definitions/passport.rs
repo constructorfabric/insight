@@ -91,6 +91,7 @@ fn formula(metric: &MetricSeed) -> String {
         SeedComputation::Ratio {
             scale,
             denominator_aggregation,
+            missing_numerator,
         } => {
             let denominator = match denominator_aggregation {
                 crate::domain::metric_definitions::definition::RatioDenominatorAggregation::Sum => {
@@ -104,10 +105,16 @@ fn formula(metric: &MetricSeed) -> String {
                 }
             };
             let ratio = format!("{} / {}", measure(MetricInputRole::Numerator), denominator);
-            if (scale - 1.0).abs() < f64::EPSILON {
+            let ratio = if (scale - 1.0).abs() < f64::EPSILON {
                 ratio
             } else {
                 format!("{} * ({ratio})", fmt_num(scale))
+            };
+            match missing_numerator {
+                crate::domain::metric_definitions::definition::MissingNumerator::Null => ratio,
+                crate::domain::metric_definitions::definition::MissingNumerator::Zero => {
+                    format!("{ratio}, missing numerator = 0")
+                }
             }
         }
     };
