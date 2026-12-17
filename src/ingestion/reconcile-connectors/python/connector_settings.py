@@ -24,11 +24,11 @@ import sys
 from dataclasses import dataclass
 
 import tenant_id
+from compose_source_config import PLATFORM_FIELDS
 
 CONNECTOR_ANNOTATION = "insight.cyberfabric.com/connector"
 SOURCE_ID_ANNOTATION = "insight.cyberfabric.com/source-id"
 TENANT_LABEL = "insight.cyberfabric.com/tenant"
-PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 
 
 class SettingsError(Exception):
