@@ -180,9 +180,8 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
     client.command("CREATE DATABASE IF NOT EXISTS silver")
     client.command("CREATE DATABASE IF NOT EXISTS identity")
     client.command("CREATE DATABASE IF NOT EXISTS config")
-    # No staging target is pre-created: the shapes used to be derived by
-    # rewriting the silver snapshot's CREATE statements. A model this connector
-    # feeds is built by the run that asserts over it.
+    # No staging target is pre-created: a model this connector feeds is built
+    # by the run that asserts over it.
     warehouse = Warehouse(client, profile)
     warehouse.dbt("run-operation", "create_task_config_tables")
     yield warehouse

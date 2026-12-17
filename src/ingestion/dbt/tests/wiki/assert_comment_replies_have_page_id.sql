@@ -1,4 +1,4 @@
--- mitasovr review item (Major) on PR #358: reply rows in
+-- Reply rows in
 -- wiki_*_comment_replies extract page_id via record.get('pageId', '')
 -- in connector.yaml. The Confluence v2 /children endpoint reliably
 -- returns pageId in our integration tests, but if the API ever omits
@@ -7,10 +7,7 @@
 -- engagement aggregate.
 --
 -- This test makes the silent drop loud — it fires (returns rows) when
--- a reply has no resolvable page_id. If observed in production, debug
--- against the live API; if confirmed legitimate, switch the connector
--- to derive page_id from the parent's substream context instead of the
--- API response field.
+-- a reply has no resolvable page_id.
 
 SELECT
     'footer_reply' AS kind,

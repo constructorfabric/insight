@@ -10,11 +10,10 @@
     }
 ) }}
 
--- API-to-Bronze completeness (#2419): every availability row must carry the
+-- API-to-Bronze completeness: every availability row must carry the
 -- identifiers and timestamps downstream classification depends on. A NULL/empty
 -- jira_id or a missing last_seen_at for a PRESENT issue means the census
--- emitted a malformed record (missing id, value, or timestamp) — the exact
--- defect class the epic's automated validation is required to detect.
+-- emitted a malformed record (missing id, value, or timestamp).
 
 SELECT
     insight_tenant_id,
