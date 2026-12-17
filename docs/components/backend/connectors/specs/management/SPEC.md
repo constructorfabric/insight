@@ -224,6 +224,8 @@ Rules:
 - `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the instances that admins add (else 409). A bundled instance uses the `source_id` of its main instance (section 4).
 - The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
 - A tenant has at most 20 instances in version 1. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
+- A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile gives Airbyte the value with the type of its spec field again.
+- An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
 - A body with a key that the operation does not have answers 400. So a body cannot name a tenant or change the connector or the `source_id`.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
 - A `pattern` must match the whole value, as in the `pattern` attribute of an HTML input. The API adds the anchors, so the text of the pattern does not need them.

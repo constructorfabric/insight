@@ -590,6 +590,88 @@ async fn a_changed_address_needs_the_secrets_again_in_the_same_change() -> R {
     Ok(())
 }
 
+fn active_directory(fields: Value) -> Value {
+    let mut body = json!({
+        "connector": "active-directory",
+        "source_id": "ad-example",
+        "display_name": "Example Directory",
+        "fields": {
+            "ad_server_host": "dc1.example.com",
+            "ad_bind_dn": "CN=svc-insight,DC=example,DC=com",
+            "ad_bind_password": "example-bind-password",
+            "ad_search_base": "DC=example,DC=com",
+        }
+    });
+    if let (Some(base), Value::Object(fields)) = (body["fields"].as_object_mut(), fields) {
+        base.extend(fields);
+    }
+    body
+}
+
+#[tokio::test]
+async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as_text() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    for (fields, refused) in [
+        (json!({"ad_port": "636"}), "ad_port"),
+        (json!({"ad_port": 636.5}), "ad_port"),
+        (json!({"ad_use_ssl": "true"}), "ad_use_ssl"),
+        (json!({"ad_page_size": 0}), "ad_page_size"),
+    ] {
+        let (status, _, body) = harness
+            .create(TENANT_A, active_directory(fields.clone()))
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{fields}: {body}");
+        assert_eq!(violations(&body), [refused], "{fields}");
+    }
+
+    let typed = json!({"ad_port": 636, "ad_use_ssl": true, "ad_page_size": 500});
+    let (status, headers, created) = harness
+        .create(TENANT_A, active_directory(typed.clone()))
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let url = "/v1/connectors/active-directory/ad-example";
+    let (_, _, read) = harness.call(TENANT_A, Method::GET, url, &[], None).await?;
+    for key in ["ad_port", "ad_use_ssl", "ad_page_size"] {
+        assert_eq!(created["fields"][key], typed[key], "create {key}");
+        assert_eq!(read["fields"][key], typed[key], "read {key}");
+    }
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["ad_port"], base64(b"636"));
+    assert_eq!(data["ad_use_ssl"], base64(b"true"));
+
+    let revision = etag(&headers)?;
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &revision)],
+            Some(json!({"fields": {"ad_bind_dn": null}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(violations(&body), ["ad_bind_dn"]);
+    let patch = json!({"fields": {"ad_port": 389, "ad_use_ssl": false, "ad_page_size": null}});
+    let (status, _, changed) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &revision)],
+            Some(patch),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["fields"]["ad_port"], 389);
+    assert_eq!(changed["fields"]["ad_use_ssl"], false);
+    assert_eq!(changed["fields"]["ad_page_size"], Value::Null);
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["ad_port"], base64(b"389"));
+    assert_eq!(data["ad_use_ssl"], base64(b"false"));
+    assert_eq!(data["ad_page_size"], Value::Null);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_tenant_with_20_instances_cannot_add_another() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
