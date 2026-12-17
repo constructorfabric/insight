@@ -612,9 +612,19 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `reconcile-<key>-<request id>` of the `reconcile-instance` template under the sync action
   semaphore. A failed submit still answers success, with state Pending, and the service logs a
   warning. The reconcile loop then applies the change at its next tick.
-- **State.** An instance is Pending until health records it as configured. It is Failing when health
-  says that its last sync failed, else Configured. The list also shows, read-only, the instances that
-  health knows and that have no Secret.
+- **State.** The service reads the latest reconcile result for each `resourceVersion` of a listed
+  Secret. An instance is Pending until a result has the current `resourceVersion`. A result for an
+  older revision never sets the state. `connector.check_failed` makes the instance Failing, with the
+  reason that reconcile stored, cut to 1000 characters. `connector.configured` makes it Configured.
+  A sync that fails after that result makes it Failing.
+- **Reason.** The service serves the stored reason as it is. Reconcile removes the config values of
+  the same revision from the reason before it stores it. Reconcile has the merged config, so it
+  knows more values than the Secret holds.
+- **Operator instances.** The list also shows, read-only, the instances that health knows and that
+  have no Secret. Their state comes from health: Failing when their last sync failed, else
+  Configured. The list leaves out such an instance when Argo still keeps a reconcile run that the
+  service started for it. The service starts runs only for the instances that it manages, so the
+  API deleted that Secret, and reconcile removes the instance.
 
 ## 4. Compose Stand and CI
 
