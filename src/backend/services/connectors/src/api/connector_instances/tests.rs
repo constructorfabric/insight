@@ -1130,6 +1130,80 @@ async fn each_instance_write_emits_one_event_with_keys_and_no_secret_value() -> 
 }
 
 #[tokio::test]
+async fn a_change_of_the_fields_alone_is_audited_as_not_renamed() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    drain(&mut harness.records);
+
+    let (status, _, changed) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            "/v1/connectors/github/github-example-org",
+            &[("If-Match", &etag(&headers)?)],
+            Some(json!({"fields": {"github_token": NEW_TOKEN}})),
+        )
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let events = events(&mut harness.records)?;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        events[0].details,
+        json!({"revision": changed["revision"], "renamed": false, "fields": ["github_token"]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_run_after_each_write_selects_the_instance_by_the_tenant_of_the_caller() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.create(TENANT_A, github(None)).await?;
+    let url = "/v1/connectors/github/github-example-org";
+
+    let (_, headers, _) = harness.create(TENANT_B, github(None)).await?;
+    let (_, headers, _) = harness
+        .call(
+            TENANT_B,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            Some(json!({"display_name": "Renamed"})),
+        )
+        .await?;
+    harness
+        .call(
+            TENANT_B,
+            Method::DELETE,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            None,
+        )
+        .await?;
+
+    let runs = harness.stub.workflows().await;
+    assert_eq!(runs.len(), 4, "one run for each write");
+    for run in &runs[1..] {
+        let parameters = &run["spec"]["arguments"]["parameters"];
+        assert_eq!(
+            run["metadata"]["labels"]["insight.cyberfabric.com/tenant"],
+            TENANT_B.to_string(),
+            "{run}"
+        );
+        assert_eq!(
+            parameters[0],
+            json!({"name": "tenant", "value": TENANT_B.to_string()})
+        );
+    }
+    assert_eq!(
+        harness.stub.secrets().await.len(),
+        1,
+        "the instance of tenant A stays"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_refused_instance_write_emits_no_event() -> R {
     let mut harness = Harness::start(ADMIN_ROLE).await?;
     let url = "/v1/connectors/github/github-example-org";
