@@ -405,7 +405,7 @@
       "bundled_connectors": [],
       "fields": [
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "ChatGPT workspace account UUID — used by `/accounts/{account_id}/*`\nendpoints. Find it via the logged-in browser at\n`https://chatgpt.com/api/auth/session` or in DevTools.\n",
           "format": null,
@@ -420,7 +420,7 @@
           "type": "string"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": "",
           "description": "ChatGPT organization UUID (e.g. `org-...`) — used ONLY by the\nsubscription streams (`/subscriptions/{org_id}/*`). Optional:\nleave blank if the operator account lacks billing visibility\n(e.g. an `analytics-viewer` role) — the subscription streams are\nthen skipped and the seat/chat/Codex streams still run.\n",
           "format": null,
@@ -536,7 +536,7 @@
       "bundled_connectors": [],
       "fields": [
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "UUID of the claude.ai organisation to read from. Find it via\nDevTools console on claude.ai: `fetch('/api/organizations').then(r=>r.json()).then(console.table)`.\n",
           "format": null,
@@ -640,7 +640,7 @@
           "type": "string"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "UUID of the claude.ai organisation. Equals the Stripe customer id in the invoices path.",
           "format": null,
