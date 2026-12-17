@@ -13,6 +13,14 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class BundledConnector(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: str
+    title: str
+
+
 class CancelRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -440,7 +448,7 @@ class CatalogEntry(BaseModel):
         extra='forbid',
     )
     area: str
-    bundled_connectors: list[str]
+    bundled_connectors: list[BundledConnector]
     fields: list[CatalogField]
     name: str
     readme: str | None = None

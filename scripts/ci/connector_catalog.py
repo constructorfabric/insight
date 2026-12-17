@@ -199,6 +199,12 @@ class CatalogField:
 
 
 @dataclasses.dataclass(frozen=True)
+class BundledConnector:
+    name: str
+    title: str
+
+
+@dataclasses.dataclass(frozen=True)
 class CatalogEntry:
     name: str
     title: str
@@ -206,7 +212,7 @@ class CatalogEntry:
     readme: str | None
     schedule: tuple[str, ...]
     ui_supported: bool
-    bundled_connectors: tuple[str, ...]
+    bundled_connectors: tuple[BundledConnector, ...]
     fields: tuple[CatalogField, ...]
 
 
@@ -378,7 +384,7 @@ def _form_fields(connector: Connector) -> tuple[CatalogField, ...]:
     return tuple(sorted(fields, key=lambda field: (field.order is None, field.order or 0, field.key)))
 
 
-def catalog_entry(connector: Connector, bundled: Iterable[str]) -> CatalogEntry:
+def catalog_entry(connector: Connector, bundled: Iterable[BundledConnector]) -> CatalogEntry:
     descriptor = connector.descriptor
     ui_supported = unsupported_reason(connector) is None
     return CatalogEntry(
@@ -388,7 +394,7 @@ def catalog_entry(connector: Connector, bundled: Iterable[str]) -> CatalogEntry:
         readme=connector.readme,
         schedule=descriptor.schedule,
         ui_supported=ui_supported,
-        bundled_connectors=tuple(sorted(bundled)),
+        bundled_connectors=tuple(sorted(bundled, key=lambda connector: connector.name)),
         fields=_form_fields(connector) if ui_supported else (),
     )
 
@@ -453,10 +459,11 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
         names = [connector.descriptor.name for connector in connectors]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         raise CatalogError(f"two descriptors name the connector {', '.join(duplicates)}")
-    bundles: dict[str, list[str]] = {}
+    bundles: dict[str, list[BundledConnector]] = {}
     for connector in connectors:
         if connector.descriptor.secret.from_connector:
-            bundles.setdefault(main_connector(connector, by_name), []).append(connector.descriptor.name)
+            bundled = BundledConnector(name=connector.descriptor.name, title=connector.descriptor.title)
+            bundles.setdefault(main_connector(connector, by_name), []).append(bundled)
 
     entries = (
         catalog_entry(connector, bundles.get(connector.descriptor.name, ()))

@@ -124,11 +124,10 @@ fn parts<'a>(
         connector,
         entry.map_or(connector, |entry| entry.title.as_str()),
     );
-    // shortcut: a bundled connector has no catalog title, so its name stands in; add titles to the catalog.
     let bundled = entry
         .into_iter()
         .flat_map(|entry| &entry.bundled_connectors)
-        .map(|name| (name.as_str(), name.as_str()));
+        .map(|bundled| (bundled.name.as_str(), bundled.title.as_str()));
     std::iter::once(main)
         .chain(bundled)
         .map(|(name, title)| Part {
@@ -200,9 +199,7 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, status: Status) -> Con
             .into_iter()
             .map(|(key, set)| (key, SecretFieldState { set }))
             .collect(),
-        bundled: entry
-            .map(|entry| entry.bundled_connectors.clone())
-            .unwrap_or_default(),
+        bundled: entry.map(CatalogEntry::bundled_names).unwrap_or_default(),
         status,
         created_by: stored.created_by,
         created_at: stored.created_at.map(stamp),
@@ -232,7 +229,7 @@ fn operator_row(
         secret_fields: BTreeMap::new(),
         bundled: catalog
             .entry(&instance.connector)
-            .map(|entry| entry.bundled_connectors.clone())
+            .map(CatalogEntry::bundled_names)
             .unwrap_or_default(),
         status,
         created_by: None,

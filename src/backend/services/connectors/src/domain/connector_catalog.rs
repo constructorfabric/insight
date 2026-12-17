@@ -18,8 +18,14 @@ pub(crate) struct CatalogEntry {
     pub readme: Option<String>,
     pub schedule: Vec<String>,
     pub ui_supported: bool,
-    pub bundled_connectors: Vec<String>,
+    pub bundled_connectors: Vec<BundledConnector>,
     pub fields: Vec<CatalogField>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
+pub(crate) struct BundledConnector {
+    pub name: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
@@ -76,15 +82,27 @@ pub(crate) enum Network {
     Host,
 }
 
+impl CatalogEntry {
+    pub(crate) fn bundled_names(&self) -> Vec<String> {
+        self.bundled_connectors
+            .iter()
+            .map(|bundled| bundled.name.clone())
+            .collect()
+    }
+}
+
 impl ConnectorCatalog {
     pub(crate) fn entry(&self, name: &str) -> Option<&CatalogEntry> {
         self.connectors.iter().find(|entry| entry.name == name)
     }
 
     pub(crate) fn main_of(&self, bundled: &str) -> Option<&CatalogEntry> {
-        self.connectors
-            .iter()
-            .find(|entry| entry.bundled_connectors.iter().any(|name| name == bundled))
+        self.connectors.iter().find(|entry| {
+            entry
+                .bundled_connectors
+                .iter()
+                .any(|connector| connector.name == bundled)
+        })
     }
 }
 

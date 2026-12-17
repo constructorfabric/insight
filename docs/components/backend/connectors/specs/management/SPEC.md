@@ -96,7 +96,7 @@ An `array` field is a list of strings or integers, for example the organizations
 
 A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
 
-- The entry of the main connector lists it in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
+- The entry of the main connector lists its `name` and `title` in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
 - Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
 - One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
 - The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too.

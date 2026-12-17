@@ -351,7 +351,7 @@ fn a_failed_sync_of_a_bundled_connector_fails_its_main_instance() -> R {
 
     assert_eq!(
         status_of(&rows, "zoom", "zoom-main"),
-        failing("The last sync of zoom-joined failed.")
+        failing("The last sync of Zoom Joined Meetings failed.")
     );
     Ok(())
 }

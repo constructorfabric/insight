@@ -40,6 +40,21 @@
         ],
         "type": "object"
       },
+      "BundledConnector": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title"
+        ],
+        "type": "object"
+      },
       "CancelRequest": {
         "properties": {
           "execution_started_at": {
@@ -59,7 +74,7 @@
           },
           "bundled_connectors": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/BundledConnector"
             },
             "type": "array"
           },
