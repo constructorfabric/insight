@@ -619,26 +619,32 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `reconcile-<key>-<request id>` of the `reconcile-instance` template under the sync action
   semaphore. The Workflow has the label `app.kubernetes.io/component: connector-reconcile`,
   because Argo does not label a Workflow by its template. A failed submit still answers success,
-  with state Pending, and the service logs a warning. The reconcile loop then applies the change at
+  with the status `checking`, and the service logs a warning. The reconcile loop then applies the change at
   its next tick.
-- **State.** The service reads the latest reconcile result for each `resourceVersion` of a listed
-  Secret. An instance is Pending until a result has the current `resourceVersion`. A result for an
-  older `resourceVersion` never sets the state. `connector.check_failed` makes the instance Failing,
-  with the reason that reconcile stored, cut to 1000 characters. Only a later passed check ends it.
-  `connector.configured` makes it Configured, or Failing while the latest sync failed or did not
-  finish. A failed sync ends when a later sync succeeds.
+- **Status.** The pure function `connector_status::status` decides the status of each instance.
+  Its inputs are values: the check of the saved `resourceVersion`, the pause causes, the latest
+  finished sync of each part, the time of the last save and the time of the request. The instance
+  list gathers these values once for the tenant and calls the function for each row. The health
+  rows and the schedule answer read the rows of the list. Thus no other code decides a status.
+  Section 7.4 of the management spec gives the rules. A result for an older `resourceVersion` never
+  sets the status. The reason of a failed check is cut to 1000 characters.
+- **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
+  `connector_cutover_pause` and the list of suspended tenants. A suspended tenant gives the cause
+  `operator`. A cutover or a legacy pause gives `upgrade`. A manual pause gives `admin`.
+- **Finished syncs.** One query reads the latest `sync.completed` event with a finished status for
+  each instance of the tenant. A running or a cancelled sync is not a finished sync.
 - **Applied revision.** When no result remains for the current `resourceVersion`, the service reads
   the `insight.cyberfabric.com/secret-revision` label of the sync CronWorkflow of the instance. When
-  the label has the current `resourceVersion`, the instance is Configured, or Failing while the
-  latest sync failed. Reconcile writes this label only after the check passed. Thus the state stays
-  correct after the TTL of the ledger deletes the result.
+  the label has the current `resourceVersion`, the check counts as passed. Reconcile writes this
+  label only after the check passed. Thus the status stays correct after the TTL of the ledger
+  deletes the result.
 - **Reason.** The service does not remove values from the stored reason. If the stored reason is
   empty, the service shows "The connection check failed." Reconcile removes the config values of the
   same `resourceVersion` from the reason before it stores it. Reconcile has the merged config, so it
   knows more values than the Secret holds.
 - **Operator instances.** The list also shows, read-only, the instances that health knows and that
-  have no Secret. Their state comes from health: Failing when their last sync failed or did not
-  finish, else Configured. The list does not show such an instance when one of these signals shows
+  have no Secret. The same function decides their status, and their check counts as passed. The
+  list does not show such an instance when one of these signals shows
   that the API made it:
   - The sync CronWorkflow of the instance in the tenant of the caller has the label
     `insight.cyberfabric.com/managed-by: connectors-api`. Reconcile copies this label from the
@@ -654,8 +660,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
 
   Each read gets one page of at most 1000 objects. When a read fails or has more objects, the service
   logs a warning that names the list and the tenant. The list then shows its rows without the signals
-  of that read. Thus a row can show Pending, or a deleted instance can show as an operator instance,
-  until the read succeeds again. A failed Secret list or a failed ClickHouse read still answers 503.
+  of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
+  instance, until the read succeeds again. A failed Secret list, ClickHouse read or pause read still
+  answers 503. The health rows and the schedule answer then have no status, and the service logs a
+  warning. A resume or a sync now without a status is refused.
 
 ## 4. Compose Stand and CI
 

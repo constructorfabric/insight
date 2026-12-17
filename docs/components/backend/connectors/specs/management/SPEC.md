@@ -211,7 +211,7 @@ All routes are under `/api/connectors/v1`. Admin only. The tenant always comes f
 | Method and path | Does |
 |---|---|
 | `GET /connector-catalog` | The catalog |
-| `GET /connectors` | Instances of the caller's tenant, with their state |
+| `GET /connectors` | Instances of the caller's tenant, with their status (section 7.4) |
 | `GET /connectors/{connector}/{source_id}` | One instance |
 | `POST /connectors` | Create: `{connector, source_id?, display_name, fields}` |
 | `PATCH /connectors/{connector}/{source_id}` | Change fields. Needs `If-Match` |
@@ -239,7 +239,7 @@ Rules:
 - An instance of another tenant answers 404, the same as a missing one.
 - An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
-- When the write succeeds but the submit of the run fails, the answer is still a success, with the state Pending. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
+- When the write succeeds but the submit of the run fails, the answer is still a success, with the status `checking`. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
 
 ## 7. Flows
 
@@ -262,20 +262,20 @@ sequenceDiagram
     C->>C: tenant from token, check admin, validate fields and URLs
     C->>K: create Secret (tenant in name and label)
     C->>R: start a reconcile run for this instance
-    C-->>P: 201, state Pending
+    C-->>P: 201, status checking
     R->>K: read the Secret
     R->>AB: check the connection
     alt check fails
         R-->>C: connector.check_failed event, with the reason
         P->>C: GET /connectors
-        C-->>P: state Failing, with the reason
+        C-->>P: status failing, with the reason
     else check passes
         R->>AB: create source and connection
         R->>R: create sync CronWorkflow
         R->>AB: start the first sync
         R-->>C: connector.configured event
         P->>C: GET /connectors
-        C-->>P: state Configured
+        C-->>P: status working
     end
 ```
 
@@ -283,8 +283,8 @@ What the admin sees:
 
 1. **Pick.** Manage → Connectors → Add connector opens the catalog, grouped by area. A connector with `ui_supported: false` is shown as "Ask your operator".
 2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The admin does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (`github-directory`, a bundled connector, section 4).
-3. **Save.** The form closes, and the row of the instance shows "Checking" (state Pending). A notice says: "Saved. Not confirmed yet. The connection check runs now." Save works the same for a new instance and for a change.
-4. **Result.** While a row shows "Checking", the list reads the states again by itself. The admin can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
+3. **Save.** The form closes, and the row of the instance shows "Checking". A notice says: "Saved. Not confirmed yet. The connection check runs now." Save works the same for a new instance and for a change.
+4. **Result.** While a row shows "Checking", the list reads the statuses again by itself. The admin can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
    - "Working", when the check passes.
    - "Failing" with the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
 
@@ -333,30 +333,43 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 - The rows of other tenants, other connectors and other instances do not change. A two-tenant test with two connectors that both have `source_id` `main` proves it.
 - Tenant delete (#4390) uses the same purge with no `insight_source_id` filter.
 
-### 7.4 Instance state
+### 7.4 Instance status
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: POST
-    Pending --> Configured: check passed, provisioned
-    Pending --> Failing: check or provisioning failed
-    Configured --> Failing: sync or provisioning failed
-    Failing --> Configured: the failed step passed later
-    Configured --> Pending: PATCH
-    Failing --> Pending: PATCH
-    Pending --> [*]: DELETE
-    Configured --> [*]: DELETE
-    Failing --> [*]: DELETE
-```
+One function in the service decides the status of an instance. The instance list, the health rows and the schedule answer show this status. No surface computes a status of its own, so two surfaces cannot disagree. The service stores no status. It decides the status from these values:
 
-The service reads the state from the connector-health data that reconcile and the sync runs write, and from the `resourceVersion` of the Secret. It does not store a state of its own:
+- the `resourceVersion` of the Secret (the saved revision) and the time of the last save;
+- the latest result event for the saved revision, and the `secret-revision` label of the sync CronWorkflow;
+- the pauses that hold for the instance;
+- the latest finished sync of the main connector and of each bundled connector;
+- the time of the request.
 
-- **Pending**, while no result event carries the current `resourceVersion` of the Secret. So after a write the row shows "Checking", and the result of an older revision never shows as the state of the new one.
-  When no result event remains but the sync CronWorkflow carries that `resourceVersion` in its `secret-revision` label, the state is not Pending. Reconcile writes this label only after the check passed and reconcile applied the config. So the state stays correct after the TTL of the ledger deletes the result event.
-- **Failing**, when the latest result event for that revision is `connector.check_failed`. Only a later passed check ends it. A sync result does not end it.
-- **Configured** otherwise, or Failing while the latest sync failed. A failed sync ends when a later sync succeeds.
+The API sends the status as an object. Its field `state` has one of four values:
 
-The portal shows Pending as "Checking", Configured as "Working" and Failing as "Failing", with the reason. It uses these three labels everywhere.
+| `state` | Other field | When |
+|---|---|---|
+| `checking` | none | No result exists for the saved revision, and the last save is less than 1 hour old. |
+| `failing` | `reason` | The check of the saved revision failed or did not run in 1 hour, or the latest finished sync of a part failed. |
+| `paused` | `cause` | The check passed, and a pause holds. |
+| `working` | none | The check passed, no pause holds, and no part failed its latest finished sync. |
+
+The rules, in this order:
+
+1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.
+2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. Only a later passed check ends it. A pause does not show while the check of the saved revision has no passed result.
+3. **Pause.** After a passed check, a pause makes the status `paused`. When more than one pause holds, `cause` is the first of this list. The admin cannot lift the first two:
+   - `operator`: the operator suspended the tenant in the settings of the install.
+   - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.
+   - `admin`: an admin paused the schedule. The admin can resume it.
+4. **Syncs.** Otherwise the latest finished sync of each part decides. A part is the main connector or one of its bundled connectors. A running or a cancelled sync is not a finished sync. When the latest finished sync of a part failed, the status is `failing` with the reason "The last sync of <part> failed." When it did not finish, the reason is "The last sync of <part> did not finish." The part is the catalog title of the main connector, or the name of the bundled connector. Otherwise, and before the first sync, the status is `working`.
+
+An operator instance has no Secret. The same function decides its status, and its check counts as passed. A health row of a bundled connector shows the status of its main instance.
+
+The status controls two actions:
+
+- A resume of the schedule is accepted only when the status is `paused` with the cause `admin`. Otherwise the answer is 409 with `EDIT_UNAVAILABLE`.
+- Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`.
+
+The portal shows `checking` as "Checking", `working` as "Working", `failing` as "Failing" with the reason, and `paused` as "Paused". It uses these labels everywhere.
 
 ## 8. First tenant admin on a clean install
 
