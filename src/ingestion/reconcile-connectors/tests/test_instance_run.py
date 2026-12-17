@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -772,7 +773,7 @@ exit "$(cat "$call.rc")"
 SPEC = json.dumps({"connectionSpecification": {"properties": {"token": {"airbyte_secret": True}, "org": {}}}})
 
 
-def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) -> str:
+def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) -> tuple[str, list[dict[str, Any]]]:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "curl").write_text(CURL)
     (tmp_path / "bin" / "curl").chmod(0o755)
@@ -797,8 +798,7 @@ def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) 
         text=True,
         check=False,
     )
-    assert not result.stderr, result.stderr
-    return result.stdout
+    return result.stdout, [json.loads(line) for line in result.stderr.splitlines()]
 
 
 @pytest.mark.parametrize(
@@ -817,9 +817,10 @@ def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) 
 def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
     tmp_path: Path, answer: str, rc: int, verdict: str
 ) -> None:
-    stdout = check_source(tmp_path, (answer, rc), (SPEC, 0))
+    stdout, logs = check_source(tmp_path, (answer, rc), (SPEC, 0))
 
     assert stdout == verdict + "\n"
+    assert not logs
     args = (tmp_path / "check_connection.args").read_text().splitlines()
     assert args[args.index("--max-time") + 1] == "300"
     assert args[-1] == "http://airbyte.example/api/v1/scheduler/sources/check_connection"
@@ -830,18 +831,31 @@ def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
     }
 
 
+SPEC_READ_FAILED = {
+    "level": "warn",
+    "msg": "The spec read of the source definition failed. The check reason hides each config value.",
+    "definition_id": "example-definition",
+}
+
+
 @pytest.mark.parametrize(
-    ("spec", "verdict"),
-    [((SPEC, 0), "failed\tGitHub refused *** for example-org"), (("", 22), "failed\tGitHub refused *** for ***")],
+    ("spec", "verdict", "warnings"),
+    [
+        ((SPEC, 0), "failed\tGitHub refused *** for example-org", []),
+        (("", 22), "failed\tGitHub refused *** for ***", [SPEC_READ_FAILED]),
+    ],
     ids=["spec-read", "spec-unreadable"],
 )
 def test_a_check_reason_hides_the_secret_fields_of_the_definition_spec_and_every_value_without_it(
-    tmp_path: Path, spec: tuple[str, int], verdict: str
+    tmp_path: Path, spec: tuple[str, int], verdict: str, warnings: list[dict[str, str]]
 ) -> None:
     message = "GitHub refused example-token-value for example-org"
     check = (json.dumps({"status": "failed", "message": message}) + "\n200", 0)
 
-    assert check_source(tmp_path, check, spec) == verdict + "\n"
+    stdout, logs = check_source(tmp_path, check, spec)
+
+    assert stdout == verdict + "\n"
+    assert [{key: line.get(key) for key in SPEC_READ_FAILED} for line in logs] == warnings
     args = (tmp_path / "get.args").read_text().splitlines()
     assert args[args.index("--max-time") + 1] == "30"
     assert args[-1] == "http://airbyte.example/api/v1/source_definition_specifications/get"

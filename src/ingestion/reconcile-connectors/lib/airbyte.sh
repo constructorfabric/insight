@@ -225,7 +225,11 @@ ab_check_source() {
   local body response status transfer=0 timed_out=() spec
   spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
     "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
-    "" "" "${AB_SPEC_TIMEOUT_SECS}")" || spec=""
+    "" "" "${AB_SPEC_TIMEOUT_SECS}")" || {
+    spec=""
+    _log_json WARN "" "The spec read of the source definition failed. The check reason hides each config value." \
+      "$(jq -cn --arg definition_id "${definition_id}" '{definition_id: $definition_id}')" >&2
+  }
   body="$(python3 -c 'import json, sys
 print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
                   "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
