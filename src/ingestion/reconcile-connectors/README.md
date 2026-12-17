@@ -196,10 +196,9 @@ row for the instance to `ingestion_history.sync_events`, with the
   The message shows `***` in place of each secret value of 4 or more
   characters, also in its escaped, URL-quoted and base64 forms, in any case. A
   plain value is the value of a field that the spec of the definition lists
-  without the `airbyte_secret` key. Airbyte masks a field with this key on the
-  field, on its `items`, or on a branch of its `oneOf`, `anyOf` or `allOf`.
-  Each other config value is a secret value. This includes each value inside a
-  secret field, and each value of a field that the spec does not list.
+  without `airbyte_secret: true`. Each other config value is a secret value.
+  This includes each value inside a secret field, and each value of a field
+  that the spec does not list.
 
   The run reads this spec from Airbyte before the check. This read stops after
   30 seconds. When the read fails, the run logs a WARN with the

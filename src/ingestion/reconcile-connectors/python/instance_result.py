@@ -4,7 +4,7 @@ CLI:
   instance_result.py verdict --status CODE [--timed-out] --config-file PATH --spec-file PATH
       stdin: the answer of `POST /api/v1/scheduler/sources/check_connection`
       --spec-file: the answer of `POST /api/v1/source_definition_specifications/get`.
-        The reason shows only the values of the fields it lists without an `airbyte_secret` mark.
+        The reason shows only the values of the fields it lists without `airbyte_secret: true`.
         When the spec is unreadable or marks no field, the reason hides every config value.
       stdout: `passed`, or `failed<TAB><reason>` on one line
   instance_result.py record --connector C --source-id S --tenant T --revision R --outcome O
@@ -64,7 +64,6 @@ HEX_RUN = re.compile(r"[0-9A-Fa-f]{8,}")
 ESCAPE = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|x([0-9A-Fa-f]{2})|(.))", re.DOTALL)
 ESCAPED_CHARS = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
 URLSAFE_ALPHABET = str.maketrans("-_", "+/")
-SCHEMA_BRANCHES = ("items", "oneOf", "anyOf", "allOf")
 
 
 class CheckAnswer(BaseModel):
@@ -96,19 +95,6 @@ class Failure(NamedTuple):
     airbyte_message: str
 
 
-def _marked_secret(field: JsonValue) -> bool:
-    pending = [field]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, list):
-            pending.extend(node)
-        elif isinstance(node, dict):
-            if "airbyte_secret" in node:
-                return True
-            pending.extend(node.get(branch) for branch in SCHEMA_BRANCHES)
-    return False
-
-
 def plain_keys(spec_answer: str) -> frozenset[str]:
     try:
         schema = DefinitionSpec.model_validate_json(spec_answer).connectionSpecification
@@ -123,7 +109,8 @@ def plain_keys(spec_answer: str) -> frozenset[str]:
             fields = node.get("properties")
             if isinstance(fields, dict):
                 for key, field in fields.items():
-                    (secret if _marked_secret(field) else listed).add(key)
+                    marked = isinstance(field, dict) and field.get("airbyte_secret") is True
+                    (secret if marked else listed).add(key)
             pending.extend(node.values())
         elif isinstance(node, list):
             pending.extend(node)

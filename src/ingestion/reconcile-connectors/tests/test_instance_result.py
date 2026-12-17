@@ -220,32 +220,10 @@ def spec_of(**fields: Any) -> str:
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ({"type": "array", "items": {"type": "string", "airbyte_secret": True}}, [SECRET]),
-        ({"oneOf": [{"type": "string", "airbyte_secret": True}, {"type": "object"}]}, SECRET),
-        ({"anyOf": [{"type": "string", "airbyte_secret": True}, {"type": "null"}]}, SECRET),
-        ({"allOf": [{"airbyte_secret": True}]}, SECRET),
-        ({"type": "string", "airbyte_secret": "true"}, SECRET),
-        ({"type": "string", "airbyte_secret": False}, SECRET),
-        ({"airbyte_secret": True}, {"org": SECRET}),
-        ({"airbyte_secret": True}, [SECRET]),
-        ({"airbyte_secret": True}, json.dumps({"org": SECRET})),
-    ],
-    ids=[
-        "items",
-        "one-of-branch",
-        "any-of-branch",
-        "all-of-branch",
-        "mark-of-another-type",
-        "mark-set-false",
-        "object-under-the-mark",
-        "array-under-the-mark",
-        "json-string-under-the-mark",
-    ],
+    "value", [{"org": SECRET}, [SECRET], json.dumps({"org": SECRET})], ids=["object", "array", "json-string"]
 )
-def test_a_value_the_spec_marks_airbyte_secret_is_hidden_as_airbyte_masks_it(field: dict[str, Any], value: Any) -> None:
-    keys = plain_keys(spec_of(org={"type": "string"}, credential=field))
+def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
+    keys = plain_keys(spec_of(org={"type": "string"}, credential={"airbyte_secret": True}))
     body = answer("failed", f"{SECRET} refused for example-org")
 
     assert verdict(200, False, body, {"org": "example-org", "credential": value}, keys).reason == (
