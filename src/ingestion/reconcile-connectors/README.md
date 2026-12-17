@@ -212,8 +212,10 @@ row for the instance to `ingestion_history.sync_events`, with the
   is a fixed sentence or the message of the connector.
 
   The `reason` is the message of the connector without a change, cut to 1000
-  characters. When the message holds a piece of a secret value, the `reason` is
-  "The connection check failed." A piece is 8 characters in a row of a secret
+  characters. When the answer has `jobInfo.succeeded: false`, the message comes
+  from Airbyte and not from the connector, so the `reason` is "The connection
+  check failed." When the message holds a piece of a secret value, the `reason`
+  is the same sentence. A piece is 8 characters in a row of a secret
   value, or all of a secret value of 4 to 7 characters. The run also looks for
   a piece in the escaped, URL-quoted, HTML, hex and base64 forms of the
   message, in any case. The run examines only the first 2000 characters of the

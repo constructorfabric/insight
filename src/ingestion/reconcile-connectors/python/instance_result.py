@@ -47,11 +47,18 @@ REASON_MAX_CHARS = 1000
 INSTANCE_ID_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
 
 
+class JobInfo(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    succeeded: bool
+
+
 class CheckAnswer(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     status: Literal["succeeded", "failed"]
     message: str | None = None
+    jobInfo: JobInfo | None = None
 
 
 class DefinitionSpec(BaseModel):
@@ -125,11 +132,13 @@ def _failure(timed_out: bool, body: str) -> Failure | None:
         return Failure(CHECK_FAILED, "")
     if answer.status == "succeeded":
         return None
+    if answer.jobInfo is not None and not answer.jobInfo.succeeded:
+        return Failure(CHECK_FAILED, "")
     return Failure(CHECK_FAILED, answer.message or "")
 
 
 def verdict(timed_out: bool, body: str, config: JsonValue, plain: frozenset[str] = frozenset()) -> Verdict:
-    """The verdict reads `status`. `jobInfo.succeeded` only says that the check job ran."""
+    """The verdict reads `status`. When the check job did not run, the message is not the connector's."""
     failure = _failure(timed_out, body)
     if failure is None:
         return Verdict(True, "")

@@ -15,8 +15,8 @@ TOKEN = "ghp_exampleTokenValue0000"
 CONFIG = {"credentials": {"token": TOKEN}, "org": "acme", "insight_source_id": "main"}
 
 
-def answer(status: str, message: str | None = None) -> str:
-    return json.dumps({"status": status, "message": message, "jobInfo": {"succeeded": True}})
+def answer(status: str, message: str | None = None, job_succeeded: bool = True) -> str:
+    return json.dumps({"status": status, "message": message, "jobInfo": {"succeeded": job_succeeded}})
 
 
 @pytest.mark.parametrize(
@@ -28,8 +28,13 @@ def answer(status: str, message: str | None = None) -> str:
         (True, "", Verdict(False, "The connection check did not finish.")),
         (False, json.dumps({"status": "pending"}), Verdict(False, "The connection check failed.")),
         (False, "not json", Verdict(False, "The connection check failed.")),
+        (
+            False,
+            answer("failed", "Pod check-example failed to start", job_succeeded=False),
+            Verdict(False, "The connection check failed."),
+        ),
     ],
-    ids=["passed", "failed", "failed-silently", "timeout", "unknown-status", "garbage"],
+    ids=["passed", "failed", "failed-silently", "timeout", "unknown-status", "garbage", "job-did-not-run"],
 )
 def test_the_verdict_comes_from_the_check_status_not_from_the_job(
     timed_out: bool, body: str, expected: Verdict
