@@ -136,6 +136,24 @@ def test_a_form_with_problems_names_each_field_and_is_not_saved(
 
 
 @pytest.mark.requires_seed("admin_operator")
+@pytest.mark.security
+def test_a_body_with_a_key_that_the_operation_does_not_have_is_refused(
+    admin_operator_session: PersonaSession,
+) -> None:
+    """The tenant comes from the token only, so a body cannot name one."""
+    response = admin_operator_session.client.post(
+        INSTANCES,
+        json_body={
+            "connector": "github",
+            "display_name": "Example",
+            "tenant": "00000000-0000-4000-8000-000000000001",
+        },
+    )
+    assert response.status_code == 400, f"status={response.status_code} {response.text[:300]}"
+    assert _violations(response) == ["body"]
+
+
+@pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
 @pytest.mark.parametrize(
     ("connector", "why"),

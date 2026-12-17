@@ -649,6 +649,45 @@ async fn a_body_that_is_not_a_json_object_is_refused() -> R {
 }
 
 #[tokio::test]
+async fn a_body_with_a_key_the_operation_does_not_have_is_refused() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let url = "/v1/connectors/github/github-example-org";
+    let mut with_tenant = github(Some("with-tenant"));
+    with_tenant["tenant"] = json!(TENANT_B.to_string());
+
+    for (method, url, body) in [
+        (Method::POST, "/v1/connectors", with_tenant),
+        (
+            Method::PATCH,
+            url,
+            json!({"display_name": "Renamed", "source_id": "renamed"}),
+        ),
+        (Method::PATCH, url, json!({"connector": "jira"})),
+    ] {
+        let (status, _, answer) = harness
+            .call(
+                TENANT_A,
+                method.clone(),
+                url,
+                &[("If-Match", &revision)],
+                Some(body.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {body}: {answer}");
+        assert_eq!(violations(&answer), ["body"], "{method} {body}");
+    }
+    let secrets = harness.stub.secrets().await;
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(
+        secrets[0]["metadata"]["resourceVersion"],
+        created["revision"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
