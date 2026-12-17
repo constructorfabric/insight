@@ -24,9 +24,7 @@ GITOPS_VALUES = {
     "clickhouse": {"host": "clickhouse.example", "port": 8123, "database": "insight"},
     "redis": {"host": "redis.example", "port": 6379},
     "identityResolution": {"deploy": True},
-    "authenticator": {
-        "oidc": {"defaultTenantId": "aaaaaaaa-0000-4000-8000-00000000000a", "sourceType": "example-directory"}
-    },
+    "authenticator": {"oidc": {"defaultTenantId": "aaaaaaaa-0000-4000-8000-00000000000a"}},
     "analytics": {"aiAssist": {"credentialsSecret": "insight-ai-assist"}},
 }
 

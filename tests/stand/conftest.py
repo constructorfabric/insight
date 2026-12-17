@@ -105,9 +105,9 @@ CAPABILITY_MARKERS: dict[str, str] = {
 OPTIONAL_SEED_FIXTURES: dict[str, str] = {
     OTHER_TENANT_FIXTURE: (
         "the second tenant is written only when SEED_CROSS_TENANT_FIXTURE is on, which "
-        "compose sets and a cluster stand does not (a second tenant aborts "
-        "identity-resolution's scheduled projection); cross-tenant refusal is covered on "
-        "compose"
+        "compose sets and a cluster stand does not: a cluster stand has one tenant, so the "
+        "second-tenant persona has no realm to sign in to; cross-tenant refusal is covered "
+        "on compose"
     ),
 }
 

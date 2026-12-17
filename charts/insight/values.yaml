@@ -436,7 +436,7 @@ clickhouse:
     enabled: false
     # Pre-created ConfigMap (empty = <insight.fullname>-field-value-map, which
     # is what the gitops `field-value-map` target creates). Set it explicitly
-    # under a fullnameOverride, as keycloakConfig.realmsConfigMap is set.
+    # under a fullnameOverride.
     configMap: ""
     # `recorded_by` stamp on the rows this loader writes, so a seeded decision
     # is distinguishable from a hand-authored one.
@@ -550,13 +550,11 @@ authenticator:
     issuerRef:
       name: local-ca
       kind: ClusterIssuer
-  # OIDC upstream + browser callback, folded into insight-authenticator-config.
-  # Values may be Helm templates (rendered with `tpl`); local points at Keycloak.
+  # The client of the authenticator in each tenant realm. The issuer and the
+  # callback of a tenant come from `tenants` (host, realm) and keycloak.hostname.
   oidc:
-    issuerUrl: "" # the tenant realm of the bundled Keycloak, e.g. https://<host>/kc/realms/<realm>
     clientId: "insight-authenticator"
     clientSecret: ""
-    redirectUri: "" # browser-facing callback, through the gateway edge
     # REQUIRED. The install's one tenant, a lowercase UUID. The Keycloak realm
     # stamps it as the `tenant_id` claim on every token, and data, connectors,
     # identity and authorization all read this same value; set it once and
@@ -566,8 +564,8 @@ authenticator:
     # chain, so a token that cannot answer the configured question is refused
     # rather than quietly answered a different way:
     #
-    #   external_id (default) — by the IdP's own stable user id under
-    #     `sourceType`. Right whenever a connector observes the provider's
+    #   external_id (default) — by the IdP's own stable user id under the
+    #     `sourceType` of the identity provider (or localLogin) in `tenants`. Right whenever a connector observes the provider's
     #     accounts: the id is immutable and belongs to the directory the
     #     person authenticated against.
     #   email — by the token's standard `email` claim, matched against the
@@ -575,8 +573,8 @@ authenticator:
     #     For installs whose IdP has no directory connector of its own:
     #     nothing seeds an id binding for the provider, so external_id matches
     #     nobody and EVERY sign-in is refused. Needs no claim mapping — the
-    #     `email` claim rides the standard `email` scope — and reads neither
-    #     `sourceType` nor `externalIdClaim`. Requires rosterSourceType to be
+    #     `email` claim rides the standard `email` scope — and `tenants` sets
+    #     no `sourceType` or `externalIdClaim`. Requires rosterSourceType to be
     #     set; identity refuses the lookup without one rather than matching an
     #     address any source at all happened to state.
     #
@@ -591,20 +589,7 @@ authenticator:
     # It also refuses a token whose `email_verified` is explicitly false: in
     # this mode the address IS the credential. An IdP that lets a user edit
     # their own address unverified must be fixed at the IdP.
-    # ROLLING BACK to a chart that predates this key: put `sourceType` back in
-    # the same commit — the older chart requires it unconditionally and will
-    # refuse to render without it.
     resolveBy: external_id
-    # The identity-resolution source_type this IdP is seeded under (e.g.
-    # "ms-entra") — the login-bootstrap person lookup is scoped to it. Required
-    # when resolveBy is external_id and no identity provider in `tenants` sets
-    # sourceType (an empty value fails config validation at boot); unread when
-    # resolveBy is email.
-    sourceType: ""
-    # id_token claim carrying the IdP's stable external user id for
-    # sourceType (e.g. Entra's "oid"). Defaults to "sub". Unread when
-    # resolveBy is email or an identity provider in `tenants` sets sourceType.
-    externalIdClaim: "sub"
     # Provision a person on first successful login instead of refusing one the
     # journal has no binding for yet.
     #
@@ -661,9 +646,8 @@ keycloak:
   theme:
     returnUrl: "/?auth_error=kc_page_expired"
 # ─── keycloakConfig (broker realms as code — ADR-0003, EPIC #2193) ──────────
-# Hook Job applying the env's versioned realm YAML (pre-created ConfigMap from
-# the gitops `keycloak-broker-realms` target) with keycloak-config-cli on every
-# deploy. REQUIRED: the realm's IdP mappers stamp the tenant_id claim, and
+# Hook Job applying the realm of each `tenants` entry with keycloak-config-cli
+# on every deploy. REQUIRED: the tenant realms stamp the tenant_id claim, and
 # insight.validate refuses enabled=false.
 keycloakConfig:
   enabled: false
@@ -687,37 +671,34 @@ keycloakConfig:
   #   - name: INSIGHT_AUTHENTICATOR_CLIENT_SECRET
   #     valueFrom:
   #       secretKeyRef: {name: insight-oidc, key: oidc-client-secret}
-  # The Job also injects INSIGHT_TENANT_ID from authenticator.oidc.defaultTenantId:
-  # realm IdP mappers pin the tenant per environment, never from IdP claims.
   extraEnv: []
-  # Glob(s) config-cli imports, comma-separated. config-cli FAILS on any
-  # glob with zero matches — list only patterns the env's realms dir
-  # always contains. Local adds ',/config/*.json' for the generated realm.
-  filesLocations: "/config/*.yaml"
-  # Pre-created realms ConfigMap (empty = <release>-keycloak-config-realms).
-  # Set filesLocations to "" when `tenants` holds all the realms of the install.
-  realmsConfigMap: ""
+  # Permits tenants[].localLogin: a realm with a password form and the users of
+  # localLoginUsers. Set it on test stands only. A real install signs in through
+  # the identity providers of its tenants.
+  allowLocalLogin: false
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: 500m, memory: 512Mi}
 # ─── Tenants ──────────────────────────────────────────────────────────────
-# One entry per tenant (#4455, #4384). The chart renders one Keycloak realm per
-# tenant: the insight claim scope, the insight-authenticator client and the
-# identity providers below. Each provider pins tenantId as the tenant_id claim.
-# Keycloak serves the realm on https://<host><path of keycloak.hostname>, and
+# REQUIRED. One entry per tenant (#4455, #4384, #4459). The chart renders one
+# Keycloak realm per tenant: the insight claim scope, the insight-authenticator
+# client and the identity providers below. It is the only sign-in path. Each
+# provider pins tenantId as the tenant_id claim. Keycloak serves the realm on
+# <scheme of keycloak.hostname>://<host><path of keycloak.hostname>, and
 # the login page lists every provider of the tenant. Put each provider secret
 # in `config` as a $(env:VAR) placeholder only.
 # The authenticator gets one host per tenant (#4456): the Host of the sign-in
 # selects the realm, and a token of another tenant gets no session. Put each
 # host in gateway.route and keycloak.route (host or hosts).
-# When this list is not empty, the keycloakConfig Job sets no INSIGHT_TENANT_ID:
-# an env realm file that names it fails the upgrade hook. To move a one-realm
-# install, see "Move a one-realm install to tenants" in deploy/gitops/README.md.
 # sourceType and externalIdClaim of a provider: the identity-resolution source
 # type and the id_token claim a login through it is looked up by. Set them on
-# every provider of every tenant, or on none. With them, leave
-# authenticator.oidc.sourceType empty. A login with no alias (a user of the
-# realm itself) is refused in this mode.
+# every provider with authenticator.oidc.resolveBy external_id, and on none
+# with email.
+# localLogin: a password form and realm users (localLoginUsers) for a test
+# stand. It needs keycloakConfig.allowLocalLogin: true. sourceType and
+# externalIdClaim follow the rule above. passwordEnv names the keycloakConfig
+# Job variable with the password of the users. A tenant without localLogin
+# refuses a login with no provider alias.
 # admins: the first admins of the tenant. idp is a provider alias of this
 # tenant. externalId is the value of the idpSubClaim of that provider for the
 # person (with idpSubClaim: oid, the Entra object ID, not sub): the login is
@@ -738,8 +719,9 @@ keycloakConfig:
 # it off: then set analytics.aiAssist.tokenEncryptionKey or credentialsSecret.
 # With credentials.autoGenerate, a change of settings does not restart
 # analytics: restart it (kubectl rollout restart deploy/<release>-analytics).
-# The chart refuses keycloakConfig.tenants and authenticator.oidc.brokeredIdps:
-# move them here.
+# The chart refuses keycloakConfig.tenants, keycloakConfig.filesLocations,
+# keycloakConfig.realmsConfigMap, authenticator.oidc.brokeredIdps, issuerUrl,
+# redirectUri, sourceType and externalIdClaim: move them here.
 #   - realm: acme
 #     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
 #     host: acme.insight.example
@@ -777,7 +759,21 @@ keycloakConfig:
 #         nav:
 #           hide: ["zone:reports"]    # frontend.nav.hide; [] hides nothing
 #           planned: []               # frontend.nav.planned
+#     localLogin:               # test stands only; needs keycloakConfig.allowLocalLogin
+#       sourceType: keycloak
+#       externalIdClaim: idp_sub
+#       passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
 tenants: []
+# Users of each localLogin realm, keyed by realm. A map, so a generated values
+# file adds users without replacing `tenants`. id is the idp_sub attribute: the
+# login is looked up by it. email is also the username.
+#   acme:
+#     - id: 9b2c0d4e-0000-4000-8000-000000000001
+#       email: lead@example.com
+#       firstName: Lead
+#       lastName: Example
+#       orgUnit: development
+localLoginUsers: {}
 # ─── Analytics ────────────────────────────────────────────────────────────
 analytics:
   replicaCount: 2

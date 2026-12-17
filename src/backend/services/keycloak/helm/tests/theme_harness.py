@@ -66,15 +66,9 @@ UMBRELLA_BASE = [
     "--set",
     "authenticator.oidc.defaultTenantId=3e1d5a65-434c-95b4-8c1b-eb8f53a39bab",
     "--set",
-    "authenticator.oidc.issuerUrl=https://idp",
-    "--set",
     "authenticator.oidc.clientId=c",
     "--set",
     "authenticator.oidc.clientSecret=s",
-    "--set",
-    "authenticator.oidc.redirectUri=https://x/cb",
-    "--set",
-    "authenticator.oidc.sourceType=ms-entra",
     "--set",
     "keycloak.deploy=true",
     "--set",
@@ -93,6 +87,8 @@ UMBRELLA_BASE = [
     "keycloakConfig.enabled=true",
     "--set",
     "keycloakConfig.url=https://example.test/kc",
+    "--values",
+    str(TENANT_VALUES),
 ]
 
 
