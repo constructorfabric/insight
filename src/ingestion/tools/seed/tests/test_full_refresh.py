@@ -29,6 +29,7 @@ import pytest
 
 from insight_seed import config, silver
 from insight_seed.generators import snapshots
+from insight_seed.profiles import TENANT_OTHER
 
 _SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 _MIGRATIONS = _SCRIPTS / "apply-ch-migrations.sh"
@@ -193,12 +194,14 @@ def test_snapshots_are_pruned_between_their_sources_rebuild_and_the_main_build(
         silver, "existing_snapshots", lambda client: sorted(snapshots.SEEDED_SNAPSHOTS)
     )
     monkeypatch.setenv(config.TENANT_ENV, _STUB_TENANT)
+    monkeypatch.setenv(config.CROSS_TENANT_FIXTURE_ENV, "1")
 
     silver.run()
 
     source_build = "build " + " ".join(f"+{model}" for model in snapshots.source_models())
-    assert order[:3] == ["migrations", source_build, f"prune {_STUB_TENANT}"], order
-    assert len(order) == 4 and silver.IDENTITY_INPUTS_SELECT in order[3], order
+    prunes = [f"prune {_STUB_TENANT}", f"prune {TENANT_OTHER}"]
+    assert order[:4] == ["migrations", source_build, *prunes], order
+    assert len(order) == 5 and silver.IDENTITY_INPUTS_SELECT in order[4], order
 
 
 @pytest.mark.usefixtures("offline_silver_step")
