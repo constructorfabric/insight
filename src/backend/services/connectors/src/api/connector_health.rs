@@ -73,7 +73,7 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("Current connector configuration and schedules could not be read.".into());
     }
-    if let Some(rows) = instance_rows(&state, &catalog, store.as_deref(), &ctx).await {
+    if let Ok(rows) = instance_rows(&state, &catalog, store.as_deref(), &ctx).await {
         let statuses = rows
             .iter()
             .map(|row| {

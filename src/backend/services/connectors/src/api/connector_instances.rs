@@ -307,19 +307,25 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug)]
+pub(super) struct StatusUnread;
+
 pub(super) async fn instance_rows(
     state: &AppState,
     catalog: &ConnectorCatalog,
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
-) -> Option<Vec<InstanceStatus>> {
-    let caller = caller(state, catalog, store, ctx).ok()?;
-    connector_instances::statuses(&caller)
-        .await
-        .inspect_err(|error| {
-            tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
-        })
-        .ok()
+) -> Result<Vec<InstanceStatus>, StatusUnread> {
+    let read = match caller(state, catalog, store, ctx) {
+        Ok(caller) => connector_instances::statuses(&caller)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(format!("{error:?}")),
+    };
+    read.map_err(|error| {
+        tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
+        StatusUnread
+    })
 }
 
 pub(super) async fn instance_status(
@@ -328,12 +334,12 @@ pub(super) async fn instance_status(
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
     instance: &Instance,
-) -> Option<Decision> {
-    instance_rows(state, catalog, store, ctx)
-        .await?
+) -> Result<Option<Decision>, StatusUnread> {
+    let rows = instance_rows(state, catalog, store, ctx).await?;
+    Ok(rows
         .into_iter()
         .find(|row| instance.matches(&row.connector, &row.source_id))
-        .map(|row| row.decision)
+        .map(|row| row.decision))
 }
 
 fn caller<'a>(

@@ -12,7 +12,7 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
-use super::connector_instances::{Store, instance_status};
+use super::connector_instances::{StatusUnread, Store, instance_status};
 use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::{
@@ -84,7 +84,9 @@ async fn start(
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or_else(|| invalid(IDEMPOTENCY_KEY))?;
     let tenant = require_hosted_tenant(&state, &ctx)?;
-    let status = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance).await;
+    let status = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance)
+        .await
+        .map_err(|StatusUnread| domain_error(Error::Unavailable))?;
     let receipt = sync_actions::start(&state, tenant, &instance, id, status.as_ref())
         .await
         .map_err(domain_error)?;

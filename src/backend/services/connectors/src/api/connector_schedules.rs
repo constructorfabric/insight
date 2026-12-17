@@ -325,7 +325,10 @@ async fn with_status(
     instance: &Instance,
     mut response: ScheduleResponse,
 ) -> ScheduleResponse {
-    let decision = instance_status(state, catalog, store, ctx, instance).await;
+    let decision = instance_status(state, catalog, store, ctx, instance)
+        .await
+        .ok()
+        .flatten();
     response.instance_status = decision.as_ref().map(|decision| decision.status.clone());
     response.actions = decision.map(|decision| decision.actions);
     response

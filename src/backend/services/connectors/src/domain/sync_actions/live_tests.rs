@@ -583,6 +583,31 @@ async fn a_bundled_connector_cannot_sync_now_while_its_main_instance_checks() ->
 
 #[tokio::test]
 #[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_sync_now_is_unavailable_while_the_status_cannot_be_read() -> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    let tenant = "10000000-0000-4000-8000-00000000000c";
+    let runs = Workflows::default();
+    let (cluster, url, server) =
+        cluster_with(Arc::clone(&runs), vec![cron_of("example", tenant)?]).await?;
+    let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger =
+        crate::test_support::ledger_front(warehouse.url(), &[["example", tenant, "main"]]).await?;
+    let secrets_without_route = kube::Client::try_from(kube::Config::new(url.parse()?))?;
+    let store =
+        crate::infra::connector_secrets::KubernetesStore::new(secrets_without_route, "example");
+    let app = app_of(db, cluster, &url, &ledger, Some(Arc::new(store))).await?;
+
+    let refused = request_as(&app, tenant, START, Uuid::now_v7(), Value::Null).await?;
+
+    assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE, "{refused:?}");
+    assert!(runs.lock().await.is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
 async fn a_working_instance_whose_sync_cron_workflow_is_suspended_cannot_sync_now()
 -> anyhow::Result<()> {
     let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
