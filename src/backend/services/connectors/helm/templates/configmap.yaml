@@ -133,7 +133,7 @@ data:
             {{- end }}
           {{- end }}
           airbyte_namespace: {{ .Values.runHistory.airbyteNamespace | default .Release.Namespace | quote }}
-          connector_secrets_namespace: {{ .Values.connectorSecretsNamespace | default (printf "%s-connector-secrets" .Release.Name) | quote }}
+          connector_secrets_namespace: {{ printf "%s-connector-secrets" .Release.Namespace | quote }}
           audit:
             brokers: {{ .Values.audit.brokers | default "" | quote }}
             retention_ms: {{ .Values.audit.topicRetentionMs | int64 }}

@@ -57,9 +57,6 @@ suspendedTenants: []
 # Offer the mock connector in the catalog. Turn it on only for development.
 showMockConnector: false
 
-# The namespace of the connector Secrets that the instance API writes.
-# Empty derives <release>-connector-secrets.
-connectorSecretsNamespace: ""
 
 # Redpanda topic of the audit events. Empty brokers turn the producer off.
 audit:
