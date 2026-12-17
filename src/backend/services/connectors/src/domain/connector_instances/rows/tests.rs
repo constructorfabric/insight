@@ -571,7 +571,35 @@ fn the_finished_syncs_are_read_for_each_bundled_connector_too() -> R {
     let stored = [github(&catalog, "github-example", TOKEN)?];
     let health = [summary(owner, "zoom", "zoom-main", true)];
 
-    let keys = sync_parts(&catalog, &stored, &health);
+    let keys = sync_parts(&catalog, owner, &stored, &health, &[], &[]);
+
+    assert_eq!(
+        keys,
+        [
+            ("github", "github-example"),
+            ("zoom", "zoom-main"),
+            ("zoom-joined", "zoom-main"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_finished_syncs_are_read_only_for_the_instances_that_the_answer_lists() -> R {
+    let catalog = load(false)?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let stored = [github(&catalog, "github-example", TOKEN)?];
+    let health = [
+        summary(owner, "github", "github-example", true),
+        summary(owner, "zoom", "zoom-main", true),
+        summary(owner, "zoom-joined", "zoom-main", true),
+        summary(owner, "jira", "removed", false),
+        summary(owner, "github", "run", true),
+        summary(other, "jira", "jira-main", true),
+    ];
+    let runs = [Instance::parse("github", "run")?];
+
+    let keys = sync_parts(&catalog, owner, &stored, &health, &runs, &[]);
 
     assert_eq!(
         keys,

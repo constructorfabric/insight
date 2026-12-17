@@ -127,7 +127,14 @@ async fn rows_of<T>(
         .iter()
         .map(|stored| stored.revision.as_str())
         .collect();
-    let parts = rows::sync_parts(caller.catalog, &stored, &health.summaries);
+    let parts = rows::sync_parts(
+        caller.catalog,
+        caller.tenant,
+        &stored,
+        &health.summaries,
+        &runs,
+        &cron_workflows,
+    );
     let (results, finished) = tokio::try_join!(
         read_results(caller.ledger, &revisions),
         read_finished(caller.ledger, &parts),

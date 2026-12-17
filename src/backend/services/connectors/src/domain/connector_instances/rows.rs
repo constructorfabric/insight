@@ -96,11 +96,14 @@ fn listed<'a>(
 ) -> Vec<(ConnectorInstance, Check<'a>)> {
     let tenant_id = tenant.to_string();
     let results: &'a [RunResult] = facts.results;
-    let health: Vec<&ConnectorSummary> = facts
-        .health
-        .iter()
-        .filter(|summary| summary.instance.tenant_id == tenant_id)
-        .collect();
+    let operated = operated(
+        catalog,
+        tenant,
+        &stored,
+        facts.health,
+        facts.runs,
+        facts.cron_workflows,
+    );
     let result_of = |stored: &Stored| {
         results.iter().find(|result| {
             result.instance.tenant_id == tenant_id
@@ -117,16 +120,6 @@ fn listed<'a>(
             &stored.instance,
             REVISION_LABEL,
         ) == Some(stored.revision.as_str())
-    };
-    let made_by_api = |connector: &str, source_id: &str| {
-        facts
-            .runs
-            .iter()
-            .any(|run| run.matches(connector, source_id))
-            || Instance::parse(connector, source_id).is_ok_and(|instance| {
-                sync_label(facts.cron_workflows, tenant, &instance, ManagedBy::LABEL)
-                    == Some(ManagedBy::API_LABEL)
-            })
     };
     let status_of = |connector: &str, source_id: &str, check: Check<'_>| {
         let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
@@ -152,24 +145,11 @@ fn listed<'a>(
             (secret_row(catalog, stored, decision), check)
         })
         .collect();
-    let operator_rows: Vec<(ConnectorInstance, Check<'a>)> = health
-        .iter()
-        .filter(|summary| {
-            summary.configured && catalog.main_of(&summary.instance.connector).is_none()
-        })
-        .filter(|summary| {
-            !rows.iter().any(|(row, _)| {
-                row.connector == summary.instance.connector
-                    && row.source_id == summary.instance.source_id
-            })
-        })
-        .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
-        .map(|summary| {
-            let instance = &summary.instance;
-            let decision = status_of(&instance.connector, &instance.source_id, Check::Passed);
-            (operator_row(catalog, summary, decision), Check::Passed)
-        })
-        .collect();
+    let operator_rows = operated.into_iter().map(|summary| {
+        let instance = &summary.instance;
+        let decision = status_of(&instance.connector, &instance.source_id, Check::Passed);
+        (operator_row(catalog, summary, decision), Check::Passed)
+    });
     rows.extend(operator_rows);
     rows.sort_by(|(left, _), (right, _)| {
         (&left.connector, &left.source_id).cmp(&(&right.connector, &right.source_id))
@@ -177,21 +157,58 @@ fn listed<'a>(
     rows
 }
 
+fn operated<'a>(
+    catalog: &ConnectorCatalog,
+    tenant: Tenant,
+    stored: &[Stored],
+    health: &'a [ConnectorSummary],
+    runs: &[Instance],
+    cron_workflows: &[DynamicObject],
+) -> Vec<&'a ConnectorSummary> {
+    let tenant_id = tenant.to_string();
+    let made_by_api = |connector: &str, source_id: &str| {
+        runs.iter().any(|run| run.matches(connector, source_id))
+            || Instance::parse(connector, source_id).is_ok_and(|instance| {
+                sync_label(cron_workflows, tenant, &instance, ManagedBy::LABEL)
+                    == Some(ManagedBy::API_LABEL)
+            })
+    };
+    health
+        .iter()
+        .filter(|summary| summary.instance.tenant_id == tenant_id)
+        .filter(|summary| {
+            summary.configured && catalog.main_of(&summary.instance.connector).is_none()
+        })
+        .filter(|summary| {
+            !stored.iter().any(|stored| {
+                stored
+                    .instance
+                    .matches(&summary.instance.connector, &summary.instance.source_id)
+            })
+        })
+        .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
+        .collect()
+}
+
 pub(crate) fn sync_parts<'a>(
     catalog: &'a ConnectorCatalog,
+    tenant: Tenant,
     stored: &'a [Stored],
     health: &'a [ConnectorSummary],
+    runs: &[Instance],
+    cron_workflows: &[DynamicObject],
 ) -> Vec<(&'a str, &'a str)> {
-    let stored = stored
-        .iter()
-        .map(|stored| (stored.instance.connector(), stored.instance.source_id()));
-    let operated = health.iter().map(|summary| {
-        (
-            summary.instance.connector.as_str(),
-            summary.instance.source_id.as_str(),
-        )
-    });
+    let operated = operated(catalog, tenant, stored, health, runs, cron_workflows)
+        .into_iter()
+        .map(|summary| {
+            (
+                summary.instance.connector.as_str(),
+                summary.instance.source_id.as_str(),
+            )
+        });
     stored
+        .iter()
+        .map(|stored| (stored.instance.connector(), stored.instance.source_id()))
         .chain(operated)
         .flat_map(|(connector, source_id)| {
             let bundled = catalog
