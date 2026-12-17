@@ -207,3 +207,31 @@ def test_legacy_pause_is_captured_only_without_the_managed_marker(database: Magi
     query, parameters = database.execute.call_args.args
     assert "ON DUPLICATE KEY UPDATE legacy_paused = TRUE" in query
     assert parameters == (TENANT.bytes, "example", "main")
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual-pause", "no-pause"])
+def test_a_failed_check_suspends_the_schedule_and_a_passed_check_lifts_only_that_suspension(
+    live_schedules: dict[str, str], monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    job = {"metadata": {"name": "example-main", "namespace": "example", "annotations": {}}, "spec": {"suspend": False}}
+    patched: list[bool] = []
+    monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=job))
+    monkeypatch.setattr(suspension, "patch", lambda _job, suspended, _choice, _manifest=None: patched.append(suspended))
+
+    with connect(live_schedules) as connection, connection.cursor() as cursor:
+        if manual:
+            cursor.execute(
+                """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, manual_paused)
+                   VALUES (%s, 'example', 'main', TRUE)""",
+                (TENANT.bytes,),
+            )
+
+        for _ in range(2):
+            suspension.check(connection, TENANT.bytes, "example", "main", failed=True, namespace="example", name="x")
+        assert patched == [True, True]
+        assert suspension.read(connection, TENANT.bytes, "example", "main").effective
+
+        suspension.check(connection, TENANT.bytes, "example", "main", failed=False, namespace="example", name="x")
+        assert patched == [True, True], "the apply after the catalog refresh resumes the schedule, not the lift"
+        state = suspension.read(connection, TENANT.bytes, "example", "main")
+        assert (state.manual, state.effective) == (manual, manual)

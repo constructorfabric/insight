@@ -41,6 +41,8 @@ argo_apply_cronworkflow() {
   return "$(cat "$STATE/apply_rc" 2>/dev/null || printf 0)"
 }
 argo_submit_sync_trigger() { calls "TRIGGER"; }
+argo_suspend_for_check() { calls "SUSPEND"; return "$(cat "$STATE/suspend_rc" 2>/dev/null || printf 0)"; }
+argo_lift_check_suspension() { calls "LIFT"; return "$(cat "$STATE/lift_rc" 2>/dev/null || printf 0)"; }
 reconcile_lock_instance() { calls "LOCK"; return "$(cat "$STATE/lock_rc" 2>/dev/null || printf 0)"; }
 reconcile_unlock_instance() { calls "UNLOCK"; }
 sweep_record_result() { local reason; reason="$(cat)"; calls "RESULT $3 $4${reason:+ $reason}"; }
@@ -158,13 +160,77 @@ def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revisio
     ]
 
 
-def test_a_failed_check_changes_nothing_in_airbyte_and_records_the_reason(run: Run) -> None:
+def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run) -> None:
     run.verdict("failed\tGitHub refused the token")
 
     code, calls = run()
 
     assert code == 0, "a credential the tenant typed wrong is not a failure of the tick"
-    assert calls == ["CHECK", "LOCK", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+    assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+
+
+REPUBLISHED = """
+reconcile_definitions() { printf 'republish\\tminor\\texample-definition\\n'; }
+reconcile_connections() { calls "CONNECTION"; printf 'patch_tags\\texample-connection\\tcatalog:older\\n'; }
+reconcile_refresh_catalog() { calls "REFRESH"; }
+reconcile_record_catalog() { calls "RECORD-CATALOG"; }
+argo_resume_cronworkflow() { calls "RESUME"; }
+"""
+
+
+@pytest.mark.parametrize("source_id", ["", "main"], ids=["tick", "run-for-one-instance"])
+def test_a_republish_with_a_failed_check_refreshes_nothing_and_syncs_nothing(run: Run, source_id: str) -> None:
+    run.airbyte(source=True, cfg_hash="f" * 64)
+    run.cronworkflow("4700")
+    run.verdict("failed\tGitHub refused the token")
+
+    code, calls = run(source_id=source_id, stubs=REPUBLISHED)
+
+    assert code == 0
+    assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+
+
+def test_a_later_passed_check_lifts_the_check_suspension_and_provisions_in_full(run: Run) -> None:
+    run.airbyte(source=True, cfg_hash="f" * 64)
+    run.cronworkflow("4700")
+    catalog_older_than_the_definition = REPUBLISHED.replace("republish", "noop")
+
+    code, calls = run(source_id="", stubs=catalog_older_than_the_definition)
+
+    assert code == 0
+    assert calls == [
+        "CHECK",
+        "LOCK",
+        "LIFT",
+        "SOURCE",
+        "CONNECTION",
+        "REFRESH",
+        "APPLY",
+        "RESUME",
+        "RECORD-CATALOG",
+        "TRIGGER",
+        "RESULT 4711 configured",
+        "LABEL insight.cyberfabric.com/secret-revision=4711",
+        "UNLOCK",
+    ]
+
+
+def test_a_check_failure_that_could_not_suspend_the_schedule_records_no_result(run: Run) -> None:
+    run.verdict("failed\tGitHub refused the token")
+    run.fail("suspend_rc", 1)
+
+    code, calls = run()
+
+    assert code == 0
+    assert calls == ["CHECK", "LOCK", "SUSPEND", "UNLOCK"], "a Failing state must mean that the schedule is suspended"
+
+
+def test_a_check_suspension_that_could_not_be_lifted_provisions_nothing(run: Run) -> None:
+    run.fail("lift_rc", 1)
+
+    code, calls = run()
+
+    assert (code, calls) == (1, ["CHECK", "LOCK", "LIFT", "UNLOCK"])
 
 
 @pytest.mark.parametrize("revision_under_lock", ["4712", ""], ids=["rewritten", "deleted"])
