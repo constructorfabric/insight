@@ -88,10 +88,10 @@ async fn start(
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or_else(|| invalid(IDEMPOTENCY_KEY))?;
     let tenant = require_hosted_tenant(&state, &ctx)?;
-    let status = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance)
+    let decision = instance_status(&state, &catalog, store.as_deref(), &ctx, &instance)
         .await
         .map_err(|StatusUnread| domain_error(Error::Unavailable))?;
-    let receipt = sync_actions::start(&state, tenant, &instance, id, status.as_ref())
+    let receipt = sync_actions::start(&state, tenant, &instance, id, decision.as_ref())
         .await
         .map_err(domain_error)?;
     super::audit_instance(

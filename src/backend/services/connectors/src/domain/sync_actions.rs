@@ -66,7 +66,7 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
-    status: Option<&Decision>,
+    decision: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
@@ -75,7 +75,7 @@ pub(crate) async fn start(
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
     let lock = lock::acquire(&state.db, tenant, instance).await?;
-    let result = submit(state, &api, tenant, instance, request_id, status).await;
+    let result = submit(state, &api, tenant, instance, request_id, decision).await;
     if let Err(error) = lock.release().await {
         tracing::warn!(%error, "The sync operation lock release did not complete.");
     }
@@ -88,7 +88,7 @@ async fn submit(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
-    status: Option<&Decision>,
+    decision: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     let name = format!("manual-sync-{}", request_id.simple());
     let label = tenant.to_string();
@@ -106,14 +106,10 @@ async fn submit(
         return Err(Error::NotFound);
     }
     // SAFETY: the status misses a suspend by reconcile before a delete, by hand, or after the read.
-    if cron
-        .data
-        .pointer("/spec/suspend")
-        .is_some_and(|value| value != false)
-    {
+    if cron.data.pointer("/spec/suspend").and_then(Value::as_bool) == Some(true) {
         return Err(Error::Paused);
     }
-    sync_gate(status)?;
+    sync_gate(decision)?;
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
