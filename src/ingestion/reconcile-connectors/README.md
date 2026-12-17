@@ -59,7 +59,7 @@ Helm deletes a ConfigMap when its entry leaves the values.
 
 Reconcile refuses a ConfigMap with a field that `settings.fields` does not list,
 a field that the Secret or the platform also sets, a tenant label that is not a
-UUID, or a second ConfigMap for the same instance. The source then stays as it is, and the run counts the instance
+lowercase UUID with hyphens, or a second ConfigMap for the same instance. The source then stays as it is, and the run counts the instance
 as failed.
 
 ## Tenants

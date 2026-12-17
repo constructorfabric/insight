@@ -13,7 +13,7 @@ Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
         annotation emits a WARN to stderr and is skipped — it names nothing this
         loop manages.
         The tenant is the `insight.cyberfabric.com/tenant` label, a UUID,
-        emitted in its canonical form (tenant_id.py). A secret without the
+        in its canonical form only (tenant_id.from_label). A secret without the
         label takes `--legacy-tenant`, which the caller gives only for the app
         namespace. A secret with a bad label, or with no label and no legacy
         tenant, emits a WARN and its row with the cfg_hash and the tenant
@@ -56,9 +56,10 @@ DEFAULT_SOURCE_ID = "main"
 TENANT_LABEL = "insight.cyberfabric.com/tenant"
 CONNECTOR_ANNOTATION = "insight.cyberfabric.com/connector"
 SOURCE_ID_ANNOTATION = "insight.cyberfabric.com/source-id"
-#: INVARIANT: the rule of `Slug::parse` in the connectors service. A value
-#: outside it can split the TSV row and name another tenant.
-SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
+#: INVARIANT: the rule of `is_slug` in the connectors service; both read
+#: `testdata/source-ids.json`. A value outside it can split the TSV row and
+#: name another tenant.
+SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 class Metadata(BaseModel):
@@ -82,7 +83,7 @@ class SecretList(BaseModel):
     items: list[Secret] = []
 
 
-def _slug(value: str) -> bool:
+def is_slug(value: str) -> bool:
     return SLUG.fullmatch(value) is not None
 
 
@@ -120,13 +121,13 @@ def _claims(listing: str, prefix: str, legacy_tenant: str) -> list[Claim]:
         if not connector:
             sys.stderr.write(f"WARN: secret {name} missing connector annotation, skip\n")
             continue
-        if not _slug(connector):
+        if not is_slug(connector):
             sys.stderr.write(f"WARN: secret {name} has an invalid {CONNECTOR_ANNOTATION} annotation, skip\n")
             continue
         label = item.metadata.labels.get(TENANT_LABEL)
-        tenant = (legacy_tenant or None) if label is None else tenant_id.canonical(label)
+        tenant = (legacy_tenant or None) if label is None else tenant_id.from_label(label)
         source_id = item.metadata.annotations.get(SOURCE_ID_ANNOTATION) or DEFAULT_SOURCE_ID
-        if not _slug(source_id):
+        if not is_slug(source_id):
             sys.stderr.write(
                 f"WARN: secret {name} has an invalid {SOURCE_ID_ANNOTATION} annotation. Reconcile does not apply it.\n"
             )

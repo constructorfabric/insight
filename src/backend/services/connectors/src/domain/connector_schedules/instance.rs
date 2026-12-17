@@ -7,6 +7,7 @@ use super::{Error, validation::Violation};
 // after the apply, and the object then never schedules.
 const WORKFLOW_NAME_MAX_CHARS: usize = 52;
 const INSTANCE_KEY_HEX_CHARS: usize = 20;
+pub(crate) const SLUG_MAX_CHARS: usize = 63;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tenant(Uuid);
@@ -16,7 +17,8 @@ impl Tenant {
         if id.is_nil() { None } else { Some(Self(id)) }
     }
 
-    /// A tenant written as a label or a name part: lowercase and hyphenated.
+    // INVARIANT: reconcile reads a label with the same rule (`tenant_id.from_label`).
+    // Both copies read the vectors in `reconcile-connectors/testdata/tenant-labels.json`.
     pub(crate) fn parse_label(raw: &str) -> Option<Self> {
         Uuid::parse_str(raw)
             .ok()
@@ -44,16 +46,20 @@ pub(crate) struct Instance {
 #[derive(Debug, Clone)]
 pub(super) struct Slug(String);
 
+// INVARIANT: reconcile applies the same rule (`extract_secret_loop.is_slug`).
+// Both copies read the vectors in `reconcile-connectors/testdata/source-ids.json`.
+pub(crate) fn is_slug(raw: &str) -> bool {
+    (1..=SLUG_MAX_CHARS).contains(&raw.len())
+        && !raw.starts_with('-')
+        && !raw.ends_with('-')
+        && raw
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
 impl Slug {
     fn parse(raw: &str) -> Option<Self> {
-        let valid = !raw.is_empty()
-            && raw.len() <= 64
-            && !raw.starts_with('-')
-            && !raw.ends_with('-')
-            && raw
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
-        valid.then(|| Self(raw.to_owned()))
+        is_slug(raw).then(|| Self(raw.to_owned()))
     }
 
     pub(super) fn as_str(&self) -> &str {

@@ -5,8 +5,9 @@ CLI:    tenant_id.py <value>
 Stdout: <value> in the canonical form.
 Exit:   0 on success; 1 when <value> is not a UUID, or is the nil UUID.
 
-INVARIANT: every tenant that reconcile reads goes through `canonical`. Two
-spellings of one UUID are otherwise two tenants, with two sets of objects.
+INVARIANT: every tenant that reconcile reads goes through `canonical`, or
+through `from_label` for a label. Two spellings of one UUID are otherwise two
+tenants, with two sets of objects.
 """
 
 import sys
@@ -19,6 +20,12 @@ def canonical(value: str) -> str | None:
     except ValueError:
         return None
     return str(parsed) if parsed.int else None
+
+
+# INVARIANT: the rule of `Tenant::parse_label` in the connectors service; both
+# read `testdata/tenant-labels.json`. A label in another spelling is no tenant.
+def from_label(value: str) -> str | None:
+    return value if canonical(value) == value else None
 
 
 if __name__ == "__main__":

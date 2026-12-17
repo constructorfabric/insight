@@ -1,0 +1,47 @@
+[
+  {
+    "case": "the canonical form",
+    "label": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "uppercase",
+    "label": "0F6B3C2E-5D4A-4E7B-9C1D-2A3B4C5D6E7F",
+    "tenant": null
+  },
+  {
+    "case": "no hyphens",
+    "label": "0f6b3c2e5d4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": null
+  },
+  {
+    "case": "braces",
+    "label": "{0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f}",
+    "tenant": null
+  },
+  {
+    "case": "a URN",
+    "label": "urn:uuid:0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "tenant": null
+  },
+  {
+    "case": "a space before it",
+    "label": " 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "tenant": null
+  },
+  {
+    "case": "the nil UUID",
+    "label": "00000000-0000-0000-0000-000000000000",
+    "tenant": null
+  },
+  {
+    "case": "not a UUID",
+    "label": "default",
+    "tenant": null
+  },
+  {
+    "case": "empty",
+    "label": "",
+    "tenant": null
+  }
+]

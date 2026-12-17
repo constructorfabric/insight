@@ -449,8 +449,9 @@ def test_a_failed_schedule_delete_keeps_the_whole_instance(install: Install) -> 
         ((secret("jira-a", TENANT), secret("jira-bad", "not-a-uuid", "second")), "second", ()),
         ((secret("jira-bad", "not-a-uuid"), secret("jira-b", NEIGHBOUR)), "main", ()),
         ((secret("jira-a", TENANT), secret("jira-bad", "not-a-uuid", "gone")), "gone", ("jira", "gone", TENANT)),
+        ((secret("jira-a", TENANT), secret("jira-bad", TENANT.upper(), "second")), "second", ()),
     ],
-    ids=["a-sibling-remains", "no-secret-of-the-tenant-remains", "a-run-for-the-instance"],
+    ids=["a-sibling-remains", "no-secret-of-the-tenant-remains", "a-run-for-the-instance", "an-uppercase-label"],
 )
 def test_a_secret_without_a_valid_tenant_keeps_the_instances_of_its_connector(
     install: Install, secrets: tuple[dict[str, object], ...], seeded: str, arguments: tuple[str, ...]
@@ -464,16 +465,6 @@ def test_a_secret_without_a_valid_tenant_keeps_the_instances_of_its_connector(
     assert f"jira-{seeded}-{TENANT}" in install.sources()
     assert cron_workflow_name("jira", TENANT, seeded) in install.schedules()
     assert "WARN Secret jira-bad has no valid tenant label or source-id annotation." in result.stderr
-
-
-def test_one_uuid_in_two_spellings_is_one_tenant(install: Install) -> None:
-    install.with_secrets(secret("jira-a", TENANT.upper()), secret("jira-b", None, "second"))
-
-    result = install.reconcile()
-
-    assert result.returncode == 0, result.stderr
-    assert install.sources() == {f"jira-main-{TENANT}": TENANT, f"jira-second-{TENANT}": TENANT}
-    assert install.recorded()[-1] == f"known tenants {TENANT}"
 
 
 def settings(value: str, tenant: str | None) -> dict[str, object]:

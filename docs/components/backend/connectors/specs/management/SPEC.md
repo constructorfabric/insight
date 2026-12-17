@@ -169,7 +169,7 @@ So connector Secrets live in their own namespace, `<namespace>-connector-secrets
 
 One namespace holds the connector Secrets of all tenants. Reconcile does not take the tenant from `INSIGHT_TENANT_ID`. In each tick it:
 
-1. Lists all connector Secrets and groups them by the tenant label. It refuses a Secret with no tenant label. Exception: until step 4 of the migration (section 9), a legacy Secret in the app namespace takes the tenant from `INSIGHT_TENANT_ID`.
+1. Lists all connector Secrets and groups them by the tenant label. It refuses a Secret with no tenant label, or with a label that is not a lowercase UUID with hyphens. The API and reconcile apply one rule to the label and to the `source_id`. Exception: until step 4 of the migration (section 9), a legacy Secret in the app namespace takes the tenant from `INSIGHT_TENANT_ID`.
 2. Plans each tenant separately: desired instances of the tenant against the Airbyte sources whose `insight_tenant_id` is that tenant.
 3. Names the sync CronWorkflow with the rule of section 5.5.
 4. Prunes only inside the tenant: it deletes a source, a connection or a CronWorkflow only when its tenant label or `insight_tenant_id` is that tenant. A delete by name checks the tenant label first.

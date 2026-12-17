@@ -82,7 +82,7 @@ def _tenant(item: dict, install_tenant: str) -> str:
         return install_tenant
 
     label = labels[TENANT_LABEL]
-    tenant = tenant_id.canonical(label) if isinstance(label, str) else None
+    tenant = tenant_id.from_label(label) if isinstance(label, str) else None
     if tenant is None:
         raise SettingsError(f"settings ConfigMap {_metadata(item).get('name', '')} has no valid {TENANT_LABEL} label")
     return tenant

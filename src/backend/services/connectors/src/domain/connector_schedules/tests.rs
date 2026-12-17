@@ -126,6 +126,46 @@ fn workflow_names_match_the_vectors_reconcile_shares() -> R {
     Ok(())
 }
 
+#[test]
+fn source_ids_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, serde::Deserialize)]
+    struct Vector {
+        case: String,
+        source_id: String,
+        valid: bool,
+    }
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/source-ids.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let parsed = Instance::parse("jira", &vector.source_id).is_ok();
+        assert_eq!(parsed, vector.valid, "{}", vector.case);
+    }
+    Ok(())
+}
+
+#[test]
+fn tenant_labels_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, serde::Deserialize)]
+    struct Vector {
+        case: String,
+        label: String,
+        tenant: Option<String>,
+    }
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/tenant-labels.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let parsed = Tenant::parse_label(&vector.label).map(|tenant| tenant.to_string());
+        assert_eq!(parsed, vector.tenant, "{}", vector.case);
+    }
+    Ok(())
+}
+
 const TENANT: &str = "00000000-0000-0000-0000-000000000002";
 
 pub(super) fn object() -> Result<DynamicObject, serde_json::Error> {

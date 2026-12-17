@@ -1,6 +1,7 @@
 use serde::Serialize;
 
-const SOURCE_ID_MAX_CHARS: usize = 63;
+use crate::domain::connector_schedules::{SLUG_MAX_CHARS, is_slug};
+
 const DISPLAY_NAME_MAX_CHARS: usize = 100;
 
 #[derive(Debug)]
@@ -8,13 +9,7 @@ pub(crate) struct SourceId(String);
 
 impl SourceId {
     pub(crate) fn parse(raw: &str) -> Option<Self> {
-        let valid = (1..=SOURCE_ID_MAX_CHARS).contains(&raw.len())
-            && !raw.starts_with('-')
-            && !raw.ends_with('-')
-            && raw
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
-        valid.then(|| Self(raw.to_owned()))
+        is_slug(raw).then(|| Self(raw.to_owned()))
     }
 
     pub(crate) fn derive(connector: &str, display_name: &DisplayName) -> Option<Self> {
@@ -30,7 +25,7 @@ impl SourceId {
         } else {
             format!("{connector}-{slug}")
         };
-        let cut: String = joined.chars().take(SOURCE_ID_MAX_CHARS).collect();
+        let cut: String = joined.chars().take(SLUG_MAX_CHARS).collect();
         Self::parse(cut.trim_end_matches('-'))
     }
 

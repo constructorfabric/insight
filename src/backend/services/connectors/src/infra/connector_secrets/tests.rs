@@ -96,16 +96,29 @@ async fn a_second_secret_of_one_tenant_and_source_id_is_refused_and_changes_noth
 }
 
 #[test]
-fn the_longest_source_id_gives_a_secret_name_kubernetes_accepts() -> R {
-    let source_id = "a".repeat(63);
-    let instance = Instance::parse("claude-team-invoices", &source_id)?;
-    let name = super::secret_name(tenant(u128::MAX)?, &instance);
+fn secret_names_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, Deserialize)]
+    struct Vector {
+        case: String,
+        tenant: String,
+        connector: String,
+        source_id: String,
+        secret: String,
+    }
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/secret-names.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
+        let instance = Instance::parse(&vector.connector, &vector.source_id)?;
 
-    assert!(name.len() <= 253, "{name}");
-    assert_eq!(
-        name,
-        format!("insight-c-ffffffff-ffff-ffff-ffff-ffffffffffff-{source_id}")
-    );
+        let name = super::secret_name(tenant, &instance);
+
+        assert_eq!(name, vector.secret, "{}", vector.case);
+        assert!(name.len() <= 253, "{}", vector.case);
+    }
     Ok(())
 }
 
