@@ -681,10 +681,6 @@ class View17(StrEnum):
 
 
 class MetricViewRequest8(BaseModel):
-    """
-    Whether the source of the metric has any row for each asked person in
-    `period`, of any measure of that source. Person entities only.
-    """
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -1243,9 +1239,6 @@ class MetricResultViewDto9(BaseModel):
 
 
 class MetricResultViewDto10(BaseModel):
-    """
-    One row for each asked person.
-    """
     model_config = ConfigDict(
         extra='forbid',
     )

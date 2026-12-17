@@ -1729,7 +1729,6 @@
             "type": "object"
           },
           {
-            "description": "One row for each asked person.",
             "properties": {
               "values": {
                 "items": {
@@ -2176,7 +2175,6 @@
             "type": "object"
           },
           {
-            "description": "Whether the source of the metric has any row for each asked person in\n`period`, of any measure of that source. Person entities only.",
             "properties": {
               "view": {
                 "enum": [

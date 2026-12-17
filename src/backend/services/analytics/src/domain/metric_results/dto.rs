@@ -92,8 +92,6 @@ pub enum MetricViewRequest {
     /// person account or email, and accounts identity has not bound. Sum
     /// metrics only; work bound to the excluded person is not counted.
     Unattributed,
-    /// Whether the source of the metric has any row for each asked person in
-    /// `period`, of any measure of that source. Person entities only.
     SourcePresence,
 }
 
@@ -231,7 +229,6 @@ pub enum MetricResultViewDto {
     NotReady {
         reason: NotReadyReason,
     },
-    /// One row for each asked person.
     SourcePresence {
         values: Vec<SourcePresenceValueDto>,
     },
