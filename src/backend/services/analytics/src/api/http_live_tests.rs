@@ -20,6 +20,7 @@ use crate::domain::metric_crud::{
 };
 use crate::domain::metric_definitions::test_fixture::DrilldownFixture;
 use crate::infra::identity::{ADMIN_ROLE_ID, IdentityClient};
+use crate::live_clickhouse::client_or_skip;
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
 
@@ -83,23 +84,6 @@ fn build_state_with_ch(
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
         audit: insight_audit::Emitter::disabled("analytics"),
     }
-}
-
-fn live_ch_or_skip() -> Option<insight_clickhouse::Client> {
-    let url = std::env::var("INTEGRATION_TESTS_CLICKHOUSE_URL").unwrap_or_default();
-    if url.is_empty() {
-        eprintln!("skipping: INTEGRATION_TESTS_CLICKHOUSE_URL not set");
-        return None;
-    }
-    let mut config = insight_clickhouse::Config::new(url, "default");
-    if let (Ok(user), Ok(password)) = (
-        std::env::var("INTEGRATION_TESTS_CLICKHOUSE_USER"),
-        std::env::var("INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"),
-    ) && !user.is_empty()
-    {
-        config = config.with_auth(user, password);
-    }
-    Some(insight_clickhouse::Client::new(config))
 }
 
 const TEST_PERSON: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0001);
@@ -518,7 +502,7 @@ async fn metric_results_mixes_data_and_not_ready_views_in_one_response() -> Test
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
@@ -612,7 +596,7 @@ async fn another_tenants_identity_never_claims_this_tenants_observations() -> Te
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
@@ -885,7 +869,7 @@ async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence()
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
@@ -1060,7 +1044,7 @@ async fn a_drilldown_over_an_unbuilt_relation_answers_an_empty_page_and_a_file()
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
@@ -1142,7 +1126,7 @@ async fn a_drilldown_over_a_built_relation_pages_the_records_behind_the_measure(
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let fixture = DrilldownFixture::insert(&db, &["git.commits"], &[]).await?;
@@ -1357,7 +1341,9 @@ async fn metric_drilldown_rejects_invalid_selection_without_clickhouse() -> Test
 
 const SOME_OTHER_ROLE: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0009);
 
-async fn spawn_identity_me(roles: &[Uuid]) -> Result<IdentityClient, Box<dyn std::error::Error>> {
+pub(super) async fn spawn_identity_me(
+    roles: &[Uuid],
+) -> Result<IdentityClient, Box<dyn std::error::Error>> {
     let roles: Vec<Value> = roles
         .iter()
         .map(|role_id| json!({"role_id": role_id.to_string()}))
@@ -1759,7 +1745,7 @@ async fn a_tenants_custom_metric_answers_only_its_own_rows_and_stays_invisible_t
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
@@ -1856,7 +1842,7 @@ async fn custom_sql_that_would_escape_the_tenant_binding_is_refused_at_save() ->
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
@@ -1951,7 +1937,7 @@ async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_a
     };
     use crate::domain::metric_results::test_ctx;
 
-    let Some(ch) = live_ch_or_skip() else {
+    let Some(ch) = client_or_skip() else {
         return Ok(());
     };
     let (tenant, other_tenant) = (Uuid::now_v7(), Uuid::now_v7());
@@ -2029,3 +2015,5 @@ async fn another_tenants_identity_writes_leave_this_tenants_drilldown_snapshot_a
 
 #[cfg(test)]
 mod audit;
+#[cfg(test)]
+mod neighbours;
