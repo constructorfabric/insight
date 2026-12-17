@@ -4,7 +4,7 @@ CLI:
   instance_result.py verdict [--timed-out] --config-file PATH --spec-file PATH
       stdin: the HTTP 200 answer of `POST /api/v1/scheduler/sources/check_connection`
       --spec-file: the answer of `POST /api/v1/source_definition_specifications/get`.
-      stdout: `passed`, or `failed<TAB><reason>` on one line
+      stdout: `passed`, or `failed<TAB><reason>`
   instance_result.py record --connector C --source-id S --tenant T --revision R --outcome O
       stdin: the reason of a failed check
       Writes one result row to the connector health ledger.
@@ -13,20 +13,14 @@ CLI:
 from __future__ import annotations
 
 import argparse
-import base64
-import binascii
-import html
 import json
-import re
 import sys
-from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal, NamedTuple
-from urllib.parse import unquote, unquote_plus
 
-from destination_write_error import secret_pattern
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from secret_pieces import holds_a_secret
 from sweep import plan
 from sweep.ledger import Ledger, LedgerError
 
@@ -46,22 +40,11 @@ EVENTS = {
 CHECK_DID_NOT_FINISH = "The check did not finish"
 CHECK_FAILED = "The check failed."
 CHECK_UNREADABLE = "The check answer is unreadable."
-CREDENTIAL_IN_MESSAGE = "The check failed. The message from Airbyte held a credential and is not shown."
+CREDENTIAL_IN_MESSAGE = "The connection check failed."
 PROVISIONING_FAILED = "The check passed, but the provisioning of the connector failed."
 
 REASON_MAX_CHARS = 1000
-REDACTED = "***"
 INSTANCE_ID_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
-# SAFETY: a shorter value is not masked. It occurs by chance in any message, and
-# 95**3 tries guess three printable characters.
-MIN_SECRET_CHARS = 4
-DECODE_ROUNDS = 3
-BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
-ENCODED_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{6,}")
-HEX_RUN = re.compile(r"[0-9A-Fa-f]{8,}")
-ESCAPE = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|x([0-9A-Fa-f]{2})|(.))", re.DOTALL)
-ESCAPED_CHARS = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
-URLSAFE_ALPHABET = str.maketrans("-_", "+/")
 
 
 class CheckAnswer(BaseModel):
@@ -130,103 +113,7 @@ def _secret_values(config: JsonValue, plain: frozenset[str]) -> set[str]:
                 pass
         elif secret and isinstance(value, int | float) and not isinstance(value, bool):
             values.add(json.dumps(value))
-    return {value for value in values if len(value.strip()) >= MIN_SECRET_CHARS}
-
-
-def _collapsed(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _decoded(token: str) -> str:
-    padded = token + "=" * (-len(token) % 4)
-    for altchars in (b"+/", b"-_"):
-        try:
-            return base64.b64decode(padded, altchars=altchars, validate=True).decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError):
-            continue
-    return ""
-
-
-def _spans(reason: str, values: set[str]) -> list[tuple[int, int]]:
-    forms = values | {_collapsed(value) for value in values}
-    spelled = secret_pattern({form for form in forms if len(_collapsed(html.unescape(form))) <= len(reason)})
-    each_start = re.compile(f"(?=({spelled.pattern}))", re.IGNORECASE)
-    spans = [match.span(1) for match in each_start.finditer(reason)]
-    for token in BASE64_TOKEN.finditer(reason):
-        decoded = _decoded(token.group())
-        if decoded and any(value in decoded for value in values):
-            spans.append(token.span())
-    return spans
-
-
-def _union(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    union: list[tuple[int, int]] = []
-    for start, stop in sorted(spans):
-        if union and start <= union[-1][1]:
-            union[-1] = (union[-1][0], max(union[-1][1], stop))
-        else:
-            union.append((start, stop))
-    return union
-
-
-def _unescaped(text: str) -> str:
-    def character(match: re.Match[str]) -> str:
-        code = match.group(1) or match.group(2) or match.group(3)
-        if code is None:
-            return ESCAPED_CHARS.get(match.group(4), match.group(4))
-        point = int(code, 16)
-        return chr(point) if point <= sys.maxunicode else match.group(0)
-
-    return ESCAPE.sub(character, text).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-
-
-def _base64(piece: str) -> str:
-    data = piece.translate(URLSAFE_ALPHABET)
-    data = data[: len(data) - (len(data) % 4 == 1)]
-    try:
-        return base64.b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
-    except binascii.Error:
-        return ""
-
-
-def _hex(run: str) -> str:
-    return bytes.fromhex(run[: len(run) // 2 * 2]).decode("utf-8", "replace")
-
-
-def _decoded_once(text: str) -> Iterator[str]:
-    yield unquote(text)
-    yield unquote_plus(text)
-    yield html.unescape(text)
-    yield _unescaped(text)
-    for token in ENCODED_TOKEN.findall(text):
-        for piece in {token, *re.split(r"[/-]", token)}:
-            yield from (_base64(piece[offset:]) for offset in range(4))
-    for run in HEX_RUN.findall(text):
-        yield from (_hex(run[offset:]) for offset in range(2))
-
-
-def _holds_a_value(text: str, values: set[str]) -> bool:
-    forms = pending = {text}
-    for _ in range(DECODE_ROUNDS):
-        pending = {decoded for form in pending for decoded in _decoded_once(form)} - forms
-        forms = forms | pending
-    folded_forms = {_collapsed(form).casefold() for form in forms}
-    folded_values = {_collapsed(value).casefold() for value in values}
-    return any(value in form for form in folded_forms for value in folded_values)
-
-
-def scrub(message: str, config: JsonValue, plain: frozenset[str]) -> str:
-    message = _collapsed(message)
-    values = _secret_values(config, plain)
-    parts, end = [], 0
-    for start, stop in _union(_spans(message, values)):
-        parts += [message[end:start], REDACTED]
-        end = stop
-    parts.append(message[end:])
-    masked = "".join(parts)
-    if _holds_a_value(masked, values):
-        return CREDENTIAL_IN_MESSAGE
-    return masked[:REASON_MAX_CHARS]
+    return values
 
 
 def _failure(timed_out: bool, body: str) -> Failure | None:
@@ -246,7 +133,11 @@ def verdict(timed_out: bool, body: str, config: JsonValue, plain: frozenset[str]
     failure = _failure(timed_out, body)
     if failure is None:
         return Verdict(True, "")
-    return Verdict(False, scrub(failure.airbyte_message, config, plain) or failure.fixed_reason)
+    if not failure.airbyte_message.strip():
+        return Verdict(False, failure.fixed_reason)
+    if holds_a_secret(failure.airbyte_message, _secret_values(config, plain)):
+        return Verdict(False, CREDENTIAL_IN_MESSAGE)
+    return Verdict(False, failure.airbyte_message[:REASON_MAX_CHARS])
 
 
 def record(instance: plan.Instance, revision: str, outcome: Outcome, reason: str) -> None:

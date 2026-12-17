@@ -191,11 +191,17 @@ row for the instance to `ingestion_history.sync_events`, with the
 - `connector.configured` when the check passed and the provisioning succeeded.
 - `connector.check_failed` with the `reason` when the check or the provisioning
   failed. After a failed check, the run changes nothing in Airbyte. The `reason`
-  is a fixed sentence or the message of Airbyte.
+  is a fixed sentence or the message of the connector.
 
-  The message shows `***` in place of each secret value of 4 or more
-  characters, also in its escaped, URL-quoted and base64 forms, in any case. A
-  plain value is the value of a field that the spec of the definition lists
+  The `reason` is the message of the connector without a change, cut to 1000
+  characters. When the message holds a piece of a secret value, the `reason` is
+  "The connection check failed." A piece is 8 characters in a row of a secret
+  value, or all of a secret value of 4 to 7 characters. The run also looks for
+  a piece in the escaped, URL-quoted, HTML, hex and base64 forms of the
+  message, in any case. The run examines only the first 2000 characters of the
+  message.
+
+  A plain value is the value of a field that the spec of the definition lists
   without `airbyte_secret: true`. Each other config value is a secret value.
   This includes each value inside a secret field, and each value of a field
   whose name the spec does not list anywhere.
@@ -203,9 +209,15 @@ row for the instance to `ingestion_history.sync_events`, with the
   The run reads this spec from Airbyte before the check. This read stops after
   30 seconds. When the read fails, the run logs a WARN with the
   `definition_id`. When the run cannot read the spec, or the spec marks no
-  field, each config value is a secret value. When a decoding of the masked
-  message still shows a secret value, the `reason` is "The check failed. The
-  message from Airbyte held a credential and is not shown."
+  field, each config value is a secret value.
+
+  The log line of a failed write of the ClickHouse destination uses the same
+  rule. Its secret values are the ClickHouse password and the Airbyte token.
+
+When Airbyte answers the check call with a status other than 200, the run
+writes no result. It logs an ERROR with the status in the field `http_status`.
+The revision label stays off the CronWorkflow, so the next tick checks the
+instance again.
 
 When the check fails, the run suspends the sync CronWorkflow of the instance
 before it writes the `connector.check_failed` row. A provisioning failure writes

@@ -207,7 +207,7 @@ ab__destination_write() {
     return 0
   fi
 
-  printf '%s\0%s\0%s' "${body}" "${token}" "${response}" \
+  printf '%s\0%s' "${token}" "${response}" \
     | python3 "${_AIRBYTE_PY_DIR}/destination_write_error.py" "${operation}" "${destination}" "${status}" >&2
   return 1
 }

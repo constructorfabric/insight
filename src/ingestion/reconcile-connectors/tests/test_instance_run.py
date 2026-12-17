@@ -871,7 +871,7 @@ def check_source_run(
     for call, (answer, rc) in {"check_connection": check, "get": spec}.items():
         (tmp_path / f"{call}.answer").write_text(answer)
         (tmp_path / f"{call}.rc").write_text(str(rc))
-    (tmp_path / "config.json").write_text(json.dumps({"token": "example-token-value", "org": "example-org"}))
+    (tmp_path / "config.json").write_text(json.dumps({"token": "fixture-token-value", "org": "example-org"}))
     script = f"""
     export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://airbyte.example
     source "{ROOT}/lib/reconcile.sh"
@@ -897,9 +897,9 @@ def check_source_run(
     [
         ('{"status": "succeeded", "jobInfo": {"succeeded": true}}\n200', 0, "passed"),
         (
-            '{"status": "failed", "message": "GitHub refused example-token-value", "jobInfo": {"succeeded": true}}\n200',
+            '{"status": "failed", "message": "GitHub refused fixture-token-value", "jobInfo": {"succeeded": true}}\n200',
             0,
-            "failed\tGitHub refused ***",
+            "failed\tThe connection check failed.",
         ),
         ("\n000", 28, "failed\tThe check did not finish"),
     ],
@@ -918,7 +918,7 @@ def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
     assert json.loads((tmp_path / "check_connection.body").read_text()) == {
         "workspaceId": "example-workspace",
         "sourceDefinitionId": "example-definition",
-        "connectionConfiguration": {"token": "example-token-value", "org": "example-org"},
+        "connectionConfiguration": {"token": "fixture-token-value", "org": "example-org"},
     }
 
 
@@ -944,15 +944,15 @@ SPEC_READ_FAILED = {
 @pytest.mark.parametrize(
     ("spec", "verdict", "warnings"),
     [
-        ((SPEC, 0), "failed\tGitHub refused *** for example-org", []),
-        (("", 22), "failed\tGitHub refused *** for ***", [SPEC_READ_FAILED]),
+        ((SPEC, 0), "failed\tGitHub refused the token for example-org", []),
+        (("", 22), "failed\tThe connection check failed.", [SPEC_READ_FAILED]),
     ],
     ids=["spec-read", "spec-unreadable"],
 )
 def test_a_check_reason_hides_the_secret_fields_of_the_definition_spec_and_every_value_without_it(
     tmp_path: Path, spec: tuple[str, int], verdict: str, warnings: list[dict[str, str]]
 ) -> None:
-    message = "GitHub refused example-token-value for example-org"
+    message = "GitHub refused the token for example-org"
     check = (json.dumps({"status": "failed", "message": message}) + "\n200", 0)
 
     stdout, logs = check_source(tmp_path, check, spec)
