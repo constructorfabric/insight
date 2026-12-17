@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
+use kube::api::DynamicObject;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -17,6 +18,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 const TOKEN: &str = "example-github-token";
 const REVISION: &str = "7";
 const OLDER_REVISION: &str = "6";
+const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
 const REFUSED: &str = "GitHub refused the token: 401 Bad credentials.";
 
 fn tenant(id: u128) -> Result<Tenant, &'static str> {
@@ -117,6 +119,28 @@ fn refused() -> RunOutcome {
     }
 }
 
+fn sync_cron_workflow(
+    tenant: Tenant,
+    source_id: &str,
+    labels: &[(&str, &str)],
+) -> Result<DynamicObject, Box<dyn std::error::Error>> {
+    let mut all = json!({
+        "insight.cyberfabric.com/tenant": tenant.to_string(),
+        "insight.cyberfabric.com/connector": "github",
+        "insight.cyberfabric.com/source-id": source_id,
+    });
+    for (key, value) in labels {
+        all[*key] = json!(value);
+    }
+    Ok(serde_json::from_value(json!({
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+        "metadata": {
+            "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
+            "labels": all,
+        },
+    }))?)
+}
+
 fn find<'a>(
     rows: &'a [ConnectorInstance],
     connector: &str,
@@ -181,7 +205,7 @@ fn a_result_of_another_tenant_never_sets_the_state() -> R {
 }
 
 #[test]
-fn only_a_sync_that_ended_after_the_passed_check_makes_a_saved_instance_fail() -> R {
+fn after_a_passed_check_the_latest_sync_sets_the_state() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
     let checked = checked_at()?;
@@ -190,8 +214,8 @@ fn only_a_sync_that_ended_after_the_passed_check_makes_a_saved_instance_fail() -
             "failed-before",
             SyncStatus::Failed,
             -1,
-            InstanceState::Configured,
-            None,
+            InstanceState::Failing,
+            Some("The last sync failed."),
         ),
         (
             "failed-after",
@@ -232,6 +256,42 @@ fn only_a_sync_that_ended_after_the_passed_check_makes_a_saved_instance_fail() -
     let rows = rows(&catalog, owner, stored, &health, &results, &[], &[]);
 
     for (source_id, _, _, state, reason) in cases {
+        let row = find(&rows, "github", source_id).ok_or(source_id)?;
+        assert_eq!(row.state, state, "{source_id}");
+        assert_eq!(row.reason.as_deref(), reason, "{source_id}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_applied_revision_without_a_result_follows_the_latest_sync() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let cases = [
+        (
+            "failed",
+            SyncStatus::Failed,
+            InstanceState::Failing,
+            Some("The last sync failed."),
+        ),
+        ("passed", SyncStatus::Succeeded, InstanceState::Configured, None),
+    ];
+    let mut stored = Vec::new();
+    let mut health = Vec::new();
+    let mut cron_workflows = Vec::new();
+    for (source_id, status, _, _) in &cases {
+        stored.push(github(&catalog, source_id, TOKEN)?);
+        health.push(synced(owner, source_id, *status, checked_at()?));
+        cron_workflows.push(sync_cron_workflow(
+            owner,
+            source_id,
+            &[(REVISION_LABEL, REVISION)],
+        )?);
+    }
+
+    let rows = rows(&catalog, owner, stored, &health, &[], &[], &cron_workflows);
+
+    for (source_id, _, state, reason) in cases {
         let row = find(&rows, "github", source_id).ok_or(source_id)?;
         assert_eq!(row.state, state, "{source_id}");
         assert_eq!(row.reason.as_deref(), reason, "{source_id}");
