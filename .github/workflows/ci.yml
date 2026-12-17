@@ -25,9 +25,11 @@ on:
       # The ingestion-scripts component root; also holds connectors-config.yaml
       # and pins.env, inputs to the connector wiring guard and the live ClickHouse.
       - "src/ingestion/scripts/**"
-      # The other input to the connector wiring guard beyond the connector tree
-      # itself: the shared class_people union.
-      - "src/ingestion/silver/_shared/**"
+      # The tenant guards scan every dbt model. The connector wiring guard also
+      # reads the shared class_people union in silver/_shared.
+      - "src/ingestion/dbt/**"
+      - "src/ingestion/silver/**"
+      - "src/ingestion/gold/**"
       # connector-tests-harness / connector-mock-tests component root.
       - "src/ingestion/tests/connectors/**"
       # insight-seed component root.
@@ -51,7 +53,9 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/scripts/start-clickhouse.sh"
       - "src/ingestion/scripts/**"
-      - "src/ingestion/silver/_shared/**"
+      - "src/ingestion/dbt/**"
+      - "src/ingestion/silver/**"
+      - "src/ingestion/gold/**"
       - "src/ingestion/tests/connectors/**"
       - "src/ingestion/tools/seed/**"
       - "src/ingestion/tools/mock-source/**"
@@ -255,6 +259,13 @@ jobs:
       - name: Incremental boundaries are scoped per source
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/incremental_boundary.py
+
+      - name: dbt models keep tenants apart
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 -m pytest -q
+          src/ingestion/scripts/tests/test_models_never_hash_the_tenant.py
+          src/ingestion/scripts/tests/test_joins_always_match_the_tenant.py
 
       # The per-service logging bar (#2488 AC-6): every Rust service is judged
       # against shape / level / fields / leaks and one below the bar is reported,
