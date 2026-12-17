@@ -71,6 +71,7 @@ def _pinned_cases() -> list[tuple[str, str, list[str], bool]]:
         ("compatibility-form-in-the-text", "refused \uff33\uff55\uff50\uff45\uff52\uff33\uff45\uff43", [SECRET], True),
         ("compatibility-form-in-the-secret", "refused k2y-9", ["k\u00b2y-9"], True),
         ("nul-between-pieces", "refused Supe\0rSecre\0tToken1", [SECRET], True),
+        ("combining-mark-after-the-piece", "refused abcdefge\u0301", ["QQabcdefgeRR"], True),
     ]
     return cases
 

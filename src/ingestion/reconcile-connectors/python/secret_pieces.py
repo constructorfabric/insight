@@ -32,8 +32,10 @@ ESCAPED_CHARS = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
 URLSAFE_ALPHABET = str.maketrans("-_", "+/")
 
 
-def _folded(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text.replace("\0", "")).split()).casefold()
+def _folds(text: str) -> set[str]:
+    text = text.replace("\0", "")
+    # SAFETY: both folds. NFKC alone joins a letter of a piece with a combining mark after it.
+    return {" ".join(form.split()).casefold() for form in (text, unicodedata.normalize("NFKC", text))}
 
 
 def _unescaped(text: str) -> str:
@@ -81,7 +83,7 @@ def _forms(text: str) -> set[str] | None:
         forms = forms | pending
         if sum(map(len, forms)) > FORMS_MAX_CHARS:
             return None
-    return {_folded(form) for form in forms}
+    return set().union(*map(_folds, forms))
 
 
 def holds_a_secret(text: str, secrets: Iterable[str]) -> bool:
@@ -91,7 +93,7 @@ def holds_a_secret(text: str, secrets: Iterable[str]) -> bool:
     pieces: set[str] = set()
     for form in forms:
         pieces.update(form[start : start + PIECE_CHARS] for start in range(len(form) - PIECE_CHARS + 1))
-    for secret in map(_folded, secrets):
+    for secret in set().union(*map(_folds, secrets)):
         if len(secret) < MIN_SECRET_CHARS:
             continue
         if len(secret) < PIECE_CHARS:
