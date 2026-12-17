@@ -307,8 +307,6 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The rows the instance list serves, for a surface that shows their status. `None` when they cannot
-/// be read.
 pub(super) async fn instance_rows(
     state: &AppState,
     catalog: &ConnectorCatalog,

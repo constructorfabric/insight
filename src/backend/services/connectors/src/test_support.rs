@@ -90,7 +90,6 @@ pub(crate) fn drain(
     std::iter::from_fn(|| audit.try_recv().ok()).collect()
 }
 
-/// Adds the extensions that the instance status reads: the catalog and no Secret store.
 pub(crate) fn with_instance_status(router: axum::Router) -> serde_json::Result<axum::Router> {
     let catalog = crate::domain::connector_catalog::load(true)?;
     Ok(router
@@ -128,11 +127,8 @@ static MEMBERSHIP: LazyLock<regex::Regex> = LazyLock::new(|| {
     .unwrap_or_else(|error| panic!("the membership pattern does not compile: {error}"))
 });
 
-/// A ClickHouse address for a test whose `clickhouse::test::Mock` answers its requests in order.
-/// It answers the reads of the instance status, and sends every other request to the mock. An
-/// instance is configured in the ledger once the mock answers a membership read for it with a row,
-/// and each `[connector, tenant, source id]` in `configured` is configured from the start.
-// WORKAROUND: the mock has no handler for a request that the test did not expect.
+// WORKAROUND: the mock fails on a request the test did not queue, so this front answers the status
+// reads. A membership row from the mock makes that `[connector, tenant, source id]` configured.
 pub(crate) async fn ledger_front(mock: &str, configured: &[[&str; 3]]) -> std::io::Result<String> {
     let configured = configured
         .iter()

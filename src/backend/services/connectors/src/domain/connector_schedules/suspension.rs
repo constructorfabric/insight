@@ -86,7 +86,6 @@ impl Suspension {
     }
 }
 
-/// The pauses of every instance of one tenant.
 #[derive(Debug, Default)]
 pub(crate) struct Pauses {
     by_instance: HashMap<(String, String), Suspension>,

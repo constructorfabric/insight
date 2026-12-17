@@ -88,7 +88,6 @@ pub async fn get_connector_health(
     Ok(Json(response))
 }
 
-/// A bundled connector has no instance of its own, so its row shows the status of its main instance.
 fn attach_statuses(
     connectors: &mut [ConnectorHealth],
     statuses: &HashMap<(&str, &str), &Status>,

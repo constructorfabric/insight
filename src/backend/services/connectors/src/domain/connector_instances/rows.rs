@@ -124,7 +124,7 @@ fn parts<'a>(
         connector,
         entry.map_or(connector, |entry| entry.title.as_str()),
     );
-    // shortcut: the catalog has no title for a bundled connector, so its name stands in. Serve its title from the catalog when the admin needs it.
+    // shortcut: a bundled connector has no catalog title, so its name stands in; add titles to the catalog.
     let bundled = entry
         .into_iter()
         .flat_map(|entry| &entry.bundled_connectors)
@@ -145,7 +145,7 @@ fn parts<'a>(
 }
 
 fn saved_at(stored: &Stored) -> DateTime<Utc> {
-    // INVARIANT: Kubernetes always sets creationTimestamp, so the fallback never shows a check as running without end.
+    // INVARIANT: Kubernetes sets creationTimestamp on every Secret, so the epoch is never used.
     stored
         .updated_at
         .or(stored.created_at)

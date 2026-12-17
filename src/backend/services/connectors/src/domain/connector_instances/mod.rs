@@ -100,7 +100,6 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
     rows_of(caller, Some(store)).await
 }
 
-/// The rows of every instance of the tenant. Without a store, the rows of the operator instances.
 pub(crate) async fn statuses(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     rows_of(caller, caller.store).await
 }

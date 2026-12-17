@@ -75,8 +75,7 @@ pub(crate) enum Check<'a> {
 }
 
 impl<'a> Check<'a> {
-    /// `applied`: reconcile labelled the sync job with the saved revision, which it does only after a
-    /// passed check. The label outlives the result in the ledger.
+    // INVARIANT: reconcile labels the sync job with a revision only after its check passed.
     pub(crate) fn of(
         result: Option<&'a RunOutcome>,
         applied: bool,
@@ -91,11 +90,9 @@ impl<'a> Check<'a> {
     }
 }
 
-/// The main connector of an instance or one of its bundled connectors.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Part<'a> {
     pub(crate) title: &'a str,
-    /// The latest finished sync. A running or cancelled sync is not one.
     pub(crate) last_finished: Option<SyncStatus>,
 }
 
