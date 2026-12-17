@@ -83,6 +83,7 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "format": None,
         "pattern": None,
         "network": None,
+        "credential_route": False,
         "minimum": None,
         "maximum": None,
         "min_length": None,
@@ -211,6 +212,13 @@ def test_the_form_leaves_out_the_fields_that_reconcile_injects(
             {"egress_fields": {"example_domain": "host"}},
             field("example_domain", network="host"),
             id="host field",
+        ),
+        pytest.param(
+            {"example_port": Property(type="integer")},
+            (),
+            {"credential_route_fields": ("example_port",)},
+            field("example_port", type="integer", credential_route=True),
+            id="credential route field",
         ),
     ],
 )
@@ -469,6 +477,16 @@ def test_egress_fields_must_name_a_field_of_the_form(
     write_connector(tmp_path, descriptor(egress_fields=egress, **overrides), spec(properties))
 
     with pytest.raises(CatalogError, match=f"egress_fields names {missing}"):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["example_missing", "insight_tenant_id"])
+def test_credential_route_fields_must_name_a_field_of_the_form(tmp_path: Path, missing: str) -> None:
+    properties = {"example_port": Property(type="integer")}
+    route = ("example_port", missing)
+    write_connector(tmp_path, descriptor(credential_route_fields=route), spec(properties))
+
+    with pytest.raises(CatalogError, match=f"credential_route_fields names {missing}"):
         catalog.build_catalog(tmp_path)
 
 

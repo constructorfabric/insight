@@ -11,7 +11,7 @@ fn field(key: &str, kind: &str, required: bool, extra: Value) -> Value {
     let mut field = json!({
         "key": key, "title": null, "description": null, "type": kind, "items": null,
         "required": required, "secret": false, "default": null, "order": null,
-        "format": null, "pattern": null, "network": null
+        "format": null, "pattern": null, "network": null, "credential_route": false
     });
     if let (Some(field), Value::Object(extra)) = (field.as_object_mut(), extra) {
         field.extend(extra);

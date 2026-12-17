@@ -27,7 +27,7 @@ const PATTERN: &str = "Enter a value in the form that the connector accepts.";
 const DATE: &str = "Enter a date in the form YYYY-MM-DD.";
 const JSON_TEXT: &str = "Remove the brackets at the start and the end of the text.";
 const SEND_AGAIN: &str =
-    "Enter this value again. A changed address does not get a saved secret value.";
+    "Enter this value again. A changed destination does not get a saved secret value.";
 
 #[derive(Debug)]
 pub(crate) struct Fields(BTreeMap<String, String>);
@@ -134,7 +134,7 @@ impl StoredData {
     }
 
     // SAFETY: an admin must not send a secret value that someone else saved to
-    // an address that the admin chooses.
+    // a destination that the admin chooses.
     pub(crate) fn secrets_to_send_again(
         &self,
         entry: &CatalogEntry,
@@ -143,7 +143,7 @@ impl StoredData {
         let moved = entry
             .fields
             .iter()
-            .filter(|field| field.network.is_some())
+            .filter(|field| field.network.is_some() || field.credential_route)
             .any(|field| {
                 let stored = self
                     .text(&field.key)

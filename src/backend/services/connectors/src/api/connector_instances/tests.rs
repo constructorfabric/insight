@@ -690,6 +690,49 @@ fn active_directory(fields: Value) -> Value {
 }
 
 #[tokio::test]
+async fn a_changed_port_or_tls_switch_needs_the_secrets_again_in_the_same_change() -> R {
+    const PASSWORD: &str = "example-bind-password-8d2f";
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let typed = json!({"ad_port": 636, "ad_use_ssl": true});
+    let (_, headers, _) = harness.create(TENANT_A, active_directory(typed)).await?;
+    let mut revision = etag(&headers)?;
+    let url = "/v1/connectors/active-directory/ad-example";
+
+    for (fields, refused) in [
+        (json!({"ad_use_ssl": false}), vec!["ad_bind_password"]),
+        (json!({"ad_port": 389}), vec!["ad_bind_password"]),
+        (json!({"ad_port": null}), vec!["ad_bind_password"]),
+        (json!({"ad_port": 636, "ad_use_ssl": true}), vec![]),
+        (
+            json!({"ad_use_ssl": false, "ad_bind_password": PASSWORD}),
+            vec![],
+        ),
+    ] {
+        let patch = json!({"fields": fields});
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        if refused.is_empty() {
+            assert_eq!(status, StatusCode::OK, "{patch}: {body}");
+            revision = etag(&headers)?;
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
+            assert_eq!(violations(&body), refused, "{patch}");
+        }
+    }
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["ad_use_ssl"], base64(b"false"));
+    assert_eq!(data["ad_bind_password"], base64(PASSWORD.as_bytes()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as_text() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     for (fields, refused) in [
@@ -732,7 +775,12 @@ async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(violations(&body), ["ad_bind_dn"]);
-    let patch = json!({"fields": {"ad_port": 389, "ad_use_ssl": false, "ad_page_size": null}});
+    let patch = json!({"fields": {
+        "ad_port": 389,
+        "ad_use_ssl": false,
+        "ad_page_size": null,
+        "ad_bind_password": "example-bind-password",
+    }});
     let (status, _, changed) = harness
         .call(
             TENANT_A,

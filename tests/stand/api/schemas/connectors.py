@@ -231,6 +231,7 @@ class CatalogField(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    credential_route: bool = Field(..., description='True when the field selects the account, port or transport security of a credential. A change to the field needs every secret field again in the same change.')
     default: Any | None = None
     description: str | None = None
     format: str | None = None
