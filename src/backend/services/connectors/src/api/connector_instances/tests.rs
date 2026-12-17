@@ -30,7 +30,7 @@ const TENANT_B: Uuid = Uuid::from_u128(0x0b);
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
-// INVARIANT: the host that `clickhouse::test::Mock` hands out. The client then speaks RowBinary
+// WORKAROUND: the host that `clickhouse::test::Mock` hands out. The client then speaks RowBinary
 // without a header, so the ledger stub can write the rows.
 const MOCKED_CLICKHOUSE: &str = "http://mocked.clickhouse.test";
 
@@ -158,8 +158,12 @@ impl Harness {
 }
 
 fn put_string(out: &mut Vec<u8>, value: &str) {
-    // INVARIANT: each value here is shorter than 128 bytes, so its LEB128 length is one byte.
-    out.extend(u8::try_from(value.len()).ok().filter(|len| *len < 0x80));
+    let mut length = value.len();
+    while length >= 0x80 {
+        out.push(u8::try_from(length & 0x7f).unwrap_or_default() | 0x80);
+        length >>= 7;
+    }
+    out.push(u8::try_from(length).unwrap_or_default());
     out.extend_from_slice(value.as_bytes());
 }
 
