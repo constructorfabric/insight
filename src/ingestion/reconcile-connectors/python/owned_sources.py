@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""The number of Airbyte sources that belong to a connector of this install.
+"""The names of the Airbyte sources that belong to a connector of this install.
 
 CLI:
-  count_owned_sources.py <plan_tsv> <definitions_file>
+  owned_sources.py <plan_tsv> <definitions_file>
 
 Args:   `plan_tsv` is the plan of `disc_load_instances`, whose first column
         names the connectors. `definitions_file` holds `ab_list_definitions`
         output.
 Stdin:  the `sources/list` payload.
-Stdout: the number of sources that `airbyte_sources.owner_of` gives to a
-        connector of the plan.
+Stdout: a JSON array of the names of the sources that `airbyte_sources.owner_of`
+        gives to a connector of the plan.
 Exit:   0 on success; 2 on bad arg count; 1 on an unreadable listing.
 """
 
+import json
 import sys
 from pathlib import Path
 
 from airbyte_sources import decode, load_definitions, owner_of
 
-SUBJECT = "count_owned_sources"
+SUBJECT = "owned_sources"
 
 
 def main() -> int:
@@ -34,7 +35,7 @@ def main() -> int:
     if sources is None:
         return 1
 
-    print(sum(1 for source in sources if owner_of(source, definitions, connectors) in connectors))
+    print(json.dumps([source.name for source in sources if owner_of(source, definitions, connectors) in connectors]))
     return 0
 
 

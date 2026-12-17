@@ -114,13 +114,23 @@ skips that connector.
 
 Before a run lists the Secrets, it reads the namespace object of
 `CONNECTOR_SECRETS_NAMESPACE`. The list of a namespace that does not exist
-answers with no Secret. So when the namespace does not exist or the read fails,
-the run logs an ERROR with the field `namespace` and changes nothing. A full
-run whose listing holds no connector Secret reads the Airbyte sources. When one
-of them belongs to a connector of this build, or the read fails, the run logs
-an ERROR with the field `namespace`, removes nothing and exits with code 2. A
-run for one instance does not do this check, so it removes the instance after
-the delete of its last Secret.
+answers with no Secret. A namespace that does not exist can also answer 403,
+because its Role went with it. So when the namespace is missing or not
+readable, the run logs one ERROR with the field `namespace` and changes
+nothing.
+
+A full run whose listing holds no connector Secret reads the Airbyte sources.
+When one of them belongs to a connector of this build, or the read fails, the
+run logs an ERROR with the fields `namespace` and `owned_sources`, removes
+nothing and exits with code 2. The field `owned_sources` holds the names of
+those sources, or `null` when the read failed. A run for one instance does not
+do this check, so it removes the instance after the delete of its last Secret.
+
+To remove such an instance on purpose, do one of these steps:
+
+- Run reconcile for that instance by hand:
+  `bash src/ingestion/reconcile-connectors/main.sh reconcile --tenant <tenant> --connector <connector> --source-id <source_id>`.
+- Delete its source in Airbyte.
 
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
@@ -406,7 +416,9 @@ log. A lock timeout or database failure counts a failure; the next pass
 retries from the remaining rows. `--connector` limits this sweep to that connector;
 `--source-id`, `--no-gc` and dry runs delete no saved rows. An unreadable Secret
 plan stops the pass before any sweep; a failed sweep-time Secret read skips
-deletion and counts a failure. After successful cleanup, a returning
+deletion and counts a failure. A sweep-time listing without a Secret also skips
+deletion and counts a failure: the pass runs only when the listing of the tick
+held a Secret. After successful cleanup, a returning
 instance uses the deployment schedule and revision zero.
 
 Resource pruning and whole-connector removal proceed even when the schedule

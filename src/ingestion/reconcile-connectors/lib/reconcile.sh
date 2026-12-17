@@ -2466,6 +2466,14 @@ reconcile_sweep_orphan_schedules() {
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 0
   fi
+  # SAFETY: a tenant pass runs only when the listing of the tick held a Secret,
+  # so an empty listing here is a failed read, not the removal of every instance.
+  if ! awk -F'\t' '$3 != "" { found = 1 } END { exit !found }' "${secrets_file}"; then
+    rm -f "${secrets_file}" "${errors_file}"
+    log_line ERROR "The connector Secret listing is empty, but it held a Secret at the start of this tick. This pass deletes no schedule."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
   if ! failures="$(python3 "${_RECONCILE_PY_DIR}/sweep_connector_schedules.py" "${secrets_file}" --connector "${opt_connector}" 2>"${errors_file}")" \
       || [[ ! "${failures}" =~ ^[0-9]+$ ]]; then
     failures=1
@@ -2652,17 +2660,14 @@ reconcile_run() {
 }
 
 # SAFETY: a list of the Secrets of a namespace that does not exist answers with
-# no Secret, so a run stops before it lists them in such a namespace.
+# no Secret, so a run stops before it lists them in such a namespace. A missing
+# namespace can answer 403, because its Role went with it.
 _reconcile_secrets_namespace_readable() {
-  local namespace="${CONNECTOR_SECRETS_NAMESPACE:-}" answer fields
+  local namespace="${CONNECTOR_SECRETS_NAMESPACE:-}"
   [[ -n "${namespace}" && "${namespace}" != "${INSIGHT_NAMESPACE}" ]] || return 0
-  answer="$(kubectl get namespace "${namespace}" -o name 2>&1)" && return 0
-  fields="$(jq -cn --arg namespace "${namespace}" '{namespace: $namespace}')"
-  if [[ "${answer}" == *"(NotFound)"* ]]; then
-    _log_json ERROR "" "The connector Secrets namespace does not exist. This run changes nothing." "${fields}"
-  else
-    _log_json ERROR "" "The read of the connector Secrets namespace failed. This run changes nothing." "${fields}"
-  fi
+  kubectl get namespace "${namespace}" -o name >/dev/null 2>&1 && return 0
+  _log_json ERROR "" "The connector Secrets namespace is missing or not readable. This run changes nothing." \
+    "$(jq -cn --arg namespace "${namespace}" '{namespace: $namespace}')"
   return 1
 }
 
@@ -2677,18 +2682,18 @@ _reconcile_no_owned_sources() {
       && plan_file="$(mktemp -t insight-plan.XXXXXX)"; then
     printf '%s\n' "${plan_tsv}" > "${plan_file}"
     if [[ "${sources_json}" == "[]" ]]; then
-      owned=0
+      owned="[]"
     elif definitions_file="$(_reconcile_definitions_file "${workspace_id}")"; then
       owned="$(printf '%s' "${sources_json}" \
-        | python3 "${_RECONCILE_PY_DIR}/count_owned_sources.py" "${plan_file}" "${definitions_file}")" || owned=""
+        | python3 "${_RECONCILE_PY_DIR}/owned_sources.py" "${plan_file}" "${definitions_file}")" || owned=""
       rm -f "${definitions_file}"
     fi
     rm -f "${plan_file}"
   fi
-  [[ "${owned}" != 0 ]] || return 0
+  [[ "${owned}" != "[]" ]] || return 0
 
   fields="$(jq -cn --arg namespace "${namespace}" --arg sources "${owned}" \
-    '{namespace: $namespace, owned_sources: ($sources | tonumber? // null)}')"
+    '{namespace: $namespace, owned_sources: ($sources | fromjson? // null)}')"
   _log_json ERROR "" "The listing of the connector Secrets holds no Secret, but Airbyte can hold sources of its connectors. This tick removes nothing." "${fields}"
   return 1
 }

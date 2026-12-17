@@ -159,6 +159,7 @@ def test_a_run_without_a_readable_connector_secrets_namespace_changes_nothing(
 
     assert (code, calls) == (2, []), stderr
     assert SECRETS_NAMESPACE in logged_namespaces(stderr), stderr
+    assert "The connector Secrets namespace is missing or not readable. This run changes nothing." in stderr
 
 
 def test_a_run_with_its_connector_secrets_namespace_goes_on(tmp_path: Path) -> None:
@@ -196,6 +197,10 @@ def test_a_tick_without_any_connector_secret_removes_nothing_while_airbyte_can_h
 
     assert (code, calls) == (2, []), stderr
     assert SECRETS_NAMESPACE in logged_namespaces(stderr), stderr
+    owned = [
+        json.loads(line.split(" ", 2)[1])["owned_sources"] for line in stderr.splitlines() if line.startswith("ERROR {")
+    ]
+    assert owned == [["alpha-definition-0"] if airbyte == "owned-source" else None], stderr
 
 
 @pytest.mark.parametrize(
