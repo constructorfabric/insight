@@ -28,6 +28,7 @@ SOURCE_IDS = json.loads((ROOT / "testdata" / "source-ids.json").read_text(encodi
 TENANT_LABELS = json.loads((ROOT / "testdata" / "tenant-labels.json").read_text(encoding="utf-8"))
 SECRET_NAMES = json.loads((ROOT / "testdata" / "secret-names.json").read_text(encoding="utf-8"))
 DNS_SUBDOMAIN = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
+LABEL_VALUE = re.compile(r"(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?")
 
 
 @pytest.mark.parametrize("vector", SOURCE_IDS, ids=[vector["case"] for vector in SOURCE_IDS])
@@ -44,7 +45,9 @@ def test_a_schedule_row_of_every_valid_source_id_is_read(vector: dict) -> None:
 
 @pytest.mark.parametrize("vector", TENANT_LABELS, ids=[vector["case"] for vector in TENANT_LABELS])
 def test_reconcile_reads_a_tenant_label_as_the_shared_vectors_say(vector: dict) -> None:
-    assert tenant_id.from_label(vector["label"]) == vector["tenant"]
+    # INVARIANT: Kubernetes stores only valid label values, and the Rust copy matches `canonical` on those alone.
+    assert len(vector["label"]) <= 63 and LABEL_VALUE.fullmatch(vector["label"]), vector["label"]
+    assert tenant_id.canonical(vector["label"]) == vector["tenant"]
 
 
 @pytest.mark.parametrize("vector", SECRET_NAMES, ids=[vector["case"] for vector in SECRET_NAMES])

@@ -65,7 +65,7 @@ class TestInstanceSettings:
     @pytest.mark.parametrize(
         ("items", "tenant", "expected"),
         [
-            ([selection("owner", OWNER), selection("other", INSTALL)], OWNER, "owner"),
+            ([selection("owner", OWNER.upper()), selection("other", INSTALL)], OWNER, "owner"),
             ([selection("legacy")], INSTALL, "legacy"),
             ([selection("legacy")], OWNER, None),
             ([selection("other", INSTALL)], OWNER, None),
@@ -87,7 +87,6 @@ class TestInstanceSettings:
             ({"items": [configmap("a", {"hubspot_property_selection": SELECTION})]}, FIELDS),
             ({"items": [configmap("a", {"insight_tenant_id": "x"})]}, frozenset()),
             ({"items": [configmap("a", {}, tenant="not-a-uuid")]}, frozenset()),
-            ({"items": [configmap("a", {}, tenant=OWNER.upper())]}, frozenset()),
         ],
     )
     def test_unusable_settings_are_rejected(self, listing, secret_keys):

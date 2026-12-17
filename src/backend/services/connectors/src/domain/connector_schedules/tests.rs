@@ -370,25 +370,3 @@ fn a_sync_job_without_pod_patches_waits_for_reconcile_whatever_the_target() -> R
     assert!(matches!(state.status, Some(ScheduleStatus::Inherited)));
     Ok(())
 }
-
-#[test]
-fn a_tenant_label_is_one_lowercase_hyphenated_uuid_that_is_not_nil() {
-    let parsed = Tenant::parse_label("10000000-0000-4000-8000-000000000001").map(Tenant::id);
-    assert_eq!(
-        parsed,
-        Some(uuid::Uuid::from_u128(
-            0x1000_0000_0000_4000_8000_0000_0000_0001
-        ))
-    );
-    for raw in [
-        "",
-        "acme",
-        "00000000-0000-0000-0000-000000000000",
-        "10000000-0000-4000-8000-00000000000A",
-        "10000000000040008000000000000001",
-        "{10000000-0000-4000-8000-000000000001}",
-        "quote'; DROP",
-    ] {
-        assert!(Tenant::parse_label(raw).is_none(), "should refuse {raw:?}");
-    }
-}

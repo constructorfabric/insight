@@ -102,6 +102,13 @@ class TestTheTenantOfASecret:
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip().split("\t")[4] == NEIGHBOUR
 
+    @pytest.mark.parametrize("label", [TENANT.upper(), TENANT.replace("-", "")], ids=["uppercase", "no-hyphens"])
+    def test_a_label_names_its_uuid_in_the_canonical_form(self, label: str) -> None:
+        result = run_extract([a_secret("insight-jira", JIRA, tenant=label)])
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().split("\t")[4] == TENANT, f"should read {label!r} as {TENANT}"
+
     @pytest.mark.parametrize(
         ("tenant", "legacy"),
         [
@@ -109,10 +116,8 @@ class TestTheTenantOfASecret:
             ("", ("--legacy-tenant", NEIGHBOUR)),
             ("default", ("--legacy-tenant", NEIGHBOUR)),
             ("00000000-0000-0000-0000-000000000000", ("--legacy-tenant", NEIGHBOUR)),
-            (TENANT.upper(), ("--legacy-tenant", NEIGHBOUR)),
-            (TENANT.replace("-", ""), ("--legacy-tenant", NEIGHBOUR)),
         ],
-        ids=["unlabelled-outside-the-app-namespace", "empty", "not-a-uuid", "nil", "uppercase", "no-hyphens"],
+        ids=["unlabelled-outside-the-app-namespace", "empty", "not-a-uuid", "nil"],
     )
     def test_a_secret_without_a_valid_tenant_is_a_row_without_a_tenant_and_a_warning(
         self, tenant: str | None, legacy: tuple[str, ...]

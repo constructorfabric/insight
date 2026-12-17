@@ -19,8 +19,7 @@ import hmac
 import json
 import os
 import sys
-
-from tenant_id import from_label
+import uuid
 
 AUDIENCE = "git-cli-proxy"
 URL_FIELD = "git_proxy_url"
@@ -44,12 +43,19 @@ def source_token(signing_key: str, tenant_id: str, source_id: str) -> str:
     return f"{signed}.{_b64(tag)}"
 
 
+def is_lowercase_uuid(value: str) -> bool:
+    try:
+        return str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         sys.stderr.write("git_proxy_injection: expected 2 args (tenant_id, source_id)\n")
         return 2
     tenant_id, source_id = sys.argv[1], sys.argv[2]
-    if from_label(tenant_id) is None:
+    if not is_lowercase_uuid(tenant_id):
         sys.stderr.write("git_proxy_injection: tenant_id is not a lowercase UUID\n")
         return 1
     if not source_id.strip():

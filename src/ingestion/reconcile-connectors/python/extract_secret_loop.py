@@ -13,7 +13,7 @@ Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
         annotation emits a WARN to stderr and is skipped — it names nothing this
         loop manages.
         The tenant is the `insight.cyberfabric.com/tenant` label, a UUID,
-        in its canonical form only (tenant_id.from_label). A secret without the
+        emitted in its canonical form (tenant_id.py). A secret without the
         label takes `--legacy-tenant`, which the caller gives only for the app
         namespace. A secret with a bad label, or with no label and no legacy
         tenant, emits a WARN and its row with the cfg_hash and the tenant
@@ -125,7 +125,7 @@ def _claims(listing: str, prefix: str, legacy_tenant: str) -> list[Claim]:
             sys.stderr.write(f"WARN: secret {name} has an invalid {CONNECTOR_ANNOTATION} annotation, skip\n")
             continue
         label = item.metadata.labels.get(TENANT_LABEL)
-        tenant = (legacy_tenant or None) if label is None else tenant_id.from_label(label)
+        tenant = (legacy_tenant or None) if label is None else tenant_id.canonical(label)
         source_id = item.metadata.annotations.get(SOURCE_ID_ANNOTATION) or DEFAULT_SOURCE_ID
         if not is_slug(source_id):
             sys.stderr.write(

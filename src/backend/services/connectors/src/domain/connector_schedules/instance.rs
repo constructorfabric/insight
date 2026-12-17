@@ -7,6 +7,7 @@ use super::{Error, validation::Violation};
 // after the apply, and the object then never schedules.
 const WORKFLOW_NAME_MAX_CHARS: usize = 52;
 const INSTANCE_KEY_HEX_CHARS: usize = 20;
+const UUID_TEXT_CHARS: usize = 32;
 pub(crate) const SLUG_MAX_CHARS: usize = 63;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,13 +18,27 @@ impl Tenant {
         if id.is_nil() { None } else { Some(Self(id)) }
     }
 
-    // INVARIANT: reconcile reads a label with the same rule (`tenant_id.from_label`).
-    // Both copies read the vectors in `reconcile-connectors/testdata/tenant-labels.json`.
+    // INVARIANT: reconcile reads a label with Python `uuid.UUID` (`tenant_id.canonical`): hyphens
+    // anywhere, then 32 characters of `int(text, 16)`. Both read `testdata/tenant-labels.json`.
     pub(crate) fn parse_label(raw: &str) -> Option<Self> {
-        Uuid::parse_str(raw)
-            .ok()
-            .filter(|id| id.hyphenated().to_string() == raw)
-            .and_then(Self::parse)
+        let text: String = raw.chars().filter(|c| *c != '-').collect();
+        if text.len() != UUID_TEXT_CHARS {
+            return None;
+        }
+
+        let digits = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            Some(rest) => rest.strip_prefix('_').unwrap_or(rest),
+            None => &text,
+        };
+        let grouped = digits
+            .split('_')
+            .all(|group| !group.is_empty() && group.bytes().all(|c| c.is_ascii_hexdigit()));
+        if !grouped {
+            return None;
+        }
+
+        let value = u128::from_str_radix(&digits.replace('_', ""), 16).ok()?;
+        Self::parse(Uuid::from_u128(value))
     }
 
     pub(crate) fn id(self) -> Uuid {
