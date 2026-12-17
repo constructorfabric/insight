@@ -1,0 +1,29 @@
+spec_version: 1
+description: >
+  Metric: ai.cost with a second tenant in the same warehouse.
+
+  This tenant: alice has one priced Cursor event of 100 cents on 2026-01-05,
+  under the event key cursor-ev-alice-1. The neighbour (ai/ai_cost under
+  another tenant) carries the same address, the same Cursor source, the same
+  daily report key and the same event key, with alice at $10.50 and bob at
+  $2.03 across Cursor and Claude Code.
+
+  Alice's cost is $1.00, from Cursor only.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+
+  bronze_cursor.cursor_daily_usage:
+    # date 1767571200000 ms = 2026-01-05.
+    - $ref: ../templates/cursor_usage.yaml#/templates/alice
+      unique_key: cursor-alice-20260105
+      date: 1767571200000
+      acceptedLinesAdded: 4
+
+  bronze_cursor.cursor_usage_events:
+    # timestamp 1767585600000 ms = 2026-01-05 04:00 UTC.
+    - $ref: ../templates/cursor_events.yaml#/templates/alice
+      unique_key: cursor-ev-alice-1
+      timestamp: "1767585600000"
+      chargedCents: 100
