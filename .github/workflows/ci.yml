@@ -160,6 +160,11 @@ jobs:
           python-version: "3.12"
       - name: Install Python test dependencies
         run: python3 -m pip install --quiet pyyaml pytest "pydantic>=2,<3"
+      - name: Install Node.js for the connector catalog pattern check
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: src/frontend/.nvmrc
+          package-manager-cache: false
 
       # The jsonwebtoken crypto-provider invariant: >1 backend active makes
       # verify() panic on every call (#1725, #1727). cargo tree only reads the
@@ -186,6 +191,14 @@ jobs:
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
+      - name: Connector catalog is current
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/connector_catalog.py --check
+      # INVARIANT: this directory has no __init__.py, so the unittest run of
+      # scripts/ci/tests in the changes job skips it. That job has no pydantic.
+      - name: Connector catalog generator tests
+        if: ${{ !cancelled() }}
+        run: python3 -m pytest scripts/ci/tests/connector_catalog -q
       - name: Install pinned PyMySQL
         if: ${{ !cancelled() }}
         run: |

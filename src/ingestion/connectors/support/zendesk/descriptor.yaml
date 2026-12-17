@@ -4,13 +4,18 @@
 #   MAJOR: every bronze stream and model is new; reconcile republishes the
 #   connection and dispatches a dbt --full-refresh.
 name: zendesk
+title: "Zendesk"
 # 3.1.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
 # MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
 # catalog.
 # 3.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "3.2.0"
+# 3.2.1: `zendesk_subdomain` accepts one DNS label only, so a value cannot name
+#   another host. The pattern escapes the hyphen in its character class, so a
+#   browser form can compile it. PATCH per ADR-0015: reconcile republishes the
+#   manifest.
+version: "3.2.1"
 type: nocode
 schedule: "0 5 * * *"
 workflow: sync

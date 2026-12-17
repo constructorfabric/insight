@@ -40,7 +40,7 @@
         "title": "BambooHR Domain",
         "description": "Your BambooHR subdomain (e.g., 'acme' from acme.bamboohr.com). The bare subdomain only — not a full hostname or URL.",
         "examples": ["acme"],
-        "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$",
+        "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$",
         "minLength": 1,
         "order": 3
       },
