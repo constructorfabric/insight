@@ -40,7 +40,7 @@ EVENTS = {
 CHECK_DID_NOT_FINISH = "The connection check did not finish."
 CHECK_FAILED = "The connection check failed."
 PROVISIONING_FAILED = (
-    "The connection check passed, but the connector could not be set up. Insight tries again within 15 minutes."
+    "The connection check passed, but the connector could not be set up. Insight tries again automatically."
 )
 
 REASON_MAX_CHARS = 1000

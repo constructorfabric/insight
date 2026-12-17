@@ -375,7 +375,7 @@ IDENTITY = ["--connector", "github", "--source-id", "main", "--tenant", "1111111
             "provisioning_failed",
             "",
             "connector.check_failed",
-            "The connection check passed, but the connector could not be set up. Insight tries again within 15 minutes.",
+            "The connection check passed, but the connector could not be set up. Insight tries again automatically.",
         ),
     ],
 )

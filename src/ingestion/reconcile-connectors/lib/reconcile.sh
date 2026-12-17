@@ -1717,13 +1717,13 @@ _reconcile_one_connector() {
   if [[ -z "${def_id}" ]]; then
     reconcile__log WARN "${name}" "definition not ready — skipping source and connection setup"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    _reconcile_refuse_instance "${instance[@]}" "The connector is not ready yet. Insight checks it again within 15 minutes."
+    _reconcile_refuse_instance "${instance[@]}" "The connector is not ready yet. Insight tries again automatically."
     return
   fi
   if [[ "${def_action}" == "migrate" ]]; then
     reconcile__log WARN "${name}" "The definition needs a migration to ${cdk_image}. The next full tick migrates it. This run skips ${name}."
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    _reconcile_refuse_instance "${instance[@]}" "The connector is being updated. Insight checks it again within 15 minutes."
+    _reconcile_refuse_instance "${instance[@]}" "The connector is being updated. Insight tries again automatically."
     return
   fi
   [[ "${def_action}" == "republish" ]] && data_changed=1

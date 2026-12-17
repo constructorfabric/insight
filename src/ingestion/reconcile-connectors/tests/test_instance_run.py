@@ -480,12 +480,12 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
         (
             "reconcile_definitions() { printf 'noop\\tnone\\t\\n'; }",
             0,
-            "The connector is not ready yet. Insight checks it again within 15 minutes.",
+            "The connector is not ready yet. Insight tries again automatically.",
         ),
         (
             "reconcile_definitions() { printf 'migrate\\tnone\\texample-definition\\n'; }",
             0,
-            "The connector is being updated. Insight checks it again within 15 minutes.",
+            "The connector is being updated. Insight tries again automatically.",
         ),
         (
             "reconcile_definitions() { return 2; }",
