@@ -104,6 +104,11 @@ def main(argv: list[str] | None = None) -> int:
         from .silver import run as run_silver
 
         run_silver()
+
+        # INVARIANT: before the persons-seed, which mints a person for every unbound account.
+        from .account_bindings import run as run_account_bindings
+
+        run_account_bindings()
         seeded.append("silver")
 
     # After the others: these tables are created by ANALYTICS' own migrations at

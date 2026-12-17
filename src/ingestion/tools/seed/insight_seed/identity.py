@@ -37,7 +37,7 @@ LOG = logging.getLogger("seed.identity")
 # shared prefix rather than spelled out, because `preflight` matches on that
 # prefix to tell demo rows from rows another writer owns — a reason that drifted
 # out of the namespace would make the whole stand look foreign.
-_REASON_ROSTER = f"{config.SEED_REASON_PREFIX}demo roster"
+REASON_ROSTER = f"{config.SEED_REASON_PREFIX}demo roster"
 _REASON_LOGIN_ID = f"{config.SEED_REASON_PREFIX}login id"
 _REASON_NAMES = f"{config.SEED_REASON_PREFIX}demo names"
 _REASON_ORG_CHART = f"{config.SEED_REASON_PREFIX}demo org-chart"
@@ -165,7 +165,7 @@ def seed_persons(
                 p.email,
                 _bin(p.uuid),
                 _bin(AUTHOR_PERSON_UUID),
-                _REASON_ROSTER,
+                REASON_ROSTER,
             ),
         )
         inserted += cur.rowcount
