@@ -19,6 +19,7 @@ const TOKEN: &str = "example-github-token";
 const REVISION: &str = "7";
 const OLDER_REVISION: &str = "6";
 const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
+const MANAGED_BY_LABEL: &str = "insight.cyberfabric.com/managed-by";
 const REFUSED: &str = "GitHub refused the token: 401 Bad credentials.";
 
 fn tenant(id: u128) -> Result<Tenant, &'static str> {
@@ -418,24 +419,39 @@ fn an_instance_the_api_deleted_is_not_listed_while_reconcile_removes_it() -> R {
     let catalog = load(false)?;
     let (owner, other) = (tenant(1)?, tenant(2)?);
     let health = [
-        summary(
-            owner,
-            "github",
-            "deleted",
-            true,
-            Some(SyncStatus::Succeeded),
-        ),
+        summary(owner, "github", "run", true, Some(SyncStatus::Succeeded)),
+        summary(owner, "github", "labelled", true, None),
+        summary(owner, "github", "labelled-elsewhere", true, None),
         summary(owner, "jira", "jira-main", true, None),
-        summary(other, "github", "deleted", true, None),
+        summary(other, "github", "run", true, None),
     ];
-    let api_runs = [Instance::parse("github", "deleted")?];
+    let api_runs = [Instance::parse("github", "run")?];
+    let cron_workflows = [
+        sync_cron_workflow(owner, "labelled", &[(MANAGED_BY_LABEL, "connectors-api")])?,
+        sync_cron_workflow(
+            other,
+            "labelled-elsewhere",
+            &[(MANAGED_BY_LABEL, "connectors-api")],
+        )?,
+    ];
 
-    let rows = rows(&catalog, owner, Vec::new(), &health, &[], &api_runs, &[]);
+    let rows = rows(
+        &catalog,
+        owner,
+        Vec::new(),
+        &health,
+        &[],
+        &api_runs,
+        &cron_workflows,
+    );
 
     let names: Vec<(&str, &str)> = rows
         .iter()
         .map(|row| (row.connector.as_str(), row.source_id.as_str()))
         .collect();
-    assert_eq!(names, [("jira", "jira-main")]);
+    assert_eq!(
+        names,
+        [("github", "labelled-elsewhere"), ("jira", "jira-main")]
+    );
     Ok(())
 }

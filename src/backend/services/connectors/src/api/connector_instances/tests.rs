@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use axum::routing::{get, post};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
 use axum::{Extension, Json, Router};
 use serde_json::{Value, json};
 use toolkit::api::OpenApiRegistryImpl;
@@ -28,18 +30,26 @@ const TENANT_B: Uuid = Uuid::from_u128(0x0b);
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
+// INVARIANT: the host that `clickhouse::test::Mock` hands out. The client then speaks RowBinary
+// without a header, so the ledger stub can write the rows.
+const MOCKED_CLICKHOUSE: &str = "http://mocked.clickhouse.test";
+
+type Configured = Arc<std::sync::Mutex<Vec<[String; 3]>>>;
 
 struct Harness {
     stub: InstanceStub,
+    configured: Configured,
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
     store: Store,
     upstream: tokio::task::JoinHandle<()>,
+    ledger: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Harness {
     fn drop(&mut self) {
         self.upstream.abort();
+        self.ledger.abort();
     }
 }
 
@@ -47,22 +57,29 @@ impl Harness {
     async fn start(role: &'static str) -> Result<Self, Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
-        let upstream = Router::new()
-            .route(
-                "/v1/me",
-                get(move || async move { Json(json!({"roles": [{"role_id": role}]})) }),
-            )
-            .route(
-                "/",
-                post(|| async { (StatusCode::NOT_FOUND, ABSENT_LEDGER) }),
-            );
+        let upstream = Router::new().route(
+            "/v1/me",
+            get(move || async move { Json(json!({"roles": [{"role_id": role}]})) }),
+        );
         let upstream = tokio::spawn(async move {
             let _ = axum::serve(listener, upstream).await;
+        });
+        let configured = Configured::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let ledger_url = format!("{MOCKED_CLICKHOUSE}:{}", listener.local_addr()?.port());
+        let ledger = Router::new()
+            .fallback(any(ledger))
+            .with_state(Arc::clone(&configured));
+        let ledger = tokio::spawn(async move {
+            let _ = axum::serve(listener, ledger).await;
         });
         let stub = InstanceStub::start().await?;
         let state = Arc::new(AppState {
             db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
-            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "default")),
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                &ledger_url,
+                "default",
+            )),
             identity: crate::infra::identity::IdentityClient::new(&url)?,
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
@@ -72,10 +89,12 @@ impl Harness {
         let store: Store = Some(Arc::new(stub.store()));
         Ok(Self {
             stub,
+            configured,
             state,
             catalog: Arc::new(load(false)?),
             store,
             upstream,
+            ledger,
         })
     }
 
@@ -136,6 +155,41 @@ impl Harness {
         self.call(tenant, Method::POST, "/v1/connectors", &[], Some(body))
             .await
     }
+}
+
+fn put_string(out: &mut Vec<u8>, value: &str) {
+    // INVARIANT: each value here is shorter than 128 bytes, so its LEB128 length is one byte.
+    out.extend(u8::try_from(value.len()).ok().filter(|len| *len < 0x80));
+    out.extend_from_slice(value.as_bytes());
+}
+
+async fn ledger(State(configured): State<Configured>, sql: Bytes) -> Response {
+    let instances = configured
+        .lock()
+        .map(|instances| instances.clone())
+        .unwrap_or_default();
+    if instances.is_empty() {
+        return (StatusCode::NOT_FOUND, ABSENT_LEDGER).into_response();
+    }
+    let sql = String::from_utf8_lossy(&sql);
+    let mut rows = Vec::new();
+    if sql.contains("AS sealed_at") {
+        put_string(&mut rows, "example-tick");
+        rows.extend_from_slice(&0_i64.to_le_bytes());
+    } else if sql.contains("AS interval_ms") {
+        rows.extend_from_slice(&[0; 16]);
+    } else if sql.contains("schedule_suspended") {
+        for instance in &instances {
+            for column in instance {
+                put_string(&mut rows, column);
+            }
+            rows.push(0);
+            put_string(&mut rows, "");
+            put_string(&mut rows, "");
+            rows.push(0);
+        }
+    }
+    rows.into_response()
 }
 
 fn github(source_id: Option<&str>) -> Value {
@@ -520,6 +574,56 @@ async fn a_failed_run_submit_still_saves_the_instance_as_pending() -> R {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["state"], "pending");
     assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_instance_deleted_while_no_run_can_start_stays_deleted() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let _busy = harness.state.schedule_slots.acquire_many(4).await?;
+    let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let source_id = created["source_id"].as_str().ok_or("source_id")?;
+    harness
+        .stub
+        .put_cron_workflow(json!({
+            "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+            "metadata": {
+                "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
+                "labels": {
+                    "app.kubernetes.io/component": "connector-sync",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": source_id,
+                    "insight.cyberfabric.com/secret-revision": created["revision"],
+                    "insight.cyberfabric.com/managed-by": "connectors-api",
+                }
+            },
+            "spec": {"schedules": ["0 5 * * *"]}
+        }))
+        .await;
+    harness.configured.lock().map_err(|_| "ledger")?.push([
+        "github".to_owned(),
+        TENANT_A.to_string(),
+        source_id.to_owned(),
+    ]);
+    let url = format!("/v1/connectors/github/{source_id}");
+
+    let (deleted, _, _) = harness
+        .call(TENANT_A, Method::DELETE, &url, &[("If-Match", &revision)], None)
+        .await?;
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    let (again, _, _) = harness
+        .call(TENANT_A, Method::DELETE, &url, &[("If-Match", &revision)], None)
+        .await?;
+
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert!(harness.stub.workflows().await.is_empty());
+    assert_eq!(listed, json!({"instances": []}));
+    assert_eq!(again, StatusCode::NOT_FOUND);
     Ok(())
 }
 
