@@ -25,7 +25,7 @@ pub(crate) enum Error {
     Timeout(#[from] tokio::time::error::Elapsed),
     #[error("cluster connection is unavailable")]
     Disabled,
-    #[error("too many CronWorkflows")]
+    #[error("the list has more objects than its limit")]
     Limit,
     #[error("node allocatable resources are unavailable")]
     NodeCapacity,
@@ -139,18 +139,7 @@ impl Cluster {
         let Some(api) = &self.api else {
             return Err(Error::Disabled);
         };
-        let params = ListParams::default()
-            .labels(&format!("{SYNC_SELECTOR},{labels}"))
-            .limit(MAX_TENANT_OBJECTS);
-        let page = tokio::time::timeout(self.call_timeout, api.list_metadata(&params)).await??;
-        if page
-            .metadata
-            .continue_
-            .is_some_and(|token| !token.is_empty())
-        {
-            return Err(Error::Limit);
-        }
-        Ok(page.items.into_iter().map(|item| item.metadata).collect())
+        list_tenant_metadata(api, &format!("{SYNC_SELECTOR},{labels}"), self.call_timeout).await
     }
 
     pub(crate) async fn patch(&self, name: &str, patch: &Value) -> Result<(), Error> {
@@ -167,6 +156,25 @@ impl Cluster {
         }
         Ok(())
     }
+}
+
+pub(crate) async fn list_tenant_metadata(
+    api: &Api<DynamicObject>,
+    selector: &str,
+    timeout: Duration,
+) -> Result<Vec<ObjectMeta>, Error> {
+    let params = ListParams::default()
+        .labels(selector)
+        .limit(MAX_TENANT_OBJECTS);
+    let page = tokio::time::timeout(timeout, api.list_metadata(&params)).await??;
+    if page
+        .metadata
+        .continue_
+        .is_some_and(|token| !token.is_empty())
+    {
+        return Err(Error::Limit);
+    }
+    Ok(page.items.into_iter().map(|item| item.metadata).collect())
 }
 
 impl std::fmt::Debug for Cluster {
