@@ -116,7 +116,8 @@ class Run:
         {"export RECONCILE_DRY_RUN=1" if dry_run else ""}
         {stubs}
         _reconcile_one_connector example-connector {shlex.quote(str(self.root))} 1 nocode '' '' \\
-          bronze_example main {shlex.quote(secret)} 0 {0 if trigger else 1} example-connector {shlex.quote(source_id)}
+          bronze_example main {shlex.quote(secret)} 0 {0 if trigger else 1} example-connector {shlex.quote(source_id)} \\
+          example-workspace
         """
         )
 
@@ -219,6 +220,16 @@ def test_a_later_passed_check_lifts_the_check_suspension_and_provisions_in_full(
         "LABEL insight.cyberfabric.com/secret-revision=4711",
         "UNLOCK",
     ]
+
+
+def test_an_airbyte_error_on_the_check_call_records_no_result_and_leaves_the_revision_for_the_next_tick(
+    run: Run,
+) -> None:
+    run.cronworkflow("4700")
+
+    code, calls = run(stubs='ab_check_source() { calls "CHECK"; return 1; }')
+
+    assert (code, calls) == (1, ["CHECK"])
 
 
 def test_a_check_failure_that_could_not_suspend_the_schedule_records_no_result(run: Run) -> None:
@@ -847,6 +858,13 @@ SPEC = json.dumps({"connectionSpecification": {"properties": {"token": {"airbyte
 
 
 def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) -> tuple[str, list[dict[str, Any]]]:
+    stdout, logs, _ = check_source_run(tmp_path, check, spec)
+    return stdout, logs
+
+
+def check_source_run(
+    tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]
+) -> tuple[str, list[dict[str, Any]], int]:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "curl").write_text(CURL)
     (tmp_path / "bin" / "curl").chmod(0o755)
@@ -871,7 +889,7 @@ def check_source(tmp_path: Path, check: tuple[str, int], spec: tuple[str, int]) 
         text=True,
         check=False,
     )
-    return result.stdout, [json.loads(line) for line in result.stderr.splitlines()]
+    return result.stdout, [json.loads(line) for line in result.stderr.splitlines()], result.returncode
 
 
 @pytest.mark.parametrize(
@@ -902,6 +920,18 @@ def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
         "sourceDefinitionId": "example-definition",
         "connectionConfiguration": {"token": "example-token-value", "org": "example-org"},
     }
+
+
+@pytest.mark.parametrize(("answer", "rc", "status"), [('{"message": "boom"}\n500', 0, 500), ("\n000", 7, 0)])
+def test_an_airbyte_error_on_the_check_call_is_logged_for_the_operator_and_gives_no_verdict(
+    tmp_path: Path, answer: str, rc: int, status: int
+) -> None:
+    stdout, logs, code = check_source_run(tmp_path, (answer, rc), (SPEC, 0))
+
+    assert (stdout, code) == ("", 1)
+    assert [(line["level"], line["http_status"], line["definition_id"]) for line in logs] == [
+        ("error", status, "example-definition")
+    ]
 
 
 SPEC_READ_FAILED = {

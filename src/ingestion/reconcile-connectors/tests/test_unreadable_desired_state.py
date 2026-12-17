@@ -37,10 +37,11 @@ reconcile_prune_removed_instances() { printf 'PRUNE\\n' >> "$CALLS"; }
 reconcile_sweep_orphan_schedules()   { printf 'SCHEDULE SWEEP\\n' >> "$CALLS"; }
 reconcile_cascade_delete()          { printf 'CASCADE %s\\n' "$1" >> "$CALLS"; }
 _reconcile_one_connector()          { printf 'RECONCILE %s\\n' "$1" >> "$CALLS"; }
+ab_workspace_id()                   { printf example-workspace; }
 """
 
 
-def run_tick(loader: str, tmp_path: Path) -> tuple[int, list[str], str]:
+def run_tick(loader: str, tmp_path: Path, stubs: str = "") -> tuple[int, list[str], str]:
     calls = tmp_path / "calls"
     script = f"""
     set -uo pipefail
@@ -52,6 +53,7 @@ def run_tick(loader: str, tmp_path: Path) -> tuple[int, list[str], str]:
     {STUBS}
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ {loader}; }}
+    {stubs}
     reconcile_run 0 1 0 "" ""
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
@@ -99,3 +101,12 @@ class TestAReadableDesiredStateIsActedOn:
         assert code == 0, stderr
         assert sorted(calls[:3]) == ["RECONCILE alpha", "RECONCILE alpha", "RECONCILE beta"]
         assert calls[3:] == ["PRUNE", "SCHEDULE SWEEP", "GC"]
+
+
+def test_a_tenant_without_a_readable_airbyte_workspace_changes_nothing(tmp_path: Path) -> None:
+    plan = "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tmain\\tsecret-a\\thash\\texample-tenant"
+
+    code, calls, stderr = run_tick(f"printf '%b\\n' '{plan}'", tmp_path, "ab_workspace_id() { return 1; }")
+
+    assert (code, calls) == (2, [])
+    assert "read of the Airbyte workspace failed" in stderr

@@ -20,29 +20,27 @@ def answer(status: str, message: str | None = None) -> str:
 
 
 @pytest.mark.parametrize(
-    ("http_status", "timed_out", "body", "expected"),
+    ("timed_out", "body", "expected"),
     [
-        (200, False, answer("succeeded"), Verdict(True, "")),
-        (200, False, answer("failed", "GitHub refused the token"), Verdict(False, "GitHub refused the token")),
-        (200, False, answer("failed"), Verdict(False, "The check failed.")),
-        (0, True, "", Verdict(False, "The check did not finish")),
-        (422, False, json.dumps({"message": "token is required"}), Verdict(False, "token is required")),
-        (500, False, "upstream error", Verdict(False, "The check did not run: Airbyte answered HTTP 500.")),
-        (200, False, json.dumps({"status": "pending"}), Verdict(False, "The check answer is unreadable.")),
-        (200, False, "not json", Verdict(False, "The check answer is unreadable.")),
+        (False, answer("succeeded"), Verdict(True, "")),
+        (False, answer("failed", "GitHub refused the token"), Verdict(False, "GitHub refused the token")),
+        (False, answer("failed"), Verdict(False, "The check failed.")),
+        (True, "", Verdict(False, "The check did not finish")),
+        (False, json.dumps({"status": "pending"}), Verdict(False, "The check answer is unreadable.")),
+        (False, "not json", Verdict(False, "The check answer is unreadable.")),
     ],
-    ids=["passed", "failed", "failed-silently", "timeout", "refused", "server-error", "unknown-status", "garbage"],
+    ids=["passed", "failed", "failed-silently", "timeout", "unknown-status", "garbage"],
 )
 def test_the_verdict_comes_from_the_check_status_not_from_the_job(
-    http_status: int, timed_out: bool, body: str, expected: Verdict
+    timed_out: bool, body: str, expected: Verdict
 ) -> None:
-    assert verdict(http_status, timed_out, body, CONFIG) == expected, f"should read: {body!r}"
+    assert verdict(timed_out, body, CONFIG) == expected, f"should read: {body!r}"
 
 
 def test_a_reason_hides_every_config_value_and_keeps_the_names_of_the_instance() -> None:
     body = answer("failed", f"401 for token {TOKEN} of org acme on source main")
 
-    assert verdict(200, False, body, CONFIG).reason == "401 for token *** of org *** on source main"
+    assert verdict(False, body, CONFIG).reason == "401 for token *** of org *** on source main"
 
 
 PEM = "-----BEGIN KEY-----\nMIIEvQIBADANBgkq\n-----END KEY-----"
@@ -118,7 +116,7 @@ def b64(text: str) -> str:
     ],
 )
 def test_a_reason_carries_no_spelling_of_a_config_value(config: dict[str, Any], message: str, secret: str) -> None:
-    reason = verdict(200, False, answer("failed", message), config).reason
+    reason = verdict(False, answer("failed", message), config).reason
 
     assert secret not in reason, f"should hide {secret!r}: {reason!r}"
 
@@ -135,7 +133,7 @@ def test_a_reason_carries_no_spelling_of_a_config_value(config: dict[str, Any], 
     ids=["base64-after-a-path", "hex", "python-repr", "base64-twice", "percent-twice"],
 )
 def test_a_message_with_a_value_that_only_a_decoding_shows_is_not_shown(message: str) -> None:
-    reason = verdict(200, False, answer("failed", message), {"token": "SuperSecretToken1"}).reason
+    reason = verdict(False, answer("failed", message), {"token": "SuperSecretToken1"}).reason
 
     assert reason == instance_result.CREDENTIAL_IN_MESSAGE
 
@@ -150,7 +148,7 @@ def test_a_message_with_a_value_that_only_a_decoding_shows_is_not_shown(message:
     ids=["one-digit", "one-character", "three-characters"],
 )
 def test_a_value_shorter_than_the_minimum_leaves_the_message_as_it_is(config: dict[str, Any], message: str) -> None:
-    assert verdict(200, False, answer("failed", message), config).reason == message
+    assert verdict(False, answer("failed", message), config).reason == message
 
 
 API_TOKEN = "s3cr3t-T0k3n-value"
@@ -190,7 +188,7 @@ START_CURSOR = base64.urlsafe_b64encode(json.dumps({"start": "2024-01-01"}).enco
     ids=["word-inside-a-word", "quoted-value", "url", "base64-of-a-plain-value", "number"],
 )
 def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) -> None:
-    reason = verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason
+    reason = verdict(False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason
 
     assert reason == message
 
@@ -209,7 +207,7 @@ def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) 
     ids=["plain-text", "inside-a-word", "other-case", "base64-after-a-path"],
 )
 def test_a_secret_field_value_is_hidden_wherever_it_occurs(message: str, reason: str) -> None:
-    assert verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == reason
+    assert verdict(False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == reason
 
 
 SECRET = "Zx9-example-secret"
@@ -226,7 +224,7 @@ def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
     keys = plain_keys(spec_of(org={"type": "string"}, credential={"airbyte_secret": True}))
     body = answer("failed", f"{SECRET} refused for example-org")
 
-    assert verdict(200, False, body, {"org": "example-org", "credential": value}, keys).reason == (
+    assert verdict(False, body, {"org": "example-org", "credential": value}, keys).reason == (
         "*** refused for example-org"
     )
 
@@ -255,7 +253,7 @@ def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
 def test_a_value_the_spec_does_not_call_plain_is_hidden(spec: str, config: dict[str, Any], reason: str) -> None:
     body = answer("failed", f"{SECRET} refused for example-org")
 
-    assert verdict(200, False, body, config, plain_keys(spec)).reason == reason
+    assert verdict(False, body, config, plain_keys(spec)).reason == reason
 
 
 NESTED_SPEC = {
@@ -292,25 +290,21 @@ def test_the_spec_of_the_definition_names_the_values_to_hide_and_without_it_ever
     monkeypatch.setattr("sys.stdin", io.StringIO(answer("failed", "token example-access-token of example-org refused")))
     files = ["--config-file", str(tmp_path / "config.json"), "--spec-file", str(tmp_path / "spec.json")]
 
-    assert instance_result.main(["verdict", "--status", "200", *files]) == 0
+    assert instance_result.main(["verdict", *files]) == 0
     assert capsys.readouterr().out == f"failed\t{reason}\n"
 
 
 @pytest.mark.parametrize(
-    ("http_status", "timed_out", "body", "config"),
-    [
-        (0, True, "", {"mode": "check did not finish"}),
-        (200, False, answer("failed"), {"mode": "The check failed."}),
-        (500, False, "upstream error", {"mode": "Airbyte answered HTTP"}),
-    ],
-    ids=["timeout", "failed-silently", "server-error"],
+    ("timed_out", "body", "config"),
+    [(True, "", {"mode": "check did not finish"}), (False, answer("failed"), {"mode": "The check failed."})],
+    ids=["timeout", "failed-silently"],
 )
-def test_a_fixed_reason_is_never_masked(http_status: int, timed_out: bool, body: str, config: dict[str, Any]) -> None:
-    assert REDACTED not in verdict(http_status, timed_out, body, config).reason
+def test_a_fixed_reason_is_never_masked(timed_out: bool, body: str, config: dict[str, Any]) -> None:
+    assert REDACTED not in verdict(timed_out, body, config).reason
 
 
 def test_overlapping_values_are_hidden_as_one() -> None:
-    reason = verdict(200, False, answer("failed", "xx abcdef-ghi yy"), {"a": "abcdef", "b": "def-ghi"}).reason
+    reason = verdict(False, answer("failed", "xx abcdef-ghi yy"), {"a": "abcdef", "b": "def-ghi"}).reason
 
     assert reason == "xx *** yy"
 
@@ -318,13 +312,13 @@ def test_overlapping_values_are_hidden_as_one() -> None:
 def test_a_config_value_nested_past_the_recursion_limit_leaves_the_verdict_readable() -> None:
     nested = "[" * 100_000
 
-    assert verdict(200, False, answer("failed", "GitHub refused the token"), {"token": nested}) == Verdict(
+    assert verdict(False, answer("failed", "GitHub refused the token"), {"token": nested}) == Verdict(
         False, "GitHub refused the token"
     )
 
 
 def test_a_reason_is_cut_to_what_the_portal_shows() -> None:
-    reason = verdict(200, False, answer("failed", "x" * 5000), CONFIG).reason
+    reason = verdict(False, answer("failed", "x" * 5000), CONFIG).reason
 
     assert len(reason) == instance_result.REASON_MAX_CHARS
 

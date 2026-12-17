@@ -1,8 +1,8 @@
 """The result of one reconcile run for one instance (management SPEC section 7.1).
 
 CLI:
-  instance_result.py verdict --status CODE [--timed-out] --config-file PATH --spec-file PATH
-      stdin: the answer of `POST /api/v1/scheduler/sources/check_connection`
+  instance_result.py verdict [--timed-out] --config-file PATH --spec-file PATH
+      stdin: the HTTP 200 answer of `POST /api/v1/scheduler/sources/check_connection`
       --spec-file: the answer of `POST /api/v1/source_definition_specifications/get`.
       stdout: `passed`, or `failed<TAB><reason>` on one line
   instance_result.py record --connector C --source-id S --tenant T --revision R --outcome O
@@ -68,12 +68,6 @@ class CheckAnswer(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     status: Literal["succeeded", "failed"]
-    message: str | None = None
-
-
-class ErrorAnswer(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
     message: str | None = None
 
 
@@ -235,15 +229,9 @@ def scrub(message: str, config: JsonValue, plain: frozenset[str]) -> str:
     return masked[:REASON_MAX_CHARS]
 
 
-def _failure(http_status: int, timed_out: bool, body: str) -> Failure | None:
+def _failure(timed_out: bool, body: str) -> Failure | None:
     if timed_out:
         return Failure(CHECK_DID_NOT_FINISH, "")
-    if http_status != 200:
-        try:
-            message = ErrorAnswer.model_validate_json(body).message
-        except ValidationError:
-            message = None
-        return Failure(f"The check did not run: Airbyte answered HTTP {http_status}.", message or "")
     try:
         answer = CheckAnswer.model_validate_json(body)
     except ValidationError:
@@ -253,11 +241,9 @@ def _failure(http_status: int, timed_out: bool, body: str) -> Failure | None:
     return Failure(CHECK_FAILED, answer.message or "")
 
 
-def verdict(
-    http_status: int, timed_out: bool, body: str, config: JsonValue, plain: frozenset[str] = frozenset()
-) -> Verdict:
+def verdict(timed_out: bool, body: str, config: JsonValue, plain: frozenset[str] = frozenset()) -> Verdict:
     """The verdict reads `status`. `jobInfo.succeeded` only says that the check job ran."""
-    failure = _failure(http_status, timed_out, body)
+    failure = _failure(timed_out, body)
     if failure is None:
         return Verdict(True, "")
     return Verdict(False, scrub(failure.airbyte_message, config, plain) or failure.fixed_reason)
@@ -275,7 +261,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("verdict")
-    check.add_argument("--status", type=int, required=True)
     check.add_argument("--timed-out", action="store_true")
     check.add_argument("--config-file", type=Path, required=True)
     check.add_argument("--spec-file", type=Path, required=True)
@@ -288,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "verdict":
         config = json.loads(args.config_file.read_text(encoding="utf-8"))
         plain = plain_keys(args.spec_file.read_text(encoding="utf-8"))
-        passed, reason = verdict(args.status, args.timed_out, sys.stdin.read(), config, plain)
+        passed, reason = verdict(args.timed_out, sys.stdin.read(), config, plain)
         print("passed" if passed else f"failed\t{reason}")
         return 0
 

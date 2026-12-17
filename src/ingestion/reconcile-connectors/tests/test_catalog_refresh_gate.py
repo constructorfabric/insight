@@ -82,7 +82,7 @@ def tick(
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector zoom "{CONNECTOR_DIR}" {version} nocode "" "" \\
-      bronze_zoom main insight-zoom-main 0 0 "" ""
+      bronze_zoom main insight-zoom-main 0 0 "" "" ws-1
     """
     result = subprocess.run(
         ["bash", "-c", script],

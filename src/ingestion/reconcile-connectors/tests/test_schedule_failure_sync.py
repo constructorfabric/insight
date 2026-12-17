@@ -51,6 +51,7 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         reconcile_prune_removed_instances() {{ :; }}
         reconcile_gc_orphans() {{ :; }}
         sweep_run() {{ :; }}
+        ab_workspace_id() {{ printf example-workspace; }}
         kubectl() {{
           case "$*" in
             *' -o json') printf '{{"metadata": {{"resourceVersion": "1"}}, "data": {{}}}}' ;;

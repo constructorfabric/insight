@@ -37,6 +37,7 @@ reconcile_gc_orphans()              { printf 'GC\\n' >> "$CALLS"; }
 reconcile_prune_removed_instances() { printf 'PRUNE\\n' >> "$CALLS"; }
 reconcile_sweep_orphan_schedules()   { :; }
 _reconcile_one_connector()          { printf 'RECONCILE %s %s\\n' "$1" "$8" >> "$CALLS"; }
+ab_workspace_id()                   { printf example-workspace; }
 """
 
 

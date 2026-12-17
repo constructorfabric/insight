@@ -1591,7 +1591,8 @@ reconcile_dry_run() {
 # _reconcile_one_connector <name> <connector_dir> <version> <type> <cdk_image> \
 #                          <dbt_select> <namespace> <source_id> \
 #                          <secret_name> <opt_dry_run> \
-#                          <opt_no_sync_trigger> <opt_connector> <opt_source_id>
+#                          <opt_no_sync_trigger> <opt_connector> <opt_source_id> \
+#                          <workspace_id>
 # One INSTANCE of one connector — a descriptor and the Secret that configures
 # it. Extracted from the main loop so a single instance's failure can't kill the
 # whole reconcile run. We deliberately do NOT enable `set -e` here — failures
@@ -1605,6 +1606,7 @@ _reconcile_one_connector() {
   local name="$1" connector_dir="$2" version="$3" type="$4" cdk_image="$5" dbt_select="$6"
   local ns_format="$7" source_id_label="$8" secret_name="$9"
   local opt_dry_run="${10}" opt_no_sync_trigger="${11}" opt_connector="${12}" opt_source_id="${13}"
+  local workspace_id="${14}"
   set +e  # explicit per-call error handling below
 
   if [[ -n "${opt_connector}" && "${name}" != "${opt_connector}" ]]; then
@@ -1808,10 +1810,7 @@ _reconcile_one_connector() {
       return 0
     fi
     local started="${SECONDS}"
-    if ! check="$(reconcile_check_instance "${def_id}" "${source_cfg_json}")"; then
-      reconcile__log ERROR "${name}" "The Airbyte read before the check of instance ${source_id_label} failed. Nothing changed."
-      return 1
-    fi
+    check="$(reconcile_check_instance "${workspace_id}" "${def_id}" "${source_cfg_json}")" || return 1
     _RECONCILE_CHECK_SECS=$(( _RECONCILE_CHECK_SECS + SECONDS - started ))
     if [[ -z "${opt_source_id}" ]] && (( _RECONCILE_CHECK_SECS >= RECONCILE_TICK_CHECK_BUDGET_SECS )); then
       reconcile__log WARN "${name}" "The check of instance ${source_id_label} used up the check budget of this tick. The next tick does the later checks."
@@ -2021,18 +2020,18 @@ _reconcile_provision_instance() {
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_check_instance <definition_id> <source_cfg_json>
+# reconcile_check_instance <workspace_id> <definition_id> <source_cfg_json>
 # Asks Airbyte to check the config. Prints `passed`, or `failed<TAB><reason>`.
-# Returns non-zero when the workspace read failed.
+# Returns non-zero when Airbyte gave no verdict.
 # ---------------------------------------------------------------------------
 RECONCILE_TICK_CHECK_BUDGET_SECS=270
 reconcile_check_instance() {
-  local definition_id="$1" config="$2" workspace_id config_file verdict
-  workspace_id="$(ab_workspace_id)" || return 1
+  local workspace_id="$1" definition_id="$2" config="$3" config_file verdict rc=0
   config_file="$(mktemp -t insight-check.XXXXXX)" || return 1
   printf '%s' "${config}" > "${config_file}"
-  verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}")"
+  verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}")" || rc=$?
   rm -f "${config_file}"
+  [[ "${rc}" -eq 0 ]] || return 1
   [[ "${verdict}" == passed || "${verdict}" == failed$'\t'* ]] || verdict=$'failed\tThe check did not run.'
   printf '%s\n' "${verdict}"
 }
@@ -2653,8 +2652,13 @@ _reconcile_isolated_tenant() {
 # ---------------------------------------------------------------------------
 _reconcile_tenant() {
   local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
-  local opt_connector="$4" opt_source_id="$5"
+  local opt_connector="$4" opt_source_id="$5" workspace_id
 
+  if ! workspace_id="$(ab_workspace_id)"; then
+    log_line ERROR "The read of the Airbyte workspace failed. This tenant pass changes nothing."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
   connector_schedules_read
   connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
 
@@ -2680,7 +2684,7 @@ _reconcile_tenant() {
     fi
     if ! _reconcile_one_connector "${name}" "${connector_dir}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" \
          "${ns_format}" "${source_id}" "${secret_name}" \
-         "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"; then
+         "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}" "${workspace_id}"; then
       log_line ERROR "${name}: reconcile failed (continuing with next)"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     fi

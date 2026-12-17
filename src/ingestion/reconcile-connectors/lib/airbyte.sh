@@ -216,7 +216,8 @@ ab__destination_write() {
 # ab_check_source <workspace_id> <definition_id> <config_file>
 # The call creates no source and answers when the check pod ends. Prints the
 # verdict of python/instance_result.py:
-# `passed`, or `failed<TAB><reason>`.
+# `passed`, or `failed<TAB><reason>`. Returns 1 without a verdict when Airbyte
+# answers the call with another status than 200.
 # ---------------------------------------------------------------------------
 AB_CHECK_TIMEOUT_SECS=300
 AB_SPEC_TIMEOUT_SECS=30
@@ -241,8 +242,14 @@ print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
   [[ "${status}" =~ ^[0-9]{3}$ ]] || status=0
   # curl exits 28 when --max-time ends the call.
   [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
+  if [[ "${transfer}" -ne 28 && "${status}" != 200 ]]; then
+    _log_json ERROR "" "The connection check call to Airbyte failed. The run records no result, and the next tick checks again." \
+      "$(jq -cn --arg definition_id "${definition_id}" --argjson http_status "$((10#${status}))" \
+        '{definition_id: $definition_id, http_status: $http_status}')" >&2
+    return 1
+  fi
   printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
-    --status "${status}" "${timed_out[@]}" --config-file "${config_file}" --spec-file <(printf '%s' "${spec}")
+    "${timed_out[@]}" --config-file "${config_file}" --spec-file <(printf '%s' "${spec}")
 }
 
 # ---------------------------------------------------------------------------
