@@ -43,7 +43,8 @@ pub(crate) fn rows(
         })
     };
     let applied = |stored: &Stored| {
-        sync_label(cron_workflows, tenant, &stored.instance, REVISION_LABEL) == Some(stored.revision.as_str())
+        sync_label(cron_workflows, tenant, &stored.instance, REVISION_LABEL)
+            == Some(stored.revision.as_str())
     };
     let made_by_api = |connector: &str, source_id: &str| {
         runs.iter().any(|run| run.matches(connector, source_id))

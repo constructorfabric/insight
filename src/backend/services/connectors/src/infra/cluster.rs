@@ -120,9 +120,7 @@ impl Cluster {
         let Some(api) = &self.api else {
             return Err(Error::Disabled);
         };
-        let mut params = ListParams::default()
-            .labels(SYNC_SELECTOR)
-            .limit(PAGE_SIZE);
+        let mut params = ListParams::default().labels(SYNC_SELECTOR).limit(PAGE_SIZE);
         let mut objects = Vec::new();
         loop {
             let page = tokio::time::timeout(self.call_timeout, api.list(&params)).await??;
@@ -145,7 +143,11 @@ impl Cluster {
             .labels(&format!("{SYNC_SELECTOR},{labels}"))
             .limit(MAX_TENANT_OBJECTS);
         let page = tokio::time::timeout(self.call_timeout, api.list_metadata(&params)).await??;
-        if page.metadata.continue_.is_some_and(|token| !token.is_empty()) {
+        if page
+            .metadata
+            .continue_
+            .is_some_and(|token| !token.is_empty())
+        {
             return Err(Error::Limit);
         }
         Ok(page.items.into_iter().map(|item| item.metadata).collect())

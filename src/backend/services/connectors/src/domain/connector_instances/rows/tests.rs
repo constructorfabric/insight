@@ -100,12 +100,7 @@ fn synced(
     summary
 }
 
-fn result(
-    tenant: Tenant,
-    source_id: &str,
-    revision: &str,
-    outcome: RunOutcome,
-) -> RunResult {
+fn result(tenant: Tenant, source_id: &str, revision: &str, outcome: RunOutcome) -> RunResult {
     RunResult {
         instance: key(tenant, "github", source_id),
         revision: revision.to_owned(),
@@ -271,7 +266,12 @@ fn an_applied_revision_without_a_result_follows_the_latest_sync() -> R {
             InstanceState::Failing,
             Some("The last sync failed."),
         ),
-        ("passed", SyncStatus::Succeeded, InstanceState::Configured, None),
+        (
+            "passed",
+            SyncStatus::Succeeded,
+            InstanceState::Configured,
+            None,
+        ),
     ];
     let mut stored = Vec::new();
     let mut health = Vec::new();

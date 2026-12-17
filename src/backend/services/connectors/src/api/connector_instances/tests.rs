@@ -611,13 +611,25 @@ async fn an_instance_deleted_while_no_run_can_start_stays_deleted() -> R {
     let url = format!("/v1/connectors/github/{source_id}");
 
     let (deleted, _, _) = harness
-        .call(TENANT_A, Method::DELETE, &url, &[("If-Match", &revision)], None)
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            &url,
+            &[("If-Match", &revision)],
+            None,
+        )
         .await?;
     let (_, _, listed) = harness
         .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
         .await?;
     let (again, _, _) = harness
-        .call(TENANT_A, Method::DELETE, &url, &[("If-Match", &revision)], None)
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            &url,
+            &[("If-Match", &revision)],
+            None,
+        )
         .await?;
 
     assert_eq!(deleted, StatusCode::NO_CONTENT);
@@ -686,7 +698,11 @@ async fn a_failed_cron_workflow_or_workflow_list_answers_503() -> R {
             .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
             .await?;
 
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{resource}: {body}");
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{resource}: {body}"
+        );
     }
     Ok(())
 }
