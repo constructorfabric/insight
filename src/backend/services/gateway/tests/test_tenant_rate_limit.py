@@ -15,10 +15,14 @@ def _token(key_id, secret):
     return f"iapi_v1_{key_id:032x}.{secret}" + "A" * (43 - len(secret))
 
 
+def _host_of(token):
+    return "tenant-b.example" if "tenantb" in token else "localhost"
+
+
 def _sql(client, token):
     return client.request(
         f"{GW_LIMITED}/api/sql/query",
-        headers={"Authorization": f"Bearer {token}"},
+        headers={"Authorization": f"Bearer {token}", "Host": _host_of(token)},
         method="POST",
         data={"q": "select 1"},
     )
