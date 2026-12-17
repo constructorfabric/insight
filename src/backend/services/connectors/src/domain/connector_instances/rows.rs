@@ -20,7 +20,7 @@ pub(crate) fn rows(
     stored: Vec<Stored>,
     health: &[ConnectorSummary],
     results: &[RunResult],
-    made_by_api: &[Instance],
+    runs: &[Instance],
     cron_workflows: &[DynamicObject],
 ) -> Vec<ConnectorInstance> {
     let tenant_id = tenant.to_string();
@@ -42,23 +42,27 @@ pub(crate) fn rows(
                     .matches(&result.instance.connector, &result.instance.source_id)
         })
     };
+    let sync_label = |instance: &Instance, key: &str| {
+        let name = instance.workflow_name(tenant).ok()?;
+        let labels = cron_workflows
+            .iter()
+            .find(|object| object.metadata.name.as_deref() == Some(name.as_str()))?
+            .metadata
+            .labels
+            .as_ref()?;
+        if labels.get(TENANT_LABEL) != Some(&tenant_id) {
+            return None;
+        }
+        labels.get(key).cloned()
+    };
     let applied = |stored: &Stored| {
-        let Ok(name) = stored.instance.workflow_name(tenant) else {
-            return false;
-        };
-        cron_workflows.iter().any(|object| {
-            let label = |key| {
-                object
-                    .metadata
-                    .labels
-                    .as_ref()?
-                    .get(key)
-                    .map(String::as_str)
-            };
-            object.metadata.name.as_deref() == Some(name.as_str())
-                && label(TENANT_LABEL) == Some(tenant_id.as_str())
-                && label(REVISION_LABEL) == Some(stored.revision.as_str())
-        })
+        sync_label(&stored.instance, REVISION_LABEL).as_deref() == Some(stored.revision.as_str())
+    };
+    let made_by_api = |connector: &str, source_id: &str| {
+        runs.iter().any(|run| run.matches(connector, source_id))
+            || Instance::parse(connector, source_id).is_ok_and(|instance| {
+                sync_label(&instance, ManagedBy::LABEL).as_deref() == Some(ManagedBy::API_LABEL)
+            })
     };
 
     let mut rows: Vec<ConnectorInstance> = stored
@@ -80,11 +84,7 @@ pub(crate) fn rows(
                     && row.source_id == summary.instance.source_id
             })
         })
-        .filter(|summary| {
-            !made_by_api
-                .iter()
-                .any(|run| run.matches(&summary.instance.connector, &summary.instance.source_id))
-        })
+        .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
         .map(|summary| operator_row(catalog, summary))
         .collect();
     rows.extend(operator_rows);

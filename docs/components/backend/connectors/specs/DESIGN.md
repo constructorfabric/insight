@@ -629,10 +629,12 @@ comes from the session. An instance of another tenant answers 404. The full cont
   knows more values than the Secret holds.
 - **Operator instances.** The list also shows, read-only, the instances that health knows and that
   have no Secret. Their state comes from health: Failing when their last sync failed or did not
-  finish, else Configured. The list does not show such an instance when Argo still keeps a reconcile
-  run that the service started for it. The service starts runs only for the instances that it
-  manages. Thus such a run shows that the API deleted the Secret and that reconcile removes the
-  instance.
+  finish, else Configured. The list does not show such an instance when the API made it. Two signals
+  show this. The sync CronWorkflow of the instance in the tenant of the caller carries the label
+  `insight.cyberfabric.com/managed-by: connectors-api`, which reconcile copies from the Secret. Or
+  Argo still keeps a reconcile run that the service started for the instance, because the service
+  starts runs only for the instances that it manages. Either signal shows that the API deleted the
+  Secret and that reconcile removes the instance. The label stays when the run submit fails.
 
 ## 4. Compose Stand and CI
 

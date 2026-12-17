@@ -22,7 +22,6 @@ const FIELD_MANAGER: &str = "insight-connectors";
 const PART_OF: &str = "app.kubernetes.io/part-of";
 const PART_OF_INSIGHT: &str = "insight";
 const TENANT: &str = "insight.cyberfabric.com/tenant";
-const MANAGED_BY: &str = "insight.cyberfabric.com/managed-by";
 const CONNECTOR: &str = "insight.cyberfabric.com/connector";
 const SOURCE_ID: &str = "insight.cyberfabric.com/source-id";
 const DISPLAY_NAME: &str = "insight.cyberfabric.com/display-name";
@@ -58,7 +57,7 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
     let labels = BTreeMap::from([
         (PART_OF.to_owned(), PART_OF_INSIGHT.to_owned()),
         (TENANT.to_owned(), write.tenant.to_string()),
-        (MANAGED_BY.to_owned(), ManagedBy::API_LABEL.to_owned()),
+        (ManagedBy::LABEL.to_owned(), ManagedBy::API_LABEL.to_owned()),
     ]);
     let annotations = BTreeMap::from([
         (CONNECTOR.to_owned(), write.instance.connector().to_owned()),
@@ -114,7 +113,7 @@ fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
         );
         return None;
     };
-    let managed_by = match labels.get(MANAGED_BY).map(String::as_str) {
+    let managed_by = match labels.get(ManagedBy::LABEL).map(String::as_str) {
         Some(ManagedBy::API_LABEL) => ManagedBy::ConnectorsApi,
         _ => ManagedBy::Operator,
     };

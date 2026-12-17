@@ -100,7 +100,7 @@ impl From<StoreError> for Error {
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     let stored = store.list(caller.tenant).await?;
-    let made_by_api = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await?;
+    let runs = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await?;
     let cron_workflows = match caller.cluster.list().await {
         Err(cluster::Error::Disabled) => Vec::new(),
         listed => listed?,
@@ -119,7 +119,7 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
         stored,
         &health.summaries,
         &results,
-        &made_by_api,
+        &runs,
         &cron_workflows,
     ))
 }
