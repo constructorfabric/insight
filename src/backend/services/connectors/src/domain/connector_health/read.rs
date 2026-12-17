@@ -112,9 +112,9 @@ static LAST_FINISHED_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT {INSTANCE_COLUMNS}, argMax(status, ord) AS finished_status \
          FROM (SELECT {INSTANCE_COLUMNS}, status, {order} AS ord \
-               FROM {TABLE} WHERE event = '{SYNC_COMPLETED}' AND status IN ({finished})) \
-         GROUP BY {INSTANCE_COLUMNS} \
-         ORDER BY {INSTANCE_COLUMNS} LIMIT ?",
+               FROM {TABLE} WHERE event = '{SYNC_COMPLETED}' AND status IN ({finished}) \
+                 AND has(?, (connector, source_id))) \
+         GROUP BY {INSTANCE_COLUMNS}",
         order = *ROW_ORDER
     )
 });
@@ -369,10 +369,14 @@ pub(crate) async fn read_results(
 
 pub(crate) async fn read_finished(
     tenant: Scoped<'_>,
+    instances: &[(&str, &str)],
 ) -> Result<HashMap<InstanceKey, SyncStatus>, insight_clickhouse::Error> {
+    if instances.is_empty() {
+        return Ok(HashMap::new());
+    }
     let rows = match tenant
         .query(&LAST_FINISHED_SQL)?
-        .bind(SYNC_ROW_LIMIT)
+        .bind(instances)
         .fetch_all::<FinishedRow>()
         .await
     {

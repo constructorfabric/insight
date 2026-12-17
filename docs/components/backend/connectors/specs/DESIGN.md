@@ -637,7 +637,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `connector_cutover_pause` and the list of suspended tenants. A suspended tenant or a legacy pause
   gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`.
 - **Finished syncs.** One query reads the latest `sync.completed` event with a finished status for
-  each instance of the tenant. A running or a cancelled sync is not a finished sync.
+  each instance that the answer lists, and for each bundled connector of it. The query has no row
+  limit. A running or a cancelled sync is not a finished sync.
 - **Applied revision.** When no result remains for the current `resourceVersion`, the service reads
   the `insight.cyberfabric.com/secret-revision` label of the sync CronWorkflow of the instance. When
   the label has the current `resourceVersion`, the check counts as passed. Reconcile writes this

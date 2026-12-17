@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 
-use super::model::{LastSync, LedgerFacts, ScheduleOrigin, SyncStatus};
+use super::model::{InstanceKey, LastSync, LedgerFacts, ScheduleOrigin, SyncStatus};
 use super::name::SourceId;
 use super::read::{absent_ledger, read_finished, read_health, read_syncs};
 
@@ -663,7 +663,8 @@ async fn a_running_or_cancelled_sync_leaves_the_latest_finished_one_as_the_last_
     )
     .await;
 
-    let finished = read_finished(ch.scoped(&caller()).expect("scope"))
+    let instances = [("github", SOURCE), ("zoom", SOURCE), ("jira", SOURCE)];
+    let finished = read_finished(ch.scoped(&caller()).expect("scope"), &instances)
         .await
         .expect("read finished syncs");
 
@@ -679,5 +680,43 @@ async fn a_running_or_cancelled_sync_leaves_the_latest_finished_one_as_the_last_
             ("zoom", SyncStatus::Incomplete)
         ]
     );
+    truncate(&ch).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a live ClickHouse"]
+async fn the_failed_sync_of_a_listed_instance_shows_behind_many_other_instances() {
+    let Some(ch) = client_or_skip() else { return };
+    let _guard = crate::test_support::SYNC_EVENTS_LOCK.lock().await;
+    ch.system_query("CREATE DATABASE IF NOT EXISTS ingestion_history")
+        .execute()
+        .await
+        .expect("create sync history database");
+    apply_migration(&ch, MIGRATION).await;
+    truncate(&ch).await;
+    let at = ago(Utc::now(), 10);
+    let others: Vec<String> = (0..600)
+        .map(|index| format!("example-{index:03}"))
+        .collect();
+    let mut rows: Vec<Row<'_>> = others
+        .iter()
+        .map(|connector| sync("1", connector, "succeeded", &at))
+        .collect();
+    rows.push(sync("2", "zzz-example", "failed", &at));
+    insert(&ch, &rows).await;
+
+    let finished = read_finished(
+        ch.scoped(&caller()).expect("scope"),
+        &[("zzz-example", SOURCE)],
+    )
+    .await
+    .expect("read finished syncs");
+
+    let key = InstanceKey {
+        connector: "zzz-example".to_owned(),
+        tenant_id: TENANT.to_owned(),
+        source_id: SOURCE.to_owned(),
+    };
+    assert_eq!(finished.get(&key), Some(&SyncStatus::Failed));
     truncate(&ch).await;
 }

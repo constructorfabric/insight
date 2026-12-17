@@ -116,19 +116,22 @@ async fn rows_of<T>(
             None => Ok(Vec::new()),
         }
     };
-    let (stored, runs, cron_workflows, health, finished, pauses) = tokio::try_join!(
+    let (stored, runs, cron_workflows, health, pauses) = tokio::try_join!(
         stored,
         reconcile_runs(caller).map(Ok),
         sync_cron_workflows(caller).map(Ok),
         read_health(caller.ledger).map_err(Error::from),
-        read_finished(caller.ledger).map_err(Error::from),
         connector_schedules::pauses(caller.db, caller.cluster, caller.tenant).map_err(Error::from),
     )?;
     let revisions: Vec<&str> = stored
         .iter()
         .map(|stored| stored.revision.as_str())
         .collect();
-    let results = read_results(caller.ledger, &revisions).await?;
+    let parts = rows::sync_parts(caller.catalog, &stored, &health.summaries);
+    let (results, finished) = tokio::try_join!(
+        read_results(caller.ledger, &revisions),
+        read_finished(caller.ledger, &parts),
+    )?;
     let facts = rows::Facts {
         health: &health.summaries,
         finished: &finished,

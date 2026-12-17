@@ -174,6 +174,35 @@ fn listed<'a>(
     rows
 }
 
+pub(crate) fn sync_parts<'a>(
+    catalog: &'a ConnectorCatalog,
+    stored: &'a [Stored],
+    health: &'a [ConnectorSummary],
+) -> Vec<(&'a str, &'a str)> {
+    let stored = stored
+        .iter()
+        .map(|stored| (stored.instance.connector(), stored.instance.source_id()));
+    let operated = health.iter().map(|summary| {
+        (
+            summary.instance.connector.as_str(),
+            summary.instance.source_id.as_str(),
+        )
+    });
+    stored
+        .chain(operated)
+        .flat_map(|(connector, source_id)| {
+            let bundled = catalog
+                .entry(connector)
+                .into_iter()
+                .flat_map(|entry| &entry.bundled_connectors)
+                .map(|bundled| bundled.name.as_str());
+            std::iter::once(connector)
+                .chain(bundled)
+                .map(move |name| (name, source_id))
+        })
+        .collect()
+}
+
 fn parts<'a>(
     catalog: &'a ConnectorCatalog,
     tenant_id: &str,
