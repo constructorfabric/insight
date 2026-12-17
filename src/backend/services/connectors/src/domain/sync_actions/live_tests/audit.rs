@@ -99,7 +99,6 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
                 "example",
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
-            ingestion_read_slots: tokio::sync::Semaphore::new(2),
             cluster,
             db: db.clone(),
             audit,

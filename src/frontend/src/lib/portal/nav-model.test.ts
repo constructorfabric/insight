@@ -5,7 +5,6 @@ import { resolveText } from "@/i18n/localized-text";
 
 import {
   defaultZoneItem,
-  MANAGE_ITEMS,
   manageGroupsFor,
   manageLandingItem,
   orderByReadiness,
@@ -106,26 +105,6 @@ describe("resolveZoneItem", () => {
   });
 });
 
-describe("the ingestion lens", () => {
-  it("is admin-only: bronze rows carry no tenant to scope it by", () => {
-    const item = MANAGE_ITEMS.find((i) => i.id === "ingestion");
-    expect(item?.adminOnly).toBe(true);
-    const shows = (isAdmin: boolean) =>
-      manageGroupsFor({ isAdmin })
-        .flatMap((g) => g.items)
-        .some((i) => i.id === "ingestion");
-    expect(shows(false)).toBe(false);
-    expect(shows(true)).toBe(true);
-  });
-
-  it("is its own lens, beside connector health rather than inside it", () => {
-    const ids = MANAGE_ITEMS.map((i) => i.id);
-    expect(ids).toContain("connector-health");
-    expect(ids).toContain("ingestion");
-    expect(ids.indexOf("ingestion")).not.toBe(ids.indexOf("connector-health"));
-  });
-});
-
 describe("manageGroupsFor", () => {
   const labelsOf = (isAdmin: boolean) =>
     Object.fromEntries(
@@ -139,7 +118,7 @@ describe("manageGroupsFor", () => {
     expect(labelsOf(true)).toEqual({
       Data: ["Connectors"],
       "People & access": ["Identities · roles & taxonomy", "API tokens"],
-      Platform: ["Ingestion", "AI assistant config", "What's new", "Platform usage"],
+      Platform: ["AI assistant config", "What's new", "Platform usage"],
     });
   });
 

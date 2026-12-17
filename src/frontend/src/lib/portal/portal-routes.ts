@@ -32,7 +32,6 @@ export const MANAGE_SURFACES: SlugTable = [
   ["connectors", "connector-health"],
   ["identities", "identities"],
   ["api-tokens", "api-tokens"],
-  ["ingestion", "ingestion"],
   ["assistant", "ai-assistant"],
   ["news", "whats-new"],
   ["usage", "platform-usage"],
@@ -179,7 +178,6 @@ export function locationOf(
 function manageLink(item?: string): NavLink {
   const slug = item ? slugOf(MANAGE_SURFACES, item) : undefined;
   if (slug === "identities") return { to: "/manage/identities", params: {} };
-  if (slug === "ingestion") return { to: "/manage/ingestion", params: {} };
   return slug
     ? { to: "/manage/$surface", params: { surface: slug } }
     : { to: "/manage", params: {} };

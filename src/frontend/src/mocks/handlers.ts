@@ -21,7 +21,6 @@ import {
   buildMetricDrilldownResponse,
 } from "./metric-drilldown-factory";
 import { buildMetricResultsResponse } from "./metric-results-factory";
-import { buildIngestionIntensity } from "./ingestion-factory";
 import { mockPeople } from "./identity-accounts";
 import { identityHandlers } from "./identity-handlers";
 import { rosterFacts, rosterPeople } from "./identity-seed";
@@ -404,50 +403,9 @@ export const handlers = [
   }),
   ...connectorHealthHandlers(),
   ...usageHandlers(),
-  ...ingestionHandlers(),
   ...feedbackHandlers(),
   ...aiAssistHandlers(),
 ];
-
-const INGESTION_GRAINS = new Set(["15m", "1s"]);
-const INGESTION_SERIES = new Set(["connector", "stream", "total"]);
-const BRONZE_SLUG = /^bronze_[a-z0-9_]{1,120}$/;
-
-function ingestionHandlers() {
-  return [
-    http.get(`${CONNECTORS_BASE}/ingestion/intensity`, ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      const grain = params.get("grain") ?? "15m";
-      const series = params.get("series");
-      const scope = params.get("scope");
-
-      const bad =
-        !INGESTION_GRAINS.has(grain) ||
-        (series !== null && !INGESTION_SERIES.has(series)) ||
-        (scope !== null && scope !== "" && !BRONZE_SLUG.test(scope));
-      if (bad) {
-        return HttpResponse.json(
-          {
-            status: 400,
-            title: "Bad Request",
-            detail: "unsupported ingestion parameter",
-          },
-          { status: 400 }
-        );
-      }
-
-      return HttpResponse.json(
-        buildIngestionIntensity({
-          grain: grain as "15m" | "1s",
-          series: (series ?? undefined) as never,
-          scope,
-          from: params.get("from"),
-          to: params.get("to"),
-        })
-      );
-    }),
-  ];
-}
 
 interface MockFeedback {
   feedback_id: string;

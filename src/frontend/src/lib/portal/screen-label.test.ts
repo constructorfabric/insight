@@ -17,7 +17,6 @@ describe("screenLabel", () => {
     ["/reports/builder", "Reports › Report builder"],
     ["/manage/usage", "Manage › Platform usage"],
     ["/manage/identities/find", "Manage › Identities · roles & taxonomy › Find"],
-    ["/manage/ingestion/bamboohr", "Manage › Ingestion › bamboohr"],
     ["/dashboards", "Dashboards"],
   ])("names %s as %s", (path, label) => {
     expect(screenLabel(path), path).toBe(label);

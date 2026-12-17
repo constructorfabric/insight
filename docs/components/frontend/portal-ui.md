@@ -153,10 +153,9 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
 
 - **Data**: Connectors.
 - **People & access**: Identities · roles & taxonomy.
-- **Platform**: Ingestion, AI assistant config, What's new, Platform usage.
+- **Platform**: AI assistant config, What's new, Platform usage.
 - Items shown only to people who may use them.
 - Connectors: per connector: state, last sync, records reported, recent syncs. Never read ≠ read with nothing recorded.
-- Ingestion: row arrival rate, overall and per connector.
 - Identities: two scopes. Review: a table of the accounts that wait for a decision. Each row pairs an account with a person and one action, and a filter by reason narrows the rows. A decision is for one row or for the ticked rows. Details open in a side panel. Find: one search over the people on the roster and all accounts. The people come first, then the accounts in the same table as Review, without ticks. An account row shows the button only when the chosen person is not the current person. The source filter applies to accounts only. A person or an account opens in a side panel. For one person: the accounts, the admin role, and a merge with another person.
 - Platform usage: visits, people, pages opened over the period; who opened what; drill-downs and exports; feedback.
 

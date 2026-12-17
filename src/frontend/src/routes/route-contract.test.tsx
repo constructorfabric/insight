@@ -100,11 +100,6 @@ describe.each([
     "./_shell.manage.identities.$mode.tsx",
     ["manage", { item: "identities", mode: "find" }],
   ],
-  [
-    "/manage/ingestion/bamboohr",
-    "./_shell.manage.ingestion.$connector.tsx",
-    ["manage", { item: "ingestion", connector: "bamboohr" }],
-  ],
 ])("%s", (path, file, expected) => {
   it("renders the page its path names", () => {
     act(() => portalRouter.reset(path));

@@ -6,7 +6,6 @@ import {
   DollarSign,
   Eye,
   FileSpreadsheet,
-  Database,
   Fingerprint,
   KeyRound,
   GitPullRequest,
@@ -399,7 +398,6 @@ export const MANAGE_GROUPS: readonly PaneGroup[] = [
   {
     label: { key: "nav.groups.platform" },
     items: [
-      { id: "ingestion", label: { key: "nav.items.ingestion" }, icon: Database, adminOnly: true },
       { id: "ai-assistant", label: { key: "nav.items.ai_assistant" }, icon: Sparkles },
       { id: "whats-new", label: { key: "whats_new.nav_label" }, icon: Megaphone },
       { id: "platform-usage", label: { key: "nav.items.platform_usage" }, icon: Activity, adminOnly: true },
