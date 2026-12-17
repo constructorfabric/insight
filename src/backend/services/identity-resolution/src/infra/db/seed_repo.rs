@@ -164,14 +164,14 @@ pub async fn journal_emails(
                 ) AS rn
             FROM persons
             WHERE value_type = 'email'
-              AND value_id IS NOT NULL
-              AND value_id != ''
               AND person_id != ?
               AND insight_tenant_id = ?
         )
         SELECT email, person_id
         FROM ranked
         WHERE rn = 1
+          AND email IS NOT NULL
+          AND email != ''
     ";
 
     let tenant_id = tenant_of(ctx)?;
