@@ -1,11 +1,10 @@
 {{/*
 One keycloak-config-cli realm file per `tenants` entry (#4455).
-The keycloak-config Job mounts this ConfigMap beside the env's realm files.
+The keycloak-config Job imports these files only.
 */}}
 {{- if .Values.keycloakConfig.enabled }}
 {{- $tenants := include "insight.tenants" . | fromYamlArray }}
-{{- if $tenants }}
-{{- $kcPath := (urlParse (tpl (required "keycloak.hostname is required: each tenant realm serves its issuer on the tenant host under its path" .Values.keycloak.hostname) .)).path }}
+{{- $users := include "insight.localLoginUsers" . | fromYaml }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,7 +15,6 @@ metadata:
 data:
   {{- range $t := $tenants }}
   {{ $t.realm }}.yaml: |
-    {{- include "insight.keycloakTenantRealm" (dict "tenant" $t "kcPath" $kcPath) | nindent 4 }}
+    {{- include "insight.keycloakTenantRealm" (dict "tenant" $t "kcUrl" (include "insight.tenantKeycloakUrl" (dict "root" $ "tenant" $t)) "users" (get $users $t.realm | default list)) | nindent 4 }}
   {{- end }}
-{{- end }}
 {{- end }}

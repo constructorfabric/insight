@@ -71,6 +71,14 @@ def _brokered(tenants: list[dict]) -> list[dict]:
     return tenants
 
 
+def _without_provider_sources() -> list[str]:
+    overrides = []
+    for tenant, idp in [(0, 0), (1, 0), (1, 1), (1, 2), (1, 3)]:
+        for field in ("sourceType", "externalIdClaim"):
+            overrides += ["--set", f"tenants[{tenant}].identityProviders[{idp}].{field}=null"]
+    return overrides
+
+
 def test_an_install_without_admins_renders_no_seed(chart_dependencies: None) -> None:
     result = _helm(SEED)
 
@@ -82,7 +90,9 @@ def test_each_admin_is_seeded_under_the_source_type_of_the_login(chart_dependenc
     docs = _documents("--values", str(TWO_TENANTS))
 
     assert _seed_input(docs) == {
-        "tenants": [{"tenantId": TENANT_A, "admins": [{"sourceType": "ms-entra", "externalId": "tenant-a-admin"}]}]
+        "tenants": [
+            {"tenantId": TENANT_A, "admins": [{"sourceType": "corp-directory", "externalId": "tenant-a-admin"}]}
+        ]
     }
 
 
@@ -95,7 +105,6 @@ def test_the_provider_source_type_names_the_admin_of_a_brokered_install(
     docs = _documents(
         "--values", str(TWO_TENANTS),
         "--values", _values_file(tmp_path, tenants),
-        "--set", "authenticator.oidc.sourceType=",
     )  # fmt: skip
 
     assert _seed_input(docs) == {
@@ -137,7 +146,13 @@ def test_the_job_runs_the_seed_after_every_install_and_upgrade(chart_dependencie
     [
         (
             "the login looks up the e-mail, not the external ID",
-            ["--set", "authenticator.oidc.resolveBy=email", "--set", "identityResolution.rosterSourceType=bamboohr"],
+            [
+                "--set",
+                "authenticator.oidc.resolveBy=email",
+                "--set",
+                "identityResolution.rosterSourceType=bamboohr",
+                *_without_provider_sources(),
+            ],  # fmt: skip
             "needs authenticator.oidc.resolveBy: external_id",
         ),
         (

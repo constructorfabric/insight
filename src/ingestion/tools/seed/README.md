@@ -325,7 +325,11 @@ the tests import `insight_seed` the same way anything else does — no
 The image installs the package too, so every runner invokes a program rather
 than a module in a directory: `insight-seed <step>` seeds, and
 `insight-seed-realm` generates the compose Keycloak realm from the same roster
-(`dev-compose.sh` runs it through `uv run --project`). The extras split what
+(`dev-compose.sh` runs it through `uv run --project`). On a chart stand, its
+`--values-out <path>` writes the roster as a chart values overlay
+(`localLoginUsers.<realm>`, the realm from `--realm`). The overlay holds no
+password, and it does not hold the second tenant. `make local-login-values`
+in `deploy/gitops` runs it before each deploy. The extras split what
 each caller needs: `silver` adds dbt for the gold build (the image installs it
 in its own layer, before the source, so an edit here does not re-resolve it),
 `dev` adds ruff, mypy and stubs.

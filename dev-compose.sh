@@ -788,11 +788,6 @@ YML
   export AUTHENTICATOR_OIDC_ISSUER="${AUTHENTICATOR_OIDC_ISSUER:-${kc_base}/realms/insight}"
   export OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-insight-authenticator}"
   export OIDC_CLIENT_SECRET="${OIDC_CLIENT_SECRET:-insight-authenticator-dev-secret}"
-  # The login-bootstrap resolve is scoped to idp.source_type: keycloak_realm
-  # sets each realm user's id to their OWN roster uuid, so sub IS that uuid and
-  # must be seeded/looked-up under the `keycloak` source_type (see
-  # src/ingestion/tools/seed/profiles.py::get_login_id_pairs).
-  export AUTHENTICATOR_IDP_SOURCE_TYPE="keycloak"
   echo "authenticator issuer → ${AUTHENTICATOR_OIDC_ISSUER}"
 
   # AUTH_DISABLED is a separate, blunter bypass; if it's on, real login is

@@ -279,6 +279,7 @@
           "identityProviders": {},
           "admins":            {},
           "suspended":         {},
+          "localLogin":        {},
           "settings":          { "$ref": "#/definitions/tenantSettings" }
         }
       }

@@ -9,6 +9,9 @@ global:
     allowInsecurePrivateNetwork: false
 
 podAnnotations: {}
+# Pod /etc/hosts entries, e.g. a tenant host that resolves to the edge only
+# from outside the cluster (local sandbox).
+hostAliases: []
 
 image:
   repository: ghcr.io/hello1101n/insight-authenticator

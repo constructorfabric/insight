@@ -234,15 +234,16 @@ def test_a_provider_links_no_account_by_e_mail_unless_asked(chart_dependencies: 
     assert yaml.safe_load(realm)["identityProviders"][0]["trustEmail"] is True
 
 
-def test_the_job_applies_the_tenant_realms_without_the_install_pin(chart_dependencies: None) -> None:
+def test_the_job_applies_the_tenant_realms_only(chart_dependencies: None) -> None:
     job = _render(JOB, "--values", str(TWO_TENANTS))
 
     assert "INSIGHT_TENANT_ID" not in _env(job)
-    assert _env(job)["IMPORT_FILES_LOCATIONS"] == "/config/*.yaml,/tenant-realms/*.yaml"
+    assert _env(job)["IMPORT_FILES_LOCATIONS"] == "/tenant-realms/*.yaml"
     assert _env(job)["IMPORT_MANAGED_COMPONENT"] == "no-delete"
     assert _env(job)["IMPORT_MANAGED_SUB_COMPONENT"] == "no-delete"
     mounts = {m["name"]: m["mountPath"] for m in _container(job)["volumeMounts"]}
-    assert mounts == {"realms": "/config", "tenant-realms": "/tenant-realms"}
+    assert mounts == {"tenant-realms": "/tenant-realms"}
+    assert [v["name"] for v in job["spec"]["template"]["spec"]["volumes"]] == ["tenant-realms"]
 
 
 def test_the_job_keeps_a_component_policy_the_install_sets(chart_dependencies: None) -> None:
@@ -259,18 +260,62 @@ def test_the_job_keeps_a_component_policy_the_install_sets(chart_dependencies: N
     assert _env(job)["IMPORT_MANAGED_SUB_COMPONENT"] == "no-delete"
 
 
-def test_tenant_realms_alone_need_no_env_realm_configmap(chart_dependencies: None) -> None:
-    job = _render(JOB, "--values", str(TWO_TENANTS), "--set", "keycloakConfig.filesLocations=")
-
-    assert _env(job)["IMPORT_FILES_LOCATIONS"] == "/tenant-realms/*.yaml"
-    assert [v["name"] for v in job["spec"]["template"]["spec"]["volumes"]] == ["tenant-realms"]
+LOCAL_LOGIN = TWO_TENANTS.with_name("local-login.values.yaml")
 
 
-def test_an_install_without_tenants_keeps_its_one_realm_pin(chart_dependencies: None) -> None:
-    job = _render(JOB)
+def _local_realm(*overrides: str) -> dict:
+    (realm,) = _realms_of("--values", str(LOCAL_LOGIN), *overrides).values()
+    return realm
 
-    assert _env(job)["INSIGHT_TENANT_ID"] == "00000000-0000-4000-8000-000000000001"
-    assert _helm(REALMS).stdout.strip() == ""
+
+def _realms_of(*overrides: str) -> dict[str, dict]:
+    config_map = _render(REALMS, *overrides)
+    return {name: yaml.safe_load(body) for name, body in config_map["data"].items()}
+
+
+def test_a_local_login_realm_holds_its_users_under_its_own_tenant(chart_dependencies: None) -> None:
+    realm = _local_realm()
+
+    assert "loginTheme" not in realm
+    assert realm["attributes"]["insightLocalLogin"] == "true"
+    assert realm["identityProviders"] == []
+    (user,) = realm["users"]
+    assert user["username"] == user["email"] == "local.user@example.com"
+    assert user["attributes"]["tenant_id"] == ["eeeeeeee-0000-4000-8000-00000000000e"]
+    assert user["attributes"]["idp_sub"] == ["11111111-0000-4000-8000-000000000001"]
+    assert user["credentials"] == [{"type": "password", "value": "$(env:GUARD_LOCAL_PASSWORD)", "temporary": False}]
+
+
+def test_a_local_login_with_one_provider_does_not_redirect_to_it(chart_dependencies: None) -> None:
+    idp = yaml.safe_load(TWO_TENANTS.read_text())["tenants"][0]["identityProviders"][0]
+    realm = _local_realm("--set-json", f"tenants[0].identityProviders={json.dumps([idp])}")
+
+    assert "authenticatorConfig" not in realm
+    assert [i["alias"] for i in realm["identityProviders"]] == ["upstream"]
+
+
+def test_a_realm_without_local_login_has_no_users(chart_dependencies: None) -> None:
+    for realm in _realms().values():
+        assert not realm.get("users"), realm["realm"]
+        assert realm["loginTheme"] == "insight", realm["realm"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (["--set", "keycloakConfig.allowLocalLogin=false"], "localLogin needs keycloakConfig.allowLocalLogin: true"),
+        (["--set", "tenants[0].localLogin.passwordEnv=not-a-name"], "localLogin.passwordEnv must be"),
+        (["--set", "localLoginUsers.other[0].id=x"], 'localLoginUsers.other: "other" is not the realm'),
+        (["--set", "localLoginUsers.tenant-local[0].id="], "localLoginUsers.tenant-local[0].id must be"),
+        (["--set", "localLoginUsers.tenant-local[0].email=not-an-email"], "email must be an e-mail address"),
+        (["--set-json", "tenants[0].localLogin=null"], "has no sign-in"),
+    ],
+)
+def test_the_chart_refuses_a_broken_local_login(overrides: list[str], message: str) -> None:
+    result = _helm(REALMS, "--values", str(LOCAL_LOGIN), *overrides)
+
+    assert result.returncode != 0, f"should refuse: {overrides}"
+    assert message in result.stderr, result.stderr
 
 
 TENANT_A = "tenants[0]"

@@ -57,23 +57,17 @@ authenticator:
     issuerRef:
       name: local-ca
       kind: ClusterIssuer
-  # IdP = the in-stack Keycloak (below). No browser participates in this
-  # smoke, so the issuer is the cluster-internal Service URL. clientSecret is
-  # the dev secret the realm generator bakes in; not sensitive.
+  # IdP = the in-stack Keycloak (below). The issuer comes from `tenants`.
+  # clientSecret is the CI secret that `make keycloak-realm` gives the realm;
+  # it is not sensitive.
   oidc:
-    issuerUrl: 'http://{{ .Release.Name }}-keycloak.{{ .Release.Namespace }}.svc.cluster.local:8085/kc/realms/insight'
     clientId: "insight-authenticator"
     clientSecret: "insight-authenticator-dev-secret"
-    redirectUri: "http://localhost/auth/callback"
     # The install's one tenant; every consumer reads it from here.
     defaultTenantId: "00000000-df51-5b42-9538-d2b56b7ee953"
-    # persons-seed fixtures key their id rows on this source_type.
-    sourceType: "keycloak"
-    # keycloak-config-cli assigns user ids; idp_sub preserves the roster uuid.
-    externalIdClaim: "idp_sub"
 
-# `hostname` is the advertised issuer base; no route here, so the concrete
-# Service FQDN (the keycloak-realm recipe reads it raw — no tpl string).
+# `hostname` is the advertised issuer base. No browser signs in to this
+# smoke, so the tenant host is the Keycloak Service FQDN and its port.
 keycloak:
   deploy: true
   hostname: 'http://insight-keycloak.insight.svc.cluster.local:8085/kc'
@@ -86,9 +80,8 @@ keycloak:
 
 keycloakConfig:
   enabled: true
-  # The roster realm is generated JSON (keycloak-realm target), and JSON only:
-  # config-cli fails the import on a pattern that matches nothing.
-  filesLocations: "/config/*.json"
+  # The roster personas sign in with the realm password form. CI only.
+  allowLocalLogin: true
   # In-cluster hop over plain http — ephemeral CI cluster only.
   url: 'http://{{ .Release.Name }}-keycloak:8085/kc'
   allowInsecureUrl: true
@@ -99,6 +92,21 @@ keycloakConfig:
     - name: KEYCLOAK_PASSWORD
       valueFrom:
         secretKeyRef: {name: insight-keycloak-config, key: password}
+    - name: INSIGHT_SEED_PERSONA_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: INSIGHT_SEED_PERSONA_PASSWORD}
+
+# The one tenant of the install. Its realm keeps the name `insight`.
+# localLoginUsers.insight comes from keycloak/local-login-users.generated.yaml.
+tenants:
+  - realm: insight
+    tenantId: "00000000-df51-5b42-9538-d2b56b7ee953"
+    host: "insight-keycloak.insight.svc.cluster.local:8085"
+    identityProviders: []
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
 
 analytics:
   replicaCount: 1

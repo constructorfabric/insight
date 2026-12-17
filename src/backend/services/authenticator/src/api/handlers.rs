@@ -248,16 +248,13 @@ pub async fn callback(
             );
             return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
+        Err(crate::oidc::ExchangeError::InvalidTenant { sub }) => {
+            return login_denied_invalid_tenant(&state, &sub);
+        }
     };
 
     let Some(tenant_id) = crate::oidc::login_tenant(&idp.identity.tenant_id) else {
-        tracing::warn!(
-            target: "audit",
-            event = "login_denied_invalid_tenant",
-            idp_sub = %idp.identity.sub,
-            "Login denied: the id_token tenant claim is missing or is not a UUID."
-        );
-        return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
+        return login_denied_invalid_tenant(&state, &idp.identity.sub);
     };
     idp.identity.tenant_id = tenant_id.to_string();
     if state.cfg.idp.is_suspended(tenant_id) {
@@ -378,6 +375,16 @@ pub(super) fn request_host(headers: &axum::http::HeaderMap) -> String {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_owned()
+}
+
+fn login_denied_invalid_tenant(state: &AppState, idp_sub: &str) -> Response {
+    tracing::warn!(
+        target: "audit",
+        event = "login_denied_invalid_tenant",
+        idp_sub = %idp_sub,
+        "Login denied: the id_token tenant claim is missing or is not a UUID."
+    );
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
 }
 
 fn login_denied_unknown_host(host: &str) -> Response {

@@ -793,12 +793,13 @@ EOF
 
   # ── Write values.yaml from template ──────────────────────────────
   # cp values.yaml.template → values.yaml, then inject the collected
-  # tenant id under .authenticator.oidc.defaultTenantId and the dev impersonation
+  # tenant id under .authenticator.oidc.defaultTenantId and .tenants[0].tenantId, the dev impersonation
   # email under .frontend.devUserEmail. The live values.yaml is
   # gitignored — the wizard regenerates it per-developer; the template
   # holds the committed sandbox config.
   cp "$values_tmpl" "$values_out"
   yq -i ".authenticator.oidc.defaultTenantId = \"$TENANT_DEFAULT_ID\"" "$values_out"
+  yq -i ".tenants[0].tenantId = \"$TENANT_DEFAULT_ID\"" "$values_out"
   if [[ "$sys_airbyte" == "false" || "$sys_argo" == "false" ]]; then
     yq -i '.ingestion.templates.enabled = false' "$values_out"
   fi

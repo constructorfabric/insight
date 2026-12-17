@@ -29,7 +29,6 @@ KEYCLOAK = [
 #: Template -> the manifest keys in it that carry the tenant.
 CONSUMERS = {
     "templates/ingestion/reconcile-cron.yaml": ("INSIGHT_TENANT_ID",),
-    "templates/keycloak-config-job.yaml": ("INSIGHT_TENANT_ID",),
     "templates/secrets.yaml": ("APP__gears__identity_resolution__config__tenant_default_id",),
 }
 

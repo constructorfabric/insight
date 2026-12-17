@@ -168,42 +168,17 @@ keycloak:
 # ═══════════════════════════════════════════════════════════════════════════
 #
 # The chart's keycloak-config-cli post-install/post-upgrade hook Job applies
-# whatever realm files are in the ConfigMap `<release>-keycloak-config-realms`
-# against the server above, with the import cache OFF — so the realm is
-# re-imposed on every deploy and admin-console edits do not survive.
+# the tenant realms that the chart renders from `tenants` below. The import
+# cache is OFF, so each deploy applies the realm again and admin-console edits
+# do not survive.
 #
-# Keep this banner anchored immediately above `keycloakConfig:`. It used to
-# sit higher up, between `keycloak:` and `keycloak.route`, where the
-# indentation invited every reader to attribute the whole essay to the route —
-# and none of it is about the route. It documents the key directly below it
-# and nothing else.
+# Keep this banner immediately above `keycloakConfig:`. It documents that key
+# only.
 #
-# OWNERSHIP, and why this env does not ship a `keycloak/realms/` directory:
-#
-# That ConfigMap is created OUTSIDE the Helm release by the deployment
-# repo's bring-up script; the chart only reads it. Keeping it that way means
-# an upgrade through this file re-applies the realm content that is already
-# on the stand and changes nothing about login.
-#
-# The gitops Makefile has a competing mechanism — the `keycloak-broker-realms`
-# target packs `environments/<ENV>/keycloak/realms/*` into that same
-# ConfigMap name, with no placeholder rendering. Adding such a directory here
-# would make two writers fight over one object: a manual bring-up and a CI
-# deploy would each revert the other's realm, and whoever ran last would
-# decide whether anyone can log in.
-#
-# Note what a checked-in realm would have to be on THIS stand, which is not
-# what that Makefile target was built for. The realm here is `insight` — the
-# roster realm the seeder GENERATES at deploy time from the same roster module
-# that writes `identity.persons`, so the two stay projections of one source.
-# Checking a realm into this tree would mean a literal document restating
-# every roster uuid and local password, maintained by hand against a generator
-# that can change — and a realm and a person table that disagree produce a
-# login that authenticates and then resolves to nobody. (It would NOT mean
-# deciding what to do about an external IdP's client credentials: this stand
-# federates to nothing. That question belongs to the federated `insight-broker`
-# shape, not here.) Moving realm ownership into this tree is therefore a
-# deliberate follow-up, not a side effect of adding this environment.
+# The realm `insight` has the seeded roster as local password users. The
+# deploy writes these users to keycloak/local-login-users.generated.yaml with
+# `make local-login-values`, from the same roster module that writes
+# `identity.persons`. Thus the realm and the person table stay one roster.
 keycloakConfig:
   enabled: true
   # The subchart's in-release Service over plain HTTP; the /kc relative path
@@ -212,44 +187,54 @@ keycloakConfig:
   # — TLS terminates at the edge for the public name.
   url: "http://insight-keycloak:8085/kc"
   allowInsecureUrl: true
+  # The roster personas sign in with the realm password form. This is a test
+  # stand: no real user signs in here.
+  allowLocalLogin: true
   # The Job takes this Secret by `envFrom`, so every key in it becomes an env
-  # var — both the config-cli login and whatever the realm's `$(env:VAR)`
-  # placeholders resolve against. `keycloakConfig.extraEnv` is left unset here,
-  # so this Secret is the only source of those, and its KEY NAMES are the
-  # contract rather than an incidental detail.
-  #
-  # It is recomposed at bring-up from two Secrets that already live in this
-  # namespace, and on a seeded stand it carries exactly two things:
+  # var of the Job. The bring-up composes it, and it carries two things:
   #
   #   * the config-cli login, keyed KEYCLOAK_USER / KEYCLOAK_PASSWORD — the
-  #     bootstrap admin from `insight-keycloak-admin`, which is who the Job
-  #     authenticates to the server above as; and
+  #     bootstrap admin from `insight-keycloak-admin`; and
   #   * the confidential client secret, from `insight-oidc`, which the Job
-  #     pushes into the realm's `insight-authenticator` client on every deploy
-  #     so the realm's copy and the authenticator's copy cannot drift. It is
-  #     the same value the `--set-string` for `authenticator.oidc.clientSecret`
-  #     below reads, out of that same `insight-oidc` Secret — one source of
-  #     truth, not two copies to rotate.
+  #     writes into the realm's `insight-authenticator` client on each deploy.
+  #     The deploy reads the same `insight-oidc` Secret for
+  #     `authenticator.oidc.clientSecret`, so one value has no second copy.
   #
-  # It does NOT carry the tenant id, and must not be made to. The Job sets
-  # INSIGHT_TENANT_ID in its own `env:` block from
-  # `authenticator.oidc.defaultTenantId`; a copy here would drift silently
-  # because the Job's own value would keep winning.
-  #
-  # And it does not carry any external IdP's OAuth credentials. An earlier
-  # version of this comment said it did; that describes the OTHER stand shape —
-  # the federated `insight-broker` realm, where Keycloak brokers login to an
-  # upstream provider and needs that provider's client id and secret to do it.
-  # This stand runs the seeded `insight` realm with local password users and
-  # federates to nothing, so there is no upstream, no OAuth app, and nothing to
-  # register one with. Adapting this file for a federated stand means ADDING
-  # those keys here; their absence is not something that has gone missing.
+  # It does not carry the persona password: see extraEnv below.
   existingSecret: "insight-keycloak-config"
-  # The generated roster realm is JSON, and the chart's default pattern is
-  # "/config/*.yaml" only. config-cli errors on a glob that matches nothing,
-  # so this names exactly the pattern this stand's ConfigMap contains — in
-  # seeded mode the broker realm's YAML is not packed at all.
-  filesLocations: "/config/*.json"
+  # The password of the roster personas. The deploy workflow writes the
+  # Secret `insight-seed-persona` from TEST_STAND_PERSONA_PASSWORD before
+  # `make deploy`. The realm users get $(env:INSIGHT_SEED_PERSONA_PASSWORD).
+  extraEnv:
+    - name: INSIGHT_SEED_PERSONA_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: insight-seed-persona, key: password}
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Tenants
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# The one tenant of the stand. The realm keeps the name `insight`, so the
+# issuer is https://insight-test.cfabric.org/kc/realms/insight (scheme and
+# path from keycloak.hostname). `host` must be the host of gateway.route and
+# keycloak.route.
+#
+# localLogin: a sign-in through the realm password form resolves by
+# (source_type `keycloak`, the `idp_sub` claim). The chart sets the user
+# attribute `idp_sub` to the roster uuid. Do not change it to `sub`: the
+# keycloakConfig Job creates users through the admin REST API, and Keycloak
+# then gives each user its own id. Each sign-in then authenticates and finds
+# no person. seed-stand.sh reads the source type back from the authenticator
+# config (`idp__local_login`), so the seed and the sign-in agree.
+tenants:
+  - realm: insight
+    tenantId: "3f1d8f4e-6c2a-4a9b-91d7-8e5c0b2a7f36"
+    host: insight-test.cfabric.org
+    identityProviders: []
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Global
@@ -458,9 +443,8 @@ gateway:
     # gained native Gateway API templates, so the release owns the routes, and
     # a hand-applied copy beside it would be a second writer on one object.
     #
-    # `host` must match `authenticator.oidc.redirectUri` and the `issuerUrl`
-    # below — the browser is redirected to all three, and a mismatch shows up
-    # as a login that loops rather than as a routing error.
+    # `host` must be the host of the tenant in `tenants` above. The chart
+    # refuses a tenant host that no route serves.
     enabled: true
     host: insight-test.cfabric.org
     parentRef:
@@ -509,7 +493,7 @@ authenticator:
   overrideEnabled: true
 
   # Origins accepted for state-changing requests. Exactly the public origin —
-  # the same host as `oidc.redirectUri` and the HTTPRoute hostname.
+  # the tenant host and the HTTPRoute hostname.
   csrfOrigins:
     - "https://insight-test.cfabric.org"
 
@@ -524,22 +508,9 @@ authenticator:
       kind: ClusterIssuer
 
   oidc:
-    # Realm `insight` — the roster realm generated from the demo seed's own
-    # organisation — NOT `insight-broker`, which is the GitHub-federated one.
-    # This stand is the CI stand: no GitHub login, no OAuth app, nobody
-    # signing in by hand, so its people are the seeded roster and they carry
-    # local passwords. That single decision is what makes an automated
-    # multi-persona login possible here at all.
-    #
-    # Consequence worth stating: the stand is only useful once the seeder has
-    # run. Logins resolve against `identity.persons` rows the seeder writes,
-    # so an unseeded stand authenticates a user and then denies them.
-    #
-    # Served at /kc on the public hostname. The authenticator resolves this
-    # URL ITSELF at startup for discovery, so the name has to be reachable
-    # from inside the cluster as well as from the browser — which is why it is
-    # the public name and not an in-cluster Service address.
-    issuerUrl: "https://insight-test.cfabric.org/kc/realms/insight"
+    # The issuer and the callback come from `tenants` above. The stand is
+    # useful only after the seed: a sign-in resolves against the
+    # `identity.persons` rows that the seeder writes.
     clientId: "insight-authenticator"
 
     # ─────────────────────────────────────────────────────────────────────
@@ -571,95 +542,16 @@ authenticator:
     # rotating two places, and forgetting one breaks login silently.
     clientSecret: ""
 
-    redirectUri: "https://insight-test.cfabric.org/auth/callback"
-
-    # `openid` alone is correct here and is not an oversight. An earlier
-    # version of this comment argued it from the broker client's
-    # `fullScopeAllowed: false` and its fixed default scopes — that is the
-    # federated realm, which this stand no longer uses. The reason on the
-    # seeded realm is different and simpler.
-    #
-    # The generated realm attaches its claim mappers to the CLIENTS directly,
-    # not to a client scope. In
-    # src/ingestion/tools/seed/insight_seed/keycloak_realm.py,
-    # `_protocol_mappers()` builds five mappers — `tenant_id` and `org_unit`
-    # (oidc-usermodel-attribute-mapper), `groups`, `roles`, and the
-    # `aud-insight` audience mapper — and the SAME list is handed to both
-    # clients as `protocolMappers`, in `_client_insight()` and
-    # `_client_insight_authenticator()`. `build_realm()` emits `realm`,
-    # `roles`, `groups`, `users` and `clients` and nothing else: the document
-    # declares no `clientScopes`, no `defaultClientScopes` and no
-    # `optionalClientScopes` at all. A client's own dedicated mappers run on
-    # every token that client issues, unconditionally — they are not gated on
-    # a scope being requested — so the claims the login bootstrap needs are
-    # already in the id_token with `openid` as the only scope. `idp_sub`
-    # arrives by the same mechanism: the deploy post-processes the generated
-    # document to add one more attribute mapper on each client (see
-    # `externalIdClaim` below).
-    #
-    # Consequence for a future edit: adding a scope name here cannot ADD a
-    # claim, because nothing here is scope-gated — but a scope the realm does
-    # not have configured makes the authorization request fail outright with
-    # `invalid_scope`, i.e. login stops working to gain nothing. A new claim is
-    # added in the generator as a mapper, never here as a scope.
+    # `openid` alone is correct. The tenant realm gives the
+    # `insight-authenticator` client the `insight` scope as a default client
+    # scope, so its claims arrive without a request. A scope that the realm
+    # does not assign to the client fails the sign-in with `invalid_scope`.
     scopes: ["openid"]
 
-    # How a logged-in principal is resolved to a person row. The login
-    # bootstrap calls
-    #   GET /internal/persons/by-external-id?source_type=<sourceType>
-    #                                       &external_id=<the externalIdClaim>
-    # and fails CLOSED when there is no match — there is no email fallback,
-    # by design.
-    #
-    # These two values are GLOBAL to the authenticator: the per-host issuer
-    # map (ADR-0003) can override only issuerUrl / clientId / clientSecret /
-    # redirectUri / defaultTenantId, never these. So every realm this
-    # deployment serves must key its people the same way, which is the
-    # constraint any change to how CI logs in has to satisfy.
-    #
-    # `keycloak`, matching the seeded realm above. The seeder writes
-    # (insight_source_type='keycloak', value_type='id', value_id=<roster uuid>)
-    # and the realm generator pins each realm user to that same uuid, so the
-    # login-bootstrap lookup finds the person.
-    #
-    # The seed Job's IDP_SOURCE_TYPE must equal this. It is not repeated
-    # anywhere: seed-stand.sh reads it back out of insight-authenticator-config.
-    #
-    # ─────────────────────────────────────────────────────────────────────
-    # `idp_sub` — and specifically NOT `sub`. Read this before "fixing" it.
-    # ─────────────────────────────────────────────────────────────────────
-    # `sub` is the obvious answer and it is wrong here, in a way that looks
-    # like a data problem rather than a configuration one.
-    #
-    # The realm generator sets each realm user's `id` to that person's roster
-    # uuid (`_user()` in keycloak_realm.py returns `"id": person.uuid`), and
-    # on a Keycloak REALM IMPORT that id is what `sub` carries — which is what
-    # makes `sub` look correct. But the chart does not import the realm: the
-    # keycloakConfig Job runs keycloak-config-cli, which creates users one at
-    # a time through the admin REST API, and Keycloak assigns its OWN id on
-    # `POST /users` and silently discards the document's. So on this stand
-    # `sub` is a Keycloak-internal uuid that matches nothing the seeder ever
-    # wrote to `identity.persons`.
-    #
-    # The deploy therefore copies the roster uuid into an `idp_sub` user
-    # attribute and adds an `oidc-usermodel-attribute-mapper` that emits it —
-    # a custom claim carrying the id `sub` would have carried under an import.
-    # (Keycloak 26's declarative user profile must also allow that attribute
-    # through, or it is dropped on creation and the mapper emits nothing.)
-    #
-    # Change this to `sub` and every persona still authenticates — password
-    # accepted, tokens issued, pods healthy, release `deployed` — and is then
-    # denied at the callback with `login denied: no matching person in
-    # Identity`, against a fully populated `identity.persons`. Nothing in that
-    # signal points back at this line. INFRA.md §11 has the same warning.
-    sourceType: "keycloak"
-    externalIdClaim: "idp_sub"
-
     # The stand's one tenant — not a credential, an identifier the deploy
-    # cannot work without. Every consumer reads it from here: reconcile, the
-    # realm import, the authenticator (also its fallback for an id_token
-    # without a tenant claim) and identity-resolution, whose composed config
-    # Secret the seeder reads it back from at seed time
+    # cannot work without. It is the same UUID as tenants[0].tenantId.
+    # Reconcile, the authenticator and identity-resolution read it. The seeder
+    # reads it from the composed config Secret of identity-resolution
     # (src/ingestion/tools/seed/seed-stand.sh).
     defaultTenantId: "3f1d8f4e-6c2a-4a9b-91d7-8e5c0b2a7f36"
 

@@ -42,11 +42,28 @@ BASE = {
     "mariadb.database": "insight",
     "redis.host": "redis",
     "redpanda.brokers": "rp:9092",
-    "authenticator.oidc.issuerUrl": "https://idp",
     "authenticator.oidc.clientId": "c",
     "authenticator.oidc.clientSecret": "s",
-    "authenticator.oidc.redirectUri": "https://x/cb",
-    "authenticator.oidc.sourceType": "ms-entra",
+    "tenants[0].realm": "insight" if "tenants[0].realm" != "tenants[0].tenantId" else TENANT,
+    "tenants[0].tenantId": "3e1d5a65-434c-95b4-8c1b-eb8f53a39bab"
+    if "tenants[0].tenantId" != "tenants[0].tenantId"
+    else TENANT,
+    "tenants[0].host": "x" if "tenants[0].host" != "tenants[0].tenantId" else TENANT,
+    "tenants[0].identityProviders[0].alias": "entra"
+    if "tenants[0].identityProviders[0].alias" != "tenants[0].tenantId"
+    else TENANT,
+    "tenants[0].identityProviders[0].providerId": "oidc"
+    if "tenants[0].identityProviders[0].providerId" != "tenants[0].tenantId"
+    else TENANT,
+    "tenants[0].identityProviders[0].sourceType": "ms-entra"
+    if "tenants[0].identityProviders[0].sourceType" != "tenants[0].tenantId"
+    else TENANT,
+    "tenants[0].identityProviders[0].externalIdClaim": "idp_sub"
+    if "tenants[0].identityProviders[0].externalIdClaim" != "tenants[0].tenantId"
+    else TENANT,
+    "tenants[0].identityProviders[0].config.issuer": "https://idp"
+    if "tenants[0].identityProviders[0].config.issuer" != "tenants[0].tenantId"
+    else TENANT,
     "keycloak.deploy": "true",
     "keycloak.admin.existingSecret": "kc-admin",
     "keycloak.database.host": "m",

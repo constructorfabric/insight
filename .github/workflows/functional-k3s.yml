@@ -142,7 +142,7 @@ jobs:
         with:
           version: '4.3.2'
 
-      # The keycloak-realm Makefile target generates the roster realm with the
+      # deploy-app's local-login-values target writes the roster users with the
       # seed package's insight-seed-realm entry point, which runs under uv.
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -296,9 +296,9 @@ jobs:
           make -C deploy/gitops system ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
           make -C deploy/gitops system-status ENV="${GITOPS_ENV}" KUBE_CTX="${KUBE_CONTEXT}"
 
-      # deploy-app's chained keycloak-broker-realms target packs the generated
-      # realm into the ConfigMap the keycloak-config-cli hook Job applies.
-      - name: Generate Keycloak realm
+      # keycloak-realm writes the Secret the keycloak-config-cli hook Job reads.
+      # deploy-app then writes the roster users of the tenant realm.
+      - name: Write the Keycloak config Secret
         run: |
           set -euo pipefail
           # keycloak-realm no-ops (exit 0) when keycloak.deploy != true; this

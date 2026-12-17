@@ -1,0 +1,21 @@
+# One test-stand tenant with a local login: a password form and realm users.
+# tenant_contract_guard.py renders the chart with these values and signs in
+# as the user below with the synthetic password of GUARD_LOCAL_PASSWORD.
+keycloakConfig:
+  allowLocalLogin: true
+tenants:
+  - realm: tenant-local
+    tenantId: eeeeeeee-0000-4000-8000-00000000000e
+    host: tenant-local.insight.example
+    displayName: Tenant Local
+    localLogin:
+      sourceType: keycloak
+      externalIdClaim: idp_sub
+      passwordEnv: GUARD_LOCAL_PASSWORD
+localLoginUsers:
+  tenant-local:
+    - id: 11111111-0000-4000-8000-000000000001
+      email: Local.User@example.com
+      firstName: Local
+      lastName: User
+      orgUnit: development

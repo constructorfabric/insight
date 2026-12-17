@@ -130,20 +130,6 @@ deploy:
   atomic: false
   wait: legacy
 
-# ─── Keycloak realm ownership ──────────────────────────────────────────
-keycloak:
-  # `external` — the ConfigMap `insight-keycloak-config-realms` is written by
-  # the bring-up outside this repository, and `make keycloak-broker-realms`
-  # must not write it. This directory therefore ships no `keycloak/realms/`,
-  # and that absence is a decision rather than an omission: two writers on one
-  # object means whoever ran last decides who can log in, and neither of them
-  # reports the conflict.
-  #
-  # NOT expressed as `keycloakConfig.enabled`, which is true in every
-  # environment — the question is who owns the realm CONTENT, not whether the
-  # chart applies it.
-  realms: external
-
 # ─── Where the OIDC client secret is read from at deploy time ──────────
 #
 # The values file leaves `authenticator.oidc.clientSecret` empty because this
@@ -246,6 +232,9 @@ system:
 #                                     passthrough values (an upstream
 #                                     provider's client id/secret) exist only
 #                                     on a federated stand shape.
+#   insight-seed-persona              the password of the roster personas.
+#                                     The deploy workflow writes it from
+#                                     TEST_STAND_PERSONA_PASSWORD on each run.
 #
 # There is also no sealed-secrets CONTROLLER and no SealedSecret CRD on this
 # cluster, so the manifests would not reconcile even if they were committed.
@@ -264,6 +253,7 @@ secrets:
     - {name: insight-oidc, enabled: false}
     - {name: insight-keycloak-admin, enabled: false}
     - {name: insight-keycloak-config, enabled: false}
+    - {name: insight-seed-persona, enabled: false}
     - {name: insight-v3-core-token, enabled: false}
     - {name: insight-v3-service-key, enabled: false}
     - {name: insight-mcp-creds, enabled: false}

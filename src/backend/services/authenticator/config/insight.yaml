@@ -97,8 +97,6 @@ gears:
         issuer_url: ""
         client_id: ""
         client_secret: ""
-        source_type: ""
-        external_id_claim: "sub"
       service_tokens:
         token_bind_addr: "0.0.0.0:8093"
         audience: "http://localhost:8093/internal/token"

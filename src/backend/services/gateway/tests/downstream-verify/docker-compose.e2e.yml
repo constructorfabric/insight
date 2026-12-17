@@ -69,7 +69,7 @@ services:
       APP__gears__authenticator__config__idp__issuer_url: "http://keycloak:8085/realms/insight"
       APP__gears__authenticator__config__idp__client_id: "insight-authenticator"
       APP__gears__authenticator__config__idp__client_secret: "insight-authenticator-dev-secret"
-      APP__gears__authenticator__config__idp__source_type: "keycloak"
+      APP__gears__authenticator__config__idp__local_login: '{"00000000-df51-5b42-9538-d2b56b7ee953": {"source_type": "keycloak", "external_id_claim": "sub"}}'
       APP__gears__authenticator__config__authz_cache_max_age_seconds: "${AUTHZ_CACHE_MAX_AGE:-3}"
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/keys"
       APP__gears__authenticator__config__service_tokens__audience: "${SERVICE_TOKEN_AUDIENCE:-http://localhost:8093/internal/token}"

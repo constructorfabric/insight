@@ -27,6 +27,10 @@ placeholders substituted with synthetic values) and asserts:
                          links to the user with the same e-mail; through a
                          provider without it, the sign-in fails and links
                          nothing
+9. local login        -> the realm from local-login.values.yaml shows a
+                         password form; its user signs in with the password
+                         and gets the tenant of the realm, its idp_sub and no
+                         idp_alias; a wrong password gets no code
 
 Requires docker, helm and PyYAML. Exit 0 = contract holds.
 """
@@ -58,6 +62,7 @@ CHART = REPO_ROOT / "charts/insight"
 CHART_VALUES = CHART / "tests/values.yaml"
 KEYCLOAK_CHART = REPO_ROOT / "src/backend/services/keycloak/helm"
 TENANT_VALUES = Path(__file__).with_name("two-tenants.values.yaml")
+LOCAL_VALUES = Path(__file__).with_name("local-login.values.yaml")
 KC_IMAGE = "quay.io/keycloak/keycloak:26.7"
 KC_PORT = 18086
 BASE = f"http://127.0.0.1:{KC_PORT}/kc"
@@ -74,6 +79,7 @@ SYNTHETIC = {
     "TENANT_B_AUTHENTICATOR_CLIENT_SECRET": "guard-secret-b",
     "GUARD_UPSTREAM_CLIENT_SECRET": "guard-upstream-secret",
     "GUARD_GITHUB_CLIENT_SECRET": "guard-github-secret",
+    "GUARD_LOCAL_PASSWORD": "guard-local-password",
 }
 UPSTREAM_USER = {"username": "alice", "email": "alice@example.com", "password": "guard-password"}
 TENANT_GROUP = "cccccccc-0000-4000-8000-00000000000c"
@@ -86,11 +92,10 @@ def sh(*args: str) -> str:
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout
 
 
-def render_tenant_realms() -> list[dict]:
-    sh("helm", "dependency", "build", str(CHART))
+def render_tenant_realms(tenant_values: Path) -> list[dict]:
     rendered = sh(
         "helm", "template", "guard", str(CHART),
-        "--values", str(CHART_VALUES), "--values", str(TENANT_VALUES),
+        "--values", str(CHART_VALUES), "--values", str(tenant_values),
         "--show-only", "templates/keycloak-tenant-realms.yaml",
     )  # fmt: skip
     configmap = yaml.safe_load(rendered)
@@ -175,9 +180,6 @@ def broken_realms(realm: dict) -> dict[str, dict]:
     return {
         "idp pins another tenant": mutate(lambda r: pins(r)[0]["config"].update({"attribute.value": OTHER_TENANT})),
         "idp pins no tenant": mutate(drop_pin),
-        "idp pins the env tenant": mutate(
-            lambda r: pins(r)[0]["config"].update({"attribute.value": "$(env:INSIGHT_TENANT_ID)"})
-        ),
         "realm declares no tenant": mutate(lambda r: r["attributes"].pop("insightTenantId")),
         "idp stamps another alias": mutate(lambda r: alias_stamp(r)["config"].update({"attribute.value": "other"})),
         "idp stamps its alias once": mutate(lambda r: alias_stamp(r)["config"].update({"syncMode": "IMPORT"})),
@@ -221,16 +223,50 @@ def broken_realms(realm: dict) -> dict[str, dict]:
     }
 
 
-def static_checks(check: Check, tenant_realms: list[dict]) -> None:
-    for realm_file in sorted(REPO_ROOT.glob("deploy/gitops/environments/*/keycloak/realms/*.yaml")):
-        problems = realm_violations(yaml.safe_load(realm_file.read_text()))
-        check(f"static({realm_file.relative_to(REPO_ROOT)})", not problems, str(problems or "contract holds"))
+def broken_local_realms(realm: dict) -> dict[str, dict]:
+    """Local-login realms the static check must refuse, each made from a valid one."""
 
-    for realm in tenant_realms:
+    def mutate(change: Callable[[dict], None]) -> dict:
+        broken = copy.deepcopy(realm)
+        change(broken)
+        return broken
+
+    def redirect_to_provider(r: dict) -> None:
+        r["identityProviders"] = [{"alias": "sso", "firstBrokerLoginFlowAlias": "insight-tenant-first-broker-login"}]
+        flow = next(f for f in r["authenticationFlows"] if f["alias"] == r["browserFlow"])
+        redirector = next(
+            e for e in flow["authenticationExecutions"] if e["authenticator"] == "identity-provider-redirector"
+        )
+        redirector["authenticatorConfig"] = "default-idp"
+        r["authenticatorConfig"] = [{"alias": "default-idp", "config": {"defaultProvider": "sso"}}]
+
+    return {
+        "local user of another tenant": mutate(
+            lambda r: r["users"][0]["attributes"].update({"tenant_id": [OTHER_TENANT]})
+        ),
+        "local user with no tenant": mutate(lambda r: r["users"][0]["attributes"].pop("tenant_id")),
+        "users without a local login": mutate(lambda r: r["attributes"].pop("insightLocalLogin")),
+        "local login redirects to a provider": mutate(redirect_to_provider),
+    }
+
+
+def static_checks(check: Check, tenant_realms: list[dict], local_realm: dict) -> None:
+    env_realm_files = sorted(REPO_ROOT.glob("deploy/gitops/environments/*/keycloak/realms/*"))
+    check(
+        "no-env-realm-file",
+        not env_realm_files,
+        str([str(f.relative_to(REPO_ROOT)) for f in env_realm_files] or "the chart renders every realm from tenants"),
+    )
+
+    for realm in [*tenant_realms, local_realm]:
         problems = realm_violations(realm)
         check(f"static(chart realm {realm['realm']})", not problems, str(problems or "contract holds"))
 
     for case, broken in broken_realms(tenant_realms[0]).items():
+        problems = realm_violations(broken)
+        check(f"refuses({case})", bool(problems), str(problems or "accepted a broken realm"))
+
+    for case, broken in broken_local_realms(local_realm).items():
         problems = realm_violations(broken)
         check(f"refuses({case})", bool(problems), str(problems or "accepted a broken realm"))
 
@@ -510,6 +546,51 @@ def live_untrusted_link_check(check: Check, admin: Admin, realm: dict) -> None:
     )
 
 
+def local_sign_in(browser: Browser, realm: dict, username: str, password: str) -> Page | str:
+    page = login_page(browser, realm)
+    if not isinstance(page, Page):
+        raise BrokerLoginError(f"{realm['realm']}: the login page redirected to {page}")
+    action = page.login_form_action()
+    if action is None:
+        raise BrokerLoginError(f"{realm['realm']}: the login page has no password form")
+    return browser.walk(action, callback(realm), {"username": username, "password": password})
+
+
+def live_local_login_checks(check: Check, realm: dict) -> None:
+    name = realm["realm"]
+    user = realm["users"][0]
+    password = SYNTHETIC["GUARD_LOCAL_PASSWORD"]
+
+    wrong = local_sign_in(browser_for([realm]), realm, user["username"], password + "-wrong")
+    check(
+        f"local-wrong-password({name})",
+        isinstance(wrong, Page),
+        f"ended at {wrong if isinstance(wrong, str) else wrong.url}",
+    )
+
+    step = local_sign_in(browser_for([realm]), realm, user["username"], password)
+    if isinstance(step, Page):
+        check(f"local-sign-in({name})", False, f"stopped on {step.url}")
+        return
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(step).query)["code"][0]
+    tokens = request(
+        f"/realms/{name}/protocol/openid-connect/token",
+        "POST",
+        form={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": callback(realm),
+            "client_id": "insight-authenticator",
+            "client_secret": client_secret(realm),
+        },
+    )
+    payload = tokens["id_token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    expected = (realm["attributes"]["insightTenantId"], user["attributes"]["idp_sub"][0], None, None)
+    got = (claims.get("tenant_id"), claims.get("idp_sub"), claims.get("idp_alias"), claims.get("idp_sub_alias"))
+    check(f"local-sign-in({name})", got == expected, f"tenant_id, idp_sub, idp_alias, idp_sub_alias = {got}")
+
+
 def live_offline_access_check(check: Check, realm: dict) -> None:
     alias = realm["identityProviders"][0]["alias"]
     tokens = broker_sign_in(browser_for([realm]), realm, alias, scope="openid offline_access")
@@ -575,8 +656,10 @@ def main() -> int:
         if not ok:
             failures.append(name)
 
-    tenant_realms = render_tenant_realms()
-    static_checks(check, tenant_realms)
+    sh("helm", "dependency", "build", str(CHART))
+    tenant_realms = render_tenant_realms(TENANT_VALUES)
+    (local_realm,) = render_tenant_realms(LOCAL_VALUES)
+    static_checks(check, tenant_realms, local_realm)
 
     theme_dir = Path(tempfile.mkdtemp(prefix="tenant-guard-theme-"))
     render_theme(theme_dir)
@@ -584,7 +667,7 @@ def main() -> int:
     try:
         admin = Admin()
         try:
-            import_realms(admin, tenant_realms)
+            import_realms(admin, [*tenant_realms, local_realm])
         except urllib.error.HTTPError as e:
             check("realm-import", False, f"HTTP {e.code} {e.read()[:300]!r}")
             return 1
@@ -594,6 +677,7 @@ def main() -> int:
         live_untrusted_link_check(check, admin, tenant_realms[1])
         live_offline_access_check(check, tenant_realms[0])
         live_claim_checks(check, admin, tenant_realms[0])
+        live_local_login_checks(check, local_realm)
     finally:
         remove_containers()
         shutil.rmtree(theme_dir, ignore_errors=True)
