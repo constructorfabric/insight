@@ -130,9 +130,9 @@ fn selected(secret: &Value, selector: &str) -> bool {
     selector
         .split(',')
         .filter(|term| !term.is_empty())
-        .all(|term| {
-            let (key, value) = term.split_once('=').unwrap_or((term, ""));
-            secret["metadata"]["labels"][key] == value
+        .all(|term| match term.split_once('=') {
+            Some((key, value)) => secret["metadata"]["labels"][key] == value,
+            None => !secret["metadata"]["labels"][term].is_null(),
         })
 }
 

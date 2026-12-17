@@ -91,16 +91,22 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
     }
 }
 
-fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
-    let metadata = secret.metadata;
-    let labels = metadata.labels.unwrap_or_default();
-    if labels
-        .get(TENANT)
+// INVARIANT: the tenant boundary. Each Secret that the store reads passes this check.
+fn of_tenant(tenant: Tenant, metadata: &ObjectMeta) -> bool {
+    metadata
+        .labels
+        .as_ref()
+        .and_then(|labels| labels.get(TENANT))
         .and_then(|label| Tenant::parse_label(label))
-        != Some(tenant)
-    {
+        == Some(tenant)
+}
+
+fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
+    if !of_tenant(tenant, &secret.metadata) {
         return None;
     }
+    let metadata = secret.metadata;
+    let labels = metadata.labels.unwrap_or_default();
     let annotations = metadata.annotations.unwrap_or_default();
     let source_id = annotations
         .get(SOURCE_ID)
@@ -170,8 +176,9 @@ async fn call<T>(
     }
 }
 
-fn tenant_secrets(tenant: Tenant) -> ListParams {
-    ListParams::default().labels(&format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}={tenant}"))
+// INVARIANT: the tenant label has more than one spelling, so only `of_tenant` selects by its value.
+fn connector_secrets() -> ListParams {
+    ListParams::default().labels(&format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}"))
 }
 
 fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
@@ -182,7 +189,7 @@ fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
-        let mut params = tenant_secrets(tenant).limit(PAGE_SIZE);
+        let mut params = connector_secrets().limit(PAGE_SIZE);
         let mut instances = Vec::new();
         loop {
             let page = call(self.api.list(&params)).await?;
@@ -215,12 +222,12 @@ impl ConnectorStore for KubernetesStore {
         revision: &Revision,
     ) -> Result<Stored, StoreError> {
         // INVARIANT: the Role grants list but not get on connector Secrets.
-        let named = tenant_secrets(write.tenant).fields(&format!("metadata.name={name}"));
+        let named = connector_secrets().fields(&format!("metadata.name={name}"));
         let current = call(self.api.list(&named))
             .await?
             .items
             .into_iter()
-            .next()
+            .find(|secret| of_tenant(write.tenant, &secret.metadata))
             .ok_or(StoreError::NotFound)?;
         if current.metadata.resource_version.as_deref() != Some(revision.as_str()) {
             return Err(StoreError::Stale);
