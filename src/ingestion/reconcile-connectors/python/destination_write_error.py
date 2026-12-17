@@ -18,11 +18,11 @@ def main() -> None:
     operation, destination, status = sys.argv[1:]
     token, response = sys.stdin.read().split("\0", 1)
     secrets = [secret for secret in (os.environ.get("RECONCILE_DEST_CLICKHOUSE_PASSWORD"), token) if secret]
-    if holds_a_secret(f"{destination}\n{response}", secrets):
-        print(f"Airbyte destination {operation} failed. HTTP {status} body={NOT_SHOWN}")
-        return
     target = one_line(destination, 128)
     body = one_line(response, MAX_BODY_BYTES)
+    if holds_a_secret(target, secrets) or holds_a_secret(body, secrets):
+        print(f"Airbyte destination {operation} failed. HTTP {status} body={NOT_SHOWN}")
+        return
     print(f"Airbyte destination {operation} failed. destination={target} HTTP {status} body={body}")
 
 

@@ -16,9 +16,11 @@ from __future__ import annotations
 import base64
 import html
 import json
+import os
 import re
 import socket
 import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -374,6 +376,20 @@ def test_destination_write_hides_an_answer_that_holds_the_token_of_the_request(t
 
     assert done.stderr.endswith("HTTP 422 body=(not shown: it holds a piece of a credential)\n")
     assert "fixture-" not in done.stderr
+
+
+@pytest.mark.parametrize("name_chars", [10, 5000])
+def test_a_long_destination_name_does_not_push_the_answer_past_the_check(name_chars: int) -> None:
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "python" / "destination_write_error.py"), "create", "d" * name_chars, "422"],
+        input=f"example-token\0refused password {PASSWORD}",
+        env={**os.environ, "RECONCILE_DEST_CLICKHOUSE_PASSWORD": PASSWORD},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert done.stdout == "Airbyte destination create failed. HTTP 422 body=(not shown: it holds a piece of a credential)\n"
 
 
 def _converge(
