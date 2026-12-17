@@ -823,7 +823,7 @@
         "type": "object"
       },
       "PauseCause": {
-        "description": "`admin`: an admin paused the schedule and can resume it. `operator`: the operator suspended the\ntenant. `upgrade`: an upgrade paused the schedule, and the pause ends without an action.",
+        "description": "`admin`: an admin paused the schedule and can resume it. `operator`: the operator paused the\nschedule or suspended the tenant. `upgrade`: an upgrade paused the schedule, and the pause ends\nwithout an action.",
         "enum": [
           "operator",
           "upgrade",

@@ -87,8 +87,9 @@ pub(crate) enum Failure {
     Sync,
 }
 
-/// `admin`: an admin paused the schedule and can resume it. `operator`: the operator suspended the
-/// tenant. `upgrade`: an upgrade paused the schedule, and the pause ends without an action.
+/// `admin`: an admin paused the schedule and can resume it. `operator`: the operator paused the
+/// schedule or suspended the tenant. `upgrade`: an upgrade paused the schedule, and the pause ends
+/// without an action.
 // INVARIANT: the declaration order is the order of precedence when several pauses hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]

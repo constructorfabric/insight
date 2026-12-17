@@ -634,8 +634,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   Section 7.4 of the management spec gives the rules. A result for an older `resourceVersion` never
   sets the status. The reason of a failed check is cut to 1000 characters.
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
-  `connector_cutover_pause` and the list of suspended tenants. A suspended tenant gives the cause
-  `operator`. A cutover or a legacy pause gives `upgrade`. A manual pause gives `admin`.
+  `connector_cutover_pause` and the list of suspended tenants. A suspended tenant or a legacy pause
+  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`.
 - **Finished syncs.** One query reads the latest `sync.completed` event with a finished status for
   each instance of the tenant. A running or a cancelled sync is not a finished sync.
 - **Applied revision.** When no result remains for the current `resourceVersion`, the service reads

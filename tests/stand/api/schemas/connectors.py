@@ -102,8 +102,9 @@ class PatchRequest(BaseModel):
 
 class PauseCause(StrEnum):
     """
-    `admin`: an admin paused the schedule and can resume it. `operator`: the operator suspended the
-    tenant. `upgrade`: an upgrade paused the schedule, and the pause ends without an action.
+    `admin`: an admin paused the schedule and can resume it. `operator`: the operator paused the
+    schedule or suspended the tenant. `upgrade`: an upgrade paused the schedule, and the pause ends
+    without an action.
     """
     operator = 'operator'
     upgrade = 'upgrade'

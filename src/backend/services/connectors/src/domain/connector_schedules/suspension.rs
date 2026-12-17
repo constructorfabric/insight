@@ -76,8 +76,8 @@ impl Suspension {
             tenant,
         } = self;
         [
-            (*tenant, PauseCause::Operator),
-            (*legacy || *technical, PauseCause::Upgrade),
+            (*tenant || *legacy, PauseCause::Operator),
+            (*technical, PauseCause::Upgrade),
             (*manual, PauseCause::Admin),
         ]
         .into_iter()
@@ -234,7 +234,7 @@ mod tests {
         for (manual, legacy, technical, tenant, causes) in [
             (false, false, false, false, vec![]),
             (true, false, false, false, vec![PauseCause::Admin]),
-            (false, true, false, false, vec![PauseCause::Upgrade]),
+            (false, true, false, false, vec![PauseCause::Operator]),
             (false, false, true, false, vec![PauseCause::Upgrade]),
             (false, false, false, true, vec![PauseCause::Operator]),
             (

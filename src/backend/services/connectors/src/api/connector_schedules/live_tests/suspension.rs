@@ -188,7 +188,7 @@ async fn the_pauses_of_a_tenant_give_each_instance_its_own_causes() -> R {
 
     let pauses = crate::domain::connector_schedules::pauses(&db, &cluster, TENANT).await?;
     assert_eq!(pauses.of(&manual, "main"), [Admin]);
-    assert_eq!(pauses.of(&legacy, "main"), [Upgrade]);
+    assert_eq!(pauses.of(&legacy, "main"), [Operator]);
     assert_eq!(pauses.of(&manual, "other"), []);
 
     cluster.suspended_tenants = std::sync::Arc::new([TENANT.id()].into_iter().collect());
