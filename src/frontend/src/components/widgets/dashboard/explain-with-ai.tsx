@@ -101,7 +101,7 @@ function ExplanationBody({
   if (isError) {
     return (
       <p className="text-sm">
-        That did not work. Your key may have been rejected, or try again in a
+        That did not work. Your key may have been rejected. Try again in a
         moment.
       </p>
     );

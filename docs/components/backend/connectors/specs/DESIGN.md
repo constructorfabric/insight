@@ -582,7 +582,7 @@ for existing volumes, in `dev-compose.sh`, the gateway route, `CONNECTORS_PORT`/
 `tests/stand/fixtures/connector-schedules.sql` (configured instances in `ingestion_history`) is
 loaded by `dev-compose.sh` so the routes have instances to address.
 
-**Stand tests.** `tests/stand/api/connectors/test_connector_health.py` and `test_ingestion.py`
+**Stand tests.** `tests/stand/api/connectors/test_connector_health.py`
 (moved from analytics, unchanged assertions); `test_schedules.py` (the store branch's, retargeted:
 403, each 400 class, 415, 428, 404, `GET` shape and `ETag`, `PUT`/`DELETE` → 503 with an unchanged row when the cluster is disabled;
 412 with the current `ETag`; successful cluster-backed writes preserve revision and tombstone rules);
