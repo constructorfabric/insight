@@ -1,0 +1,18 @@
+spec_version: 1
+description: >
+  Metric: collab.messages_sent with a second tenant in the same warehouse.
+
+  This tenant: erin sends 5 private chat messages on 2026-12-25 in M365 Teams,
+  under the report key tc-erin-20261225. The neighbour (collab/collab_messages
+  under another tenant) carries the same addresses, the same M365 source and the
+  same report keys, with erin at 50 and four more people.
+
+  Erin sends 5 messages over one chat active day, and is the only member of her
+  department here.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/erin
+
+  bronze_m365.teams_activity:
+    - { $ref: ../templates/m365_teams.yaml#/templates/m365_teams, userPrincipalName: erin@example.com, reportRefreshDate: "2026-12-25", unique_key: tc-erin-20261225, privateChatMessageCount: 5, teamChatMessageCount: 0 }
