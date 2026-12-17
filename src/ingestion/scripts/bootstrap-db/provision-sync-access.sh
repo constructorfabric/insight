@@ -116,4 +116,9 @@ for target in 'config.*' system.databases system.tables system.columns; do
 done
 if ch_cluster_mode; then
   printf 'GRANT CLUSTER, REMOTE ON *.* TO `%s`' "$user" | _ch_http_query
+  # INVARIANT: dbt-clickhouse sends SYSTEM SYNC REPLICA before it EXCHANGEs a rebuilt table model
+  # into place; without the grant every table model fails from its second build on.
+  for target in staging silver identity "$database"; do
+    printf 'GRANT SYSTEM SYNC REPLICA ON `%s`.* TO `%s`' "$target" "$user" | _ch_http_query
+  done
 fi

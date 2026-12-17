@@ -328,9 +328,15 @@ GRANT SELECT ON system.columns TO insight_sync;
 On a cluster, apply the same account and grants on every replica.
 Use a replicated user directory to apply them once.
 Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllReplicas`.
+Before dbt exchanges a rebuilt table into place, it syncs the replica. Without
+`SYSTEM SYNC REPLICA`, every dbt table model fails with Code 497 from its second build on.
 
 ```sql
 GRANT CLUSTER, REMOTE ON *.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON staging.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON silver.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON identity.* TO insight_sync;
+GRANT SYSTEM SYNC REPLICA ON insight.* TO insight_sync;
 ```
 
 ### Provision the service users on an operator-managed ClickHouse server
