@@ -398,7 +398,6 @@ export const MANAGE_GROUPS: readonly PaneGroup[] = [
   {
     label: { key: "nav.groups.platform" },
     items: [
-      { id: "ai-assistant", label: { key: "nav.items.ai_assistant" }, icon: Sparkles },
       { id: "whats-new", label: { key: "whats_new.nav_label" }, icon: Megaphone },
       { id: "platform-usage", label: { key: "nav.items.platform_usage" }, icon: Activity, adminOnly: true },
     ],

@@ -94,17 +94,7 @@ function mockSessionTiming(): { expires_at: number; refresh_at: number } {
 
 const AI_BASE = "/api/analytics/v1/ai";
 
-let mockCredential = { configured: true, hint: "wxyz" };
-let mockContextSeq = 0;
-let mockSystemPrompt: string | null = null;
-
-const DEFAULT_SYSTEM_PROMPT = [
-  "You explain one workplace metric to the person it describes.",
-  "",
-  "Say what the number is, how it moved, and how it sits against the team median. Offer the most likely reading, and name what would confirm or rule it out. Describe the system, never judge the person. If the data is too thin to support a reading, say so and stop.",
-  "",
-  "Four sentences at most. No headings, no bullet lists.",
-].join("\n");
+const mockCredential = { configured: true, hint: "wxyz" };
 
 const mockContext = new Map<
   string,
@@ -742,72 +732,6 @@ function aiAssistHandlers() {
       HttpResponse.json({ enabled: true, model: "claude-sonnet-5" })
     ),
     http.get(`${AI_BASE}/credentials`, () => HttpResponse.json(mockCredential)),
-    http.put(`${AI_BASE}/credentials`, async ({ request }) => {
-      const body = (await request.json()) as { token?: string };
-      const token = body.token ?? "";
-      mockCredential = { configured: true, hint: token.slice(-4) };
-      return HttpResponse.json(mockCredential);
-    }),
-    http.delete(`${AI_BASE}/credentials`, () => {
-      mockCredential = { configured: false, hint: "" };
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.get(`${AI_BASE}/settings`, () =>
-      HttpResponse.json({
-        system_prompt: mockSystemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-        is_default: mockSystemPrompt === null,
-      })
-    ),
-    http.put(`${AI_BASE}/settings`, async ({ request }) => {
-      const body = (await request.json()) as { system_prompt?: string };
-      mockSystemPrompt = body.system_prompt ?? "";
-      return HttpResponse.json({
-        system_prompt: mockSystemPrompt,
-        is_default: false,
-      });
-    }),
-    http.delete(`${AI_BASE}/settings`, () => {
-      mockSystemPrompt = null;
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.get(`${AI_BASE}/context`, () =>
-      HttpResponse.json({ items: [...mockContext.values()] })
-    ),
-    http.post(`${AI_BASE}/context`, async ({ request }) => {
-      const body = (await request.json()) as {
-        scope: "tenant" | "person";
-        title: string;
-        body: string;
-      };
-      mockContextSeq += 1;
-      const entry = {
-        id: `ctx-${mockContextSeq}`,
-        scope: body.scope,
-        title: body.title,
-        body: body.body,
-        updated_at: new Date().toISOString(),
-      };
-      mockContext.set(entry.id, entry);
-      return HttpResponse.json(entry, { status: 201 });
-    }),
-    http.patch(`${AI_BASE}/context/:id`, async ({ params, request }) => {
-      const id = String(params.id);
-      const existing = mockContext.get(id);
-      if (!existing) return new HttpResponse(null, { status: 404 });
-      const body = (await request.json()) as { title?: string; body?: string };
-      const updated = {
-        ...existing,
-        ...(body.title === undefined ? {} : { title: body.title }),
-        ...(body.body === undefined ? {} : { body: body.body }),
-        updated_at: new Date().toISOString(),
-      };
-      mockContext.set(id, updated);
-      return HttpResponse.json(updated);
-    }),
-    http.delete(`${AI_BASE}/context/:id`, ({ params }) => {
-      mockContext.delete(String(params.id));
-      return new HttpResponse(null, { status: 204 });
-    }),
     http.post(`${AI_BASE}/explain`, async ({ request }) => {
       const snapshot = (await request.json()) as {
         label?: string;

@@ -31,7 +31,7 @@ describe("zone item defaults", () => {
       aicost: "overview",
       reports: "report-builder",
       custom: null,
-      manage: "ai-assistant",
+      manage: "whats-new",
     });
   });
 
@@ -97,7 +97,7 @@ describe("resolveZoneItem", () => {
 
   it("keeps a Manage item the URL names, and falls back for one it does not", () => {
     expect(resolveZoneItem("manage", "connector-health")).toBe("connector-health");
-    expect(resolveZoneItem("manage", "by-direction")).toBe("ai-assistant");
+    expect(resolveZoneItem("manage", "by-direction")).toBe("whats-new");
   });
 
   it("stays null for a zone with no catalog items", () => {
@@ -118,13 +118,13 @@ describe("manageGroupsFor", () => {
     expect(labelsOf(true)).toEqual({
       Data: ["Connectors"],
       "People & access": ["Identities · roles & taxonomy", "API tokens"],
-      Platform: ["AI assistant config", "What's new", "Platform usage"],
+      Platform: ["What's new", "Platform usage"],
     });
   });
 
   it("drops exactly the gated surfaces for everyone else", () => {
     expect(labelsOf(false)).toEqual({
-      Platform: ["AI assistant config", "What's new"],
+      Platform: ["What's new"],
     });
   });
 });
@@ -144,23 +144,23 @@ describe("manageLandingItem", () => {
   it("opens the first surface a non-admin can see", () => {
     expect(
       manageLandingItem({ isAdmin: false }, EMPTY_NAV_POLICY),
-    ).toBe("ai-assistant");
+    ).toBe("whats-new");
   });
 
   it("skips a surface the instance marks planned, as the pane does", () => {
     expect(
       manageLandingItem(
-        { isAdmin: false },
-        plannedOnly("zone:manage/item:ai-assistant"),
+        { isAdmin: true },
+        plannedOnly("zone:manage/item:connector-health"),
       ),
-    ).toBe("whats-new");
+    ).toBe("identities");
   });
 
   it("is null when the viewer's pane lists nothing to open", () => {
     expect(
       manageLandingItem(
         { isAdmin: false },
-        plannedOnly("zone:manage/item:ai-assistant", "zone:manage/item:whats-new"),
+        plannedOnly("zone:manage/item:whats-new"),
       ),
     ).toBeNull();
   });

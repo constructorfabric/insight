@@ -8,7 +8,6 @@ import { Workbench } from "@/components/portal/identities/workbench";
 import { PlatformUsage } from "@/components/portal/platform-usage";
 import { ApiTokensView } from "@/components/portal/api-tokens-view";
 import { useIsAdmin } from "@/queries/identity-me";
-import { AiAssistantBody } from "@/screens/ai-assistant";
 import { WhatsNewBody } from "@/screens/whats-new";
 
 export function ManageView({
@@ -42,7 +41,6 @@ export function ManageView({
         <ApiTokensView />
       </AdminGate>
     );
-  if (item === "ai-assistant") return <AiAssistantBody />;
   if (item === "whats-new") return <WhatsNewBody />;
   return (
     <div className="mx-auto w-full max-w-md p-8">

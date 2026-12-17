@@ -125,7 +125,7 @@ const ZONE_PATHS: Record<string, string> = {
   person: "/people/boss@x",
   people: "/people/boss@x/team",
   reports: "/reports/builder",
-  manage: "/manage/assistant",
+  manage: "/manage/news",
   custom: "/dashboards",
 };
 
@@ -721,7 +721,7 @@ describe("ContextPane highlight", () => {
     ["overview", "At a glance"],
     ["aicost", "Overview"],
     ["people", "My team"],
-    ["manage", "AI assistant config"],
+    ["manage", "What's new"],
   ])("highlights the item %s opens on", (zone, label) => {
     inZone(zone);
     pane();

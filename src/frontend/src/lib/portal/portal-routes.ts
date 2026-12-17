@@ -32,7 +32,6 @@ export const MANAGE_SURFACES: SlugTable = [
   ["connectors", "connector-health"],
   ["identities", "identities"],
   ["api-tokens", "api-tokens"],
-  ["assistant", "ai-assistant"],
   ["news", "whats-new"],
   ["usage", "platform-usage"],
 ];

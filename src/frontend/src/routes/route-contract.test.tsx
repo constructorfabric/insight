@@ -93,7 +93,7 @@ describe.each([
     ["people", { person: PERSON, item: "metrics" }],
   ],
   ["/reports/builder", "./_shell.reports.$view.tsx", ["reports", { item: "report-builder" }]],
-  ["/manage/assistant", "./_shell.manage.$surface.tsx", ["manage", { item: "ai-assistant" }]],
+  ["/manage/news", "./_shell.manage.$surface.tsx", ["manage", { item: "whats-new" }]],
   ["/manage/identities", "./_shell.manage.identities.index.tsx", ["manage", { item: "identities" }]],
   [
     "/manage/identities/find",
