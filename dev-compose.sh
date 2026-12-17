@@ -874,7 +874,14 @@ YML
             chmod 0755 /out/identity-resolution/identity-resolution
             cmp -s /target/e2e/identity-resolution /out/identity-resolution/identity-resolution || { echo 'ERROR: /out/identity-resolution/identity-resolution copied corrupt' >&2; exit 1; }
           fi
-        "
+        " || return 1
+
+      # INVARIANT: a file bind mount keeps the replaced binary's inode, so a running
+      # container of a rebuilt service execs a deleted file. `up` recreates removed containers.
+      local rebuilt_services=""
+      for b in $rust_bins; do rebuilt_services="$rebuilt_services $b $b-migrate"; done
+      # shellcheck disable=SC2086
+      "${compose_cmd[@]}" ${profiles[@]+"${profiles[@]}"} rm --stop --force $rebuilt_services >/dev/null
     fi
     if ! contains "$ghcr_list" connectors; then
       "${compose_cmd[@]}" build connectors
