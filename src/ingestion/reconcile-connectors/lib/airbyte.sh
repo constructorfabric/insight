@@ -214,15 +214,21 @@ ab__destination_write() {
 
 # ---------------------------------------------------------------------------
 # ab_source_definition_spec <workspace_id> <definition_id>
-# Prints the answer of POST /api/v1/source_definition_specifications/get.
+# Prints the answer of POST /api/v1/source_definition_specifications/get. A run
+# reads the spec of a definition once and keeps it in its temporary directory.
 # Logs an ERROR and returns 1 when the read fails.
 # ---------------------------------------------------------------------------
 AB_SPEC_TIMEOUT_SECS=30
 ab_source_definition_spec() {
-  local workspace_id="$1" definition_id="$2" spec
+  local workspace_id="$1" definition_id="$2" spec cached=""
+  if [[ -n "${_AB_DESTINATION_WRITES:-}" && "${definition_id}" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    cached="${_AB_DESTINATION_WRITES}/spec.${definition_id}"
+    [[ ! -f "${cached}" ]] || { cat "${cached}"; return 0; }
+  fi
   if spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
       "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
       "" "" "${AB_SPEC_TIMEOUT_SECS}")"; then
+    [[ -z "${cached}" ]] || printf '%s' "${spec}" > "${cached}" || rm -f "${cached}"
     printf '%s' "${spec}"
     return 0
   fi

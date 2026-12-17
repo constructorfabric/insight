@@ -228,8 +228,8 @@ row for the instance to `ingestion_history.sync_events`, with the
   This includes each value inside a secret field, and each value of a field
   whose name the spec does not list anywhere.
 
-  The run reads this spec from Airbyte before it composes the config. This
-  read stops after 30 seconds. When the read fails, the run logs an ERROR with
+  The run reads this spec from Airbyte before it composes the config, once for
+  each definition. This read stops after 30 seconds. When the read fails, the run logs an ERROR with
   the `definition_id` and records no result. The next tick reads the spec
   again. When the spec answer is unreadable, or the spec marks no field, each
   config value is a secret value.

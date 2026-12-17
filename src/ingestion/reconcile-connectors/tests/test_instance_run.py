@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from reconcile_inputs import sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-1111-4111-8111-111111111111"
@@ -1079,6 +1080,39 @@ def test_a_refused_check_call_is_a_failed_check_with_the_fixed_reason(tmp_path: 
 
     assert (stdout, code) == ("failed\tThe connection check failed.\n", 0)
     assert [(line["level"], line["http_status"]) for line in logs] == [("warn", status)]
+
+
+def test_a_run_reads_the_spec_of_each_definition_once(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "curl").write_text(
+        "#!/usr/bin/env bash\nbody=\"$(cat)\"\nprintf '%s\\n' \"$body\" >> \"$STATE/spec-calls\"\n"
+        "[[ \"$body\" != *def-c* ]] || exit 22\nprintf '%s' '" + SPEC + "'\n"
+    )
+    (tmp_path / "bin" / "curl").chmod(0o755)
+    script = f"""
+    export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://airbyte.example
+    source "{ROOT}/lib/reconcile.sh"
+    {sync_user(tmp_path / "sync-user")}
+    ab__token_for_request() {{ printf 'example-bearer'; }}
+    ab_destination_credentials_init || exit 1
+    for definition in def-a def-a def-b def-c def-c; do
+      (ab_source_definition_spec example-workspace "$definition") > "$STATE/spec-$definition" 2>/dev/null \\
+        || printf 'failed %s\\n' "$definition"
+    done
+    ab_destination_credentials_close
+    """
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path / 'bin'}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "STATE": str(tmp_path),
+    }
+
+    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+
+    assert result.stdout == "failed def-c\nfailed def-c\n", result.stderr
+    calls = [json.loads(line)["sourceDefinitionId"] for line in (tmp_path / "spec-calls").read_text().splitlines()]
+    assert calls == ["def-a", "def-b", "def-c", "def-c"]
+    assert (tmp_path / "spec-def-a").read_text() == SPEC
 
 
 SPEC_READ_FAILED = {
