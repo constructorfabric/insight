@@ -241,10 +241,14 @@ row for the instance to `ingestion_history.sync_events`, with the
   The log line of a failed write of the ClickHouse destination uses the same
   rule. Its secret values are the ClickHouse password and the Airbyte token.
 
-When Airbyte answers the check call with a status other than 200, the run
-writes no result. It logs an ERROR with the status in the field `http_status`.
-The revision label stays off the CronWorkflow, so the next tick checks the
-instance again.
+When Airbyte answers the check call with a 4xx status, the run records a
+failed check with the reason "The connection check failed." It logs a WARN with
+the status in the field `http_status`.
+
+When Airbyte gives no answer or another status than 200, the run writes no
+result. It logs an ERROR with the status in the field `http_status`. The
+revision label stays off the CronWorkflow, so the next tick checks the instance
+again.
 
 An instance syncs only on saved settings that reconcile applied. So before the
 run writes a `connector.check_failed` row, it suspends the sync schedule of the

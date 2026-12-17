@@ -1054,7 +1054,11 @@ def test_the_check_asks_airbyte_for_the_merged_config_within_five_minutes(
     }
 
 
-@pytest.mark.parametrize(("answer", "rc", "status"), [('{"message": "boom"}\n500', 0, 500), ("\n000", 7, 0)])
+@pytest.mark.parametrize(
+    ("answer", "rc", "status"),
+    [('{"message": "boom"}\n500', 0, 500), ('{"message": "busy"}\n503', 0, 503), ("\n000", 7, 0)],
+    ids=["server-error", "unavailable", "no-answer"],
+)
 def test_an_airbyte_error_on_the_check_call_is_logged_for_the_operator_and_gives_no_verdict(
     tmp_path: Path, answer: str, rc: int, status: int
 ) -> None:
@@ -1064,6 +1068,16 @@ def test_an_airbyte_error_on_the_check_call_is_logged_for_the_operator_and_gives
     assert [(line["level"], line["http_status"], line["definition_id"]) for line in logs] == [
         ("error", status, "example-definition")
     ]
+
+
+@pytest.mark.parametrize("status", [400, 404, 422])
+def test_a_refused_check_call_is_a_failed_check_with_the_fixed_reason(tmp_path: Path, status: int) -> None:
+    answer = f'{{"message": "invalid config fixture-token-value"}}\n{status}'
+
+    stdout, logs, code = check_source_run(tmp_path, (answer, 0), (SPEC, 0))
+
+    assert (stdout, code) == ("failed\tThe connection check failed.\n", 0)
+    assert [(line["level"], line["http_status"]) for line in logs] == [("warn", status)]
 
 
 SPEC_READ_FAILED = {

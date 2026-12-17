@@ -235,13 +235,14 @@ ab_source_definition_spec() {
 # ab_check_source <workspace_id> <definition_id> <config_file> <spec_file>
 # The call creates no source and answers when the check pod ends. Prints the
 # verdict of python/instance_result.py:
-# `passed`, or `failed<TAB><reason>`. Returns 1 without a verdict when Airbyte
-# answers the call with another status than 200.
+# `passed`, or `failed<TAB><reason>`. A 4xx answer is a failed check with the
+# fixed reason. Returns 1 without a verdict when Airbyte gives no answer or
+# another status than 200.
 # ---------------------------------------------------------------------------
 AB_CHECK_TIMEOUT_SECS=300
 ab_check_source() {
   local workspace_id="$1" definition_id="$2" config_file="$3" spec_file="$4"
-  local body response status transfer=0 timed_out=()
+  local body response status transfer=0 timed_out=() fields
   body="$(python3 -c 'import json, sys
 print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
                   "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
@@ -253,10 +254,16 @@ print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
   [[ "${status}" =~ ^[0-9]{3}$ ]] || status=0
   # curl exits 28 when --max-time ends the call.
   [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
+  fields="$(jq -cn --arg definition_id "${definition_id}" --argjson http_status "$((10#${status}))" \
+    '{definition_id: $definition_id, http_status: $http_status}')"
+  if [[ "${transfer}" -ne 28 && "${status}" == 4[0-9][0-9] ]]; then
+    _log_json WARN "" "Airbyte refused the connection check call. The run records a failed check." "${fields}" >&2
+    printf 'failed\tThe connection check failed.\n'
+    return 0
+  fi
   if [[ "${transfer}" -ne 28 && "${status}" != 200 ]]; then
     _log_json ERROR "" "The connection check call to Airbyte failed. The run records no result, and the next tick checks again." \
-      "$(jq -cn --arg definition_id "${definition_id}" --argjson http_status "$((10#${status}))" \
-        '{definition_id: $definition_id, http_status: $http_status}')" >&2
+      "${fields}" >&2
     return 1
   fi
   printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
