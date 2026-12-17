@@ -407,6 +407,21 @@ def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pat
         catalog.build_catalog(tmp_path)
 
 
+def test_the_form_requires_every_field_that_reconcile_requires_in_the_secret() -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+    descriptors = sorted((REPO_ROOT / catalog.CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
+    missing = []
+    for path in descriptors:
+        desc = catalog.load_connector(REPO_ROOT, path).descriptor
+        entry = entries[desc.secret.from_connector or desc.name]
+        if not entry.ui_supported:
+            continue
+        required = {form_field.key for form_field in entry.fields if form_field.required}
+        missing += [f"{desc.name}.{key}" for key in desc.secret.required_fields if key not in required]
+
+    assert missing == [], "the API must refuse a create that reconcile would refuse"
+
+
 def test_the_claude_enterprise_stub_override_stays_out_of_the_form() -> None:
     entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
 
