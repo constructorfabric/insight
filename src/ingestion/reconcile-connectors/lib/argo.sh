@@ -260,6 +260,14 @@ argo_lift_unapplied_settings() {
   python3 "${ARGO_PY_DIR}/connector_suspension.py" settings-applied --connector "$1" --source-id "$3"
 }
 
+# argo_unapplied_instances
+# Prints `<connector>\t<source_id>` for each instance of INSIGHT_TENANT_ID
+# with the settings_unapplied mark. Prints nothing without the schedule database.
+argo_unapplied_instances() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" unapplied
+}
+
 argo_apply_cronworkflow() {
   local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"

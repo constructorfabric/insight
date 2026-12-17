@@ -251,8 +251,14 @@ A tick starts no new check after its checks took 270 seconds. The tick logs a
 WARN that names the instance whose check used up this budget. The walk of a tick
 starts at a different instance each quarter hour, and keeps the instances of one
 tenant together. So with N instances, each instance is the first in the walk at
-least once in N + 5 ticks of the default schedule. A run for one instance always
-checks.
+least once in N + 5 ticks of the default schedule. In the pass of a tenant, the
+instances with the `settings_unapplied` mark come last, in an order that
+changes each tick. So an instance without a result gets its check before a
+failed instance can use up the budget, and one slow failed instance does not
+hold back the other failed instances. When the read of the marks fails, the
+pass logs a WARN and keeps the order of the walk. The tenants keep the order of
+the walk, so a failed instance of an earlier tenant can still come before a new
+instance of a later tenant. A run for one instance always checks.
 
 ## The sync-history sweep
 

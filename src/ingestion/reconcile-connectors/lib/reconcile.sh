@@ -2658,6 +2658,27 @@ _reconcile_isolated_tenant() {
   fi
 }
 
+# _reconcile_retry_unapplied_last <plan_tsv>
+# Prints <plan_tsv> with the instances whose settings are unapplied last, in an
+# order that changes each tick. So a new instance gets its check before a
+# failed instance can use up the check budget. Prints <plan_tsv> unchanged when
+# the read of the marks fails.
+_reconcile_retry_unapplied_last() {
+  local plan_tsv="$1" unapplied ordered
+  if ! unapplied="$(argo_unapplied_instances)"; then
+    log_line WARN "The read of the settings_unapplied marks failed. This tenant pass checks in the order of the walk."
+    printf '%s' "${plan_tsv}"
+    return 0
+  fi
+  if ! ordered="$(printf '%s\n' "${plan_tsv}" \
+        | python3 "${_RECONCILE_PY_DIR}/walk_order.py" "$(date +%s)" --retry-last <(printf '%s\n' "${unapplied}"))"; then
+    log_line WARN "The order of the retries failed. This tenant pass checks in the order of the walk."
+    printf '%s' "${plan_tsv}"
+    return 0
+  fi
+  printf '%s' "${ordered}"
+}
+
 # ---------------------------------------------------------------------------
 # _reconcile_tenant <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> \
 #                   <opt_connector> <opt_source_id>
@@ -2675,6 +2696,7 @@ _reconcile_tenant() {
   fi
   connector_schedules_read
   connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  [[ -n "${opt_source_id}" ]] || plan_tsv="$(_reconcile_retry_unapplied_last "${plan_tsv}")"
 
   _reconcile_mark_colliding_connectors "${plan_tsv}"
 

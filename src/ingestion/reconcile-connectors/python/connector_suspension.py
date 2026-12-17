@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import pymysql
 from instance_resources import AIRBYTE_MANAGED, DEPLOYMENT_RESOURCES
-from read_connector_schedules import ScheduleReadError
+from read_connector_schedules import MAX_ROWS, ScheduleReadError
 from schedule_database import connect, install_tenant
 from schedule_lock import LOCK_TIMEOUT_SECS, PARENT_SESSION_ENV, cutover_lock, instance_lock
 
@@ -223,6 +223,16 @@ def lift_unapplied_settings(connection: pymysql.Connection, tenant: bytes, conne
         )
 
 
+def unapplied(connection: pymysql.Connection, tenant: bytes) -> list[tuple[str, str]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT connector, source_id FROM connector_suspensions
+               WHERE insight_tenant_id = %s AND settings_unapplied LIMIT %s""",
+            (tenant, MAX_ROWS),
+        )
+        return [(connector, source_id) for connector, source_id in cursor.fetchall()]
+
+
 def set_phase(connection: pymysql.Connection, command: Literal["start", "catalog", "abort"]) -> None:
     with cutover_lock(connection), connection.cursor() as cursor:
         if command == "abort":
@@ -274,6 +284,7 @@ def main() -> int:
             "generation",
             "settings-unapplied",
             "settings-applied",
+            "unapplied",
         ),
     )
     parser.add_argument("--namespace")
@@ -306,6 +317,9 @@ def main() -> int:
                 if not args.connector or not args.source_id:
                     parser.error("settings-applied requires --connector and --source-id")
                 lift_unapplied_settings(connection, install_tenant(os.environ), args.connector, args.source_id)
+            elif args.command == "unapplied":
+                for connector, source_id in unapplied(connection, install_tenant(os.environ)):
+                    print(f"{connector}\t{source_id}")
             elif args.command == "generation":
                 print(catalog_generation(connection) or "")
             else:

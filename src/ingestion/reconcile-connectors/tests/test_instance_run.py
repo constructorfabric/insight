@@ -739,6 +739,55 @@ def test_a_later_instance_is_checked_within_one_turn_while_an_earlier_one_keeps_
     assert "CHECK b-second" in checks, f"seven ticks are one turn of the ring of two instances: {checks}"
 
 
+def test_a_tick_checks_an_instance_without_a_result_before_the_instances_whose_settings_are_unapplied(
+    tmp_path: Path,
+) -> None:
+    run = Run(tmp_path)
+    plan = "\n".join(
+        "\t".join(
+            ["example-connector", str(tmp_path), "1", "nocode", "", "", "bronze_example"]
+            + [source_id, "example-secret", "example-hash", TENANT]
+        )
+        for source_id in ("a-failing", "b-new", "c-failing")
+    )
+    ticks = f"""
+    RECONCILE_TICK_CHECK_BUDGET_SECS=1
+    ab_check_source() {{
+      local id
+      id="$(jq -r .insight_source_id "$3")"
+      calls "CHECK $id"
+      [[ "$id" == b-new ]] || sleep 1
+      printf 'failed\\tThe connection check did not finish.\\n'
+    }}
+    argo_unapplied_instances() {{ printf 'example-connector\\ta-failing\\nexample-connector\\tc-failing\\n'; }}
+    date() {{ printf '%s\\n' "$(( quarter * 900 ))"; }}
+    disc_load_instances() {{ printf '%s\\n' {shlex.quote(plan)}; }}
+    log_init() {{ :; }}
+    log_close() {{ :; }}
+    log_run_summary() {{ :; }}
+    ab_destination_credentials_init() {{ :; }}
+    ab_destination_credentials_close() {{ :; }}
+    connector_schedules_read() {{ :; }}
+    reconcile_migrate_definitions() {{ :; }}
+    _reconcile_mark_colliding_connectors() {{ :; }}
+    reconcile_prune_removed_instances() {{ :; }}
+    reconcile_sweep_orphan_schedules() {{ :; }}
+    reconcile_gc_orphans() {{ :; }}
+    _reconcile_remove_api_instances_without_secrets() {{ :; }}
+    argo_warn_foreign_tenant_cronworkflows() {{ :; }}
+    sweep_run() {{ :; }}
+    for quarter in $(seq 4001 4004); do
+      calls TICK
+      reconcile_run
+    done
+    """
+
+    _, calls = run.script(ticks)
+
+    firsts = [calls[index + 1] for index, call in enumerate(calls) if call == "TICK"]
+    assert firsts == ["CHECK b-new"] * 4, f"each tick checks the new instance first: {calls}"
+
+
 def test_the_check_budget_spans_every_tenant_of_a_tick(tmp_path: Path) -> None:
     script = f"""
     export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://127.0.0.1:1

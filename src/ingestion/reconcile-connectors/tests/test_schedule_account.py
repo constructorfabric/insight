@@ -160,7 +160,9 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
                         suspension.suspend_unapplied_settings(
                             connection, TENANT.bytes, str(TENANT), "example", "main", "example"
                         )
+                    assert suspension.unapplied(connection, TENANT.bytes) == [("example", "main")]
                     suspension.lift_unapplied_settings(connection, TENANT.bytes, "example", "main")
+                    assert suspension.unapplied(connection, TENANT.bytes) == []
             cursor.execute(
                 "SELECT insight_tenant_id, connector, source_id, catalog_generation, legacy_paused, settings_unapplied "
                 "FROM connector_suspensions"
