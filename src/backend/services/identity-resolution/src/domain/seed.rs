@@ -194,6 +194,43 @@ pub(crate) fn address_claims<'a>(
         .collect()
 }
 
+pub(crate) fn journal_email_claims(
+    rows: impl IntoIterator<Item = (String, Uuid)>,
+) -> HashMap<NormalizedEmail, AddressClaim> {
+    let mut carriers: HashMap<NormalizedEmail, BTreeSet<Uuid>> = HashMap::new();
+    for (email, person) in rows {
+        if person == EXCLUDED_PERSON {
+            continue;
+        }
+        let email = casefold_email(email.trim());
+        if email.as_str().is_empty() {
+            continue;
+        }
+        carriers.entry(email).or_default().insert(person);
+    }
+    carriers
+        .into_iter()
+        .map(|(email, persons)| {
+            let persons: Vec<Uuid> = persons.into_iter().collect();
+            let claim = match persons.as_slice() {
+                [person] => AddressClaim::Person(*person),
+                _ => AddressClaim::Contested(persons),
+            };
+            (email, claim)
+        })
+        .collect()
+}
+
+pub(crate) fn merge_journal_claims(
+    mut claims: HashMap<NormalizedEmail, AddressClaim>,
+    journal: HashMap<NormalizedEmail, AddressClaim>,
+) -> HashMap<NormalizedEmail, AddressClaim> {
+    for (email, claim) in journal {
+        claims.entry(email).or_insert(claim);
+    }
+    claims
+}
+
 #[must_use]
 pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
     let mut by_email: HashMap<NormalizedEmail, Vec<SeedProfile>> = HashMap::new();
@@ -737,6 +774,59 @@ mod tests {
             None,
             mint,
         )
+    }
+
+    #[test]
+    fn a_journal_email_claims_the_person_who_already_holds_it() {
+        let person = Uuid::from_u128(7);
+        let claims = journal_email_claims([("Ada@Example.com".to_owned(), person)]);
+        assert_eq!(
+            claims.get(&casefold_email("ada@example.com")),
+            Some(&AddressClaim::Person(person))
+        );
+    }
+
+    #[test]
+    fn two_journal_people_on_one_email_are_contested() {
+        let claims = journal_email_claims([
+            ("ada@example.com".to_owned(), Uuid::from_u128(1)),
+            ("Ada@Example.com".to_owned(), Uuid::from_u128(2)),
+        ]);
+        let Some(AddressClaim::Contested(people)) = claims.get(&casefold_email("ada@example.com"))
+        else {
+            panic!("two people contest the email");
+        };
+        assert_eq!(people.len(), 2);
+    }
+
+    #[test]
+    fn an_excluded_journal_person_claims_nothing() {
+        let claims = journal_email_claims([("ada@example.com".to_owned(), EXCLUDED_PERSON)]);
+        assert!(claims.is_empty());
+    }
+
+    #[test]
+    fn a_journal_claim_fills_only_an_email_the_batch_does_not_claim() {
+        let held = Uuid::from_u128(4);
+        let batch_person = Uuid::from_u128(9);
+        let mut batch = HashMap::new();
+        batch.insert(
+            casefold_email("batch@example.com"),
+            AddressClaim::Person(batch_person),
+        );
+        let journal = journal_email_claims([
+            ("batch@example.com".to_owned(), held),
+            ("journal@example.com".to_owned(), held),
+        ]);
+        let merged = merge_journal_claims(batch, journal);
+        assert_eq!(
+            merged.get(&casefold_email("batch@example.com")),
+            Some(&AddressClaim::Person(batch_person))
+        );
+        assert_eq!(
+            merged.get(&casefold_email("journal@example.com")),
+            Some(&AddressClaim::Person(held))
+        );
     }
 
     fn claims_of(

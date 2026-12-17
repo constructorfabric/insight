@@ -12,7 +12,7 @@ use super::roster::RosterSource;
 use super::seed::{
     IdentityInputRow, KnownBinding, PersonAssignment, ResolveOutcome, SeedObservationRow,
     SeedProfile, SourceAccountKey, address_claims, assignments_to_rows, build_profiles,
-    group_by_email, resolve_assignments,
+    group_by_email, journal_email_claims, merge_journal_claims, resolve_assignments,
 };
 
 #[async_trait]
@@ -34,6 +34,8 @@ pub trait SeedStore {
         ctx: &SecurityContext,
         roster: &RosterSource,
     ) -> anyhow::Result<Vec<(String, Uuid)>>;
+
+    async fn journal_emails(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<(String, Uuid)>>;
 
     async fn apply(
         &self,
@@ -125,9 +127,12 @@ where
     warn_if_roster_spans_instances(&profiles, roster);
 
     let known = store.known_account_bindings(ctx).await?;
-    let claims = address_claims(
-        profiles.iter().map(|p| (&p.account, p.emails.as_slice())),
-        &known,
+    let claims = merge_journal_claims(
+        address_claims(
+            profiles.iter().map(|p| (&p.account, p.emails.as_slice())),
+            &known,
+        ),
+        journal_email_claims(store.journal_emails(ctx).await?),
     );
     let groups = group_by_email(profiles);
     let employee_ids = match roster {
@@ -289,6 +294,7 @@ mod tests {
     struct FakeStore {
         known: HashMap<SourceAccountKey, KnownBinding>,
         employee_ids: Vec<(String, Uuid)>,
+        journal: Vec<(String, Uuid)>,
         applied: Mutex<Vec<SeedObservationRow>>,
     }
 
@@ -362,6 +368,12 @@ mod tests {
             _roster: &RosterSource,
         ) -> anyhow::Result<Vec<(String, Uuid)>> {
             Ok(self.employee_ids.clone())
+        }
+        async fn journal_emails(
+            &self,
+            _ctx: &SecurityContext,
+        ) -> anyhow::Result<Vec<(String, Uuid)>> {
+            Ok(self.journal.clone())
         }
         async fn apply(
             &self,
@@ -443,6 +455,36 @@ mod tests {
         assert_eq!(summary.reused_known, 0);
         assert_eq!(summary.linked_by_email, 0);
         assert_eq!(summary.observations_inserted, 7);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_new_account_links_to_the_person_the_journal_already_gave_that_email()
+    -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let held = Uuid::from_u128(70);
+        let rows = vec![
+            input("github", "gh-1", "id", "gh-1", t),
+            input("github", "gh-1", "email", "Ada@Example.com", t),
+        ];
+        let store = FakeStore {
+            journal: vec![("ada@example.com".to_owned(), held)],
+            ..FakeStore::default()
+        };
+
+        let summary = seed_from_rows(
+            rows,
+            &store,
+            &job_ctx(Uuid::from_u128(9))?,
+            Uuid::from_u128(99),
+            None,
+            counter(),
+        )
+        .await?;
+
+        assert_eq!(summary.linked_by_email, 1);
+        assert_eq!(summary.minted, 0);
+        assert_eq!(store.person_of("gh-1")?, Some(held));
         Ok(())
     }
 
