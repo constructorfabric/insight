@@ -22,7 +22,7 @@ async fn put_pause(
 
 #[tokio::test]
 #[ignore = "requires a disposable INTEGRATION_TESTS_MARIADB_URL database"]
-async fn a_manual_pause_persists_after_refusal_and_resumes_only_when_no_cutover_holds() -> R {
+async fn a_manual_pause_persists_after_refusal_and_resumes_during_a_cutover() -> R {
     let Some(db) = connect_or_skip().await? else {
         return Ok(());
     };
@@ -68,18 +68,14 @@ async fn a_manual_pause_persists_after_refusal_and_resumes_only_when_no_cutover_
     let during_cutover = put_pause(&h.app, &history, &uri, Some(etag), false).await;
     db.execute_unprepared("DELETE FROM connector_cutover_pause WHERE id = 1")
         .await?;
-    let (status, refused) = during_cutover?;
-    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-    assert_eq!(
-        refused["context"]["violations"][0]["type"],
-        "EDIT_UNAVAILABLE"
-    );
-
-    let (status, resumed) = put_pause(&h.app, &history, &uri, Some(etag), false).await?;
+    let (status, resumed) = during_cutover?;
     assert_eq!(status, StatusCode::OK, "{resumed}");
     assert_eq!(resumed["suspension"]["manual"], false);
     assert_eq!(resumed["suspension"]["pending"], false);
-    assert_eq!(resumed["instance_status"], json!({"state": "working"}));
+    assert_eq!(
+        resumed["instance_status"],
+        json!({"state": "paused", "cause": "upgrade"})
+    );
     Ok(())
 }
 
@@ -215,5 +211,115 @@ async fn the_pauses_of_a_tenant_give_each_instance_its_own_causes() -> R {
     let during_cutover = during_cutover?;
     assert_eq!(during_cutover.of(&manual, "main"), [Upgrade, Admin]);
     assert_eq!(during_cutover.of(&manual, "other"), [Upgrade]);
+    Ok(())
+}
+
+fn secret(connector: &str, saved_at: chrono::DateTime<chrono::Utc>) -> Value {
+    json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-{connector}-main"),
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": TENANT.to_string()
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": connector,
+                "insight.cyberfabric.com/source-id": "main",
+                "insight.cyberfabric.com/updated-at": saved_at.to_rfc3339()
+            }
+        },
+        "data": {}
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_resume_lifts_the_admin_pause_whatever_the_status_shows() -> R {
+    let Some(db) = connect_or_skip().await? else {
+        return Ok(());
+    };
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let now = chrono::Utc::now();
+    let hours_ago = now - chrono::TimeDelta::hours(2);
+    let cases = [
+        ("checking", Some(now), false, json!({"state": "checking"})),
+        (
+            "failing",
+            Some(hours_ago),
+            false,
+            json!({"state": "failing", "reason": "The connection check did not run. Insight keeps trying. If this lasts, ask your operator."}),
+        ),
+        (
+            "operator",
+            None,
+            true,
+            json!({"state": "paused", "cause": "operator"}),
+        ),
+    ];
+    for (case, saved_at, suspended_tenant, shown) in cases {
+        let (connector, uri) = identity();
+        let uri = format!("{uri}/suspension");
+        let history = Mock::new();
+        let stub =
+            crate::infra::cluster_stub::Stub::start(Scenario::Accept, &connector, "main").await?;
+        let mut cluster = stub.cluster.clone();
+        if suspended_tenant {
+            cluster.suspended_tenants = std::sync::Arc::new([TENANT.id()].into_iter().collect());
+        }
+        let secrets = crate::infra::instance_stub::InstanceStub::start().await?;
+        if let Some(saved_at) = saved_at {
+            secrets.put_secret(secret(&connector, saved_at)).await;
+        }
+        let ctx = context("user", &[])?;
+        let h = harness_with_client(db.clone(), history.url(), ctx.clone(), true, stub, cluster)
+            .await?;
+        let app = router_with_store(
+            std::sync::Arc::clone(&h.state),
+            ctx,
+            Some(std::sync::Arc::new(secrets.store())),
+        )?;
+
+        let (status, paused) = put_pause(&app, &history, &uri, Some("\"suspend-0\""), true).await?;
+        assert_eq!(status, StatusCode::OK, "{case}: {paused}");
+        assert_eq!(paused["instance_status"], shown, "{case}: {paused}");
+        let etag = paused["suspension"]["etag"]
+            .as_str()
+            .ok_or("suspension.etag")?;
+        let (status, resumed) = put_pause(&app, &history, &uri, Some(etag), false).await?;
+
+        assert_eq!(status, StatusCode::OK, "{case}: {resumed}");
+        assert_eq!(resumed["suspension"]["manual"], false, "{case}: {resumed}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_resume_without_an_admin_pause_is_refused() -> R {
+    let Some(db) = connect_or_skip().await? else {
+        return Ok(());
+    };
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let (connector, uri) = identity();
+    let uri = format!("{uri}/suspension");
+    let history = Mock::new();
+    let h = harness_for_cluster(
+        db,
+        history.url(),
+        context("user", &[])?,
+        true,
+        Scenario::Accept,
+        &connector,
+    )
+    .await?;
+
+    let (status, refused) = put_pause(&h.app, &history, &uri, Some("\"suspend-0\""), false).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        refused["detail"], "The schedule has no pause that an admin started.",
+        "{refused}"
+    );
     Ok(())
 }

@@ -43,6 +43,10 @@ impl Suspension {
                 && observed.suspension_choice.as_deref() != Some(self.choice()))
     }
 
+    pub(super) fn manual(&self) -> bool {
+        self.manual
+    }
+
     pub(super) fn expected(&self) -> bool {
         self.manual || self.legacy || self.technical || self.tenant
     }

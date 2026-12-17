@@ -41,13 +41,6 @@ impl Status {
             | Self::Paused { .. } => false,
         }
     }
-
-    pub(crate) fn resumable(&self) -> bool {
-        *self
-            == Self::Paused {
-                cause: PauseCause::Admin,
-            }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -364,10 +364,9 @@ The rules, in this order:
 
 An operator instance has no Secret. The same function decides its status, and its check counts as passed. A health row of a bundled connector shows the status of its main instance.
 
-The status controls two actions:
+The status controls sync now. Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`.
 
-- A resume of the schedule is accepted only when the status is `paused` with the cause `admin`. Otherwise the answer is 409 with `EDIT_UNAVAILABLE`.
-- Sync now is accepted only when the status is `working`, or `failing` because of a sync. Otherwise the answer is 409 with `SYNC_UNAVAILABLE`.
+A resume of the schedule does not read the status. It lifts the pause that an admin started, also when the status shows another state. When no admin pause holds, the answer is 409 with `EDIT_UNAVAILABLE`.
 
 The portal shows `checking` as "Checking", `working` as "Working", `failing` as "Failing" with the reason, and `paused` as "Paused". It uses these labels everywhere.
 

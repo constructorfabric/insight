@@ -663,7 +663,7 @@ comes from the session. An instance of another tenant answers 404. The full cont
   of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
   instance, until the read succeeds again. A failed Secret list, ClickHouse read or pause read still
   answers 503. The health rows and the schedule answer then have no status, and the service logs a
-  warning. A resume or a sync now without a status is refused.
+  warning. A sync now without a status is refused. A resume reads only the admin pause.
 
 ## 4. Compose Stand and CI
 

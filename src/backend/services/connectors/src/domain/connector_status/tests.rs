@@ -248,37 +248,3 @@ fn only_a_working_instance_or_one_with_a_failed_sync_can_sync_now() {
         assert_eq!(status.allows_sync(), allowed, "{status:?}");
     }
 }
-
-#[test]
-fn only_a_pause_by_an_admin_can_be_resumed() {
-    let cases = [
-        (
-            Status::Paused {
-                cause: PauseCause::Admin,
-            },
-            true,
-        ),
-        (
-            Status::Paused {
-                cause: PauseCause::Operator,
-            },
-            false,
-        ),
-        (
-            Status::Paused {
-                cause: PauseCause::Upgrade,
-            },
-            false,
-        ),
-        (Status::Working, false),
-        (Status::Checking, false),
-        (failing(REFUSED, Failure::Settings), false),
-        (
-            failing("The last sync of Zoom failed.", Failure::Sync),
-            false,
-        ),
-    ];
-    for (status, resumable) in cases {
-        assert_eq!(status.resumable(), resumable, "{status:?}");
-    }
-}

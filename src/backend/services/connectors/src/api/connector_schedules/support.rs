@@ -146,6 +146,21 @@ pub(super) fn router(
     )
 }
 
+pub(super) fn router_with_store(
+    state: Arc<AppState>,
+    ctx: SecurityContext,
+    store: crate::api::connector_instances::Store,
+) -> Result<Router, serde_json::Error> {
+    let catalog = crate::domain::connector_catalog::load(true)?;
+    Ok(
+        crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+            .layer(Extension(ctx))
+            .layer(Extension(state))
+            .layer(Extension(Arc::new(catalog)))
+            .layer(Extension(store)),
+    )
+}
+
 pub(super) fn context(
     subject: &str,
     scopes: &[&str],

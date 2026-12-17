@@ -223,11 +223,6 @@ async fn put_suspension(
     body::require_json(&headers)?;
     let Json(request) = request.map_err(|error| error::invalid("body", error.body_text()))?;
     let etag = suspension_if_match(&headers).map_err(domain_error)?;
-    let status = if request.suspended {
-        None
-    } else {
-        instance_status(&state, &catalog, store.as_deref(), &ctx, &instance).await
-    };
     let response = domain::set_suspension(
         &state,
         tenant,
@@ -235,7 +230,6 @@ async fn put_suspension(
         request.suspended,
         etag,
         ctx.subject_id(),
-        status.as_ref(),
     )
     .await
     .map_err(domain_error)?;

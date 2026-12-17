@@ -3452,7 +3452,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "The instance has no sync job yet, or a resume finds no pause that an admin started"
           },
           "412": {
             "content": {

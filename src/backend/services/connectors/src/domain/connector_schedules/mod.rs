@@ -17,7 +17,6 @@ use sea_orm::DatabaseConnection;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::domain::connector_status::Status;
 use crate::infra::cluster::Cluster;
 use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
@@ -79,7 +78,7 @@ pub(crate) enum Error {
     ResetUnavailable,
     #[error("The connector has no scheduled sync job yet")]
     SuspensionUnavailable,
-    #[error("Only a pause that an admin started can be resumed.")]
+    #[error("The schedule has no pause that an admin started.")]
     ResumeUnavailable,
     #[error("The sync job suspension could not be confirmed. Reload its state and try again.")]
     SuspensionUnconfirmed,
@@ -187,12 +186,8 @@ pub(crate) async fn set_suspension(
     suspended: bool,
     etag: String,
     caller: Uuid,
-    status: Option<&Status>,
 ) -> Result<ScheduleResponse, Error> {
     membership::require(&state.ch, tenant, instance).await?;
-    if !suspended && !status.is_some_and(Status::resumable) {
-        return Err(Error::ResumeUnavailable);
-    }
     let state = Arc::clone(state);
     let instance = instance.clone();
     tokio::spawn(
@@ -223,6 +218,9 @@ async fn set_suspension_locked(
         let object = apply::require_suspension_target(&cluster, tenant, instance).await?;
         if suspension.etag() != etag {
             return Err(Error::SuspensionStale);
+        }
+        if !suspended && !suspension.manual() {
+            return Err(Error::ResumeUnavailable);
         }
 
         let original = apply::observation(Some(&object))?;
