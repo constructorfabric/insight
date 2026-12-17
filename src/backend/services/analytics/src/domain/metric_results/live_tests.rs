@@ -19,8 +19,8 @@ use super::view::Bucket;
 use crate::domain::metric_definitions::definition::ValueTransform;
 use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricDefinition,
-    MetricDirection, MetricFormat, MetricInput, MetricInputRole, ObservationSource,
-    RatioDenominatorAggregation,
+    MetricDirection, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
+    ObservationSource, RatioDenominatorAggregation,
 };
 use crate::domain::not_ready::NotReadyReason;
 
@@ -242,6 +242,7 @@ fn disjoint_ratio_metric() -> MetricDefinition {
             },
             scale: 100.0,
             denominator_aggregation: RatioDenominatorAggregation::Sum,
+            missing_numerator: MissingNumerator::Null,
         },
     }
 }

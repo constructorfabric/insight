@@ -691,7 +691,7 @@ mod tests {
     use super::*;
     use crate::domain::metric_definitions::definition::AliasCollapse;
     use crate::domain::metric_definitions::{
-        EvidenceGranularity, EvidencePresentation, RatioDenominatorAggregation,
+        EvidenceGranularity, EvidencePresentation, MissingNumerator, RatioDenominatorAggregation,
     };
     use crate::domain::metric_drilldown::test_support::{
         TEST_PERSON, TEST_TENANT, commit_input, commit_presentation, input, plan, ratio_over,
@@ -836,6 +836,29 @@ mod tests {
     }
 
     #[test]
+    fn a_ratio_drilldown_lists_the_two_sides_and_not_a_ratio_value() {
+        let mut request = ratio_plan(AliasCollapse::Sum, RatioDenominatorAggregation::Sum);
+        let ComputationSpec::Ratio {
+            missing_numerator, ..
+        } = &mut request.plan.definition.spec
+        else {
+            panic!("fixture must be a ratio");
+        };
+        *missing_numerator = MissingNumerator::Zero;
+        let (sql, params) =
+            compile_query(&request).unwrap_or_else(|error| panic!("query must compile: {error}"));
+        assert!(
+            sql.contains("sumIf(collapsed.contribution, collapsed.measure_key = ?) AS numerator")
+        );
+        assert!(sql.contains("AS denominator"));
+        assert!(
+            !sql.contains(" * sumIf"),
+            "drilldown lists the two sides; sumIf yields 0 for a numerator with no rows"
+        );
+        assert_eq!(sql.matches('?').count(), params.len());
+    }
+
+    #[test]
     fn ratio_query_uses_named_inputs() {
         let numerator = input(MetricInputRole::Numerator, "focus_hours");
         let denominator = input(MetricInputRole::Denominator, "work_hours");
@@ -845,6 +868,7 @@ mod tests {
                 denominator: denominator.clone(),
                 scale: 100.0,
                 denominator_aggregation: RatioDenominatorAggregation::Sum,
+                missing_numerator: MissingNumerator::Null,
             },
             vec![
                 EvidenceInput {
@@ -1205,6 +1229,7 @@ mod tests {
                 denominator: denominator.clone(),
                 scale: 1.0,
                 denominator_aggregation,
+                missing_numerator: MissingNumerator::Null,
             },
             vec![
                 EvidenceInput {

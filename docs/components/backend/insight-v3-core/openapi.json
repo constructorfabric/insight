@@ -337,6 +337,16 @@
           "metric_id": {
             "type": "string"
           },
+          "no_value": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NoValue"
+              }
+            ]
+          },
           "source": {
             "$ref": "#/components/schemas/MetricSource"
           },
@@ -412,6 +422,13 @@
           "name"
         ],
         "type": "object"
+      },
+      "NoValue": {
+        "enum": [
+          "zero",
+          "not_applicable"
+        ],
+        "type": "string"
       },
       "NodeShape": {
         "oneOf": [

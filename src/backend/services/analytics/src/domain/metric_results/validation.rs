@@ -831,8 +831,8 @@ mod tests {
     use super::*;
     use crate::domain::metric_definitions::definition::{
         AliasCollapse, ComputationSpec, MetricBase, MetricDefinition, MetricDirection,
-        MetricFormat, MetricInput, MetricInputRole, ObservationRelation, ObservationSource,
-        RatioDenominatorAggregation,
+        MetricFormat, MetricInput, MetricInputRole, MissingNumerator, ObservationRelation,
+        ObservationSource, RatioDenominatorAggregation,
     };
 
     fn shape_request(
@@ -912,6 +912,7 @@ mod tests {
             denominator: fixture_input("tool_use_offered", MetricInputRole::Denominator),
             scale: 100.0,
             denominator_aggregation: RatioDenominatorAggregation::Sum,
+            missing_numerator: MissingNumerator::Null,
         };
         def
     }

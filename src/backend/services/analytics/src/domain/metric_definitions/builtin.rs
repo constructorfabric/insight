@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::metric_definitions::definition::{
     AliasCollapse, EvidenceGranularity, MetricComputation, MetricDirection, MetricFormat,
-    MetricInputRole, RatioDenominatorAggregation, SourceKind, ValueTransform,
+    MetricInputRole, MissingNumerator, RatioDenominatorAggregation, SourceKind, ValueTransform,
 };
 use crate::domain::metric_definitions::evidence_presentation::EvidencePresentation;
 
@@ -54,6 +54,8 @@ pub enum SeedComputation {
         scale: f64,
         #[serde(default)]
         denominator_aggregation: RatioDenominatorAggregation,
+        #[serde(default)]
+        missing_numerator: MissingNumerator,
     },
     Median,
     Percentile {
@@ -94,6 +96,19 @@ impl SeedComputation {
             | Self::Percentile { .. }
             | Self::Stddev
             | Self::DistinctCount => RatioDenominatorAggregation::Sum,
+        }
+    }
+
+    pub fn missing_numerator(self) -> MissingNumerator {
+        match self {
+            Self::Ratio {
+                missing_numerator, ..
+            } => missing_numerator,
+            Self::Sum
+            | Self::Median
+            | Self::Percentile { .. }
+            | Self::Stddev
+            | Self::DistinctCount => MissingNumerator::Null,
         }
     }
 }
@@ -235,9 +250,22 @@ mod tests {
             default.denominator_aggregation(),
             RatioDenominatorAggregation::Sum
         );
+        assert_eq!(default.missing_numerator(), MissingNumerator::Null);
         assert_eq!(
             distinct.denominator_aggregation(),
             RatioDenominatorAggregation::DistinctCount
+        );
+        let zero: SeedComputation =
+            serde_yaml::from_str("!ratio\nscale: 1\nmissing_numerator: zero")
+                .unwrap_or_else(|error| panic!("zero numerator must parse: {error}"));
+        assert_eq!(zero.missing_numerator(), MissingNumerator::Zero);
+        let ignored: SeedComputation =
+            serde_yaml::from_str("!ratio\nscale: 1\nnot_a_setting: zero")
+                .unwrap_or_else(|error| panic!("an unknown key must be ignored: {error}"));
+        assert_eq!(
+            ignored.missing_numerator(),
+            MissingNumerator::Null,
+            "a wrong key must not set the rule"
         );
     }
 

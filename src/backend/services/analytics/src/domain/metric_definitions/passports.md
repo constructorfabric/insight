@@ -796,7 +796,7 @@ is an order statistic instead, and always answers with one that did.
 
 - Source: task (task_metric_observations)
 - Reads: reopened_within_14d, close_events
-- Formula: 100 * (reopened_within_14d / close_events)
+- Formula: 100 * (reopened_within_14d / close_events), missing numerator = 0
 - Shape: percent, lower_is_better
 - Notes: Share of issue closes followed by a reopen within 14 days.
 

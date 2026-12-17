@@ -14,8 +14,8 @@ pub mod validator;
 
 pub use definition::{
     AliasCollapse, CohortSource, ComputationSpec, EvidenceGranularity, EvidenceRelation,
-    MetricDefinition, MetricDirection, MetricFormat, MetricInput, ObservationSource,
-    RatioDenominatorAggregation,
+    MetricDefinition, MetricDirection, MetricFormat, MetricInput, MissingNumerator,
+    ObservationSource, RatioDenominatorAggregation,
 };
 pub use evidence_presentation::{
     EvidenceColumnType, EvidenceDetailColumn, EvidencePresentation, StoredPresentation,

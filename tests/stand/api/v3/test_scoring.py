@@ -129,8 +129,17 @@ def test_the_next_score_uses_a_saved_formula_change(
 
     scored = [row for row in after["people"] if row["scored"]]
     assert scored, after["people"]
-    for person in scored:
-        expected = sum(pillar["level"] * heads[pillar["id"]] for pillar in person["pillars"]) / 100
+    role_id = after["role"]["id"]
+    for row in scored:
+        person = _person(lead_session, row["person_id"], role_id)
+        expected = (
+            sum(
+                pillar["level"] * pillar["share"]
+                for pillar in person["pillars"]
+                if pillar["applicable"] and pillar["share"] is not None
+            )
+            / 100
+        )
         assert abs(person["score"] - expected) <= 1, person
 
     assert _scores(after).keys() == _scores(before).keys()
@@ -171,3 +180,105 @@ def test_a_published_run_lists_roles_and_a_main_role(
     assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
     viewed = detail.json()
     assert viewed["main_role"]["name"] == "IC"
+
+
+def _person(session: PersonaSession, person_id: str, role_id: str) -> dict:
+    detail = session.client.get(SCORING, params={"person": person_id, "role": role_id})
+    assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
+    return detail.json()["person"]
+
+
+def _metrics(person: dict) -> list[dict]:
+    return [metric for pillar in person["pillars"] for metric in pillar["metrics"]]
+
+
+def _metric_key(metric: dict) -> str | None:
+    source = metric.get("source") or {}
+    if source.get("kind") == "builtin":
+        return source.get("metric_key")
+    return None
+
+
+@pytest.mark.reliability
+def test_a_zero_metric_keeps_a_number_and_a_zero_gives_no_percentile(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    _publish(admin_operator_session)
+    page = _ic_page(lead_session)
+    role_id = page["role"]["id"]
+    scored = [row for row in page["people"] if row["scored"]]
+    assert scored, page["people"]
+    saw_zero_rule = False
+    saw_zero_raw = False
+    for row in scored:
+        person = _person(lead_session, row["person_id"], role_id)
+        for metric in _metrics(person):
+            if metric["no_value"] != "zero":
+                continue
+            saw_zero_rule = True
+            assert isinstance(metric["raw"], (int, float)), metric
+            if metric["raw"] == 0 and metric["better"] == "more":
+                saw_zero_raw = True
+                assert metric["percentile"] == 0, metric
+    assert saw_zero_rule, "the default formula has no zero metric"
+    assert saw_zero_raw, "no scored person has a zero on a more-is-better metric"
+
+
+@pytest.mark.reliability
+def test_scoring_shares_sum_to_the_pillar_and_the_score(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    _publish(admin_operator_session)
+    page = _ic_page(lead_session)
+    role_id = page["role"]["id"]
+    scored = [row for row in page["people"] if row["scored"] and not row["no_data"]]
+    assert scored, page["people"]
+    for row in scored:
+        person = _person(lead_session, row["person_id"], role_id)
+        expected = 0.0
+        for pillar in person["pillars"]:
+            scoring = [metric for metric in pillar["metrics"] if metric["applicable"]]
+            for metric in pillar["metrics"]:
+                if metric["applicable"]:
+                    assert metric["share"] is not None, metric
+                else:
+                    assert metric["share"] is None, metric
+            if not pillar["applicable"]:
+                assert pillar["share"] is None, pillar
+                assert scoring == [], pillar
+                continue
+            total = sum(metric["share"] for metric in scoring)
+            assert abs(total - 100) <= 1, pillar
+            assert pillar["share"] is not None, pillar
+            expected += pillar["level"] * pillar["share"]
+        assert abs(person["score"] - expected / 100) <= 1, person
+
+
+@pytest.mark.reliability
+def test_a_closed_task_with_no_reopen_reads_zero(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    _publish(admin_operator_session)
+    page = _ic_page(lead_session)
+    role_id = page["role"]["id"]
+    scored = [row for row in page["people"] if row["scored"]]
+    assert scored, page["people"]
+    saw_zero = False
+    for row in scored:
+        person = _person(lead_session, row["person_id"], role_id)
+        by_key = {_metric_key(metric): metric for metric in _metrics(person)}
+        closed = by_key.get("tasks.closed_task")
+        reopened = by_key.get("tasks.reopen_rate")
+        assert closed is not None and reopened is not None, person["pillars"]
+        closed_raw = closed["raw"]
+        if isinstance(closed_raw, (int, float)) and closed_raw > 0:
+            assert reopened["applicable"] is True, reopened
+            assert reopened["raw"] >= 0, reopened
+            saw_zero = saw_zero or reopened["raw"] == 0
+        else:
+            assert reopened["raw"] is None, reopened
+            assert reopened["applicable"] is False, reopened
+    assert saw_zero, "no scored person closed a task and reopened none"

@@ -2652,6 +2652,7 @@ metrics:
     entity_type: person
     computation: !ratio
       scale: 100.0
+      missing_numerator: zero
     peer_cohort_key: org_unit
     inputs:
       - input_role: numerator

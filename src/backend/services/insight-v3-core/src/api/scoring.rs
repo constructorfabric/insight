@@ -23,14 +23,16 @@ use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
-use crate::domain::scoring::calculate::{PersonReport, Report, view_for};
+use crate::domain::scoring::calculate::{
+    PersonReport, Report, no_value_from_builtin, personal_no_value, view_for,
+};
 use crate::domain::scoring::publish::{
     PlannedRun, PreparedRun, ReportChoice, main_role_id, select_report,
 };
 use crate::domain::scoring::roles::{MainRoleRule, PersonRole};
 use crate::domain::scoring::{
-    ConfigError, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, default_formula,
-    referenced_metrics,
+    ConfigError, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, MetricSource, NoValue,
+    default_formula, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -473,7 +475,6 @@ async fn publish_run(
 
 fn prepare(inputs: &RunInputs, today: chrono::NaiveDate) -> Result<PlannedRun, CanonicalError> {
     let window = &inputs.window;
-
     crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {
         from: window_day("from", &window.from)?,
         to: window_day("to", &window.to)?,
@@ -488,6 +489,7 @@ fn prepare(inputs: &RunInputs, today: chrono::NaiveDate) -> Result<PlannedRun, C
         existing: &inputs.existing,
         on: today,
         run_published: inputs.run_published,
+        rules: &inputs.readings.rules,
     })
     .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))
 }
@@ -562,6 +564,21 @@ struct Cohort {
     roster: Vec<RosterPerson>,
     now: HashMap<Uuid, Vec<InputPerson>>,
     prior: HashMap<Uuid, Vec<InputPerson>>,
+    rules: HashMap<Uuid, HashMap<String, NoValue>>,
+}
+
+struct FactorRead {
+    values: Vec<RawValue>,
+    rules: HashMap<String, NoValue>,
+}
+
+impl FactorRead {
+    fn empty() -> Self {
+        Self {
+            values: Vec::new(),
+            rules: HashMap::new(),
+        }
+    }
 }
 
 async fn cohort(
@@ -575,6 +592,7 @@ async fn cohort(
         .filter_map(|role| role.formula.as_ref().map(|formula| (role.id, formula)))
         .collect();
     if let Some(preset) = state.preset_scores() {
+        let (builtin, personal) = preset_tables(&formulas, &preset.not_applicable);
         return Ok(Cohort {
             roster: preset
                 .now
@@ -586,6 +604,7 @@ async fn cohort(
                 .collect(),
             now: each_role(&formulas, &preset.now),
             prior: each_role(&formulas, &preset.prior),
+            rules: combine_rules(&formulas, &builtin, &personal)?,
         });
     }
 
@@ -604,6 +623,17 @@ async fn cohort(
         .collect();
     let roster = roster_of(&people);
     let ids: Vec<PersonId> = listed.iter().map(|(id, _)| *id).collect();
+    if ids.is_empty() {
+        return Ok(Cohort {
+            roster,
+            now: each_role(&formulas, &[]),
+            prior: each_role(&formulas, &[]),
+            rules: formulas
+                .iter()
+                .map(|(role, _)| (*role, HashMap::new()))
+                .collect(),
+        });
+    }
 
     let now = read_cohort(
         state,
@@ -627,7 +657,12 @@ async fn cohort(
         &window.compare_to,
     )
     .await?;
-    Ok(Cohort { roster, now, prior })
+    Ok(Cohort {
+        roster,
+        rules: now.rules,
+        now: now.now,
+        prior: prior.now,
+    })
 }
 
 fn each_role(
@@ -653,7 +688,7 @@ async fn read_cohort(
     ids: &[PersonId],
     from: &str,
     to: &str,
-) -> Result<HashMap<Uuid, Vec<InputPerson>>, CanonicalError> {
+) -> Result<Cohort, CanonicalError> {
     let mut builtin = HashSet::new();
     let mut personal = HashSet::new();
     for (_, formula) in formulas {
@@ -661,20 +696,27 @@ async fn read_cohort(
         builtin.extend(keys);
         personal.extend(ids);
     }
-    let builtin: Vec<String> = builtin.into_iter().collect();
-    let personal: Vec<String> = personal.into_iter().collect();
-    let mut values = read_builtin(
+    let builtin_keys: Vec<String> = builtin.into_iter().collect();
+    let personal_ids: Vec<String> = personal.into_iter().collect();
+    let builtin = read_builtin(
         state,
         bearer,
-        &builtin,
-        &builtin.iter().cloned().collect(),
+        &builtin_keys,
+        &builtin_keys.iter().cloned().collect(),
         ids,
         from,
         to,
     )
     .await?;
-    values.extend(read_personal(state, caller, &personal, ids, from, to).await?);
-    Ok(assemble_by_role(formulas, roster, &values))
+    let personal = read_personal(state, caller, &personal_ids, ids, from, to).await?;
+    let mut values = builtin.values;
+    values.extend(personal.values);
+    Ok(Cohort {
+        roster: roster.to_vec(),
+        now: assemble_by_role(formulas, roster, &values),
+        prior: HashMap::new(),
+        rules: combine_rules(formulas, &builtin.rules, &personal.rules)?,
+    })
 }
 
 async fn role_fields(
@@ -893,9 +935,9 @@ async fn read_builtin(
     people: &[PersonId],
     from: &str,
     to: &str,
-) -> Result<Vec<RawValue>, CanonicalError> {
+) -> Result<FactorRead, CanonicalError> {
     if keys.is_empty() || people.is_empty() {
-        return Ok(Vec::new());
+        return Ok(FactorRead::empty());
     }
     let base = state.analytics_url();
     if base.is_empty() {
@@ -919,6 +961,7 @@ async fn read_builtin(
         }
     };
     let mut values = Vec::new();
+    let mut rules = HashMap::new();
     let inclusive_to = inclusive_end(to)?;
     for body in factor_requests(keys, people, from, &inclusive_to) {
         let response = http
@@ -960,8 +1003,142 @@ async fn read_builtin(
             .create()
         })?;
         values.extend(rows);
+        let asked = requested_keys(&body);
+        rules.extend(computations_of(&answer, &asked).map_err(|failure| {
+            tracing::error!(
+                metric_key = failure.metric_key,
+                "calculation read of a built-in metric stopped the run"
+            );
+            unread_calculation(&failure.metric_key)
+        })?);
     }
-    Ok(values)
+    Ok(FactorRead { values, rules })
+}
+
+fn requested_keys(body: &Value) -> Vec<String> {
+    body["metrics"]
+        .as_array()
+        .map(|metrics| {
+            metrics
+                .iter()
+                .filter_map(|metric| metric["metric_key"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn computations_of(
+    answer: &Value,
+    keys: &[String],
+) -> Result<HashMap<String, NoValue>, ViewFailure> {
+    let mut rules = HashMap::new();
+    let Some(metrics) = answer.get("metrics").and_then(Value::as_array) else {
+        let Some(key) = keys.first() else {
+            return Ok(rules);
+        };
+        return Err(missing_calculation(key));
+    };
+    for metric in metrics {
+        let Some(key) = metric.get("metric_key").and_then(Value::as_str) else {
+            continue;
+        };
+        if !keys.iter().any(|asked| asked == key) {
+            continue;
+        }
+        let Some(kind) = metric.get("computation").and_then(Value::as_str) else {
+            return Err(missing_calculation(key));
+        };
+        let Some(rule) = no_value_from_builtin(kind) else {
+            return Err(missing_calculation(key));
+        };
+        rules.insert(key.to_owned(), rule);
+    }
+    for key in keys {
+        if !rules.contains_key(key) {
+            return Err(missing_calculation(key));
+        }
+    }
+    Ok(rules)
+}
+
+fn unread_calculation(metric: &str) -> CanonicalError {
+    CanonicalError::internal(format!(
+        "the run cannot read the calculation of metric `{metric}`"
+    ))
+    .create()
+}
+
+fn missing_calculation(key: &str) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "missing_calculation".to_owned(),
+        message: "the calculation is missing".to_owned(),
+    }
+}
+
+fn combine_rules(
+    formulas: &[(Uuid, &Formula)],
+    builtin: &HashMap<String, NoValue>,
+    personal: &HashMap<String, NoValue>,
+) -> Result<HashMap<Uuid, HashMap<String, NoValue>>, CanonicalError> {
+    let mut rules = HashMap::new();
+    for (role, formula) in formulas {
+        let mut resolved = HashMap::new();
+        for pillar in &formula.pillars {
+            for metric in &pillar.metrics {
+                let rule = if let Some(stated) = metric.no_value {
+                    stated
+                } else {
+                    source_rule(metric, builtin, personal)?
+                };
+                resolved.insert(metric.id.clone(), rule);
+            }
+        }
+        rules.insert(*role, resolved);
+    }
+    Ok(rules)
+}
+
+fn source_rule(
+    metric: &crate::domain::scoring::MetricEntry,
+    builtin: &HashMap<String, NoValue>,
+    personal: &HashMap<String, NoValue>,
+) -> Result<NoValue, CanonicalError> {
+    let found = match &metric.source {
+        MetricSource::Builtin { metric_key } => builtin.get(metric_key).copied(),
+        MetricSource::Personal { metric_id } => personal.get(metric_id).copied(),
+    };
+    found.ok_or_else(|| unread_calculation(&metric.label))
+}
+
+fn preset_tables(
+    formulas: &[(Uuid, &Formula)],
+    not_applicable: &HashSet<String>,
+) -> (HashMap<String, NoValue>, HashMap<String, NoValue>) {
+    let rule = |source: &str| {
+        if not_applicable.contains(source) {
+            NoValue::NotApplicable
+        } else {
+            NoValue::Zero
+        }
+    };
+    let mut builtin = HashMap::new();
+    let mut personal = HashMap::new();
+    for (_, formula) in formulas {
+        for pillar in &formula.pillars {
+            for metric in &pillar.metrics {
+                match &metric.source {
+                    MetricSource::Builtin { metric_key } => {
+                        builtin.insert(metric_key.clone(), rule(metric_key));
+                    }
+                    MetricSource::Personal { metric_id } => {
+                        personal.insert(metric_id.clone(), rule(metric_id));
+                    }
+                }
+            }
+        }
+    }
+    (builtin, personal)
 }
 
 fn factor_requests(keys: &[String], people: &[PersonId], from: &str, to: &str) -> Vec<Value> {
@@ -1061,9 +1238,9 @@ async fn read_personal(
     people: &[PersonId],
     from: &str,
     to: &str,
-) -> Result<Vec<RawValue>, CanonicalError> {
+) -> Result<FactorRead, CanonicalError> {
     if ids.is_empty() || people.is_empty() {
-        return Ok(Vec::new());
+        return Ok(FactorRead::empty());
     }
     let parsed: Vec<DefinitionId> = ids
         .iter()
@@ -1088,7 +1265,17 @@ async fn read_personal(
         window,
     };
     let mut values = Vec::new();
+    let mut rules = HashMap::new();
     for metric in &metrics {
+        let (calculation, _) = personal.calculation(metric).await.map_err(|error| {
+            tracing::error!(
+                %error,
+                metric_id = %metric.id,
+                "calculation read of a personal metric stopped the run"
+            );
+            unread_calculation(&metric.id)
+        })?;
+        rules.insert(metric.id.clone(), personal_no_value(calculation));
         let read = personal
             .values(metric, &asked)
             .await
@@ -1104,7 +1291,7 @@ async fn read_personal(
             });
         }
     }
-    Ok(values)
+    Ok(FactorRead { values, rules })
 }
 
 fn score_window(from: &str, to: &str) -> Result<Window, CanonicalError> {
@@ -1398,6 +1585,7 @@ fn detail_json(
             "is_additional": false,
             "pillars": [],
             "change": null,
+            "no_data": false,
         })
     } else {
         person_body(&subject, show_ranks, assignments, catalog, live, selected)
@@ -1440,6 +1628,7 @@ fn unscored_person(roster: &[RosterPerson], person: &str) -> PersonReport {
         rank: None,
         pillars: Vec::new(),
         change: None,
+        no_data: false,
     }
 }
 
@@ -1474,6 +1663,7 @@ fn person_row(
                         "points": pillar.points,
                         "level": pillar.level,
                         "band": pillar.band,
+                        "applicable": pillar.applicable,
                     })
                 })
                 .collect::<Vec<_>>(),
@@ -1491,6 +1681,7 @@ fn person_row(
         "main_role": main_role_json(assignments, &person.id, catalog, live),
         "is_additional": is_additional(assignments, &person.id, role.filter(|_| !all_view)),
         "pillars": pillars,
+        "no_data": person.no_data,
     })
 }
 
@@ -1513,6 +1704,7 @@ fn unscored_row(
         "main_role": main_role_json(assignments, id, catalog, live),
         "is_additional": is_additional(assignments, id, role),
         "pillars": [],
+        "no_data": false,
     })
 }
 
@@ -1563,6 +1755,7 @@ fn main_role_scored(
         "name": role_name(role, catalog),
         "score": found.and_then(|item| item.score),
         "band": found.and_then(|item| item.band.clone()),
+        "no_data": found.is_some_and(|item| item.no_data),
     })
 }
 
@@ -1611,6 +1804,7 @@ fn additional_json(
                 "name": role_name(role, catalog),
                 "score": scored.and_then(|item| item.score),
                 "band": scored.and_then(|item| item.band.clone()),
+                "no_data": scored.is_some_and(|item| item.no_data),
             })
         })
         .collect()
@@ -1633,6 +1827,7 @@ fn person_body(
         "rank": show_ranks.then_some(person.rank).flatten(),
         "main_role": main_role_json(assignments, &person.id, catalog, live),
         "is_additional": is_additional(assignments, &person.id, selected),
+        "no_data": person.no_data,
         "pillars": person.pillars.iter().map(|pillar| json!({
             "id": pillar.id,
             "name": pillar.name,
@@ -1640,16 +1835,21 @@ fn person_body(
             "points": pillar.points,
             "level": pillar.level,
             "band": pillar.band,
+            "applicable": pillar.applicable,
+            "share": pillar.share,
             "metrics": pillar.metrics.iter().map(|metric| json!({
                 "metric_id": metric.id,
                 "label": metric.label,
                 "unit": metric.unit,
                 "raw": metric.raw,
-                "percentile": metric.percentile,
+                "percentile": metric.applicable.then_some(metric.percentile),
                 "median": metric.median,
                 "weight": metric.weight,
                 "better": metric.better,
                 "source": metric.source,
+                "no_value": metric.no_value,
+                "applicable": metric.applicable,
+                "share": metric.share,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "change": person.change,
@@ -1707,6 +1907,10 @@ fn analytics_detail(status: u16, body: &str) -> String {
 }
 
 async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
+    #[cfg(test)]
+    if let Some(token) = state.test_bearer() {
+        return Ok(Bearer::synthetic(token));
+    }
     let Some(service) = state.scoring_service() else {
         tracing::error!("scoring has no service credential, so it cannot read the tenant");
         return Err(CanonicalError::internal(
@@ -1868,6 +2072,7 @@ mod tests {
             Catalog::fixed(Vec::new()),
         )
         .with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![
                 input(MANAGER, 1.0),
                 input(REPORT, 2.0),
@@ -1931,6 +2136,7 @@ mod tests {
             ]
         };
         let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: readings(),
             prior: readings(),
         });
@@ -2060,7 +2266,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             current_config(app.clone()).await["config"]["version"],
-            "2.0"
+            "2.1"
         );
 
         let (status, _) = send(
@@ -2082,7 +2288,7 @@ mod tests {
 
         let read = current_config(app).await;
         assert_eq!(read["version"], 3, "{read}");
-        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
     }
 
     #[tokio::test]
@@ -2113,7 +2319,7 @@ mod tests {
         assert!(run["run_id"].is_string(), "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
         assert_eq!(
             read["config"]["pillars"][0]["id"], "00000000-0000-4000-8000-0000000000d1",
             "{read}"
@@ -2121,11 +2327,11 @@ mod tests {
 
         let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["formula_version"], "2.0", "{list}");
+        assert_eq!(list["formula_version"], "2.1", "{list}");
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        assert_eq!(detail["formula_version"], "2.0", "{detail}");
+        assert_eq!(detail["formula_version"], "2.1", "{detail}");
         assert_eq!(detail["winsor_low"], 5, "{detail}");
         assert_eq!(detail["winsor_high"], 95, "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -2226,7 +2432,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
     }
 
     #[tokio::test]
@@ -2981,6 +3187,7 @@ mod tests {
             ]
         };
         let state = Arc::new(state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: readings(2.0),
             prior: readings(1.0),
         }));
@@ -3045,6 +3252,7 @@ mod tests {
                 .with_scoring_today(day("2026-12-03"))
                 .with_scoring_window_days(30)
                 .with_preset_scores(PresetReadings {
+                    not_applicable: rates(),
                     now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
                     prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
                 }),
@@ -3073,12 +3281,14 @@ mod tests {
     #[tokio::test]
     async fn a_person_new_in_a_later_run_has_no_previous_score() {
         let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
             prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
         });
         let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
         assert!(first.is_ok(), "{first:?}");
         let state = state.with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![
                 engineer(MANAGER, 2.0),
                 engineer(REPORT, 3.0),
@@ -3124,6 +3334,7 @@ mod tests {
             ]
         };
         let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: readings(2.0),
             prior: readings(1.0),
         });
@@ -3182,8 +3393,16 @@ mod tests {
         );
     }
 
+    fn rates() -> std::collections::HashSet<String> {
+        ["git.default_branch_merge_rate", "tasks.reopen_rate"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn readings_of(people: &[&str]) -> PresetReadings {
         PresetReadings {
+            not_applicable: rates(),
             now: people.iter().map(|person| engineer(person, 2.0)).collect(),
             prior: people.iter().map(|person| engineer(person, 1.0)).collect(),
         }
@@ -3709,6 +3928,535 @@ mod tests {
         assert_eq!(rows.map(|rows| rows.len()).ok(), Some(1));
     }
 
+    fn every_metric_not_applicable() -> Value {
+        let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
+            panic!("the default formula encodes");
+        };
+        let Some(pillars) = body["pillars"].as_array_mut() else {
+            panic!("the formula has pillars");
+        };
+        for pillar in pillars {
+            let Some(metrics) = pillar["metrics"].as_array_mut() else {
+                continue;
+            };
+            for metric in metrics {
+                metric["no_value"] = serde_json::json!("not_applicable");
+            }
+        }
+        body
+    }
+
+    fn metric_named<'a>(person: &'a Value, label: &str) -> &'a Value {
+        let Some(pillars) = person["pillars"].as_array() else {
+            panic!("the person has pillars: {person}");
+        };
+        for pillar in pillars {
+            let Some(metrics) = pillar["metrics"].as_array() else {
+                continue;
+            };
+            for metric in metrics {
+                if metric["label"] == label {
+                    return metric;
+                }
+            }
+        }
+        panic!("the person has no metric {label}: {person}");
+    }
+
+    fn strip_score_fields(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("no_data");
+                map.remove("applicable");
+                map.remove("share");
+                map.remove("no_value");
+                for child in map.values_mut() {
+                    strip_score_fields(child);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    strip_score_fields(item);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_with_no_scoring_metric_reads_no_data_on_the_profile_and_the_list() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, saved) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(every_metric_not_applicable()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let (status, config) = send(app.clone(), "GET", "/v1/scoring/config", None).await;
+        assert_eq!(status, StatusCode::OK, "{config}");
+        assert_eq!(
+            config["config"]["pillars"][0]["metrics"][0]["no_value"], "not_applicable",
+            "{config}"
+        );
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+
+        let (status, detail) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let person = &detail["person"];
+        assert_eq!(person["no_data"], true, "{person}");
+        assert_eq!(person["scored"], false, "{person}");
+        assert!(person["score"].is_null(), "{person}");
+        assert!(person["band"].is_null(), "{person}");
+        assert!(person["rank"].is_null(), "{person}");
+        assert!(person["change"].is_null(), "{person}");
+        let Some(pillars) = person["pillars"].as_array() else {
+            panic!("the profile keeps the pillars: {person}");
+        };
+        assert!(!pillars.is_empty());
+        for pillar in pillars {
+            assert_eq!(pillar["applicable"], false, "{pillar}");
+            assert!(pillar["share"].is_null(), "{pillar}");
+            assert_eq!(pillar["points"], 0, "{pillar}");
+        }
+
+        let role = crate::domain::scoring::IC_ROLE_ID;
+        let (status, list) = send(app, "GET", &format!("/v1/scoring?role={role}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["scored"], 0, "{list}");
+        let Some(people) = list["people"].as_array() else {
+            panic!("the list has people: {list}");
+        };
+        let Some(row) = people.iter().find(|row| row["person_id"] == REPORT) else {
+            panic!("the person stays on the list: {list}");
+        };
+        assert_eq!(row["no_data"], true, "{row}");
+        assert!(row["score"].is_null(), "{row}");
+        assert!(row["band"].is_null(), "{row}");
+        assert!(row["rank"].is_null(), "{row}");
+        let Some(columns) = row["pillars"].as_array() else {
+            panic!("the row keeps pillar columns: {row}");
+        };
+        assert!(columns.iter().all(|pillar| pillar["applicable"] == false));
+    }
+
+    #[tokio::test]
+    async fn a_stated_rule_replaces_the_calculation_on_the_next_run() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let Ok(mut formula) = serde_json::to_value(crate::domain::scoring::default_formula())
+        else {
+            panic!("the default formula encodes");
+        };
+        let Some(pillars) = formula["pillars"].as_array_mut() else {
+            panic!("the formula has pillars");
+        };
+        for pillar in pillars.iter_mut() {
+            let Some(metrics) = pillar["metrics"].as_array_mut() else {
+                continue;
+            };
+            for metric in metrics {
+                if metric["label"] == "PR merge rate" {
+                    metric["no_value"] = serde_json::json!("zero");
+                }
+            }
+        }
+        let (status, saved) = send(app.clone(), "PUT", "/v1/scoring/config", Some(formula)).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let metric = metric_named(&detail["person"], "PR merge rate");
+        assert_eq!(metric["no_value"], "zero", "{metric}");
+        assert_eq!(metric["applicable"], true, "{metric}");
+        assert_eq!(metric["raw"], 0.0, "{metric}");
+        assert_eq!(metric["percentile"], 0.0, "{metric}");
+        assert!(metric["share"].as_f64().is_some(), "{metric}");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_no_value_is_refused() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let Ok(mut formula) = serde_json::to_value(crate::domain::scoring::default_formula())
+        else {
+            panic!("the default formula encodes");
+        };
+        formula["pillars"][0]["metrics"][0]["no_value"] = serde_json::json!("maybe");
+
+        let (status, body) = send(app, "PUT", "/v1/scoring/config", Some(formula)).await;
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_stored_run_without_the_new_fields_still_reads() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let current = latest_run(&state).await;
+        let kept = current.document["reports"][0]["report"]["people"][0]["score"].clone();
+        let mut old = current.document.clone();
+        strip_score_fields(&mut old);
+        assert!(
+            old["reports"][0]["report"]["people"][0]
+                .get("no_data")
+                .is_none()
+        );
+        let encoded = crate::store::scoring::EncodedRun::encode(&old)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let inserted = state
+            .scoring()
+            .insert_run("legacy-run", &encoded, MANAGER)
+            .await;
+        assert!(inserted.is_ok(), "{inserted:?}");
+
+        let (status, detail) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["person"]["no_data"], false, "{detail}");
+        assert!(detail["person"]["score"].is_number(), "{detail}");
+        let metric = &detail["person"]["pillars"][0]["metrics"][0];
+        assert!(metric["share"].is_null(), "{metric}");
+        assert_eq!(metric["applicable"], true, "{metric}");
+        assert_eq!(metric["no_value"], "zero", "{metric}");
+        assert!(kept.is_number() || kept.is_null());
+
+        let role = crate::domain::scoring::IC_ROLE_ID;
+        let (status, list) = send(app, "GET", &format!("/v1/scoring?role={role}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let Some(people) = list["people"].as_array() else {
+            panic!("the list has people: {list}");
+        };
+        assert!(!people.is_empty(), "{list}");
+        for row in people {
+            assert_eq!(row["no_data"], false, "{row}");
+            let Some(pillars) = row["pillars"].as_array() else {
+                panic!("the row has pillars: {row}");
+            };
+            assert!(!pillars.is_empty(), "{row}");
+            for pillar in pillars {
+                assert_eq!(pillar["applicable"], true, "{pillar}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_night_run_uses_the_calculation_rule_with_no_manual_edit() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let person = &detail["person"];
+        assert_eq!(person["no_data"], false, "{person}");
+        assert_eq!(person["scored"], true, "{person}");
+        assert!(person["score"].is_number(), "{person}");
+        let closed = metric_named(person, "Tasks closed");
+        assert_eq!(closed["no_value"], "zero", "{closed}");
+        assert_eq!(closed["raw"], 0.0, "{closed}");
+        assert_eq!(closed["percentile"], 0.0, "{closed}");
+        assert_eq!(closed["applicable"], true, "{closed}");
+        assert_eq!(closed["median"], 0.0, "{closed}");
+        let rate = metric_named(person, "PR merge rate");
+        assert_eq!(rate["no_value"], "not_applicable", "{rate}");
+        assert_eq!(rate["applicable"], false, "{rate}");
+        assert!(rate["raw"].is_null(), "{rate}");
+        assert!(rate["share"].is_null(), "{rate}");
+        assert!(rate["percentile"].is_null(), "{rate}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_directory_publishes_the_night_run() {
+        let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
+        let state = Arc::new(
+            AppState::new(
+                MetricRunner::new(
+                    insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                        "http://clickhouse.invalid",
+                        "insight",
+                    )),
+                    People::new("identity"),
+                ),
+                Arc::new(MemoryDefinitions::new()),
+                ChatClient::keyless(),
+                IdentityClient::admin(manager).with_administrators(&[]),
+                crate::api::Datasets::offline("http://offline.invalid"),
+                Catalog::fixed(Vec::new()),
+            )
+            .with_test_bearer("Bearer test-token"),
+        );
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let stored = latest_run(&state).await;
+        let Some(reports) = stored.document["reports"].as_array() else {
+            panic!("the run has reports: {}", stored.document);
+        };
+        assert!(!reports.is_empty(), "{}", stored.document);
+        for report in reports {
+            let people = report["report"]["people"].as_array();
+            assert_eq!(people.map(Vec::len), Some(0), "{report}");
+        }
+    }
+
+    #[test]
+    fn a_personal_count_is_zero_and_a_personal_average_or_ratio_is_not_applicable() {
+        use crate::domain::personal::Calculation;
+        use crate::domain::scoring::NoValue;
+
+        assert_eq!(super::personal_no_value(Calculation::Count), NoValue::Zero);
+        assert_eq!(super::personal_no_value(Calculation::Sum), NoValue::Zero);
+        assert_eq!(
+            super::personal_no_value(Calculation::CountDistinct),
+            NoValue::Zero
+        );
+        assert_eq!(
+            super::personal_no_value(Calculation::Avg),
+            NoValue::NotApplicable
+        );
+        assert_eq!(
+            super::personal_no_value(Calculation::Ratio),
+            NoValue::NotApplicable
+        );
+        assert_eq!(
+            super::personal_no_value(Calculation::Percent),
+            NoValue::NotApplicable
+        );
+    }
+
+    #[tokio::test]
+    async fn a_night_run_reads_the_calculation_from_analytics() {
+        let url = serve_analytics(true).await;
+        let state = Arc::new(live_scores(url));
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let closed = metric_named(&detail["person"], "Tasks closed");
+        assert_eq!(closed["no_value"], "zero", "{closed}");
+        assert_eq!(closed["raw"], 0.0, "{closed}");
+        assert_eq!(closed["applicable"], true, "{closed}");
+        let rate = metric_named(&detail["person"], "PR merge rate");
+        assert_eq!(rate["no_value"], "not_applicable", "{rate}");
+        assert_eq!(rate["applicable"], false, "{rate}");
+        assert!(rate["raw"].is_null(), "{rate}");
+    }
+
+    #[tokio::test]
+    async fn a_night_run_stops_when_analytics_omits_the_calculation() {
+        let url = serve_analytics(false).await;
+        let state = live_scores(url);
+        let Err(error) = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await
+        else {
+            panic!("a missing calculation stops the run");
+        };
+        let text = format!("{error:?}");
+        assert_eq!(error.status_code(), 500, "{text}");
+        assert!(
+            text.contains("tasks.closed_task") || text.contains("cannot read the calculation"),
+            "{text}"
+        );
+    }
+
+    async fn serve_analytics(include_computation: bool) -> String {
+        use axum::routing::post;
+        use tokio::net::TcpListener;
+
+        let app = axum::Router::new().route(
+            "/v1/metric-results",
+            post(move |axum::Json(body): axum::Json<Value>| async move {
+                let metrics = body
+                    .get("metrics")
+                    .and_then(Value::as_array)
+                    .map(|metrics| {
+                        metrics
+                            .iter()
+                            .filter_map(|metric| {
+                                let key = metric.get("metric_key")?.as_str()?;
+                                let kind = if key == "git.default_branch_merge_rate"
+                                    || key == "tasks.reopen_rate"
+                                {
+                                    "ratio"
+                                } else {
+                                    "sum"
+                                };
+                                let mut row = serde_json::json!({
+                                    "metric_key": key,
+                                    "views": [{ "view": "period", "values": [] }],
+                                });
+                                if include_computation {
+                                    row["computation"] = serde_json::json!(kind);
+                                }
+                                Some(row)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                axum::Json(serde_json::json!({ "metrics": metrics }))
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the analytics stand-in listens: {error}"));
+        let port = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the analytics stand-in has a port: {error}"))
+            .port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    fn live_scores(analytics: String) -> AppState {
+        let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
+        let report = Uuid::parse_str(REPORT).unwrap_or(Uuid::nil());
+        AppState::new(
+            MetricRunner::new(
+                insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                    "http://clickhouse.invalid",
+                    "insight",
+                )),
+                People::new("identity"),
+            ),
+            Arc::new(MemoryDefinitions::new()),
+            ChatClient::keyless(),
+            IdentityClient::admin(manager)
+                .with_administrators(&[report])
+                .with_names(&[(report, "Bea Report")])
+                .with_reports(true),
+            crate::api::Datasets::offline("http://offline.invalid"),
+            Catalog::fixed(Vec::new()),
+        )
+        .with_analytics_url(analytics)
+        .with_test_bearer("Bearer test-token")
+    }
+
+    #[tokio::test]
+    async fn a_personal_metric_whose_calculation_cannot_be_read_names_the_metric() {
+        use crate::domain::access::{Grantee, Level};
+        use crate::domain::definition::{
+            DefinitionId, DefinitionKind, DefinitionLabel, Definitions as _,
+        };
+        use crate::domain::personal::{
+            Direction, MetricFormat, PersonalSettings, PersonalSettingsStore as _,
+        };
+        use crate::domain::sharing::{Grants as _, Shared};
+
+        let metric_id = "broken-lines";
+        let definitions = Arc::new(MemoryDefinitions::new());
+        let id =
+            DefinitionId::parse(metric_id).unwrap_or_else(|error| panic!("the id parses: {error}"));
+        let label = DefinitionLabel::parse("Broken lines")
+            .unwrap_or_else(|error| panic!("the label parses: {error}"));
+        definitions
+            .create(DefinitionKind::Metric, &id, &label, &serde_json::json!({}))
+            .await
+            .unwrap_or_else(|error| panic!("the metric is stored: {error}"));
+        let settings = PersonalSettings {
+            person_field: "author".to_owned(),
+            value_field: "lines".to_owned(),
+            unit: None,
+            format: MetricFormat::Number,
+            direction: Direction::HigherIsBetter,
+            description: "Lines".to_owned(),
+            record_columns: None,
+        };
+        assert!(
+            definitions
+                .set_personal(&id, Some(&settings))
+                .await
+                .unwrap_or_else(|error| panic!("the settings are stored: {error}")),
+        );
+        let by = PersonId::parse(MANAGER).unwrap_or_else(|| panic!("the manager id parses"));
+        definitions
+            .grant(Shared::Metric(&id), Grantee::Everyone, Level::Viewer, by)
+            .await
+            .unwrap_or_else(|error| panic!("the grant is stored: {error}"));
+
+        let state = AppState::new(
+            MetricRunner::new(
+                insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                    "http://clickhouse.invalid",
+                    "insight",
+                )),
+                People::new("identity"),
+            ),
+            definitions,
+            ChatClient::keyless(),
+            IdentityClient::admin(Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil())),
+            crate::api::Datasets::offline("http://offline.invalid"),
+            Catalog::fixed(Vec::new()),
+        );
+        let person = PersonId::parse(REPORT).unwrap_or_else(|| panic!("the report id parses"));
+        let Err(error) = super::read_personal(
+            &state,
+            &Caller::administrator(by),
+            &[metric_id.to_owned()],
+            &[person],
+            "2026-09-01",
+            "2026-12-01",
+        )
+        .await
+        else {
+            panic!("a personal metric with no calculation refuses the run");
+        };
+        let text = format!("{error:?}");
+        assert!(
+            text.contains(metric_id),
+            "the error names the metric: {text}"
+        );
+    }
+
+    #[test]
+    fn a_metric_with_no_calculation_refuses_the_read_and_names_the_metric() {
+        let missing = serde_json::json!({
+            "metrics": [{ "metric_key": "tasks.closed_task", "views": [] }]
+        });
+        let Err(failure) = super::computations_of(&missing, &["tasks.closed_task".to_owned()])
+        else {
+            panic!("a missing calculation refuses the read");
+        };
+        assert_eq!(failure.metric_key, "tasks.closed_task");
+
+        let unknown = serde_json::json!({
+            "metrics": [{ "metric_key": "tasks.closed_task", "computation": "maybe" }]
+        });
+        let Err(failure) = super::computations_of(&unknown, &["tasks.closed_task".to_owned()])
+        else {
+            panic!("an unknown calculation refuses the read");
+        };
+        assert_eq!(failure.metric_key, "tasks.closed_task");
+    }
+
     fn member_state(identity: IdentityClient) -> AppState {
         AppState::new(
             MetricRunner::new(
@@ -3725,6 +4473,7 @@ mod tests {
             Catalog::fixed(Vec::new()),
         )
         .with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![input(MANAGER, 1.0), input(REPORT, 2.0)],
             prior: Vec::new(),
         })

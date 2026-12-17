@@ -77,6 +77,8 @@ pub(crate) struct MetricEntry {
     pub(crate) unit: Option<String>,
     pub(crate) weight: u16,
     pub(crate) better: Better,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) no_value: Option<NoValue>,
     pub(crate) source: MetricSource,
 }
 
@@ -85,6 +87,16 @@ pub(crate) struct MetricEntry {
 pub(crate) enum Better {
     More,
     Less,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NoValue {
+    #[default]
+    Zero,
+    NotApplicable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -98,6 +110,7 @@ pub(crate) enum MetricSource {
 pub(crate) struct PresetReadings {
     pub(crate) now: Vec<InputPerson>,
     pub(crate) prior: Vec<InputPerson>,
+    pub(crate) not_applicable: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

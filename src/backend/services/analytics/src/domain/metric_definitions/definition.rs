@@ -264,6 +264,7 @@ pub enum ComputationSpec {
         denominator: MetricInput,
         scale: f64,
         denominator_aggregation: RatioDenominatorAggregation,
+        missing_numerator: MissingNumerator,
     },
     Median {
         value: MetricInput,
@@ -286,6 +287,31 @@ pub enum RatioDenominatorAggregation {
     #[default]
     Sum,
     DistinctCount,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingNumerator {
+    #[default]
+    Null,
+    Zero,
+}
+
+impl MissingNumerator {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::Zero => "zero",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "null" => Some(Self::Null),
+            "zero" => Some(Self::Zero),
+            _ => None,
+        }
+    }
 }
 
 impl RatioDenominatorAggregation {

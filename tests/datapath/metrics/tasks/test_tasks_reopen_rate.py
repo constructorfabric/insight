@@ -3,8 +3,9 @@
 Bronze: Jira closed issues, their status-change history (close/reopen chains) and
 users; BambooHR employees give the Engineering cohort. Silver derives one close or
 reopen event per transition. Gold serves 100 * reopens / closes per person, gated
-to at least 5 closes. A member with closes but no reopens rates NULL and leaves
-the pool; a pool of four is below the peer minimum, so every percentile is withheld.
+to at least 5 closes. A member with closes and no reopens rates 0 and stays in the
+pool, so the pool has 5 people and the peer view reports quartiles. A member with
+no closes still has no value.
 """
 
 from __future__ import annotations
@@ -17,19 +18,22 @@ pytestmark = [pytest.mark.fixture, pytest.mark.shared_dataset]
 
 SPEC = "tasks_reopen_rate"
 
+ALICE = "alice@example.com"
+BOB = "bob@example.com"
 ERIN = "erin@example.com"
 
 
 def test_tasks_reopen_rate(spec: SpecRun) -> None:
-    """Erin's five-close chain rates 80; the four-person pool reports n but no percentiles.
-    Per day a reopened close rates 100, the close never undone rates null over the close it
-    still counts, and a day with no close counts nothing at all."""
+    """Alice's five closes and no reopen rate 0, and she stays in the pool of 5.
+    Erin rates 80. The pool meets the peer minimum, so quartiles are 20, 40 and 60.
+    Per day a reopened close rates 100, a close with no reopen rates 0, and a day
+    with no close counts nothing at all."""
     r = spec.call(
         {
             "url": "/v1/metric-results",
             "method": "POST",
             "body": {
-                "entity": {"type": "person", "ids": [ERIN]},
+                "entity": {"type": "person", "ids": [ALICE, BOB, ERIN]},
                 "period": {"from": "2026-03-20", "to": "2026-03-31"},
                 "metrics": [
                     {
@@ -46,9 +50,11 @@ def test_tasks_reopen_rate(spec: SpecRun) -> None:
     )
     assert r.status == 200
 
+    r.row("tasks.reopen_rate", "period", entity_id=ALICE).equals(value=0)
+    r.row("tasks.reopen_rate", "period", entity_id=BOB).equals(value=20)
     r.row("tasks.reopen_rate", "period", entity_id=ERIN).equals(value=80)
     r.row("tasks.reopen_rate", "peer", entity_id=ERIN).equals(
-        target_value=80, p25=None, median=None, p75=None, min=None, max=None, n=4
+        target_value=80, p25=20, median=40, p75=60, min=0, max=80, n=5
     )
     # ROE-1 closes on the odd days 03-21..03-29 and reopens on the even ones between,
     # so the last close is the one never undone and 03-30 holds no close at all.
@@ -56,8 +62,9 @@ def test_tasks_reopen_rate(spec: SpecRun) -> None:
     assert one(points, bucket_start="2026-03-21")["value"] == approx(100.0)
 
     undone = one(points, bucket_start="2026-03-29")
-    assert undone["value"] is None, f"a rate over no reopens is null, not zero: {undone!r}"
+    assert undone["value"] == approx(0.0), f"a close with no reopen rates 0: {undone!r}"
     assert undone["denominator"] == approx(1.0), f"the close it counted is gone: {undone!r}"
+    assert undone["numerator"] == approx(0.0), f"the missing numerator is 0: {undone!r}"
 
     quiet = one(points, bucket_start="2026-03-30")
     assert quiet["value"] is None and "denominator" not in quiet, (
