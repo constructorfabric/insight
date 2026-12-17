@@ -717,6 +717,11 @@ async fn the_failed_sync_of_a_listed_instance_shows_behind_many_other_instances(
         tenant_id: TENANT.to_owned(),
         source_id: SOURCE.to_owned(),
     };
+    let unlisted = InstanceKey {
+        connector: "example-000".to_owned(),
+        ..key.clone()
+    };
     assert_eq!(finished.get(&key), Some(&SyncStatus::Failed));
+    assert_eq!(finished.get(&unlisted), None);
     truncate(&ch).await;
 }

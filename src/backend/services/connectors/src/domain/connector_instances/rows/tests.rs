@@ -5,7 +5,7 @@ use kube::api::DynamicObject;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Facts, InstanceStatus, rows, statuses};
+use super::{Facts, InstanceStatus, rows, statuses, sync_parts};
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
 use crate::domain::connector_health::{
     ConnectorSummary, InstanceKey, RunOutcome, RunResult, SyncStatus,
@@ -14,7 +14,7 @@ use crate::domain::connector_instances::dto::ConnectorInstance;
 use crate::domain::connector_instances::store::Stored;
 use crate::domain::connector_instances::{Fields, ManagedBy, Revision, StoredData};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
-use crate::domain::connector_status::{Action, Decision, PauseCause, Status};
+use crate::domain::connector_status::{Action, Decision, Failure, PauseCause, Status};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -527,6 +527,59 @@ fn a_bundled_connector_reads_its_own_sync_job() -> R {
             },
             actions: vec![Action::Pause],
         })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bundled_connector_reads_only_its_own_finished_sync() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let mut given = Given {
+        health: vec![
+            summary(owner, "zoom", "zoom-main", true),
+            summary(owner, "zoom-joined", "zoom-main", true),
+        ],
+        ..Given::default()
+    };
+    given
+        .finished
+        .insert(key(owner, "zoom", "zoom-main"), SyncStatus::Failed);
+    given.finished.insert(
+        key(owner, "zoom-joined", "zoom-main"),
+        SyncStatus::Succeeded,
+    );
+
+    let statuses = statuses(&catalog, owner, Vec::new(), &facts(&given)?);
+    let status_of = |connector| decision_of(&statuses, connector).map(|decision| decision.status);
+
+    assert_eq!(status_of("zoom-joined"), Some(Status::Working));
+    assert_eq!(
+        status_of("zoom"),
+        Some(Status::Failing {
+            reason: "The last sync of Zoom failed.".to_owned(),
+            of: Failure::Sync,
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn the_finished_syncs_are_read_for_each_bundled_connector_too() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let stored = [github(&catalog, "github-example", TOKEN)?];
+    let health = [summary(owner, "zoom", "zoom-main", true)];
+
+    let keys = sync_parts(&catalog, &stored, &health);
+
+    assert_eq!(
+        keys,
+        [
+            ("github", "github-example"),
+            ("zoom", "zoom-main"),
+            ("zoom-joined", "zoom-main"),
+        ]
     );
     Ok(())
 }
