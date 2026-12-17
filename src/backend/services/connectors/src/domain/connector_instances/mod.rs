@@ -8,7 +8,7 @@ mod rows;
 pub(crate) mod store;
 
 use chrono::Utc;
-use futures_util::TryFutureExt;
+use futures_util::{FutureExt, TryFutureExt};
 use insight_clickhouse::Scoped;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use tokio::sync::Semaphore;
@@ -46,10 +46,6 @@ pub(crate) enum Error {
     Store(StoreError),
     #[error(transparent)]
     Ledger(#[from] insight_clickhouse::Error),
-    #[error(transparent)]
-    Runs(#[from] reconcile_run::RunError),
-    #[error(transparent)]
-    CronWorkflows(#[from] cluster::Error),
 }
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -103,8 +99,8 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
     let store = caller.store.ok_or(Error::Unavailable)?;
     let (stored, runs, cron_workflows, health) = tokio::try_join!(
         store.list(caller.tenant).map_err(Error::from),
-        reconcile_run::instances_with_runs(caller.cluster, caller.tenant).map_err(Error::from),
-        sync_cron_workflows(caller),
+        reconcile_runs(caller).map(Ok),
+        sync_cron_workflows(caller).map(Ok),
         read_health(caller.ledger).map_err(Error::from),
     )?;
     let revisions: Vec<&str> = stored
@@ -123,12 +119,33 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
     ))
 }
 
-async fn sync_cron_workflows(caller: &Caller<'_>) -> Result<Vec<ObjectMeta>, Error> {
+async fn reconcile_runs(caller: &Caller<'_>) -> Vec<Instance> {
+    let listed = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await;
+    or_no_signal(listed, "Workflow", caller.tenant)
+}
+
+async fn sync_cron_workflows(caller: &Caller<'_>) -> Vec<ObjectMeta> {
     let tenant = format!("{}={}", reconcile_run::TENANT_LABEL, caller.tenant);
     match caller.cluster.list_sync_metadata(&tenant).await {
-        Err(cluster::Error::Disabled) => Ok(Vec::new()),
-        listed => Ok(listed?),
+        Err(cluster::Error::Disabled) => Vec::new(),
+        listed => or_no_signal(listed, "CronWorkflow", caller.tenant),
     }
+}
+
+fn or_no_signal<T>(
+    listed: Result<Vec<T>, impl std::fmt::Display>,
+    list: &str,
+    tenant: Tenant,
+) -> Vec<T> {
+    listed.unwrap_or_else(|error| {
+        tracing::warn!(
+            list,
+            %tenant,
+            %error,
+            "Argo list for the connector instance list did not complete. The list shows its rows without the signals of this list."
+        );
+        Vec::new()
+    })
 }
 
 pub(crate) async fn get(

@@ -432,14 +432,6 @@ fn domain_error(error: Error) -> CanonicalError {
             tracing::error!(%error, "Connector Secret store request did not complete.");
             unavailable()
         }
-        Error::Runs(error) => {
-            tracing::error!(%error, "Reconcile run list for the instance list did not complete.");
-            unavailable()
-        }
-        Error::CronWorkflows(error) => {
-            tracing::error!(%error, "Sync CronWorkflow list for the instance list did not complete.");
-            unavailable()
-        }
         Error::Ledger(error) => {
             if let Some(refusal) = super::error::quota_refusal("connector instances", &error) {
                 return refusal;
