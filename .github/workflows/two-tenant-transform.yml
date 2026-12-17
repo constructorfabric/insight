@@ -6,65 +6,69 @@ on:
     paths:
       - src/ingestion/connectors/ai/**
       - src/ingestion/connectors/collaboration/**
-      - src/ingestion/connectors/hr-directory/bamboohr/**
-      - src/ingestion/connectors/wiki/**
+      - src/ingestion/connectors/dev-portal/compass/**
+      - src/ingestion/connectors/git/**
+      - src/ingestion/connectors/hr-directory/**
+      - src/ingestion/connectors/quality/allure/**
       - src/ingestion/connectors/task-tracking/jira/connector.yaml
-      - src/ingestion/silver/ai/**
-      - src/ingestion/silver/collaboration/**
-      - src/ingestion/silver/hr/**
-      - src/ingestion/silver/wiki/**
-      - src/ingestion/gold/ai_metric_evidence.sql
-      - src/ingestion/gold/ai_metric_observations.sql
-      - src/ingestion/gold/ai_cost_metric_evidence.sql
-      - src/ingestion/gold/ai_cost_metric_observations.sql
-      - src/ingestion/gold/collab_metric_evidence.sql
-      - src/ingestion/gold/collab_metric_observations.sql
-      - src/ingestion/gold/wiki_metric_evidence.sql
-      - src/ingestion/gold/wiki_metric_observations.sql
-      - src/ingestion/dbt/identity/seed_identity_inputs_from_cursor.sql
+      - src/ingestion/connectors/wiki/**
+      - src/ingestion/dbt/dbt_project.yml
+      - src/ingestion/dbt/identity/**
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
-      - src/ingestion/dbt/tests/collaboration/transform/**
-      - src/ingestion/dbt/tests/wiki/transform/**
-      - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/bronze.py
-      - src/ingestion/dbt/dbt_project.yml
+      - src/ingestion/dbt/tests/collaboration/transform/**
+      - src/ingestion/dbt/tests/git/transform/**
+      - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/transform/**
+      - src/ingestion/dbt/tests/two_tenants.py
+      - src/ingestion/dbt/tests/wiki/transform/**
+      - src/ingestion/gold/**
       - src/ingestion/scripts/bootstrap-db/**
       - src/ingestion/scripts/dbt_profiles.py
-      - .github/workflows/two-tenant-transform.yml
+      - src/ingestion/silver/_shared/**
+      - src/ingestion/silver/ai/**
+      - src/ingestion/silver/collaboration/**
+      - src/ingestion/silver/git/**
+      - src/ingestion/silver/hr/**
+      - src/ingestion/silver/task-tracking/**
+      - src/ingestion/silver/wiki/**
       - .github/workflows/scripts/start-clickhouse.sh
+      - .github/workflows/two-tenant-transform.yml
   push:
     branches: [main]
     paths:
       - src/ingestion/connectors/ai/**
       - src/ingestion/connectors/collaboration/**
-      - src/ingestion/connectors/hr-directory/bamboohr/**
-      - src/ingestion/connectors/wiki/**
+      - src/ingestion/connectors/dev-portal/compass/**
+      - src/ingestion/connectors/git/**
+      - src/ingestion/connectors/hr-directory/**
+      - src/ingestion/connectors/quality/allure/**
       - src/ingestion/connectors/task-tracking/jira/connector.yaml
-      - src/ingestion/silver/ai/**
-      - src/ingestion/silver/collaboration/**
-      - src/ingestion/silver/hr/**
-      - src/ingestion/silver/wiki/**
-      - src/ingestion/gold/ai_metric_evidence.sql
-      - src/ingestion/gold/ai_metric_observations.sql
-      - src/ingestion/gold/ai_cost_metric_evidence.sql
-      - src/ingestion/gold/ai_cost_metric_observations.sql
-      - src/ingestion/gold/collab_metric_evidence.sql
-      - src/ingestion/gold/collab_metric_observations.sql
-      - src/ingestion/gold/wiki_metric_evidence.sql
-      - src/ingestion/gold/wiki_metric_observations.sql
-      - src/ingestion/dbt/identity/seed_identity_inputs_from_cursor.sql
+      - src/ingestion/connectors/wiki/**
+      - src/ingestion/dbt/dbt_project.yml
+      - src/ingestion/dbt/identity/**
       - src/ingestion/dbt/macros/**
       - src/ingestion/dbt/tests/ai/transform/**
-      - src/ingestion/dbt/tests/collaboration/transform/**
-      - src/ingestion/dbt/tests/wiki/transform/**
-      - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/bronze.py
-      - src/ingestion/dbt/dbt_project.yml
+      - src/ingestion/dbt/tests/collaboration/transform/**
+      - src/ingestion/dbt/tests/git/transform/**
+      - src/ingestion/dbt/tests/hr/transform/**
+      - src/ingestion/dbt/tests/quality/transform/**
+      - src/ingestion/dbt/tests/two_tenants.py
+      - src/ingestion/dbt/tests/wiki/transform/**
+      - src/ingestion/gold/**
       - src/ingestion/scripts/bootstrap-db/**
       - src/ingestion/scripts/dbt_profiles.py
-      - .github/workflows/two-tenant-transform.yml
+      - src/ingestion/silver/_shared/**
+      - src/ingestion/silver/ai/**
+      - src/ingestion/silver/collaboration/**
+      - src/ingestion/silver/git/**
+      - src/ingestion/silver/hr/**
+      - src/ingestion/silver/task-tracking/**
+      - src/ingestion/silver/wiki/**
       - .github/workflows/scripts/start-clickhouse.sh
+      - .github/workflows/two-tenant-transform.yml
   workflow_dispatch:
 
 concurrency:
@@ -82,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [ai, collaboration, wiki]
+        suite: [ai, collaboration, git, hr, quality, wiki]
     env:
       CLICKHOUSE_CONTAINER: two-tenant-transform-clickhouse
       CLICKHOUSE_USER: insight
