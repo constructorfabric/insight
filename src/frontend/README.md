@@ -141,7 +141,7 @@ nav:
     - "zone:directions/dir:dev/lens:git-output"
     - "zone:person/section:git_output"
   planned:
-    - "zone:manage/item:config"
+    - "zone:manage/item:platform-usage"
     - "zone:custom/item:alerts"
 ```
 

@@ -212,17 +212,6 @@ describe("Home pane", () => {
     pane();
     expect(screen.queryByText("My dashboards")).toBeNull();
   });
-
-  it("shows Starter dashboards as planned only with planned sections on", () => {
-    mocks.isAdmin = true;
-    const { unmount } = pane();
-    expect(screen.queryByText("Starter dashboards")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(buttonFor("Starter dashboards")).toHaveAttribute("aria-disabled", "true");
-  });
 });
 
 describe("Explore pane", () => {
@@ -598,17 +587,6 @@ describe("Manage pane", () => {
     pane();
     expect(screen.getByText(/Platform usage/i)).toBeInTheDocument();
   });
-
-  it("shows Access as planned only with planned sections on", () => {
-    inZone("manage");
-    const { unmount } = pane();
-    expect(screen.queryByText("Access")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(buttonFor("Access")).toHaveAttribute("aria-disabled", "true");
-  });
 });
 
 describe("Reports pane", () => {
@@ -616,15 +594,6 @@ describe("Reports pane", () => {
     inZone("reports");
     pane();
     expect(buttonFor("Report builder")).toHaveAttribute("data-active");
-  });
-
-  it("lists what is planned and opens none of it", () => {
-    inZone("reports");
-    mocks.showPlanned = true;
-    pane();
-    for (const label of ["Snapshots", "Export PDF / HTML", "Templates"]) {
-      expect(buttonFor(label)).toHaveAttribute("aria-disabled", "true");
-    }
   });
 });
 
@@ -707,18 +676,6 @@ describe("Dashboards pane", () => {
     pane();
     await screen.findByText("14");
     expect(screen.queryByText("delivery")).toBeNull();
-  });
-
-  it("shows the planned browse filter only with planned sections on", () => {
-    inZone("custom");
-    const { unmount } = pane();
-    expect(screen.queryByText("Starred")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(buttonFor("Starred")).toHaveAttribute("aria-disabled", "true");
-    expect(buttonFor("Starter")).toHaveAttribute("aria-disabled", "true");
   });
 });
 

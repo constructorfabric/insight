@@ -72,7 +72,7 @@ Or, for a team:
 2. **Worth a look**: collapsible rows, one per metric, with people count.
 3. **By direction**: one card per direction.
 
-Each theme in the pane reads the same subject as Home. Pane: At a glance, By direction, Worth a look; Dashboards group: My dashboards with count, Starter dashboards (planned).
+Each theme in the pane reads the same subject as Home. Pane: At a glance, By direction, Worth a look; Dashboards group: My dashboards with count.
 
 ## Dashboards
 
@@ -80,7 +80,7 @@ Open to every signed-in person; each sees only what the services return for them
 
 ### Pane
 
-- **Browse**: All, My dashboards, Shared with me, Starred (planned), Starter (planned); counts.
+- **Browse**: All, My dashboards, Shared with me; counts.
 - **Folders**: one row per folder, Unfiled, New folder. No counts.
 - **Catalogue**: Metrics, Widgets, Datasets, Alerts.
 - **Pinned**: viewer's pins.
@@ -148,13 +148,12 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
 ## Reports
 
 - Report builder: metrics by family; people or organisation grain; time granularity the period supports; preview; download CSV / Excel; cancel. Cannot run → says why.
-- Snapshots, PDF / HTML export, Templates: planned.
 
 ## Manage
 
-- **Data**: Connectors, Data exclusions, Org snapshots.
-- **People & access**: Identities · roles & taxonomy, Access, Group management.
-- **Platform**: Ingestion, AI assistant config, What's new, Platform usage, MCP servers, Config & setup, Scorecard management.
+- **Data**: Connectors.
+- **People & access**: Identities · roles & taxonomy.
+- **Platform**: Ingestion, AI assistant config, What's new, Platform usage.
 - Items shown only to people who may use them.
 - Connectors: per connector: state, last sync, records reported, recent syncs. Never read ≠ read with nothing recorded.
 - Ingestion: row arrival rate, overall and per connector.
@@ -199,9 +198,8 @@ Every page and every independently loaded section distinguishes:
 
 ## Not yet
 
-- Starred, Starter: no backend; shown as planned.
 - Period control: the rules above are the target. Today the portal resolves presets in local time and ends rolling ranges yesterday, and the services have no Last 90 days token. The services add the token and the UTC rules first; the portal switches to them when it ships the control, and until then does not offer Last 90 days.
 - Chart visuals (line style, legends, widget header actions): separate work.
 - Four colour pairs below contrast guidance (muted text on pane and rail; input borders): designer.
-- Planned: Export snapshot, Schedule report; Reports Snapshots, PDF / HTML export, Templates; Manage Access, Data exclusions, Org snapshots, Group management, MCP servers, Config & setup, Scorecard management.
+- Planned: Export snapshot, Schedule report.
 - Per-installation language, date, number, currency, time zone. This release: English, UTC days.

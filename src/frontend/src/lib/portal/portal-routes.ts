@@ -26,26 +26,16 @@ const AI_DEFAULT = "overview";
 
 export const REPORT_VIEWS: SlugTable = [
   ["builder", "report-builder"],
-  ["snapshots", "snapshots"],
-  ["export", "export"],
-  ["templates", "templates"],
 ];
 
 export const MANAGE_SURFACES: SlugTable = [
   ["connectors", "connector-health"],
-  ["exclusions", "exclusions"],
-  ["snapshots", "snapshots"],
   ["identities", "identities"],
   ["api-tokens", "api-tokens"],
-  ["access", "access"],
-  ["groups", "group-mgmt"],
   ["ingestion", "ingestion"],
   ["assistant", "ai-assistant"],
   ["news", "whats-new"],
   ["usage", "platform-usage"],
-  ["mcp", "mcp"],
-  ["config", "config"],
-  ["scorecards", "scorecard-mgmt"],
 ];
 
 export const TEAM_VIEWS: SlugTable = [

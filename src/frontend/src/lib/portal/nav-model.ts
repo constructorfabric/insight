@@ -1,15 +1,11 @@
 import {
   Activity,
-  BarChart3,
   BookOpen,
   Bot,
   Clock,
-  Copy,
   DollarSign,
   Eye,
   FileSpreadsheet,
-  FileText,
-  Filter,
   Database,
   Fingerprint,
   KeyRound,
@@ -17,16 +13,11 @@ import {
   LayoutGrid,
   Layers,
   List,
-  Lock,
   Megaphone,
   MessageSquare,
   Plug,
   Radar,
-  Server,
-  Settings2,
-  Share2,
   Sparkles,
-  Star,
   Gauge,
   Table2,
   Ticket,
@@ -82,11 +73,7 @@ export const ZONES_FOR_EVERYONE: ReadonlySet<string> = new Set([
 ]);
 
 export function zoneIsPlanned(zone: Zone, policy: InstanceNavPolicy = navPolicy()): boolean {
-  const items = zoneItems(zone.id);
-  return (
-    zonePlanned(zone.id, policy) ||
-    (items.length > 0 && items.every((item) => item.unbuilt))
-  );
+  return zonePlanned(zone.id, policy);
 }
 
 export function lensSlug(lens: string): string {
@@ -172,7 +159,6 @@ export interface PaneItem {
   badge?: { text: string; tone: "warn" | "new" | "error" };
   readiness?: Readiness;
   adminOnly?: boolean;
-  unbuilt?: boolean;
 }
 
 export interface PaneGroup {
@@ -183,23 +169,23 @@ export interface PaneGroup {
 
 export const PLANNED_GROUP_LABEL: DisplayText = { key: "nav.groups.planned" };
 
-export function partitionByReadiness<
-  T extends { readiness?: Readiness; unbuilt?: boolean },
->(entries: readonly T[], showPlanned: boolean): { live: T[]; planned: T[] } {
+export function partitionByReadiness<T extends { readiness?: Readiness }>(
+  entries: readonly T[],
+  showPlanned: boolean,
+): { live: T[]; planned: T[] } {
   const live: T[] = [];
   const planned: T[] = [];
   for (const e of entries) {
-    if (e.unbuilt) {
-      if (showPlanned) live.push(e);
-    } else if (e.readiness == null) live.push(e);
+    if (e.readiness == null) live.push(e);
     else if (showPlanned) planned.push(e);
   }
   return { live, planned };
 }
 
-export function orderByReadiness<
-  T extends { readiness?: Readiness; unbuilt?: boolean },
->(entries: readonly T[], showPlanned: boolean): T[] {
+export function orderByReadiness<T extends { readiness?: Readiness }>(
+  entries: readonly T[],
+  showPlanned: boolean,
+): T[] {
   const { live, planned } = partitionByReadiness(entries, showPlanned);
   return [...live, ...planned];
 }
@@ -274,40 +260,8 @@ export const ZONE_SECTIONS: Record<string, readonly PaneGroup[]> = {
     {
       items: [{ id: "report-builder", label: { key: "nav.items.report_builder" }, icon: FileSpreadsheet }],
     },
-    {
-      label: PLANNED_GROUP_LABEL,
-      items: [
-        { id: "snapshots", label: { key: "nav.items.snapshots" }, icon: FileText, unbuilt: true },
-        { id: "export", label: { key: "nav.items.export_pdf" }, icon: Share2, unbuilt: true },
-        { id: "templates", label: { key: "nav.items.templates" }, icon: Copy, unbuilt: true },
-      ],
-    },
   ],
 };
-
-const DASHBOARD_BROWSE_PLANNED: readonly PaneItem[] = [
-  { id: "starred", label: { key: "nav.items.starred" }, icon: Star, unbuilt: true },
-  { id: "starter", label: { key: "nav.items.starter" }, icon: Sparkles, unbuilt: true },
-];
-
-const STARTER_DASHBOARDS: PaneItem = {
-  id: "starter-dashboards",
-  label: { key: "nav.items.starter_dashboards" },
-  icon: Sparkles,
-  unbuilt: true,
-};
-
-export function dashboardBrowsePlanned(
-  policy: InstanceNavPolicy = navPolicy(),
-): readonly PaneItem[] {
-  return DASHBOARD_BROWSE_PLANNED.filter((item) => !itemHidden("custom", item.id, policy));
-}
-
-export function starterDashboards(
-  policy: InstanceNavPolicy = navPolicy(),
-): PaneItem | null {
-  return itemHidden("overview", STARTER_DASHBOARDS.id, policy) ? null : STARTER_DASHBOARDS;
-}
 
 type PeopleItem = PaneItem & { ownLabel?: DisplayText };
 
@@ -414,7 +368,7 @@ export function manageLandingItem(
   return (
     manageGroupsFor(gates, policy)
       .flatMap((group) => group.items)
-      .find((item) => !item.unbuilt && item.readiness == null)?.id ?? null
+      .find((item) => item.readiness == null)?.id ?? null
   );
 }
 
@@ -428,8 +382,6 @@ export const MANAGE_GROUPS: readonly PaneGroup[] = [
         icon: Plug,
         adminOnly: true,
       },
-      { id: "exclusions", label: { key: "nav.items.data_exclusions" }, icon: Filter, unbuilt: true },
-      { id: "snapshots", label: { key: "nav.items.org_snapshots" }, icon: Clock, unbuilt: true },
     ],
   },
   {
@@ -442,8 +394,6 @@ export const MANAGE_GROUPS: readonly PaneGroup[] = [
         adminOnly: true,
       },
       { id: "api-tokens", label: { key: "nav.items.api_tokens" }, icon: KeyRound, adminOnly: true },
-      { id: "access", label: { key: "nav.items.access" }, icon: Lock, unbuilt: true },
-      { id: "group-mgmt", label: { key: "nav.items.group_mgmt" }, icon: Users, unbuilt: true },
     ],
   },
   {
@@ -453,9 +403,6 @@ export const MANAGE_GROUPS: readonly PaneGroup[] = [
       { id: "ai-assistant", label: { key: "nav.items.ai_assistant" }, icon: Sparkles },
       { id: "whats-new", label: { key: "whats_new.nav_label" }, icon: Megaphone },
       { id: "platform-usage", label: { key: "nav.items.platform_usage" }, icon: Activity, adminOnly: true },
-      { id: "mcp", label: { key: "nav.items.mcp" }, icon: Server, unbuilt: true },
-      { id: "config", label: { key: "nav.items.config" }, icon: Settings2, unbuilt: true },
-      { id: "scorecard-mgmt", label: { key: "nav.items.scorecard" }, icon: BarChart3, unbuilt: true },
     ],
   },
 ];
@@ -479,7 +426,7 @@ export function resolveZoneItem(
   item: string | null,
   policy: InstanceNavPolicy = navPolicy(),
 ): string | null {
-  const shown = (i: PaneItem) => !i.unbuilt && !itemHidden(zoneId, i.id, policy);
+  const shown = (i: PaneItem) => !itemHidden(zoneId, i.id, policy);
   const live = (i: PaneItem) => !itemPlanned(zoneId, i.id, policy);
   const items = zoneItems(zoneId);
   if (item && items.some((i) => i.id === item && shown(i))) return item;

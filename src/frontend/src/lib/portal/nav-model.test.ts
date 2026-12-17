@@ -4,7 +4,6 @@ import i18n from "@/i18n";
 import { resolveText } from "@/i18n/localized-text";
 
 import {
-  dashboardBrowsePlanned,
   defaultZoneItem,
   MANAGE_ITEMS,
   manageGroupsFor,
@@ -13,7 +12,6 @@ import {
   partitionByReadiness,
   peopleItemsFor,
   resolveZoneItem,
-  starterDashboards,
   teamViewItem,
   ZONES,
   zoneItems,
@@ -22,11 +20,7 @@ import { EMPTY_NAV_PATHS, EMPTY_NAV_POLICY, parseNavPaths, parseNavPolicy } from
 
 const defaults = ZONES.map((z) => [z.id, defaultZoneItem(z.id)] as const);
 
-const openable = (zone: string) =>
-  partitionByReadiness(
-    zoneItems(zone).filter((i) => !i.unbuilt),
-    false,
-  ).live;
+const openable = (zone: string) => partitionByReadiness(zoneItems(zone), false).live;
 
 describe("zone item defaults", () => {
   it("open each zone on its first catalog entry", () => {
@@ -64,28 +58,13 @@ describe("zone item defaults", () => {
 
 describe("readiness", () => {
   const rows = [
-    { id: "live" },
-    { id: "unbuilt", unbuilt: true },
     { id: "install-planned", readiness: "planned" as const },
+    { id: "live" },
   ];
   const ids = (items: readonly { id: string }[]) => items.map((i) => i.id);
 
-  it("keeps an unbuilt row in place, and only while planned sections are shown", () => {
-    const shown = partitionByReadiness(rows, true);
-    const hidden = partitionByReadiness(rows, false);
-
-    expect(ids(shown.live)).toEqual(["live", "unbuilt"]);
-    expect(ids(shown.planned)).toEqual(["install-planned"]);
-    expect(ids(hidden.live)).toEqual(["live"]);
-    expect(ids(hidden.planned)).toEqual([]);
-  });
-
   it("orders live rows before install-planned ones", () => {
-    expect(ids(orderByReadiness(rows, true))).toEqual([
-      "live",
-      "unbuilt",
-      "install-planned",
-    ]);
+    expect(ids(orderByReadiness(rows, true))).toEqual(["live", "install-planned"]);
     expect(ids(orderByReadiness(rows, false))).toEqual(["live"]);
   });
 });
@@ -125,11 +104,6 @@ describe("resolveZoneItem", () => {
   it("stays null for a zone with no catalog items", () => {
     expect(resolveZoneItem("person", null)).toBeNull();
   });
-
-  it("never opens a row that has nothing behind it yet", () => {
-    expect(resolveZoneItem("reports", "snapshots")).toBe("report-builder");
-    expect(resolveZoneItem("manage", "exclusions")).toBe("ai-assistant");
-  });
 });
 
 describe("the ingestion lens", () => {
@@ -163,42 +137,16 @@ describe("manageGroupsFor", () => {
 
   it("groups an admin's pane into Data, People & access and Platform", () => {
     expect(labelsOf(true)).toEqual({
-      Data: ["Connectors", "Data exclusions", "Org snapshots"],
-      "People & access": [
-        "Identities · roles & taxonomy",
-        "API tokens",
-        "Access",
-        "Group management",
-      ],
-      Platform: [
-        "Ingestion",
-        "AI assistant config",
-        "What's new",
-        "Platform usage",
-        "MCP servers",
-        "Config & setup",
-        "Scorecard management",
-      ],
+      Data: ["Connectors"],
+      "People & access": ["Identities · roles & taxonomy", "API tokens"],
+      Platform: ["Ingestion", "AI assistant config", "What's new", "Platform usage"],
     });
   });
 
   it("drops exactly the gated surfaces for everyone else", () => {
     expect(labelsOf(false)).toEqual({
-      Data: ["Data exclusions", "Org snapshots"],
-      "People & access": ["Access", "Group management"],
-      Platform: [
-        "AI assistant config",
-        "What's new",
-        "MCP servers",
-        "Config & setup",
-        "Scorecard management",
-      ],
+      Platform: ["AI assistant config", "What's new"],
     });
-  });
-
-  it("marks Access as a row with nothing behind it yet", () => {
-    const access = MANAGE_ITEMS.find((i) => i.id === "access");
-    expect(access?.unbuilt).toBe(true);
   });
 });
 
@@ -301,32 +249,5 @@ describe("teamViewItem", () => {
 
   it("keeps a live team view the URL names", () => {
     expect(teamViewItem("metrics", false, myTeamPlanned)).toBe("metrics");
-  });
-});
-
-describe("dashboardBrowsePlanned", () => {
-  it("lists starred and starter with no policy", () => {
-    expect(dashboardBrowsePlanned(EMPTY_NAV_POLICY).map((i) => i.id)).toEqual([
-      "starred",
-      "starter",
-    ]);
-  });
-
-  it("drops an entry under nav.hide", () => {
-    const policy = parseNavPolicy({ hide: ["zone:custom/item:starred"] });
-
-    expect(dashboardBrowsePlanned(policy).map((i) => i.id)).toEqual(["starter"]);
-  });
-});
-
-describe("starterDashboards", () => {
-  it("is shown with no policy", () => {
-    expect(starterDashboards(EMPTY_NAV_POLICY)?.id).toBe("starter-dashboards");
-  });
-
-  it("is null under nav.hide", () => {
-    const policy = parseNavPolicy({ hide: ["zone:overview/item:starter-dashboards"] });
-
-    expect(starterDashboards(policy)).toBeNull();
   });
 });
