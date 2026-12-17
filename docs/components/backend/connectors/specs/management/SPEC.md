@@ -376,6 +376,8 @@ The status controls sync now. Sync now is accepted only when the status is `work
 
 A resume of the schedule does not read the status. It lifts the pause that an admin started, also when the status shows another state. When no admin pause holds, the answer is 409 with `EDIT_UNAVAILABLE`.
 
+The instance row, the health row and the schedule answer carry `actions` beside the status. It lists the actions that the service accepts now. It holds `sync_now` when sync now is accepted. It holds `resume` when an admin pause holds, and `pause` when none holds. The step that decides the status also decides the actions, and both gates use it. The portal offers only the listed actions. The 409 answers stay for a direct call and for a race.
+
 The portal shows `checking` as "Checking", `working` as "Working", `failing` as "Failing" with the reason, and `paused` as "Paused". It uses these labels everywhere.
 
 ## 8. First tenant admin on a clean install

@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "Action": {
+        "enum": [
+          "sync_now",
+          "pause",
+          "resume"
+        ],
+        "type": "string"
+      },
       "AppliedSchedule": {
         "properties": {
           "crons": {
@@ -259,6 +267,16 @@
       },
       "ConnectorHealth": {
         "properties": {
+          "actions": {
+            "description": "The actions that the service accepts now. Absent when the status cannot be read.",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "configured": {
             "description": "Present in the newest sealed snapshot of the set the controller manages.",
             "type": "boolean"
@@ -406,6 +424,12 @@
       },
       "ConnectorInstance": {
         "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": "array"
+          },
           "bundled": {
             "description": "The bundled connectors that come with this instance.",
             "items": {
@@ -490,7 +514,8 @@
           "fields",
           "secret_fields",
           "bundled",
-          "status"
+          "status",
+          "actions"
         ],
         "type": "object"
       },
@@ -1279,6 +1304,16 @@
       },
       "ScheduleResponse": {
         "properties": {
+          "actions": {
+            "description": "The actions that the service accepts now. Absent when the status cannot be read.",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "connector": {
             "type": "string"
           },

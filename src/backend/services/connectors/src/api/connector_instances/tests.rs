@@ -1284,12 +1284,35 @@ async fn an_instance_with_working_settings_shows_the_pause_the_admin_cannot_lift
             .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
             .map(|row| row["status"].clone())
     };
-    for (source_id, status) in [
-        ("paused", json!({"state": "paused", "cause": "admin"})),
-        ("both", json!({"state": "paused", "cause": "upgrade"})),
-        ("free", json!({"state": "working"})),
+    let actions_of = |source_id: &str| {
+        listed["instances"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
+            .map(|row| row["actions"].clone())
+    };
+    for (source_id, status, actions) in [
+        (
+            "paused",
+            json!({"state": "paused", "cause": "admin"}),
+            json!(["resume"]),
+        ),
+        (
+            "both",
+            json!({"state": "paused", "cause": "upgrade"}),
+            json!(["resume"]),
+        ),
+        (
+            "free",
+            json!({"state": "working"}),
+            json!(["sync_now", "pause"]),
+        ),
     ] {
         assert_eq!(status_of(source_id), Some(status), "{source_id}: {listed}");
+        assert_eq!(
+            actions_of(source_id),
+            Some(actions),
+            "{source_id}: {listed}"
+        );
     }
     Ok(())
 }

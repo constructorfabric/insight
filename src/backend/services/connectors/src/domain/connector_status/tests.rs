@@ -1,6 +1,9 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
-use super::{CHECK_RESULT_LIMIT_SECS, Check, Failure, Part, PauseCause, Status, status};
+use super::{
+    Action, CHECK_RESULT_LIMIT_SECS, Check, Decision, Failure, Part, PauseCause, Status, actions,
+    pause_action, status,
+};
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
 
 const DID_NOT_RUN: &str =
@@ -214,37 +217,58 @@ fn the_api_serialises_the_status_as_a_tagged_union_without_the_failure_kind() {
     }
 }
 
+pub(crate) fn action_cases() -> Vec<(Status, Vec<PauseCause>, Vec<Action>)> {
+    use Action::{Pause, Resume, SyncNow};
+    use PauseCause::{Admin, Operator, Upgrade};
+
+    let sync_failed = failing("The last sync of Zoom failed.", Failure::Sync);
+    let check_failed = failing(REFUSED, Failure::Settings);
+    let paused = |cause| Status::Paused { cause };
+    vec![
+        (Status::Working, vec![], vec![SyncNow, Pause]),
+        (sync_failed, vec![], vec![SyncNow, Pause]),
+        (Status::Checking, vec![], vec![Pause]),
+        (Status::Checking, vec![Admin], vec![Resume]),
+        (check_failed.clone(), vec![], vec![Pause]),
+        (check_failed, vec![Admin], vec![Resume]),
+        (paused(Admin), vec![Admin], vec![Resume]),
+        (paused(Operator), vec![Operator], vec![Pause]),
+        (paused(Operator), vec![Operator, Admin], vec![Resume]),
+        (paused(Upgrade), vec![Upgrade], vec![Pause]),
+        (paused(Upgrade), vec![Upgrade, Admin], vec![Resume]),
+    ]
+}
+
 #[test]
-fn only_a_working_instance_or_one_with_a_failed_sync_can_sync_now() {
-    let cases = [
-        (Status::Working, true),
-        (
-            failing("The last sync of Zoom failed.", Failure::Sync),
-            true,
-        ),
-        (Status::Checking, false),
-        (failing(REFUSED, Failure::Settings), false),
-        (failing(DID_NOT_RUN, Failure::Settings), false),
-        (
-            Status::Paused {
-                cause: PauseCause::Admin,
-            },
-            false,
-        ),
-        (
-            Status::Paused {
-                cause: PauseCause::Operator,
-            },
-            false,
-        ),
-        (
-            Status::Paused {
-                cause: PauseCause::Upgrade,
-            },
-            false,
-        ),
-    ];
-    for (status, allowed) in cases {
-        assert_eq!(status.allows_sync(), allowed, "{status:?}");
+fn sync_now_needs_a_working_status_and_resume_needs_an_admin_pause() {
+    for (status, pauses, expected) in action_cases() {
+        assert_eq!(actions(&status, &pauses), expected, "{status:?} {pauses:?}");
+    }
+}
+
+#[test]
+fn the_resume_gate_accepts_exactly_when_resume_is_listed() {
+    for (status, pauses, listed) in action_cases() {
+        assert_eq!(
+            pause_action(&pauses) == Action::Resume,
+            listed.contains(&Action::Resume),
+            "{status:?} {pauses:?}"
+        );
+    }
+}
+
+#[test]
+fn the_sync_now_gate_accepts_exactly_when_sync_now_is_listed() {
+    for (status, pauses, _) in action_cases() {
+        let decision = Decision {
+            actions: actions(&status, &pauses),
+            status,
+        };
+
+        assert_eq!(
+            crate::domain::sync_actions::sync_gate(Some(&decision)).is_ok(),
+            decision.actions.contains(&Action::SyncNow),
+            "{decision:?}"
+        );
     }
 }

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
-use super::connector_status::Status;
+use super::connector_status::{Action, Decision, Status};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -66,7 +66,7 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
-    status: Option<&Status>,
+    status: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
@@ -88,7 +88,7 @@ async fn submit(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
-    status: Option<&Status>,
+    status: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     let name = format!("manual-sync-{}", request_id.simple());
     let label = tenant.to_string();
@@ -113,11 +113,7 @@ async fn submit(
     {
         return Err(Error::Paused);
     }
-    match status {
-        Some(status) if status.allows_sync() => {}
-        Some(Status::Paused { .. }) => return Err(Error::Paused),
-        Some(_) | None => return Err(Error::NotReady),
-    }
+    sync_gate(status)?;
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
@@ -126,6 +122,17 @@ async fn submit(
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
     receipt_for(&created, instance, tenant)
+}
+
+pub(crate) fn sync_gate(decision: Option<&Decision>) -> Result<(), Error> {
+    match decision {
+        Some(decision) if decision.actions.contains(&Action::SyncNow) => Ok(()),
+        Some(Decision {
+            status: Status::Paused { .. },
+            ..
+        }) => Err(Error::Paused),
+        Some(_) | None => Err(Error::NotReady),
+    }
 }
 
 fn receipt_for(
@@ -406,7 +413,10 @@ mod tests {
             crate::infra::cluster_stub::TENANT,
             &instance,
             Uuid::now_v7(),
-            Some(&Status::Working),
+            Some(&Decision {
+                status: Status::Working,
+                actions: vec![Action::SyncNow],
+            }),
         )
         .await;
 

@@ -18,6 +18,17 @@ const PATH = `${CONNECTORS_BASE}/connectors/:connector/:sourceId/schedule`;
 
 type MockSchedule = ConnectorSchedule & { suspension: ScheduleSuspension };
 
+function decision(
+  manual: boolean
+): Pick<ConnectorSchedule, "instance_status" | "actions"> {
+  return manual
+    ? {
+        instance_status: { state: "paused", cause: "admin" },
+        actions: ["resume"],
+      }
+    : { instance_status: { state: "working" }, actions: ["sync_now", "pause"] };
+}
+
 function hasScheduledRun(crons: string[], now: Date): boolean {
   try {
     const starts = crons.map((cron) => nextScheduledRun(cron, "UTC", now));
@@ -28,7 +39,11 @@ function hasScheduledRun(crons: string[], now: Date): boolean {
 }
 
 export function createConnectorScheduleMocks(
-  onSuspensionChanged?: (connector: string, sourceId: string, suspended: boolean) => void
+  onSuspensionChanged?: (
+    connector: string,
+    sourceId: string,
+    suspended: boolean
+  ) => void
 ) {
   const states = new Map<string, MockSchedule>();
   const suspensionChanges = new Set<string>();
@@ -80,9 +95,7 @@ export function createConnectorScheduleMocks(
 
   function reply(state: ConnectorSchedule) {
     if (state.live?.suspended && !state.read_error) state.status = "paused";
-    state.instance_status = state.suspension?.manual
-      ? { state: "paused", cause: "admin" }
-      : { state: "working" };
+    Object.assign(state, decision(state.suspension?.manual === true));
     state.resources = {
       requested: {},
       live: state.live ? {} : null,
@@ -276,7 +289,10 @@ export function createConnectorScheduleMocks(
       sourceId: string,
       live: AppliedSchedule | null,
       scenario = false
-    ): Pick<ConnectorHealth, "schedule" | "schedule_request"> {
+    ): Pick<
+      ConnectorHealth,
+      "schedule" | "schedule_request" | "status" | "actions"
+    > {
       const state = read(connector, sourceId);
       const suspensionChanged = suspensionChanges.has(key(connector, sourceId));
       if (
@@ -295,7 +311,12 @@ export function createConnectorScheduleMocks(
         if (!scenario && live?.origin && live.origin !== "api")
           state.inherited = { crons: live.crons, origin: live.origin };
       }
+      const { instance_status: status, actions } = decision(
+        state.suspension.manual
+      );
       return {
+        status,
+        actions,
         schedule: suspensionChanged ? (state.live ?? null) : live,
         schedule_request:
           state.requested ||

@@ -27,7 +27,7 @@ use crate::domain::connector_instances::dto::{
 use crate::domain::connector_instances::store::ConnectorStore;
 use crate::domain::connector_instances::{self, Caller, Error, InstanceStatus, Revision};
 use crate::domain::connector_schedules::{Instance, Tenant};
-use crate::domain::connector_status::Status;
+use crate::domain::connector_status::Decision;
 
 const LIST: &str = "/v1/connectors";
 const ONE: &str = "/v1/connectors/{connector}/{source_id}";
@@ -328,12 +328,12 @@ pub(super) async fn instance_status(
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
     instance: &Instance,
-) -> Option<Status> {
+) -> Option<Decision> {
     instance_rows(state, catalog, store, ctx)
         .await?
         .into_iter()
         .find(|row| instance.matches(&row.connector, &row.source_id))
-        .map(|row| row.status)
+        .map(|row| row.decision)
 }
 
 fn caller<'a>(

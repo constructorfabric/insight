@@ -93,6 +93,8 @@ export interface ConnectorHealth extends ConnectorInstance {
   last_sync?: SyncFact | null;
   latest_run?: ConnectorRun | null;
   last_successful_run?: ConnectorRun | null;
+  status?: InstanceStatus | null;
+  actions?: ConnectorAction[] | null;
 }
 
 export type SchedulePendingReason =
@@ -142,6 +144,8 @@ export interface ScheduleSuspension {
 
 export type PauseCause = "operator" | "upgrade" | "admin";
 
+export type ConnectorAction = "sync_now" | "pause" | "resume";
+
 export type InstanceStatus =
   | { state: "checking" }
   | { state: "working" }
@@ -159,6 +163,7 @@ export interface ConnectorSchedule {
   inherited?: InheritedSchedule | null;
   status: ScheduleStatus | null;
   instance_status?: InstanceStatus | null;
+  actions?: ConnectorAction[] | null;
   read_error?: string | null;
   pending_reason?: SchedulePendingReason | null;
   next_reconcile_at?: string | null;

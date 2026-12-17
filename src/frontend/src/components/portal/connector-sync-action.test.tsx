@@ -24,10 +24,14 @@ const row: ConnectorHealth = {
   configured: true,
   source_id: "main",
   schedule: { crons: ["0 6 * * *"], suspended: false },
+  status: { state: "working" },
+  actions: ["sync_now", "pause"],
 };
 const paused: ConnectorHealth = {
   ...row,
   schedule: { crons: ["0 6 * * *"], suspended: true },
+  status: { state: "paused", cause: "admin" },
+  actions: ["resume"],
 };
 const active: ConnectorRun = {
   sync_id: "example-run",
@@ -57,6 +61,17 @@ describe("connector sync actions", () => {
 
   it("disables start when the schedule is paused", () => {
     render(<ConnectorSyncAction row={paused} />, { wrapper: AppTooltips });
+
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
+  });
+
+  it("disables start when the service does not list sync now", () => {
+    const checking: ConnectorHealth = {
+      ...row,
+      status: { state: "checking" },
+      actions: ["pause"],
+    };
+    render(<ConnectorSyncAction row={checking} />, { wrapper: AppTooltips });
 
     expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
   });

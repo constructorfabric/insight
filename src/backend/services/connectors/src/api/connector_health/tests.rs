@@ -147,6 +147,7 @@ async fn connector_summary_survives_a_history_read_error() {
             latest_run: None,
             last_successful_run: None,
             status: None,
+            actions: None,
         });
     let Some(tenant) = crate::domain::connector_schedules::Tenant::parse(TENANT) else {
         panic!("the test tenant is nil");
@@ -340,15 +341,22 @@ async fn clickhouse_outage_still_serves_stored_summary_and_syncs() -> anyhow::Re
 }
 
 #[test]
-fn a_health_row_shows_the_status_of_its_own_instance() {
-    let failing = Status::Failing {
-        reason: "The last sync of Zoom Joined Meetings failed.".to_owned(),
-        of: crate::domain::connector_status::Failure::Sync,
-    };
+fn a_health_row_shows_the_status_and_actions_of_its_own_instance() {
+    use crate::domain::connector_status::{Action, Decision, Failure, Status};
+
+    let decision = |status: Status, actions: Vec<Action>| Decision { status, actions };
+    let working = decision(Status::Working, vec![Action::SyncNow, Action::Pause]);
+    let failing = decision(
+        Status::Failing {
+            reason: "The last sync of Zoom Joined Meetings failed.".to_owned(),
+            of: Failure::Sync,
+        },
+        vec![Action::SyncNow, Action::Pause],
+    );
     let statuses = HashMap::from([
-        (("zoom", "main"), &Status::Working),
+        (("zoom", "main"), &working),
         (("zoom-joined", "main"), &failing),
-        (("github", "main"), &Status::Working),
+        (("github", "main"), &working),
     ]);
     let row = |connector: &str, source_id: Option<&str>| ConnectorHealth {
         connector: connector.to_owned(),
@@ -361,6 +369,7 @@ fn a_health_row_shows_the_status_of_its_own_instance() {
         latest_run: None,
         last_successful_run: None,
         status: None,
+        actions: None,
     };
     let mut rows = vec![
         row("zoom", Some("main")),
@@ -372,13 +381,20 @@ fn a_health_row_shows_the_status_of_its_own_instance() {
 
     attach_statuses(&mut rows, &statuses);
 
-    let shown: Vec<Option<Status>> = rows.into_iter().map(|row| row.status).collect();
+    let shown: Vec<Option<Decision>> = rows
+        .into_iter()
+        .map(|row| {
+            row.status
+                .zip(row.actions)
+                .map(|(status, actions)| Decision { status, actions })
+        })
+        .collect();
     assert_eq!(
         shown,
         [
-            Some(Status::Working),
+            Some(working.clone()),
             Some(failing),
-            Some(Status::Working),
+            Some(working),
             None,
             None
         ]

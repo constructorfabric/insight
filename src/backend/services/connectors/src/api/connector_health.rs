@@ -19,7 +19,7 @@ use crate::domain::connector_health::{
     SyncHistoryResponse, read_health, read_syncs,
 };
 use crate::domain::connector_schedules::Tenant;
-use crate::domain::connector_status::Status;
+use crate::domain::connector_status::Decision;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
@@ -79,7 +79,7 @@ pub async fn get_connector_health(
             .map(|row| {
                 (
                     (row.connector.as_str(), row.source_id.as_str()),
-                    &row.status,
+                    &row.decision,
                 )
             })
             .collect();
@@ -88,13 +88,17 @@ pub async fn get_connector_health(
     Ok(Json(response))
 }
 
-fn attach_statuses(connectors: &mut [ConnectorHealth], statuses: &HashMap<(&str, &str), &Status>) {
+fn attach_statuses(
+    connectors: &mut [ConnectorHealth],
+    statuses: &HashMap<(&str, &str), &Decision>,
+) {
     for row in connectors {
-        row.status = row
+        let decision = row
             .source_id
             .as_deref()
-            .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)))
-            .map(|&status| status.clone());
+            .and_then(|source_id| statuses.get(&(row.connector.as_str(), source_id)));
+        row.status = decision.map(|decision| decision.status.clone());
+        row.actions = decision.map(|decision| decision.actions.clone());
     }
 }
 

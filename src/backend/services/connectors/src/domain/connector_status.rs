@@ -26,8 +26,46 @@ pub(crate) enum Status {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Action {
+    SyncNow,
+    Pause,
+    Resume,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decision {
+    pub(crate) status: Status,
+    pub(crate) actions: Vec<Action>,
+}
+
+pub(crate) fn decide(
+    check: Check<'_>,
+    pauses: &[PauseCause],
+    parts: &[Part<'_>],
+    now: DateTime<Utc>,
+) -> Decision {
+    let status = status(check, pauses, parts, now);
+    let actions = actions(&status, pauses);
+    Decision { status, actions }
+}
+
+fn actions(status: &Status, pauses: &[PauseCause]) -> Vec<Action> {
+    let sync_now = status.allows_sync().then_some(Action::SyncNow);
+    sync_now.into_iter().chain([pause_action(pauses)]).collect()
+}
+
+pub(crate) fn pause_action(pauses: &[PauseCause]) -> Action {
+    if pauses.contains(&PauseCause::Admin) {
+        Action::Resume
+    } else {
+        Action::Pause
+    }
+}
+
 impl Status {
-    pub(crate) fn allows_sync(&self) -> bool {
+    fn allows_sync(&self) -> bool {
         match self {
             Self::Working
             | Self::Failing {
@@ -89,7 +127,7 @@ pub(crate) struct Part<'a> {
     pub(crate) last_finished: Option<SyncStatus>,
 }
 
-pub(crate) fn status(
+fn status(
     check: Check<'_>,
     pauses: &[PauseCause],
     parts: &[Part<'_>],

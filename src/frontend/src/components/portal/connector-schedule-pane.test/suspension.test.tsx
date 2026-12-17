@@ -18,6 +18,7 @@ it("uses the observed schedule state to offer pause and resume", async () => {
   paused.schedule.live!.suspended = true;
   paused.schedule.live!.suspension_etag = '"suspend-paused"';
   paused.schedule.status = "paused";
+  paused.schedule.actions = ["resume"];
   mocks.query.data = paused;
   view.rerender(pane());
   await userEvent.click(
@@ -66,6 +67,7 @@ it("clears the error after confirmation and does not show it after a later resum
   paused.schedule.live!.suspended = true;
   paused.schedule.live!.suspension_etag = '"suspend-confirmed"';
   paused.schedule.status = "paused";
+  paused.schedule.actions = ["resume"];
   mocks.query.data = paused;
   mocks.query.dataUpdatedAt = 2;
   view.rerender(pane());
@@ -100,6 +102,7 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
   paused.schedule.live!.suspended = true;
   paused.schedule.status = "paused";
   paused.schedule.instance_status = { state: "paused", cause: "upgrade" };
+  paused.schedule.actions = ["pause"];
   paused.schedule.suspension = {
     manual: false,
     etag: '"suspend-manual-choice"',
@@ -134,4 +137,22 @@ it("names an operator pause and keeps the manual choice beside it", () => {
   expect(screen.getByText("An operator paused this schedule.")).toBeVisible();
   expect(screen.getByText(/Manual pause is on/)).toBeVisible();
   expect(screen.queryByText(/tenant migration is holding/)).toBeNull();
+});
+
+it("offers only the schedule action that the service lists", () => {
+  const listed = read();
+  listed.schedule.actions = ["resume"];
+  mocks.query.data = listed;
+  const view = render(pane());
+  expect(
+    screen.getByRole("button", { name: "Resume schedule" })
+  ).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
+
+  const unread = read();
+  unread.schedule.actions = null;
+  mocks.query.data = unread;
+  view.rerender(pane());
+  expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Resume schedule" })).toBeNull();
 });

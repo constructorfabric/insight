@@ -17,6 +17,7 @@ fn response(status: ScheduleStatus, reason: Option<PendingReason>) -> ScheduleRe
         inherited: None,
         status: Some(status),
         instance_status: None,
+        actions: None,
         read_error: None,
         pending_reason: reason,
         next_reconcile_at: None,

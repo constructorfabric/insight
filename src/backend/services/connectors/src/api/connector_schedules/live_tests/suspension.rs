@@ -283,6 +283,7 @@ async fn a_resume_lifts_the_admin_pause_whatever_the_status_shows() -> R {
         let (status, paused) = put_pause(&app, &history, &uri, Some("\"suspend-0\""), true).await?;
         assert_eq!(status, StatusCode::OK, "{case}: {paused}");
         assert_eq!(paused["instance_status"], shown, "{case}: {paused}");
+        assert_eq!(paused["actions"], json!(["resume"]), "{case}: {paused}");
         let etag = paused["suspension"]["etag"]
             .as_str()
             .ok_or("suspension.etag")?;

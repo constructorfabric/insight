@@ -13,6 +13,12 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class Action(StrEnum):
+    sync_now = 'sync_now'
+    pause = 'pause'
+    resume = 'resume'
+
+
 class BundledConnector(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -321,6 +327,7 @@ class ConnectorInstance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    actions: list[Action]
     bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
     connector: str
     created_at: str | None = None
@@ -427,6 +434,7 @@ class ScheduleResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    actions: list[Action] | None = Field(None, description='The actions that the service accepts now. Absent when the status cannot be read.')
     connector: str
     inherited: InheritedSchedule | None = None
     instance_status: Status | None = None
@@ -526,6 +534,7 @@ class ConnectorHealth(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    actions: list[Action] | None = Field(None, description='The actions that the service accepts now. Absent when the status cannot be read.')
     configured: bool = Field(..., description='Present in the newest sealed snapshot of the set the controller manages.')
     connector: str
     last_successful_run: Run | None = None

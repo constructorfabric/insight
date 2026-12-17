@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::connector_status::Status;
+use crate::domain::connector_status::{Action, Status};
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +74,8 @@ pub(crate) struct ScheduleResponse {
     pub status: Option<ScheduleStatus>,
     /// The status of the instance, as the instance list shows it. Absent when it cannot be read.
     pub instance_status: Option<Status>,
+    /// The actions that the service accepts now. Absent when the status cannot be read.
+    pub actions: Option<Vec<Action>>,
     pub read_error: Option<String>,
     pub pending_reason: Option<PendingReason>,
     pub next_reconcile_at: Option<DateTime<Utc>>,

@@ -10,7 +10,7 @@ use super::store::Stored;
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
 use crate::domain::connector_health::{ConnectorSummary, InstanceKey, RunResult, SyncStatus};
 use crate::domain::connector_schedules::{Instance, Pauses, Tenant};
-use crate::domain::connector_status::{Check, Part, Status, status};
+use crate::domain::connector_status::{Check, Decision, Part, decide};
 
 const REVISION_LABEL: &str = "insight.cyberfabric.com/secret-revision";
 
@@ -29,7 +29,7 @@ pub(crate) struct Facts<'a> {
 pub(crate) struct InstanceStatus {
     pub(crate) connector: String,
     pub(crate) source_id: String,
-    pub(crate) status: Status,
+    pub(crate) decision: Decision,
 }
 
 pub(crate) fn rows(
@@ -71,13 +71,16 @@ pub(crate) fn statuses(
             statuses.push(InstanceStatus {
                 connector: bundled.name.clone(),
                 source_id: row.source_id.clone(),
-                status: status(check, &pauses, &[part], facts.now),
+                decision: decide(check, &pauses, &[part], facts.now),
             });
         }
         statuses.push(InstanceStatus {
             connector: row.connector,
             source_id: row.source_id,
-            status: row.status,
+            decision: Decision {
+                status: row.status,
+                actions: row.actions,
+            },
         });
     }
     statuses
@@ -125,7 +128,7 @@ fn listed<'a>(
     };
     let status_of = |connector: &str, source_id: &str, check: Check<'_>| {
         let parts = parts(catalog, &tenant_id, connector, source_id, facts.finished);
-        status(
+        decide(
             check,
             &facts.pauses.of(connector, source_id),
             &parts,
@@ -138,12 +141,12 @@ fn listed<'a>(
         .map(|stored| {
             let outcome = result_of(&stored).map(|result| &result.outcome);
             let check = Check::of(outcome, applied(&stored), saved_at(&stored));
-            let status = status_of(
+            let decision = status_of(
                 stored.instance.connector(),
                 stored.instance.source_id(),
                 check,
             );
-            (secret_row(catalog, stored, status), check)
+            (secret_row(catalog, stored, decision), check)
         })
         .collect();
     let operator_rows: Vec<(ConnectorInstance, Check<'a>)> = health
@@ -160,8 +163,8 @@ fn listed<'a>(
         .filter(|summary| !made_by_api(&summary.instance.connector, &summary.instance.source_id))
         .map(|summary| {
             let instance = &summary.instance;
-            let status = status_of(&instance.connector, &instance.source_id, Check::Passed);
-            (operator_row(catalog, summary, status), Check::Passed)
+            let decision = status_of(&instance.connector, &instance.source_id, Check::Passed);
+            (operator_row(catalog, summary, decision), Check::Passed)
         })
         .collect();
     rows.extend(operator_rows);
@@ -245,10 +248,10 @@ pub(crate) fn written(
     let check = Check::Waiting {
         saved_at: saved_at(&stored),
     };
-    secret_row(catalog, stored, status(check, &[], &[], now))
+    secret_row(catalog, stored, decide(check, &[], &[], now))
 }
 
-fn secret_row(catalog: &ConnectorCatalog, stored: Stored, status: Status) -> ConnectorInstance {
+fn secret_row(catalog: &ConnectorCatalog, stored: Stored, decision: Decision) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
     let read_only = read_only(stored.managed_by, entry);
     ConnectorInstance {
@@ -268,7 +271,8 @@ fn secret_row(catalog: &ConnectorCatalog, stored: Stored, status: Status) -> Con
             .map(|(key, set)| (key, SecretFieldState { set }))
             .collect(),
         bundled: entry.map(CatalogEntry::bundled_names).unwrap_or_default(),
-        status,
+        status: decision.status,
+        actions: decision.actions,
         created_by: stored.created_by,
         created_at: stored.created_at.map(stamp),
         updated_by: stored.updated_by,
@@ -283,7 +287,7 @@ pub(super) fn read_only(managed_by: ManagedBy, entry: Option<&CatalogEntry>) -> 
 fn operator_row(
     catalog: &ConnectorCatalog,
     summary: &ConnectorSummary,
-    status: Status,
+    decision: Decision,
 ) -> ConnectorInstance {
     let instance = &summary.instance;
     ConnectorInstance {
@@ -299,7 +303,8 @@ fn operator_row(
             .entry(&instance.connector)
             .map(CatalogEntry::bundled_names)
             .unwrap_or_default(),
-        status,
+        status: decision.status,
+        actions: decision.actions,
         created_by: None,
         created_at: None,
         updated_by: None,

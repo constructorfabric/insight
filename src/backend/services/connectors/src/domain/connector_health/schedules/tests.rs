@@ -26,6 +26,7 @@ pub(super) fn response() -> ConnectorHealthResponse {
             latest_run: None,
             last_successful_run: None,
             status: None,
+            actions: None,
         });
     }
     response

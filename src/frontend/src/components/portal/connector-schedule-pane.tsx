@@ -178,7 +178,12 @@ export function ConnectorSchedulePane({
     schedule?.instance_status?.state === "paused"
       ? schedule.instance_status.cause
       : null;
-  const manualPaused = pauseState?.manual ?? suspended;
+  const listed = schedule?.actions;
+  const manualPaused = listed?.includes("resume")
+    ? true
+    : listed?.includes("pause")
+      ? false
+      : undefined;
   const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
   const suspensionObserved =
     !query.isError &&
