@@ -676,6 +676,21 @@ async fn without_a_secret_store_a_valid_form_answers_503_and_an_invalid_one_400(
     Ok(())
 }
 
+#[tokio::test]
+async fn a_failed_cron_workflow_or_workflow_list_answers_503() -> R {
+    for resource in ["cronworkflows", "workflows"] {
+        let harness = Harness::start(ADMIN_ROLE).await?;
+        harness.stub.refuse_list(resource).await;
+
+        let (status, _, body) = harness
+            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+            .await?;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{resource}: {body}");
+    }
+    Ok(())
+}
+
 #[test]
 fn no_answer_and_no_log_line_carries_a_secret_value() -> R {
     let runtime = tokio::runtime::Builder::new_current_thread()

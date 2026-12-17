@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -25,6 +25,7 @@ struct StubState {
     workflows: Vec<Value>,
     cron_workflows: Vec<Value>,
     refuse_workflows: bool,
+    refused_lists: BTreeSet<&'static str>,
 }
 
 pub(crate) struct InstanceStub {
@@ -119,6 +120,10 @@ impl InstanceStub {
 
     pub(crate) async fn refuse_workflows(&self) {
         self.state.lock().await.refuse_workflows = true;
+    }
+
+    pub(crate) async fn refuse_list(&self, resource: &'static str) {
+        self.state.lock().await.refused_lists.insert(resource);
     }
 }
 
@@ -247,8 +252,11 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
 async fn list_cron_workflows(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
-) -> Json<Value> {
+) -> Response {
     let state = state.lock().await;
+    if state.refused_lists.contains("cronworkflows") {
+        return status(500, "InternalError");
+    }
     let selector = query.label_selector.unwrap_or_default();
     let items: Vec<Value> = state
         .cron_workflows
@@ -259,13 +267,17 @@ async fn list_cron_workflows(
     Json(
         json!({"apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflowList", "metadata": {}, "items": items}),
     )
+    .into_response()
 }
 
 async fn list_workflows(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
-) -> Json<Value> {
+) -> Response {
     let state = state.lock().await;
+    if state.refused_lists.contains("workflows") {
+        return status(500, "InternalError");
+    }
     let selector = query.label_selector.unwrap_or_default();
     let items: Vec<Value> = state
         .workflows
@@ -276,6 +288,7 @@ async fn list_workflows(
     Json(
         json!({"apiVersion": "argoproj.io/v1alpha1", "kind": "WorkflowList", "metadata": {}, "items": items}),
     )
+    .into_response()
 }
 
 async fn submit(
