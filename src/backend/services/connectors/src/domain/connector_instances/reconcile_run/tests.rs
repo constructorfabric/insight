@@ -48,6 +48,7 @@ async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
     assert_eq!(
         workflow["metadata"]["labels"],
         json!({
+            "app.kubernetes.io/component": "connector-reconcile",
             "insight.cyberfabric.com/tenant": TENANT,
             "insight.cyberfabric.com/connector": "jira",
             "insight.cyberfabric.com/source-id": "main",
@@ -90,17 +91,23 @@ async fn the_runs_of_a_tenant_name_only_the_instances_that_the_api_started_for_i
         &Instance::parse("github", "shared")?,
     )
     .await?;
-    stub.put_workflow(json!({
-        "metadata": {
-            "name": "zoom-sync-manual-1",
-            "labels": {
-                "insight.cyberfabric.com/tenant": TENANT,
-                "insight.cyberfabric.com/connector": "zoom",
-                "insight.cyberfabric.com/source-id": "zoom-main",
+    let unlabeled = Instance::parse("zoom", "zoom-main")?;
+    for name in [
+        "zoom-sync-manual-1".to_owned(),
+        format!("reconcile-{}-manual", unlabeled.key(tenant)),
+    ] {
+        stub.put_workflow(json!({
+            "metadata": {
+                "name": name,
+                "labels": {
+                    "insight.cyberfabric.com/tenant": TENANT,
+                    "insight.cyberfabric.com/connector": "zoom",
+                    "insight.cyberfabric.com/source-id": "zoom-main",
+                }
             }
-        }
-    }))
-    .await;
+        }))
+        .await;
+    }
 
     let runs = instances_with_runs(&stub.cluster(), tenant).await?;
 
@@ -109,5 +116,30 @@ async fn the_runs_of_a_tenant_name_only_the_instances_that_the_api_started_for_i
         .map(|run| (run.connector(), run.source_id()))
         .collect();
     assert_eq!(named, [("jira", "main")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn more_runs_than_one_page_holds_fail_the_run_list() -> R {
+    let stub = InstanceStub::start().await?;
+    let tenant = Tenant::parse_label(TENANT).ok_or("tenant")?;
+    for run in 0..=1000 {
+        stub.put_workflow(json!({
+            "metadata": {
+                "name": format!("reconcile-{KEY}-{run}"),
+                "labels": {
+                    "app.kubernetes.io/component": "connector-reconcile",
+                    "insight.cyberfabric.com/tenant": TENANT,
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "main",
+                }
+            }
+        }))
+        .await;
+    }
+
+    let runs = instances_with_runs(&stub.cluster(), tenant).await;
+
+    assert!(runs.is_err(), "{runs:?}");
     Ok(())
 }

@@ -692,20 +692,71 @@ async fn without_a_secret_store_a_valid_form_answers_503_and_an_invalid_one_400(
     Ok(())
 }
 
-#[tokio::test]
-async fn a_failed_cron_workflow_or_workflow_list_answers_503() -> R {
-    for resource in ["cronworkflows", "workflows"] {
-        let harness = Harness::start(ADMIN_ROLE).await?;
-        harness.stub.refuse_list(resource).await;
+#[test]
+fn a_failed_or_over_limit_argo_list_still_lists_the_instances_and_warns() -> R {
+    let cases = [
+        ("cronworkflows", "CronWorkflow", "connector-sync", false),
+        ("workflows", "Workflow", "connector-reconcile", false),
+        ("cronworkflows", "CronWorkflow", "connector-sync", true),
+        ("workflows", "Workflow", "connector-reconcile", true),
+    ];
+    for (resource, list, component, over_limit) in cases {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let mut listed = None;
+        let mut failure = None;
+        let logs = insight_log_context::test_support::capture_output(|| {
+            let flow = async {
+                let harness = Harness::start(ADMIN_ROLE).await?;
+                harness.create(TENANT_A, github(None)).await?;
+                if over_limit {
+                    for object in 0..=1000 {
+                        let object = json!({"metadata": {
+                            "name": format!("example-{object}"),
+                            "labels": {
+                                "app.kubernetes.io/component": component,
+                                "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                            }
+                        }});
+                        if resource == "workflows" {
+                            harness.stub.put_workflow(object).await;
+                        } else {
+                            harness.stub.put_cron_workflow(object).await;
+                        }
+                    }
+                } else {
+                    harness.stub.refuse_list(resource).await;
+                }
+                listed = Some(
+                    harness
+                        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+                        .await?,
+                );
+                Ok::<_, Box<dyn std::error::Error>>(())
+            };
+            failure = runtime.block_on(flow).err().map(|error| error.to_string());
+        });
 
-        let (status, _, body) = harness
-            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
-            .await?;
-
+        let case = format!("{resource}, over limit: {over_limit}");
+        assert_eq!(failure, None, "{case}");
+        let (status, _, body) = listed.ok_or("no answer")?;
+        assert_eq!(status, StatusCode::OK, "{case}: {body}");
         assert_eq!(
-            status,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "{resource}: {body}"
+            body["instances"][0]["source_id"], "github-example-org",
+            "{case}: {body}"
+        );
+        let warned = logs
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|line| {
+                line["level"] == "WARN"
+                    && line["fields"]["list"] == list
+                    && line["fields"]["tenant"] == TENANT_A.to_string()
+            });
+        assert!(
+            warned,
+            "{case}: one WARN must name the list and the tenant: {logs}"
         );
     }
     Ok(())

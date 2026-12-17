@@ -140,6 +140,7 @@ fn status(code: u16, reason: &str) -> Response {
 struct ListQuery {
     #[serde(rename = "labelSelector")]
     label_selector: Option<String>,
+    limit: Option<usize>,
 }
 
 fn selected(secret: &Value, selector: &str) -> bool {
@@ -257,17 +258,7 @@ async fn list_cron_workflows(
     if state.refused_lists.contains("cronworkflows") {
         return status(500, "InternalError");
     }
-    let selector = query.label_selector.unwrap_or_default();
-    let items: Vec<Value> = state
-        .cron_workflows
-        .iter()
-        .filter(|cron_workflow| selected(cron_workflow, &selector))
-        .cloned()
-        .collect();
-    Json(
-        json!({"apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflowList", "metadata": {}, "items": items}),
-    )
-    .into_response()
+    argo_page("CronWorkflowList", &state.cron_workflows, &query)
 }
 
 async fn list_workflows(
@@ -278,17 +269,22 @@ async fn list_workflows(
     if state.refused_lists.contains("workflows") {
         return status(500, "InternalError");
     }
-    let selector = query.label_selector.unwrap_or_default();
-    let items: Vec<Value> = state
-        .workflows
+    argo_page("WorkflowList", &state.workflows, &query)
+}
+
+fn argo_page(kind: &str, objects: &[Value], query: &ListQuery) -> Response {
+    let selector = query.label_selector.as_deref().unwrap_or_default();
+    let mut items: Vec<&Value> = objects
         .iter()
-        .filter(|workflow| selected(workflow, &selector))
-        .cloned()
+        .filter(|object| selected(object, selector))
         .collect();
-    Json(
-        json!({"apiVersion": "argoproj.io/v1alpha1", "kind": "WorkflowList", "metadata": {}, "items": items}),
-    )
-    .into_response()
+    let mut metadata = json!({});
+    if let Some(limit) = query.limit.filter(|limit| items.len() > *limit) {
+        items.truncate(limit);
+        metadata["continue"] = json!("example-continue");
+    }
+    Json(json!({"apiVersion": "argoproj.io/v1alpha1", "kind": kind, "metadata": metadata, "items": items}))
+        .into_response()
 }
 
 async fn submit(
