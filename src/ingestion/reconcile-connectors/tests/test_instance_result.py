@@ -234,7 +234,7 @@ def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
 @pytest.mark.parametrize(
     ("spec", "config", "reason"),
     [
-        (json.dumps({"connectionSpecification": {}}), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
+        (spec_of(), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
         (spec_of(org={}, token={}), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
         (
             spec_of(org={}, token={"airbyte_secret": True}),

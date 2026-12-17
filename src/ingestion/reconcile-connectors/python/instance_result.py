@@ -124,9 +124,7 @@ def _secret_values(config: JsonValue, plain: frozenset[str]) -> set[str]:
         value, secret = pending.pop()
         if isinstance(value, dict):
             pending.extend(
-                (item, secret or key not in plain)
-                for key, item in value.items()
-                if key not in INSTANCE_ID_FIELDS
+                (item, secret or key not in plain) for key, item in value.items() if key not in INSTANCE_ID_FIELDS
             )
         elif isinstance(value, list):
             pending.extend((item, secret) for item in value)
