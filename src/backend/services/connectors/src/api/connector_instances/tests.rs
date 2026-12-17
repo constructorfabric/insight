@@ -384,6 +384,7 @@ async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
     assert_eq!(patch, StatusCode::CONFLICT);
     assert_eq!(delete, StatusCode::CONFLICT);
     assert_eq!(harness.stub.secrets().await.len(), 1);
+    assert_eq!(harness.stub.workflows().await, Vec::<Value>::new());
     Ok(())
 }
 

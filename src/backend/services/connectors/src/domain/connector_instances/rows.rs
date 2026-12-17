@@ -16,7 +16,7 @@ pub(crate) fn rows(
     stored: Vec<Stored>,
     health: &[ConnectorSummary],
     results: &[RunResult],
-    api_runs: &[Instance],
+    made_by_api: &[Instance],
 ) -> Vec<ConnectorInstance> {
     let tenant = tenant.to_string();
     let health: Vec<&ConnectorSummary> = health
@@ -57,10 +57,8 @@ pub(crate) fn rows(
                     && row.source_id == summary.instance.source_id
             })
         })
-        // INVARIANT: the service starts a run only for an instance that it manages, so a run
-        // without a Secret marks an instance that the API deleted.
         .filter(|summary| {
-            !api_runs
+            !made_by_api
                 .iter()
                 .any(|run| run.matches(&summary.instance.connector, &summary.instance.source_id))
         })
@@ -138,10 +136,11 @@ fn saved_state(result: Option<&RunResult>, summary: Option<&ConnectorSummary>) -
     let Some(result) = result else {
         return State::Pending;
     };
-    match (&result.outcome, summary) {
-        (RunOutcome::CheckFailed { reason }, _) => State::Failing(Reason::reported(reason)),
-        (RunOutcome::Configured, Some(summary)) => sync_state(summary, Some(result.at)),
-        (RunOutcome::Configured, None) => State::Configured,
+    match &result.outcome {
+        RunOutcome::CheckFailed { reason } => State::Failing(Reason::reported(reason)),
+        RunOutcome::Configured => summary.map_or(State::Configured, |summary| {
+            sync_state(summary, Some(result.at))
+        }),
     }
 }
 

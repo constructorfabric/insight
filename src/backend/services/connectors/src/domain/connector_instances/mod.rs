@@ -98,7 +98,7 @@ impl From<StoreError> for Error {
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     let stored = store.list(caller.tenant).await?;
-    let api_runs = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await?;
+    let made_by_api = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await?;
     let revisions: Vec<&str> = stored
         .iter()
         .map(|stored| stored.revision.as_str())
@@ -113,7 +113,7 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
         stored,
         &health.summaries,
         &results,
-        &api_runs,
+        &made_by_api,
     ))
 }
 
