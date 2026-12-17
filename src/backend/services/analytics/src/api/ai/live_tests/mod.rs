@@ -78,6 +78,16 @@ fn app_as(db: DatabaseConnection, tenant: Uuid, person: Uuid, config: GearConfig
     let Ok(identity) = IdentityClient::new("http://127.0.0.1:1") else {
         unreachable!("the static identity url builds a client")
     };
+    app_with_identity(db, tenant, person, identity, config)
+}
+
+fn app_with_identity(
+    db: DatabaseConnection,
+    tenant: Uuid,
+    person: Uuid,
+    identity: IdentityClient,
+    config: GearConfig,
+) -> Router {
     let Ok(anthropic) = crate::infra::anthropic::AnthropicClient::new(
         &config.ai_assist.api_base,
         std::time::Duration::from_secs(config.ai_assist.request_timeout_secs),
@@ -164,5 +174,6 @@ mod context;
 mod credentials;
 mod explain;
 mod gating;
+mod neighbours;
 mod settings;
 mod tenants;

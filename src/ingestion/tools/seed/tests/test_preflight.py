@@ -158,7 +158,7 @@ class SilverResetGuardTests(unittest.TestCase):
 
         columns = [(schema, table, "insight_tenant_id") for schema, table in RESET_TARGETS]
         client = _FakeClickHouse(columns=columns, counts=[])
-        preflight._foreign_silver_rows(client, _TENANT)
+        preflight._foreign_silver_rows(client, (_TENANT,))
 
         scan = client.queries[-1]
         for schema, table in RESET_TARGETS:
@@ -200,7 +200,7 @@ class SilverResetGuardTests(unittest.TestCase):
             columns=[("silver", "class_people", "insight_tenant_id")],
             counts=[],
         )
-        _, _, unattributable = preflight._foreign_silver_rows(client, _TENANT)
+        _, _, unattributable = preflight._foreign_silver_rows(client, (_TENANT,))
         self.assertIn(("bronze_bamboohr", "employees"), unattributable)
         self.assertNotIn(("silver", "class_people"), unattributable)
         self.assertEqual(len(unattributable), len(RESET_TARGETS) - 1)
@@ -213,7 +213,7 @@ class SilverResetGuardTests(unittest.TestCase):
             ],
             counts=[("silver.class_git_commits", 900), ("silver.class_people", 100)],
         )
-        total, worst, _ = preflight._foreign_silver_rows(client, _TENANT)
+        total, worst, _ = preflight._foreign_silver_rows(client, (_TENANT,))
         self.assertEqual(total, 1000)
         self.assertEqual(worst[0], ("silver.class_git_commits", 900))
 
@@ -223,17 +223,19 @@ class SilverResetGuardTests(unittest.TestCase):
         client = _FakeClickHouse(
             columns=[("silver", "class_people", "insight_tenant_id")], counts=[]
         )
-        preflight._foreign_silver_rows(client, _TENANT)
+        preflight._foreign_silver_rows(client, (_TENANT,))
         self.assertIn("IS NOT NULL", client.queries[-1])
         self.assertNotIn("IS NULL OR", client.queries[-1])
 
     def test_a_stand_with_none_of_those_tables_reports_nothing(self) -> None:
         client = _FakeClickHouse(columns=[], counts=[])
-        total, worst, _ = preflight._foreign_silver_rows(client, _TENANT)
+        total, worst, _ = preflight._foreign_silver_rows(client, (_TENANT,))
         self.assertEqual((total, worst), (0, []))
 
     def test_the_refusal_says_the_step_truncates_and_offers_the_override(self) -> None:
-        message = preflight.foreign_silver_problem(1000, [("silver.class_people", 1000)], _TENANT)
+        message = preflight.foreign_silver_problem(
+            1000, [("silver.class_people", 1000)], (_TENANT,)
+        )
         self.assertIn("TRUNCATE", message)
         self.assertIn("class_people", message)
         self.assertIn(config.FORCE_ENV, message)
@@ -331,8 +333,8 @@ class GuardCoverageTests(unittest.TestCase):
             columns=[("silver", "class_people", "insight_tenant_id")],
             counts=[],
         )
-        preflight._foreign_silver_rows(client, _TENANT)
-        self.assertIn("!= {tenant:String}", client.queries[-1])
+        preflight._foreign_silver_rows(client, (_TENANT,))
+        self.assertIn("NOT IN {tenants:Array(String)}", client.queries[-1])
 
     def test_the_reset_surface_is_sized_for_the_operator(self) -> None:
         client = _FakeClickHouse(columns=[], counts=[], total_rows=4321)

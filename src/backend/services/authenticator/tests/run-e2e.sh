@@ -230,6 +230,8 @@ APP__gears__authenticator__config__idp__hosts="{\"tenant-a.example\": {\"issuer_
 APP__gears__authenticator__config__redirect_uri="http://localhost:$AUTH3_PORT/auth/callback" \
 APP__gears__authenticator__config__service_tokens__public_key_dir="$SVC_KEYS_DIR" \
 APP__gears__authenticator__config__token_login_enabled=true \
+APP__gears__authenticator__config__mcp_oauth__enabled=true \
+APP__gears__authenticator__config__mcp_oauth__public_url="http://localhost:$AUTH3_PORT" \
   ./target/release/authenticator -c "$AUTH3_CONFIG" run \
   >/tmp/authenticator-e2e-auth3.log 2>&1 &
 pids+=($!)
@@ -313,6 +315,12 @@ AUTH_BASE="http://localhost:$AUTH3_PORT" AUTH_FLAT_BASE="http://localhost:$AUTH_
   IDENTITY_BASE="http://localhost:$IDENTITY_PORT" DATABASE_URL="$DATABASE_URL" \
   E2E_TENANT_A="$KC_TENANT_ID" E2E_TENANT_B="$KC_TENANT_B_ID" \
   cargo test --release -p authenticator --test e2e_token_login -- --ignored --nocapture
+
+echo "==> run the cross-host loop (a session or token of one tenant on the host of another)"
+AUTH_BASE="http://localhost:$AUTH3_PORT" \
+  IDENTITY_BASE="http://localhost:$IDENTITY_PORT" DATABASE_URL="$DATABASE_URL" \
+  E2E_TENANT_A="$KC_TENANT_ID" E2E_TENANT_B="$KC_TENANT_B_ID" \
+  cargo test --release -p authenticator --test e2e_cross_host -- --ignored --nocapture
 
 echo "==> run the brokered login loop (one source type per brokered IdP)"
 AUTH_BASE="http://localhost:$AUTH4_PORT" AUTH_LOG=/tmp/authenticator-e2e-auth4.log \

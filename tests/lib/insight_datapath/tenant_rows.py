@@ -87,6 +87,8 @@ def _clickhouse_value(column_type: str) -> str | None:
     base = _unwrap(column_type)
     if base == "String":
         expression = "toString(generateUUIDv4())"
+    elif base.startswith("FixedString("):
+        expression = f"randomFixedString({base.removeprefix('FixedString(').removesuffix(')')})"
     elif base == "UUID":
         expression = "generateUUIDv4()"
     elif base.startswith(("Int", "UInt")):

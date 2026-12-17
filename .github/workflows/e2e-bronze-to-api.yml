@@ -307,7 +307,7 @@ jobs:
         # time from the tree, so a new class can never silently fall out of
         # CI. Rebalancing = naming a class here AND excluding it in the run
         # step's `rest` branch.
-        shard: ${{ fromJSON(inputs.candidate_artifact != '' && '["ai","git","tasks","rest","identity","api"]' || '["ai","git","tasks","rest","identity"]') }}
+        shard: ${{ fromJSON(inputs.candidate_artifact != '' && '["ai","git","tasks","tenancy","rest","identity","api"]' || '["ai","git","tasks","tenancy","rest","identity"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -410,7 +410,7 @@ jobs:
             rest)
               for dir in tests/datapath/metrics/*/; do
                 name="$(basename "$dir")"
-                case "$name" in ai|git|tasks|schemas|templates|__pycache__) continue ;; esac
+                case "$name" in ai|git|tasks|tenancy|schemas|templates|__pycache__) continue ;; esac
                 trees+=("--tree=${dir%/}")
               done
               trees+=(--tree=tests/datapath/meta)
