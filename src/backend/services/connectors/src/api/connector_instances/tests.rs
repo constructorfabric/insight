@@ -607,6 +607,68 @@ async fn a_change_keeps_every_stored_key_that_it_does_not_change() -> R {
 }
 
 #[tokio::test]
+async fn a_change_keeps_a_catalog_value_that_is_not_text_until_it_names_the_key() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let binary = base64(&[0xff, 0xfe, 0x00]);
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-jira-example"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "jira",
+                    "insight.cyberfabric.com/source-id": "jira-example"
+                }
+            },
+            "data": {
+                "jira_instance_url": base64(b"https://example.atlassian.net"),
+                "jira_email": base64(b"user@example.com"),
+                "jira_api_token": base64(b"example-jira-token"),
+                "jira_story_points_field_id": binary,
+            }
+        }))
+        .await;
+    let url = "/v1/connectors/jira/jira-example";
+
+    let (status, headers, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"1\"")],
+            Some(json!({"fields": {"jira_email": "other@example.com"}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(data["jira_story_points_field_id"], binary);
+    assert_eq!(data["jira_email"], base64(b"other@example.com"));
+
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &etag(&headers)?)],
+            Some(json!({"fields": {"jira_story_points_field_id": "customfield_10016"}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = &harness.stub.secrets().await[0]["data"];
+    assert_eq!(
+        data["jira_story_points_field_id"],
+        base64(b"customfield_10016")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_changed_address_needs_the_secrets_again_in_the_same_change() -> R {
     const JIRA_TOKEN: &str = "example-jira-token-3e7b";
     let harness = Harness::start(ADMIN_ROLE).await?;

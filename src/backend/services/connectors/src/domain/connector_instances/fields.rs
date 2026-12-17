@@ -84,11 +84,15 @@ impl Fields {
         SecretData(data)
     }
 
-    pub(crate) fn encode_over(&self, entry: &CatalogEntry, stored: &StoredData) -> SecretData {
+    pub(crate) fn encode_over(
+        &self,
+        stored: &StoredData,
+        patch: &Map<String, Value>,
+    ) -> SecretData {
         let SecretData(mut data) = self.encode();
-        let kept = stored.0.iter().filter(|(key, _)| !in_catalog(entry, key));
-        for (key, value) in kept {
-            data.insert(key.clone(), value.clone());
+        let untouched = stored.0.iter().filter(|(key, _)| !patch.contains_key(*key));
+        for (key, value) in untouched {
+            data.entry(key.clone()).or_insert_with(|| value.clone());
         }
         SecretData(data)
     }

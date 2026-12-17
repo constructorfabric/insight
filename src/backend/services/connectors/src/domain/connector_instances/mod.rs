@@ -182,7 +182,7 @@ pub(crate) async fn update(
                 tenant: caller.tenant,
                 instance,
                 display_name,
-                data: &fields.encode_over(entry, &stored.data),
+                data: &fields.encode_over(&stored.data, &patch.fields),
                 created_by: stored.created_by.as_deref().unwrap_or(&caller.person),
                 author: &caller.person,
                 at: Utc::now(),
