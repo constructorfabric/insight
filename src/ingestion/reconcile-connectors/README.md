@@ -228,14 +228,18 @@ writes no result. It logs an ERROR with the status in the field `http_status`.
 The revision label stays off the CronWorkflow, so the next tick checks the
 instance again.
 
-When the check fails, the run suspends the sync CronWorkflow of the instance
-before it writes the `connector.check_failed` row. A provisioning failure writes
-the same row but does not suspend. The mark of this suspension is the column
-`check_failed` of `connector_suspensions`, so a manual pause stays separate. A
-later run that needs no check, or whose check passes, clears the mark before it
-provisions the instance. The apply of the CronWorkflow then resumes it, unless
-another suspension holds it. Without the schedule database, the run does not
-suspend the CronWorkflow.
+An instance syncs only on saved settings that reconcile applied. So before the
+run writes a `connector.check_failed` row, it suspends the sync schedule of the
+instance. This applies to a failed check, a failed provisioning and a refused
+Secret. The run suspends each sync CronWorkflow of the instance with the labels
+of its tenant and connector and its `insight_source_id` parameter, also one
+with an earlier name. When the suspension fails, the run writes no row, and the
+next tick tries again. The mark of this suspension is the column
+`settings_unapplied` of `connector_suspensions`, so a manual pause stays
+separate. A later run that needs no check, or whose check passes, clears the
+mark before it provisions the instance. The apply of the CronWorkflow then
+resumes it, unless another suspension holds it. Without the schedule database,
+the run does not suspend the CronWorkflow.
 
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A

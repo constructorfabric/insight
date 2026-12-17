@@ -1853,9 +1853,9 @@ _reconcile_one_connector() {
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
     return 0
   fi
-  if ! argo_lift_check_suspension "${name}" "${tenant_id}" "${source_id_label}" >/dev/null; then
+  if ! argo_lift_unapplied_settings "${name}" "${tenant_id}" "${source_id_label}" >/dev/null; then
     reconcile_unlock_instance
-    reconcile__log ERROR "${name}" "The removal of the check suspension of instance ${source_id_label} failed. Nothing changed."
+    reconcile__log ERROR "${name}" "The removal of the settings_unapplied mark of instance ${source_id_label} failed. Nothing changed."
     return 1
   fi
 
@@ -2169,8 +2169,9 @@ _reconcile_refuse_instance() {
 # CronWorkflow does not carry <secret_revision> or the run failed. <outcome>
 # `refused` is a run that stopped before the check, and a tick owes no result
 # for it while the CronWorkflow carries <secret_revision>. It is recorded as
-# check_failed. The reason of a failure is on stdin. A configured instance gets
-# the managed-by label of its Secret with the revision.
+# check_failed. Each failure suspends the sync schedule before its result. The
+# reason of a failure is on stdin. A configured instance gets the managed-by
+# label of its Secret with the revision.
 # ---------------------------------------------------------------------------
 _reconcile_end_instance() {
   local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"
@@ -2191,7 +2192,8 @@ _reconcile_end_instance() {
     reconcile__log ERROR "${connector}" "The read of the sync CronWorkflow of instance ${source_id} failed. The next tick records the result."
     return 0
   fi
-  if [[ "${outcome}" == check_failed ]] && ! argo_suspend_for_check "${connector}" "${tenant}" "${source_id}" >/dev/null; then
+  if [[ "${outcome}" != configured ]] \
+      && ! argo_suspend_unapplied_settings "${connector}" "${tenant}" "${source_id}" >/dev/null; then
     reconcile__log ERROR "${connector}" "The suspension of the sync CronWorkflow of instance ${source_id} failed. The next tick records the result."
     return 0
   fi

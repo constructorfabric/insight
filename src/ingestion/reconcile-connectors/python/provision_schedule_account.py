@@ -41,9 +41,9 @@ def table_grants(database: str, principal: str) -> set[str]:
         (
             f"GRANT SELECT, "
             f"INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
-            f"`check_failed`), "
+            f"`settings_unapplied`), "
             f"UPDATE (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`, "
-            f"`check_failed`) "
+            f"`settings_unapplied`) "
             f"ON `{database}`.`connector_suspensions` TO {principal}"
         ),
         f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{database}`.`connector_cutover_pause` TO {principal}",

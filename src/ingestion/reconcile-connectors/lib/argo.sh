@@ -242,22 +242,22 @@ argo_cutover_generation() {
   fi
 }
 
-# argo_suspend_for_check <connector> <tenant> <source_id>
-# Does nothing without the schedule database.
-argo_suspend_for_check() {
+# argo_suspend_unapplied_settings <connector> <tenant> <source_id>
+# Marks settings_unapplied and suspends each sync CronWorkflow of the instance,
+# under its current name and every earlier name. Does nothing without the
+# schedule database.
+argo_suspend_unapplied_settings() {
   [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
-  local name
-  name="$(argo_cron_workflow_name "$1" "$2" "$3")" || return 1
-  python3 "${ARGO_PY_DIR}/connector_suspension.py" check-failed --namespace "${INSIGHT_NAMESPACE}" --name "$name" \
-    --connector "$1" --source-id "$3"
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" settings-unapplied --namespace "${INSIGHT_NAMESPACE}" \
+    --tenant "$2" --connector "$1" --source-id "$3"
 }
 
-# argo_lift_check_suspension <connector> <tenant> <source_id>
+# argo_lift_unapplied_settings <connector> <tenant> <source_id>
 # Leaves the CronWorkflow suspended: the next apply resumes it. Does nothing
 # without the schedule database.
-argo_lift_check_suspension() {
+argo_lift_unapplied_settings() {
   [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
-  python3 "${ARGO_PY_DIR}/connector_suspension.py" check-passed --connector "$1" --source-id "$3"
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" settings-applied --connector "$1" --source-id "$3"
 }
 
 argo_apply_cronworkflow() {

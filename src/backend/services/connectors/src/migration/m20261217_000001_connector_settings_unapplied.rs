@@ -10,7 +10,7 @@ impl MigrationTrait for Migration {
             .get_connection()
             .execute_unprepared(
                 "ALTER TABLE connector_suspensions
-                    ADD COLUMN IF NOT EXISTS check_failed BOOLEAN NOT NULL DEFAULT FALSE",
+                    ADD COLUMN IF NOT EXISTS settings_unapplied BOOLEAN NOT NULL DEFAULT FALSE",
             )
             .await?;
         Ok(())

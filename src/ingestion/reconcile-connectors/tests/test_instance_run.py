@@ -43,8 +43,8 @@ argo_apply_cronworkflow() {
   return "$(cat "$STATE/apply_rc" 2>/dev/null || printf 0)"
 }
 argo_submit_sync_trigger() { calls "TRIGGER"; }
-argo_suspend_for_check() { calls "SUSPEND"; return "$(cat "$STATE/suspend_rc" 2>/dev/null || printf 0)"; }
-argo_lift_check_suspension() { calls "LIFT"; return "$(cat "$STATE/lift_rc" 2>/dev/null || printf 0)"; }
+argo_suspend_unapplied_settings() { calls "SUSPEND"; return "$(cat "$STATE/suspend_rc" 2>/dev/null || printf 0)"; }
+argo_lift_unapplied_settings() { calls "LIFT"; return "$(cat "$STATE/lift_rc" 2>/dev/null || printf 0)"; }
 reconcile_lock_instance() { calls "LOCK"; return "$(cat "$STATE/lock_rc" 2>/dev/null || printf 0)"; }
 reconcile_unlock_instance() { calls "UNLOCK"; }
 sweep_record_result() { local reason; reason="$(cat)"; calls "RESULT $3 $4${reason:+ $reason}"; }
@@ -262,7 +262,7 @@ def test_a_republish_with_a_failed_check_refreshes_nothing_and_syncs_nothing(run
     assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
 
 
-def test_a_later_passed_check_lifts_the_check_suspension_and_provisions_in_full(run: Run) -> None:
+def test_a_later_passed_check_lifts_the_settings_unapplied_mark_and_provisions_in_full(run: Run) -> None:
     run.airbyte(source=True, cfg_hash="f" * 64)
     run.cronworkflow("4700")
     catalog_older_than_the_definition = REPUBLISHED.replace("republish", "noop")
@@ -297,17 +297,21 @@ def test_an_airbyte_error_on_the_check_call_records_no_result_and_leaves_the_rev
     assert (code, calls) == (1, ["CHECK"])
 
 
-def test_a_check_failure_that_could_not_suspend_the_schedule_records_no_result(run: Run) -> None:
-    run.verdict("failed\tGitHub refused the token")
+@pytest.mark.parametrize("failure", ["check", "provisioning"])
+def test_a_failure_that_could_not_suspend_the_schedule_records_no_result(run: Run, failure: str) -> None:
+    if failure == "check":
+        run.verdict("failed\tGitHub refused the token")
+    else:
+        run.fail("apply_rc", 1)
     run.fail("suspend_rc", 1)
 
-    code, calls = run()
+    _, calls = run()
 
-    assert code == 0
-    assert calls == ["CHECK", "LOCK", "SUSPEND", "UNLOCK"], "a Failing state must mean that the schedule is suspended"
+    assert not [call for call in calls if call.startswith("RESULT")], "a Failing state must mean a suspended schedule"
+    assert calls[-2:] == ["SUSPEND", "UNLOCK"]
 
 
-def test_a_check_suspension_that_could_not_be_lifted_provisions_nothing(run: Run) -> None:
+def test_a_settings_unapplied_mark_that_could_not_be_lifted_provisions_nothing(run: Run) -> None:
     run.fail("lift_rc", 1)
 
     code, calls = run()
@@ -822,7 +826,12 @@ def test_a_failed_provisioning_records_a_failure_and_clears_the_applied_revision
     code, calls = run(source_id="")
 
     assert code == 1
-    assert calls[-3:] == ["LABEL insight.cyberfabric.com/secret-revision-", "RESULT 4711 provisioning_failed", "UNLOCK"]
+    assert calls[-4:] == [
+        "SUSPEND",
+        "LABEL insight.cyberfabric.com/secret-revision-",
+        "RESULT 4711 provisioning_failed",
+        "UNLOCK",
+    ], "a connector syncs only on settings that are applied"
 
 
 @pytest.mark.parametrize(

@@ -30,11 +30,11 @@ class Suspension:
     technical: bool
     choice: str
     tenant: bool = False
-    check_failed: bool = False
+    settings_unapplied: bool = False
 
     @property
     def effective(self) -> bool:
-        return self.manual or self.legacy or self.technical or self.tenant or self.check_failed
+        return self.manual or self.legacy or self.technical or self.tenant or self.settings_unapplied
 
     @property
     def blocks_runs(self) -> bool:
@@ -52,16 +52,21 @@ def read(connection: pymysql.Connection, tenant: bytes, connector: str, source_i
             """SELECT COALESCE(s.manual_paused, FALSE), COALESCE(s.legacy_paused, FALSE),
                  COALESCE(p.phase = 'active' OR (p.phase = 'catalog'
                    AND NOT (s.catalog_generation <=> p.generation)), FALSE),
-                 COALESCE(s.manual_revision, '0'), COALESCE(s.check_failed, FALSE)
+                 COALESCE(s.manual_revision, '0'), COALESCE(s.settings_unapplied, FALSE)
                FROM (SELECT 1 AS id) AS scope
                LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                LEFT JOIN connector_suspensions s
                  ON s.insight_tenant_id = %s AND s.connector = %s AND s.source_id = %s""",
             (tenant, connector, source_id),
         )
-        manual, legacy, technical, choice, check_failed = cursor.fetchone()
+        manual, legacy, technical, choice, settings_unapplied = cursor.fetchone()
     return Suspension(
-        bool(manual), bool(legacy), bool(technical), choice, tenant in suspended_tenants(os.environ), bool(check_failed)
+        bool(manual),
+        bool(legacy),
+        bool(technical),
+        choice,
+        tenant in suspended_tenants(os.environ),
+        bool(settings_unapplied),
     )
 
 
@@ -82,6 +87,27 @@ def mark_catalog_ready(
                ON DUPLICATE KEY UPDATE catalog_generation = VALUES(catalog_generation)""",
             (tenant, connector, source_id, generation),
         )
+
+
+def source_id_of(job: dict) -> str | None:
+    parameters = job["spec"].get("workflowSpec", {}).get("arguments", {}).get("parameters", [])
+    return next((each.get("value") for each in parameters if each.get("name") == "insight_source_id"), None)
+
+
+def instance_cronworkflows(namespace: str, tenant: str, connector: str, source_id: str | None) -> list[dict]:
+    """The sync CronWorkflows of one instance under every name it had."""
+    selector = (
+        f"app.kubernetes.io/component=connector-sync,insight.cyberfabric.com/tenant={tenant},"
+        f"insight.cyberfabric.com/connector={connector}"
+    )
+    result = subprocess.run(
+        ["kubectl", "-n", namespace, "get", "cronworkflows.argoproj.io", "-l", selector, "-o", "json"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    return [job for job in json.loads(result.stdout)["items"] if source_id_of(job) == source_id]
 
 
 def cronworkflow(namespace: str, name: str) -> dict | None:
@@ -171,28 +197,27 @@ def sync(
                 raise
 
 
-def suspend_for_check(
-    connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, namespace: str, name: str
+def suspend_unapplied_settings(
+    connection: pymysql.Connection, tenant: bytes, tenant_label: str, connector: str, source_id: str, namespace: str
 ) -> None:
     with instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)):
         with connection.cursor() as cursor:
             cursor.execute(
-                """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, check_failed)
-                   VALUES (%s, %s, %s, TRUE) ON DUPLICATE KEY UPDATE check_failed = TRUE""",
+                """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, settings_unapplied)
+                   VALUES (%s, %s, %s, TRUE) ON DUPLICATE KEY UPDATE settings_unapplied = TRUE""",
                 (tenant, connector, source_id),
             )
-        job = cronworkflow(namespace, name)
-        if job is not None:
+        for job in instance_cronworkflows(namespace, tenant_label, connector, source_id):
             sync(connection, tenant, connector, source_id, job)
 
 
-def lift_check_suspension(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> None:
+def lift_unapplied_settings(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> None:
     with (
         instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)),
         connection.cursor() as cursor,
     ):
         cursor.execute(
-            """UPDATE connector_suspensions SET check_failed = FALSE
+            """UPDATE connector_suspensions SET settings_unapplied = FALSE
                WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s""",
             (tenant, connector, source_id),
         )
@@ -224,8 +249,7 @@ def apply_cutover(
     if job is None:
         return
     connector = job["metadata"].get("labels", {}).get("insight.cyberfabric.com/connector")
-    params = job["spec"].get("workflowSpec", {}).get("arguments", {}).get("parameters", [])
-    source_id = next((param.get("value") for param in params if param.get("name") == "insight_source_id"), None)
+    source_id = source_id_of(job)
     if not connector or not source_id:
         patch(job, starting or was_suspended, "0")
         return
@@ -241,10 +265,20 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "command",
-        choices=("start", "catalog", "abort", "suspend", "restore", "generation", "check-failed", "check-passed"),
+        choices=(
+            "start",
+            "catalog",
+            "abort",
+            "suspend",
+            "restore",
+            "generation",
+            "settings-unapplied",
+            "settings-applied",
+        ),
     )
     parser.add_argument("--namespace")
     parser.add_argument("--name")
+    parser.add_argument("--tenant")
     parser.add_argument("--connector")
     parser.add_argument("--source-id")
     parser.add_argument("--was-suspended", action="store_true")
@@ -262,16 +296,16 @@ def main() -> int:
                     starting=args.command == "suspend",
                     was_suspended=args.was_suspended,
                 )
-            elif args.command == "check-failed":
-                if not args.namespace or not args.name or not args.connector or not args.source_id:
-                    parser.error("check-failed requires --namespace, --name, --connector and --source-id")
-                suspend_for_check(
-                    connection, install_tenant(os.environ), args.connector, args.source_id, args.namespace, args.name
+            elif args.command == "settings-unapplied":
+                if not args.namespace or not args.tenant or not args.connector or not args.source_id:
+                    parser.error("settings-unapplied requires --namespace, --tenant, --connector and --source-id")
+                suspend_unapplied_settings(
+                    connection, install_tenant(os.environ), args.tenant, args.connector, args.source_id, args.namespace
                 )
-            elif args.command == "check-passed":
+            elif args.command == "settings-applied":
                 if not args.connector or not args.source_id:
-                    parser.error("check-passed requires --connector and --source-id")
-                lift_check_suspension(connection, install_tenant(os.environ), args.connector, args.source_id)
+                    parser.error("settings-applied requires --connector and --source-id")
+                lift_unapplied_settings(connection, install_tenant(os.environ), args.connector, args.source_id)
             elif args.command == "generation":
                 print(catalog_generation(connection) or "")
             else:

@@ -83,7 +83,7 @@ def test_the_narrower_suspensions_grant_of_an_older_release_is_accepted() -> Non
         )
 
 
-def test_the_suspensions_grant_of_the_release_before_check_suspensions_is_accepted() -> None:
+def test_the_suspensions_grant_of_the_release_before_the_settings_unapplied_mark_is_accepted() -> None:
     older = (
         "GRANT SELECT, "
         "INSERT (`insight_tenant_id`, `connector`, `source_id`, `legacy_paused`, `catalog_generation`), "
