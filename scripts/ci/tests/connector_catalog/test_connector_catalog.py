@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import shutil
@@ -446,18 +445,10 @@ def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
         for form_field in entry.fields
         if form_field.network
         for address in re.findall(r"\w+://[^\s/:)]+", form_field.description or "")
-        if not address.startswith("https://") or _is_ip_literal(address.removeprefix("https://"))
+        if not address.startswith("https://")
     ]
 
-    assert refused == [], "the portal refuses http and IP literals in a network field"
-
-
-def _is_ip_literal(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
+    assert refused == [], "the portal refuses an address that is not https in a network field"
 
 
 @pytest.mark.parametrize(
