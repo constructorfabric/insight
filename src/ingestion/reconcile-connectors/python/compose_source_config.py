@@ -69,8 +69,8 @@ def _typed_value(key: str, value: JsonValue, types: frozenset[str]) -> JsonValue
             try:
                 number = json.loads(value)
             except ValueError:
-                number = math.inf
-            if math.isfinite(number):
+                number = None
+            if number is not None and math.isfinite(number):
                 return number
         raise UntypedValue(f"The field {key} needs a number.")
     if "boolean" in types:
