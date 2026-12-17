@@ -4,7 +4,6 @@
 **Date**: 2024-03-13  
 **Decision Makers**: Engineering Team  
 **Related PRD**: `docs/backend/PRD.md`  
-**Related ADR**: `ADR-001-backend-framework-django.md`
 
 ## Context
 
@@ -321,4 +320,3 @@ ClickHouse is append-only optimized. For updates/deletes:
 - [ClickHouse HTTP Interface](https://clickhouse.com/docs/en/interfaces/http/)
 - [ClickHouse Best Practices](https://clickhouse.com/docs/en/operations/tips/)
 - Backend PRD: `docs/backend/PRD.md`
-- Related ADR: `ADR-001-backend-framework-django.md`
