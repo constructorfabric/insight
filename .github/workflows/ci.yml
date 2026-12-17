@@ -400,7 +400,7 @@ jobs:
           # INVARIANT: migrations assume their databases exist, as on a deploy.
           bash src/ingestion/scripts/create-databases.sh
 
-      - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
+      - name: Tests with coverage (${{ matrix.entry.name }})
         if: ${{ matrix.entry.cover }}
         working-directory: ${{ matrix.entry.root }}
         # For live_db components: apply migrations once up front against the
@@ -546,7 +546,7 @@ jobs:
           export CLICKHOUSE_SERVER_IMAGE
           .github/workflows/scripts/start-clickhouse.sh insight-clickhouse
 
-      - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
+      - name: Tests with coverage (${{ matrix.entry.name }})
         working-directory: ${{ matrix.entry.root }}
         env:
           INGESTION_SCRIPTS_TEST_CH_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
@@ -664,7 +664,7 @@ jobs:
 
       # Both vitest projects in one pass, so their coverage merges into a single
       # Cobertura and a component exercised only by a story still counts.
-      - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
+      - name: Tests with coverage (${{ matrix.entry.name }})
         if: ${{ matrix.entry.cover }}
         working-directory: ${{ matrix.entry.root }}
         run: pnpm test:coverage:ci
