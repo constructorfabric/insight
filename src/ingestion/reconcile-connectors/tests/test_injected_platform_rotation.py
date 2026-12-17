@@ -38,6 +38,7 @@ kubectl() {
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf 'noop\\tnone\\tdef-1\\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_catalog_tag()  { printf 'catalog:current'; }
 reconcile_classify_change() { printf 'noop'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *\\n0 17 * * *'; }

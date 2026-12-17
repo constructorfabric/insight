@@ -19,6 +19,7 @@ reconcile_resolve_deployment_schedule() { printf 'default\n0 0 * * *'; }
 disc_instances_of() { printf 'main\texample-secret\thash\n'; }
 valsec_check_secret() { return 0; }
 reconcile_definitions() { printf 'noop\tnone\texample-definition\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_sources() { printf 'noop\texample-source\n'; }
 reconcile_connections() { printf 'noop\texample-connection\tcatalog:example\n'; }
 reconcile_catalog_tag() { printf 'catalog:example'; }

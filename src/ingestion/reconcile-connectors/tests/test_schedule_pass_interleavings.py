@@ -116,6 +116,7 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
         }}
         disc_load_descriptors() {{ printf '%s\n' {shlex.quote(plan)}; }}
         reconcile_definitions() {{ printf 'noop\tnone\tdefinition\n'; }}
+        ab_source_definition_spec() {{ printf '{{}}'; }}
         ab_workspace_id() {{ printf 'workspace'; }}
         ab_list_definitions() {{ printf '%s' {shlex.quote(definitions)}; }}
         ab_list_sources() {{ printf '%s' {shlex.quote(sources)}; }}

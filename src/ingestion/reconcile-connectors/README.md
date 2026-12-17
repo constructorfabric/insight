@@ -206,10 +206,19 @@ row for the instance to `ingestion_history.sync_events`, with the
   This includes each value inside a secret field, and each value of a field
   whose name the spec does not list anywhere.
 
-  The run reads this spec from Airbyte before the check. This read stops after
-  30 seconds. When the read fails, the run logs a WARN with the
-  `definition_id`. When the run cannot read the spec, or the spec marks no
-  field, each config value is a secret value.
+  The run reads this spec from Airbyte before it composes the config. This
+  read stops after 30 seconds. When the read fails, the run logs an ERROR with
+  the `definition_id` and records no result. The next tick reads the spec
+  again. When the spec answer is unreadable, or the spec marks no field, each
+  config value is a secret value.
+
+  A Secret value is a string. When the spec gives a direct property the type
+  `integer`, `number` or `boolean`, and does not also allow `string`, the run
+  converts the value to that type. The check and the source in Airbyte get the
+  converted value. When a value does not convert, the run records
+  `connector.check_failed` with a reason that names the field and not the
+  value, for example "The field page_size needs a whole number." The config
+  hash comes from the Secret data, so the conversion does not change it.
 
   The log line of a failed write of the ClickHouse destination uses the same
   rule. Its secret values are the ClickHouse password and the Airbyte token.

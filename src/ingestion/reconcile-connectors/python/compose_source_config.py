@@ -2,11 +2,15 @@
 """Compose an Airbyte source config from a K8s Secret's data plus platform fields.
 
 CLI:
-  compose_source_config.py --tenant-id T --source-id S [--injected-file PATH]
+  compose_source_config.py --tenant-id T --source-id S [--injected-file PATH] [--spec-file PATH]
 
 Stdin:  the Secret's decoded stringData object (extract_secret_data.py output).
-Stdout: the source config as JSON.
-Exit:   0 on success, 1 on JSON decode error.
+Stdout: the source config as JSON, or the reason of exit 3.
+Exit:   0 on success, 1 on JSON decode error, 3 when a Secret value does not
+        have the type that the spec in --spec-file declares for its key.
+
+A Secret value is a string. A string for a direct property of type `integer`,
+`number` or `boolean` gets that type, unless the property also allows `string`.
 
 The Secret carries connector-specific credentials only. Identity
 (`insight_tenant_id`, `insight_source_id`) and the fields in `--injected-file` are
@@ -16,16 +20,63 @@ the Secret payload.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
+
+from instance_result import DefinitionSpec
+from pydantic import JsonValue, ValidationError
 
 TENANT_FIELD = "insight_tenant_id"
 SOURCE_FIELD = "insight_source_id"
 PLATFORM_FIELDS = frozenset({TENANT_FIELD, SOURCE_FIELD})
+WHOLE_NUMBER = re.compile(r"-?[0-9]+")
+NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+
+
+class UntypedValue(ValueError):
+    pass
 
 
 def compose(secret_data: dict, tenant_id: str, source_id: str, injected: dict) -> dict:
     return {**secret_data, **injected, TENANT_FIELD: tenant_id, SOURCE_FIELD: source_id}
+
+
+def _declared_types(field: JsonValue) -> frozenset[str]:
+    declared = field.get("type") if isinstance(field, dict) else None
+    if isinstance(declared, str):
+        return frozenset({declared})
+    if isinstance(declared, list):
+        return frozenset(kind for kind in declared if isinstance(kind, str))
+    return frozenset()
+
+
+def _typed_value(key: str, value: JsonValue, types: frozenset[str]) -> JsonValue:
+    if not isinstance(value, str) or not types or "string" in types:
+        return value
+    if "integer" in types:
+        if WHOLE_NUMBER.fullmatch(value):
+            return int(value)
+        raise UntypedValue(f"The field {key} needs a whole number.")
+    if "number" in types:
+        if NUMBER.fullmatch(value):
+            return json.loads(value)
+        raise UntypedValue(f"The field {key} needs a number.")
+    if "boolean" in types:
+        if value in ("true", "false"):
+            return value == "true"
+        raise UntypedValue(f"The field {key} needs true or false.")
+    return value
+
+
+def typed(secret_data: dict[str, JsonValue], spec_answer: str) -> dict[str, JsonValue]:
+    try:
+        fields = DefinitionSpec.model_validate_json(spec_answer).connectionSpecification.get("properties")
+    except ValidationError:
+        return secret_data
+    if not isinstance(fields, dict):
+        return secret_data
+    return {key: _typed_value(key, value, _declared_types(fields.get(key))) for key, value in secret_data.items()}
 
 
 def main() -> int:
@@ -33,6 +84,7 @@ def main() -> int:
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--source-id", required=True)
     parser.add_argument("--injected-file", type=Path)
+    parser.add_argument("--spec-file", type=Path)
     args = parser.parse_args()
 
     try:
@@ -43,6 +95,12 @@ def main() -> int:
         print(f"compose_source_config: bad JSON: {exc}", file=sys.stderr)
         return 1
 
+    if args.spec_file:
+        try:
+            secret_data = typed(secret_data, args.spec_file.read_text(encoding="utf-8"))
+        except UntypedValue as error:
+            print(error)
+            return 3
     print(json.dumps(compose(secret_data, args.tenant_id, args.source_id, injected)))
     return 0
 

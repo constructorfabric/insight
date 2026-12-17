@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ connector_schedules_writable() { :; }
 ab_workspace_id() { printf 'example-workspace'; }
 ab_list_sources() { cat "$STATE/sources.json"; }
 ab_list_connections() { cat "$STATE/connections.json"; }
+ab_source_definition_spec() { cat "$STATE/spec.json"; }
 ab_check_source() { calls "CHECK"; cat "$STATE/verdict"; }
 reconcile_sources() { calls "SOURCE"; printf 'noop\texample-source\n'; }
 reconcile_connections() { calls "CONNECTION"; printf 'noop\texample-connection\tcatalog:example\n'; }
@@ -52,7 +54,7 @@ kubectl() {
       local revision
       revision="$(head -1 "$STATE/revisions")"
       [[ "$(wc -l < "$STATE/revisions")" -lt 2 ]] || sed -i.bak 1d "$STATE/revisions"
-      [[ -z "$revision" ]] || printf '{"metadata": {"resourceVersion": "%s"}, "data": {}}' "$revision" ;;
+      [[ -z "$revision" ]] || printf '{"metadata": {"resourceVersion": "%s"}, "data": %s}' "$revision" "$(cat "$STATE/data.json")" ;;
     *' get cronworkflow.argoproj.io/'*)
       [[ -f "$STATE/cronworkflow" ]] || return 0
       printf '{"metadata": {"labels": {"insight.cyberfabric.com/tenant": "%s", "insight.cyberfabric.com/secret-revision": "%s"}}}' \
@@ -80,6 +82,15 @@ class Run:
         self.revisions("4711")
         self.verdict("passed")
         self.airbyte(source=False)
+        self.data({})
+        self.spec({})
+
+    def data(self, values: dict[str, str]) -> None:
+        encoded = {key: base64.b64encode(value.encode()).decode() for key, value in values.items()}
+        (self.state / "data.json").write_text(json.dumps(encoded))
+
+    def spec(self, properties: dict[str, Any]) -> None:
+        (self.state / "spec.json").write_text(json.dumps({"connectionSpecification": {"properties": properties}}))
 
     def revisions(self, *values: str) -> None:
         (self.state / "revisions").write_text("".join(f"{value}\n" for value in values))
@@ -182,6 +193,52 @@ def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, v
 
     assert code == 0, "a credential the tenant typed wrong is not a failure of the tick"
     assert calls == ["CHECK", "LOCK", "SUSPEND", f"RESULT 4711 check_failed {reason}", "UNLOCK"]
+
+
+TYPED_SPEC = {"page_size": {"type": "integer"}, "dry_run": {"type": "boolean"}, "org": {"type": "string"}}
+SENT_CONFIG = """
+ab_check_source() { calls "CHECK $(jq -c '{page_size, dry_run, org}' "$3")"; cat "$STATE/verdict"; }
+reconcile_sources() { calls "SOURCE $(jq -c '{page_size, dry_run, org}' <<<"$2")"; printf 'noop\texample-source\n'; }
+"""
+
+
+@pytest.mark.parametrize("checked", [True, False], ids=["checked", "unchanged"])
+def test_airbyte_gets_each_value_with_the_type_of_the_spec(run: Run, checked: bool) -> None:
+    data = {"page_size": "50", "dry_run": "true", "org": "50"}
+    run.data(data)
+    run.spec(TYPED_SPEC)
+    if not checked:
+        encoded = {key: base64.b64encode(value.encode()).decode() for key, value in data.items()}
+        run.airbyte(
+            source=True,
+            cfg_hash=hashlib.sha256(json.dumps(encoded, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        )
+
+    code, calls = run(stubs=SENT_CONFIG)
+
+    typed = '{"page_size":50,"dry_run":true,"org":"50"}'
+    assert code == 0
+    assert [call for call in calls if call.startswith(("CHECK", "SOURCE"))] == (
+        [f"CHECK {typed}", f"SOURCE {typed}"] if checked else [f"SOURCE {typed}"]
+    )
+
+
+def test_a_value_without_the_type_of_the_spec_stops_the_run_with_its_key(run: Run) -> None:
+    run.data({"page_size": "fifty"})
+    run.spec(TYPED_SPEC)
+
+    code, calls = run()
+
+    assert (code, calls) == (
+        0,
+        ["LOCK", "SUSPEND", "RESULT 4711 check_failed The field page_size needs a whole number.", "UNLOCK"],
+    )
+
+
+def test_a_failed_spec_read_records_no_result(run: Run) -> None:
+    code, calls = run(stubs="ab_source_definition_spec() { return 1; }")
+
+    assert (code, calls) == (1, [])
 
 
 REPUBLISHED = """
@@ -892,7 +949,8 @@ def check_source_run(
     export INSIGHT_NAMESPACE=example CONNECTORS_DIR={shlex.quote(str(tmp_path))} AIRBYTE_URL=http://airbyte.example
     source "{ROOT}/lib/reconcile.sh"
     ab__token_for_request() {{ printf 'example-bearer'; }}
-    ab_check_source example-workspace example-definition {shlex.quote(str(tmp_path / "config.json"))}
+    spec="$(ab_source_definition_spec example-workspace example-definition)" || exit 1
+    ab_check_source example-workspace example-definition {shlex.quote(str(tmp_path / "config.json"))} <(printf '%s' "$spec")
     """
     result = subprocess.run(
         ["bash", "-c", script],
@@ -951,8 +1009,8 @@ def test_an_airbyte_error_on_the_check_call_is_logged_for_the_operator_and_gives
 
 
 SPEC_READ_FAILED = {
-    "level": "warn",
-    "msg": "The spec read of the source definition failed. The check reason hides each config value.",
+    "level": "error",
+    "msg": "The spec read of the source definition failed. The run records no result, and the next tick reads it again.",
     "definition_id": "example-definition",
 }
 
@@ -960,10 +1018,11 @@ SPEC_READ_FAILED = {
 @pytest.mark.parametrize(
     ("spec", "verdict", "warnings"),
     [
-        ((SPEC, 0), "failed\tGitHub refused the token for example-org", []),
-        (("", 22), "failed\tThe connection check failed.", [SPEC_READ_FAILED]),
+        ((SPEC, 0), "failed\tGitHub refused the token for example-org\n", []),
+        (('{"message": "not a spec"}', 0), "failed\tThe connection check failed.\n", []),
+        (("", 22), "", [SPEC_READ_FAILED]),
     ],
-    ids=["spec-read", "spec-unreadable"],
+    ids=["spec-read", "spec-unparsable", "spec-read-failed"],
 )
 def test_a_check_reason_hides_the_secret_fields_of_the_definition_spec_and_every_value_without_it(
     tmp_path: Path, spec: tuple[str, int], verdict: str, warnings: list[dict[str, str]]
@@ -973,7 +1032,7 @@ def test_a_check_reason_hides_the_secret_fields_of_the_definition_spec_and_every
 
     stdout, logs = check_source(tmp_path, check, spec)
 
-    assert stdout == verdict + "\n"
+    assert stdout == verdict
     assert [{key: line.get(key) for key in SPEC_READ_FAILED} for line in logs] == warnings
     args = (tmp_path / "get.args").read_text().splitlines()
     assert args[args.index("--max-time") + 1] == "30"

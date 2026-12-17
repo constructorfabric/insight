@@ -1767,11 +1767,23 @@ _reconcile_one_connector() {
     fi
   fi
 
-  local source_cfg_json
-  if ! source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
+  local spec_json=""
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    spec_json="$(ab_source_definition_spec "${workspace_id}" "${def_id}")" || return 1
+  fi
+
+  local source_cfg_json compose_rc=0
+  source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
       --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
-      --injected-file <(printf '%s' "${injected_json}") <<<"${secret_data_json}")" \
-      || [[ -z "${source_cfg_json}" ]]; then
+      --injected-file <(printf '%s' "${injected_json}") --spec-file <(printf '%s' "${spec_json}") \
+      <<<"${secret_data_json}")" || compose_rc=$?
+  if [[ "${compose_rc}" -eq 3 ]]; then
+    reconcile__log WARN "${name}" "A value in the Secret of instance ${source_id_label} does not have the type of the spec."
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${source_cfg_json}"
+    return
+  fi
+  if [[ "${compose_rc}" -ne 0 || -z "${source_cfg_json}" ]]; then
     reconcile__log ERROR "${name}" "cannot compose the source config — the source stays as it is"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
@@ -1810,7 +1822,7 @@ _reconcile_one_connector() {
       return 0
     fi
     local started="${SECONDS}"
-    check="$(reconcile_check_instance "${workspace_id}" "${def_id}" "${source_cfg_json}")" || return 1
+    check="$(reconcile_check_instance "${workspace_id}" "${def_id}" "${source_cfg_json}" "${spec_json}")" || return 1
     _RECONCILE_CHECK_SECS=$(( _RECONCILE_CHECK_SECS + SECONDS - started ))
     if [[ -z "${opt_source_id}" ]] && (( _RECONCILE_CHECK_SECS >= RECONCILE_TICK_CHECK_BUDGET_SECS )); then
       reconcile__log WARN "${name}" "The check of instance ${source_id_label} used up the check budget of this tick. The next tick does the later checks."
@@ -2020,16 +2032,16 @@ _reconcile_provision_instance() {
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_check_instance <workspace_id> <definition_id> <source_cfg_json>
+# reconcile_check_instance <workspace_id> <definition_id> <source_cfg_json> <spec_json>
 # Asks Airbyte to check the config. Prints `passed`, or `failed<TAB><reason>`.
 # Returns non-zero when Airbyte gave no verdict.
 # ---------------------------------------------------------------------------
 RECONCILE_TICK_CHECK_BUDGET_SECS=270
 reconcile_check_instance() {
-  local workspace_id="$1" definition_id="$2" config="$3" config_file verdict rc=0
+  local workspace_id="$1" definition_id="$2" config="$3" spec="$4" config_file verdict rc=0
   config_file="$(mktemp -t insight-check.XXXXXX)" || return 1
   printf '%s' "${config}" > "${config_file}"
-  verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}")" || rc=$?
+  verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}" <(printf '%s' "${spec}"))" || rc=$?
   rm -f "${config_file}"
   [[ "${rc}" -eq 0 ]] || return 1
   [[ "${verdict}" == passed || "${verdict}" == failed$'\t'* ]] || verdict=$'failed\tThe connection check failed.'

@@ -213,24 +213,35 @@ ab__destination_write() {
 }
 
 # ---------------------------------------------------------------------------
-# ab_check_source <workspace_id> <definition_id> <config_file>
+# ab_source_definition_spec <workspace_id> <definition_id>
+# Prints the answer of POST /api/v1/source_definition_specifications/get.
+# Logs an ERROR and returns 1 when the read fails.
+# ---------------------------------------------------------------------------
+AB_SPEC_TIMEOUT_SECS=30
+ab_source_definition_spec() {
+  local workspace_id="$1" definition_id="$2" spec
+  if spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
+      "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
+      "" "" "${AB_SPEC_TIMEOUT_SECS}")"; then
+    printf '%s' "${spec}"
+    return 0
+  fi
+  _log_json ERROR "" "The spec read of the source definition failed. The run records no result, and the next tick reads it again." \
+    "$(jq -cn --arg definition_id "${definition_id}" '{definition_id: $definition_id}')" >&2
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# ab_check_source <workspace_id> <definition_id> <config_file> <spec_file>
 # The call creates no source and answers when the check pod ends. Prints the
 # verdict of python/instance_result.py:
 # `passed`, or `failed<TAB><reason>`. Returns 1 without a verdict when Airbyte
 # answers the call with another status than 200.
 # ---------------------------------------------------------------------------
 AB_CHECK_TIMEOUT_SECS=300
-AB_SPEC_TIMEOUT_SECS=30
 ab_check_source() {
-  local workspace_id="$1" definition_id="$2" config_file="$3"
-  local body response status transfer=0 timed_out=() spec
-  spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
-    "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
-    "" "" "${AB_SPEC_TIMEOUT_SECS}")" || {
-    spec=""
-    _log_json WARN "" "The spec read of the source definition failed. The check reason hides each config value." \
-      "$(jq -cn --arg definition_id "${definition_id}" '{definition_id: $definition_id}')" >&2
-  }
+  local workspace_id="$1" definition_id="$2" config_file="$3" spec_file="$4"
+  local body response status transfer=0 timed_out=()
   body="$(python3 -c 'import json, sys
 print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
                   "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
@@ -249,7 +260,7 @@ print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
     return 1
   fi
   printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
-    "${timed_out[@]}" --config-file "${config_file}" --spec-file <(printf '%s' "${spec}")
+    "${timed_out[@]}" --config-file "${config_file}" --spec-file "${spec_file}"
 }
 
 # ---------------------------------------------------------------------------

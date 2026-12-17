@@ -39,6 +39,7 @@ kubectl() {
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf '%s\\tnone\\tdef-1\\n' "$DEF_ACTION"; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_sources()      { printf 'noop\\tsrc-1\\n'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *'; }
 ab_workspace_id()        { printf 'ws-1'; }
