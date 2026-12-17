@@ -182,11 +182,10 @@ jobs:
           CURRENT="$(yq '.version' charts/insight/Chart.yaml)"
           NEXT="$(echo "$CURRENT" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3+1 }')"
           # yq v4 emits a `---` document separator between results when given
-          # multiple files (behaviour appeared with a runner yq update,
-          # 2026-06-08): without the filter below, `sort -V | tail -1` picks
+          # multiple files: without the filter below, `sort -V | tail -1` picks
           # the separator and `appVersion: "---"` ships in the published
           # chart — an invalid `app.kubernetes.io/version` label value that
-          # breaks every install (charts 0.1.48–0.1.55 were affected).
+          # breaks every install.
           NEW_APP=$(yq -r '.appVersion' \
             src/backend/services/analytics/helm/Chart.yaml \
             src/backend/services/authenticator/helm/Chart.yaml \
@@ -215,7 +214,6 @@ jobs:
           echo "Umbrella version $CURRENT → $NEXT (appVersion → $NEW_APP)"
           yq -i ".version = \"$NEXT\""        charts/insight/Chart.yaml
           yq -i ".appVersion = \"$NEW_APP\""  charts/insight/Chart.yaml
-          # Pin new version in docs and sample gitops
           if [ -f docs/deploy/.insight-version ]; then
             echo "$NEXT" > docs/deploy/.insight-version
           fi
@@ -545,8 +543,7 @@ jobs:
       # insight-chart-release-bot GitHub App so the auto-commit push at the
       # end of this job can bypass branch protection on `main`. The App has
       # Contents: read & write on this repo only and is on `main`'s bypass
-      # list; default GITHUB_TOKEN cannot bypass, and we explicitly chose
-      # App-over-PAT to avoid tying release pushes to a single human.
+      # list; default GITHUB_TOKEN cannot bypass.
       # GHCR push (helm registry login below) stays on GITHUB_TOKEN via
       # packages: write — the App was deliberately not granted that scope.
       - name: Mint chart-release App token
@@ -664,11 +661,10 @@ jobs:
           CURRENT="$(yq '.version' charts/insight/Chart.yaml)"
           NEXT="$(echo "$CURRENT" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3+1 }')"
           # yq v4 emits a `---` document separator between results when given
-          # multiple files (behaviour appeared with a runner yq update,
-          # 2026-06-08): without the filter below, `sort -V | tail -1` picks
+          # multiple files: without the filter below, `sort -V | tail -1` picks
           # the separator and `appVersion: "---"` ships in the published
           # chart — an invalid `app.kubernetes.io/version` label value that
-          # breaks every install (charts 0.1.48–0.1.55 were affected).
+          # breaks every install.
           NEW_APP=$(yq -r '.appVersion' \
             src/backend/services/analytics/helm/Chart.yaml \
             src/backend/services/authenticator/helm/Chart.yaml \
@@ -697,7 +693,6 @@ jobs:
           echo "Umbrella version $CURRENT → $NEXT (appVersion → $NEW_APP)"
           yq -i ".version = \"$NEXT\""        charts/insight/Chart.yaml
           yq -i ".appVersion = \"$NEW_APP\""  charts/insight/Chart.yaml
-          # Pin new version in docs and sample gitops
           if [ -f docs/deploy/.insight-version ]; then
             echo "$NEXT" > docs/deploy/.insight-version
           fi
@@ -795,8 +790,7 @@ jobs:
                   src/frontend/helm/Chart.yaml \
                   deploy/gitops/.insight-version
           # Sample gitops starter under docs/deploy — pin moves with the
-          # umbrella. Stage only if present (the file is introduced by
-          # the gitops-sample PR and only lives on `main` after it merges).
+          # umbrella.
           if [ -f docs/deploy/.insight-version ]; then
             git add docs/deploy/.insight-version
           fi

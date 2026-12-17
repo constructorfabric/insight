@@ -1,6 +1,6 @@
 name: Keycloak — Helm contract
 
-# Render-contract gate for the login theme (#2721). The theme's whole job is
+# Render-contract gate for the login theme. The theme's whole job is
 # to stop a rebuilt login dead-ending on Keycloak's "page expired" screen, and
 # every way it can break — a moved template file, a mount path that no longer
 # matches the theme name, a realm binding a theme that is not shipped — fails
@@ -32,8 +32,6 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 10
     steps:
-      # Pinned to full SHAs (mutable tags are repointable — supply-chain
-      # hardening, same as security.yml).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

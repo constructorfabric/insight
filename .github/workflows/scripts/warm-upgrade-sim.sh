@@ -178,7 +178,7 @@ fi
 # that state, and the assertion after step 2 is that the upgrade recovered the
 # reported close from the SOURCE rather than copying the settled one — the
 # difference between a 10-hour merge and a 2-hour one, on data no resync has
-# touched. #3362
+# touched.
 # The bronze tables are real above where the base syncs the buildable graph,
 # and these CREATEs are no-ops on them; a base from before that built silver
 # from a snapshot and gets the destination's append_dedup shape here

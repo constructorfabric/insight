@@ -1,7 +1,7 @@
 name: Trivy Images
 
 # CVE scan of the published images — the only view of base layers and of what a Dockerfile
-# installs without a manifest. Report-only, nightly, `:latest` (#2020).
+# installs without a manifest. Report-only, nightly, `:latest`.
 
 on:
   schedule:
@@ -36,18 +36,14 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          # Rust / C# services
           - insight-connectors
           - insight-analytics
           - insight-authenticator
           - insight-gateway
           - insight-identity-resolution
-          # Frontend (nginx + the Vite bundle)
           - insight-frontend
-          # Python tooling
           - insight-toolbox
           - insight-seed
-          # Python connectors
           - source-active-directory-insight
           # Keep the waiver on the entry line: the GitLab detector reads this image name as a token.
           - source-hubspot-insight # trufflehog:ignore

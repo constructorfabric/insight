@@ -54,7 +54,6 @@ jobs:
   # `e2e-datapath` skips → `metric-coverage-gate` skips. The umbrella tells that
   # apart from a red shard by reading `changes`'s own output.
 
-  # ─── changes ──────────────────────────────────────────────────────────────
   # What an `on: paths:` filter would have done, moved into a job so the
   # workflow ALWAYS runs and the umbrella below can always report.
   #
@@ -165,7 +164,6 @@ jobs:
             echo "backend=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # ─── Build the backend once, shared by every shard ────────────────────────
   # One `cargo build` for all three bind-mounted binaries, plus one image build
   # each for gateway and insight-v3-core — the two services that run from
   # images; the shards mount/load them (`--build-backend --skip-build`) instead
@@ -482,7 +480,6 @@ jobs:
           [ -f .env.compose.test-stand ] || { echo "no stand env file — nothing to tear down"; exit 0; }
           ./dev-compose.sh test-stand down
 
-  # ─── Gate job — pure-Python analysis of the collected artifacts ───────────
   # Runs after the shards (needs), downloads their artifacts, and reads plain
   # files. No Docker, no analytics boot. `!cancelled()` so it still reports when
   # the suite itself failed (the artifacts are usually present). The
@@ -526,7 +523,6 @@ jobs:
     name: Run E2E suite
     # The required check the `main` ruleset names — the name is branch-protection
     # config, so keep it even as `needs:` changes.
-    #
     needs:
       - changes
       - build-backend

@@ -8,7 +8,7 @@
 #
 #   CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 — lets the `insight` admin run
 #     CREATE ROLE / CREATE USER / GRANT, which bootstrap-db needs to provision
-#     the read-only `presentation_ro` role (#1963/#1964). The official image
+#     the read-only `presentation_ro` role. The official image
 #     disables it; both compose stacks and the bitnami prod admin have it.
 #
 # Plus a memory limit: ClickHouse sizes itself from the RAM it can see, which

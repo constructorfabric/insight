@@ -31,11 +31,9 @@ on:
       - ".github/workflows/openapi-specs.yml"
   workflow_dispatch:
 
-# Reads the checkout only — no write-back.
 permissions:
   contents: read
 
-# A new push obsoletes any run still in flight for the same ref.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -49,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           cache-suffix: generated-models

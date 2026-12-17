@@ -1,6 +1,6 @@
 name: Keycloak realm — tenant claim contract
 
-# Guards the tenant contract (ADR-0003 / DD-AUTH-04, #4455): one realm per
+# Guards the tenant contract (ADR-0003 / DD-AUTH-04): one realm per
 # tenant, every identity provider pins the tenant of its realm, and one e-mail
 # in two tenants signs in as two users with their own tenants. Renders the
 # tenant realms with the chart and boots a throwaway Keycloak in docker.
