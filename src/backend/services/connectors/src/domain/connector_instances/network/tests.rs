@@ -72,7 +72,6 @@ fn a_host_field_takes_a_host_name_or_an_ip_address_only() {
     assert!(refused.is_empty(), "must be refused: {refused:?}");
     for raw in [
         "dc1.corp.example.com",
-        "dc1.example.com:636",
         "10.0.0.5",
         "localhost",
         "dc1",
@@ -80,6 +79,52 @@ fn a_host_field_takes_a_host_name_or_an_ip_address_only() {
         "[::1]",
     ] {
         assert_eq!(check(Network::Host, raw), Ok(()), "should accept {raw:?}");
+    }
+}
+
+#[test]
+fn a_host_is_accepted_only_in_the_form_that_a_url_parser_keeps() {
+    let refused = [
+        (Network::Host, "dc1.example.com:636"),
+        (Network::Host, "10.0.0.5:389"),
+        (Network::Host, "[::1]:636"),
+        (Network::Host, "*.example.com"),
+        (Network::Host, "dc1..example.com"),
+        (Network::Host, ".example.com"),
+        (Network::Host, "dc1.example.com."),
+        (Network::Host, "-dc1.example.com"),
+        (Network::Host, "dc1-.example.com"),
+        (Network::Host, "dc1\u{200b}.example.com"),
+        (Network::Host, "dc\u{ad}1.example.com"),
+        (Network::Host, "dc1%2eexample.com"),
+        (Network::Host, "0x7f.0.0.1"),
+        (Network::Host, "010.0.0.5"),
+        (Network::Host, "b\u{fc}cher.example.com"),
+        (Network::Host, "[0:0::1]"),
+        (Network::Url, "https://*.example.com/"),
+        (Network::Url, "https://jira..example.com/"),
+        (Network::Url, "https://-jira.example.com/"),
+        (Network::Url, "https://jira-.example.com/"),
+        (Network::Url, "https://ex%61mple.com/"),
+        (Network::Url, "https://jira\u{ad}.example.com/"),
+        (Network::Url, "https://jira\u{200b}.example.com/"),
+        (Network::Url, "https://0x7f.0.0.1/"),
+        (Network::Url, "https://example.com./"),
+    ];
+    let accepted: Vec<_> = refused
+        .iter()
+        .filter(|(kind, raw)| check(*kind, raw).is_ok())
+        .collect();
+    assert!(accepted.is_empty(), "must be refused: {accepted:?}");
+
+    for (kind, raw) in [
+        (Network::Host, "DC1.Example.COM"),
+        (Network::Host, "dc_1.corp.example.com"),
+        (Network::Host, "[FE80::1]"),
+        (Network::Url, "https://Jira.Example.COM:8443/rest"),
+        (Network::Url, "https://ci_runner.example.com/"),
+    ] {
+        assert_eq!(check(kind, raw), Ok(()), "should accept {raw:?}");
     }
 }
 
