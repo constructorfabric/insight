@@ -59,7 +59,7 @@ You supply one values file, secret files, and optionally one Secret per connecto
 
 ### Cluster and CLI tools
 
-- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The same applies to `<release>-connector-secrets` (Step 3).
+- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The chart creates `<namespace>-connector-secrets` itself (Step 3).
 - Helm 4 to pull and install the OCI chart.
 - `kubectl`, plus `openssl`, `uuidgen` (or `python3`) and `base64` for the commands in Steps 0–3.
 
@@ -509,7 +509,6 @@ Write each provider secret in `config` as a `$(env:...)` placeholder, and put it
 
 ```sh
 kubectl create namespace insight
-kubectl create namespace insight-connector-secrets
 kubectl -n insight apply -f secrets/
 
 # verify
@@ -519,7 +518,7 @@ kubectl -n insight get configmap insight-keycloak-config-realms
 
 Check for six keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
 
-The `insight-connector-secrets` namespace holds the connector Secrets that the connectors service writes. The chart puts the Roles of the connectors service and reconcile there. Helm does not own this namespace, so `helm uninstall` keeps the connector Secrets.
+The chart creates the `insight-connector-secrets` namespace for the connector Secrets that the connectors service writes. Its name is the release namespace followed by `-connector-secrets`. `helm uninstall` keeps this namespace, so the connector Secrets survive a reinstall.
 
 Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconcile loop and the airbyte-sync workflows read it from Airbyte's namespace at run time — that is what `airbyte.namespace` in Step 1 is for, and the chart renders a Role/RoleBinding there granting `get` on that one Secret. A copy would freeze credentials Airbyte regenerates on reinstall.
 

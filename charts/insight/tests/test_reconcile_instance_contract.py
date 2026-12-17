@@ -147,6 +147,6 @@ def test_every_reconcile_pod_reads_the_connector_secrets_namespace(chart: dict[t
     for kind, pod in pods.items():
         (run,) = pod["templates"]
         assert run["container"]["command"][-1].endswith("reconcile-connectors/main.sh"), kind
-        assert {"name": "CONNECTOR_SECRETS_NAMESPACE", "value": "contract-connector-secrets"} in run["container"][
+        assert {"name": "CONNECTOR_SECRETS_NAMESPACE", "value": "default-connector-secrets"} in run["container"][
             "env"
-        ], f"{kind} should read the connector Secrets of its release"
+        ], f"{kind} should read the connector Secrets of its app namespace"

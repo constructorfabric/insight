@@ -48,7 +48,7 @@ templates:
         - name: INSIGHT_NAMESPACE
           value: {{ .Release.Namespace | quote }}
         - name: CONNECTOR_SECRETS_NAMESPACE
-          value: {{ printf "%s-connector-secrets" .Release.Name | quote }}
+          value: {{ printf "%s-connector-secrets" .Release.Namespace | quote }}
         - name: RECONCILE_STATE_BACKUP_SECRET
           value: {{ printf "%s-reconcile-state" (include "insight.fullname" .) | quote }}
         # Airbyte's auth Secret lives in Airbyte's namespace, which may

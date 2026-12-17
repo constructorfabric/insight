@@ -34,13 +34,12 @@ Compose does not run Airbyte or Argo Workflows. For ingestion work, use the [Kub
 Insight ships as one Helm chart:
 
 ```bash
-kubectl create namespace insight-connector-secrets
 helm install insight oci://ghcr.io/hello1101n/charts/insight \
   --namespace insight --create-namespace \
   -f values.yaml
 ```
 
-Create `<release>-connector-secrets` before the install. The chart grants access to connector Secrets there, and Helm does not create it.
+The chart creates the `<namespace>-connector-secrets` namespace for connector Secrets. `helm uninstall` keeps it, so the Secrets survive a reinstall.
 
 Add `--version <x.y.z>` to pin a release. Values, credentials and OIDC setup: [charts/insight/README.md](charts/insight/README.md).
 
