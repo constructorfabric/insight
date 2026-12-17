@@ -105,6 +105,7 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
         log_close() {{ :; }}
         log_run_summary() {{ :; }}
         log_line() {{ :; }}
+        _log_json() {{ :; }}
         reconcile__log() {{ :; }}
         reconcile_compute_tenant() {{ printf 'example-tenant'; }}
         disc_load_instances() {{
@@ -157,7 +158,7 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
         tmp_path,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.strip() == ("0 2" if second == "failed" else "0 0"), result.stdout + result.stderr
+    assert result.stdout.strip() == ("0 2" if second in {"failed", "deleted"} else "0 0"), result.stdout + result.stderr
     assert (tmp_path / "first").read_text() == "0 3 * * *\n0 15 * * *"
     expected = {
         "changed": "0 8 * * *",
@@ -166,15 +167,14 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
         "descriptor": "0 2 * * *",
         "default": "0 0 * * *",
     }.get(second, "0 3 * * *\n0 15 * * *")
-    if second == "deleted":
-        assert not state.exists()
-    else:
-        assert state.read_text() == expected
+    assert state.read_text() == expected
     recorded = calls.read_text().splitlines()
     applies = [line for line in recorded if line.startswith("example-connector|")]
     assert len(applies) == (1 if second in {"failed", "deleted"} else 2), recorded
     assert all("not-configured" not in line for line in recorded), recorded
-    if second in {"deleted", "failed"}:
-        second_calls = recorded[recorded.index("pass-two") + 1 :]
+    second_calls = recorded[recorded.index("pass-two") + 1 :]
+    if second == "failed":
         assert "remove-source" in second_calls, recorded
         assert any(line.startswith("delete cronworkflow.argoproj.io/") for line in second_calls), recorded
+    if second == "deleted":
+        assert second_calls == [], "a tick without any Secret removes nothing while Airbyte holds a source"

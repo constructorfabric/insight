@@ -2509,8 +2509,22 @@ reconcile_run() {
   # plan", so a plan that is short because the API blinked would delete live
   # sources.
   local plan_tsv
+  if ! _reconcile_secrets_namespace_readable; then
+    log_run_summary "${_RECONCILE_CHANGED}" 1
+    log_close
+    ab_destination_credentials_close
+    return 2
+  fi
   if ! plan_tsv="$(disc_load_instances)"; then
     log_line ERROR "cannot read the connector Secrets; reconciling nothing this tick"
+    log_run_summary "${_RECONCILE_CHANGED}" 1
+    log_close
+    ab_destination_credentials_close
+    return 2
+  fi
+  if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]] \
+      && ! printf '%s\n' "${plan_tsv}" | awk -F'\t' '$9 != "" { found = 1 } END { exit !found }' \
+      && ! _reconcile_no_owned_sources "${plan_tsv}" "$(ab_workspace_id)"; then
     log_run_summary "${_RECONCILE_CHANGED}" 1
     log_close
     ab_destination_credentials_close
@@ -2586,6 +2600,51 @@ reconcile_run() {
   log_close
   ab_destination_credentials_close
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
+}
+
+# _reconcile_secrets_namespace_readable
+# Returns 1 with an ERROR when CONNECTOR_SECRETS_NAMESPACE does not exist or
+# its read fails. A listing of a missing namespace answers "no Secret".
+_reconcile_secrets_namespace_readable() {
+  local namespace="${CONNECTOR_SECRETS_NAMESPACE:-}" answer fields
+  [[ -n "${namespace}" && "${namespace}" != "${INSIGHT_NAMESPACE}" ]] || return 0
+  answer="$(kubectl get namespace "${namespace}" -o name 2>&1)" && return 0
+  fields="$(jq -cn --arg namespace "${namespace}" '{namespace: $namespace}')"
+  if [[ "${answer}" == *"(NotFound)"* ]]; then
+    _log_json ERROR "" "The connector Secrets namespace does not exist. This run changes nothing." "${fields}"
+  else
+    _log_json ERROR "" "The read of the connector Secrets namespace failed. This run changes nothing." "${fields}"
+  fi
+  return 1
+}
+
+# _reconcile_no_owned_sources <plan_tsv> <workspace_id>
+# For a plan that names no Secret. Returns 1 with an ERROR when Airbyte holds a
+# source of a connector of <plan_tsv>, or when that cannot be read: an empty
+# listing then is a misconfiguration, not the removal of every instance. An
+# empty <workspace_id> is a failed read.
+_reconcile_no_owned_sources() {
+  local plan_tsv="$1" workspace_id="$2" namespace="${CONNECTOR_SECRETS_NAMESPACE:-${INSIGHT_NAMESPACE}}"
+  local sources_json plan_file definitions_file owned="" fields
+
+  if [[ -n "${workspace_id}" ]] && sources_json="$(ab_list_sources "${workspace_id}")" \
+      && plan_file="$(mktemp -t insight-plan.XXXXXX)"; then
+    printf '%s\n' "${plan_tsv}" > "${plan_file}"
+    if [[ "${sources_json}" == "[]" ]]; then
+      owned=0
+    elif definitions_file="$(_reconcile_definitions_file "${workspace_id}")"; then
+      owned="$(printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/count_owned_sources.py" "${plan_file}" "${definitions_file}")" || owned=""
+      rm -f "${definitions_file}"
+    fi
+    rm -f "${plan_file}"
+  fi
+  [[ "${owned}" != 0 ]] || return 0
+
+  fields="$(jq -cn --arg namespace "${namespace}" --arg sources "${owned}" \
+    '{namespace: $namespace, owned_sources: ($sources | tonumber? // null)}')"
+  _log_json ERROR "" "The listing of the connector Secrets holds no Secret, but Airbyte can hold sources of its connectors. This tick removes nothing." "${fields}"
+  return 1
 }
 
 # _reconcile_remove_api_instances_without_secrets <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> <tenant>...

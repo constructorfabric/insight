@@ -88,6 +88,18 @@ def test_reconcile_only_reads_the_connector_secrets(umbrella: list[dict]) -> Non
     assert secret_verbs(umbrella, RECONCILE, SECRETS_NAMESPACE) == {EVERY_SECRET: {"get", "list"}}
 
 
+def test_reconcile_can_read_the_connector_secrets_namespace_and_no_other(umbrella: list[dict]) -> None:
+    grants: list[tuple[str, str, list[str]]] = []
+    for doc in umbrella:
+        if doc["kind"] not in ("Role", "ClusterRole") or "reconcile" not in doc["metadata"]["name"]:
+            continue
+        for rule in doc.get("rules") or []:
+            if "namespaces" in (rule.get("resources") or []):
+                grants.append((doc["kind"], namespace_of(doc), rule["verbs"]))
+
+    assert grants == [("Role", SECRETS_NAMESPACE, ["get"])], "a missing namespace must not read as an empty listing"
+
+
 @pytest.mark.parametrize("chart", ["umbrella", "standalone"])
 def test_the_connectors_service_manages_the_connector_secrets(chart: str, request: pytest.FixtureRequest) -> None:
     documents = request.getfixturevalue(chart)

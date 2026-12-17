@@ -112,6 +112,16 @@ each tenant pass then creates its own source again. A run with `--tenant`,
 `--connector` or `--source-id` does not migrate a definition. It logs a WARN and
 skips that connector.
 
+Before a run lists the Secrets, it reads the namespace object of
+`CONNECTOR_SECRETS_NAMESPACE`. The list of a namespace that does not exist
+answers with no Secret. So when the namespace does not exist or the read fails,
+the run logs an ERROR with the field `namespace` and changes nothing. A full
+run whose listing holds no connector Secret reads the Airbyte sources. When one
+of them belongs to a connector of this build, or the read fails, the run logs
+an ERROR with the field `namespace`, removes nothing and exits with code 2. A
+run for one instance does not do this check, so it removes the instance after
+the delete of its last Secret.
+
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
 instance removes them. The one exception is an instance that the connectors API

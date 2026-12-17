@@ -14,9 +14,11 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
+import pytest
 from reconcile_inputs import sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +43,7 @@ ab_workspace_id()                   { printf example-workspace; }
 """
 
 
-def run_tick(loader: str, tmp_path: Path, stubs: str = "") -> tuple[int, list[str], str]:
+def run_tick(loader: str, tmp_path: Path, stubs: str = "", args: str = '"" ""') -> tuple[int, list[str], str]:
     calls = tmp_path / "calls"
     script = f"""
     set -uo pipefail
@@ -54,7 +56,7 @@ def run_tick(loader: str, tmp_path: Path, stubs: str = "") -> tuple[int, list[st
     {sync_user(tmp_path / "sync-user")}
     disc_load_instances() {{ {loader}; }}
     {stubs}
-    reconcile_run 0 1 0 "" ""
+    reconcile_run 0 1 0 {args}
     """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
     recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
@@ -110,3 +112,106 @@ def test_a_tenant_without_a_readable_airbyte_workspace_changes_nothing(tmp_path:
 
     assert (code, calls) == (2, [])
     assert "read of the Airbyte workspace failed" in stderr
+
+
+SECRETS_NAMESPACE = "insight-connector-secrets"
+NO_SECRET_PLAN = "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\t\\t\\t\\texample-tenant"
+LOGGED_ERRORS = """
+_log_json() { [[ "$1" != ERROR ]] || printf 'ERROR %s %s\\n' "$4" "$3" >&2; }
+"""
+
+
+def logged_namespaces(stderr: str) -> list[str]:
+    errors = [line.split(" ", 2) for line in stderr.splitlines() if line.startswith("ERROR {")]
+    return [json.loads(fields).get("namespace", "") for _, fields, _ in errors]
+
+
+def namespace_answer(rc: int, answer: str) -> str:
+    return f"""
+    export CONNECTOR_SECRETS_NAMESPACE={SECRETS_NAMESPACE}
+    eval "$(declare -f kubectl | sed '1s/^kubectl /_listing_kubectl /')"
+    kubectl() {{
+      case "$*" in
+        "get namespace {SECRETS_NAMESPACE}"*) printf '%s\\n' '{answer}' >&2; return {rc} ;;
+        *) _listing_kubectl "$@" ;;
+      esac
+    }}
+    """
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        f'Error from server (NotFound): namespaces "{SECRETS_NAMESPACE}" not found',
+        f'Error from server (Forbidden): namespaces "{SECRETS_NAMESPACE}" is forbidden',
+    ],
+    ids=["missing", "unreadable"],
+)
+@pytest.mark.parametrize("args", ['"" ""', '"alpha" "main"'], ids=["tick", "instance-run"])
+def test_a_run_without_a_readable_connector_secrets_namespace_changes_nothing(
+    tmp_path: Path, answer: str, args: str
+) -> None:
+    plan = "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tmain\\tsecret-a\\thash\\texample-tenant"
+
+    code, calls, stderr = run_tick(
+        f"printf '%b\\n' '{plan}'", tmp_path, namespace_answer(1, answer) + LOGGED_ERRORS, args
+    )
+
+    assert (code, calls) == (2, []), stderr
+    assert SECRETS_NAMESPACE in logged_namespaces(stderr), stderr
+
+
+def test_a_run_with_its_connector_secrets_namespace_goes_on(tmp_path: Path) -> None:
+    plan = "alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\tmain\\tsecret-a\\thash\\texample-tenant"
+
+    code, calls, stderr = run_tick(f"printf '%b\\n' '{plan}'", tmp_path, namespace_answer(0, ""))
+
+    assert code == 0, stderr
+    assert calls[0] == "RECONCILE alpha"
+
+
+def airbyte_sources(*definition_ids: str) -> str:
+    sources = [
+        {"sourceId": f"source-{index}", "name": f"{definition_id}-{index}", "sourceDefinitionId": definition_id}
+        for index, definition_id in enumerate(definition_ids)
+    ]
+    definitions = [
+        {"sourceDefinitionId": "alpha-definition", "name": "alpha", "custom": True},
+        {"sourceDefinitionId": "marketplace-definition", "name": "marketplace", "custom": False},
+    ]
+    return f"""
+    ab_list_sources() {{ printf '%s' '{json.dumps(sources)}'; }}
+    ab_list_definitions() {{ printf '%s' '{json.dumps(definitions)}'; }}
+    """
+
+
+@pytest.mark.parametrize("airbyte", ["owned-source", "unreadable"])
+def test_a_tick_without_any_connector_secret_removes_nothing_while_airbyte_can_hold_its_sources(
+    tmp_path: Path, airbyte: str
+) -> None:
+    listing = airbyte_sources("alpha-definition") if airbyte == "owned-source" else "ab_list_sources() { return 1; }"
+    stubs = namespace_answer(0, "") + listing + LOGGED_ERRORS
+
+    code, calls, stderr = run_tick(f"printf '%b\\n' '{NO_SECRET_PLAN}'", tmp_path, stubs)
+
+    assert (code, calls) == (2, []), stderr
+    assert SECRETS_NAMESPACE in logged_namespaces(stderr), stderr
+
+
+@pytest.mark.parametrize(
+    ("definitions", "args"),
+    [((), '"" ""'), (("marketplace-definition",), '"" ""'), (("alpha-definition",), '"alpha" "main"')],
+    ids=["no-source", "foreign-source", "instance-run"],
+)
+def test_a_run_without_any_connector_secret_goes_on_when_it_cannot_remove_a_source_by_mistake(
+    tmp_path: Path, definitions: tuple[str, ...], args: str
+) -> None:
+    removal = """reconcile_remove_instance() { printf 'REMOVE %s %s\\n' "$2" "$3" >> "$CALLS"; }"""
+    stubs = namespace_answer(0, "") + airbyte_sources(*definitions) + removal
+
+    code, calls, stderr = run_tick(f"printf '%b\\n' '{NO_SECRET_PLAN}'", tmp_path, stubs, args)
+
+    assert code == 0, stderr
+    assert "RECONCILE alpha" in calls
+    if args != '"" ""':
+        assert "REMOVE alpha main" in calls, "the run after a delete removes its instance"

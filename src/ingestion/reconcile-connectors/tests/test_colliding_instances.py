@@ -130,7 +130,9 @@ class TestDistinctInstancesAreLeftAlone:
     def test_a_descriptor_with_no_secret_is_not_a_collision(self, tmp_path: Path) -> None:
         """Its three instance columns are empty, and two empty source ids are
         not two instances naming one schedule."""
-        code, calls, stderr = run_tick([plan_row("alpha"), plan_row("beta")], tmp_path)
+        code, calls, stderr = run_tick(
+            [plan_row("alpha"), plan_row("beta")], tmp_path, "ab_list_sources() { printf '[]'; }"
+        )
 
         assert code == 0, stderr
         assert calls == ["RECONCILE alpha ", "RECONCILE beta ", "PRUNE", "GC"]

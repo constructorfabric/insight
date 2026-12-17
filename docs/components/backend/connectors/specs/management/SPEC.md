@@ -163,6 +163,10 @@ So connector Secrets live in their own namespace, `<namespace>-connector-secrets
 | connectors service | list, create, update, delete | none (only the Airbyte reader Secret, as today) |
 | reconcile | get, list | as today |
 
+The Role of reconcile also lets it read the `connector-secrets` namespace object. A list of the Secrets in a namespace that does not exist answers with no Secret. So before each run lists the Secrets, it reads this namespace. When the namespace does not exist or the read fails, the run logs an ERROR with the namespace and changes nothing.
+
+A full tick can read a listing with no connector Secret while Airbyte holds a source of a connector of this install. Then the tick removes nothing, logs an ERROR with the namespace, and exits with an error. The tick also stops when it cannot read the Airbyte sources for this decision. The run for one instance after a delete is not stopped, so it removes that instance.
+
 ### 5.4 Reconcile with many tenants
 
 One namespace holds the connector Secrets of all tenants. Reconcile does not take the tenant from `INSIGHT_TENANT_ID`. In each tick it:
