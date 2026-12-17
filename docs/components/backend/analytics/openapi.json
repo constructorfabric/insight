@@ -1687,28 +1687,6 @@
             "type": "object"
           },
           {
-            "description": "One row for each asked person.",
-            "properties": {
-              "values": {
-                "items": {
-                  "$ref": "#/components/schemas/SourcePresenceValueDto"
-                },
-                "type": "array"
-              },
-              "view": {
-                "enum": [
-                  "source_presence"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "values",
-              "view"
-            ],
-            "type": "object"
-          },
-          {
             "description": "This view's computation failed; sibling views and metrics are\nunaffected. `message` detail depends on the caller's role: admins get\nthe underlying description, everyone else a generic one.",
             "properties": {
               "code": {
@@ -1746,6 +1724,28 @@
             },
             "required": [
               "reason",
+              "view"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One row for each asked person.",
+            "properties": {
+              "values": {
+                "items": {
+                  "$ref": "#/components/schemas/SourcePresenceValueDto"
+                },
+                "type": "array"
+              },
+              "view": {
+                "enum": [
+                  "source_presence"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "values",
               "view"
             ],
             "type": "object"

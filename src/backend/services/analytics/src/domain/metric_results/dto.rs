@@ -214,10 +214,6 @@ pub enum MetricResultViewDto {
     Unattributed {
         value: Option<f64>,
     },
-    /// One row for each asked person.
-    SourcePresence {
-        values: Vec<SourcePresenceValueDto>,
-    },
     /// This view's computation failed; sibling views and metrics are
     /// unaffected. `message` detail depends on the caller's role: admins get
     /// the underlying description, everyone else a generic one.
@@ -234,6 +230,10 @@ pub enum MetricResultViewDto {
     /// cannot render a zero it was never told.
     NotReady {
         reason: NotReadyReason,
+    },
+    /// One row for each asked person.
+    SourcePresence {
+        values: Vec<SourcePresenceValueDto>,
     },
 }
 

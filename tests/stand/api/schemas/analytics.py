@@ -490,15 +490,15 @@ class MetricResultViewDto7(BaseModel):
 
 
 class View7(StrEnum):
-    source_presence = 'source_presence'
-
-
-class View8(StrEnum):
     error = 'error'
 
 
-class View9(StrEnum):
+class View8(StrEnum):
     not_ready = 'not_ready'
+
+
+class View9(StrEnum):
+    source_presence = 'source_presence'
 
 
 class Type3(StrEnum):
@@ -1213,17 +1213,6 @@ class MetricResultViewDto6(BaseModel):
 
 class MetricResultViewDto8(BaseModel):
     """
-    One row for each asked person.
-    """
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    values: list[SourcePresenceValueDto]
-    view: View7
-
-
-class MetricResultViewDto9(BaseModel):
-    """
     This view's computation failed; sibling views and metrics are
     unaffected. `message` detail depends on the caller's role: admins get
     the underlying description, everyone else a generic one.
@@ -1233,10 +1222,10 @@ class MetricResultViewDto9(BaseModel):
     )
     code: MetricViewErrorCode
     message: str
-    view: View8
+    view: View7
 
 
-class MetricResultViewDto10(BaseModel):
+class MetricResultViewDto9(BaseModel):
     """
     The data this view reads has not been built yet. It carries no values
     at all, which is what separates it from a view whose every reading is
@@ -1250,6 +1239,17 @@ class MetricResultViewDto10(BaseModel):
         extra='forbid',
     )
     reason: NotReadyReason
+    view: View8
+
+
+class MetricResultViewDto10(BaseModel):
+    """
+    One row for each asked person.
+    """
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    values: list[SourcePresenceValueDto]
     view: View9
 
 
