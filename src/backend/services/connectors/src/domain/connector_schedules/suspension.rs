@@ -15,7 +15,7 @@ pub(super) struct Suspension {
     revision: Option<String>,
     legacy: bool,
     technical: bool,
-    /// `tenants[].suspended` in the chart (#4390).
+    /// `tenants[].suspended` in the chart.
     tenant: bool,
 }
 

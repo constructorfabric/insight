@@ -219,8 +219,6 @@ fn a_create_that_mints_its_own_name_fails_on_a_collision() {
     );
 }
 
-/// A key ClickHouse reads back from `system.tables` carries no quotes, so a
-/// reader recognising a table it made compares against the bare form.
 #[test]
 fn a_compound_sort_key_is_parenthesised_and_a_single_one_is_not() {
     assert!(standalone(&records()).ends_with("ORDER BY (table_name, received_at, id)"));

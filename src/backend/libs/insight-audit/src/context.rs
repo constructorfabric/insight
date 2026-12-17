@@ -74,7 +74,6 @@ impl Emitter {
         self.emit_request_outcome(ctx, request_id, action, Outcome::Success, target, details);
     }
 
-    /// [`Self::emit_request`] with an explicit outcome.
     pub fn emit_request_outcome(
         &self,
         ctx: &SecurityContext,

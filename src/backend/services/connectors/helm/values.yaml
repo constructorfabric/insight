@@ -51,7 +51,7 @@ readinessProbe:
   periodSeconds: 5
 
 tenantId: "00000000-0000-0000-0000-000000000000"
-# Tenant UUIDs whose schedules stay paused (#4390). The umbrella fills it from
+# Tenant UUIDs whose schedules stay paused. The umbrella fills it from
 # tenants[].suspended.
 suspendedTenants: []
 # Offer the mock connector in the catalog. Turn it on only for development.

@@ -84,7 +84,7 @@ migrateEnvSecret: ""
 
 visibilityPolicy: "org_chart"
 
-# Gateway-JWT verification (cf-gears-oidc-authn-plugin, NGINX_BFF R1). These
+# Gateway-JWT verification (cf-gears-oidc-authn-plugin). These
 # render into the plugin's `jwt.trusted_issuers` / `expected_audience` in the
 # ConfigMap (nested/list-shaped, so not env-injectable). The plugin resolves the
 # JWKS via OIDC discovery on the issuer over https ONLY.
@@ -107,7 +107,6 @@ gateway:
   # `/etc/insight/authn-ca/ca.crt`. The umbrella wires both automatically.
   caCertSecret: ""
 
-# Health probes
 livenessProbe:
   httpGet:
     path: /health

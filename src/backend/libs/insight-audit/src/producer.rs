@@ -53,7 +53,6 @@ pub enum StartError {
     },
 }
 
-/// One message as the producer sends it.
 #[derive(Debug, Clone)]
 pub struct Record {
     pub key: String,
@@ -170,7 +169,6 @@ impl Emitter {
         })
     }
 
-    /// An emitter that sends nothing.
     #[must_use]
     pub fn disabled(service: &'static str) -> Self {
         Self {
