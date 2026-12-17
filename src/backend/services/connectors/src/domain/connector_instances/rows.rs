@@ -169,9 +169,8 @@ fn saved_state(
 ) -> State {
     match result.map(|result| &result.outcome) {
         Some(RunOutcome::CheckFailed { reason }) => State::Failing(Reason::reported(reason)),
-        Some(RunOutcome::Configured) => summary.map_or(State::Configured, sync_state),
-        None if applied => summary.map_or(State::Configured, sync_state),
-        None => State::Pending,
+        None if !applied => State::Pending,
+        Some(RunOutcome::Configured) | None => summary.map_or(State::Configured, sync_state),
     }
 }
 
