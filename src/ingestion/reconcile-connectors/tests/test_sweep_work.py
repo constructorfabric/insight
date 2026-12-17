@@ -422,3 +422,44 @@ class TestEveryInstanceIsItsOwnRow:
             ("default", "conn-alpha", ("0 1 * * *",)),
             ("neighbour", "conn-alpha-neighbour", ("0 2 * * *",)),
         }
+
+
+SUSPENDED = "aaaaaaaa-0000-4000-8000-00000000000a"
+ACTIVE = "bbbbbbbb-0000-4000-8000-00000000000b"
+
+
+def tenant_work(*tenants: str) -> io.StringIO:
+    connectors = [
+        {"name": "example", "tenant_id": tenant, "source_id": f"main-{position}", "connection_id": f"conn-{position}"}
+        for position, tenant in enumerate(tenants)
+    ]
+    return io.StringIO(json.dumps({"tick_id": "tick-1", "connectors": connectors, "descriptors": []}))
+
+
+@pytest.mark.parametrize(
+    ("tenants", "events"),
+    [
+        pytest.param(
+            (SUSPENDED.upper(), ACTIVE), ["connector.configured", "sweep.completed"], id="one-of-two-suspended"
+        ),
+        pytest.param((SUSPENDED,), [], id="only-tenant-suspended"),
+    ],
+)
+def test_the_sweep_writes_no_row_for_a_suspended_tenant(
+    tenants: tuple[str, ...], events: list[str], ledger_rows: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([SUSPENDED]))
+
+    assert run(tenant_work(*tenants)) == 0
+
+    assert [row["event"] for row in ledger_rows] == events
+    assert not [row for row in ledger_rows if str(row["insight_tenant_id"]).lower() == SUSPENDED]
+
+
+def test_an_unreadable_suspended_list_records_nothing(
+    ledger_rows: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", '["not-a-uuid"]')
+
+    assert run(tenant_work(ACTIVE)) == 1
+    assert ledger_rows == []

@@ -8,7 +8,6 @@ use axum::http::{Request, StatusCode};
 use axum::routing::post;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use secrecy::SecretString;
 use serde_json::{Value, json};
 use toolkit_security::SecurityContext;
 use tower::ServiceExt as _;
@@ -16,7 +15,6 @@ use uuid::Uuid;
 
 use super::*;
 
-const TOKEN: &str = "synthetic-test-token-not-a-real-secret";
 const PERSON: &str = "11111111-1111-4111-8111-111111111111";
 const PERSON_ID: Uuid = Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
 const TENANT_ID: Uuid = Uuid::from_u128(0x2222_2222_2222_4222_8222_2222_2222_2222);
@@ -88,24 +86,25 @@ fn api_token_claims() -> Value {
     })
 }
 
-fn config() -> SqlApiConfig {
-    SqlApiConfig {
-        enabled: true,
-        token: SecretString::from(TOKEN.to_owned()),
-    }
+fn personal_token() -> String {
+    jwt(&api_token_claims())
+}
+
+fn bearer() -> String {
+    format!("Bearer {}", personal_token())
 }
 
 fn app_with(url: &str, capacity: usize, gears: Gears) -> Router {
     let client = insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "gold"));
-    router(
-        &config(),
-        Arc::new(gears),
-        QueryExecutor::new(client, capacity),
-    )
+    router(Arc::new(gears), QueryExecutor::new(client, capacity))
 }
 
 fn app(url: &str, capacity: usize) -> Router {
-    app_with(url, capacity, refusing())
+    app_with(
+        url,
+        capacity,
+        accepting(personal_token(), Some("api_token")),
+    )
 }
 
 async fn send(
@@ -145,7 +144,7 @@ async fn invalid_credentials_never_execute_queries() -> R {
 
 #[tokio::test]
 async fn request_and_sql_validation_precede_database_calls() -> R {
-    let auth = format!("bEaReR {TOKEN}");
+    let auth = format!("bEaReR {}", personal_token());
     for body in [
         "{}",
         "{",
@@ -173,7 +172,7 @@ async fn query_returns_the_shared_result_contract() -> R {
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
     let response = send(
         app(&format!("http://{address}"), 1),
-        Some(&format!("Bearer {TOKEN}")),
+        Some(&bearer()),
         r#"{"sql":"SELECT 1 AS answer"}"#,
     )
     .await?;
@@ -196,7 +195,7 @@ async fn busy_and_backend_errors_use_generic_http_errors() -> R {
     ] {
         let response = send(
             app("http://127.0.0.1:1", capacity),
-            Some(&format!("Bearer {TOKEN}")),
+            Some(&bearer()),
             r#"{"sql":"SELECT 1"}"#,
         )
         .await?;
@@ -204,7 +203,7 @@ async fn busy_and_backend_errors_use_generic_http_errors() -> R {
         let bytes = to_bytes(response.into_body(), 4096).await?;
         let body = String::from_utf8(bytes.to_vec())?;
         assert!(!body.contains("127.0.0.1"));
-        assert!(!body.contains(TOKEN));
+        assert!(!body.contains(&personal_token()));
     }
     Ok(())
 }
@@ -216,12 +215,7 @@ async fn oversized_requests_are_bounded() -> R {
         MAX_REQUEST_BODY_BYTES,
     ] {
         let body = json!({"sql":"x".repeat(size)}).to_string();
-        let response = send(
-            app("http://127.0.0.1:1", 1),
-            Some(&format!("Bearer {TOKEN}")),
-            &body,
-        )
-        .await?;
+        let response = send(app("http://127.0.0.1:1", 1), Some(&bearer()), &body).await?;
         assert_eq!(
             response.status(),
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -262,7 +256,7 @@ async fn database_exception_codes_map_to_timeout_and_resource_responses() -> R {
         let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
         let response = send(
             app(&format!("http://{address}"), 1),
-            Some(&format!("Bearer {TOKEN}")),
+            Some(&bearer()),
             r#"{"sql":"SELECT 1"}"#,
         )
         .await?;
@@ -279,10 +273,7 @@ async fn database_exception_codes_map_to_timeout_and_resource_responses() -> R {
 #[test]
 fn duplicate_authorization_headers_are_rejected() -> R {
     let mut headers = HeaderMap::new();
-    headers.append(
-        AUTHORIZATION,
-        HeaderValue::from_str(&format!("Bearer {TOKEN}"))?,
-    );
+    headers.append(AUTHORIZATION, HeaderValue::from_str(&bearer())?);
     headers.append(AUTHORIZATION, HeaderValue::from_static("Bearer wrong"));
     assert!(bearer_credential(&headers).is_none());
     Ok(())
@@ -310,29 +301,7 @@ async fn body_of(response: Response) -> Result<Vec<u8>, Box<dyn std::error::Erro
 const QUERY: &str = r#"{"sql":"SELECT 1 AS answer"}"#;
 
 #[tokio::test]
-async fn an_api_token_jwt_that_gears_accepts_returns_the_instance_token_body() -> R {
-    let (upstream, upstream_server) = spawn_upstream().await?;
-    let token = jwt(&api_token_claims());
-
-    let personal = send(
-        app_with(&upstream, 1, accepting(token.clone(), Some("api_token"))),
-        Some(&format!("Bearer {token}")),
-        QUERY,
-    )
-    .await?;
-    let instance = send(app(&upstream, 1), Some(&format!("Bearer {TOKEN}")), QUERY).await?;
-
-    assert_eq!(personal.status(), StatusCode::OK);
-    assert_eq!(instance.status(), StatusCode::OK);
-    assert_eq!(personal.headers()[CACHE_CONTROL], "no-store");
-    assert_eq!(body_of(personal).await?, body_of(instance).await?);
-    upstream_server.abort();
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_jwt_gears_refuses_or_that_is_not_an_api_token_gets_the_bad_instance_token_response() -> R
-{
+async fn a_jwt_gears_refuses_or_that_is_not_an_api_token_gets_the_bad_token_response() -> R {
     let baseline = send(app("http://127.0.0.1:1", 1), Some("Bearer wrong"), QUERY).await?;
     let baseline_status = baseline.status();
     let baseline_challenge = baseline.headers()[WWW_AUTHENTICATE].clone();
@@ -381,7 +350,7 @@ async fn a_jwt_gears_refuses_or_that_is_not_an_api_token_gets_the_bad_instance_t
 }
 
 #[tokio::test]
-async fn gears_unavailable_fails_a_jwt_with_503_and_spares_the_instance_token() -> R {
+async fn gears_unavailable_fails_a_jwt_with_503() -> R {
     let (upstream, upstream_server) = spawn_upstream().await?;
     let token = jwt(&api_token_claims());
     let errors: [fn() -> AuthNResolverError; 3] = [
@@ -397,12 +366,6 @@ async fn gears_unavailable_fails_a_jwt_with_503_and_spares_the_instance_token() 
             QUERY,
         )
         .await?;
-        let instance = send(
-            app_with(&upstream, 1, failing(error)),
-            Some(&format!("Bearer {TOKEN}")),
-            QUERY,
-        )
-        .await?;
 
         assert_eq!(personal.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(personal.headers()[CACHE_CONTROL], "no-store");
@@ -413,7 +376,6 @@ async fn gears_unavailable_fails_a_jwt_with_503_and_spares_the_instance_token() 
             !problem.to_string().contains("synthetic-internal-detail"),
             "{problem}"
         );
-        assert_eq!(instance.status(), StatusCode::OK);
     }
     upstream_server.abort();
     Ok(())
@@ -449,13 +411,12 @@ fn captured_query_log(credential: &str, gears: Gears, failing: bool) -> anyhow::
 }
 
 #[test]
-fn completed_and_failed_lines_name_the_person_for_api_tokens_only() -> R {
+fn completed_and_failed_lines_name_the_person() -> R {
     let token = jwt(&api_token_claims());
 
     for failing in [false, true] {
         let personal =
             captured_query_log(&token, accepting(token.clone(), Some("api_token")), failing)?;
-        let instance = captured_query_log(TOKEN, refusing(), failing)?;
 
         let message = if failing {
             "SQL explorer query failed"
@@ -466,10 +427,6 @@ fn completed_and_failed_lines_name_the_person_for_api_tokens_only() -> R {
         assert!(personal.contains(PERSON), "{personal}");
         assert!(personal.contains("\"person_id\""), "{personal}");
         assert!(!personal.contains(&token), "the jwt leaked: {personal}");
-
-        assert!(instance.contains(message), "{instance}");
-        assert!(!instance.contains("person_id"), "{instance}");
-        assert!(!instance.contains(TOKEN), "the token leaked: {instance}");
     }
     Ok(())
 }

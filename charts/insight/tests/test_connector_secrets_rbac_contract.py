@@ -81,7 +81,7 @@ def accounts(documents: list[dict]) -> set[str]:
     }
 
 
-MANAGE = {"get", "list", "watch", "create", "update", "patch", "delete"}
+MANAGE = {"list", "create", "update", "delete"}
 
 
 def test_reconcile_only_reads_the_connector_secrets(umbrella: list[dict]) -> None:

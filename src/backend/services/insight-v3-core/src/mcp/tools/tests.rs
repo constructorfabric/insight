@@ -3137,4 +3137,108 @@ mod person_role_rows {
         assert!(answer["reason"].is_string(), "{answer}");
         assert_eq!(scoring.assignments().await.ok(), Some(before));
     }
+
+    #[test]
+    fn the_scoring_config_tools_state_the_no_value_rules() {
+        let tools = CustomSurfaces::scoring_tool_router().list_all();
+        for name in ["get_scoring_config", "set_scoring_config"] {
+            let Some(tool) = tools.iter().find(|tool| tool.name.as_ref() == name) else {
+                panic!("{name} is a tool");
+            };
+            let Some(description) = tool.description.as_deref() else {
+                panic!("{name} has a description");
+            };
+            assert!(description.contains("no_value"), "{description}");
+            assert!(description.contains("not_applicable"), "{description}");
+            assert!(description.contains("zero"), "{description}");
+            assert!(description.contains("not stated"), "{description}");
+            assert!(
+                description.contains("An unknown no_value value is refused."),
+                "{description}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_admin_reads_a_stated_rule_and_an_unstated_metric_has_no_field() {
+        let surfaces = surfaces();
+        let Ok(mut formula) = serde_json::to_value(crate::domain::scoring::default_formula())
+        else {
+            panic!("the default formula encodes");
+        };
+        formula["pillars"][0]["metrics"][0]["no_value"] = json!("zero");
+        formula["role_id"] = json!(crate::domain::scoring::IC_ROLE_ID);
+        let Ok(request) = serde_json::from_value::<SaveScoringConfig>(formula) else {
+            panic!("a stated rule decodes");
+        };
+
+        let saved = assert_accepted(
+            &surfaces
+                .set_scoring_config(administrator(), Parameters(request))
+                .await,
+        );
+        assert!(saved["version"].as_u64().is_some(), "{saved}");
+
+        let read = assert_accepted(
+            &surfaces
+                .get_scoring_config(
+                    administrator(),
+                    Parameters(VersionRequest {
+                        role_id: crate::domain::scoring::IC_ROLE_ID,
+                        version: None,
+                    }),
+                )
+                .await,
+        );
+        assert_eq!(read["saved"], true, "{read}");
+        assert_eq!(
+            read["config"]["pillars"][0]["metrics"][0]["no_value"], "zero",
+            "{read}"
+        );
+        assert!(
+            read["config"]["pillars"][0]["metrics"][1]
+                .get("no_value")
+                .is_none(),
+            "{read}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_no_value_is_refused_by_the_scoring_config_tool() {
+        let Ok(mut formula) = serde_json::to_value(crate::domain::scoring::default_formula())
+        else {
+            panic!("the default formula encodes");
+        };
+        formula["pillars"][0]["metrics"][0]["no_value"] = json!("maybe");
+        formula["role_id"] = json!(crate::domain::scoring::IC_ROLE_ID);
+
+        let refused = serde_json::from_value::<SaveScoringConfig>(formula);
+
+        let Err(error) = refused else {
+            panic!("an unknown no_value is refused");
+        };
+        let text = error.to_string();
+        assert!(
+            text.contains("no_value") || text.contains("maybe"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_client_learns_that_dataset_records_arrive_over_http_not_mcp() {
+    const RAW_DATA_ROUTE: &str = "POST /api/v3/v1/raw-data";
+    let info = rmcp::ServerHandler::get_info(&surfaces());
+    let Some(instructions) = info.instructions else {
+        panic!("the server carries instructions");
+    };
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_dataset) = tools.iter().find(|tool| tool.name == "put_dataset") else {
+        panic!("put_dataset is a tool");
+    };
+    let description = put_dataset.description.as_deref().unwrap_or_default();
+
+    assert!(instructions.contains(RAW_DATA_ROUTE), "{instructions}");
+    assert!(description.contains(RAW_DATA_ROUTE), "{description}");
+    assert!(description.contains("v3:data-write"), "{description}");
 }

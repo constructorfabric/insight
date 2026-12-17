@@ -564,7 +564,7 @@ mod tests {
 
     use super::*;
     use crate::domain::metric_definitions::definition::{
-        RatioDenominatorAggregation, ValueTransform,
+        MissingNumerator, RatioDenominatorAggregation, ValueTransform,
     };
     use chrono::NaiveDate;
     use serde_json::json;
@@ -645,6 +645,7 @@ mod tests {
                 denominator: input(MetricInputRole::Denominator, "tool_use_offered"),
                 scale: 100.0,
                 denominator_aggregation: RatioDenominatorAggregation::Sum,
+                missing_numerator: MissingNumerator::Null,
             },
         }
     }

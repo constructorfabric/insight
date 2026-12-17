@@ -1,0 +1,307 @@
+"""The tenant delete removes every row of one suspended tenant and no row of another tenant (#4390).
+
+Tenants A and B get one row in every ClickHouse and MariaDB table that holds tenant rows.
+The chart of the test install has tenant A only, suspended, so B stands for the rows of
+any other tenant. The delete runs as an operator runs it: `tenant_delete.py` in a process.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from insight_datapath import clickhouse as ch
+from insight_datapath import tenant_rows as tr
+from insight_datapath import tenant_stores as ts
+from insight_datapath.dbt_runner import DbtRunner
+from insight_datapath.instance import InstanceConfig
+
+SCRIPT = Path(__file__).resolve().parents[3] / "src/ingestion/scripts/tenant_delete.py"
+EXIT_REFUSED = 2
+
+
+def _tool(
+    cfg: InstanceConfig,
+    tenant: uuid.UUID,
+    *,
+    known: Sequence[uuid.UUID],
+    suspended: Sequence[uuid.UUID],
+    apply: bool,
+) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "INSIGHT_TENANTS": json.dumps([str(t) for t in known]),
+        "INSIGHT_SUSPENDED_TENANTS": json.dumps([str(t) for t in suspended]),
+        "CLICKHOUSE_URL": f"http://{cfg.ch_host}:{cfg.ch_http_port}",
+        "CLICKHOUSE_USER": cfg.ch_user,
+        "CLICKHOUSE_PASSWORD": cfg.ch_password,
+        "CLICKHOUSE_CLUSTER_MODE": "false",
+        "MARIADB_HOST": cfg.mariadb_host,
+        "MARIADB_PORT": str(cfg.mariadb_port),
+        "MARIADB_USER": cfg.mariadb_user,
+        "MARIADB_PASSWORD": cfg.mariadb_password,
+    }
+    args = [sys.executable, str(SCRIPT), "--tenant", str(tenant), *(["--apply"] if apply else [])]
+    return subprocess.run(args, env=env, capture_output=True, text=True, timeout=1800, check=False)
+
+
+def _delete(cfg: InstanceConfig, tenant: uuid.UUID, *, apply: bool) -> dict[str, int]:
+    """Run the delete for a chart with this one tenant, suspended. Rows per relation in the report."""
+    done = _tool(cfg, tenant, known=[tenant], suspended=[tenant], apply=apply)
+    assert done.returncode == 0, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
+    return _report_rows(done.stdout)
+
+
+def _report_rows(report: str) -> dict[str, int]:
+    rows: dict[str, int] = {}
+    for line in report.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) == 4 and parts[0] in ("clickhouse", "mariadb"):
+            rows[f"{parts[0]}:{parts[1]}"] = int(parts[3])
+    return rows
+
+
+def _totals(report: str) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for line in report.splitlines():
+        server, _, rest = line.partition(": ")
+        if server in ("clickhouse", "mariadb") and "relations checked" in rest:
+            found[server] = int(rest.split(", ")[1].split()[0])
+    return found
+
+
+@dataclass(frozen=True)
+class Counts:
+    tenant_a: Mapping[str, int]
+    tenant_b: Mapping[str, int]
+    whole: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class Seeded:
+    tenant_a: uuid.UUID
+    tenant_b: uuid.UUID
+    clickhouse: Sequence[tr.TenantTable]
+    mariadb: Sequence[tr.TenantTable]
+    before: Counts
+
+
+def _whole(
+    cfg: InstanceConfig, ch_tables: Sequence[tr.TenantTable], maria_tables: Sequence[tr.TenantTable]
+) -> dict[str, int]:
+    found = {
+        f"clickhouse:{table.name}": int(
+            ch.query(cfg, f"SELECT count() FROM `{table.database}`.`{table.table}`")[0][0]
+        )
+        for table in ch_tables
+    }
+    found.update(
+        {f"mariadb:{name}": count for name, count in tr.mariadb_counts(cfg, maria_tables).items()}
+    )
+    return found
+
+
+def _by_tenant(
+    cfg: InstanceConfig,
+    seeded_ch: Sequence[tr.TenantTable],
+    seeded_maria: Sequence[tr.TenantTable],
+    tenant: uuid.UUID,
+) -> dict[str, int]:
+    found = {
+        f"clickhouse:{table.name}": tr.clickhouse_count(cfg, table, tenant) for table in seeded_ch
+    }
+    found.update(
+        {
+            f"mariadb:{table.name}": tr.mariadb_count(cfg, table, tenant)
+            for table in seeded_maria
+            if table.column
+        }
+    )
+    return found
+
+
+def _counts(cfg: InstanceConfig, seeded: Seeded) -> Counts:
+    return Counts(
+        tenant_a=_by_tenant(cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_a),
+        tenant_b=_by_tenant(cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_b),
+        whole=_whole(cfg, seeded.clickhouse, seeded.mariadb),
+    )
+
+
+@pytest.fixture(scope="module")
+def seeded(instance_cfg: InstanceConfig, dbt_runner: DbtRunner) -> Iterator[Seeded]:
+    """One row of A and one of B in every tenant table, after a dbt build of every model."""
+    catalogue = ts.load()
+    tenant_a = uuid.uuid4()
+    tenant_b = uuid.uuid4()
+    ch_tables = tr.clickhouse_tenant_tables(instance_cfg, catalogue)
+    maria_tables = tr.parents_first(instance_cfg, tr.mariadb_tenant_tables(instance_cfg, catalogue))
+    start = _whole(instance_cfg, ch_tables, maria_tables)
+
+    seed = tr.MariaSeed()
+    try:
+        for tenant in (tenant_a, tenant_b):
+            for table in ch_tables:
+                tr.insert_clickhouse_row(instance_cfg, table, tenant)
+            for table in maria_tables:
+                tr.insert_mariadb_row(instance_cfg, table, tenant, seed)
+
+        partial = Seeded(tenant_a, tenant_b, ch_tables, maria_tables, Counts({}, {}, {}))
+        yield Seeded(tenant_a, tenant_b, ch_tables, maria_tables, _counts(instance_cfg, partial))
+    finally:
+        _delete(instance_cfg, tenant_a, apply=True)
+        _delete(instance_cfg, tenant_b, apply=True)
+    assert _whole(instance_cfg, ch_tables, maria_tables) == start, "the test left rows behind"
+
+
+@pytest.fixture(scope="module")
+def dry_run(instance_cfg: InstanceConfig, seeded: Seeded) -> dict[str, int]:
+    return _delete(instance_cfg, seeded.tenant_a, apply=False)
+
+
+@pytest.fixture(scope="module")
+def applied(
+    instance_cfg: InstanceConfig, seeded: Seeded, dry_run: dict[str, int]
+) -> dict[str, int]:
+    return _delete(instance_cfg, seeded.tenant_a, apply=True)
+
+
+def test_every_tenant_table_got_a_row_of_each_tenant(seeded: Seeded) -> None:
+    assert seeded.clickhouse and seeded.mariadb
+    empty = [
+        name
+        for name, count in {**seeded.before.tenant_a, **seeded.before.tenant_b}.items()
+        if count < 1
+    ]
+    assert not empty, f"seeding missed: {empty}"
+
+
+def test_the_dry_run_counts_the_rows_of_the_tenant_in_every_tenant_table(
+    seeded: Seeded, dry_run: dict[str, int]
+) -> None:
+    expected = dict(seeded.before.tenant_a)
+    expected.update(
+        {f"mariadb:{table.name}": 1 for table in seeded.mariadb if table.column is None}
+    )
+
+    wrong = {
+        name: (dry_run.get(name), count)
+        for name, count in expected.items()
+        if dry_run.get(name) != count
+    }
+
+    assert not wrong, f"relation: (reported, rows of tenant A): {wrong}"
+
+
+def test_the_dry_run_changes_nothing(
+    instance_cfg: InstanceConfig, seeded: Seeded, dry_run: dict[str, int]
+) -> None:
+    assert _counts(instance_cfg, seeded) == seeded.before
+
+
+def test_apply_deletes_every_row_of_the_tenant(
+    instance_cfg: InstanceConfig, seeded: Seeded, applied: dict[str, int]
+) -> None:
+    left = {
+        name: count
+        for name, count in _by_tenant(
+            instance_cfg, seeded.clickhouse, seeded.mariadb, seeded.tenant_a
+        ).items()
+        if count
+    }
+
+    assert not left, f"rows of tenant A left: {left}"
+
+
+def test_apply_leaves_every_row_of_another_tenant(
+    instance_cfg: InstanceConfig, seeded: Seeded, applied: dict[str, int]
+) -> None:
+    after = _counts(instance_cfg, seeded)
+
+    assert after.tenant_b == seeded.before.tenant_b
+    children = {f"mariadb:{table.name}" for table in seeded.mariadb if table.column is None}
+    expected = {
+        name: count - (1 if name in children else seeded.before.tenant_a[name])
+        for name, count in seeded.before.whole.items()
+    }
+    changed = {
+        name: (after.whole[name], count)
+        for name, count in expected.items()
+        if after.whole[name] != count
+    }
+    assert not changed, f"relation: (rows after, expected): {changed}"
+
+
+def test_a_second_apply_deletes_nothing(
+    instance_cfg: InstanceConfig, seeded: Seeded, applied: dict[str, int]
+) -> None:
+    done = _tool(
+        instance_cfg,
+        seeded.tenant_a,
+        known=[seeded.tenant_a],
+        suspended=[seeded.tenant_a],
+        apply=True,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert _totals(done.stdout) == {"clickhouse": 0, "mariadb": 0}, done.stdout
+
+
+@pytest.mark.parametrize(
+    ("chart", "message"),
+    [
+        pytest.param("not-suspended", "is not suspended", id="not-suspended"),
+        pytest.param("unknown", "is not in the chart", id="unknown-tenant"),
+        pytest.param("multi-tenant", "#4379", id="multi-tenant"),
+    ],
+)
+def test_the_delete_refuses_a_tenant_the_chart_does_not_allow_and_changes_nothing(
+    instance_cfg: InstanceConfig, seeded: Seeded, chart: str, message: str
+) -> None:
+    tenant_a, tenant_b = seeded.tenant_a, seeded.tenant_b
+    known, suspended = {
+        "not-suspended": ([tenant_a], []),
+        "unknown": ([tenant_b], [tenant_b]),
+        "multi-tenant": ([tenant_a, tenant_b], [tenant_a, tenant_b]),
+    }[chart]
+    before = _counts(instance_cfg, seeded)
+
+    done = _tool(instance_cfg, tenant_a, known=known, suspended=suspended, apply=True)
+
+    assert done.returncode == EXIT_REFUSED, f"{done.stdout}\n{done.stderr}"
+    assert message in done.stderr
+    assert _counts(instance_cfg, seeded) == before
+
+
+def test_the_delete_keeps_and_names_rows_with_no_tenant_column(
+    instance_cfg: InstanceConfig, seeded: Seeded
+) -> None:
+    table = f"blocker_probe_{uuid.uuid4().hex[:8]}"
+    ch.execute(instance_cfg, "CREATE DATABASE IF NOT EXISTS presentation")
+    ch.execute(
+        instance_cfg,
+        f"CREATE TABLE presentation.`{table}` (id UInt64) ENGINE = MergeTree ORDER BY id",
+    )
+    try:
+        ch.execute(instance_cfg, f"INSERT INTO presentation.`{table}` VALUES (1)")
+
+        done = _tool(
+            instance_cfg,
+            seeded.tenant_a,
+            known=[seeded.tenant_a],
+            suspended=[seeded.tenant_a],
+            apply=True,
+        )
+
+        assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
+        assert f"presentation.{table}: 1 rows" in done.stdout
+        assert ch.query(instance_cfg, f"SELECT count() FROM presentation.`{table}`")[0][0] == 1
+    finally:
+        ch.execute(instance_cfg, f"DROP TABLE IF EXISTS presentation.`{table}`")

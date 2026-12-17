@@ -96,8 +96,6 @@ require_key() {
 # The persona password the keycloakConfig Job puts into the realm users.
 require_key insight-seed-persona password
 if [ "$V3_ENABLED" = "true" ]; then
-  require_key "$(yq -r '.insightV3Core.ingest.tokenSecret // "insight-v3-core-token"' "$VALUES")" \
-    "$(yq -r '.insightV3Core.ingest.tokenKey // "token"' "$VALUES")"
   v3_service_key="$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")"
   if [ -n "$v3_service_key" ]; then
     require_key "$v3_service_key" "$(yq -r '.insightV3Core.serviceKey.key // "key.pem"' "$VALUES")"
@@ -106,10 +104,6 @@ fi
 if [ "$(yq -r '.global.mcp.enabled // false' "$VALUES")" = "true" ] || [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then
   require_key "$(yq -r '.analytics.mcp.credentialsSecret // "insight-mcp-creds"' "$VALUES")" \
     "$(yq -r '.analytics.mcp.clickhousePasswordKey // "clickhouse-password"' "$VALUES")"
-fi
-if [ "$(yq -r '.global.sqlApi.enabled // false' "$VALUES")" = "true" ]; then
-  require_key "$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES")" \
-    "$(yq -r '.analytics.sqlApi.tokenKey // "token"' "$VALUES")"
 fi
 
 TMP_PRECHECK="$(mktemp)"

@@ -28,7 +28,7 @@
 #   .identityResolution.databaseName (defaults to "identity")
 #   .insightV3Core.existingSecret (optional; when set and
 #                                  .global.insightV3Core.deploy is true, compose
-#                                  that Secret and require insight-v3-core-token)
+#                                  that Secret)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -329,13 +329,6 @@ for key in "${SERVICE_KEYS[@]}"; do
   }
 done
 
-# Static, per-instance ingestion token. There is intentionally no token
-# acquisition flow: operators seal it once and API clients receive it out of
-# band. Environments pinned before insight-v3-core opt in by leaving
-# insightV3Core.existingSecret unset.
-#
-# The Deployment takes the token by secretKeyRef, so it is read here only to
-# fail the apply with a named Secret rather than a pod that never starts.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   CORE_CH_PW=$(read_creds_key clickhouse-v3-password)
   CORE_CH_READER_PW=$(read_creds_key clickhouse-v3-reader-password)
@@ -345,21 +338,6 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
       exit 1
     }
   done
-  for _ in $(seq 1 30); do
-    kubectl -n "$NS_APP" get secret insight-v3-core-token >/dev/null 2>&1 && break
-    sleep 1
-  done
-  kubectl -n "$NS_APP" get secret insight-v3-core-token >/dev/null 2>&1 || {
-    echo "ERROR: Secret $NS_APP/insight-v3-core-token not found; seal key token before deploying insight-v3-core" >&2
-    exit 1
-  }
-  CORE_TOKEN=$(kubectl -n "$NS_APP" get secret insight-v3-core-token \
-    -o jsonpath='{.data.token}' | base64 -d)
-  [ -n "$CORE_TOKEN" ] || {
-    echo "ERROR: $NS_APP/insight-v3-core-token.token is empty" >&2
-    exit 1
-  }
-  unset CORE_TOKEN
 fi
 
 # Explaining a metric with an LLM. The same three plain keys and defaults as the
@@ -588,4 +566,4 @@ EOF
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
 # Don't echo any of the passwords; clear the shell env explicitly.
-unset MDB_PW RD_PW REDIS_URL CORE_TOKEN CORE_CH_PW CORE_CH_READER_PW
+unset MDB_PW RD_PW REDIS_URL CORE_CH_PW CORE_CH_READER_PW

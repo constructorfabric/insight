@@ -51,13 +51,6 @@ spec:
             {{- end }}
           env:
             {{- include "insight-v3-core.clickhouseLoginEnv" . | nindent 12 }}
-            # An explicit `env` entry beats the same name arriving via
-            # `envFrom`, so this wins over a stale copy in `existingSecret`.
-            - name: APP__gears__insight_v3_core__config__ingest_token
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "ingest.tokenSecret is required" (.Values.ingest).tokenSecret | quote }}
-                  key: {{ required "ingest.tokenKey is required" (.Values.ingest).tokenKey | quote }}
             {{- with .Values.alerts }}
             {{- if .enabled }}
             {{- $redis := required "alerts.redis is required when alerts are enabled" .redis }}

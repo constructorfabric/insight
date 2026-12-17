@@ -693,7 +693,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "put_dataset",
-        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric."
+        description = "Declares a dataset, or replaces the declaration of one that stands: {\"title\": \"Commits\", \"fields\": [{\"name\": \"day\", \"path\": \"day\", \"type\": \"datetime\", \"default_clock\": true}, {\"name\": \"lines\", \"path\": \"lines\", \"type\": \"int\"}], \"row_identity\": [\"day\"]}. `type` is string, int, float, bool or datetime; `path` is where the value sits in a record, dot-separated. `default_clock` marks the date a window selects by. `row_identity` names the fields that make two records the same one; leave it out and every record stands alone. Optional per field: `role` (dimension, measurable, time), `description`, `absent_value`, `person` (email or id). A replacement that would change what a stored metric reads is refused and names the metric. Records do not go through MCP: send each one over HTTP as `POST /api/v3/v1/raw-data` with the body {\"dataset\": \"<name>\", \"raw_data\": {...}} and a personal API token that holds the v3:data-write scope."
     )]
     async fn put_dataset(
         &self,
@@ -1229,7 +1229,8 @@ impl ServerHandler for CustomSurfaces {
                  metric's columns by their as_name; a dashboard names its widgets by id; and a \
                  definition still in use \
                  cannot be deleted until its dependents are. put_dataset declares a dataset for \
-                 metrics to read. Dashboards sit in folders: list_folders shows \
+                 metrics to read; its records arrive over HTTP, `POST /api/v3/v1/raw-data`, \
+                 not over MCP. Dashboards sit in folders: list_folders shows \
                  them, create_folder makes one, and add_to_folder and remove_from_folder put a \
                  dashboard in one or take it out. Dashboards also carry tags: list_tags shows them, and \
                  set_dashboard_tags replaces a dashboard's set. create_alert watches the rows a metric \
@@ -1247,7 +1248,7 @@ struct NoWindow {}
 impl CustomSurfaces {
     #[tool(
         name = "get_scoring_config",
-        description = "Reads the formula of one role. Pass role_id. Pass version to read one saved version. The formula names pillars and metrics. A metric source is a built-in metric key or a personal metric id. better is more or less. Pillar weights sum to 100. Metric weights inside a pillar sum to 100. Bands cover 0 to 100 with no gap. When no version is saved, the answer is the built-in formula for the IC role or the Manager role, and saved is false. Only an administrator can call this."
+        description = "Reads the formula of one role. Pass role_id. Pass version to read one saved version. The formula names pillars and metrics. A metric source is a built-in metric key or a personal metric id. better is more or less. A metric can state no_value as zero or not_applicable. When the formula does not state it, the run reads the calculation. A sum or a distinct count is zero. A ratio, a median, a percentile or a stddev is not_applicable. A personal Sum, Count or CountDistinct is zero. A personal Avg, Min, Max, Percentile, Ratio or Percent is not_applicable. A stored formula with no no_value field is not stated. An unknown no_value value is refused. Pillar weights sum to 100. Metric weights inside a pillar sum to 100. Bands cover 0 to 100 with no gap. When no version is saved, the answer is the built-in formula for the IC role or the Manager role, and saved is false. Only an administrator can call this."
     )]
     async fn get_scoring_config(
         &self,
@@ -1294,7 +1295,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_scoring_config",
-        description = "Saves a new formula version for one role and leaves every older version unchanged. Pass role_id. Pillar weights sum to 100. Metric weights inside a pillar sum to 100. A metric source is {\"kind\":\"builtin\",\"metric_key\":\"tasks.closed_task\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. better is more or less. Bands are contiguous and cover 0 to 100. The first band starts at 0. The last band ends at 100. Optional expected_version is the version you read. A different current version is refused. Only an administrator can call this."
+        description = "Saves a new formula version for one role and leaves every older version unchanged. Pass role_id. Pillar weights sum to 100. Metric weights inside a pillar sum to 100. A metric source is {\"kind\":\"builtin\",\"metric_key\":\"tasks.closed_task\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. better is more or less. A metric can state no_value as zero or not_applicable. When the formula does not state it, the run reads the calculation. A sum or a distinct count is zero. A ratio, a median, a percentile or a stddev is not_applicable. A personal Sum, Count or CountDistinct is zero. A personal Avg, Min, Max, Percentile, Ratio or Percent is not_applicable. A stored formula with no no_value field is not stated. An unknown no_value value is refused. Bands are contiguous and cover 0 to 100. The first band starts at 0. The last band ends at 100. Optional expected_version is the version you read. A different current version is refused. Only an administrator can call this."
     )]
     async fn set_scoring_config(
         &self,

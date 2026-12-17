@@ -252,7 +252,7 @@ impl<'a> PersonalMetrics<'a> {
         Ok(shown(self.caller, personal_metric, grants))
     }
 
-    async fn calculation(
+    pub(crate) async fn calculation(
         &self,
         personal_metric: &PersonalMetric,
     ) -> Result<(Calculation, Option<f64>), CustomError> {

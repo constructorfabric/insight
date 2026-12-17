@@ -184,10 +184,8 @@ rebuilding from the rendered release alone will miss all of it.
 
   | Secret | Key | Read by |
   |---|---|---|
-  | `insight-v3-core-token` | `token` (`openssl rand -hex 32`) | insight-v3-core, the raw-data ingest token |
   | `insight-v3-service-key` | `key.pem` (EC P-256, PKCS#8) | insight-v3-core scoring; its public key is `authenticator.serviceTokens.services.insight-v3` in `values.yaml` |
   | `insight-mcp-creds` | `clickhouse-password` | analytics `/mcp` and the SQL API, as ClickHouse user `insight_mcp` |
-  | `insight-sql-api-creds` | `token` (`openssl rand -hex 32`) | analytics SQL API |
 
   Other Secrets include `insight-authenticator-signing-keys`
   (ES256, generate-once — a new key logs everyone out), `insight-keycloak-admin`,

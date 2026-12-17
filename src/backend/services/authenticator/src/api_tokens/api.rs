@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::entity::api_tokens;
 use super::scope::{TokenScope, TokenScopes};
 use super::store::{self, NewToken, Page, Revoked};
-use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
+use super::{Owner, PageCursor, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
 use crate::api::handlers::correlation_id;
@@ -34,13 +34,6 @@ pub struct ApiTokenRequest {
     pub scopes: Vec<String>,
 }
 impl toolkit::api::api_dto::RequestApiDto for ApiTokenRequest {}
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RevokeApiTokenRequest {
-    pub reason: RevokeReason,
-}
-impl toolkit::api::api_dto::RequestApiDto for RevokeApiTokenRequest {}
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct CreatedApiToken {
@@ -184,7 +177,6 @@ pub async fn revoke_api_token(
     Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
     Path(token_id): Path<Uuid>,
-    Json(req): Json<RevokeApiTokenRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
 
@@ -195,14 +187,13 @@ pub async fn revoke_api_token(
         Revoked::Deleted => {}
         Revoked::NotFound => return Ok(StatusCode::NO_CONTENT),
     }
-    let details = serde_json::json!({ "reason": req.reason.as_str() });
     record(
         &state,
         &ctx,
         &headers,
         Action::ApiTokenRevoked,
         token_id,
-        details,
+        serde_json::json!({}),
     );
 
     Ok(StatusCode::NO_CONTENT)
@@ -382,7 +373,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let mut headers = HeaderMap::new();
         headers.insert("x-correlation-id", HeaderValue::from_static("corr-7"));
-        let details = json!({ "reason": "superseded" });
+        let details = json!({});
 
         let mut tenants_seen = Vec::new();
         for _ in 0..2 {

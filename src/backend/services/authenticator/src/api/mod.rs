@@ -403,7 +403,6 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .authenticated()
         .no_license_required()
         .path_param("token_id", "Token id from the list")
-        .json_request::<api::RevokeApiTokenRequest>(openapi, "Why the token is revoked")
         .no_content_response(
             StatusCode::NO_CONTENT,
             "The token is deleted, or the caller has no token with this id",
@@ -411,7 +410,6 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
-        .error_415(openapi)
         .error_500(openapi)
         .handler(api::revoke_api_token)
         .register(router, openapi)

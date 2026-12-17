@@ -20,7 +20,7 @@ gears:
       openapi:
         title: "Insight v3 Core API"
         version: "0.1.0"
-        description: "Raw-data ingestion under a static instance token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3."
+        description: "Raw-data ingestion under a personal API token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3."
       auth_disabled: false
 
   service-discovery:
@@ -85,7 +85,6 @@ gears:
       clickhouse_database: "insight"
       clickhouse_user: null
       clickhouse_password: null
-      ingest_token: ""
       anthropic_token: ""
       chat_model: "claude-sonnet-5"
       mcp:

@@ -845,16 +845,9 @@
       "expiring": "Expires in {{count}} d",
       "expired": "Expired"
     },
-    "reason": {
-      "no_longer_needed": "No longer needed",
-      "superseded": "Replaced by a new token",
-      "key_compromise": "Token leaked or compromised"
-    },
     "revoke": {
       "title": "Revoke “{{label}}”?",
-      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 30 seconds. You cannot undo this.",
-      "reason": "Reason",
-      "reason_placeholder": "Choose a reason",
+      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 5 seconds. You cannot undo this.",
       "confirm": "Revoke",
       "cancel": "Cancel",
       "failed": "The token could not be revoked"
@@ -864,7 +857,6 @@
       "description": "The token belongs to you and acts with your access. You see the token one time, immediately after you create it.",
       "name": "Name",
       "name_placeholder": "e.g. Laptop — weekly report script",
-      "name_hint": "Say where the token lives. Then you can find it later and revoke it.",
       "expires": "Expires",
       "expires_placeholder": "Choose a lifetime",
       "expires_hint": "Required. The longest lifetime is one year.",
@@ -916,7 +908,7 @@
       },
       "sql_read": {
         "title": "SQL API",
-        "description": "Run queries on <code>POST /api/sql/query</code> with the same SQL access as the instance token."
+        "description": "Run queries on <code>POST /api/sql/query</code>."
       }
     }
   },
@@ -1567,7 +1559,10 @@
       "score_box": "Score {{score}} of 100",
       "band_box": "Band: {{label}}, {{min}}–{{max}}",
       "clip_rule": "Values below P{{low}} count as P{{low}}. Values above P{{high}} count as P{{high}}.",
-      "missing_rule": "No value stays, counts as 0, and lowers the score.",
+      "count_rule": "A count with no data is 0. Where more is better, 0 gives no points.",
+      "na_rule": "n/a gives no score. Its share goes to the other metrics of the pillar.",
+      "no_points": "0 · no points",
+      "no_share": "n/a · no share",
       "more": "More is better",
       "less": "Less is better",
       "rounding_rule": "The pillar points are rounded so that they add up to the score."
@@ -1578,6 +1573,13 @@
     "delta": "Change",
     "score_pillars": "Score pillars",
     "score_pillars_help": "What the score is made of. Open a pillar to compare its metrics with the median of the {{scored}} scored people you can see.",
+    "score_made_of": "What the score is made of.",
+    "no_data": "No data",
+    "na": "n/a",
+    "na_tooltip": "Nothing to measure in this period. This metric gives no score. Its share goes to the other metrics of the pillar.",
+    "metrics_give_score": "{{scoring}} of {{total}} metrics give a score",
+    "pillar_none": "n/a · no metric gives a score",
+    "was_percent": "(was {{weight}}%)",
     "not_scored": "Not scored",
     "not_scored_why": "No main role, or this role has no formula.",
     "empty": "No score yet. An administrator saves a config and recalculates.",
@@ -1594,8 +1596,10 @@
     "additional_named": "Additional role · {{name}}",
     "main_named": "Main role · {{name}}",
     "role_button": "{{name}} · {{score}} · {{band}}",
+    "role_button_no_data": "{{name}} · No data",
     "role_button_main": "{{name}} · {{score}} · {{band}} · Main",
     "open_role_profile": "Open the {{name}} role profile",
+    "open_role_profile_no_data": "Open the {{name}} role profile. No data",
     "main_role": "Main role",
     "no_previous_score": "No previous score",
     "role_empty": "Nobody is scored in this role.",

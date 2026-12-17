@@ -153,8 +153,8 @@ subjects:
     name: ci-deployer
     namespace: insight
 ---
-# The chart grants the connectors service all Secret verbs here. Escalation
-# prevention lets this SA create that Role only when it holds the same verbs.
+# SAFETY: escalation prevention lets this SA create the Roles of the chart here
+# only when it holds every Secret verb that those Roles grant.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -163,7 +163,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get, list, watch, create, update, patch, delete]
+    verbs: [get, list, create, update, delete]
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [get, patch]

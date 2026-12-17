@@ -33,7 +33,11 @@ const FOLD_SQL_TEMPLATE: &str = r"
         ifNull(insight_source_type, '')                 AS source_type,
         ifNull(toString(insight_source_id), '')         AS source_id,
         ifNull(source_account_id, '')                   AS account_id,
-        argMax(ifNull(operation_type, ''), (_synced_at, _version)) AS latest_op,
+        if(
+            countIf(value_type = 'id') > 0,
+            argMaxIf(ifNull(operation_type, ''), (_synced_at, operation_type = 'DELETE'), value_type = 'id'),
+            argMax(ifNull(operation_type, ''), (_synced_at, _version))
+        )                                               AS latest_op,
         argMinIf(
             ifNull(value, ''), (-toUnixTimestamp64Milli(_synced_at), ifNull(value, '')),
             value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
@@ -109,7 +113,7 @@ const ORDER_LABEL_SQL: &str = "lowerUTF8(if(email != '', email, \
      if({COMPOSED} != '', {COMPOSED}, account_id)))))";
 
 const LIST_SQL: &str = r"
-    SELECT {COLUMNS}, CAST([] AS Array(String)) AS emails, {LABEL} AS order_label
+    SELECT {COLUMNS}, emails, {LABEL} AS order_label
     FROM ({FOLD})
     WHERE latest_op != 'DELETE'{SOURCES}{FILTER}{RESUME}
     ORDER BY order_label, source_type, source_id, account_id
@@ -688,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_queue_read_selects_the_carried_addresses() {
+    fn the_queue_and_the_listing_read_the_carried_addresses() {
         let selected = |sql: String| {
             sql.split_once(" FROM (")
                 .map(|(columns, _)| columns.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -697,12 +701,11 @@ mod tests {
 
         assert!(
             selected(evidence_sql()).ends_with("binding_id, emails, '' AS order_label"),
-            "the queue builds its address claims from the carried addresses"
+            "the queue looks an account up by its carried addresses"
         );
         assert!(
-            selected(list_sql(true, true, true))
-                .contains("binding_id, CAST([] AS Array(String)) AS emails, lowerUTF8("),
-            "the listing never reads the carried addresses, so it must not fold them"
+            selected(list_sql(true, true, true)).contains("binding_id, emails, lowerUTF8("),
+            "the account search looks an account up by its carried addresses"
         );
     }
 

@@ -26,8 +26,8 @@ type: application
 # version    — packaging version of the chart. Bump on EVERY chart change.
 # appVersion — product version. Matches the image tag of all insight-* images.
 # Release pipeline: git tag v0.1.0 → version=0.1.0, appVersion="0.1.0".
-version: 0.7.269
-appVersion: "2026.12.16.21.56-1b48444"
+version: 0.7.270
+appVersion: "2026.12.17.14.22-535a650"
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/constructorfabric/insight
 sources:
@@ -85,9 +85,10 @@ dependencies:
     alias: analytics
     version: "0.3.0"
     repository: "file://../../src/backend/services/analytics/helm"
-  # The one app service with a flag, and off by default: it cannot boot until
-  # its instance's ingest token is sealed, so an instance opts in once that
-  # exists. Global, so the same switch drops the gateway's three v3 routes — a
+  # The one app service with a flag, and off by default: an instance opts in.
+  # The service reads the insight-v3-core-config Secret, which the chart renders
+  # or the instance supplies. Global, so the same switch drops the gateway's two
+  # v3 routes, /api/v3 and /mcp/v3 — a
   # route pointing at a Service the release does not create keeps nginx from
   # loading its config.
   - name: insight-v3-core

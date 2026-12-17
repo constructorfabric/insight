@@ -32,22 +32,19 @@ fn golden_strip_prefix() {
 }
 
 #[test]
-fn instance_token_prefix_route_can_strip_its_platform_prefix() {
-    let routes = "version: 1\nroutes:\n  - prefix: /api/core\n    upstream: http://core:8086\n    auth: instance_token\n    strip_prefix: true\n";
+fn api_token_route_can_strip_its_platform_prefix() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/sql/query\n    upstream: http://analytics:8086\n    auth: api_token\n    strip_prefix: true\n";
 
     let conf = generate(routes, &Settings::default())
-        .unwrap_or_else(|error| panic!("core instance-token route should generate: {error}"));
+        .unwrap_or_else(|error| panic!("api-token route should generate: {error}"));
 
-    assert!(conf.contains("location = /api/core {"));
-    assert!(conf.contains("location ^~ /api/core/ {"));
-    assert!(!conf.contains("location /api/core {"));
+    assert!(conf.contains("location = /api/sql/query {"));
+    assert!(conf.contains("location ^~ /api/sql/query/ {"));
+    assert!(!conf.contains("location /api/sql/query {"));
+    assert_eq!(conf.matches("require(\"gateway\").api_token()").count(), 2);
     assert_eq!(
-        conf.matches("require(\"gateway\").pass_instance_token()")
+        conf.matches("rewrite ^/api/sql/query/?(.*)$ /$1 break;")
             .count(),
-        2
-    );
-    assert_eq!(
-        conf.matches("rewrite ^/api/core/?(.*)$ /$1 break;").count(),
         2
     );
     assert!(!conf.contains("require(\"gateway\").exchange()"));
@@ -55,11 +52,11 @@ fn instance_token_prefix_route_can_strip_its_platform_prefix() {
 }
 
 #[test]
-fn instance_token_route_bypasses_session_and_mcp_oauth() {
-    let routes = "version: 1\nroutes:\n  - prefix: /api/sql/query\n    upstream: http://analytics:8086\n    auth: instance_token\n";
+fn api_token_route_bypasses_session_and_mcp_oauth() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/sql/query\n    upstream: http://analytics:8086\n    auth: api_token\n";
     let conf = generate(routes, &Settings::default()).unwrap();
     assert!(conf.contains("location = /api/sql/query {"));
-    assert!(conf.contains("require(\"gateway\").pass_instance_token()"));
+    assert!(conf.contains("require(\"gateway\").api_token()"));
     assert!(!conf.contains("require(\"gateway\").pass_bearer()"));
     assert!(!conf.contains("require(\"gateway\").exchange()"));
     let sql_location = conf
@@ -138,7 +135,7 @@ fn tenant_rate_limit_reaches_the_lua_runtime_with_its_dict() {
 
 #[test]
 fn api_token_is_refused_on_any_other_prefix() {
-    for prefix in ["/api/core", "/api/sql/query/x", "/api/sql", "/mcp"] {
+    for prefix in ["/api/v3", "/api/sql/query/x", "/api/sql", "/mcp"] {
         let routes = format!(
             "version: 1\nroutes:\n  - prefix: {prefix}\n    upstream: http://core:8086\n    auth: api_token\n"
         );
@@ -165,7 +162,6 @@ fn a_v3_route_with_api_tokens_also_takes_a_personal_token() {
 fn api_tokens_are_refused_on_routes_outside_the_allowlist() {
     let cases = [
         ("/api/analytics", "session"),
-        ("/api/core", "instance_token"),
         ("/api/sql/query", "api_token"),
         ("/mcp", "bearer"),
         ("/mcp/v3", "session"),
