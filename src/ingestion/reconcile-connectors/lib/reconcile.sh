@@ -1662,7 +1662,7 @@ _reconcile_one_connector() {
   fi
 
   local instance=("${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" "${opt_source_id}")
-  local cannot_build="Reconcile cannot build the config of this instance."
+  local cannot_build="Insight cannot prepare the settings of this connector. Ask your operator."
 
   # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
   local missing_field="" valid=0
@@ -1685,7 +1685,7 @@ _reconcile_one_connector() {
   def_result="$(reconcile_definitions "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")" || def_rc=$?
   if [[ "${def_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile connector definition"
-    [[ "${def_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "This release cannot publish the connector to Airbyte."
+    [[ "${def_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "This version of Insight cannot run this connector. Ask your operator."
     return 1
   fi
   # TSV `action\tbump_kind\tdef_id` per ADR-0015. `awk -F'\t'` (not `cut`)
@@ -1699,13 +1699,13 @@ _reconcile_one_connector() {
   if [[ -z "${def_id}" ]]; then
     reconcile__log WARN "${name}" "definition not ready — skipping source and connection setup"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    _reconcile_refuse_instance "${instance[@]}" "The connector is not ready in Airbyte."
+    _reconcile_refuse_instance "${instance[@]}" "The connector is not ready yet. Insight checks it again within 15 minutes."
     return
   fi
   if [[ "${def_action}" == "migrate" ]]; then
     reconcile__log WARN "${name}" "The definition needs a migration to ${cdk_image}. The next full tick migrates it. This run skips ${name}."
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    _reconcile_refuse_instance "${instance[@]}" "The connector moves to a new image. The next scheduled run checks this instance."
+    _reconcile_refuse_instance "${instance[@]}" "The connector is being updated. Insight checks it again within 15 minutes."
     return
   fi
   [[ "${def_action}" == "republish" ]] && data_changed=1
@@ -1728,7 +1728,7 @@ _reconcile_one_connector() {
     if [[ -z "${GIT_PROXY_URL:-}" || -z "${GIT_PROXY_TOKEN:-}" ]]; then
       reconcile__log WARN "${name}" "descriptor sets platform_config.git_proxy but GIT_PROXY_URL/GIT_PROXY_TOKEN are absent from this environment — skipping connector (deploy the proxy with gitCliProxy.deploy=true, which publishes both into this CronJob)."
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-      _reconcile_refuse_instance "${instance[@]}" "This install has no git proxy, and the connector needs it."
+      _reconcile_refuse_instance "${instance[@]}" "This connector needs a setting that your operator has not configured. Ask your operator."
       return
     fi
     if ! injected_json="$(python3 "${_RECONCILE_PY_DIR}/git_proxy_injection.py" "${tenant_id}" "${source_id_label}")"; then
@@ -2032,7 +2032,7 @@ reconcile_check_instance() {
   verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}")" || rc=$?
   rm -f "${config_file}"
   [[ "${rc}" -eq 0 ]] || return 1
-  [[ "${verdict}" == passed || "${verdict}" == failed$'\t'* ]] || verdict=$'failed\tThe check did not run.'
+  [[ "${verdict}" == passed || "${verdict}" == failed$'\t'* ]] || verdict=$'failed\tThe connection check failed.'
   printf '%s\n' "${verdict}"
 }
 

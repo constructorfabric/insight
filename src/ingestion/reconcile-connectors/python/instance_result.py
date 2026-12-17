@@ -37,11 +37,11 @@ EVENTS = {
     Outcome.PROVISIONING_FAILED: plan.CONNECTOR_CHECK_FAILED,
 }
 
-CHECK_DID_NOT_FINISH = "The check did not finish"
-CHECK_FAILED = "The check failed."
-CHECK_UNREADABLE = "The check answer is unreadable."
-CREDENTIAL_IN_MESSAGE = "The connection check failed."
-PROVISIONING_FAILED = "The check passed, but the provisioning of the connector failed."
+CHECK_DID_NOT_FINISH = "The connection check did not finish."
+CHECK_FAILED = "The connection check failed."
+PROVISIONING_FAILED = (
+    "The connection check passed, but the connector could not be set up. Insight tries again within 15 minutes."
+)
 
 REASON_MAX_CHARS = 1000
 INSTANCE_ID_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
@@ -122,7 +122,7 @@ def _failure(timed_out: bool, body: str) -> Failure | None:
     try:
         answer = CheckAnswer.model_validate_json(body)
     except ValidationError:
-        return Failure(CHECK_UNREADABLE, "")
+        return Failure(CHECK_FAILED, "")
     if answer.status == "succeeded":
         return None
     return Failure(CHECK_FAILED, answer.message or "")
@@ -136,7 +136,7 @@ def verdict(timed_out: bool, body: str, config: JsonValue, plain: frozenset[str]
     if not failure.airbyte_message.strip():
         return Verdict(False, failure.fixed_reason)
     if holds_a_secret(failure.airbyte_message, _secret_values(config, plain)):
-        return Verdict(False, CREDENTIAL_IN_MESSAGE)
+        return Verdict(False, CHECK_FAILED)
     return Verdict(False, failure.airbyte_message[:REASON_MAX_CHARS])
 
 

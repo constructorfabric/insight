@@ -167,13 +167,21 @@ def test_a_new_instance_is_checked_then_provisioned_and_recorded_for_its_revisio
     ]
 
 
-def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run) -> None:
-    run.verdict("failed\tGitHub refused the token")
+@pytest.mark.parametrize(
+    ("verdict", "reason"),
+    [
+        ("failed\tGitHub refused the token", "GitHub refused the token"),
+        ("Traceback (most recent call last):", "The connection check failed."),
+    ],
+    ids=["reason-of-the-check", "unreadable-verdict"],
+)
+def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, verdict: str, reason: str) -> None:
+    run.verdict(verdict)
 
     code, calls = run()
 
     assert code == 0, "a credential the tenant typed wrong is not a failure of the tick"
-    assert calls == ["CHECK", "LOCK", "SUSPEND", "RESULT 4711 check_failed GitHub refused the token", "UNLOCK"]
+    assert calls == ["CHECK", "LOCK", "SUSPEND", f"RESULT 4711 check_failed {reason}", "UNLOCK"]
 
 
 REPUBLISHED = """
@@ -388,18 +396,26 @@ def test_a_secret_of_the_connector_secrets_namespace_is_read_there_each_time(run
     ("stub", "code", "reason"),
     [
         ("valsec_check_secret() { printf token; return 2; }", 0, "The required field token has no value."),
-        ("reconcile_definitions() { printf 'noop\\tnone\\t\\n'; }", 0, "The connector is not ready in Airbyte."),
+        (
+            "reconcile_definitions() { printf 'noop\\tnone\\t\\n'; }",
+            0,
+            "The connector is not ready yet. Insight checks it again within 15 minutes.",
+        ),
         (
             "reconcile_definitions() { printf 'migrate\\tnone\\texample-definition\\n'; }",
             0,
-            "The connector moves to a new image. The next scheduled run checks this instance.",
+            "The connector is being updated. Insight checks it again within 15 minutes.",
         ),
-        ("reconcile_definitions() { return 2; }", 1, "This release cannot publish the connector to Airbyte."),
+        (
+            "reconcile_definitions() { return 2; }",
+            1,
+            "This version of Insight cannot run this connector. Ask your operator.",
+        ),
         ("reconcile_instance_settings() { return 2; }", 1, "The settings of this instance are not valid."),
         (
             'python3() { [[ "$1" != *compose_source_config.py ]] || return 1; command python3 "$@"; }',
             1,
-            "Reconcile cannot build the config of this instance.",
+            "Insight cannot prepare the settings of this connector. Ask your operator.",
         ),
     ],
     ids=[
@@ -518,7 +534,7 @@ def test_an_install_without_the_git_proxy_records_why_its_connector_stops(run: R
     assert calls == [
         "LOCK",
         "SUSPEND",
-        "RESULT 4711 check_failed This install has no git proxy, and the connector needs it.",
+        "RESULT 4711 check_failed This connector needs a setting that your operator has not configured. Ask your operator.",
         "UNLOCK",
     ]
 
@@ -553,7 +569,7 @@ def test_a_check_that_fails_after_another_run_configured_the_revision_keeps_it_c
     for name in ("sources.json", "connections.json", "cronworkflow"):
         (run.state / name).rename(configured / name)
     run.airbyte(source=False)
-    run.verdict("failed\tThe check did not finish")
+    run.verdict("failed\tThe connection check did not finish.")
     other_run_configures = (
         'ab_check_source() { calls "CHECK"; cp "$STATE/configured/"* "$STATE/"; cat "$STATE/verdict"; }'
     )
@@ -632,7 +648,7 @@ def test_a_later_instance_is_checked_within_one_turn_while_an_earlier_one_keeps_
       id="$(jq -r .insight_source_id "$3")"
       calls "CHECK $id"
       [[ "$id" != a-first ]] || sleep 1
-      printf 'failed\\tThe check did not finish\\n'
+      printf 'failed\\tThe connection check did not finish.\\n'
     }}
     date() {{ printf '%s\\n' "$(( quarter * 900 ))"; }}
     disc_load_instances() {{ printf '%s\\n' {shlex.quote(plan)}; }}
@@ -901,7 +917,7 @@ def check_source_run(
             0,
             "failed\tThe connection check failed.",
         ),
-        ("\n000", 28, "failed\tThe check did not finish"),
+        ("\n000", 28, "failed\tThe connection check did not finish."),
     ],
     ids=["passed", "failed", "timed-out"],
 )

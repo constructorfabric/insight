@@ -8,7 +8,7 @@ from typing import Any
 
 import instance_result
 import pytest
-from instance_result import CREDENTIAL_IN_MESSAGE, Verdict, plain_keys, verdict
+from instance_result import CHECK_FAILED, Verdict, plain_keys, verdict
 from sweep import ledger
 
 TOKEN = "ghp_exampleTokenValue0000"
@@ -24,10 +24,10 @@ def answer(status: str, message: str | None = None) -> str:
     [
         (False, answer("succeeded"), Verdict(True, "")),
         (False, answer("failed", "GitHub refused the token"), Verdict(False, "GitHub refused the token")),
-        (False, answer("failed"), Verdict(False, "The check failed.")),
-        (True, "", Verdict(False, "The check did not finish")),
-        (False, json.dumps({"status": "pending"}), Verdict(False, "The check answer is unreadable.")),
-        (False, "not json", Verdict(False, "The check answer is unreadable.")),
+        (False, answer("failed"), Verdict(False, "The connection check failed.")),
+        (True, "", Verdict(False, "The connection check did not finish.")),
+        (False, json.dumps({"status": "pending"}), Verdict(False, "The connection check failed.")),
+        (False, "not json", Verdict(False, "The connection check failed.")),
     ],
     ids=["passed", "failed", "failed-silently", "timeout", "unknown-status", "garbage"],
 )
@@ -40,8 +40,8 @@ def test_the_verdict_comes_from_the_check_status_not_from_the_job(
 @pytest.mark.parametrize(
     ("message", "reason"),
     [
-        (f"401 for token {TOKEN} of org acme on source main", CREDENTIAL_IN_MESSAGE),
-        (f"401 for token {TOKEN[5:13]}", CREDENTIAL_IN_MESSAGE),
+        (f"401 for token {TOKEN} of org acme on source main", CHECK_FAILED),
+        (f"401 for token {TOKEN[5:13]}", CHECK_FAILED),
         (f"401 for token {TOKEN[5:12]}", f"401 for token {TOKEN[5:12]}"),
         ("401 on source main\n  from the API", "401 on source main\n  from the API"),
     ],
@@ -136,7 +136,7 @@ def test_a_message_with_any_spelling_of_a_config_value_is_not_shown(
 ) -> None:
     reason = verdict(False, answer("failed", message), config).reason
 
-    assert reason == CREDENTIAL_IN_MESSAGE, f"should hide {secret!r}: {reason!r}"
+    assert reason == CHECK_FAILED, f"should hide {secret!r}: {reason!r}"
 
 
 @pytest.mark.parametrize(
@@ -205,7 +205,7 @@ def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) 
     ids=["plain-text", "inside-a-word", "other-case", "base64-after-a-path"],
 )
 def test_a_secret_field_value_is_found_wherever_it_occurs(message: str) -> None:
-    assert verdict(False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == CREDENTIAL_IN_MESSAGE
+    assert verdict(False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == CHECK_FAILED
 
 
 SECRET = "Zx9-fixture-secret"
@@ -222,15 +222,15 @@ def test_each_value_inside_a_secret_field_is_a_secret(value: Any) -> None:
     keys = plain_keys(spec_of(org={"type": "string"}, credential={"airbyte_secret": True}))
     config = {"org": "example-org", "credential": value}
 
-    assert verdict(False, answer("failed", f"{SECRET} refused"), config, keys).reason == CREDENTIAL_IN_MESSAGE
+    assert verdict(False, answer("failed", f"{SECRET} refused"), config, keys).reason == CHECK_FAILED
     assert verdict(False, answer("failed", "refused for example-org"), config, keys).reason == "refused for example-org"
 
 
 @pytest.mark.parametrize(
     ("spec", "config", "reason"),
     [
-        (spec_of(), {"org": "example-org", "token": SECRET}, CREDENTIAL_IN_MESSAGE),
-        (spec_of(org={}, token={}), {"org": "example-org", "token": SECRET}, CREDENTIAL_IN_MESSAGE),
+        (spec_of(), {"org": "example-org", "token": SECRET}, CHECK_FAILED),
+        (spec_of(org={}, token={}), {"org": "example-org", "token": SECRET}, CHECK_FAILED),
         (
             spec_of(org={}, token={"airbyte_secret": True}),
             {"org": "example-org", "renamed_token": SECRET},
@@ -250,7 +250,7 @@ def test_each_value_inside_a_secret_field_is_a_secret(value: Any) -> None:
 def test_a_value_the_spec_does_not_call_plain_is_a_secret(spec: str, config: dict[str, Any], reason: str) -> None:
     keys = plain_keys(spec)
 
-    assert verdict(False, answer("failed", f"{SECRET} refused"), config, keys).reason == CREDENTIAL_IN_MESSAGE
+    assert verdict(False, answer("failed", f"{SECRET} refused"), config, keys).reason == CHECK_FAILED
     assert verdict(False, answer("failed", "refused for example-org"), config, keys).reason == reason
 
 
@@ -274,9 +274,9 @@ NESTED_CONFIG = {"org": "example-org", "credentials": {"auth_type": "token", "ac
     ("spec", "reason"),
     [
         (json.dumps(NESTED_SPEC), "token of example-org refused"),
-        ("", CREDENTIAL_IN_MESSAGE),
-        (json.dumps({"message": "Internal Server Error"}), CREDENTIAL_IN_MESSAGE),
-        (json.dumps({"connectionSpecification": None}), CREDENTIAL_IN_MESSAGE),
+        ("", CHECK_FAILED),
+        (json.dumps({"message": "Internal Server Error"}), CHECK_FAILED),
+        (json.dumps({"connectionSpecification": None}), CHECK_FAILED),
     ],
     ids=["nested-secret-field", "no-spec", "error-answer", "null-spec"],
 )
@@ -294,7 +294,10 @@ def test_the_spec_of_the_definition_names_the_secret_values_and_without_it_every
 
 @pytest.mark.parametrize(
     ("timed_out", "body", "config"),
-    [(True, "", {"mode": "The check did not finish"}), (False, answer("failed"), {"mode": "The check failed."})],
+    [
+        (True, "", {"mode": "The connection check did not finish."}),
+        (False, answer("failed"), {"mode": "The connection check failed."}),
+    ],
     ids=["timeout", "failed-silently"],
 )
 def test_a_fixed_reason_is_never_compared_with_the_config(timed_out: bool, body: str, config: dict[str, Any]) -> None:
@@ -331,7 +334,12 @@ IDENTITY = ["--connector", "github", "--source-id", "main", "--tenant", "1111111
     [
         ("configured", "", "connector.configured", ""),
         ("check_failed", "GitHub refused the token", "connector.check_failed", "GitHub refused the token"),
-        ("provisioning_failed", "", "connector.check_failed", instance_result.PROVISIONING_FAILED),
+        (
+            "provisioning_failed",
+            "",
+            "connector.check_failed",
+            "The connection check passed, but the connector could not be set up. Insight tries again within 15 minutes.",
+        ),
     ],
 )
 def test_a_run_records_one_result_with_the_revision_it_read(
