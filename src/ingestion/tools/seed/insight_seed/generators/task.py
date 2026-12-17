@@ -607,6 +607,7 @@ def seed_jira_issues(
         "insight_source_id",
         "collected_at",
         "jira_id",
+        "id_readable",
         "project_key",
     ]
     issue_rows: list[tuple[object, ...]] = []
@@ -661,7 +662,8 @@ def seed_jira_issues(
                 {
                     **shared,
                     "_airbyte_raw_id": deterministic_uuid("task.census.raw", plan.issue_id),
-                    "unique_key": f"{tenant_uuid}:{JIRA_SOURCE_ID}:census:{issue_id}",
+                    # INVARIANT: the connector's census key. Staging merges it with the issue row by key.
+                    "unique_key": f"{tenant_uuid}-{JIRA_SOURCE_ID}-{issue_id}",
                     "project_key": PROJECT_KEY,
                 },
             )
