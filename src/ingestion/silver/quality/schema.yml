@@ -1,0 +1,173 @@
+version: 2
+
+models:
+  - name: class_quality_analyses
+    description: One row per project analysis, including those without a usable snapshot.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch name, empty for an unqualified default branch.
+      - name: analysis_id
+        description: Native analysis ID within the project and branch.
+      - name: unique_key
+        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        data_tests: [not_null, unique]
+      - name: analysis_date
+        description: UTC time of the analysis from the analysis history.
+      - name: revision
+        description: Revision analysed, when supplied.
+      - name: snapshot_status
+        description: Complete requires a marker and matching record count. Missing means no snapshot rows.
+      - name: reported_lines_to_cover
+        description: Source measure lines_to_cover for this snapshot.
+      - name: reported_uncovered_lines
+        description: Source measure uncovered_lines for this snapshot.
+      - name: reported_line_coverage_pct
+        description: Source measure line_coverage in percent, with source rounding.
+
+  - name: class_quality_files
+    description: One row per file in a complete snapshot, including files without measured lines.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch name, empty for an unqualified default branch.
+      - name: analysis_id
+        description: Native analysis ID within the project and branch.
+      - name: unique_key
+        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        data_tests: [not_null, unique]
+      - name: analysis_date
+        description: UTC time of the analysis from the analysis history.
+      - name: revision
+        description: Revision analysed, when supplied.
+      - name: file_key
+        description: File identifier within the project.
+      - name: file_path
+        description: Project-relative path at analysis time.
+      - name: reported_lines_to_cover
+        description: Source measure lines_to_cover for this snapshot.
+      - name: reported_uncovered_lines
+        description: Source measure uncovered_lines for this snapshot.
+      - name: reported_line_coverage_pct
+        description: Source measure line_coverage in percent, with source rounding.
+
+  - name: class_quality_line_coverage
+    description: One row per source line in a complete file snapshot.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch name, empty for an unqualified default branch.
+      - name: analysis_id
+        description: Native analysis ID within the project and branch.
+      - name: unique_key
+        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        data_tests: [not_null, unique]
+      - name: analysis_date
+        description: UTC time of the analysis from the analysis history.
+      - name: revision
+        description: Revision analysed, when supplied.
+      - name: file_key
+        description: File identifier within the project.
+      - name: file_path
+        description: Project-relative path at analysis time.
+      - name: line_number
+        description: One-based line number in the analysed file.
+      - name: line_hits
+        description: Execution count. Zero is uncovered. Null means no measurement.
+      - name: conditions
+        description: Number of conditions on this line when supplied.
+      - name: covered_conditions
+        description: Conditions exercised on this line when supplied.
+      - name: scm_revision
+        description: Revision that last changed this line when supplied.
+
+  - name: mtr_quality_file_coverage
+    description: SonarQube file measures for each complete analysis.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch name, empty for an unqualified default branch.
+      - name: analysis_id
+        description: Native analysis ID within the project and branch.
+      - name: unique_key
+        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        data_tests: [not_null, unique]
+      - name: analysis_date
+        description: UTC time of the analysis from the analysis history.
+      - name: revision
+        description: Revision analysed, when supplied.
+      - name: file_key
+        description: File identifier within the project.
+      - name: file_path
+        description: Project-relative path at analysis time.
+      - name: reported_lines_to_cover
+        description: Source measure lines_to_cover for this snapshot.
+      - name: reported_uncovered_lines
+        description: Source measure uncovered_lines for this snapshot.
+      - name: reported_line_coverage_pct
+        description: Source measure line_coverage in percent, with source rounding.
+      - name: lines_to_cover
+        description: SonarQube lines_to_cover at this scope, null when absent.
+      - name: covered_lines
+        description: Lines to cover minus uncovered lines, null for missing or inconsistent counts.
+      - name: uncovered_lines
+        description: SonarQube uncovered_lines at this scope, null when absent.
+      - name: line_coverage_pct
+        description: SonarQube line_coverage in percent at this scope, null when absent.
+
+  - name: mtr_quality_project_coverage
+    description: SonarQube project measures per analysis. Missing or incomplete snapshots keep null measures.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch name, empty for an unqualified default branch.
+      - name: analysis_id
+        description: Native analysis ID within the project and branch.
+      - name: unique_key
+        description: Source row key including tenant, instance, project, branch, analysis and entity.
+        data_tests: [not_null, unique]
+      - name: analysis_date
+        description: UTC time of the analysis from the analysis history.
+      - name: revision
+        description: Revision analysed, when supplied.
+      - name: snapshot_status
+        description: Complete requires a marker and matching record count. Missing means no snapshot rows.
+      - name: reported_lines_to_cover
+        description: Source measure lines_to_cover for this snapshot.
+      - name: reported_uncovered_lines
+        description: Source measure uncovered_lines for this snapshot.
+      - name: reported_line_coverage_pct
+        description: Source measure line_coverage in percent, with source rounding.
+      - name: lines_to_cover
+        description: SonarQube lines_to_cover at this scope, null when absent.
+      - name: covered_lines
+        description: Lines to cover minus uncovered lines, null for missing or inconsistent counts.
+      - name: uncovered_lines
+        description: SonarQube uncovered_lines at this scope, null when absent.
+      - name: line_coverage_pct
+        description: SonarQube line_coverage in percent at this scope, null when absent.

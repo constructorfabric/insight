@@ -1,7 +1,7 @@
 {{ config(
     materialized='view',
     schema='staging',
-    tags=['sonarqube']
+    tags=['sonarqube', 'silver:class_quality_line_coverage']
 ) }}
 
 WITH lines AS (
