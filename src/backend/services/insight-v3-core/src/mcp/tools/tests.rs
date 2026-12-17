@@ -3156,6 +3156,10 @@ mod person_role_rows {
                 description.contains("An unknown no_value value is refused."),
                 "{description}"
             );
+            assert!(
+                description.contains("metric source has no row in the window"),
+                "{description}"
+            );
         }
     }
 
