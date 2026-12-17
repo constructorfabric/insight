@@ -1,9 +1,12 @@
+use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::rows;
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
-use crate::domain::connector_health::{ConnectorSummary, InstanceKey, LastSync, SyncStatus};
+use crate::domain::connector_health::{
+    ConnectorSummary, InstanceKey, LastSync, RunOutcome, RunResult, SyncStatus,
+};
 use crate::domain::connector_instances::dto::{ConnectorInstance, InstanceState};
 use crate::domain::connector_instances::store::Stored;
 use crate::domain::connector_instances::{Fields, ManagedBy, Revision, StoredData};
@@ -12,9 +15,16 @@ use crate::domain::connector_schedules::{Instance, Tenant};
 type R = Result<(), Box<dyn std::error::Error>>;
 
 const TOKEN: &str = "example-github-token";
+const REVISION: &str = "7";
+const OLDER_REVISION: &str = "6";
+const REFUSED: &str = "GitHub refused the token: 401 Bad credentials.";
 
 fn tenant(id: u128) -> Result<Tenant, &'static str> {
     Tenant::parse(Uuid::from_u128(id)).ok_or("tenant")
+}
+
+fn checked_at() -> Result<DateTime<Utc>, chrono::ParseError> {
+    "2026-12-16T10:00:00Z".parse()
 }
 
 fn github(
@@ -36,12 +46,20 @@ fn github(
         display_name: "Example".to_owned(),
         managed_by: ManagedBy::ConnectorsApi,
         data: StoredData::new(data.entries().clone()),
-        revision: Revision::new("7".to_owned()),
+        revision: Revision::new(REVISION.to_owned()),
         created_by: None,
         created_at: None,
         updated_by: None,
         updated_at: None,
     })
+}
+
+fn key(tenant: Tenant, connector: &str, source_id: &str) -> InstanceKey {
+    InstanceKey {
+        connector: connector.to_owned(),
+        tenant_id: tenant.to_string(),
+        source_id: source_id.to_owned(),
+    }
 }
 
 fn summary(
@@ -52,11 +70,7 @@ fn summary(
     last: Option<SyncStatus>,
 ) -> ConnectorSummary {
     ConnectorSummary {
-        instance: InstanceKey {
-            connector: connector.to_owned(),
-            tenant_id: tenant.to_string(),
-            source_id: source_id.to_owned(),
-        },
+        instance: key(tenant, connector, source_id),
         configured,
         schedule: None,
         last_sync: last.map(|status| LastSync {
@@ -70,6 +84,39 @@ fn summary(
     }
 }
 
+fn synced(
+    tenant: Tenant,
+    source_id: &str,
+    status: SyncStatus,
+    ended: DateTime<Utc>,
+) -> ConnectorSummary {
+    let mut summary = summary(tenant, "github", source_id, true, Some(status));
+    if let Some(sync) = summary.last_sync.as_mut() {
+        sync.job_updated_at = Some(ended);
+    }
+    summary
+}
+
+fn result(
+    tenant: Tenant,
+    source_id: &str,
+    revision: &str,
+    outcome: RunOutcome,
+) -> Result<RunResult, chrono::ParseError> {
+    Ok(RunResult {
+        instance: key(tenant, "github", source_id),
+        revision: revision.to_owned(),
+        at: checked_at()?,
+        outcome,
+    })
+}
+
+fn refused() -> RunOutcome {
+    RunOutcome::CheckFailed {
+        reason: REFUSED.to_owned(),
+    }
+}
+
 fn find<'a>(
     rows: &'a [ConnectorInstance],
     connector: &str,
@@ -80,64 +127,156 @@ fn find<'a>(
 }
 
 #[test]
-fn an_instance_is_pending_until_health_records_it_as_configured() -> R {
+fn a_saved_instance_shows_only_the_result_of_its_current_revision() -> R {
     let catalog = load(false)?;
     let owner = tenant(1)?;
-    let health = [
-        summary(
-            owner,
-            "github",
-            "configured",
-            true,
-            Some(SyncStatus::Succeeded),
-        ),
-        summary(owner, "github", "never-ran", true, None),
-        summary(owner, "github", "failing", true, Some(SyncStatus::Failed)),
-        summary(
-            owner,
-            "github",
-            "incomplete",
-            true,
-            Some(SyncStatus::Incomplete),
-        ),
-        summary(
-            owner,
-            "github",
-            "unconfigured",
-            false,
-            Some(SyncStatus::Succeeded),
-        ),
+    let results = [
+        result(owner, "stale-pass", OLDER_REVISION, RunOutcome::Configured)?,
+        result(owner, "stale-failure", OLDER_REVISION, refused())?,
+        result(owner, "working", REVISION, RunOutcome::Configured)?,
+        result(owner, "failing", REVISION, refused())?,
     ];
-    let stored = [
-        "configured",
-        "never-ran",
-        "failing",
-        "incomplete",
-        "unconfigured",
-        "new",
-    ]
-    .into_iter()
-    .map(|source_id| github(&catalog, source_id, TOKEN))
-    .collect::<Result<Vec<_>, _>>()?;
+    let cases = [
+        ("checking", InstanceState::Pending, None),
+        ("stale-pass", InstanceState::Pending, None),
+        ("stale-failure", InstanceState::Pending, None),
+        ("working", InstanceState::Configured, None),
+        ("failing", InstanceState::Failing, Some(REFUSED)),
+    ];
+    let stored = cases
+        .iter()
+        .map(|(source_id, _, _)| github(&catalog, source_id, TOKEN))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    let rows = rows(&catalog, owner, stored, &health);
+    let rows = rows(&catalog, owner, stored, &[], &results);
 
-    for (source_id, state) in [
-        ("configured", InstanceState::Configured),
-        ("never-ran", InstanceState::Configured),
-        ("failing", InstanceState::Failing),
-        ("incomplete", InstanceState::Failing),
-        ("unconfigured", InstanceState::Pending),
-        ("new", InstanceState::Pending),
-    ] {
+    for (source_id, state, reason) in cases {
         let row = find(&rows, "github", source_id).ok_or(source_id)?;
         assert_eq!(row.state, state, "{source_id}");
-        assert_eq!(
-            row.reason.is_some(),
-            state == InstanceState::Failing,
-            "{source_id}"
-        );
+        assert_eq!(row.reason.as_deref(), reason, "{source_id}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_result_of_another_tenant_never_sets_the_state() -> R {
+    let catalog = load(false)?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let results = [result(other, "shared", REVISION, refused())?];
+
+    let rows = rows(
+        &catalog,
+        owner,
+        vec![github(&catalog, "shared", TOKEN)?],
+        &[],
+        &results,
+    );
+
+    let row = find(&rows, "github", "shared").ok_or("row")?;
+    assert_eq!(row.state, InstanceState::Pending);
+    assert_eq!(row.reason, None);
+    Ok(())
+}
+
+#[test]
+fn only_a_sync_that_ended_after_the_passed_check_makes_a_saved_instance_fail() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let checked = checked_at()?;
+    let cases = [
+        (
+            "failed-before",
+            SyncStatus::Failed,
+            -1,
+            InstanceState::Configured,
+            None,
+        ),
+        (
+            "failed-after",
+            SyncStatus::Failed,
+            1,
+            InstanceState::Failing,
+            Some("The last sync failed."),
+        ),
+        (
+            "cut-after",
+            SyncStatus::Incomplete,
+            1,
+            InstanceState::Failing,
+            Some("The last sync did not finish."),
+        ),
+        (
+            "passed-after",
+            SyncStatus::Succeeded,
+            1,
+            InstanceState::Configured,
+            None,
+        ),
+    ];
+    let mut stored = Vec::new();
+    let mut health = Vec::new();
+    let mut results = Vec::new();
+    for (source_id, status, hours, _, _) in &cases {
+        stored.push(github(&catalog, source_id, TOKEN)?);
+        health.push(synced(
+            owner,
+            source_id,
+            *status,
+            checked + Duration::hours(*hours),
+        ));
+        results.push(result(owner, source_id, REVISION, RunOutcome::Configured)?);
+    }
+
+    let rows = rows(&catalog, owner, stored, &health, &results);
+
+    for (source_id, _, _, state, reason) in cases {
+        let row = find(&rows, "github", source_id).ok_or(source_id)?;
+        assert_eq!(row.state, state, "{source_id}");
+        assert_eq!(row.reason.as_deref(), reason, "{source_id}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reported_reason_is_cut_to_1000_characters_and_never_blank() -> R {
+    let catalog = load(false)?;
+    let owner = tenant(1)?;
+    let long = "é".repeat(5000);
+    let results = [
+        result(
+            owner,
+            "long",
+            REVISION,
+            RunOutcome::CheckFailed {
+                reason: long.clone(),
+            },
+        )?,
+        result(
+            owner,
+            "blank",
+            REVISION,
+            RunOutcome::CheckFailed {
+                reason: " ".to_owned(),
+            },
+        )?,
+    ];
+    let stored = vec![
+        github(&catalog, "long", TOKEN)?,
+        github(&catalog, "blank", TOKEN)?,
+    ];
+
+    let rows = rows(&catalog, owner, stored, &[], &results);
+
+    let long_reason = find(&rows, "github", "long")
+        .and_then(|row| row.reason.as_deref())
+        .ok_or("long")?;
+    assert_eq!(long_reason, &long[..2000]);
+    let blank = find(&rows, "github", "blank").ok_or("blank")?;
+    assert_eq!(blank.state, InstanceState::Failing);
+    assert_eq!(
+        blank.reason.as_deref(),
+        Some("The connection check failed.")
+    );
     Ok(())
 }
 
@@ -151,10 +290,11 @@ fn a_row_shows_plain_values_and_only_whether_each_secret_is_set() -> R {
         owner,
         vec![github(&catalog, "github-example", TOKEN)?],
         &[],
+        &[],
     );
 
     let row = find(&rows, "github", "github-example").ok_or("row")?;
-    assert_eq!(row.revision.as_deref(), Some("7"));
+    assert_eq!(row.revision.as_deref(), Some(REVISION));
     assert!(!row.read_only);
     assert_eq!(row.fields["github_organizations"], json!(["example-org"]));
     assert!(!row.fields.contains_key("github_token"));
@@ -181,6 +321,7 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
         owner,
         vec![github(&catalog, "github-example", TOKEN)?],
         &health,
+        &[],
     );
 
     let names: Vec<(&str, &str)> = rows
@@ -204,31 +345,5 @@ fn an_instance_that_health_knows_without_a_secret_is_a_read_only_operator_instan
         find(&rows, "zoom", "zoom-main").ok_or("zoom")?.bundled,
         ["zoom-joined"]
     );
-    Ok(())
-}
-
-#[test]
-fn a_failure_sentence_of_the_service_is_shown_whole_whatever_the_secret() -> R {
-    let catalog = load(false)?;
-    let owner = tenant(1)?;
-    for token in ["a", "sync", "The last sync failed."] {
-        let stored = github(&catalog, "failing", token)?;
-        let health = [summary(
-            owner,
-            "github",
-            "failing",
-            true,
-            Some(SyncStatus::Failed),
-        )];
-
-        let rows = rows(&catalog, owner, vec![stored], &health);
-
-        let row = find(&rows, "github", "failing").ok_or("row")?;
-        assert_eq!(
-            row.reason.as_deref(),
-            Some("The last sync failed."),
-            "{token:?}"
-        );
-    }
     Ok(())
 }

@@ -12,7 +12,7 @@ use insight_clickhouse::Scoped;
 use tokio::sync::Semaphore;
 
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
-use crate::domain::connector_health::read_health;
+use crate::domain::connector_health::{read_health, read_results};
 use crate::domain::connector_schedules::validation::Violation;
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::infra::cluster::Cluster;
@@ -96,12 +96,20 @@ impl From<StoreError> for Error {
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     let stored = store.list(caller.tenant).await?;
-    let health = read_health(caller.ledger).await?;
+    let revisions: Vec<&str> = stored
+        .iter()
+        .map(|stored| stored.revision.as_str())
+        .collect();
+    let (health, results) = tokio::try_join!(
+        read_health(caller.ledger),
+        read_results(caller.ledger, &revisions)
+    )?;
     Ok(rows::rows(
         caller.catalog,
         caller.tenant,
         stored,
         &health.summaries,
+        &results,
     ))
 }
 

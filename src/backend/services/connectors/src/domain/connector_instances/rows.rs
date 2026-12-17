@@ -7,7 +7,7 @@ use super::model::{ManagedBy, State};
 use super::reason::Reason;
 use super::store::Stored;
 use crate::domain::connector_catalog::ConnectorCatalog;
-use crate::domain::connector_health::{Attention, ConnectorSummary, SyncStatus};
+use crate::domain::connector_health::{ConnectorSummary, RunOutcome, RunResult, SyncStatus};
 use crate::domain::connector_schedules::Tenant;
 
 pub(crate) fn rows(
@@ -15,6 +15,7 @@ pub(crate) fn rows(
     tenant: Tenant,
     stored: Vec<Stored>,
     health: &[ConnectorSummary],
+    results: &[RunResult],
 ) -> Vec<ConnectorInstance> {
     let tenant = tenant.to_string();
     let health: Vec<&ConnectorSummary> = health
@@ -26,12 +27,22 @@ pub(crate) fn rows(
             summary.instance.connector == connector && summary.instance.source_id == source_id
         })
     };
+    let result_of = |stored: &Stored| {
+        results.iter().find(|result| {
+            result.instance.tenant_id == tenant
+                && result.revision == stored.revision.as_str()
+                && stored
+                    .instance
+                    .matches(&result.instance.connector, &result.instance.source_id)
+        })
+    };
 
     let mut rows: Vec<ConnectorInstance> = stored
         .into_iter()
         .map(|stored| {
             let summary = summary_of(stored.instance.connector(), stored.instance.source_id());
-            secret_row(catalog, stored, summary)
+            let state = saved_state(result_of(&stored), summary);
+            secret_row(catalog, stored, state)
         })
         .collect();
     let operator_rows: Vec<ConnectorInstance> = health
@@ -55,16 +66,12 @@ pub(crate) fn rows(
 }
 
 pub(crate) fn pending(catalog: &ConnectorCatalog, stored: Stored) -> ConnectorInstance {
-    secret_row(catalog, stored, None)
+    secret_row(catalog, stored, State::Pending)
 }
 
-fn secret_row(
-    catalog: &ConnectorCatalog,
-    stored: Stored,
-    summary: Option<&ConnectorSummary>,
-) -> ConnectorInstance {
+fn secret_row(catalog: &ConnectorCatalog, stored: Stored, state: State) -> ConnectorInstance {
     let entry = catalog.entry(stored.instance.connector());
-    let (state, reason) = dto_state(state(summary));
+    let (state, reason) = dto_state(state);
     let read_only = stored.managed_by == ManagedBy::Operator;
     ConnectorInstance {
         connector: stored.instance.connector().to_owned(),
@@ -96,7 +103,7 @@ fn secret_row(
 
 fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> ConnectorInstance {
     let instance = &summary.instance;
-    let (state, reason) = dto_state(state(Some(summary)));
+    let (state, reason) = dto_state(sync_state(summary, None));
     ConnectorInstance {
         connector: instance.connector.clone(),
         source_id: instance.source_id.clone(),
@@ -119,31 +126,38 @@ fn operator_row(catalog: &ConnectorCatalog, summary: &ConnectorSummary) -> Conne
     }
 }
 
-fn state(summary: Option<&ConnectorSummary>) -> State {
-    let Some(summary) = summary.filter(|summary| summary.configured) else {
+fn saved_state(result: Option<&RunResult>, summary: Option<&ConnectorSummary>) -> State {
+    let Some(result) = result else {
         return State::Pending;
     };
-    match summary.attention() {
-        Attention::Failing => State::Failing(Reason::fixed(failure(summary))),
-        Attention::Unreadable
-        | Attention::Settled
-        | Attention::NeverRan
-        | Attention::NoLongerConfigured => State::Configured,
+    match (&result.outcome, summary) {
+        (RunOutcome::CheckFailed { reason }, _) => State::Failing(Reason::reported(reason)),
+        (RunOutcome::Configured, Some(summary)) => sync_state(summary, Some(result.at)),
+        (RunOutcome::Configured, None) => State::Configured,
     }
 }
 
-fn failure(summary: &ConnectorSummary) -> &'static str {
-    match summary.last_sync.as_ref().map(|sync| sync.status) {
-        Some(SyncStatus::Incomplete) => "The last sync did not finish.",
-        Some(
-            SyncStatus::Failed
-            | SyncStatus::Pending
-            | SyncStatus::Running
-            | SyncStatus::Succeeded
-            | SyncStatus::Cancelled
-            | SyncStatus::Unknown,
-        )
-        | None => "The last sync failed.",
+fn sync_state(summary: &ConnectorSummary, after: Option<DateTime<Utc>>) -> State {
+    let Some(sync) = summary.last_sync.as_ref() else {
+        return State::Configured;
+    };
+    let ended_after = after.is_none_or(|after| sync.job_updated_at.is_some_and(|at| at > after));
+    failure(sync.status)
+        .filter(|_| ended_after)
+        .map_or(State::Configured, |sentence| {
+            State::Failing(Reason::fixed(sentence))
+        })
+}
+
+fn failure(status: SyncStatus) -> Option<&'static str> {
+    match status {
+        SyncStatus::Failed => Some("The last sync failed."),
+        SyncStatus::Incomplete => Some("The last sync did not finish."),
+        SyncStatus::Pending
+        | SyncStatus::Running
+        | SyncStatus::Succeeded
+        | SyncStatus::Cancelled
+        | SyncStatus::Unknown => None,
     }
 }
 

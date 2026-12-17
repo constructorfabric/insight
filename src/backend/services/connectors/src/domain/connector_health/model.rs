@@ -75,6 +75,20 @@ pub(crate) struct LastSync {
 }
 
 #[derive(Debug)]
+pub(crate) enum RunOutcome {
+    Configured,
+    CheckFailed { reason: String },
+}
+
+#[derive(Debug)]
+pub(crate) struct RunResult {
+    pub instance: InstanceKey,
+    pub revision: String,
+    pub at: DateTime<Utc>,
+    pub outcome: RunOutcome,
+}
+
+#[derive(Debug)]
 pub(crate) struct ConnectorSummary {
     pub instance: InstanceKey,
     pub configured: bool,

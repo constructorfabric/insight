@@ -9,6 +9,7 @@ use super::model::{LastSync, LedgerFacts, ScheduleOrigin, SyncStatus};
 use super::name::SourceId;
 use super::read::{absent_ledger, read_health, read_syncs};
 
+mod results;
 mod schedules;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
