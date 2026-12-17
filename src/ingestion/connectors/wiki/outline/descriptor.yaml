@@ -1,4 +1,5 @@
 name: outline
+title: "Outline"
 # 1.1.0: revisions.list substream now IGNOREs HTTP 404 — a document deleted
 # between documents.list enumeration and the per-doc revisions fetch no
 # longer fails the whole sync (Jira/Zendesk substream large-data lesson;
@@ -31,3 +32,5 @@ secret:
     - outline_instance_url
     - outline_api_token
     - outline_start_date
+egress_fields:
+  outline_instance_url: url

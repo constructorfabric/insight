@@ -26,7 +26,7 @@ Stdout: TSV `connector\tsource_id\tsecret\tcfg_hash\ttenant` per
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
         instance per OWNER Secret, on the same credentials.
-Exit:   0 always; 1 on JSON decode error.
+Exit:   1 when a listing is not JSON or not a Secret list; 0 otherwise.
 
 A secret that names its connector but no source id is that connector's `main`
 instance, which is the id its Airbyte source and connection are already named
@@ -44,9 +44,9 @@ import json
 import re
 import sys
 from dataclasses import dataclass
-from typing import Any
 
 import tenant_id
+from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 #: INVARIANT: the same fallback `reconcile_compute_source_id` applies. Two
 #: places deciding what an unannotated instance is called is two names for one
@@ -61,11 +61,32 @@ SOURCE_ID_ANNOTATION = "insight.cyberfabric.com/source-id"
 SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 
 
-def _slug(value: object) -> bool:
-    return isinstance(value, str) and SLUG.fullmatch(value) is not None
+class Metadata(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    name: str = ""
+    annotations: dict[str, str] = {}
+    labels: dict[str, str] = {}
 
 
-def _canonical_cfg_hash(secret_data: dict[str, Any]) -> str:
+class Secret(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    metadata: Metadata = Metadata()
+    data: dict[str, JsonValue] = {}
+
+
+class SecretList(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    items: list[Secret] = []
+
+
+def _slug(value: str) -> bool:
+    return SLUG.fullmatch(value) is not None
+
+
+def _canonical_cfg_hash(secret_data: dict[str, JsonValue]) -> str:
     canonical = json.dumps(secret_data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -91,26 +112,20 @@ class Claim:
         return (self.tenant, self.connector, self.source_id)
 
 
-def _claims(listing: dict[str, Any], prefix: str, legacy_tenant: str) -> list[Claim]:
+def _claims(listing: str, prefix: str, legacy_tenant: str) -> list[Claim]:
     claims = []
-    for item in listing.get("items", []):
-        md = item.get("metadata", {}) or {}
-        name: str = prefix + md.get("name", "")
-        annotations: dict[str, Any] = md.get("annotations", {}) or {}
-        connector = annotations.get(CONNECTOR_ANNOTATION)
+    for item in SecretList.model_validate_json(listing).items:
+        name = prefix + item.metadata.name
+        connector = item.metadata.annotations.get(CONNECTOR_ANNOTATION)
         if not connector:
             sys.stderr.write(f"WARN: secret {name} missing connector annotation, skip\n")
             continue
         if not _slug(connector):
             sys.stderr.write(f"WARN: secret {name} has an invalid {CONNECTOR_ANNOTATION} annotation, skip\n")
             continue
-        labels: dict[str, Any] = md.get("labels", {}) or {}
-        label = labels.get(TENANT_LABEL)
-        if label is None:
-            tenant = legacy_tenant or None
-        else:
-            tenant = tenant_id.canonical(label) if isinstance(label, str) else None
-        source_id = annotations.get(SOURCE_ID_ANNOTATION) or DEFAULT_SOURCE_ID
+        label = item.metadata.labels.get(TENANT_LABEL)
+        tenant = (legacy_tenant or None) if label is None else tenant_id.canonical(label)
+        source_id = item.metadata.annotations.get(SOURCE_ID_ANNOTATION) or DEFAULT_SOURCE_ID
         if not _slug(source_id):
             sys.stderr.write(
                 f"WARN: secret {name} has an invalid {SOURCE_ID_ANNOTATION} annotation. Reconcile does not apply it.\n"
@@ -120,7 +135,7 @@ def _claims(listing: dict[str, Any], prefix: str, legacy_tenant: str) -> list[Cl
             sys.stderr.write(f"WARN: secret {name} has no valid {TENANT_LABEL} label. Reconcile does not apply it.\n")
             tenant = cfg_hash = ""
         else:
-            cfg_hash = _canonical_cfg_hash(item.get("data", {}) or {})
+            cfg_hash = _canonical_cfg_hash(item.data)
         claims.append(Claim(connector, source_id, name, cfg_hash, tenant))
     return claims
 
@@ -147,13 +162,15 @@ def main() -> int:
     parser.add_argument("borrowers", nargs="*", metavar="CONNECTOR=OWNER")
     args = parser.parse_args()
     try:
-        claims = _claims(json.load(sys.stdin), "", args.legacy_tenant)
+        claims = _claims(sys.stdin.read(), "", args.legacy_tenant)
         if args.preferred:
             with open(3, encoding="utf-8") as listing:
-                preferred = _claims(json.load(listing), f"{args.preferred}/", "")
+                preferred = _claims(listing.read(), f"{args.preferred}/", "")
             claims = [*_without_replaced(claims, preferred), *preferred]
-    except json.JSONDecodeError as exc:
-        sys.stderr.write(f"extract_secret_loop: bad JSON in a Secret listing: {exc}\n")
+    except ValidationError as error:
+        for problem in error.errors(include_input=False):
+            path = ".".join(map(str, problem["loc"]))
+            sys.stderr.write(f"extract_secret_loop: a Secret listing is not valid. loc={path} type={problem['type']}\n")
         return 1
     borrowers = _borrowers(args.borrowers)
     for claim in claims:

@@ -1,3 +1,4 @@
+mod connector_catalog;
 mod connector_health;
 mod connector_schedules;
 mod error;
@@ -16,6 +17,7 @@ use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationB
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
+use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health as connector_health_domain;
 use crate::infra::identity::IdentityClient;
 
@@ -81,9 +83,11 @@ pub(crate) fn register_routes(
     host_router: Router,
     openapi: &dyn OpenApiRegistry,
     state: Arc<AppState>,
+    catalog: Arc<ConnectorCatalog>,
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
         .layer(Extension(state))
+        .layer(Extension(catalog))
         .layer(axum::middleware::map_response(
             insight_http_retry_after::retry_after_header,
         ))
@@ -162,6 +166,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(ingestion::get_ingestion_intensity)
         .register(router, openapi);
 
+    router = connector_catalog::register(router, openapi);
     sync_actions::register(connector_schedules::register(router, openapi), openapi)
 }
 

@@ -28,7 +28,7 @@
 #   .identityResolution.databaseName (defaults to "identity")
 #   .insightV3Core.existingSecret (optional; when set and
 #                                  .global.insightV3Core.deploy is true, compose
-#                                  that Secret and require insight-v3-core-token)
+#                                  that Secret)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -48,11 +48,12 @@
 #                                 .identityUrl above).
 #   .authenticator.oidc.resolveBy        external_id (default) | email — which
 #                                        question the login bootstrap asks.
-#   .authenticator.oidc.sourceType       required in external_id mode —
-#                                        idp.source_type (the
-#                                        identity-resolution source_type this
-#                                        IdP is seeded under, e.g. "ms-entra").
-#   .authenticator.oidc.externalIdClaim  optional; default "sub" (Entra: "oid").
+#   .tenants                     required, non-empty. In external_id mode,
+#                                each identity provider and each localLogin
+#                                sets sourceType and externalIdClaim; they
+#                                become idp.brokered_idps and idp.local_login.
+#                                authenticator.oidc.sourceType, externalIdClaim,
+#                                issuerUrl and redirectUri are refused.
 #   .analytics.aiAssist.enabled  .adminOnly  .model
 #   .analytics.aiAssist.credentialsSecret
 #                                optional; the chart's defaults (false, true,
@@ -146,16 +147,7 @@ if [ "$IDENTITY_RESOLUTION_DEPLOY" != "true" ]; then
 fi
 AUTHENTICATOR_IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
 
-# ── Authenticator OIDC (NGINX_BFF). issuerUrl/redirectUri may be Helm template
-#    strings in values.yaml; render {{ .Release.Name }}/{{ .Release.Namespace }}
-#    the same way the chart's `tpl` would. ──
-render_tpl() {
-  # shellcheck disable=SC2001
-  echo "$1" \
-    | sed "s/{{[[:space:]]*\.Release\.Name[[:space:]]*}}/${RELEASE}/g" \
-    | sed "s/{{[[:space:]]*\.Release\.Namespace[[:space:]]*}}/${NS_APP}/g"
-}
-AUTH_IDP_ISSUER=$(render_tpl "$(yq -r '.authenticator.oidc.issuerUrl   // ""' "$VALUES")")
+# ── Authenticator OIDC (NGINX_BFF). ──
 AUTH_CLIENT_ID=$(          yq -r '.authenticator.oidc.clientId     // "insight-authenticator"' "$VALUES")
 # Confidential-client secret: prefer the sealed `insight-oidc` Secret (Passbolt →
 # seal-secret; never committed) and fall back to values.yaml (local/dev IdPs whose
@@ -175,7 +167,6 @@ fi
 AUTH_CLIENT_SECRET=$(kubectl -n "$NS_APP" get secret insight-oidc \
   -o jsonpath='{.data.oidc-client-secret}' 2>/dev/null | base64 -d || true)
 [ -n "$AUTH_CLIENT_SECRET" ] || AUTH_CLIENT_SECRET=$(yq -r '.authenticator.oidc.clientSecret // ""' "$VALUES")
-AUTH_REDIRECT_URI=$(render_tpl "$(yq -r '.authenticator.oidc.redirectUri // ""' "$VALUES")")
 # Requested OIDC scopes (space-delimited for the env layer; the authenticator
 # splits it back into a list). Default matches the config default; an IdP that
 # only issues a refresh token WITH offline_access (e.g. Entra) adds it here.
@@ -191,28 +182,44 @@ AUTH_RESOLVE_BY=$(yq -r '.authenticator.oidc.resolveBy // "external_id"' "$VALUE
 # `default` does — normalise here so one values file cannot mean `external_id`
 # through the chart and a hard failure through this script.
 [ -n "$AUTH_RESOLVE_BY" ] || AUTH_RESOLVE_BY="external_id"
-# The identity-resolution source_type this IdP is seeded under (e.g.
-# "ms-entra") — drives the login-bootstrap resolve
-# (GET /internal/persons/by-external-id?source_type=...&external_id=...).
-# Required in external_id mode; unread in email mode.
-AUTH_SOURCE_TYPE=$(yq -r '.authenticator.oidc.sourceType // ""' "$VALUES")
-# id_token claim carrying the IdP's stable external user id for source_type
-# (Entra: "oid"; the generic OIDC "sub" is not the same directory-stable id).
-AUTH_EXTERNAL_ID_CLAIM=$(yq -r '.authenticator.oidc.externalIdClaim // "sub"' "$VALUES")
-for removed in .keycloakConfig.tenants .authenticator.oidc.brokeredIdps; do
-  if [ "$(yq -r "$removed | type" "$VALUES")" != "!!null" ]; then
-    echo "ERROR: ${removed#.} is removed in $VALUES: declare the tenants, with sourceType and externalIdClaim on each identity provider, in the top-level tenants value (#4384)" >&2
+refuse_removed_key() {
+  # $1 = the key, $2 = what replaces it
+  if [ "$(yq -r "($1 // \"\") | tostring" "$VALUES")" != "" ]; then
+    echo "ERROR: ${1#.} is removed in $VALUES: $2" >&2
     exit 1
   fi
+}
+for removed in .keycloakConfig.tenants .authenticator.oidc.brokeredIdps; do
+  refuse_removed_key "$removed" "declare the tenants, with sourceType and externalIdClaim on each identity provider, in the top-level tenants value (#4384)"
 done
-# One source type per tenant and brokered IdP alias, as the gear's JSON map,
-# from the identity providers in `tenants`. Empty ("{}") when no provider sets
-# sourceType or externalIdClaim: the install keeps the install-wide sourceType.
-# No if/then/else, and from_entries only on a non-empty list: yq 4.44.3
-# (the functional-k3s pin) supports neither.
-AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) as $set | ($tenants | select($set > 0) | map({"key": .tenantId, "value": (((.identityProviders // []) | select(length > 0) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries) // {})}) | from_entries) // {}' "$VALUES")
-# The Secret holds it as a single-quoted YAML scalar, where a quote is doubled.
+for removed in .authenticator.oidc.sourceType .authenticator.oidc.externalIdClaim; do
+  refuse_removed_key "$removed" "set it per tenant on each identity provider in tenants (identity providers) or in tenants[].localLogin (realm users)"
+done
+for removed in .authenticator.oidc.issuerUrl .authenticator.oidc.redirectUri; do
+  refuse_removed_key "$removed" "the issuer and the callback of each tenant come from tenants[].host and keycloak.hostname"
+done
+if [ "$(yq -r '.tenants // [] | length' "$VALUES")" = "0" ]; then
+  echo "ERROR: tenants is empty in $VALUES: declare the tenants of the install (#4384)" >&2
+  exit 1
+fi
+# The person lookup of each login, as the gear's JSON maps:
+#   brokered_idps: tenant UUID -> IdP alias -> {source_type, external_id_claim}
+#   local_login:   tenant UUID -> {source_type, external_id_claim}
+# from_entries only on a non-empty list: yq 4.44.3 (the functional-k3s pin)
+# does not support it on an empty one, nor if/then/else.
+# `map`, not `[...[] | {...}]`: yq builds an object from an empty stream.
+AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) | map(select((.identityProviders // []) | length > 0)) | map({"key": .tenantId, "value": (.identityProviders | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries)}) | (select(length > 0) | from_entries) // {}' "$VALUES")
+LOCAL_LOGIN_TENANTS=$(yq -r '[(.tenants // [])[] | select((.localLogin | type) == "!!map" and (.localLogin | length) > 0)] | length' "$VALUES")
+if [ "$LOCAL_LOGIN_TENANTS" != "0" ] && [ "$(yq -r '.keycloakConfig.allowLocalLogin == true' "$VALUES")" != "true" ]; then
+  echo "ERROR: tenants[].localLogin needs keycloakConfig.allowLocalLogin: true in $VALUES. A local login gives the realm a password form: use it on test stands only." >&2
+  exit 1
+fi
+AUTH_LOCAL_LOGIN=$(yq -o=json -I=0 '(.tenants // []) | map(select((.localLogin | type) == "!!map" and (.localLogin | length) > 0)) | map({"key": .tenantId, "value": {"source_type": (.localLogin.sourceType // ""), "external_id_claim": (.localLogin.externalIdClaim // "")}}) | (select(length > 0) | from_entries) // {}' "$VALUES")
+LOGIN_SOURCE_KEYS_SET=$(yq -r '[(.tenants // [])[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length' "$VALUES")
+LOCAL_LOGIN_KEYS_SET=$(yq -r '[(.tenants // [])[] | select((.localLogin | type) == "!!map") | .localLogin | select(has("sourceType") or has("externalIdClaim"))] | length' "$VALUES")
+# The Secret holds each map as a single-quoted YAML scalar, where a quote is doubled.
 AUTH_BROKERED_IDPS_YAML=${AUTH_BROKERED_IDPS//\'/\'\'}
+AUTH_LOCAL_LOGIN_YAML=${AUTH_LOCAL_LOGIN//\'/\'\'}
 # Off unless a values file says otherwise: it widens who may enter, and the
 # chart-rendered path defaults it the same way.
 AUTH_PROVISION_ON_LOGIN=$(yq -r '.authenticator.oidc.provisionOnLogin // false' "$VALUES")
@@ -233,38 +240,25 @@ case "$AUTH_RESOLVE_BY" in
     ;;
 esac
 
-# sourceType scopes the external-id resolve, so it is required only there. The
-# email mode resolves against the roster and never reads it. With tenants, the
-# chart renders the host map (ConfigMap insight-authenticator-hosts) instead of
-# one issuer.
-REQUIRED_AUTH_VARS=""
-if [ "$(yq -r '.tenants // [] | length' "$VALUES")" = "0" ]; then
-  REQUIRED_AUTH_VARS="AUTH_IDP_ISSUER AUTH_REDIRECT_URI"
-fi
-if [ "$AUTH_RESOLVE_BY" = "external_id" ] && [ "$AUTH_BROKERED_IDPS" = "{}" ]; then
-  REQUIRED_AUTH_VARS="$REQUIRED_AUTH_VARS AUTH_SOURCE_TYPE"
-fi
-for v in $REQUIRED_AUTH_VARS; do
-  [ -n "${!v}" ] && [ "${!v}" != "null" ] || {
-    echo "ERROR: authenticator.oidc.* incomplete in $VALUES ($v empty) — auth is always on (NGINX_BFF); sourceType is required for the login-bootstrap resolve in external_id mode (constructorfabric/insight#1960)" >&2
-    exit 1
-  }
-done
-
 # The chart refuses the same shapes at render; the gear refuses them at boot,
 # where they show only as a crash.
-if [ "$AUTH_BROKERED_IDPS" != "{}" ]; then
-  [ "$AUTH_RESOLVE_BY" = "external_id" ] || {
-    echo "ERROR: an identity provider in tenants sets sourceType, which cannot be used with resolveBy=email in $VALUES — an email login reads no source type" >&2
+if [ "$AUTH_RESOLVE_BY" = "email" ]; then
+  [ "$LOGIN_SOURCE_KEYS_SET" = "0" ] && [ "$LOCAL_LOGIN_KEYS_SET" = "0" ] || {
+    echo "ERROR: a tenant in $VALUES sets sourceType or externalIdClaim, which cannot be used with resolveBy=email — an email login reads no source type" >&2
     exit 1
   }
-  [ -z "$AUTH_SOURCE_TYPE" ] || [ "$AUTH_SOURCE_TYPE" = "null" ] || {
-    echo "ERROR: authenticator.oidc.sourceType must be empty when an identity provider in tenants sets sourceType in $VALUES — each brokered IdP names its own source type" >&2
+else
+  [ "$AUTH_BROKERED_IDPS" != "{}" ] || [ "$AUTH_LOCAL_LOGIN" != "{}" ] || {
+    echo "ERROR: no tenant in $VALUES has an identity provider or localLogin — resolveBy=external_id needs a source type for each sign-in (constructorfabric/insight#1960)" >&2
     exit 1
   }
-  INCOMPLETE_IDPS=$(echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | .key as $tenant | .value | to_entries | .[] | select(.value.source_type == "" or .value.external_id_claim == "") | $tenant + "/" + .key')
-  [ -z "$INCOMPLETE_IDPS" ] || {
-    echo "ERROR: every identity provider in tenants needs sourceType and externalIdClaim when one sets them, in $VALUES: $INCOMPLETE_IDPS" >&2
+  INCOMPLETE_SOURCES=$(
+    { echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | .key as $tenant | .value | to_entries | .[] | select(.value.source_type == "" or .value.external_id_claim == "") | $tenant + "/" + .key'
+      echo "$AUTH_LOCAL_LOGIN" | yq -p=json -r 'to_entries | .[] | select(.value.source_type == "" or .value.external_id_claim == "") | .key + "/localLogin"'
+    } | tr '\n' ' '
+  )
+  [ -z "${INCOMPLETE_SOURCES// /}" ] || {
+    echo "ERROR: every identity provider and localLogin in tenants needs sourceType and externalIdClaim, in $VALUES: $INCOMPLETE_SOURCES" >&2
     exit 1
   }
 fi
@@ -335,13 +329,6 @@ for key in "${SERVICE_KEYS[@]}"; do
   }
 done
 
-# Static, per-instance ingestion token. There is intentionally no token
-# acquisition flow: operators seal it once and API clients receive it out of
-# band. Environments pinned before insight-v3-core opt in by leaving
-# insightV3Core.existingSecret unset.
-#
-# The Deployment takes the token by secretKeyRef, so it is read here only to
-# fail the apply with a named Secret rather than a pod that never starts.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   CORE_CH_PW=$(read_creds_key clickhouse-v3-password)
   CORE_CH_READER_PW=$(read_creds_key clickhouse-v3-reader-password)
@@ -351,21 +338,6 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
       exit 1
     }
   done
-  for _ in $(seq 1 30); do
-    kubectl -n "$NS_APP" get secret insight-v3-core-token >/dev/null 2>&1 && break
-    sleep 1
-  done
-  kubectl -n "$NS_APP" get secret insight-v3-core-token >/dev/null 2>&1 || {
-    echo "ERROR: Secret $NS_APP/insight-v3-core-token not found; seal key token before deploying insight-v3-core" >&2
-    exit 1
-  }
-  CORE_TOKEN=$(kubectl -n "$NS_APP" get secret insight-v3-core-token \
-    -o jsonpath='{.data.token}' | base64 -d)
-  [ -n "$CORE_TOKEN" ] || {
-    echo "ERROR: $NS_APP/insight-v3-core-token.token is empty" >&2
-    exit 1
-  }
-  unset CORE_TOKEN
 fi
 
 # Explaining a metric with an LLM. The same three plain keys and defaults as the
@@ -512,7 +484,7 @@ fi
 # `insight-authenticator-config` (NGINX_BFF): the authenticator's leaf config.
 # The chart emits this only when autoGenerate=true; in gitops mode we compose it
 # here. redis reuses insight-db-creds; gateway_issuer is the authn-tls FQDN; the
-# idp.* + redirect come from authenticator.oidc.* in values.yaml. The signing
+# idp.* come from authenticator.oidc.* and tenants in values.yaml. The signing
 # keys are a SEPARATE sealed Secret (insight-authenticator-signing-keys).
 {
   cat <<EOF
@@ -529,17 +501,16 @@ stringData:
   APP__gears__authenticator__config__database_url: "mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${AUTHENTICATOR_DB}"
   APP__gears__authenticator__config__identity_url: "${AUTHENTICATOR_IDENTITY_URL}"
   APP__gears__authenticator__config__gateway_issuer: "${GATEWAY_ISSUER}"
-  APP__gears__authenticator__config__idp__issuer_url: "${AUTH_IDP_ISSUER}"
   APP__gears__authenticator__config__idp__client_id: "${AUTH_CLIENT_ID}"
   APP__gears__authenticator__config__idp__client_secret: "${AUTH_CLIENT_SECRET}"
-  APP__gears__authenticator__config__idp__source_type: "${AUTH_SOURCE_TYPE}"
-  APP__gears__authenticator__config__idp__external_id_claim: "${AUTH_EXTERNAL_ID_CLAIM}"
   APP__gears__authenticator__config__idp__provision_on_login: "${AUTH_PROVISION_ON_LOGIN}"
-  APP__gears__authenticator__config__redirect_uri: "${AUTH_REDIRECT_URI}"
   APP__gears__authenticator__config__oidc_scopes: "${AUTH_SCOPES}"
   APP__gears__authenticator__config__service_tokens__audience: "${AUTH_TOKEN_AUD}"
   APP__gears__authenticator__config__override_enabled: "${AUTH_OVERRIDE_ENABLED}"
   APP__gears__authenticator__config__token_login_enabled: "${AUTH_TOKEN_LOGIN_ENABLED}"
+  APP__gears__authenticator__config__audit__brokers: "${AUDIT_BROKERS}"
+  APP__gears__authenticator__config__audit__retention_ms: "${AUDIT_RETENTION_MS}"
+  APP__gears__authenticator__config__audit__replication_factor: "${AUDIT_REPLICATION_FACTOR}"
 EOF
   # The resolution mode, emitted ONLY when it is not the gear's own default.
   #
@@ -555,9 +526,12 @@ EOF
   if [ "$AUTH_RESOLVE_BY" = "email" ]; then
     echo "  APP__gears__authenticator__config__idp__resolve_by: \"email\""
   fi
-  # The same applies to brokered_idps: an empty map is the gear's own default.
-  if [ "$AUTH_BROKERED_IDPS" != "{}" ]; then
+  # An empty map is the gear's own default. The email mode sets neither.
+  if [ "$AUTH_RESOLVE_BY" = "external_id" ] && [ "$AUTH_BROKERED_IDPS" != "{}" ]; then
     echo "  APP__gears__authenticator__config__idp__brokered_idps: '${AUTH_BROKERED_IDPS_YAML}'"
+  fi
+  if [ "$AUTH_RESOLVE_BY" = "external_id" ] && [ "$AUTH_LOCAL_LOGIN" != "{}" ]; then
+    echo "  APP__gears__authenticator__config__idp__local_login: '${AUTH_LOCAL_LOGIN_YAML}'"
   fi
 } | put_secret insight-authenticator-config
 echo "composed → $NS_APP/insight-authenticator-config"
@@ -592,4 +566,4 @@ EOF
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
 # Don't echo any of the passwords; clear the shell env explicitly.
-unset MDB_PW RD_PW REDIS_URL CORE_TOKEN CORE_CH_PW CORE_CH_READER_PW
+unset MDB_PW RD_PW REDIS_URL CORE_CH_PW CORE_CH_READER_PW

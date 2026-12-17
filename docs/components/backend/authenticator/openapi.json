@@ -179,26 +179,6 @@
         ],
         "type": "object"
       },
-      "RevokeApiTokenRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "reason": {
-            "$ref": "#/components/schemas/RevokeReason"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "type": "object"
-      },
-      "RevokeReason": {
-        "enum": [
-          "no_longer_needed",
-          "superseded",
-          "key_compromise"
-        ],
-        "type": "string"
-      },
       "TokenScope": {
         "enum": [
           "sql:read",
@@ -1216,17 +1196,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevokeApiTokenRequest"
-              }
-            }
-          },
-          "description": "Why the token is revoked",
-          "required": true
-        },
         "responses": {
           "204": {
             "description": "The token is deleted, or the caller has no token with this id"
@@ -1260,16 +1229,6 @@
               }
             },
             "description": "Forbidden"
-          },
-          "415": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Unsupported Media Type"
           },
           "500": {
             "content": {

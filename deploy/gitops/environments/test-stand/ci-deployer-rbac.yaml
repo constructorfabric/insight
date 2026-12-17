@@ -163,7 +163,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get, list, watch, create, update, patch, delete]
+    verbs: [get, list, create, update, delete]
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [get, patch]

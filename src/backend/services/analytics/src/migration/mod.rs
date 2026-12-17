@@ -4,6 +4,7 @@ mod m20261014_000001_drop_unread_catalog_tables;
 mod m20261030_000001_baseline;
 mod m20261124_000001_drop_saved_queries;
 mod m20261216_000001_insight_tenant_id;
+mod m20261217_000001_ratio_missing_numerator;
 
 use insight_migration::squash;
 use sea_orm_migration::prelude::*;
@@ -21,6 +22,9 @@ impl MigratorTrait for Migrator {
         ));
         migrations.push(Box::new(m20261124_000001_drop_saved_queries::Migration));
         migrations.push(Box::new(m20261216_000001_insight_tenant_id::Migration));
+        migrations.push(Box::new(
+            m20261217_000001_ratio_missing_numerator::Migration,
+        ));
         migrations
     }
 }
@@ -76,7 +80,11 @@ mod tests {
             names.get(squashed.len() + 3),
             Some(&"m20261216_000001_insight_tenant_id")
         );
-        assert_eq!(names.len(), squashed.len() + 4);
+        assert_eq!(
+            names.get(squashed.len() + 4),
+            Some(&"m20261217_000001_ratio_missing_numerator")
+        );
+        assert_eq!(names.len(), squashed.len() + 5);
     }
 
     #[test]

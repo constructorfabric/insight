@@ -65,6 +65,7 @@ flowchart TB
   PSEED(["compose exec identity-resolution seed"]):::actor
   PSYNC(["compose exec identity-resolution sync"]):::actor
   DBT2(["insight-seed gold — final rebuild"]):::actor
+  BIND(["seeder account bindings — after the silver step"]):::actor
 
   subgraph BZ["bronze_* — ClickHouse"]
     EMP["bamboohr.employees with raw_data JSON"]
@@ -99,7 +100,8 @@ flowchart TB
   DBT1 -->|"2 snapshot + diff"| SNAP
   FEED -->|"2 union model identity_inputs.sql, same run"| II
   DBT1 -->|"2 dbt build, same run"| CICLS
-  II --> PSEED -->|"3 link accounts to persons by email"| PER
+  II --> BIND -->|"3a bind demo accounts to seeded persons by email"| PER
+  II --> PSEED -->|"3b reuse those bindings"| PER
   PER --> PSYNC -->|"4 atomic snapshot copy"| IP
   CLS --> DBT2
   CICLS --> DBT2
@@ -113,7 +115,11 @@ flowchart TB
 
 The dashed arrows are the resolve join: gold keeps a row only where an email
 claim (`identity_inputs`) meets a matching account binding (`identity_persons`),
-so skipping steps 3–4 builds gold "successfully" empty. Gold is therefore built
+so skipping steps 3–4 builds gold "successfully" empty. The persons-seed links an
+unbound account only to a person whose bound accounts carry its address. The
+seeder's own email rows are not accounts, so step 3a binds each demo account to the
+seeded person with the same address in the same tenant. Without step 3a, the
+persons-seed creates a second person for each demo address. Gold is therefore built
 twice per seed — once inside the silver step while the map is still empty, and
 again after the sync. On a real stand the same chain is driven by connector
 syncs, the two daily identity CronJobs, and scheduled gold rebuilds.
@@ -325,7 +331,11 @@ the tests import `insight_seed` the same way anything else does — no
 The image installs the package too, so every runner invokes a program rather
 than a module in a directory: `insight-seed <step>` seeds, and
 `insight-seed-realm` generates the compose Keycloak realm from the same roster
-(`dev-compose.sh` runs it through `uv run --project`). The extras split what
+(`dev-compose.sh` runs it through `uv run --project`). On a chart stand, its
+`--values-out <path>` writes the roster as a chart values overlay
+(`localLoginUsers.<realm>`, the realm from `--realm`). The overlay holds no
+password, and it does not hold the second tenant. `make local-login-values`
+in `deploy/gitops` runs it before each deploy. The extras split what
 each caller needs: `silver` adds dbt for the gold build (the image installs it
 in its own layer, before the source, so an edit here does not re-resolve it),
 `dev` adds ruff, mypy and stubs.

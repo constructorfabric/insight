@@ -4,8 +4,6 @@ import type { TokenScope } from "@/lib/portal/api-token-scopes";
 
 const BASE = "/api/authenticator/v1";
 
-export type RevokeReason = "no_longer_needed" | "superseded" | "key_compromise";
-
 export interface ApiTokenEntry {
   token_id: string;
   label: string;
@@ -68,17 +66,10 @@ export async function createApiToken(
   return readJson<CreatedApiToken>(res);
 }
 
-export async function revokeApiToken(
-  tokenId: string,
-  reason: RevokeReason
-): Promise<void> {
+export async function revokeApiToken(tokenId: string): Promise<void> {
   const res = await fetchWithAuth(
     `${BASE}/api-tokens/${encodeURIComponent(tokenId)}/revoke`,
-    {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ reason }),
-    }
+    { method: "POST" }
   );
   await ensureOk(res);
 }

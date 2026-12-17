@@ -89,14 +89,8 @@ gateway:
       upstream: 'http://{{ .Release.Name }}-analytics:8081'
       timeoutMs: 135000
       stripPrefix: true
-    - prefix: /api/core
-      upstream: 'http://{{ .Release.Name }}-v3-core:8086'
-      auth: instance_token
-      timeoutMs: 40000
-      stripPrefix: true
-      v3Only: true
-    # Same service, browser session: the portal's custom surfaces. Ingest is
-    # not reachable through it — raw_data carries its own instance-token check.
+    # A browser session or a personal API token. Raw-data ingest takes only
+    # a personal API token with the v3:data-write scope.
     - prefix: /api/v3
       upstream: 'http://{{ .Release.Name }}-v3-core:8086'
       timeoutMs: 40000
