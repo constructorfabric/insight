@@ -241,8 +241,16 @@ def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
             {"org": "example-org", "renamed_token": SECRET},
             "*** refused for example-org",
         ),
+        (
+            spec_of(
+                org={},
+                a={"oneOf": [{"properties": {"token": {}}}, {"properties": {"token": {"airbyte_secret": True}}}]},
+            ),
+            {"org": "example-org", "a": {"token": SECRET}},
+            "*** refused for example-org",
+        ),
     ],
-    ids=["no-field", "no-secret-field", "key-the-spec-does-not-list"],
+    ids=["no-field", "no-secret-field", "key-the-spec-does-not-list", "a-secret-mark-wins-over-a-plain-listing"],
 )
 def test_a_value_the_spec_does_not_call_plain_is_hidden(spec: str, config: dict[str, Any], reason: str) -> None:
     body = answer("failed", f"{SECRET} refused for example-org")

@@ -198,7 +198,7 @@ row for the instance to `ingestion_history.sync_events`, with the
   plain value is the value of a field that the spec of the definition lists
   without `airbyte_secret: true`. Each other config value is a secret value.
   This includes each value inside a secret field, and each value of a field
-  that the spec does not list.
+  whose name the spec does not list anywhere.
 
   The run reads this spec from Airbyte before the check. This read stops after
   30 seconds. When the read fails, the run logs a WARN with the
