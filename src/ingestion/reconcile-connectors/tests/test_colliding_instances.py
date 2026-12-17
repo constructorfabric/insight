@@ -110,12 +110,11 @@ class TestDistinctInstancesAreLeftAlone:
         )
 
         assert code == 0, stderr
-        assert calls == [
+        assert sorted(calls[:2]) == [
             "RECONCILE claude-team claude-team-main",
             "RECONCILE claude-team claude-team-second",
-            "PRUNE",
-            "GC",
         ]
+        assert calls[2:] == ["PRUNE", "GC"]
 
     def test_a_source_id_that_repeats_the_connector_does_not_collide_with_main(self, tmp_path: Path) -> None:
         code, calls, stderr = run_tick(
@@ -124,7 +123,8 @@ class TestDistinctInstancesAreLeftAlone:
         )
 
         assert code == 0, stderr
-        assert calls == ["RECONCILE claude-team claude-team-main", "RECONCILE claude-team main", "PRUNE", "GC"]
+        assert sorted(calls[:2]) == ["RECONCILE claude-team claude-team-main", "RECONCILE claude-team main"]
+        assert calls[2:] == ["PRUNE", "GC"]
 
     def test_a_descriptor_with_no_secret_is_not_a_collision(self, tmp_path: Path) -> None:
         """Its three instance columns are empty, and two empty source ids are

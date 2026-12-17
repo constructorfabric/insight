@@ -63,7 +63,12 @@ def test_callers_record_the_deployment_fallback_when_saved_schedules_win(
     export ARGO_SERVICE_ACCOUNT=example-reconcile
     _CONNECTOR_SCHEDULES_STATUS=ok
     _CONNECTOR_SCHEDULES_RESULT={shlex.quote(json.dumps(snapshot))}
-    kubectl() {{ printf '%s' {shlex.quote(annotation)}; }}
+    kubectl() {{
+      case "$*" in
+        *' get secret '*' -o json') printf '%s' '{{"metadata": {{"resourceVersion": "1"}}, "data": {{}}}}' ;;
+        *) printf '%s' {shlex.quote(annotation)} ;;
+      esac
+    }}
     argo_apply_cronworkflow() {{ argo_render_cronworkflow "$@" > '{manifest}'; }}
     """
     result = run_caller(caller, tmp_path, overrides)

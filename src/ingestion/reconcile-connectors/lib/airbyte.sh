@@ -162,6 +162,7 @@ ab__curl() {
   local body="${3:-}"
   local write_out="${4:-}"
   local token="${5:-}"
+  local max_time_secs="${6:-}"
   if [[ -z "${token}" ]]; then
     token="$(ab__token_for_request)" || return 1
   fi
@@ -171,6 +172,7 @@ ab__curl() {
   else
     set -- --fail-with-body
   fi
+  [[ -z "${max_time_secs}" ]] || set -- "$@" --max-time "${max_time_secs}"
   if [[ -n "${body}" ]]; then
     printf '%s' "${body}" \
       | curl --silent --show-error "$@" \
@@ -208,6 +210,39 @@ ab__destination_write() {
   printf '%s\0%s\0%s' "${body}" "${token}" "${response}" \
     | python3 "${_AIRBYTE_PY_DIR}/destination_write_error.py" "${operation}" "${destination}" "${status}" >&2
   return 1
+}
+
+# ---------------------------------------------------------------------------
+# ab_check_source <workspace_id> <definition_id> <config_file>
+# The call creates no source and answers when the check pod ends. Prints the
+# verdict of python/instance_result.py:
+# `passed`, or `failed<TAB><reason>`.
+# ---------------------------------------------------------------------------
+AB_CHECK_TIMEOUT_SECS=300
+AB_SPEC_TIMEOUT_SECS=30
+ab_check_source() {
+  local workspace_id="$1" definition_id="$2" config_file="$3"
+  local body response status transfer=0 timed_out=() spec
+  spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
+    "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
+    "" "" "${AB_SPEC_TIMEOUT_SECS}")" || {
+    spec=""
+    _log_json WARN "" "The spec read of the source definition failed. The check reason hides each config value." \
+      "$(jq -cn --arg definition_id "${definition_id}" '{definition_id: $definition_id}')" >&2
+  }
+  body="$(python3 -c 'import json, sys
+print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
+                  "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
+    "${workspace_id}" "${definition_id}" "${config_file}")" || return 1
+  response="$(ab__curl POST /api/v1/scheduler/sources/check_connection "${body}" \
+    $'\n%{http_code}' "" "${AB_CHECK_TIMEOUT_SECS}")" || transfer=$?
+  status="${response##*$'\n'}"
+  response="${response%$'\n'*}"
+  [[ "${status}" =~ ^[0-9]{3}$ ]] || status=0
+  # curl exits 28 when --max-time ends the call.
+  [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
+  printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
+    --status "${status}" "${timed_out[@]}" --config-file "${config_file}" --spec-file <(printf '%s' "${spec}")
 }
 
 # ---------------------------------------------------------------------------

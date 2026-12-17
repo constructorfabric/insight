@@ -46,7 +46,7 @@ def connector_secret(name: str, token: str, tenant: str | None, schedule: str = 
     annotations = {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": "main"}
     if schedule:
         annotations["insight.cyberfabric.com/schedule"] = schedule
-    metadata: dict[str, object] = {"name": name, "annotations": annotations}
+    metadata: dict[str, object] = {"name": name, "annotations": annotations, "resourceVersion": "1"}
     if tenant is not None:
         metadata["labels"] = {TENANT_LABEL: tenant}
     return {"metadata": metadata, "data": {"jira_token": base64.b64encode(token.encode()).decode()}}

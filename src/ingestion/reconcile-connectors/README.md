@@ -114,7 +114,17 @@ skips that connector.
 
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
-instance removes them.
+instance removes them. The one exception is an instance that the connectors API
+made. Its Secret carries the label
+`insight.cyberfabric.com/managed-by: connectors-api`, and reconcile copies this
+label to the sync CronWorkflow of the instance. A full run removes such an
+instance as the run for that instance does. So a full run removes what a failed
+run left after the delete of the last Secret of a tenant.
+
+Before a pass deletes the objects of an instance, it takes the instance lock and
+reads the Secrets again. When a Secret names the instance now, the pass keeps
+the instance. So a tick that read the Secrets before a run for one instance
+created its objects does not delete them.
 
 Sources and connections are named `{connector}-{source_id}-{tenant}` and
 `{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named
@@ -148,7 +158,8 @@ Reconcile does not support a change of the tenant of a Secret or of
 `INSIGHT_TENANT_ID`. It creates new objects for the new tenant and does not
 change the objects of the former tenant. The CronWorkflows of the former tenant
 continue to sync. Each reconcile run logs a WARN for every CronWorkflow of a
-tenant that the run does not reconcile.
+tenant that the run does not reconcile. An instance that the connectors API made
+is the exception: when no Secret names its tenant, a full run removes it.
 
 To change the tenant of an install:
 
@@ -158,6 +169,56 @@ To change the tenant of an install:
    deletes their connections and sync state.
 3. Set the new tenant and run reconcile. The new connections read all data again.
 4. The bronze rows of the former tenant stay. Delete them by hand if necessary.
+
+The run also logs a WARN for a CronWorkflow whose tenant label is not a UUID.
+Reconcile does not change that CronWorkflow.
+
+### The run for one instance
+
+After the connectors service writes a connector Secret, it submits the
+WorkflowTemplate `reconcile-instance` for that instance. The run reads the
+`resourceVersion` of the Secret, and then asks Airbyte to check the merged
+config. Airbyte checks a config only before the instance has a connection and
+when its config hash changed. The check stops after 5 minutes. The check runs
+before the instance lock, because it changes nothing.
+
+Under the lock, the run reads the Secret again. When the `resourceVersion`
+changed, the run stops without a result. A run that does not get the lock in
+60 seconds also stops without a result. Otherwise the run writes one result
+row for the instance to `ingestion_history.sync_events`, with the
+`resourceVersion` in `secret_revision`:
+
+- `connector.configured` when the check passed and the provisioning succeeded.
+- `connector.check_failed` with the `reason` when the check or the provisioning
+  failed. After a failed check, the run changes nothing in Airbyte. The `reason`
+  is a fixed sentence or the message of Airbyte.
+
+  The message shows `***` in place of each secret value of 4 or more
+  characters, also in its escaped, URL-quoted and base64 forms, in any case. A
+  plain value is the value of a field that the spec of the definition lists
+  without `airbyte_secret: true`. Each other config value is a secret value.
+  This includes each value inside a secret field, and each value of a field
+  whose name the spec does not list anywhere.
+
+  The run reads this spec from Airbyte before the check. This read stops after
+  30 seconds. When the read fails, the run logs a WARN with the
+  `definition_id`. When the run cannot read the spec, or the spec marks no
+  field, each config value is a secret value. When a decoding of the masked
+  message still shows a secret value, the `reason` is "The check failed. The
+  message from Airbyte held a credential and is not shown."
+
+After a `connector.configured` row, the run writes the `resourceVersion` to the
+label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
+failure removes the label. A tick writes a result row only for an instance whose
+label differs from the `resourceVersion` of its Secret, or whose run failed. So
+the tick checks a failed config again every 15 minutes.
+
+A tick starts no new check after its checks took 270 seconds. The tick logs a
+WARN that names the instance whose check used up this budget. The walk of a tick
+starts at a different instance each quarter hour, and keeps the instances of one
+tenant together. So with N instances, each instance is the first in the walk at
+least once in N + 5 ticks of the default schedule. A run for one instance always
+checks.
 
 ## The sync-history sweep
 
