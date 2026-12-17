@@ -2,11 +2,7 @@
 
 The facts this chart gets wrong are all invisible in a diff. Its credentials
 arrive from a pre-created Secret, so a render that forgets it, or marks it
-optional, yields a pod that starts and rejects every request. The ingest token
-arrives from a SECOND, operator-owned Secret by `secretKeyRef` — a chart that
-carries the token in its own rendered output mints a new one on every `helm
-template`, where `lookup` is blind, locking out every ingest client holding
-the previous value with no diff to show for it. The MCP surface is two
+optional, yields a pod that starts and rejects every request. The MCP surface is two
 listeners deep — a Service port, a container port and four env leaves — and
 any one of them missing leaves the other three looking correct. And
 `mcp.public_url` is what the server verifies audiences against, so an empty
@@ -67,11 +63,11 @@ def container(docs: list[dict]) -> dict:
 
 def env_of(docs: list[dict]) -> dict[str, str]:
     """The container's literal env values; `valueFrom` entries have none."""
-    return {entry["name"]: entry["value"] for entry in container(docs).get("env", []) if "value" in entry}
+    return {entry["name"]: entry["value"] for entry in (container(docs).get("env") or []) if "value" in entry}
 
 
 def env_names(docs: list[dict]) -> list[str]:
-    return [entry["name"] for entry in container(docs).get("env", [])]
+    return [entry["name"] for entry in (container(docs).get("env") or [])]
 
 
 def host_config(docs: list[dict]) -> dict:
@@ -99,34 +95,13 @@ def test_the_migrate_hook_reads_the_same_secret():
     assert [ref["secretRef"]["name"] for ref in refs] == ["v3-core-config"]
 
 
-INGEST_TOKEN = "APP__gears__insight_v3_core__config__ingest_token"
-
-
-def test_the_ingest_token_arrives_by_reference_to_an_operator_owned_secret():
-    """`helm template` sees nothing from `lookup`, so a token this chart
-    rendered as a value would differ per render and lock out every client."""
-    docs = render(ingest__tokenSecret="v3-token", ingest__tokenKey="ingest")
-    entry = next(e for e in container(docs)["env"] if e["name"] == INGEST_TOKEN)
-
-    assert entry["valueFrom"]["secretKeyRef"] == {"name": "v3-token", "key": "ingest"}
-    assert "value" not in entry
-
-
-def test_no_rendered_object_carries_the_token_as_a_value():
+def test_no_container_takes_an_instance_ingest_token():
     for doc in render():
-        for field in ("data", "stringData"):
-            assert INGEST_TOKEN not in (doc.get(field) or {}), f"{doc['kind']} carries the token"
-
-
-def test_the_migrate_hook_takes_no_ingest_token():
-    """`migrate` validates its two stores only — config::validate_stores."""
-    job = one(render(), "Job")
-
-    assert INGEST_TOKEN not in [e["name"] for e in job["spec"]["template"]["spec"]["containers"][0].get("env", [])]
-
-
-def test_an_empty_ingest_token_secret_refuses_to_render():
-    assert "ingest.tokenSecret is required" in render_fails(**SECRET, ingest__tokenSecret="")
+        if doc.get("kind") not in ("Deployment", "Job"):
+            continue
+        for container in doc["spec"]["template"]["spec"]["containers"]:
+            names = [entry["name"] for entry in container.get("env") or []]
+            assert not [name for name in names if "ingest_token" in name], f"{doc['kind']}: {names}"
 
 
 def test_an_empty_existing_secret_refuses_to_render():
@@ -244,7 +219,7 @@ def test_the_redis_password_arrives_as_its_own_setting_and_never_inside_the_url(
     whole service with it. The service joins the two itself."""
     docs = render(**ALERTS_ON)
 
-    entry = next(e for e in container(docs)["env"] if e["name"] == REDIS_PASSWORD)
+    entry = next(e for e in (container(docs).get("env") or []) if e["name"] == REDIS_PASSWORD)
     assert entry["valueFrom"]["secretKeyRef"] == {"name": "insight-db-creds", "key": "redis-password"}
     assert "value" not in entry
     assert env_of(docs)[REDIS_URL] == "redis://redis:6379"

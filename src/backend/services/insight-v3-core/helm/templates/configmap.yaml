@@ -36,7 +36,7 @@ data:
           openapi:
             title: "Insight v3 Core API"
             version: "0.1.0"
-            description: "Raw-data ingestion under a static instance token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3."
+            description: "Raw-data ingestion under a personal API token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3."
 
       service-discovery:
         config: {}

@@ -845,16 +845,9 @@
       "expiring": "Expires in {{count}} d",
       "expired": "Expired"
     },
-    "reason": {
-      "no_longer_needed": "No longer needed",
-      "superseded": "Replaced by a new token",
-      "key_compromise": "Token leaked or compromised"
-    },
     "revoke": {
       "title": "Revoke “{{label}}”?",
-      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 30 seconds. You cannot undo this.",
-      "reason": "Reason",
-      "reason_placeholder": "Choose a reason",
+      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 5 seconds. You cannot undo this.",
       "confirm": "Revoke",
       "cancel": "Cancel",
       "failed": "The token could not be revoked"
@@ -864,7 +857,6 @@
       "description": "The token belongs to you and acts with your access. You see the token one time, immediately after you create it.",
       "name": "Name",
       "name_placeholder": "e.g. Laptop — weekly report script",
-      "name_hint": "Say where the token lives. Then you can find it later and revoke it.",
       "expires": "Expires",
       "expires_placeholder": "Choose a lifetime",
       "expires_hint": "Required. The longest lifetime is one year.",
@@ -916,7 +908,7 @@
       },
       "sql_read": {
         "title": "SQL API",
-        "description": "Run queries on <code>POST /api/sql/query</code> with the same SQL access as the instance token."
+        "description": "Run queries on <code>POST /api/sql/query</code>."
       }
     }
   },

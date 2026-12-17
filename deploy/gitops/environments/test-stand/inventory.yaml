@@ -254,7 +254,5 @@ secrets:
     - {name: insight-keycloak-admin, enabled: false}
     - {name: insight-keycloak-config, enabled: false}
     - {name: insight-seed-persona, enabled: false}
-    - {name: insight-v3-core-token, enabled: false}
     - {name: insight-v3-service-key, enabled: false}
     - {name: insight-mcp-creds, enabled: false}
-    - {name: insight-sql-api-creds, enabled: false}
