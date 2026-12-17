@@ -79,7 +79,9 @@ URLSAFE = base64.urlsafe_b64encode(b"??>>??>>??>>??>>").decode()
 PINNED = _pinned_cases()
 
 
-@pytest.mark.parametrize(("message", "secrets", "holds"), [case[1:] for case in PINNED], ids=[case[0] for case in PINNED])
+@pytest.mark.parametrize(
+    ("message", "secrets", "holds"), [case[1:] for case in PINNED], ids=[case[0] for case in PINNED]
+)
 def test_each_decoding_and_folding_finds_the_piece_that_only_it_shows(
     message: str, secrets: list[str], holds: bool
 ) -> None:

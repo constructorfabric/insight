@@ -50,7 +50,9 @@ ab_get_definition() { printf '{"dockerRepository": "example.registry/source-alph
 run() { reconcile_definitions example-workspace alpha 1.0.0 cdk "$STORE" example.registry/source-alpha:1.0.0 > "$1"; }
 """
 
-MIGRATION = DEFINITION + """
+MIGRATION = (
+    DEFINITION
+    + """
 ab_list_sources() { printf '[]'; }
 ab_builder_find_by_definition() { :; }
 ab_delete_source_definition() { printf '[]' > "$STORE"; sleep 1; }
@@ -64,6 +66,7 @@ run() {
   fi
 }
 """
+)
 
 DESTINATION = """
 export RECONCILE_DEST_CLICKHOUSE_HOST=clickhouse.example.test RECONCILE_DEST_CLICKHOUSE_PORT=8123
@@ -145,7 +148,12 @@ def test_a_busy_destination_lock_gives_no_result_and_the_next_tick_retries(tmp_p
     reconcile_connections example-connector source-1 abcdefabcdef1234 bronze_example example-source '{{}}' || rc=$?
     printf 'rc=%s\\n' "$rc"
     """
-    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}", "STORE": "", "CALLS": str(tmp_path / "calls")}
+    env = {
+        **os.environ,
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "STORE": "",
+        "CALLS": str(tmp_path / "calls"),
+    }
 
     result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
 

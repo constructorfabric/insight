@@ -389,7 +389,10 @@ def test_a_long_destination_name_does_not_push_the_answer_past_the_check(name_ch
         check=True,
     )
 
-    assert done.stdout == "Airbyte destination create failed. HTTP 422 body=(not shown: it holds a piece of a credential)\n"
+    assert (
+        done.stdout
+        == "Airbyte destination create failed. HTTP 422 body=(not shown: it holds a piece of a credential)\n"
+    )
 
 
 def _converge(

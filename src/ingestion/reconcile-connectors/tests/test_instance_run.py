@@ -207,7 +207,9 @@ def test_a_failed_check_suspends_the_schedule_and_records_the_reason(run: Run, v
     ],
     ids=["source-step", "connection-step"],
 )
-def test_a_busy_shared_object_lock_records_no_result_and_does_not_suspend(run: Run, stub: str, calls: list[str]) -> None:
+def test_a_busy_shared_object_lock_records_no_result_and_does_not_suspend(
+    run: Run, stub: str, calls: list[str]
+) -> None:
     code, made = run(stubs=stub)
 
     assert (code, made) == (0, calls)
@@ -1102,7 +1104,7 @@ def test_a_refused_check_call_is_a_failed_check_with_the_fixed_reason(tmp_path: 
 def test_a_run_reads_the_spec_of_each_definition_once(tmp_path: Path) -> None:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "curl").write_text(
-        "#!/usr/bin/env bash\nbody=\"$(cat)\"\nprintf '%s\\n' \"$body\" >> \"$STATE/spec-calls\"\n"
+        '#!/usr/bin/env bash\nbody="$(cat)"\nprintf \'%s\\n\' "$body" >> "$STATE/spec-calls"\n'
         "[[ \"$body\" != *def-c* ]] || exit 22\nprintf '%s' '" + SPEC + "'\n"
     )
     (tmp_path / "bin" / "curl").chmod(0o755)
