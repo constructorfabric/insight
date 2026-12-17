@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import importlib
 import ipaddress
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,7 +32,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-RECONCILE_PYTHON = REPO_ROOT / "src/ingestion/reconcile-connectors/python"
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 
 
@@ -127,26 +124,6 @@ def test_the_form_leaves_out_the_fields_that_reconcile_injects(
     keys = [form_field.key for form_field in only_entry(tmp_path).fields]
 
     assert keys == expected_keys, f"git_proxy={git_proxy}"
-
-
-def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.MonkeyPatch) -> None:
-    injection = subprocess.run(
-        [
-            sys.executable,
-            str(RECONCILE_PYTHON / "git_proxy_injection.py"),
-            "00000000-0000-4000-8000-000000000001",
-            "main",
-        ],
-        env={"GIT_PROXY_URL": "https://git-proxy.example.com", "GIT_PROXY_TOKEN": "example-key"},
-        capture_output=True,
-        check=True,
-        text=True,
-    )
-    monkeypatch.syspath_prepend(RECONCILE_PYTHON)
-    settings = importlib.import_module("connector_settings")
-
-    assert set(json.loads(injection.stdout)) == catalog.GIT_PROXY_FIELDS
-    assert settings.PLATFORM_FIELDS == catalog.PLATFORM_FIELDS
 
 
 @pytest.mark.parametrize(

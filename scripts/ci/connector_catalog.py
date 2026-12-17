@@ -15,6 +15,11 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, ValidationError
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "src/ingestion/reconcile-connectors/python"))
+
+from compose_source_config import PLATFORM_FIELDS
+from git_proxy_injection import GIT_PROXY_FIELDS
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
@@ -22,8 +27,6 @@ CONNECTORS_DIR = Path("src/ingestion/connectors")
 CATALOG_PATH = Path("src/backend/services/connectors/connector-catalog.json")
 REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py"
 
-PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
-GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
 CREDENTIAL_WORDS = frozenset(
     {

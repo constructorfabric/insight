@@ -24,7 +24,7 @@ type Bindings = HashMap<(Uuid, String, String), Uuid>;
 const ENTRA_OID: &str = "00000000-0000-4000-8000-0000000000e1";
 const GITHUB_ID: &str = "583231";
 
-fn entra_and_github_of(tenant: Uuid) -> LoginSources {
+fn entra_github_and_local_login_of(tenant: Uuid) -> LoginSources {
     let by_alias = HashMap::from([
         (
             "entra".to_owned(),
@@ -41,7 +41,16 @@ fn entra_and_github_of(tenant: Uuid) -> LoginSources {
             },
         ),
     ]);
-    LoginSources::PerBrokeredIdp(HashMap::from([(tenant, by_alias)]))
+    LoginSources {
+        brokered_idps: HashMap::from([(tenant, by_alias)]),
+        local_login: HashMap::from([(
+            tenant,
+            LoginSource {
+                source_type: "keycloak".to_owned(),
+                external_id_claim: "idp_sub".to_owned(),
+            },
+        )]),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -102,7 +111,7 @@ fn login(tenant: Uuid, claims: &serde_json::Value) -> anyhow::Result<IdpIdentity
             ResolveBy::ExternalId,
             &raw,
             sub,
-            &entra_and_github_of(tenant),
+            &entra_github_and_local_login_of(tenant),
             "",
         )?,
     })
@@ -188,4 +197,81 @@ async fn the_same_source_and_external_id_in_two_tenants_resolve_the_token_tenant
         );
     }
     Ok(())
+}
+
+const ROSTER_ID: &str = "00000000-0000-4000-8000-0000000000a1";
+
+async fn local_person_of(
+    identity: &IdentityPersonResolver,
+    tenant: Uuid,
+    idp_sub: &str,
+) -> Result<Option<Uuid>, Box<dyn Error>> {
+    let claims =
+        serde_json::json!({ "sub": Uuid::now_v7(), "tenant_id": tenant, "idp_sub": idp_sub });
+    let resolved = identity.resolve(&login(tenant, &claims)?).await?;
+    Ok(resolved
+        .map(|resolution| Uuid::parse_str(&resolution.person_id))
+        .transpose()?)
+}
+
+#[tokio::test]
+async fn a_realm_user_and_a_brokered_login_of_one_tenant_each_resolve_under_their_own_source() -> R
+{
+    let (tenant, realm_person, entra_person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let identity = identity_holding(HashMap::from([
+        (
+            (tenant, "keycloak".to_owned(), ROSTER_ID.to_owned()),
+            realm_person,
+        ),
+        (
+            (tenant, "ms-entra".to_owned(), ENTRA_OID.to_owned()),
+            entra_person,
+        ),
+    ]))
+    .await?;
+
+    assert_eq!(
+        local_person_of(&identity, tenant, ROSTER_ID).await?,
+        Some(realm_person),
+        "a realm user must resolve under the local login source"
+    );
+    assert_eq!(
+        person_of(&identity, tenant, "entra", ENTRA_OID).await?,
+        Some(entra_person),
+        "an Entra login must resolve under the Entra source"
+    );
+    assert_eq!(
+        local_person_of(&identity, tenant, ENTRA_OID).await?,
+        None,
+        "a realm user that carries an Entra id must not resolve the Entra person"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_token_of_tenant_b_never_resolves_through_the_sources_of_tenant_a() {
+    let (tenant_a, tenant_b) = (Uuid::now_v7(), Uuid::now_v7());
+    let sources_of_a = entra_github_and_local_login_of(tenant_a);
+
+    for (case, claims) in [
+        (
+            "realm user",
+            serde_json::json!({ "sub": "kc-1", "tenant_id": tenant_b, "idp_sub": ROSTER_ID }),
+        ),
+        (
+            "brokered login",
+            serde_json::json!({ "sub": "kc-1", "tenant_id": tenant_b, "idp_alias": "entra", "idp_sub_alias": "entra", "idp_sub": ENTRA_OID }),
+        ),
+        (
+            "realm user without a tenant claim",
+            serde_json::json!({ "sub": "kc-1", "idp_sub": ROSTER_ID }),
+        ),
+    ] {
+        let body = B64.encode(serde_json::to_vec(&claims).unwrap_or_default());
+        let raw = format!("e30.{body}.sig");
+        assert!(
+            resolve_target(ResolveBy::ExternalId, &raw, "kc-1", &sources_of_a, "").is_err(),
+            "should refuse: {case}"
+        );
+    }
 }

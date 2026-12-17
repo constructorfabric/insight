@@ -659,11 +659,9 @@ services:
       APP__gears__authenticator__config__idp__issuer_url: "${AUTHENTICATOR_OIDC_ISSUER:-http://localhost:8085/kc/realms/insight}"
       APP__gears__authenticator__config__idp__client_id: "${OIDC_CLIENT_ID:-insight-authenticator}"
       APP__gears__authenticator__config__idp__client_secret: "${OIDC_CLIENT_SECRET:-}"
-      # Required: the identity-resolution source_type the login-bootstrap
-      # lookup is scoped to. The realm sets each user's `sub` to their own
-      # roster uuid — the stable external id; the seeder's identity step seeds
-      # the matching value_type='id' rows under this same source_type.
-      APP__gears__authenticator__config__idp__source_type: "${AUTHENTICATOR_IDP_SOURCE_TYPE:-keycloak}"
+      # INVARIANT: one entry per realm tenant: the seeded tenant and the seed TENANT_OTHER (profiles.py).
+      # The realm sets `sub` to the roster uuid; the seeder writes it under IDP_SOURCE_TYPE.
+      APP__gears__authenticator__config__idp__local_login: '{"${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"}, "11111111-1111-4111-8111-111111111111": {"source_type": "${IDP_SOURCE_TYPE:-keycloak}", "external_id_claim": "sub"}}'
       # Callback rides the SPA's browser origin (Vite :3000) so the __Host-sid
       # cookie lands where the SPA runs; see .env.compose.example.
       APP__gears__authenticator__config__redirect_uri: "${AUTHENTICATOR_REDIRECT_URI:-http://localhost:3000/auth/callback}"
@@ -983,10 +981,8 @@ services:
       # Identity / persons anchor
       DEV_USER_EMAIL: "${DEV_USER_EMAIL:-}"
       TENANT_DEFAULT_ID: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
-      # Must match the authenticator's idp.source_type (AUTHENTICATOR_IDP_SOURCE_TYPE
-      # above) — the dev-lead's login-bootstrap value_type='id' row is seeded
-      # under this source_type.
-      IDP_SOURCE_TYPE: "${AUTHENTICATOR_IDP_SOURCE_TYPE:-keycloak}"
+      # INVARIANT: equals the source_type of the authenticator idp.local_login entries above.
+      IDP_SOURCE_TYPE: "${IDP_SOURCE_TYPE:-keycloak}"
       # MariaDB — falls back to the local docker service name/port; the
       # wizard rewrites these when external MariaDB is selected.
       MARIADB_HOST: "${MARIADB_HOST:-mariadb}"

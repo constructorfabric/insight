@@ -63,15 +63,13 @@ Discovered from the stand (pass a flag only to override):
       --context <name>     kube context to act on         [default: the current one]
       --release <name>     helm release name                 [default: same as -n]
       --email <address>    persona the dev-lead login resolves to. A user with
-                           this email must already exist in the stand's IdP —
-                           the authenticator resolves people by the email claim —
-                           which is precisely why it is read back out of the realm
-                           the stand applies rather than supplied: the realm and
-                           the rows this Job writes are two projections of one
-                           roster, and the realm is the one that already exists.
-                           Pass it for a stand whose realm came from somewhere
-                           else; a supplied address that disagrees with the realm
-                           is used, loudly.
+                           this email must already exist in the stand's IdP,
+                           so it is read from the realm users of the release
+                           (localLoginUsers in the release values): the realm
+                           and the rows this Job writes are two projections of
+                           one roster. Pass it for a stand without local-login
+                           users; a supplied address that disagrees with the
+                           realm users is used, loudly.
       --tenant <uuid>      tenant every seeded row is scoped to
       --image <ref>        seeder image to run (chart: ingestion.seedImage)
       --analytics-db <db>  database holding metric_definitions
@@ -95,7 +93,9 @@ Seed options:
                            names, and the extra ones are appended in squads under
                            the existing team leads. 27..3000; omit it (or 0) for
                            the committed roster, which is what CI asserts against.
-      --cross-tenant       also write the second-tenant refusal fixture
+      --cross-tenant       refused: a chart stand has one tenant, and the
+                           second-tenant persona has no realm to sign in to.
+                           Cross-tenant refusal is covered on compose.
       --force              seed a tenant that already holds foreign person rows
       --deadline <secs>    pod wall-clock ceiling                  [default: 3600]
       --no-bronze          do not create the connectors' bronze tables first.
@@ -166,7 +166,7 @@ while [[ $# -gt 0 ]]; do
     --org-headcount)     ORG_HEADCOUNT="${2:?--org-headcount needs a value}"; shift 2 ;;
     --manifest-out)      MANIFEST_OUT="${2:?--manifest-out needs a value}"; shift 2 ;;
     --deadline)          DEADLINE_SECONDS="${2:?--deadline needs a value}"; shift 2 ;;
-    --cross-tenant)      CROSS_TENANT="1"; shift ;;
+    --cross-tenant)      die "--cross-tenant: a chart stand has one tenant (tenants[]). The second-tenant persona has no realm to sign in to; cross-tenant refusal is covered on compose." ;;
     --force)             FORCE="1"; shift ;;
     --dry-run)           DRY_RUN=1; shift ;;
     --no-follow)         FOLLOW=0; shift ;;
@@ -324,9 +324,15 @@ if [[ -z "$IDENTITY_DB" ]]; then
   done
 fi
 
-if [[ -z "$IDP_SOURCE_TYPE" ]]; then
-  IDP_SOURCE_TYPE="$(secret_value insight-authenticator-config \
-    'APP__gears__authenticator__config__idp__source_type')"
+# The source type of the realm users of the stand tenant: idp__local_login is
+# JSON, keyed by tenant UUID.
+if [[ -z "$IDP_SOURCE_TYPE" && -n "$TENANT" ]] && command -v jq >/dev/null 2>&1; then
+  local_login="$(secret_value insight-authenticator-config \
+    'APP__gears__authenticator__config__idp__local_login')"
+  if [[ -n "$local_login" ]]; then
+    IDP_SOURCE_TYPE="$(printf '%s' "$local_login" \
+      | jq -r --arg t "$TENANT" '.[$t].source_type? // empty | strings' 2>/dev/null || true)"
+  fi
 fi
 
 # Declared out here: skipping the fetch below (both --image and
@@ -370,7 +376,7 @@ fi
 # "TEST_STAND_SEED_EMAIL drift"). Dev-lead = roster UUID, never a name match.
 DEV_EMAIL_ORIGIN="--email"
 realm_dev_email=""
-realms_cm=""
+users_source="release values localLoginUsers"
 
 # Scraped, not copied: fail-open, a renamed or reformatted DEV_LEAD_UUID
 # scrapes nothing, the realm read-back is skipped and --email is demanded.
@@ -389,90 +395,61 @@ if [[ -z "$release_values" ]] \
   release_values="$(helm_release get values "$RELEASE" -n "$NAMESPACE" -a -o json 2>/dev/null || true)"
 fi
 
-# Explicit override first, then the chart's fullname helper — NOT platform_cm's
-# bare .Release.Name. Fail-open: a wrong guess only reaches the warning below.
-if [[ -n "$release_values" ]] && command -v jq >/dev/null 2>&1; then
-  # Gated on keycloakConfig.enabled: the ConfigMap has no owner reference, so
-  # a disabled stand can still carry a stale one from a previous bring-up.
-  if [[ "$(printf '%s' "$release_values" | jq -r '.keycloakConfig.enabled // false')" == "true" ]]; then
-    realms_cm="$(printf '%s' "$release_values" | jq -r '.keycloakConfig.realmsConfigMap // empty')"
-    if [[ -z "$realms_cm" ]]; then
-      realm_fullname="$(printf '%s' "$release_values" | jq -r '.fullnameOverride // empty')"
-      [[ -n "$realm_fullname" ]] || realm_fullname="$RELEASE"
-      realm_fullname="${realm_fullname:0:63}"
-      realm_fullname="${realm_fullname%-}"
-      realms_cm="${realm_fullname}-keycloak-config-realms"
-    fi
+# The chart renders the realm users from `localLoginUsers.<realm>`, so the
+# release values hold the addresses the realm has. `ascii_downcase` matches
+# the seeder.
+if [[ -n "$release_values" && -n "$dev_lead_uuid" ]] && command -v jq >/dev/null 2>&1; then
+  realm_matches="$(printf '%s' "$release_values" | jq -r --arg id "$dev_lead_uuid" '
+    [ (.localLoginUsers // {})[]?
+      | .[]?
+      | select((.id? | strings | ascii_downcase) == ($id | ascii_downcase))
+      | .email? | strings | ascii_downcase
+    ] | unique | .[]' 2>/dev/null || true)"
+
+  match_count=0
+  if [[ -n "$realm_matches" ]]; then
+    match_count="$(printf '%s\n' "$realm_matches" | wc -l | tr -d '[:space:]')"
   fi
-fi
 
-if [[ -n "$realms_cm" && -n "$dev_lead_uuid" ]] && command -v jq >/dev/null 2>&1; then
-  # Absent/unreadable is a bring-up or access problem, told apart from "no
-  # match" so the warning does not send the operator after the wrong thing.
-  if ! kube -n "$NAMESPACE" get configmap "$realms_cm" -o name >/dev/null 2>&1; then
-    echo "WARNING: ConfigMap $realms_cm is absent or not readable in namespace $NAMESPACE;" >&2
-    echo "         the dev-lead address cannot be read from the realm this stand applies." >&2
-    echo "         Deploy the stand's realm first, or pass --email to name the persona." >&2
-  else
-    # Only the matched address leaves this expansion; `realm_json` also carries
-    # the client secret and is never echoed. `ascii_downcase` matches the seeder.
-    realm_json="$(kube -n "$NAMESPACE" get configmap "$realms_cm" -o json 2>/dev/null || true)"
-    realm_matches="$(printf '%s' "$realm_json" | jq -r --arg id "$dev_lead_uuid" '
-      [ (.data // {})[]
-        | (fromjson? | .users? // empty)
-        | .[]?
-        | select(
-            ((.id? | strings | ascii_downcase) == ($id | ascii_downcase))
-            or (([.attributes.idp_sub?] | flatten | map(strings) | map(ascii_downcase))
-                 | index($id | ascii_downcase))
-          )
-        | (.email? // .username?) | strings | ascii_downcase
-      ] | unique | .[]' 2>/dev/null || true)"
-
-    match_count=0
-    if [[ -n "$realm_matches" ]]; then
-      match_count="$(printf '%s\n' "$realm_matches" | wc -l | tr -d '[:space:]')"
-    fi
-
-    if [[ "$match_count" -gt 1 ]]; then
-      # Named, not resolved: jq's key order is stable but arbitrary, so
-      # picking the first would hand the stand a dev-lead nobody chose.
-      echo "WARNING: ConfigMap $realms_cm names more than one dev-lead address" >&2
-      echo "         (users carrying the roster UUID $dev_lead_uuid):" >&2
-      while IFS= read -r realm_addr; do
-        if [[ -n "$realm_addr" ]]; then
-          echo "           $realm_addr" >&2
-        fi
-      done <<< "$realm_matches"
-      echo "         That is more than one roster packed into one realm ConfigMap." >&2
-      echo "         Pack a single roster realm, or pass --email to say which persona" >&2
-      echo "         this seed is for." >&2
-    elif [[ "$match_count" -eq 1 ]]; then
-      # Shape-asserted before use: substituted into the Job template, so a
-      # newline or quote would render a broken manifest, not a bad address.
-      realm_email_shape='^[^[:space:]"]+@[^[:space:]"]+$'
-      if [[ "$realm_matches" =~ $realm_email_shape ]]; then
-        realm_dev_email="$realm_matches"
-      else
-        echo "WARNING: the user carrying the roster UUID $dev_lead_uuid in ConfigMap" >&2
-        echo "         $realms_cm has no address-shaped email; ignoring it." >&2
-        echo "         Fix the realm, or pass --email to name the persona." >&2
+  if [[ "$match_count" -eq 0 ]]; then
+    echo "WARNING: the $users_source of release $RELEASE have no user with the" >&2
+    echo "         roster UUID $dev_lead_uuid. Deploy with the roster users" >&2
+    echo "         (make local-login-values), or pass --email to name the persona." >&2
+  elif [[ "$match_count" -gt 1 ]]; then
+    # Named, not resolved: picking one would hand the stand a dev-lead nobody chose.
+    echo "WARNING: the $users_source of release $RELEASE name more than one" >&2
+    echo "         dev-lead address (users with the roster UUID $dev_lead_uuid):" >&2
+    while IFS= read -r realm_addr; do
+      if [[ -n "$realm_addr" ]]; then
+        echo "           $realm_addr" >&2
       fi
+    done <<< "$realm_matches"
+    echo "         Pass --email to say which persona this seed is for." >&2
+  else
+    # Shape-asserted before use: substituted into the Job template, so a
+    # newline or quote would render a broken manifest, not a bad address.
+    realm_email_shape='^[^[:space:]"]+@[^[:space:]"]+$'
+    if [[ "$realm_matches" =~ $realm_email_shape ]]; then
+      realm_dev_email="$realm_matches"
+    else
+      echo "WARNING: the user with the roster UUID $dev_lead_uuid in the $users_source" >&2
+      echo "         has no address-shaped email; ignoring it." >&2
+      echo "         Fix the values, or pass --email to name the persona." >&2
     fi
   fi
 fi
 
 if [[ -z "$DEV_EMAIL" ]]; then
   DEV_EMAIL="$realm_dev_email"
-  [[ -z "$DEV_EMAIL" ]] || DEV_EMAIL_ORIGIN="ConfigMap $realms_cm"
+  [[ -z "$DEV_EMAIL" ]] || DEV_EMAIL_ORIGIN="$users_source"
 elif [[ -n "$realm_dev_email" ]]; then
   # bash 3.2 (macOS /bin/bash) has no ${var,,}, hence `tr` for case-folding.
   supplied_folded="$(printf '%s' "$DEV_EMAIL" | tr '[:upper:]' '[:lower:]')"
   if [[ "$supplied_folded" != "$realm_dev_email" ]]; then
     # A warning, not a refusal: an explicit --email wins, but this is the one
     # disagreement that fails silently downstream (the Job still SUCCEEDS).
-    echo "WARNING: --email $DEV_EMAIL disagrees with the realm this stand applies." >&2
-    echo "         ConfigMap $realms_cm names the dev-lead as $realm_dev_email" >&2
+    echo "WARNING: --email $DEV_EMAIL disagrees with the realm users of this stand." >&2
+    echo "         The $users_source name the dev-lead as $realm_dev_email" >&2
     echo "         (the realm user whose id is the roster's DEV_LEAD_UUID $dev_lead_uuid)." >&2
     echo "         Seeding with the supplied address, $DEV_EMAIL, because an" >&2
     echo "         explicit flag wins — but the realm and identity.persons are two" >&2
@@ -512,20 +489,17 @@ check "$IMAGE" \
     insight-seed alongside every toolbox build" \
   "--image"
 check "$DB_SECRET" "database-credentials Secret" "--db-secret"
-realms_cm_reported="$realms_cm"
-[[ -n "$realms_cm_reported" ]] || realms_cm_reported="none — this release does not enable keycloakConfig, or its values could not be read"
 check "$DEV_EMAIL" \
-  "the dev-lead persona's address. It is read from the realm the stand applies
-    (ConfigMap: $realms_cm_reported) — the user whose id is the roster's
-    DEV_LEAD_UUID — so the realm and the seeded persons table stay one roster.
-    A stand whose realm is provisioned some other way has to name the persona
-    itself, and the address must already exist as a user in that stand's IdP" \
+  "the dev-lead persona's address. It is read from the $users_source of
+    the release — the user whose id is the roster's DEV_LEAD_UUID — so the
+    realm and the seeded persons table stay one roster. A stand without
+    local-login users has to name the persona itself, and the address must
+    already exist as a user in that stand's IdP" \
   "--email"
 check "$IDP_SOURCE_TYPE" \
-  "the identity source_type the stand's logins resolve under. Newer charts
-    publish it as authenticator.oidc.sourceType; a chart that predates that field
-    resolves logins by email instead, and any stable label (e.g. 'keycloak') is
-    then correct as long as it matches what the authenticator will use later" \
+  "the identity source_type the stand's logins resolve under. It is read from
+    idp__local_login of Secret insight-authenticator-config, the entry of the
+    stand tenant (chart: tenants[].localLogin.sourceType)" \
   "--idp-source-type"
 
 if [[ "$missing_count" -gt 0 ]]; then

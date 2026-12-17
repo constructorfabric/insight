@@ -285,17 +285,29 @@ export const ZONE_SECTIONS: Record<string, readonly PaneGroup[]> = {
   ],
 };
 
-export const DASHBOARD_BROWSE_PLANNED: readonly PaneItem[] = [
+const DASHBOARD_BROWSE_PLANNED: readonly PaneItem[] = [
   { id: "starred", label: { key: "nav.items.starred" }, icon: Star, unbuilt: true },
   { id: "starter", label: { key: "nav.items.starter" }, icon: Sparkles, unbuilt: true },
 ];
 
-export const STARTER_DASHBOARDS: PaneItem = {
+const STARTER_DASHBOARDS: PaneItem = {
   id: "starter-dashboards",
   label: { key: "nav.items.starter_dashboards" },
   icon: Sparkles,
   unbuilt: true,
 };
+
+export function dashboardBrowsePlanned(
+  policy: InstanceNavPolicy = navPolicy(),
+): readonly PaneItem[] {
+  return DASHBOARD_BROWSE_PLANNED.filter((item) => !itemHidden("custom", item.id, policy));
+}
+
+export function starterDashboards(
+  policy: InstanceNavPolicy = navPolicy(),
+): PaneItem | null {
+  return itemHidden("overview", STARTER_DASHBOARDS.id, policy) ? null : STARTER_DASHBOARDS;
+}
 
 type PeopleItems = readonly [
   PaneItem & { id: "roster" },
