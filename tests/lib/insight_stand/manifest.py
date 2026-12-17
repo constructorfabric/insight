@@ -378,8 +378,6 @@ class Manifest:
     seeded: tuple[str, ...]
     source_path: Path
 
-    # -- loading ----------------------------------------------------------
-
     @classmethod
     def load(cls, path: Path | None = None) -> Manifest:
         """Read and parse the manifest, or raise `ManifestError`.
@@ -486,8 +484,6 @@ class Manifest:
             seeded=tuple(seeded_raw),
             source_path=source_path,
         )
-
-    # -- accessors the suite is built on ----------------------------------
 
     @property
     def seeded_names(self) -> frozenset[str]:

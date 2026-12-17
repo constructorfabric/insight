@@ -57,7 +57,6 @@ class DbtRunner:
         self.dbt_project_dir = project_dir
         self.target_dir = target_dir
         self.profiles_dir = target_dir / "profiles"
-        # One runner reused for every invocation; created in setup().
         self._runner: dbtRunner | None = None
 
     def setup(self) -> None:
@@ -279,10 +278,6 @@ class DbtRunner:
                 raise DbtError(f"model {name} resolved no target schema in the manifest")
             out.add((schema, identifier))
         return sorted(out)
-
-    # ----------------------------------------------------------------------
-    # internals
-    # ----------------------------------------------------------------------
 
     def _warm_parse_flags(self) -> list[str]:
         """Skip the project file walk when the parse cache can supply the file set.

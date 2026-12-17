@@ -88,20 +88,6 @@ CAPABILITY_MARKERS: dict[str, str] = {
 # These names are different: the seeder is CONFIGURED not to write them on some
 # stands, so their absence is a property of the stand and resolves like a
 # capability marker — skip that item, with a reason, and run the rest.
-#
-# This is not a new policy, it is the one already written down. tests/stand/
-# README.md, "Cross-tenant refusal": "A cluster stand turns it off … so tests
-# declaring `requires_seed('other_tenant_lead')` skip rather than fail". The
-# seeder says the same from the other side, in
-# src/ingestion/tools/seed/insight_seed/manifest.py, where advertising an absent
-# second tenant "would turn every test that declares
-# requires_seed('other_tenant_lead') from a skip into a failure".
-#
-# Neither was true. The gate treated every declared name as mandatory, so on any
-# cluster stand these two tests aborted the whole session at collection: 264
-# tests, none run, exit 4, before a single request was made — and `--deselect`
-# could not rescue it, because this hook runs before pytest applies deselection.
-# Two optional-by-design tests took down the entire suite.
 OPTIONAL_SEED_FIXTURES: dict[str, str] = {
     OTHER_TENANT_FIXTURE: (
         "the second tenant is written only when SEED_CROSS_TENANT_FIXTURE is on, which "
@@ -133,11 +119,6 @@ def _manifest() -> Manifest:
     if _MANIFEST is None:
         _MANIFEST = Manifest.load(_MANIFEST_PATH)
     return _MANIFEST
-
-
-# ---------------------------------------------------------------------------
-# Hooks
-# ---------------------------------------------------------------------------
 
 
 # `requires_seed` / `requires_ingestion` are declared in tests/pyproject.toml's
@@ -414,11 +395,6 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(scope="session")
 def stand_manifest() -> Manifest:
     """The stand's self-description. Raises rather than defaulting."""
@@ -458,11 +434,6 @@ def api_client(stand_base_url: str) -> ApiClient:
     `session_for` below.
     """
     return ApiClient(base_url=stand_base_url)
-
-
-# ---------------------------------------------------------------------------
-# Person fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")

@@ -55,8 +55,6 @@ class StandSession(Protocol):
     def headers(self) -> Mapping[str, str]: ...
 
 
-#: Anything `json.loads` can return. Recursive, so a caller indexing into a
-#: decoded body keeps a real type instead of falling off into `Any`.
 type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
 
 #: What httpx accepts in a query string: scalars, or a repeated key.
@@ -210,8 +208,6 @@ class ApiClient:
             atexit.register(self._http.close)
         return self._http
 
-    # -- construction ------------------------------------------------------
-
     def with_session(self, session: StandSession) -> ApiClient:
         """A sibling client at the same stand, authenticated as that session."""
         return ApiClient(
@@ -220,8 +216,6 @@ class ApiClient:
             timeout_s=self.timeout_s,
             edge_fronted=self.edge_fronted,
         )
-
-    # -- requests ----------------------------------------------------------
 
     def request(
         self,
@@ -273,12 +267,6 @@ class ApiClient:
             url=str(response.url),
         )
 
-    # The verbs spell their arguments out rather than forwarding `**kwargs`:
-    # `**kwargs: Any` would type-check `client.get(path, jsonbody=…)` and any
-    # other typo, and gives an editor nothing to complete. GET and DELETE take
-    # no body on purpose — a request that should not have one should not be
-    # able to express one.
-
     def get(
         self,
         path: str,
@@ -322,8 +310,6 @@ class ApiClient:
         return self.request(
             "PUT", path, json_body=json_body, content=content, params=params, headers=headers
         )
-
-    # -- guards ------------------------------------------------------------
 
     def _checked_path(self, path: str) -> str:
         """Reject anything the gateway does not front.

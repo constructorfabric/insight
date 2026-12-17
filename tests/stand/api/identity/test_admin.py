@@ -166,10 +166,6 @@ def test_operator_sees_nobody_in_the_org_chart(
     )
 
 
-# ---------------------------------------------------------------------------
-# Round trips
-# ---------------------------------------------------------------------------
-#
 # Each one creates through the API and deletes what it created, per the policy
 # in `scratch.py`. Asserting the full create -> list -> delete -> gone cycle in
 # ONE test is deliberate: a create case that leaves the row behind and a delete

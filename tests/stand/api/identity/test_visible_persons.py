@@ -45,8 +45,7 @@ _MAX_PERSON_IDS = 1000
 VISIBLE_PERSONS = identity_path("/v1/visible-persons")
 
 #: Nobody holds this. Present so the answer is shown to drop an id it cannot
-#: resolve, rather than echoing back whatever it was handed — which is what a
-#: wildcard grant did before #2098.
+#: resolve, rather than echoing back whatever it was handed.
 UNKNOWN_PERSON_ID = "01900000-0000-7000-8000-000000000000"
 
 
