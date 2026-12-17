@@ -610,8 +610,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `If-Match`: 428 without it, 412 when it is stale.
 - **Reconcile run.** After a write, the service submits the Workflow
   `reconcile-<key>-<request id>` of the `reconcile-instance` template under the sync action
-  semaphore. A failed submit still answers success, with state Pending, and the service logs a
-  warning. The reconcile loop then applies the change at its next tick.
+  semaphore. The Workflow has the label `app.kubernetes.io/component: connector-reconcile`,
+  because Argo does not label a Workflow by its template. A failed submit still answers success,
+  with state Pending, and the service logs a warning. The reconcile loop then applies the change at
+  its next tick.
 - **State.** The service reads the latest reconcile result for each `resourceVersion` of a listed
   Secret. An instance is Pending until a result has the current `resourceVersion`. A result for an
   older `resourceVersion` never sets the state. `connector.check_failed` makes the instance Failing,
@@ -638,8 +640,15 @@ comes from the session. An instance of another tenant answers 404. The full cont
     runs only for the instances that it manages.
 
   Either signal shows that the API deleted the Secret and that reconcile removes the instance.
-- **Reads.** The list reads only the names and labels of the sync CronWorkflows that have the tenant
-  label of the caller. When a tenant has more than 1000 sync CronWorkflows, the list answers 503.
+- **Reads.** The list reads only the names and labels of two Argo lists. Both lists select the
+  tenant label of the caller:
+  - the sync CronWorkflows;
+  - the reconcile runs, by the label `app.kubernetes.io/component: connector-reconcile`.
+
+  Each read gets one page of at most 1000 objects. When a read fails or has more objects, the service
+  logs a warning that names the list and the tenant. The list then shows its rows without the signals
+  of that read. Thus a row can show Pending, or a deleted instance can show as an operator instance,
+  until the read succeeds again. A failed Secret list or a failed ClickHouse read still answers 503.
 
 ## 4. Compose Stand and CI
 
