@@ -18,7 +18,6 @@ fn valid_config() -> GearConfig {
         clickhouse_query_user: Some("reader".to_owned()),
         clickhouse_query_password: Some(SecretString::from("reader-secret")),
         clickhouse_query: insight_clickhouse::QueryBounds::default(),
-        ingest_token: SecretString::from("test-ingest-token-0123456789abcdef"),
         anthropic_token: SecretString::from("test-anthropic-token"),
         mcp: McpConfig::default(),
         chat_model: "claude-sonnet-5".to_owned(),
@@ -383,12 +382,11 @@ fn alerts_enabled_without_a_destination_are_accepted_with_a_warning() {
 
 #[test]
 fn required_values_must_not_be_empty() {
-    for field in ["clickhouse_url", "clickhouse_database", "ingest_token"] {
+    for field in ["clickhouse_url", "clickhouse_database"] {
         let mut config = valid_config();
         match field {
             "clickhouse_url" => config.clickhouse_url.clear(),
             "clickhouse_database" => config.clickhouse_database.clear(),
-            "ingest_token" => config.ingest_token = SecretString::from(String::new()),
             _ => unreachable!(),
         }
 
@@ -535,49 +533,6 @@ fn the_dataset_client_runs_as_the_writer() {
 
     assert_eq!(client.config().user.as_deref(), Some("writer"));
     assert_eq!(client.config().password.as_deref(), Some("writer-secret"));
-}
-
-#[test]
-fn ingest_token_must_be_usable_in_the_instance_token_header() {
-    let invalid_tokens = [
-        "token with space".to_owned(),
-        "töken".to_owned(),
-        "x".repeat(1025),
-    ];
-
-    for token in invalid_tokens {
-        let mut config = valid_config();
-        config.ingest_token = SecretString::from(token);
-
-        assert!(
-            config.validate().is_err(),
-            "configured token outside the instance-token header contract must be rejected"
-        );
-    }
-}
-
-#[test]
-fn ingest_token_accepts_the_wire_size_boundary() {
-    let mut config = valid_config();
-    config.ingest_token = SecretString::from("x".repeat(MAX_INGEST_TOKEN_BYTES));
-
-    assert!(config.validate().is_ok());
-}
-
-#[test]
-fn ingest_token_rejects_values_shorter_than_32_bytes() {
-    let mut config = valid_config();
-    config.ingest_token = SecretString::from("x".repeat(31));
-
-    assert!(config.validate().is_err());
-}
-
-#[test]
-fn ingest_token_accepts_the_minimum_size_boundary() {
-    let mut config = valid_config();
-    config.ingest_token = SecretString::from("x".repeat(32));
-
-    assert!(config.validate().is_ok());
 }
 
 #[test]

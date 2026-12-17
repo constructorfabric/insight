@@ -146,11 +146,7 @@ fn the_api_token_routes_log_neither_the_token_nor_the_label() -> R {
                 .await?;
             tower::ServiceExt::oneshot(
                 app,
-                request(
-                    "POST",
-                    &format!("/v1/api-tokens/{token_id}/revoke"),
-                    Some(&serde_json::json!({"reason": "superseded"})),
-                )?,
+                request("POST", &format!("/v1/api-tokens/{token_id}/revoke"), None)?,
             )
             .await?;
             Ok(())

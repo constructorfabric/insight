@@ -19,10 +19,6 @@ service:
   type: ClusterIP
   port: 8081
 
-sqlApi:
-  tokenSecret: insight-sql-api-creds
-  tokenKey: token
-
 aiAssist:
   enabled: false
   # Secret with `token-encryption-key` and, optionally, `api-key`. Empty means

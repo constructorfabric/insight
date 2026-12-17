@@ -29,38 +29,6 @@ trap 'rm -f "$suite_manifest"' EXIT
 jq --argjson sql_api "$(jq '.data.SQL_API_ENABLED == "true"' <<<"$platform")" \
   '.capabilities.sql_api = $sql_api' "$INSIGHT_STAND_MANIFEST" > "$suite_manifest"
 
-unset INSIGHT_SQL_API_TOKEN
-if jq -e '.capabilities.sql_api == true' "$suite_manifest" >/dev/null; then
-  if ! analytics="$(kubectl get deployment "$STAND_RELEASE-analytics" -n "$STAND_NAMESPACE" \
-    -o json 2> >(python3 "$REDACT" >&2))"; then
-    echo "::error::the stand serves the SQL API, and deployment/$STAND_RELEASE-analytics could not be read." >&2
-    exit 1
-  fi
-  ref="$(jq -c '[.spec.template.spec.containers[].env[]? | select(.name == "APP__gears__analytics__config__sql_api__token") | .valueFrom.secretKeyRef] | first // empty' <<<"$analytics")"
-  if [[ -z "$ref" ]]; then
-    echo "::error::the stand serves the SQL API, and deployment/$STAND_RELEASE-analytics reads its token from no Secret." >&2
-    exit 1
-  fi
-  secret_name="$(jq -r '.name' <<<"$ref")"
-  secret_key="$(jq -r '.key' <<<"$ref")"
-  if ! secret="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
-    -o json 2> >(python3 "$REDACT" >&2))"; then
-    echo "::error::the stand serves the SQL API, and secret/$secret_name could not be read." >&2
-    exit 1
-  fi
-  token="$(jq -r --arg key "$secret_key" '.data[$key] // empty' <<<"$secret" | base64 --decode)"
-  if [[ -z "$token" ]]; then
-    echo "::error::the stand serves the SQL API, and secret/$secret_name has no value under $secret_key." >&2
-    exit 1
-  fi
-  if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
-    echo '::error::The SQL API token must be a single line.' >&2
-    exit 1
-  fi
-  printf '::add-mask::%s\n' "${token//%/%25}"
-  export INSIGHT_SQL_API_TOKEN="$token"
-fi
-
 run_args=(
   --pull never
   --rm
@@ -70,7 +38,6 @@ run_args=(
   --user "$(id -u):$(id -g)"
   -e INSIGHT_STAND_BASE_URL
   -e INSIGHT_STAND_PERSONA_PASSWORD
-  -e INSIGHT_SQL_API_TOKEN
   -v "$suite_manifest:/stand/manifest.json:ro"
   -e INSIGHT_STAND_MANIFEST=/stand/manifest.json
   -v "$GITHUB_WORKSPACE/tests:/workspace/tests:ro"

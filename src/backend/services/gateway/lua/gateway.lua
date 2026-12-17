@@ -210,11 +210,6 @@ function _M.pass_bearer(resource_metadata_url, scope)
     set_request_context()
 end
 
-function _M.pass_instance_token()
-    ngx.req.clear_header("Cookie")
-    set_request_context()
-end
-
 local miss_limiter
 
 local function api_token_miss_limiter()
@@ -356,7 +351,7 @@ end
 function _M.api_token()
     local token = presented_api_token()
     if not token then
-        return _M.pass_instance_token()
+        return errors.sql_api_unauthorized()
     end
 
     local jwt, failure, tenant = exchange_api_token(token, SQL_API_SCOPE)

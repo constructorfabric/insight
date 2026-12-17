@@ -72,19 +72,13 @@ pub fn validate(config: &RouteConfig) -> Result<(), ValidationErrors> {
                     crate::schema::MCP_PREFIXES.join(", ")
                 ));
             }
-            Authentication::InstanceToken if !p.starts_with("/api/") => errors.push(format!(
-                "instance-token route prefix '{p}' must start with '/api/'"
-            )),
             Authentication::ApiToken if p != crate::schema::API_TOKEN_PREFIX => {
                 errors.push(format!(
                     "api-token route prefix '{p}' must be exactly {}",
                     crate::schema::API_TOKEN_PREFIX
                 ));
             }
-            Authentication::Session
-            | Authentication::Bearer
-            | Authentication::InstanceToken
-            | Authentication::ApiToken => {}
+            Authentication::Session | Authentication::Bearer | Authentication::ApiToken => {}
         }
 
         if route.api_tokens && !accepts_api_tokens(route.auth, p) {
@@ -156,6 +150,6 @@ fn accepts_api_tokens(auth: Authentication, prefix: &str) -> bool {
     match auth {
         Authentication::Session => crate::schema::API_TOKEN_SESSION_PREFIXES.contains(&prefix),
         Authentication::Bearer => crate::schema::API_TOKEN_BEARER_PREFIXES.contains(&prefix),
-        Authentication::InstanceToken | Authentication::ApiToken => false,
+        Authentication::ApiToken => false,
     }
 }

@@ -8,14 +8,11 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
-use secrecy::ExposeSecret as _;
 use serde::Deserialize;
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use toolkit_security::SecurityContext;
-use toolkit_security::crypto::{constant_time_eq, hash::Sha256};
 
 use super::executor::{MAX_REQUEST_BODY_BYTES, QueryExecutor, QueryFailure};
-use crate::config::SqlApiConfig;
 
 const API_TOKEN_SUB_TYPE: &str = "api_token";
 const MAX_CREDENTIAL_BYTES: usize = 4096;
@@ -34,7 +31,6 @@ struct QueryRequest {
 
 #[derive(Clone)]
 struct AuthState {
-    token_hash: [u8; 32],
     authn: Arc<dyn AuthNResolverClient>,
 }
 
@@ -43,15 +39,8 @@ enum AuthFailure {
     Unavailable,
 }
 
-pub(super) fn router(
-    config: &SqlApiConfig,
-    authn: Arc<dyn AuthNResolverClient>,
-    executor: QueryExecutor,
-) -> Router {
-    let state = AuthState {
-        token_hash: Sha256::digest(config.token.expose_secret().as_bytes()),
-        authn,
-    };
+pub(super) fn router(authn: Arc<dyn AuthNResolverClient>, executor: QueryExecutor) -> Router {
+    let state = AuthState { authn };
     Router::new()
         .route("/api/sql/query", post(query))
         .with_state(executor)
@@ -72,7 +61,7 @@ async fn authenticate(
         }
         Err(AuthFailure::Unauthorized) => {
             let mut response = CanonicalError::unauthenticated()
-                .with_reason("INVALID_INSTANCE_TOKEN")
+                .with_reason("INVALID_API_TOKEN")
                 .create()
                 .into_response();
             response
@@ -91,14 +80,8 @@ async fn authenticate(
     response
 }
 
-async fn identify(
-    state: &AuthState,
-    headers: &HeaderMap,
-) -> Result<Option<SecurityContext>, AuthFailure> {
+async fn identify(state: &AuthState, headers: &HeaderMap) -> Result<SecurityContext, AuthFailure> {
     let token = bearer_credential(headers).ok_or(AuthFailure::Unauthorized)?;
-    if constant_time_eq(&Sha256::digest(token.as_bytes()), &state.token_hash) {
-        return Ok(None);
-    }
     let subject = state
         .authn
         .authenticate(token)
@@ -111,7 +94,7 @@ async fn identify(
     if subject.subject_type() != Some(API_TOKEN_SUB_TYPE) {
         return Err(AuthFailure::Unauthorized);
     }
-    Ok(Some(subject))
+    Ok(subject)
 }
 
 fn bearer_credential(headers: &HeaderMap) -> Option<&str> {
@@ -132,7 +115,7 @@ fn bearer_credential(headers: &HeaderMap) -> Option<&str> {
 
 async fn query(
     State(executor): State<QueryExecutor>,
-    Extension(caller): Extension<Option<SecurityContext>>,
+    Extension(caller): Extension<SecurityContext>,
     body: Result<Json<QueryRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     let Json(request) = body.map_err(|error| {
@@ -143,7 +126,7 @@ async fn query(
         }
     })?;
     let bytes = executor
-        .query(request.sql, caller.as_ref(), |result| {
+        .query(request.sql, Some(&caller), |result| {
             serde_json::to_vec(&result)
         })
         .await

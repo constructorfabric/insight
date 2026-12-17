@@ -14,8 +14,6 @@ const DEFAULT_DATASETS_DATABASE: &str = "insight_datasets";
 const DEFAULT_DATASET_PREVIEW_ROWS: u64 = 200;
 const MAX_DATASET_PREVIEW_ROWS: u64 = 500;
 const MAX_DATASET_LEASE_SECS: i64 = 3600;
-pub(crate) const MIN_INGEST_TOKEN_BYTES: usize = 32;
-pub(crate) const MAX_INGEST_TOKEN_BYTES: usize = 1024;
 const DEFAULT_CHAT_MODEL: &str = "claude-sonnet-5";
 const DEFAULT_MCP_BIND_ADDR: &str = "0.0.0.0:8087";
 const DEFAULT_DELIVERY_ATTEMPTS: u32 = 5;
@@ -306,7 +304,6 @@ pub(crate) struct GearConfig {
     pub(crate) clickhouse_query_user: Option<String>,
     pub(crate) clickhouse_query_password: Option<SecretString>,
     pub(crate) clickhouse_query: insight_clickhouse::QueryBounds,
-    pub(crate) ingest_token: SecretString,
     pub(crate) anthropic_token: SecretString,
     pub(crate) chat_model: String,
     pub(crate) database_url: SecretString,
@@ -339,7 +336,6 @@ impl Default for GearConfig {
             clickhouse_query_user: None,
             clickhouse_query_password: None,
             clickhouse_query: insight_clickhouse::QueryBounds::default(),
-            ingest_token: SecretString::from(String::new()),
             anthropic_token: SecretString::from(String::new()),
             chat_model: DEFAULT_CHAT_MODEL.to_owned(),
             database_url: SecretString::from(String::new()),
@@ -397,7 +393,6 @@ pub(crate) struct ValidatedConfig {
     clickhouse_writer: Credentials,
     clickhouse_query: Credentials,
     query_bounds: insight_clickhouse::QueryBounds,
-    ingest_token: IngestToken,
     anthropic_token: SecretString,
     chat_model: String,
     database_url: SecretString,
@@ -439,10 +434,6 @@ impl ValidatedConfig {
                 );
 
         insight_clickhouse::Client::new(config)
-    }
-
-    pub(crate) fn ingest_token(&self) -> &SecretString {
-        self.ingest_token.as_secret()
     }
 
     pub(crate) fn anthropic_token(&self) -> &SecretString {
@@ -577,7 +568,6 @@ impl GearConfig {
         require_non_empty("database_url", self.database_url.expose_secret())?;
         require_non_empty("identity_url", &self.identity_url)?;
         let topology = self.topology();
-        let ingest_token = IngestToken::parse(self.ingest_token)?;
         let clickhouse_writer = Credentials::parse(
             self.clickhouse_user,
             self.clickhouse_password,
@@ -611,7 +601,6 @@ impl GearConfig {
             clickhouse_writer,
             clickhouse_query,
             query_bounds: self.clickhouse_query,
-            ingest_token,
             anthropic_token: self.anthropic_token,
             chat_model: self.chat_model,
             database_url: self.database_url,
@@ -627,31 +616,6 @@ impl GearConfig {
             scoring,
             external_sources,
         })
-    }
-}
-
-#[derive(Debug)]
-struct IngestToken(SecretString);
-
-impl IngestToken {
-    fn parse(value: SecretString) -> Result<Self, ConfigError> {
-        let exposed = value.expose_secret();
-        require_non_empty("ingest_token", exposed)?;
-        if exposed.len() < MIN_INGEST_TOKEN_BYTES {
-            return Err(ConfigError::IngestTokenTooShort);
-        }
-        if exposed.len() > MAX_INGEST_TOKEN_BYTES {
-            return Err(ConfigError::IngestTokenTooLong);
-        }
-        if !exposed.bytes().all(|byte| byte.is_ascii_graphic()) {
-            return Err(ConfigError::InvalidIngestTokenCharacters);
-        }
-
-        Ok(Self(value))
-    }
-
-    fn as_secret(&self) -> &SecretString {
-        &self.0
     }
 }
 
@@ -871,12 +835,6 @@ pub(crate) enum ConfigError {
         "service_token_endpoint, service_private_key_path and tenant_id must all be set or all empty"
     )]
     IncompleteServiceCredential,
-    #[error("ingest_token must be at least {MIN_INGEST_TOKEN_BYTES} bytes")]
-    IngestTokenTooShort,
-    #[error("ingest_token must be at most {MAX_INGEST_TOKEN_BYTES} bytes")]
-    IngestTokenTooLong,
-    #[error("ingest_token must contain only non-whitespace ASCII characters")]
-    InvalidIngestTokenCharacters,
     #[error("gears.insight-v3-core.config.mcp.bind_addr is not a socket address")]
     McpBindAddr,
     #[error("gears.insight-v3-core.config.dataset_preview_rows must be 1 to {0}")]

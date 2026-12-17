@@ -32,7 +32,7 @@ Built from scratch in `insight-v3-core`. Nothing from analytics.
 - A widget names a metric; the metric carries the query over `raw_data`.
 - The chat calls the model directly from `insight-v3-core`, with the token in service config. The chat engine gear comes later.
 - A metric's JSON is a structured query the service interprets — table, select, group by, where. No SQL in the definition.
-- The chat writes through the same endpoints the UI uses, so it needs the portal session, not the ingest token.
+- The chat writes through the same endpoints the UI uses, so it needs the portal session.
 - For the MVP, definitions are global: no owner column, everyone on the stand sees the same ones. Per-user and sharing are feature scope, not MVP.
 - The portal session guards every definition endpoint. Ingest keeps its own token.
 - Time is whatever a metric filters on. No dashboard period selector in the MVP.

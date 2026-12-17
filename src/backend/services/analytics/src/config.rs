@@ -36,7 +36,6 @@ pub struct McpConfig {
 #[serde(default)]
 pub struct SqlApiConfig {
     pub enabled: bool,
-    pub token: SecretString,
 }
 
 impl Default for McpConfig {
@@ -268,8 +267,7 @@ mod tests {
                 "api_key": "sentinel-api-key",
                 "token_encryption_key": "sentinel-token-encryption-key"
             },
-            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" },
-            "sql_api": { "token": "sentinel-sql-api-token" }
+            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" }
         });
         let typed: GearConfig = serde_json::from_value(gear.clone())?;
         let secret_fields = [
@@ -281,7 +279,6 @@ mod tests {
             typed.ai_assist.api_key.expose_secret(),
             typed.ai_assist.token_encryption_key.expose_secret(),
             typed.mcp.clickhouse_password.expose_secret(),
-            typed.sql_api.token.expose_secret(),
         ];
         assert!(
             secret_fields.iter().all(|field| field.contains("sentinel")),

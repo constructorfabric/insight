@@ -6,27 +6,26 @@ use crate::config::GearConfig;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
-const SEEDED_INGEST_TOKEN: &str = "seeded-ingest-token-3192";
+const SEEDED_BEARER: &str = "seeded-bearer-3192";
 const SEEDED_DB_PASSWORD: &str = "seeded-mariadb-password-3192";
 const SEEDED_ANTHROPIC_TOKEN: &str = "seeded-anthropic-token-3192";
 const SEEDED_CLICKHOUSE_PASSWORD: &str = "seeded-clickhouse-password-3192";
 
 #[test]
-fn a_request_carrying_the_ingest_token_logs_none_of_it() -> R {
+fn a_request_carrying_a_bearer_logs_none_of_it() -> R {
     let output = capture_probe_output(
         LogContextLayer::new(),
         &[
             (CORRELATION_ID_HEADER, "corr-3192"),
-            ("x-insight-token", SEEDED_INGEST_TOKEN),
-            ("authorization", &format!("Bearer {SEEDED_INGEST_TOKEN}")),
+            ("authorization", &format!("Bearer {SEEDED_BEARER}")),
         ],
         Some(Uuid::from_u128(7)),
     )?;
 
     assert!(!output.is_empty(), "the probe request must log something");
     assert!(
-        !output.contains(SEEDED_INGEST_TOKEN),
-        "leaked: ingest token in {output}"
+        !output.contains(SEEDED_BEARER),
+        "leaked: bearer in {output}"
     );
 
     Ok(())
@@ -39,7 +38,6 @@ fn logging_the_config_renders_markers_rather_than_its_secrets() {
             .into(),
         clickhouse_password: Some(SEEDED_CLICKHOUSE_PASSWORD.to_owned().into()),
         anthropic_token: SEEDED_ANTHROPIC_TOKEN.to_owned().into(),
-        ingest_token: SEEDED_INGEST_TOKEN.to_owned().into(),
         ..GearConfig::default()
     };
 
@@ -49,7 +47,6 @@ fn logging_the_config_renders_markers_rather_than_its_secrets() {
         SEEDED_DB_PASSWORD,
         SEEDED_CLICKHOUSE_PASSWORD,
         SEEDED_ANTHROPIC_TOKEN,
-        SEEDED_INGEST_TOKEN,
     ] {
         assert!(!output.contains(seeded), "leaked: {seeded} in {output}");
     }

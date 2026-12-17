@@ -33,11 +33,6 @@ service:
   type: ClusterIP
   port: 8086
 
-# The raw-data ingest token. Operator-supplied; absent, the pod does not start.
-ingest:
-  tokenSecret: insight-v3-core-token
-  tokenKey: token
-
 # Secret with the private key of the `insight-v3` service principal. Empty
 # mounts nothing: keep `service_token_endpoint` unset then, or the pod stops.
 serviceKey:

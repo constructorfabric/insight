@@ -33,7 +33,7 @@ This tree owns the umbrella release and its application configuration.
 |---|---|---|---|
 | L0 | cert-manager + ClusterIssuer, Envoy Gateway + the `Gateway`, the namespaces | the deployment repo | a human |
 | L2 | Datastores (ClickHouse, MariaDB, Redis, Redpanda) under their operators; Airbyte; Argo | the deployment repo | a human |
-| L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`, `insight-v3-core-token`, `insight-v3-service-key`, `insight-mcp-creds`, `insight-sql-api-creds`) | the deployment repo | a human |
+| L2 | Generate-once Secrets (`insight-db-creds`, `insight-oidc`, `insight-keycloak-*`, `insight-authenticator-signing-keys`, `insight-v3-service-key`, `insight-mcp-creds`) | the deployment repo | a human |
 | L2 | `Secret/insight-seed-persona` (the persona password) | the deploy workflow | CI, each deploy, from `TEST_STAND_PERSONA_PASSWORD` |
 | **L3** | **The umbrella release `insight`, including the edge routes, ingestion RBAC, and Workflow admission policy** | **this directory** | **CI, every merge to `main`** |
 | L3 | The `argo-workflow` SA + Role + RoleBinding the chart's WorkflowTemplates pin | the deployment repo | a human |

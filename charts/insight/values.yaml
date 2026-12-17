@@ -38,10 +38,10 @@
 ##    only entrance to the cluster internals; the other services are
 ##    reachable only through it. This matches the Constructor Platform
 ##    integration contract.
-##    `global.insightV3Core.deploy` is OPTIONAL and off by default: the service
-##    cannot boot until its instance's ingest token is sealed, so an instance
-##    opts in once that exists. The switch also drops the gateway's three v3
-##    routes.
+##    `global.insightV3Core.deploy` is OPTIONAL and off by default: an instance
+##    opts in. The service reads the `insight-v3-core-config` Secret, which the
+##    chart renders or the instance supplies. The switch also drops the
+##    gateway's two v3 routes, `/api/v3` and `/mcp/v3`.
 ##    Identity Resolution (`identityResolution`) is OPTIONAL (deploy-flag,
 ##    off by default) — it is the Rust persons-store service that owns the
 ##    `identity` MariaDB database (per ADR-0006), reads observation history
@@ -802,9 +802,6 @@ analytics:
     credentialsSecret: insight-mcp-creds
     clickhouseUser: insight_mcp
     clickhousePasswordKey: clickhouse-password
-  sqlApi:
-    tokenSecret: insight-sql-api-creds
-    tokenKey: token
   # Explaining a metric with an LLM. Off everywhere until an operator turns it
   # on, and turning it on without `tokenEncryptionKey` stops the service at
   # boot rather than accepting keys it cannot seal.
@@ -871,12 +868,6 @@ insightV3Core:
     limits: {cpu: 500m, memory: 512Mi, ephemeral-storage: 256Mi}
   databaseName: insight_v3
   clickhouseReaderUsername: insight_v3_reader
-  # The raw-data ingest token. Operator-supplied like
-  # `analytics.sqlApi.tokenSecret` — create it before enabling the service
-  # (`openssl rand -hex 32`; under 32 bytes is refused at boot).
-  ingest:
-    tokenSecret: "insight-v3-core-token"
-    tokenKey: "token"
   existingSecret: "insight-v3-core-config"
   # Secret with the private key of the `insight-v3` service principal, which
   # scoring uses to get a service token. Operator-supplied, with the public key

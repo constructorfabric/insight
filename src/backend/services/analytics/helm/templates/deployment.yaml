@@ -82,13 +82,6 @@ spec:
                   name: {{ required "mcp.credentialsSecret is required when a SQL explorer is enabled" .Values.mcp.credentialsSecret | quote }}
                   key: {{ required "mcp.clickhousePasswordKey is required when a SQL explorer is enabled" .Values.mcp.clickhousePasswordKey | quote }}
             {{- end }}
-            {{- if .Values.global.sqlApi.enabled }}
-            - name: APP__gears__analytics__config__sql_api__token
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "sqlApi.tokenSecret is required when SQL API is enabled" .Values.sqlApi.tokenSecret | quote }}
-                  key: {{ required "sqlApi.tokenKey is required when SQL API is enabled" .Values.sqlApi.tokenKey | quote }}
-            {{- end }}
             {{- if $aiAssistSecret }}
             - name: APP__gears__analytics__config__ai_assist__token_encryption_key
               valueFrom:

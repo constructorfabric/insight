@@ -34,13 +34,6 @@ pub(crate) fn validate_config(mcp: &McpConfig, api: &SqlApiConfig) -> anyhow::Re
         !mcp.clickhouse_password.expose_secret().is_empty(),
         "SQL explorer ClickHouse password is empty"
     );
-    if api.enabled {
-        let token = api.token.expose_secret();
-        anyhow::ensure!(
-            token.len() >= 32 && token.len() <= 1024 && token.bytes().all(|b| b.is_ascii_graphic()),
-            "SQL API token must contain 32 to 1024 printable ASCII characters without whitespace"
-        );
-    }
     Ok(())
 }
 
@@ -74,7 +67,7 @@ pub(crate) async fn start(
         )?);
     }
     if api.enabled {
-        router = router.merge(api::router(api, authn, executor));
+        router = router.merge(api::router(authn, executor));
     }
     let listener = tokio::net::TcpListener::bind(&mcp.bind_addr).await?;
     tracing::info!(bind_addr = %mcp.bind_addr, "SQL explorer listening");

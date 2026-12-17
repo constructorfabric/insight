@@ -6,18 +6,9 @@ budget as MCP. MCP OAuth is unchanged.
 
 ## Enable
 
-Create two operator-managed Kubernetes Secrets in the release namespace:
-
-- `insight-mcp-creds`, key `clickhouse-password`: the existing SQL explorer
-  ClickHouse password. Reuse this Secret if MCP is already configured.
-- `insight-sql-api-creds`, key `token`: a separate, cryptographically random
-  instance token. Generate at least 32 random bytes, for example with
-  `openssl rand -hex 32`, and store it in your secret manager. Never commit
-  plaintext credentials; SealedSecrets can carry them in GitOps.
-
-Token strength is the operator's responsibility. Startup checks length and
-character validity, not randomness; never use a memorable phrase or repeated
-characters as the token. Rate limiting is not a substitute for a random secret.
+Create the operator-managed Secret `insight-mcp-creds` in the release
+namespace, with the key `clickhouse-password`. It holds the ClickHouse password
+of the SQL explorer. Reuse this Secret if MCP is already configured.
 
 Enable the endpoint in Helm values:
 
@@ -25,10 +16,6 @@ Enable the endpoint in Helm values:
 global:
   sqlApi:
     enabled: true
-analytics:
-  sqlApi:
-    tokenSecret: insight-sql-api-creds
-    tokenKey: token
 ```
 
 MCP does not need to be enabled. The existing `analytics.mcp` values configure
@@ -42,16 +29,12 @@ the complete default list and must explicitly include `/api/sql/query` with
 `timeoutMs: 40000`, and `sqlApiOnly: true`. It must also keep `/api/authenticator`
 with `stripPrefix: true`.
 
-For Docker Compose, set `SQL_API_ENABLED=true`, `SQL_API_TOKEN`, and
-`CLICKHOUSE_MCP_PASSWORD` in your untracked environment file. Restart analytics
-after changing the token. In Kubernetes, update the token Secret and roll the
-analytics Deployment: environment-injected secrets are read only at startup.
-During a rolling rotation, old and new pods may temporarily accept different tokens.
+For Docker Compose, set `SQL_API_ENABLED=true` and `CLICKHOUSE_MCP_PASSWORD`
+in your untracked environment file.
 
 ## Personal tokens
 
-A tenant admin can use a personal token in place of the instance token. The
-instance token continues to work. Send a personal token as
+The SQL API accepts only a personal token. A tenant admin issues it. Send it as
 `Authorization: Bearer <token>`. On the v3 surfaces, the token acts as its
 owner, with the rights of the owner. An MCP client uses it in place of the
 OAuth sign-in.
@@ -60,7 +43,7 @@ A token opens only the surfaces of its scopes:
 
 | Scope | Surface |
 |-------|---------|
-| `sql:read` | `POST /api/sql/query`, with the same SQL access as the instance token |
+| `sql:read` | `POST /api/sql/query` |
 | `v3:api` | `/api/v3`, except the data writes |
 | `v3:mcp` | the MCP server at `/mcp/v3` |
 | `v3:data-write` | `POST /api/v3/v1/raw-data`, `PUT` and `DELETE /api/v3/v1/datasets/{name}`, and the `put_dataset` MCP tool together with `v3:mcp` |
@@ -89,8 +72,8 @@ token, never the token.
 The default and the maximum page size is the gears `max_top`, 1000.
 
 A token stops working when it expires, when its owner revokes it, or when its
-owner loses the admin role. A revoke deletes the token at once. The audit event
-keeps the reason. An expired token stays in the list until its owner revokes it.
+owner loses the admin role. A revoke deletes the token at once. The gateway can keep
+the last grant of the token for 5 seconds, so a request with it gets 401 within 5 seconds. An expired token stays in the list until its owner revokes it.
 Two tokens of one admin can have the same name.
 
 ## Query
@@ -137,8 +120,7 @@ no-store`. Database details and the token are not returned in errors.
 
 ## Access scope
 
-The instance token and a personal token give access to all SQL explorer data of
-the installation. There are no automatic tenant-row filters on this endpoint.
+A personal token with `sql:read` gives access to all SQL explorer data of the
+installation. There are no automatic tenant-row filters on this endpoint.
 Give a token only to operators authorized to access the entire allowed dataset.
-To revoke the instance token, rotate it or disable
-`global.sqlApi.enabled`.
+To close the endpoint for every token, disable `global.sqlApi.enabled`.

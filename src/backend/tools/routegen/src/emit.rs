@@ -496,11 +496,11 @@ fn emit_api_location(
         Authentication::Session => {
             emit_api_location_block(c, &ctx, "", "")?;
         }
-        Authentication::InstanceToken | Authentication::ApiToken if route.strip_prefix => {
+        Authentication::ApiToken if route.strip_prefix => {
             emit_api_location_block(c, &ctx, "= ", "")?;
             emit_api_location_block(c, &ctx, "^~ ", "/")?;
         }
-        Authentication::Bearer | Authentication::InstanceToken | Authentication::ApiToken => {
+        Authentication::Bearer | Authentication::ApiToken => {
             emit_api_location_block(c, &ctx, "= ", "")?;
         }
     }
@@ -553,11 +553,6 @@ fn emit_api_location_block(
                 route.mcp_scope
             )?;
         }
-        Authentication::InstanceToken => {
-            c.push_str(
-                "            access_by_lua_block { require(\"gateway\").pass_instance_token() }\n",
-            );
-        }
         Authentication::ApiToken => {
             c.push_str("            access_by_lua_block { require(\"gateway\").api_token() }\n");
         }
@@ -571,7 +566,7 @@ fn emit_api_location_block(
     }
     writeln!(c, "            proxy_pass {scheme}://{ident};")?;
     match route.auth {
-        Authentication::Session | Authentication::InstanceToken | Authentication::ApiToken => {
+        Authentication::Session | Authentication::ApiToken => {
             c.push_str("            proxy_set_header Host $host;\n");
         }
         Authentication::Bearer => c.push_str("            proxy_set_header Host localhost;\n"),

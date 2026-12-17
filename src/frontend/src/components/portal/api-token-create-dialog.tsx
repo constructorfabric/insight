@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
 import {
@@ -64,6 +64,12 @@ function optionLabelKey(option: string) {
 export function ApiTokenCreateDialog({ onClose }: { onClose: () => void }) {
   const create = useCreateApiToken();
   const closable = !create.isPending && create.data === undefined;
+  const shown = create.data !== undefined;
+  const popup = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (shown && popup.current) popup.current.scrollTop = 0;
+  }, [shown]);
 
   return (
     <Dialog
@@ -72,7 +78,11 @@ export function ApiTokenCreateDialog({ onClose }: { onClose: () => void }) {
         if (!open && closable) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-xl" showCloseButton={closable}>
+      <DialogContent
+        ref={popup}
+        className="sm:max-w-xl"
+        showCloseButton={closable}
+      >
         {create.data ? (
           <ApiTokenShown created={create.data} onDone={onClose} />
         ) : (
@@ -135,18 +145,11 @@ function CreateTokenForm({
             value={label}
             maxLength={LABEL_MAX_CHARS}
             placeholder={t("api_tokens.create.name_placeholder")}
-            aria-describedby="api-token-label-hint"
             onChange={(event) => {
               setLabel(event.target.value);
               if (create.isError) create.reset();
             }}
           />
-          <span
-            id="api-token-label-hint"
-            className="text-xs text-muted-foreground"
-          >
-            {t("api_tokens.create.name_hint")}
-          </span>
         </div>
 
         <div className="flex flex-col gap-1.5 text-sm">
@@ -294,8 +297,11 @@ function ScopePicker({
             htmlFor={`api-token-scope-${scopeKey(scope)}`}
             className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted/40"
           >
+            {/* WORKAROUND: Base UI pins the hidden input to the top of the transformed dialog. A label aimed at it scrolls the dialog up on each toggle. */}
             <Checkbox
               id={`api-token-scope-${scopeKey(scope)}`}
+              nativeButton
+              render={<button type="button" />}
               className="mt-0.5"
               checked={picked.has(scope)}
               onCheckedChange={() => toggle(scope)}

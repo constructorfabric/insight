@@ -13,7 +13,7 @@
 # `insight-local-insight-db-creds`. The composed Secrets the chart
 # references via existingSecret — `insight-analytics-config`,
 # `insight-identity-resolution-config`, and `insight-v3-core-config` — are
-# derived from `insight-db-creds`, `insight-v3-core-token`, and the L2
+# derived from `insight-db-creds` and the L2
 # hosts/ports below by `scripts/compose-app-secrets.sh` (invoked
 # from `apply-app-secrets`, a `deploy-insight` prereq). No chart-side
 # autogen; the chart validator enforces autoGenerate=false in gitops

@@ -9,7 +9,6 @@ datasets_database="${INSIGHT_V3_CORE_TEST_DATASETS_DATABASE:-insight_datasets}"
 clickhouse_user="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_USER:-${INTEGRATION_TESTS_CLICKHOUSE_USER:-}}"
 clickhouse_password="${INSIGHT_V3_CORE_TEST_CLICKHOUSE_PASSWORD:-${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-}}"
 port="${INSIGHT_V3_CORE_TEST_PORT:-18086}"
-token="${INSIGHT_V3_CORE_TEST_TOKEN:-synthetic-test-token-0123456789abcdef}"
 dataset_name="synthetic_events_$$"
 log_file="$(mktemp)"
 pid=""
@@ -63,7 +62,6 @@ app_env=(
   "APP__gears__insight_v3_core__config__clickhouse_url=$clickhouse_url"
   "APP__gears__insight_v3_core__config__clickhouse_database=$clickhouse_database"
   "APP__gears__insight_v3_core__config__datasets_database=$datasets_database"
-  "APP__gears__insight_v3_core__config__ingest_token=$token"
   "APP__gears__insight_v3_core__config__database_url=$database_url"
   "APP__gears__insight_v3_core__config__identity_url=$identity_url"
 )
@@ -149,10 +147,10 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --output /dev/null --write-out '%{http_code}' \
   --request PUT \
   --header 'content-type: application/json' \
-  --header "x-insight-token: $token" \
+  --header 'x-insight-token: former-token-0123456789abcdef' \
   --data-binary "$declaration" \
   "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
-expect_equal "401" "$status" "declaring a dataset with the ingest token alone"
+expect_equal "401" "$status" "declaring a dataset with a former instance token"
 
 for _ in 1 2; do
   status="$(curl --silent --connect-timeout 2 --max-time 10 \
@@ -202,12 +200,12 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'x-insight-token: incorrect-token-0123456789abcdef' \
   --data-binary "$request_body" \
   "http://127.0.0.1:$port/v1/raw-data")"
-expect_equal "401" "$status" "raw-data insertion with an incorrect token"
+expect_equal "401" "$status" "raw-data insertion with a former instance token"
 
 status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --output /dev/null --write-out '%{http_code}' \
   --header 'content-type: application/json' \
-  --header "x-insight-token: $token" \
+  --header "authorization: $administrator_bearer" \
   --data-binary "{\"dataset\":\"nobody_declared_this\",\"raw_data\":{}}" \
   "http://127.0.0.1:$port/v1/raw-data")"
 expect_equal "404" "$status" "raw-data insertion into a dataset nobody declared"
@@ -220,7 +218,7 @@ for raw_value in "${raw_values[@]}"; do
   status="$(curl --silent --connect-timeout 2 --max-time 10 \
     --output /dev/null --write-out '%{http_code}' \
     --header 'content-type: application/json' \
-    --header "x-insight-token: $token" \
+    --header "authorization: $administrator_bearer" \
     --data-binary "$request_body" \
     "http://127.0.0.1:$port/v1/raw-data")"
   expect_equal "204" "$status" "authenticated raw-data insertion"

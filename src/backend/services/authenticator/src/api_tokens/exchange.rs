@@ -21,6 +21,8 @@ use crate::jwt::{GatewayClaims, KeyStore};
 use crate::mcp_oauth::{McpAccess, McpResource, mcp_access_claims, personal_token_resource};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+// INVARIANT: a revoked token stops working within this many seconds; the UI and the docs state the same delay.
+pub(crate) const GRANT_CACHE_MAX_AGE_SECS: u64 = 5;
 const SQL_API_ROLE: &str = "sql_api";
 const SUB_TYPE: &str = "api_token";
 
@@ -125,7 +127,9 @@ pub(crate) async fn respond(
                     cache_control_for(
                         exchanged.exp,
                         seconds(now),
-                        env.cfg.authz_cache_max_age_seconds,
+                        env.cfg
+                            .authz_cache_max_age_seconds
+                            .min(GRANT_CACHE_MAX_AGE_SECS),
                     ),
                 ),
             ],

@@ -630,8 +630,7 @@ write_k8s_local() {
   fi
   echo "" >&2
 
-  local core_token signing_key
-  core_token=$(openssl rand -hex 32)
+  local signing_key
   signing_key=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve)
   signing_key=$(printf '%s\n' "$signing_key" | sed 's/^/      /')
 
@@ -739,16 +738,6 @@ insight-local-insight-db-creds: |
     clickhouse-password:   "$ch_pass_esc"
     clickhouse-sync-password: "$ch_sync_pass"${service_keys}
     redis-password:        "redis-local"
-
-insight-local-insight-v3-core-token: |
-  apiVersion: v1
-  kind: Secret
-  metadata:
-    name: insight-v3-core-token
-    namespace: insight
-  type: Opaque
-  stringData:
-    token: "$core_token"
 
 insight-local-insight-authenticator-signing-keys: |
   apiVersion: v1

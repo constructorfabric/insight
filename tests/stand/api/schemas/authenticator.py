@@ -59,12 +59,6 @@ class Problem(BaseModel):
     type: str
 
 
-class RevokeReason(StrEnum):
-    no_longer_needed = 'no_longer_needed'
-    superseded = 'superseded'
-    key_compromise = 'key_compromise'
-
-
 class TokenScope(StrEnum):
     sql_read = 'sql:read'
     v3_api = 'v3:api'
@@ -112,10 +106,3 @@ class PageApiTokenEntry(BaseModel):
     )
     items: list[ApiTokenEntry]
     page_info: PageInfo
-
-
-class RevokeApiTokenRequest(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    reason: RevokeReason

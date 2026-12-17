@@ -170,10 +170,6 @@ fn lifetime_body(days: i64) -> Value {
     json!({"label": "laptop", "lifetime_days": days, "scopes": ["v3:api"]})
 }
 
-fn revoke_body(reason: &str) -> Value {
-    json!({"reason": reason})
-}
-
 fn str_of<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or_default()
 }
@@ -225,7 +221,7 @@ async fn a_refused_request_stores_no_token() -> R {
     let over_top = format!("$top={}", gears_max_top() + 1);
     let get = || request("GET", &one, None);
     let post = |body: &Value| request("POST", TOKENS, Some(body));
-    let revoke = || request("POST", &revoke_uri, Some(&revoke_body("superseded")));
+    let revoke = || request("POST", &revoke_uri, None);
     let laptop = create_body("laptop");
     let blank = create_body("   ");
     let long = create_body(&"x".repeat(api_token_schema::LABEL_CHARS + 1));
@@ -405,18 +401,10 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
     let token_id = str_of(&created, "token_id").to_owned();
     let revoke_uri = format!("{TOKENS}/{token_id}/revoke");
 
-    let (status, revoked) = answer_json(
-        &app,
-        request("POST", &revoke_uri, Some(&revoke_body("key_compromise")))?,
-    )
-    .await?;
+    let (status, revoked) = answer_json(&app, request("POST", &revoke_uri, None)?).await?;
 
     assert_eq!(status, StatusCode::NO_CONTENT, "revoked: {revoked}");
-    let again = answer(
-        &app,
-        request("POST", &revoke_uri, Some(&revoke_body("superseded")))?,
-    )
-    .await?;
+    let again = answer(&app, request("POST", &revoke_uri, None)?).await?;
     assert_eq!(
         again.status(),
         StatusCode::NO_CONTENT,
@@ -448,7 +436,7 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
         assert_eq!((event.action, event.target.id), (action, token_id.clone()));
         assert_eq!(record.key, tenant.to_string());
         if action == Action::ApiTokenRevoked {
-            assert_eq!(event.details, json!({"reason": "key_compromise"}));
+            assert_eq!(event.details, json!({}));
         }
     }
     Ok(())
@@ -490,11 +478,7 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
 
         let (_, listed) = answer_json(&stranger, request("GET", TOKENS, None)?).await?;
         let read = answer(&stranger, request("GET", &one, None)?).await?;
-        let revoke = request(
-            "POST",
-            &format!("{one}/revoke"),
-            Some(&revoke_body("superseded")),
-        )?;
+        let revoke = request("POST", &format!("{one}/revoke"), None)?;
         let revoked = answer(&stranger, revoke).await?;
 
         assert_eq!(listed["items"], json!([]), "caller {caller:?}");

@@ -85,9 +85,10 @@ dependencies:
     alias: analytics
     version: "0.3.0"
     repository: "file://../../src/backend/services/analytics/helm"
-  # The one app service with a flag, and off by default: it cannot boot until
-  # its instance's ingest token is sealed, so an instance opts in once that
-  # exists. Global, so the same switch drops the gateway's three v3 routes — a
+  # The one app service with a flag, and off by default: an instance opts in.
+  # The service reads the insight-v3-core-config Secret, which the chart renders
+  # or the instance supplies. Global, so the same switch drops the gateway's two
+  # v3 routes, /api/v3 and /mcp/v3 — a
   # route pointing at a Service the release does not create keeps nginx from
   # loading its config.
   - name: insight-v3-core
