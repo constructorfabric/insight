@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from extract_secret_loop import Metadata, Secret
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTRACT = ROOT / "python" / "extract_secret_loop.py"
@@ -70,18 +71,19 @@ def run_extract(secrets: list[dict], *legacy: str) -> subprocess.CompletedProces
 
 
 def run_extract_with(borrowers: list[str], secrets: list[dict], *legacy: str) -> subprocess.CompletedProcess[str]:
+    return run_extract_listing(json.dumps({"items": secrets}), *legacy, *borrowers)
+
+
+def run_extract_listing(listing: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(EXTRACT), *legacy, *borrowers],
-        input=json.dumps({"items": secrets}),
-        capture_output=True,
-        text=True,
-        check=False,
+        [sys.executable, str(EXTRACT), *arguments], input=listing, capture_output=True, text=True, check=False
     )
 
 
 def a_secret(name: str, annotations: dict[str, str], tenant: str | None = TENANT) -> dict:
     labels = {} if tenant is None else {"insight.cyberfabric.com/tenant": tenant}
-    return {"metadata": {"name": name, "annotations": annotations, "labels": labels}, "data": {"k": "dg=="}}
+    metadata = Metadata(name=name, annotations=annotations, labels=labels)
+    return Secret(metadata=metadata, data={"k": "dg=="}).model_dump(mode="json")
 
 
 JIRA = {"insight.cyberfabric.com/connector": "jira"}
@@ -181,6 +183,49 @@ class TestASecretIsReadIntoAnInstance:
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == ""
         assert "missing connector annotation" in result.stderr
+
+
+def test_a_secret_without_annotations_or_data_is_skipped_and_the_listing_is_read() -> None:
+    listing = json.dumps({"items": [{"metadata": {"name": "tls-cert"}, "type": "kubernetes.io/tls"}]})
+
+    result = run_extract_listing(listing)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+
+
+class TestAnUnreadableListing:
+    @pytest.mark.parametrize(
+        ("listing", "field", "error"),
+        [
+            ('{"items": {"private-value": {}}}', "items", "list_type"),
+            (
+                json.dumps(
+                    {
+                        "items": [
+                            {
+                                "metadata": {
+                                    "name": "insight-jira",
+                                    "annotations": {"insight.cyberfabric.com/connector": {"x": "private-value"}},
+                                }
+                            }
+                        ]
+                    }
+                ),
+                "items.0.metadata.annotations.insight.cyberfabric.com/connector",
+                "string_type",
+            ),
+            ('{"items": [private-value', "", "json_invalid"),
+        ],
+        ids=["items-not-a-list", "connector-not-a-string", "not-json"],
+    )
+    def test_fails_naming_the_field_but_never_its_value(self, listing: str, field: str, error: str) -> None:
+        result = run_extract_listing(listing)
+
+        assert result.returncode == 1, f"should refuse: {listing!r}"
+        assert result.stdout == ""
+        assert f"loc={field} type={error}" in result.stderr
+        assert "private-value" not in result.stderr
 
 
 class TestTheJoin:

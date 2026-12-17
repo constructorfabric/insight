@@ -39,6 +39,8 @@ helm install insight oci://ghcr.io/hello1101n/charts/insight \
   -f values.yaml
 ```
 
+The chart creates the `<namespace>-connector-secrets` namespace for connector Secrets. `helm uninstall` keeps it, so the Secrets survive a reinstall.
+
 Add `--version <x.y.z>` to pin a release. Values, credentials and OIDC setup: [charts/insight/README.md](charts/insight/README.md).
 
 [deploy/gitops](deploy/gitops/README.md) is a sample GitOps layout. It also deploys to a local Kubernetes cluster with `make deploy ENV=local`.
