@@ -4,8 +4,8 @@ CLI:
   instance_result.py verdict --status CODE [--timed-out] --config-file PATH --spec-file PATH
       stdin: the answer of `POST /api/v1/scheduler/sources/check_connection`
       --spec-file: the answer of `POST /api/v1/source_definition_specifications/get`.
-        The reason hides the values of the fields it marks `airbyte_secret`.
-        When the spec is unreadable, the reason hides every config value.
+        The reason shows only the values of the fields it lists without an `airbyte_secret` mark.
+        When the spec is unreadable or marks no field, the reason hides every config value.
       stdout: `passed`, or `failed<TAB><reason>` on one line
   instance_result.py record --connector C --source-id S --tenant T --revision R --outcome O
       stdin: the reason of a failed check
@@ -64,6 +64,7 @@ HEX_RUN = re.compile(r"[0-9A-Fa-f]{8,}")
 ESCAPE = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|x([0-9A-Fa-f]{2})|(.))", re.DOTALL)
 ESCAPED_CHARS = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
 URLSAFE_ALPHABET = str.maketrans("-_", "+/")
+SCHEMA_BRANCHES = ("items", "oneOf", "anyOf", "allOf")
 
 
 class CheckAnswer(BaseModel):
@@ -95,37 +96,48 @@ class Failure(NamedTuple):
     airbyte_message: str
 
 
-def _secret_keys(spec_answer: str) -> frozenset[str] | None:
+def _marked_secret(field: JsonValue) -> bool:
+    pending = [field]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, dict):
+            if "airbyte_secret" in node:
+                return True
+            pending.extend(node.get(branch) for branch in SCHEMA_BRANCHES)
+    return False
+
+
+def plain_keys(spec_answer: str) -> frozenset[str]:
     try:
         schema = DefinitionSpec.model_validate_json(spec_answer).connectionSpecification
     except ValidationError:
-        return None
-    keys: set[str] = set()
+        return frozenset()
+    listed: set[str] = set()
+    secret: set[str] = set()
     pending: list[JsonValue] = [schema]
     while pending:
         node = pending.pop()
         if isinstance(node, dict):
             fields = node.get("properties")
             if isinstance(fields, dict):
-                keys.update(
-                    key
-                    for key, field in fields.items()
-                    if isinstance(field, dict) and field.get("airbyte_secret") is True
-                )
+                for key, field in fields.items():
+                    (secret if _marked_secret(field) else listed).add(key)
             pending.extend(node.values())
         elif isinstance(node, list):
             pending.extend(node)
-    return frozenset(keys)
+    return frozenset(listed - secret) if secret else frozenset()
 
 
-def _secret_values(config: JsonValue, secret_keys: frozenset[str] | None) -> set[str]:
+def _secret_values(config: JsonValue, plain: frozenset[str]) -> set[str]:
     values: set[str] = set()
-    pending: list[tuple[JsonValue, bool]] = [(config, secret_keys is None)]
+    pending: list[tuple[JsonValue, bool]] = [(config, False)]
     while pending:
         value, secret = pending.pop()
         if isinstance(value, dict):
             pending.extend(
-                (item, secret or key in (secret_keys or ()))
+                (item, secret or key not in plain)
                 for key, item in value.items()
                 if key not in INSTANCE_ID_FIELDS
             )
@@ -224,9 +236,9 @@ def _holds_a_value(text: str, values: set[str]) -> bool:
     return any(value in form for form in folded_forms for value in folded_values)
 
 
-def scrub(message: str, config: JsonValue, secret_keys: frozenset[str] | None) -> str:
+def scrub(message: str, config: JsonValue, plain: frozenset[str]) -> str:
     message = _collapsed(message)
-    values = _secret_values(config, secret_keys)
+    values = _secret_values(config, plain)
     parts, end = [], 0
     for start, stop in _union(_spans(message, values)):
         parts += [message[end:start], REDACTED]
@@ -257,13 +269,13 @@ def _failure(http_status: int, timed_out: bool, body: str) -> Failure | None:
 
 
 def verdict(
-    http_status: int, timed_out: bool, body: str, config: JsonValue, secret_keys: frozenset[str] | None = None
+    http_status: int, timed_out: bool, body: str, config: JsonValue, plain: frozenset[str] = frozenset()
 ) -> Verdict:
     """The verdict reads `status`. `jobInfo.succeeded` only says that the check job ran."""
     failure = _failure(http_status, timed_out, body)
     if failure is None:
         return Verdict(True, "")
-    return Verdict(False, scrub(failure.airbyte_message, config, secret_keys) or failure.fixed_reason)
+    return Verdict(False, scrub(failure.airbyte_message, config, plain) or failure.fixed_reason)
 
 
 def record(instance: plan.Instance, revision: str, outcome: Outcome, reason: str) -> None:
@@ -290,8 +302,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verdict":
         config = json.loads(args.config_file.read_text(encoding="utf-8"))
-        secret_keys = _secret_keys(args.spec_file.read_text(encoding="utf-8"))
-        passed, reason = verdict(args.status, args.timed_out, sys.stdin.read(), config, secret_keys)
+        plain = plain_keys(args.spec_file.read_text(encoding="utf-8"))
+        passed, reason = verdict(args.status, args.timed_out, sys.stdin.read(), config, plain)
         print("passed" if passed else f"failed\t{reason}")
         return 0
 

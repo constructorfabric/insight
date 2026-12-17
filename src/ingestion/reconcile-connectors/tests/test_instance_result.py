@@ -8,7 +8,7 @@ from typing import Any
 
 import instance_result
 import pytest
-from instance_result import REDACTED, Verdict, verdict
+from instance_result import REDACTED, Verdict, plain_keys, verdict
 from sweep import ledger
 
 TOKEN = "ghp_exampleTokenValue0000"
@@ -162,7 +162,19 @@ JIRA_CONFIG = {
     "project_keys": ["PROJ"],
     "page_size": 1000,
 }
-JIRA_SECRET_KEYS = frozenset({"api_token"})
+JIRA_SPEC = {
+    "connectionSpecification": {
+        "properties": {
+            "api_token": {"type": "string", "airbyte_secret": True},
+            "jira_base_url": {"type": "string"},
+            "email": {"type": "string"},
+            "start_date": {"type": "string"},
+            "project_keys": {"type": "array", "items": {"type": "string"}},
+            "page_size": {"type": "integer"},
+        }
+    }
+}
+JIRA_PLAIN_KEYS = plain_keys(json.dumps(JIRA_SPEC))
 START_CURSOR = base64.urlsafe_b64encode(json.dumps({"start": "2024-01-01"}).encode()).decode().rstrip("=")
 
 
@@ -178,7 +190,7 @@ START_CURSOR = base64.urlsafe_b64encode(json.dumps({"start": "2024-01-01"}).enco
     ids=["word-inside-a-word", "quoted-value", "url", "base64-of-a-plain-value", "number"],
 )
 def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) -> None:
-    reason = verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_SECRET_KEYS).reason
+    reason = verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason
 
     assert reason == message
 
@@ -197,7 +209,67 @@ def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) 
     ids=["plain-text", "inside-a-word", "other-case", "base64-after-a-path"],
 )
 def test_a_secret_field_value_is_hidden_wherever_it_occurs(message: str, reason: str) -> None:
-    assert verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_SECRET_KEYS).reason == reason
+    assert verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == reason
+
+
+SECRET = "Zx9-example-secret"
+
+
+def spec_of(**fields: Any) -> str:
+    return json.dumps({"connectionSpecification": {"properties": fields}})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ({"type": "array", "items": {"type": "string", "airbyte_secret": True}}, [SECRET]),
+        ({"oneOf": [{"type": "string", "airbyte_secret": True}, {"type": "object"}]}, SECRET),
+        ({"anyOf": [{"type": "string", "airbyte_secret": True}, {"type": "null"}]}, SECRET),
+        ({"allOf": [{"airbyte_secret": True}]}, SECRET),
+        ({"type": "string", "airbyte_secret": "true"}, SECRET),
+        ({"type": "string", "airbyte_secret": False}, SECRET),
+        ({"airbyte_secret": True}, {"org": SECRET}),
+        ({"airbyte_secret": True}, [SECRET]),
+        ({"airbyte_secret": True}, json.dumps({"org": SECRET})),
+    ],
+    ids=[
+        "items",
+        "one-of-branch",
+        "any-of-branch",
+        "all-of-branch",
+        "mark-of-another-type",
+        "mark-set-false",
+        "object-under-the-mark",
+        "array-under-the-mark",
+        "json-string-under-the-mark",
+    ],
+)
+def test_a_value_the_spec_marks_airbyte_secret_is_hidden_as_airbyte_masks_it(field: dict[str, Any], value: Any) -> None:
+    keys = plain_keys(spec_of(org={"type": "string"}, credential=field))
+    body = answer("failed", f"{SECRET} refused for example-org")
+
+    assert verdict(200, False, body, {"org": "example-org", "credential": value}, keys).reason == (
+        "*** refused for example-org"
+    )
+
+
+@pytest.mark.parametrize(
+    ("spec", "config", "reason"),
+    [
+        (json.dumps({"connectionSpecification": {}}), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
+        (spec_of(org={}, token={}), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
+        (
+            spec_of(org={}, token={"airbyte_secret": True}),
+            {"org": "example-org", "renamed_token": SECRET},
+            "*** refused for example-org",
+        ),
+    ],
+    ids=["no-field", "no-secret-field", "key-the-spec-does-not-list"],
+)
+def test_a_value_the_spec_does_not_call_plain_is_hidden(spec: str, config: dict[str, Any], reason: str) -> None:
+    body = answer("failed", f"{SECRET} refused for example-org")
+
+    assert verdict(200, False, body, config, plain_keys(spec)).reason == reason
 
 
 NESTED_SPEC = {
