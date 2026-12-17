@@ -207,6 +207,14 @@ row for the instance to `ingestion_history.sync_events`, with the
   message still shows a secret value, the `reason` is "The check failed. The
   message from Airbyte held a credential and is not shown."
 
+Before the run writes a `connector.check_failed` row, it suspends the sync
+CronWorkflow of the instance. The mark of this suspension is the column
+`check_failed` of `connector_suspensions`, so a manual pause stays separate. A
+later run whose check passes clears the mark before it provisions the instance.
+The apply of the CronWorkflow after the catalog refresh then resumes it, unless
+another suspension holds it. Without the schedule database, the run does not
+suspend the CronWorkflow.
+
 After a `connector.configured` row, the run writes the `resourceVersion` to the
 label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
 failure removes the label. A tick writes a result row only for an instance whose
