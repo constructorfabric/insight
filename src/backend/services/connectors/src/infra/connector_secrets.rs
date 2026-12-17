@@ -211,9 +211,21 @@ impl ConnectorStore for KubernetesStore {
         write: &Write<'_>,
         revision: &Revision,
     ) -> Result<Stored, StoreError> {
-        let mut object = secret(write);
-        object.metadata.name = Some(name.to_owned());
-        object.metadata.resource_version = Some(revision.as_str().to_owned());
+        let current = call(self.api.get(name)).await?;
+        if current.metadata.resource_version.as_deref() != Some(revision.as_str()) {
+            return Err(StoreError::Stale);
+        }
+        let ours = secret(write);
+        let mut metadata = current.metadata;
+        metadata
+            .labels
+            .get_or_insert_default()
+            .extend(ours.metadata.labels.unwrap_or_default());
+        metadata
+            .annotations
+            .get_or_insert_default()
+            .extend(ours.metadata.annotations.unwrap_or_default());
+        let object = Secret { metadata, ..ours };
         let replaced = call(self.api.replace(name, &post_params(), &object)).await?;
         readable(write.tenant, replaced)
     }

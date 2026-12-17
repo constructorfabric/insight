@@ -153,6 +153,7 @@ classDiagram
 - The name holds the tenant and the `source_id`, not the connector. So Kubernetes refuses a second Secret of one tenant and `source_id` in one atomic create, and the API answers 409. A create never replaces or takes over a Secret that exists.
 - The service finds the Secret of an instance by its labels and annotations, not by its name. An operator Secret keeps its name.
 - `resourceVersion` of the Secret is the instance revision and the API `ETag`.
+- A change replaces the data and the keys that the service writes. It keeps the other labels and annotations, the owner references and the finalizers of the Secret.
 
 ### 5.3 Own namespace
 
@@ -162,7 +163,7 @@ So connector Secrets live in their own namespace, `<namespace>-connector-secrets
 
 | ServiceAccount | Secrets in `connector-secrets` | Secrets in the app namespace |
 |---|---|---|
-| connectors service | list, create, update, delete | none (only the Airbyte reader Secret, as today) |
+| connectors service | get, list, create, update, delete | none (only the Airbyte reader Secret, as today) |
 | reconcile | get, list | as today |
 
 ### 5.4 Reconcile with many tenants

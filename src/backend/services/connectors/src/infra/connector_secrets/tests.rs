@@ -177,6 +177,67 @@ async fn a_secret_of_another_name_shape_is_changed_and_deleted_by_its_labels() -
 }
 
 #[tokio::test]
+async fn a_change_keeps_the_metadata_that_the_service_does_not_write() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+    let owner_references = json!([{
+        "apiVersion": "v1", "kind": "ConfigMap", "name": "example-owner",
+        "uid": "00000000-0000-4000-8000-0000000000aa"
+    }]);
+    stub.put_secret(json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-c-{owner}-github-example"),
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": owner.to_string(),
+                "insight.cyberfabric.com/managed-by": "connectors-api",
+                "example.com/team": "example-team"
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "github",
+                "insight.cyberfabric.com/source-id": "github-example",
+                "insight.cyberfabric.com/display-name": "Example",
+                "example.com/note": "example-note"
+            },
+            "ownerReferences": owner_references,
+            "finalizers": ["example.com/hold"]
+        },
+        "data": {}
+    }))
+    .await;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let stored = store.get(owner, &instance).await?.ok_or("stored")?;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let data = github_data()?;
+    let change = Write {
+        tenant: owner,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
+
+    store
+        .update(&stored.name, &change, &stored.revision)
+        .await?;
+
+    let metadata = &stub.secrets().await[0]["metadata"];
+    assert_eq!(metadata["labels"]["example.com/team"], "example-team");
+    assert_eq!(metadata["annotations"]["example.com/note"], "example-note");
+    assert_eq!(
+        metadata["annotations"]["insight.cyberfabric.com/display-name"],
+        "Renamed"
+    );
+    assert_eq!(metadata["ownerReferences"], owner_references);
+    assert_eq!(metadata["finalizers"], json!(["example.com/hold"]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_change_or_a_delete_needs_the_current_revision() -> R {
     let stub = InstanceStub::start().await?;
     let store = stub.store();
