@@ -27,7 +27,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
   - [secrets/insight-keycloak-admin.yaml](#secretsinsight-keycloak-adminyaml)
   - [secrets/insight-keycloak-config.yaml](#secretsinsight-keycloak-configyaml)
   - [The tenant realm](#the-tenant-realm)
-- [Step 3 — Create the namespace and apply the secrets](#step-3--create-the-namespace-and-apply-the-secrets)
+- [Step 3 — Create the namespaces and apply the secrets](#step-3--create-the-namespaces-and-apply-the-secrets)
 - [Step 4 — Install with Helm](#step-4--install-with-helm)
 - [Step 5 — Verify the install](#step-5--verify-the-install)
   - [Where the logs go](#where-the-logs-go)
@@ -59,7 +59,7 @@ You supply one values file, secret files, and optionally one Secret per connecto
 
 ### Cluster and CLI tools
 
-- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install.
+- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The chart creates `<namespace>-connector-secrets` itself (Step 3).
 - Helm 4 to pull and install the OCI chart.
 - `kubectl`, plus `openssl`, `uuidgen` (or `python3`) and `base64` for the commands in Steps 0–3.
 
@@ -505,7 +505,7 @@ A key that the tenant does not set keeps the install value. A tenant list replac
 
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 
-## Step 3 — Create the namespace and apply the secrets
+## Step 3 — Create the namespaces and apply the secrets
 
 ```sh
 kubectl create namespace insight
@@ -517,6 +517,8 @@ kubectl -n insight get configmap insight-keycloak-config-realms
 ```
 
 Check for six keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
+
+The chart creates the `insight-connector-secrets` namespace for the connector Secrets that the connectors service writes. Its name is the release namespace followed by `-connector-secrets`. `helm uninstall` keeps this namespace, so the connector Secrets survive a reinstall.
 
 Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconcile loop and the airbyte-sync workflows read it from Airbyte's namespace at run time — that is what `airbyte.namespace` in Step 1 is for, and the chart renders a Role/RoleBinding there granting `get` on that one Secret. A copy would freeze credentials Airbyte regenerates on reinstall.
 
