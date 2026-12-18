@@ -707,7 +707,7 @@ services:
   # insight_seed.keycloak_realm, gitignored). Gated behind
   # --profile auth-keycloak.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7
+    image: quay.io/keycloak/keycloak:26.8.3
     container_name: ${COMPOSE_PROJECT_NAME:-insight}-keycloak
     command: ["start-dev", "--import-realm", "--http-relative-path=/kc"]
     environment:
@@ -856,7 +856,7 @@ services:
     profiles: ["front-ghcr"]
     # No platform pin: the published tags are multi-arch manifests covering
     # linux/amd64 and linux/arm64, so Apple-silicon hosts pull arm64 natively.
-    image: ${FRONTEND_IMAGE:-ghcr.io/hello1101n/insight-frontend:latest}
+    image: ${FRONTEND_IMAGE:-ghcr.io/constructorfabric/insight-frontend:latest}
     container_name: ${COMPOSE_PROJECT_NAME:-insight}-front
     networks:
       insight:

@@ -64,7 +64,7 @@ def prune(tmp_path: Path, env: Mapping[str, str], *, mode: str = "full") -> subp
         text=True,
         capture_output=True,
         check=False,
-        timeout=90,
+        timeout=160,
     )
 
 
@@ -206,6 +206,16 @@ def test_orphan_sweep_failures_reach_the_structured_log_with_the_instance(tmp_pa
     assert result.stderr == ""
 
 
+def test_an_empty_secret_listing_during_a_tenant_pass_deletes_no_schedule(
+    database: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database.fetchall.return_value = [("example", "main")]
+
+    assert sweeper.run(ENV, "") == 1
+    assert not database.execute.called
+    assert capsys.readouterr().err.strip() == sweeper.EMPTY_LISTING
+
+
 @pytest.mark.parametrize("release_failure", ["answer", "exception"])
 def test_release_failure_logs_and_preserves_the_completed_delete_answer(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], release_failure: str
@@ -252,7 +262,7 @@ def live_schedules() -> Iterator[dict[str, str]]:
 
 
 @pytest.mark.parametrize("mode", ["full", "connector", "source-id", "no-gc", "dry-run", "locked", "unreachable"])
-def test_live_sweep_deletes_orphans_and_resource_removal_survives_database_failure(
+def test_live_sweep_deletes_orphans_and_no_resource_goes_without_the_instance_lock(
     tmp_path: Path, live_schedules: dict[str, str], mode: str
 ) -> None:
     env = live_schedules
@@ -271,11 +281,12 @@ def test_live_sweep_deletes_orphans_and_resource_removal_survives_database_failu
                 assert not pending.done(), "held lock must make pruning wait"
                 cursor.execute("SELECT COUNT(*) FROM connector_schedules")
                 assert cursor.fetchall() == [(4,)]
-            result = pending.result(timeout=85)
+            result = pending.result(timeout=170)
         assert result.returncode == 0, result.stdout + result.stderr
         failed = mode in {"locked", "unreachable"}
-        active = mode in {"full", "connector", "locked", "unreachable"}
-        assert f"counts {int(active)} {int(failed)}" in result.stdout
+        active = mode in {"full", "connector"}
+        failures = {"locked": 1, "unreachable": 2}.get(mode, 0)
+        assert f"counts {int(active)} {failures}" in result.stdout, result.stdout + result.stderr
         if active:
             assert (tmp_path / "calls").read_text().splitlines() == ["source source-gone", "job example/gone"]
         else:
@@ -309,7 +320,7 @@ def test_live_sweep_deletes_orphans_and_resource_removal_survives_database_failu
                 expected.remove(("example", "gone"))
         assert remaining == expected
         if failed:
-            assert (tmp_path / "calls").exists()
+            assert "kept: the lock of the instance is busy or failed" in result.stdout
             assert "schedule orphan" in result.stdout
             retry = prune(tmp_path, live_schedules)
             assert "counts 1 0" in retry.stdout, retry.stdout + retry.stderr

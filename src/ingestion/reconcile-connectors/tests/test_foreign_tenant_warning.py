@@ -96,6 +96,6 @@ def test_the_warning_names_the_tenant_of_the_cronworkflow_for_that_line_only() -
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [
         "former|WARN CronWorkflow jira-a-sync has tenant 'former', and no connector Secret names this tenant. "
-        'It continues to sync. Reconcile does not change it; see README "Tenants".',
+        'It continues to sync. This run does not change it; see README "Tenants".',
         "after=example-tenant",
     ]

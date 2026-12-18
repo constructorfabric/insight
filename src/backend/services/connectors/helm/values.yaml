@@ -6,7 +6,7 @@ cluster:
 infraFromUmbrella: false
 podAnnotations: {}
 image:
-  repository: ghcr.io/hello1101n/insight-connectors
+  repository: ghcr.io/constructorfabric/insight-connectors
   tag: ""
   pullPolicy: IfNotPresent
 service:

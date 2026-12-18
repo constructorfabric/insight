@@ -24,7 +24,7 @@ images:
     name: source-active-directory-insight
     dockerfile: ./Dockerfile
     context: .
-    image: ghcr.io/hello1101n/source-active-directory-insight:2026.12.15.10.46-1ac040e
+    image: ghcr.io/constructorfabric/source-active-directory-insight:2026.12.15.10.46-1ac040e
 connection:
   namespace: bronze_active_directory
 secret:
