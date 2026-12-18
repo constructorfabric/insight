@@ -362,7 +362,7 @@ The API sends the status as an object. Its field `state` has one of four values:
 The rules, in this order:
 
 1. **No result.** While no result event has the saved revision, the status is `checking`. After 1 hour, the status is `failing` with the reason "The connection check did not run. Insight keeps trying. If this lasts, ask your operator." The `secret-revision` label with the saved revision counts as a passed check. Reconcile writes this label only after a passed check. So the status stays correct after the TTL of the ledger deletes the result event.
-2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. Only a later passed check ends it. A pause does not show while the check of the saved revision has no passed result.
+2. **Failed check.** When the latest result for the saved revision is `connector.check_failed`, the status is `failing` with the stored reason. Only a later passed check ends it. A pause does not show while the check of the saved revision has no passed result. Reconcile suspends the sync CronWorkflow when it records a failure (section 7.1). This suspension is not a pause. It gives no `cause` and no `resume`.
 3. **Pause.** After a passed check, a pause makes the status `paused`. When more than one pause holds, `cause` is the first of this list. The admin cannot lift the first two:
    - `operator`: the operator paused the schedule, or suspended the tenant in the settings of the install. A sync CronWorkflow that is suspended with no recorded pause also gives this cause. The pause stays until the operator lifts it.
    - `upgrade`: an upgrade or a cutover paused the schedule. The pause ends without an action.

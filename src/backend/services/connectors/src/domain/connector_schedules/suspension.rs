@@ -274,4 +274,63 @@ mod tests {
         assert!(suspension.expected());
         assert!(!state.manual);
     }
+
+    #[test]
+    fn unapplied_settings_leave_the_status_to_the_check_and_offer_no_resume() {
+        use chrono::Utc;
+
+        use crate::domain::connector_status::{
+            Action, Check, Decision, Failure, Job, Status, decide,
+        };
+
+        let now = Utc::now();
+        let refused = "The connection check failed.";
+        let failing = Status::Failing {
+            reason: refused.to_owned(),
+            of: Failure::Settings,
+        };
+        for (manual, check, status, actions) in [
+            (
+                false,
+                Check::Waiting { saved_at: now },
+                Status::Checking,
+                vec![Action::Pause],
+            ),
+            (
+                false,
+                Check::Failed { reason: refused },
+                failing.clone(),
+                vec![Action::Pause],
+            ),
+            (
+                true,
+                Check::Failed { reason: refused },
+                failing,
+                vec![Action::Resume],
+            ),
+            (
+                true,
+                Check::Passed,
+                Status::Paused {
+                    cause: PauseCause::Admin,
+                },
+                vec![Action::Resume],
+            ),
+        ] {
+            let suspension = Suspension {
+                manual,
+                settings_unapplied: true,
+                ..Suspension::default()
+            };
+            let job = Job::Scheduled {
+                suspended: suspension.expected(),
+            };
+
+            assert_eq!(
+                decide(check, job, &suspension.causes(), &[], now),
+                Decision { status, actions },
+                "{suspension:?} {check:?}"
+            );
+        }
+    }
 }
