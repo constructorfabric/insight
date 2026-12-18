@@ -948,7 +948,7 @@ describe("the pane prints what it was served", () => {
 
   it("says nothing has been recorded instead of implying health", () => {
     mocks.summary.data = summary({
-      connectors: [],
+      connectors: [{ connector: "alpha", configured: true, last_sync: null }],
       history_available: false,
       checked_at: null,
     });
@@ -963,11 +963,11 @@ describe("the pane prints what it was served", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does not say nothing has been read when something has", () => {
+  it("does not date an empty list", () => {
     mocks.summary.data = summary({ connectors: [], history_available: true });
     render(<ConnectorHealthPane />);
 
-    expect(screen.getByText(/last checked/i)).toBeInTheDocument();
+    expect(screen.queryByText(/last checked/i)).not.toBeInTheDocument();
     expect(
       screen.queryByText(/nothing has been read/i)
     ).not.toBeInTheDocument();
@@ -979,12 +979,16 @@ describe("the pane prints what it was served", () => {
 
 describe("the pane dates itself", () => {
   it("reports when the mover was last read", () => {
+    mocks.summary.data = summary({ connectors: [{ connector: "alpha", configured: true, last_sync: null }] });
     render(<ConnectorHealthPane />);
     expect(screen.getByText(/last checked 1 min ago/i)).toBeInTheDocument();
   });
 
   it("announces a stopped recorder together with its consequence", () => {
-    mocks.summary.data = summary({ checked_at: "2026-01-15T04:00:00.000Z" });
+    mocks.summary.data = summary({
+      checked_at: "2026-01-15T04:00:00.000Z",
+      connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+    });
     render(<ConnectorHealthPane />);
 
     const region = screen.getByRole("status");
@@ -993,7 +997,10 @@ describe("the pane dates itself", () => {
   });
 
   it("says it cannot date the page when the two clocks disagree", () => {
-    mocks.summary.data = summary({ checked_at: "2026-01-16T00:00:00.000Z" });
+    mocks.summary.data = summary({
+      checked_at: "2026-01-16T00:00:00.000Z",
+      connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+    });
     render(<ConnectorHealthPane />);
 
     expect(screen.getByRole("status")).toHaveTextContent(/cannot tell when/i);
@@ -1007,6 +1014,15 @@ describe("a read that failed says so", () => {
     render(<ConnectorHealthPane />);
 
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Connectors" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add connector" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The list of connectors did not load.")
+    ).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: /retry|try again/i })
     );
@@ -1022,6 +1038,12 @@ describe("a read that failed says so", () => {
     expect(
       screen.queryByText(/nothing has been read/i)
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Connectors" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add connector" })
+    ).toBeInTheDocument();
   });
 
   it("keeps a failed window inside its own row", async () => {

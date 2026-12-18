@@ -1,5 +1,11 @@
 import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
-import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
+import {
+  useId,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConnectorHealth } from "@/api/connector-health-client";
@@ -73,29 +79,7 @@ export function ConnectorHealthPane() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
 
-  if (isPending)
-    return (
-      <CenteredSpinner
-        data-testid="page-manage-connector-health"
-        className="min-h-[60vh]"
-      />
-    );
-  if (isError || data === undefined || rows === undefined) {
-    return (
-      <div
-        data-testid="page-manage-connector-health"
-        className="mx-auto w-full max-w-md p-8"
-      >
-        <ComingSoon variant="card" state="error" onRetry={retry} />
-      </div>
-    );
-  }
-
-  const syncActions = data.sync_actions_available === true;
   const entries = catalog.data ?? [];
-  const entryOf = (connector: string) =>
-    entries.find((entry) => entry.name === connector);
-  const recording = describeRecording(data);
   const add = (
     <Button
       icon={<Plus />}
@@ -105,20 +89,45 @@ export function ConnectorHealthPane() {
       {t("connectors.manage.add")}
     </Button>
   );
+  const dialogs = (
+    <ConnectorDialogs dialog={dialog} catalog={entries} onChange={setDialog} />
+  );
+
+  if (isPending)
+    return (
+      <PaneShell action={add} catalogFailed={catalog.isError}>
+        <CenteredSpinner className="min-h-[40vh]" />
+        {dialogs}
+      </PaneShell>
+    );
+  if (isError || data === undefined || rows === undefined) {
+    return (
+      <PaneShell action={add} catalogFailed={catalog.isError}>
+        <ComingSoon
+          variant="card"
+          state="error"
+          label={t("connectors.load_failed")}
+          onRetry={retry}
+        />
+        {dialogs}
+      </PaneShell>
+    );
+  }
+
+  const syncActions = data.sync_actions_available === true;
+  const entryOf = (connector: string) =>
+    entries.find((entry) => entry.name === connector);
+  const recording = describeRecording(data);
   const polling = rows.some(
     (row) => row.schedule_request?.last_observation?.status === "pending"
   );
 
   return (
-    <div
-      data-testid="page-manage-connector-health"
-      className="mx-auto flex w-full max-w-[121rem] min-w-0 flex-col gap-3 p-4 md:p-6"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">
-            {t("connectors.title")}
-          </h1>
+    <PaneShell
+      action={rows.length > 0 && add}
+      catalogFailed={catalog.isError}
+      status={
+        rows.length > 0 && (
           <div
             role="status"
             aria-live="polite"
@@ -132,15 +141,9 @@ export function ConnectorHealthPane() {
             <p>{recording.label}</p>
             {recording.detail !== "" && <p>{recording.detail}</p>}
           </div>
-        </div>
-        {rows.length > 0 && add}
-      </div>
-      {catalog.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {t("connectors.manage.catalog_failed")}
-        </p>
-      )}
-
+        )
+      }
+    >
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">
           {data.schedule_read_error}
@@ -152,7 +155,7 @@ export function ConnectorHealthPane() {
         </p>
       )}
       {rows.length === 0 ? (
-        <Empty className="rounded-lg border border-dashed border-border py-10">
+        <Empty className="max-w-none">
           <EmptyHeader>
             <EmptyDescription>{t("connectors.manage.empty")}</EmptyDescription>
           </EmptyHeader>
@@ -376,11 +379,43 @@ export function ConnectorHealthPane() {
           </Table>
         </div>
       )}
-      <ConnectorDialogs
-        dialog={dialog}
-        catalog={entries}
-        onChange={setDialog}
-      />
+      {dialogs}
+    </PaneShell>
+  );
+}
+
+function PaneShell({
+  status,
+  action,
+  catalogFailed,
+  children,
+}: {
+  status?: ReactNode;
+  action: ReactNode;
+  catalogFailed: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="page-manage-connector-health"
+      className="mx-auto flex w-full max-w-[121rem] min-w-0 flex-col gap-3 p-4 md:p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {t("connectors.title")}
+          </h1>
+          {status}
+        </div>
+        {action}
+      </div>
+      {catalogFailed && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("connectors.manage.catalog_failed")}
+        </p>
+      )}
+      {children}
     </div>
   );
 }

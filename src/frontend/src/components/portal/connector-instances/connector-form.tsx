@@ -239,70 +239,75 @@ export function ConnectorForm({
           </DialogDescription>
         )}
       </DialogHeader>
-      <form
-        ref={form}
-        id={formId}
-        noValidate
-        onSubmit={submit}
-        className="max-h-[60vh] overflow-y-auto"
-      >
-        <FieldGroup>
-          <Field data-invalid={problems.display_name ? true : undefined}>
-            <FieldLabel htmlFor={`${formId}-name`}>
-              {t("connectors.manage.name")}
-              <span aria-hidden="true">*</span>
-            </FieldLabel>
-            <Input
-              id={`${formId}-name`}
-              autoFocus
-              required
-              aria-invalid={problems.display_name ? true : undefined}
-              aria-describedby={
-                changed.has("display_name") ? `${formId}-name-help` : undefined
-              }
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-            {changed.has("display_name") && (
-              <FieldDescription id={`${formId}-name-help`}>
-                {changedNote("display_name")}
-              </FieldDescription>
-            )}
-            {problems.display_name && (
-              <FieldError>{problems.display_name}</FieldError>
-            )}
-          </Field>
-          {required.map(fieldOf)}
-          {advanced.length > 0 && (
-            <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-              <CollapsibleTrigger
-                className="w-auto text-sm font-medium"
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    end={<ChevronDown aria-hidden />}
-                  />
+      {/* INVARIANT: the kit insets each direct child of DialogContent with its own padding, so the body sits in one wrapper. */}
+      <div className="flex flex-col gap-4">
+        <form
+          ref={form}
+          id={formId}
+          noValidate
+          onSubmit={submit}
+          className="max-h-[60vh] overflow-y-auto"
+        >
+          <FieldGroup>
+            <Field data-invalid={problems.display_name ? true : undefined}>
+              <FieldLabel htmlFor={`${formId}-name`}>
+                {t("connectors.manage.name")}
+                <span aria-hidden="true">*</span>
+              </FieldLabel>
+              <Input
+                id={`${formId}-name`}
+                autoFocus
+                required
+                aria-invalid={problems.display_name ? true : undefined}
+                aria-describedby={
+                  changed.has("display_name")
+                    ? `${formId}-name-help`
+                    : undefined
                 }
-              >
-                {t("connectors.manage.advanced")}
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <FieldGroup className="pt-4">
-                  {advanced.map(fieldOf)}
-                </FieldGroup>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </FieldGroup>
-      </form>
-      {message && (
-        <Alert variant="destructive">
-          <TriangleAlert />
-          <AlertDescription>{message}</AlertDescription>
-        </Alert>
-      )}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+              {changed.has("display_name") && (
+                <FieldDescription id={`${formId}-name-help`}>
+                  {changedNote("display_name")}
+                </FieldDescription>
+              )}
+              {problems.display_name && (
+                <FieldError>{problems.display_name}</FieldError>
+              )}
+            </Field>
+            {required.map(fieldOf)}
+            {advanced.length > 0 && (
+              <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+                <CollapsibleTrigger
+                  className="w-auto text-sm font-medium"
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      end={<ChevronDown aria-hidden />}
+                    />
+                  }
+                >
+                  {t("connectors.manage.advanced")}
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <FieldGroup className="pt-4">
+                    {advanced.map(fieldOf)}
+                  </FieldGroup>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </FieldGroup>
+        </form>
+        {message && (
+          <Alert variant="destructive">
+            <TriangleAlert />
+            <AlertDescription>{message}</AlertDescription>
+          </Alert>
+        )}
+      </div>
       <DialogFooter>
         <Button
           type="button"

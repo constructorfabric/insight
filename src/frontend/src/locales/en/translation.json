@@ -1105,6 +1105,7 @@
     "never_read_detail": "Sync records appear here after the first update.",
     "unreadable": "Cannot tell when the last check took place",
     "unreadable_detail": "Nothing below can be dated, so treat it as unverified.",
+    "load_failed": "The list of connectors did not load.",
     "last_checked": "Last checked {{age}}",
     "last_checked_unmeasured": "Too few reads are recorded to know how often this should happen, so nothing here says whether that is normal.",
     "last_checked_stopped": "Last checked {{age}} — recording appears to have stopped",
