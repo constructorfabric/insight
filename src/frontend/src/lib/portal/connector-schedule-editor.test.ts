@@ -107,3 +107,10 @@ it.each([
 ] satisfies [ScheduleChoice, string][])("summarizes %j", (choice, expected) => {
   expect(choiceSummary(choice)).toBe(expected);
 });
+
+it.each(HOUR_CHOICES)(
+  "offers a %s-hour step that divides the day, so a stepped cron equals its preset",
+  (hours) => {
+    expect(24 % hours, `should divide 24: ${hours}`).toBe(0);
+  },
+);
