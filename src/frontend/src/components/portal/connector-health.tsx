@@ -430,12 +430,15 @@ function NameCell({ row }: { row: ConnectorRow }) {
   return (
     <TableCell className="max-w-0 min-w-24">
       <div className="flex flex-col">
-        <span className="truncate" title={row.name}>
+        <span
+          className="line-clamp-2 break-words whitespace-normal"
+          title={row.name}
+        >
           {row.name || UNMEASURED}
         </span>
         {note && (
           <span
-            className="truncate text-xs text-muted-foreground"
+            className="line-clamp-2 text-xs whitespace-normal text-muted-foreground"
             title={
               row.instance?.read_only
                 ? t("connectors.manage.operator_managed_detail")
