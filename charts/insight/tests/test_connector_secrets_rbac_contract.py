@@ -42,7 +42,7 @@ def namespace_of(document: dict) -> str:
     return document["metadata"].get("namespace") or APP_NAMESPACE
 
 
-def secret_verbs(documents: list[dict], account: str, namespace: str) -> dict[str, set[str]]:
+def bound_rules(documents: list[dict], account: str, namespace: str) -> list[dict]:
     roles = {(namespace_of(doc), doc["metadata"]["name"]): doc for doc in documents if doc["kind"] == "Role"}
     cluster_roles = {doc["metadata"]["name"]: doc for doc in documents if doc["kind"] == "ClusterRole"}
     granted: list[dict] = []
@@ -61,9 +61,12 @@ def secret_verbs(documents: list[dict], account: str, namespace: str) -> dict[st
         role = cluster_roles.get(ref["name"]) if ref["kind"] == "ClusterRole" else roles.get((namespace, ref["name"]))
         assert role is not None, f"binding {binding['metadata']['name']} names a role the render does not hold"
         granted.extend(role.get("rules") or [])
+    return granted
 
+
+def secret_verbs(documents: list[dict], account: str, namespace: str) -> dict[str, set[str]]:
     verbs: dict[str, set[str]] = defaultdict(set)
-    for rule in granted:
+    for rule in bound_rules(documents, account, namespace):
         if not {"", "*"} & set(rule.get("apiGroups") or []) or not {"secrets", "*"} & set(rule.get("resources") or []):
             continue
         for name in rule.get("resourceNames") or [EVERY_SECRET]:
@@ -135,6 +138,39 @@ def test_every_reconcile_pod_reads_the_connector_secrets_namespace(umbrella: lis
     for container in reconcilers:
         env = {item["name"]: item.get("value") for item in container.get("env") or []}
         assert env.get("CONNECTOR_SECRETS_NAMESPACE") == SECRETS_NAMESPACE, container
+
+
+def sync_account(documents: list[dict]) -> str:
+    reconcilers = containers_running(documents, "reconcile-connectors/main.sh")
+    (account,) = {
+        item["value"]
+        for container in reconcilers
+        for item in container["env"]
+        if item["name"] == "ARGO_SERVICE_ACCOUNT"
+    }
+    return account
+
+
+def test_reconcile_runs_syncs_under_the_account_of_the_ingestion_templates(umbrella: list[dict]) -> None:
+    (pipeline,) = (
+        doc for doc in umbrella if doc["kind"] == "WorkflowTemplate" and doc["metadata"]["name"] == "ingestion-pipeline"
+    )
+
+    assert sync_account(umbrella) == pipeline["spec"]["serviceAccountName"]
+    assert sync_account(umbrella) != RECONCILE
+
+
+def test_the_sync_account_reads_no_connector_secret_and_writes_no_workflow(umbrella: list[dict]) -> None:
+    account = sync_account(umbrella)
+    workflow_verbs = {
+        verb
+        for rule in bound_rules(umbrella, account, APP_NAMESPACE)
+        if {"workflows", "cronworkflows", "*"} & set(rule.get("resources") or [])
+        for verb in rule["verbs"]
+    }
+
+    assert secret_verbs(umbrella, account, SECRETS_NAMESPACE) == {}
+    assert workflow_verbs <= {"get", "list", "watch"}
 
 
 def test_the_ci_deployer_of_the_test_stand_can_deploy_the_connector_secrets_grants() -> None:
