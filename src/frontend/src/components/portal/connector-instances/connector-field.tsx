@@ -22,7 +22,7 @@ import {
   ItemTitle,
 } from "@gears-frontx/ui-kit";
 import type { CatalogField } from "@/api/connector-instances-client";
-import { pickedDay, pickerDate } from "@/lib/alerts/moment";
+import { pickedDay, pickerDate } from "@/lib/picker-day";
 import type { FieldDraft, SecretAction } from "@/lib/portal/connector-form";
 
 type Draft<K extends FieldDraft["kind"]> = Extract<FieldDraft, { kind: K }>;
