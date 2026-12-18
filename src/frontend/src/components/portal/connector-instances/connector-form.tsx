@@ -1,4 +1,4 @@
-import { TriangleAlert } from "lucide-react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +6,9 @@ import {
   Alert,
   AlertDescription,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -18,25 +21,32 @@ import {
 } from "@gears-frontx/ui-kit";
 import type {
   CatalogEntry,
+  CatalogField,
   ConnectorInstance,
 } from "@/api/connector-instances-client";
 import {
+  asksSecretsAgain,
   createFields,
+  fieldSections,
+  holdsValue,
   initialDrafts,
   limitProblems,
-  orderedFields,
   patchFields,
-  refusalText,
+  rebaseDrafts,
   saveRefusal,
+  secretsAgainProblems,
+  shownDrafts,
+  type FieldDraft,
   type SaveRefusal,
 } from "@/lib/portal/connector-form";
 import {
+  useConnectorInstances,
   useSaveConnectorInstance,
   type InstanceWrite,
 } from "@/queries/connector-instances";
 
 import { ConnectorField } from "./connector-field";
-import { InstanceStateBadge } from "./instance-state";
+import { ConnectorStatus } from "./connector-status";
 
 export function ConnectorForm({
   entry,
@@ -52,36 +62,102 @@ export function ConnectorForm({
   const { t } = useTranslation();
   const formId = useId();
   const save = useSaveConnectorInstance();
-  const [initial] = useState(() => initialDrafts(entry, instance));
-  const [drafts, setDrafts] = useState(initial);
+  const instances = useConnectorInstances();
+  const [base, setBase] = useState(() => ({
+    instance,
+    initial: initialDrafts(entry, instance),
+  }));
+  const [drafts, setDrafts] = useState(base.initial);
   const [name, setName] = useState(instance?.display_name ?? "");
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null);
+  const { required, advanced } = fieldSections(entry);
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    advanced.some((field) => holdsValue(field, base.initial[field.key]))
+  );
+  const again =
+    base.instance !== undefined &&
+    asksSecretsAgain(entry, base.initial, drafts);
+  const shown = again ? shownDrafts(entry, base.initial, drafts) : drafts;
+  const reentered = (field: CatalogField) => {
+    const opened = base.initial[field.key];
+    return again && opened.kind === "secret" && opened.set;
+  };
   const problems = refusal?.kind === "fields" ? refusal.problems : {};
-  const general = refusal && refusalText(t, refusal);
-  const bundledLines = entry.bundled_connectors
-    .map((bundled) =>
-      t(`connectors.manage.bundled.${bundled}`, { defaultValue: "" })
+  const message =
+    refusal?.kind === "message"
+      ? refusal.text
+      : refusal?.kind === "stale"
+        ? t("connectors.manage.stale")
+        : null;
+  const includes = entry.bundled_connectors.map(({ title }) => title);
+
+  function change(key: string, next: FieldDraft) {
+    setDrafts((current) => {
+      const before = current[key];
+      return {
+        ...current,
+        [key]:
+          next.kind === "secret" && before.kind === "secret"
+            ? { ...next, set: before.set }
+            : next,
+      };
+    });
+  }
+
+  function refuse(next: SaveRefusal) {
+    setRefusal(next);
+    if (
+      next.kind === "fields" &&
+      advanced.some((field) => field.key in next.problems)
     )
-    .filter((line) => line !== "");
+      setAdvancedOpen(true);
+  }
+
+  async function reload() {
+    const { data, isError } = await instances.refetch();
+    if (isError) {
+      refuse(saveRefusal(t, null, new Set()));
+      return;
+    }
+    const latest = data?.find(
+      (row) =>
+        row.connector === base.instance?.connector &&
+        row.source_id === base.instance.source_id
+    );
+    if (!latest) {
+      refuse({ kind: "message", text: t("connectors.manage.errors.removed") });
+      return;
+    }
+    const latestDrafts = initialDrafts(entry, latest);
+    setDrafts(rebaseDrafts(base.initial, drafts, latestDrafts));
+    if (name === base.instance?.display_name) setName(latest.display_name);
+    setBase({ instance: latest, initial: latestDrafts });
+    refuse({ kind: "stale" });
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const limits = limitProblems(t, entry, drafts);
-    if (Object.keys(limits).length > 0) {
-      setRefusal({ kind: "fields", problems: limits });
+    const local = {
+      ...limitProblems(t, entry, shown),
+      ...(base.instance
+        ? secretsAgainProblems(t, entry, base.initial, drafts)
+        : {}),
+    };
+    if (Object.keys(local).length > 0) {
+      refuse({ kind: "fields", problems: local });
       return;
     }
     setRefusal(null);
     const displayName = name.trim();
-    const write: InstanceWrite = instance
+    const write: InstanceWrite = base.instance
       ? {
           kind: "change",
-          instance,
+          instance: base.instance,
           body: {
-            ...(displayName === instance.display_name
+            ...(displayName === base.instance.display_name
               ? {}
               : { display_name: displayName }),
-            fields: patchFields(entry, initial, drafts),
+            fields: patchFields(entry, base.initial, drafts),
           },
         }
       : {
@@ -98,25 +174,43 @@ export function ConnectorForm({
     ]);
     save.mutate(write, {
       onSuccess: onSaved,
-      onError: (error) => setRefusal(saveRefusal(error, keys)),
+      onError: (error) => {
+        const next = saveRefusal(t, error, keys);
+        if (next.kind === "stale") void reload();
+        else refuse(next);
+      },
     });
   }
+
+  const fieldOf = (field: CatalogField) => (
+    <ConnectorField
+      key={field.key}
+      field={field}
+      draft={shown[field.key]}
+      required={field.required || reentered(field)}
+      note={reentered(field) ? t("connectors.manage.enter_again") : undefined}
+      problem={problems[field.key]}
+      onChange={(next) => change(field.key, next)}
+    />
+  );
 
   return (
     <>
       <DialogHeader>
         <DialogTitle>
-          {instance
+          {base.instance
             ? t("connectors.manage.edit_title", {
                 connector: entry.title,
-                name: instance.display_name,
+                name: base.instance.display_name,
               })
             : t("connectors.manage.add_title", { connector: entry.title })}
         </DialogTitle>
-        {instance && <InstanceStateBadge instance={instance} />}
-        {bundledLines.map((line) => (
-          <DialogDescription key={line}>{line}</DialogDescription>
-        ))}
+        {base.instance && <ConnectorStatus status={base.instance.status} />}
+        {includes.length > 0 && (
+          <DialogDescription>
+            {t("connectors.manage.includes", { titles: includes.join(", ") })}
+          </DialogDescription>
+        )}
       </DialogHeader>
       <form
         id={formId}
@@ -142,23 +236,32 @@ export function ConnectorForm({
               <FieldError>{problems.display_name}</FieldError>
             )}
           </Field>
-          {orderedFields(entry).map((field) => (
-            <ConnectorField
-              key={field.key}
-              field={field}
-              draft={drafts[field.key]}
-              problem={problems[field.key]}
-              onChange={(next) =>
-                setDrafts((current) => ({ ...current, [field.key]: next }))
-              }
-            />
-          ))}
+          {required.map(fieldOf)}
+          {advanced.length > 0 && (
+            <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+              <CollapsibleTrigger
+                type="button"
+                className="group inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-sm text-sm font-medium focus-visible:outline-2"
+              >
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-4 shrink-0 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                />
+                {t("connectors.manage.advanced")}
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <FieldGroup className="pt-4">
+                  {advanced.map(fieldOf)}
+                </FieldGroup>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
         </FieldGroup>
       </form>
-      {general && (
+      {message && (
         <Alert variant="destructive">
           <TriangleAlert />
-          <AlertDescription>{general}</AlertDescription>
+          <AlertDescription>{message}</AlertDescription>
         </Alert>
       )}
       <DialogFooter>

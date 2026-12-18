@@ -1080,8 +1080,8 @@
   },
   "connectors": {
     "connector": "Connector",
-    "instance": "Instance",
-    "state": "State",
+    "instance": "Name",
+    "state": "Status",
     "last_sync_started": "Last sync started (UTC)",
     "duration": "Duration",
     "records_reported": "Records reported",
@@ -1305,8 +1305,6 @@
     },
     "title": "Connectors",
     "no_next_run": "No next run: the recorded expressions never run.",
-    "empty_never_read": "No connector has been recorded yet. This page reports what has been read from the data mover, and nothing has been read.",
-    "empty_recorded": "The data mover was read and reported no connector. Nothing here says a connector is missing — only that none was recorded.",
     "history": {
       "succeeded_share": "{{percent}}% succeeded",
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",
@@ -1392,7 +1390,6 @@
       }
     },
     "manage": {
-      "title": "Connections",
       "add": "Add connector",
       "pick_title": "Add connector",
       "pick_description": "Pick the source to connect.",
@@ -1420,28 +1417,14 @@
         "too_many_other": "Enter {{count}} items or fewer.",
         "pattern": "Enter a value in the form that the connector accepts."
       },
-      "fix": "Fix",
       "remove": "Remove",
       "remove_title": "Remove {{connector}} · {{name}}?",
       "remove_description": "Syncs stop. The data already loaded stays.",
-      "operator_managed": "Your operator manages it",
+      "operator_managed": "Managed by your operator",
       "saved": "Saved. Not confirmed yet.",
       "saved_detail": "The connection check runs now.",
-      "stale": "Someone changed this connector after you opened it. Close it and open it again.",
-      "failed": "Could not save. Try again.",
-      "remove_failed": "Could not remove. Try again.",
       "catalog_failed": "Could not load the connectors you can add.",
-      "list_failed": "Could not load your connectors.",
-      "empty": "No connectors yet.",
-      "state": {
-        "pending": "Checking",
-        "configured": "Working",
-        "failing": "Failing"
-      },
-      "bundled": {
-        "github-directory": "Also brings in the people of these organizations.",
-        "zoom-joined": "Also brings in the meetings that people join in other Zoom accounts."
-      },
+      "empty": "No connectors yet. Add one to start loading data.",
       "areas": {
         "ai": "AI tools",
         "collaboration": "Collaboration",
@@ -1454,6 +1437,36 @@
         "task-tracking": "Task tracking",
         "testing": "Testing",
         "wiki": "Wiki"
+      },
+      "operator_managed_detail": "Only your operator can change or remove it.",
+      "included_with": "Included with {{name}}",
+      "includes": "Also adds {{titles}}, with its own status and syncs.",
+      "advanced": "Advanced settings",
+      "enter_again": "Enter it again. The address or account changed.",
+      "stale": "Someone else changed this connector. The form now shows their version with your changes. Check it and save again.",
+      "more": "More actions for {{name}}",
+      "errors": {
+        "failed": "Could not save. Try again.",
+        "remove_failed": "Could not remove. Try again.",
+        "reload": "Reload the page and try again.",
+        "unavailable": "Connector changes are not available now. Try again in a few minutes.",
+        "limit": "This organization has 20 connectors, the most it can have. Remove one to add another.",
+        "read_only": "Your operator manages this connector. Ask them to change it.",
+        "name_in_use": "Another connector uses this name. Choose another name.",
+        "removed": "Someone removed this connector. Close this form.",
+        "pause_failed": "Could not change the schedule. Try again.",
+        "remove_stale": "Someone else changed this connector. Close this and try again."
+      }
+    },
+    "status": {
+      "checking": "Checking",
+      "working": "Working",
+      "failing": "Failing",
+      "paused": "Paused",
+      "cause": {
+        "operator": "Paused by your operator.",
+        "upgrade": "Paused during an upgrade. It resumes by itself.",
+        "admin": "Paused by an admin."
       }
     }
   },

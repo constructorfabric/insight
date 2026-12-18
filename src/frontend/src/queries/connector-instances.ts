@@ -23,6 +23,7 @@ import { useAuth } from "@/auth/use-auth";
 
 const CHECKING_POLL_MS = 5_000;
 const SAVE_KEY = ["connector-instance-save"] as const;
+export const INSTANCES_KEY = ["connector-instances"] as const;
 
 export type InstanceWrite =
   | { kind: "create"; body: CreateInstanceBody }
@@ -34,7 +35,10 @@ function useScope() {
 }
 
 const instancesKey = (scope: string | null) =>
-  ["connector-instances", scope] as const;
+  [...INSTANCES_KEY, scope] as const;
+
+const sameInstance = (left: InstanceRef, right: InstanceRef) =>
+  left.connector === right.connector && left.source_id === right.source_id;
 
 export function useConnectorCatalog(): UseQueryResult<CatalogEntry[]> {
   const scope = useScope();
@@ -51,20 +55,15 @@ export function useConnectorInstances(): UseQueryResult<ConnectorInstance[]> {
     queryKey: instancesKey(scope),
     queryFn: listConnectorInstances,
     refetchInterval: (query) =>
-      query.state.data?.some((instance) => instance.state === "pending")
+      query.state.data?.some((instance) => instance.status.state === "checking")
         ? CHECKING_POLL_MS
         : false,
   });
 }
 
-function useInvalidateInstances() {
-  const client = useQueryClient();
-  const scope = useScope();
-  return () => client.invalidateQueries({ queryKey: instancesKey(scope) });
-}
-
 export function useSaveConnectorInstance() {
-  const invalidate = useInvalidateInstances();
+  const client = useQueryClient();
+  const key = instancesKey(useScope());
   return useMutation({
     mutationKey: SAVE_KEY,
     mutationFn: (write: InstanceWrite) =>
@@ -72,7 +71,13 @@ export function useSaveConnectorInstance() {
         ? createConnectorInstance(write.body)
         : patchConnectorInstance(write.instance, write.body),
     gcTime: 0,
-    onSettled: invalidate,
+    onSuccess: (saved) =>
+      client.setQueryData<ConnectorInstance[]>(key, (list) =>
+        list?.some((row) => sameInstance(row, saved))
+          ? list.map((row) => (sameInstance(row, saved) ? saved : row))
+          : [...(list ?? []), saved]
+      ),
+    onSettled: () => void client.invalidateQueries({ queryKey: key }),
   });
 }
 
@@ -81,9 +86,14 @@ export function useConnectorInstanceSaving(): boolean {
 }
 
 export function useRemoveConnectorInstance() {
-  const invalidate = useInvalidateInstances();
+  const client = useQueryClient();
+  const key = instancesKey(useScope());
   return useMutation({
     mutationFn: deleteConnectorInstance,
-    onSettled: invalidate,
+    onSuccess: (_, removed) =>
+      client.setQueryData<ConnectorInstance[]>(key, (list) =>
+        list?.filter((row) => !sameInstance(row, removed))
+      ),
+    onSettled: () => void client.invalidateQueries({ queryKey: key }),
   });
 }

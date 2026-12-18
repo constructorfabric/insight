@@ -47,6 +47,13 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
+vi.mock("@/components/portal/connector-instances", () => ({
+  ConnectorDialogs: () => null,
+}));
+vi.mock("@/components/portal/connector-instances/row-menu", () => ({
+  ConnectorRowMenu: () => null,
+}));
 vi.mock("@/queries/connector-schedule-author", () => ({
   useConnectorScheduleAuthor: (personId: string | undefined) =>
     personId === "00000000-0000-4000-8000-000000000001"
@@ -628,12 +635,13 @@ describe("the pane prints what it was served", () => {
       .map((cell) => cell.textContent);
     expect(headings).toEqual([
       "Connector",
-      "Instance",
+      "Name",
       "Next sync",
-      "State",
+      "Status",
       "Last sync started (UTC)",
       "Duration",
       "Records reported",
+      "Actions",
     ]);
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
     const trigger = within(cell).getByRole("button");
@@ -732,7 +740,7 @@ describe("the pane prints what it was served", () => {
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
   });
 
-  it("prints an unrecorded schedule as unknown and spans all seven columns when expanded", async () => {
+  it("prints an unrecorded schedule as unknown and spans all eight columns when expanded", async () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -754,7 +762,7 @@ describe("the pane prints what it was served", () => {
     await userEvent.click(rowFor("example-tracker"));
     expect(
       screen.getByText(/no sync has been recorded/i).closest("td")
-    ).toHaveAttribute("colspan", "7");
+    ).toHaveAttribute("colspan", "8");
   });
 
   it("keeps the served order rather than sorting again", () => {
@@ -956,6 +964,7 @@ describe("the pane prints what it was served", () => {
           tenant_id: "acme",
           source_id: "main",
           configured: true,
+          status: { state: "working" },
           schedule: {
             suspended: false,
             crons: ["0 * * * *"],
@@ -1059,7 +1068,9 @@ describe("the pane prints what it was served", () => {
     expect(
       screen.queryByText(/nothing has been read/i)
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/reported no connector/i)).toBeInTheDocument();
+    expect(
+      screen.getByText("No connectors yet. Add one to start loading data.")
+    ).toBeInTheDocument();
   });
 });
 
@@ -2583,12 +2594,6 @@ describe("connector workflow runs", () => {
   it.each([
     { status: "loading", finished_at: null, checked_at: NOW, label: "Bronze" },
     { status: "failed", finished_at: NOW, checked_at: null, label: "Failed" },
-    {
-      status: "failed",
-      finished_at: NOW,
-      checked_at: NOW,
-      label: "no longer configured",
-    },
   ])(
     "shows $label for a managed row missing from inventory",
     ({ status, finished_at, checked_at, label }) => {

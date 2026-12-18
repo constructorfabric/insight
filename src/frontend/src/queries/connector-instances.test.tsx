@@ -64,7 +64,17 @@ function useList() {
 }
 
 const stateOf = (rows: ConnectorInstance[] | undefined, sourceId: string) =>
-  rows?.find((row) => row.source_id === sourceId)?.state;
+  rows?.find((row) => row.source_id === sourceId)?.status.state;
+
+const GITHUB = {
+  connector: "github",
+  display_name: "Example Lab",
+  fields: {
+    github_token: "example-token",
+    github_organizations: ["example-org"],
+    github_start_date: "2026-01-01",
+  },
+};
 
 describe("connector instance hooks", () => {
   it("read the catalog", async () => {
@@ -79,9 +89,13 @@ describe("connector instance hooks", () => {
   it("read the states again by themselves while a row is checking", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.list.data).toBeDefined());
+    await act(() =>
+      result.current.save.mutateAsync({ kind: "create", body: GITHUB })
+    );
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-corp")).toBe(
-        "pending"
+      expect(stateOf(result.current.list.data, "github-example-lab")).toBe(
+        "checking"
       )
     );
 
@@ -89,8 +103,8 @@ describe("connector instance hooks", () => {
     await act(() => vi.advanceTimersByTimeAsync(6_000));
 
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "github-example-corp")).toBe(
-        "configured"
+      expect(stateOf(result.current.list.data, "github-example-lab")).toBe(
+        "working"
       )
     );
   });
@@ -103,7 +117,6 @@ describe("connector instance hooks", () => {
         reads += 1;
       })
     );
-    mocks.finishChecks();
     const { result } = renderHook(() => useConnectorInstances(), {
       wrapper: wrapper(),
     });
@@ -114,27 +127,20 @@ describe("connector instance hooks", () => {
     expect(reads).toBe(1);
   });
 
-  it("show a new instance as checking once it is saved", async () => {
+  it("show a new instance as checking at once, before the list is read again", async () => {
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.list.data).toBeDefined());
+    server.use(
+      http.get(`${CONNECTORS_BASE}/connectors`, () => new Promise(() => {}))
+    );
 
     await act(() =>
-      result.current.save.mutateAsync({
-        kind: "create",
-        body: {
-          connector: "mock",
-          display_name: "Example Lab",
-          fields: {
-            api_token: "example-token",
-            base_url: "https://mock.example.com",
-          },
-        },
-      })
+      result.current.save.mutateAsync({ kind: "create", body: GITHUB })
     );
 
     await waitFor(() =>
-      expect(stateOf(result.current.list.data, "mock-example-lab")).toBe(
-        "pending"
+      expect(stateOf(result.current.list.data, "github-example-lab")).toBe(
+        "checking"
       )
     );
   });
@@ -143,9 +149,9 @@ describe("connector instance hooks", () => {
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.list.data).toBeDefined());
     const jira = result.current.list.data?.find(
-      (row) => row.connector === "jira"
+      (row) => row.source_id === "github-example-corp"
     );
-    if (!jira) throw new Error("no jira row");
+    if (!jira) throw new Error("no github row");
 
     await act(() =>
       result.current.save.mutateAsync({
@@ -157,10 +163,12 @@ describe("connector instance hooks", () => {
 
     await waitFor(() =>
       expect(
-        result.current.list.data?.find((row) => row.connector === "jira")
+        result.current.list.data?.find(
+          (row) => row.source_id === "github-example-corp"
+        )
       ).toMatchObject({
         display_name: "Example Tracker",
-        state: "pending",
+        status: { state: "checking" },
       })
     );
   });
@@ -172,17 +180,7 @@ describe("connector instance hooks", () => {
     });
 
     await act(() =>
-      result.current.mutateAsync({
-        kind: "create",
-        body: {
-          connector: "mock",
-          display_name: "Example Lab",
-          fields: {
-            api_token: "example-token",
-            base_url: "https://mock.example.com",
-          },
-        },
-      })
+      result.current.mutateAsync({ kind: "create", body: GITHUB })
     );
     unmount();
 
@@ -193,15 +191,17 @@ describe("connector instance hooks", () => {
     const { result } = renderHook(() => useList(), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.list.data).toBeDefined());
     const jira = result.current.list.data?.find(
-      (row) => row.connector === "jira"
+      (row) => row.source_id === "github-example-corp"
     );
-    if (!jira) throw new Error("no jira row");
+    if (!jira) throw new Error("no github row");
 
     await act(() => result.current.remove.mutateAsync(jira));
 
     await waitFor(() =>
       expect(
-        result.current.list.data?.some((row) => row.connector === "jira")
+        result.current.list.data?.some(
+          (row) => row.source_id === "github-example-corp"
+        )
       ).toBe(false)
     );
   });

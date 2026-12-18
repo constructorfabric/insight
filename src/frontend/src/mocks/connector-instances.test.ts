@@ -78,19 +78,20 @@ describe("connector instance mocks", () => {
     }
   });
 
-  it("list one instance in each state, an operator instance among them", async () => {
+  it("seed a working, an operator-paused and a read-only operator connector", async () => {
     const instances = await listConnectorInstances();
 
-    expect(new Set(instances.map((i) => i.state))).toEqual(
-      new Set(["pending", "configured", "failing"])
-    );
-    expect(instances.find((i) => i.state === "failing")?.reason).toBeTruthy();
     expect(
-      instances.some((i) => i.managed_by === "operator" && i.read_only)
-    ).toBe(true);
+      instances.map((i) => [i.display_name, i.status, i.actions, i.read_only])
+    ).toEqual([
+      ["Example Corp", { state: "working" }, ["sync_now", "pause"], false],
+      ["Example Shared", { state: "working" }, ["sync_now", "pause"], false],
+      ["Example Ops", { state: "paused", cause: "operator" }, ["pause"], false],
+      ["main", { state: "working" }, ["sync_now", "pause"], true],
+    ]);
   });
 
-  it("create a pending instance and show it in the list", async () => {
+  it("create a checking instance with no actions and show it in the list", async () => {
     const created = await createConnectorInstance({
       connector: "github",
       display_name: "Example Lab",
@@ -100,8 +101,8 @@ describe("connector instance mocks", () => {
     expect(created).toMatchObject({
       connector: "github",
       source_id: "github-example-lab",
-      state: "pending",
-      bundled: ["github-directory"],
+      status: { state: "checking" },
+      actions: [],
       secret_fields: { github_token: { set: true } },
     });
     expect(created.fields).not.toHaveProperty("github_token");
@@ -126,15 +127,30 @@ describe("connector instance mocks", () => {
     });
   });
 
-  it("refuse a second instance with the same name", async () => {
-    const body = {
-      connector: "github",
-      display_name: "Example Lab",
-      fields: GITHUB_FIELDS,
-    };
-    await createConnectorInstance(body);
+  it.each([
+    {
+      rule: "a second instance with the same name",
+      name: "Example Corp",
+      code: "SOURCE_ID_IN_USE",
+    },
+    {
+      rule: "an instance past the limit",
+      name: "Over limit",
+      code: "INSTANCE_LIMIT",
+    },
+  ])("refuse $rule with its code", async ({ name, code }) => {
+    const error = await refusal(
+      createConnectorInstance({
+        connector: "github",
+        display_name: name,
+        fields: GITHUB_FIELDS,
+      })
+    );
 
-    expect((await refusal(createConnectorInstance(body))).status).toBe(409);
+    expect(error.status).toBe(409);
+    expect(error.body).toMatchObject({
+      context: { violations: [{ type: code }] },
+    });
   });
 
   it("refuse a change made against an old revision", async () => {
@@ -148,6 +164,26 @@ describe("connector instance mocks", () => {
     expect(error.status).toBe(412);
   });
 
+  it("let another admin change the shared instance first, once", async () => {
+    const shared = (await listConnectorInstances()).find(
+      (i) => i.display_name === "Example Shared"
+    );
+    if (!shared) throw new Error("no shared instance");
+
+    expect(
+      (await refusal(patchConnectorInstance(shared, { display_name: "Mine" })))
+        .status
+    ).toBe(412);
+    const latest = (await listConnectorInstances()).find(
+      (i) => i.source_id === shared.source_id
+    );
+    if (!latest) throw new Error("no shared instance");
+    expect(latest.fields.jira_email).toBe("other-admin@example.com");
+    await expect(
+      patchConnectorInstance(latest, { display_name: "Mine" })
+    ).resolves.toMatchObject({ display_name: "Mine" });
+  });
+
   it("refuse a change to an operator instance", async () => {
     const operator = (await listConnectorInstances()).find((i) => i.read_only);
     if (!operator) throw new Error("no operator instance");
@@ -158,7 +194,36 @@ describe("connector instance mocks", () => {
     expect(error.status).toBe(409);
   });
 
-  it("apply a merge patch: keep an absent secret, clear a null one, and start a new check", async () => {
+  it("refuse a changed address that does not send the saved secret again", async () => {
+    const created = await createConnectorInstance({
+      connector: "jira",
+      display_name: "Example Tracker",
+      fields: {
+        jira_instance_url: "https://tracker.example.com",
+        jira_email: "admin@example.com",
+        jira_api_token: "example-token",
+      },
+    });
+
+    const error = await refusal(
+      patchConnectorInstance(created, {
+        fields: { jira_instance_url: "https://other.example.com" },
+      })
+    );
+    expect(error.body).toMatchObject({
+      context: { field_violations: [{ field: "jira_api_token" }] },
+    });
+    await expect(
+      patchConnectorInstance(created, {
+        fields: {
+          jira_instance_url: "https://other.example.com",
+          jira_api_token: "example-token",
+        },
+      })
+    ).resolves.toMatchObject({ status: { state: "checking" } });
+  });
+
+  it("apply a merge patch: keep an absent secret, clear a null field, and start a new check", async () => {
     const created = await createConnectorInstance({
       connector: "jira",
       display_name: "Example Tracker",
@@ -177,7 +242,7 @@ describe("connector instance mocks", () => {
       },
     });
 
-    expect(changed.state).toBe("pending");
+    expect(changed.status).toEqual({ state: "checking" });
     expect(changed.revision).not.toBe(created.revision);
     expect(changed.secret_fields.jira_api_token).toEqual({ set: true });
     expect(changed.fields).toEqual({
@@ -195,30 +260,43 @@ describe("connector instance mocks", () => {
     expect(await listConnectorInstances()).not.toContainEqual(instance);
   });
 
-  it("settle a pending instance after its check: working, or failing when the token says so", async () => {
-    const ok = await createConnectorInstance({
-      connector: "mock",
-      display_name: "Example Good",
-      fields: {
-        api_token: "example-token",
-        base_url: "https://mock.example.com",
-      },
-    });
-    const bad = await createConnectorInstance({
-      connector: "mock",
-      display_name: "Example Bad",
-      fields: { api_token: "wrong", base_url: "https://mock.example.com" },
-    });
+  it("settle a check: working with actions, or failing with a reason when a secret holds the word bad", async () => {
+    const add = (display_name: string, github_token: string) =>
+      createConnectorInstance({
+        connector: "github",
+        display_name,
+        fields: { ...GITHUB_FIELDS, github_token },
+      });
+    const ok = await add("Example Good", "example-token");
+    const bad = await add("Example Bad", "bad-token");
 
     mocks.finishChecks();
     const states = await listConnectorInstances();
 
-    expect(states.find((i) => i.source_id === ok.source_id)?.state).toBe(
-      "configured"
-    );
-    expect(states.find((i) => i.source_id === bad.source_id)).toMatchObject({
-      state: "failing",
-      reason: expect.any(String),
+    expect(states.find((i) => i.source_id === ok.source_id)).toMatchObject({
+      status: { state: "working" },
+      actions: ["sync_now", "pause"],
     });
+    expect(states.find((i) => i.source_id === bad.source_id)).toMatchObject({
+      status: { state: "failing", reason: "GitHub refused the credentials." },
+      actions: [],
+    });
+  });
+
+  it("give a bundled connector its own connection with its own pause", async () => {
+    const paused = new Set(["zoom-joined/main"]);
+    mocks = createConnectorInstanceMocks((connector, sourceId) =>
+      paused.has(`${connector}/${sourceId}`)
+    );
+
+    expect(
+      mocks
+        .connections()
+        .filter((c) => c.sourceId === "main")
+        .map((c) => [c.connector, c.status, c.actions])
+    ).toEqual([
+      ["zoom", { state: "working" }, ["sync_now", "pause"]],
+      ["zoom-joined", { state: "paused", cause: "admin" }, ["resume"]],
+    ]);
   });
 });

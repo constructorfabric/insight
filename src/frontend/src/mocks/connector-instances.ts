@@ -1,6 +1,10 @@
 import { http, HttpResponse } from "msw";
 
 import type {
+  ConnectorAction,
+  InstanceStatus,
+} from "@/api/connector-health-client";
+import type {
   CatalogEntry,
   ConnectorInstance,
   CreateInstanceBody,
@@ -12,30 +16,66 @@ import { MOCK_CATALOG } from "./connector-catalog";
 
 const INSTANCES = `${CONNECTORS_BASE}/connectors`;
 const INSTANCE = `${INSTANCES}/:connector/:sourceId`;
-const CHECK_MS = 8_000;
+const CHECK_MS = 4_000;
 const INSTANCE_LIMIT = 20;
-const FAILING_TOKEN = "wrong";
+const REFUSED_SECRET = "bad";
+const OVER_LIMIT_NAME = "over limit";
+const SEND_AGAIN =
+  "Enter this value again. A changed destination does not get a saved secret value.";
+
+type Check =
+  | { kind: "checking"; dueAt: number }
+  | { kind: "passed" }
+  | { kind: "failed"; reason: string };
 
 interface Stored {
-  instance: ConnectorInstance;
+  instance: Omit<ConnectorInstance, "status" | "actions">;
   secrets: Record<string, string>;
-  checkDueAt: number;
+  check: Check;
+  provisioned: boolean;
+  operatorPause: boolean;
+  changedByOtherAdmin?: Record<string, JsonValue>;
+}
+
+export interface MockConnection {
+  connector: string;
+  sourceId: string;
+  cron: string;
+  status: InstanceStatus;
+  actions: ConnectorAction[];
 }
 
 type Violation = { field: string; description: string };
 
-function problem(status: number, detail: string, violations: Violation[] = []) {
+function problem(
+  status: number,
+  detail: string,
+  context: Record<string, unknown> = {}
+) {
   return HttpResponse.json(
     {
       type: "urn:example:connector-instance-error",
       title: "Connector instance request refused",
       detail,
       status,
-      context: { field_violations: violations },
+      context,
     },
     { status, headers: { "Content-Type": "application/problem+json" } }
   );
 }
+
+const fieldProblem = (violations: Violation[]) =>
+  problem(400, "Some fields need a change.", {
+    field_violations: violations.map((violation) => ({
+      ...violation,
+      reason: "INVALID",
+    })),
+  });
+
+const conflict = (status: number, code: string, description: string) =>
+  problem(status, description, {
+    violations: [{ type: code, subject: "connector instance", description }],
+  });
 
 function slug(text: string): string {
   return text
@@ -53,15 +93,6 @@ function isEmpty(value: JsonValue | undefined): boolean {
   );
 }
 
-function reconcileReadsAsListOrObject(text: string): boolean {
-  try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null;
-  } catch {
-    return false;
-  }
-}
-
 function typeProblem(
   field: CatalogEntry["fields"][number],
   value: JsonValue
@@ -69,8 +100,6 @@ function typeProblem(
   switch (field.type) {
     case "string":
       if (typeof value !== "string") return "Enter text.";
-      if (reconcileReadsAsListOrObject(value))
-        return "Enter text that is not a JSON list or object.";
       if (field.format === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(value))
         return "Enter a date.";
       if (field.network === "url" && !value.startsWith("https://"))
@@ -108,6 +137,24 @@ function validate(
   return [...unknown, ...invalid];
 }
 
+function sendAgain(
+  entry: CatalogEntry,
+  stored: Record<string, JsonValue>,
+  patch: Record<string, JsonValue | null>
+): Violation[] {
+  const moved = entry.fields.some(
+    (field) =>
+      (field.network != null || field.credential_route) &&
+      field.key in patch &&
+      JSON.stringify(patch[field.key]) !==
+        JSON.stringify(stored[field.key] ?? null)
+  );
+  if (!moved) return [];
+  return entry.fields
+    .filter((field) => field.secret && !(field.key in patch))
+    .map((field) => ({ field: field.key, description: SEND_AGAIN }));
+}
+
 function split(entry: CatalogEntry, fields: Record<string, JsonValue>) {
   const plain: Record<string, JsonValue> = {};
   const secrets: Record<string, string> = {};
@@ -128,128 +175,180 @@ function secretFields(entry: CatalogEntry, secrets: Record<string, string>) {
   );
 }
 
-function seed(now: number): Stored[] {
-  const at = new Date(now - 3 * 86_400_000).toISOString();
-  const base = {
-    reason: null,
+function seed(): Stored[] {
+  const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const instance = (
+    rest: Pick<
+      ConnectorInstance,
+      "connector" | "source_id" | "display_name" | "fields" | "secret_fields"
+    > &
+      Partial<ConnectorInstance>
+  ): Stored["instance"] => ({
+    managed_by: "connectors-api",
+    read_only: false,
+    revision: "101",
+    bundled: [],
     created_by: "admin@example.com",
     created_at: at,
     updated_by: "admin@example.com",
     updated_at: at,
-  };
+    ...rest,
+  });
+  const working = { check: { kind: "passed" }, provisioned: true } as const;
   return [
     {
-      instance: {
-        ...base,
+      ...working,
+      operatorPause: false,
+      instance: instance({
         connector: "github",
         source_id: "github-example-corp",
         display_name: "Example Corp",
-        managed_by: "connectors-api",
-        read_only: false,
-        revision: "101",
         fields: {
           github_organizations: ["example-org"],
           github_start_date: "2026-01-01",
         },
         secret_fields: { github_token: { set: true } },
-        bundled: ["github-directory"],
-        state: "pending",
-      },
+      }),
       secrets: { github_token: "example-token" },
-      checkDueAt: now + CHECK_MS,
     },
     {
-      instance: {
-        ...base,
+      ...working,
+      operatorPause: false,
+      changedByOtherAdmin: { jira_email: "other-admin@example.com" },
+      instance: instance({
         connector: "jira",
-        source_id: "jira-example-corp",
-        display_name: "Example Corp",
-        managed_by: "connectors-api",
-        read_only: false,
+        source_id: "jira-example-shared",
+        display_name: "Example Shared",
         revision: "102",
         fields: {
           jira_instance_url: "https://tracker.example.com",
           jira_email: "admin@example.com",
         },
         secret_fields: { jira_api_token: { set: true } },
-        bundled: [],
-        state: "configured",
-      },
+      }),
       secrets: { jira_api_token: "example-token" },
-      checkDueAt: now,
     },
     {
-      instance: {
-        ...base,
-        connector: "github",
-        source_id: "github-example-ops",
+      ...working,
+      operatorPause: true,
+      instance: instance({
+        connector: "jira",
+        source_id: "jira-example-ops",
         display_name: "Example Ops",
-        managed_by: "connectors-api",
-        read_only: false,
         revision: "103",
         fields: {
-          github_organizations: ["example-ops"],
-          github_start_date: "2026-01-01",
+          jira_instance_url: "https://ops.example.com",
+          jira_email: "ops@example.com",
         },
-        secret_fields: { github_token: { set: true } },
-        bundled: ["github-directory"],
-        state: "failing",
-        reason: "GitHub refused the token.",
-      },
-      secrets: { github_token: FAILING_TOKEN },
-      checkDueAt: now,
+        secret_fields: { jira_api_token: { set: true } },
+      }),
+      secrets: { jira_api_token: "example-token" },
     },
     {
-      instance: {
-        ...base,
+      ...working,
+      operatorPause: false,
+      instance: instance({
         connector: "zoom",
         source_id: "main",
         display_name: "main",
         managed_by: "operator",
         read_only: true,
         revision: null,
+        bundled: ["zoom-joined"],
         fields: {
           zoom_account_id: "example-account",
           zoom_client_id: "example-client",
         },
         secret_fields: { zoom_client_secret: { set: true } },
-        bundled: ["zoom-joined"],
-        state: "configured",
         created_by: null,
         created_at: null,
         updated_by: null,
         updated_at: null,
-      },
+      }),
       secrets: { zoom_client_secret: "example-secret" },
-      checkDueAt: now,
     },
   ];
 }
 
-export function createConnectorInstanceMocks() {
+export function createConnectorInstanceMocks(
+  adminPaused: (connector: string, sourceId: string) => boolean = () => false
+) {
   const store = new Map<string, Stored>();
   const key = (connector: string, sourceId: string) =>
     `${connector}/${sourceId}`;
-  for (const stored of seed(Date.now()))
+  for (const stored of seed())
     store.set(
       key(stored.instance.connector, stored.instance.source_id),
       stored
     );
   let revision = 200;
 
+  const entryOf = (connector: string) =>
+    MOCK_CATALOG.find((entry) => entry.name === connector);
+
   function settle(stored: Stored, now: number) {
-    if (stored.instance.state !== "pending" || stored.checkDueAt > now) return;
-    const refused = Object.values(stored.secrets).includes(FAILING_TOKEN);
-    stored.instance = {
-      ...stored.instance,
-      state: refused ? "failing" : "configured",
-      reason: refused ? "The service refused the token." : null,
-    };
+    if (stored.check.kind !== "checking" || stored.check.dueAt > now) return;
+    const refused = Object.values(stored.secrets).some((secret) =>
+      secret.includes(REFUSED_SECRET)
+    );
+    const title = entryOf(stored.instance.connector)?.title;
+    stored.check = refused
+      ? { kind: "failed", reason: `${title} refused the credentials.` }
+      : { kind: "passed" };
+    if (!refused) stored.provisioned = true;
   }
+
+  function statusOf(stored: Stored, connector: string): InstanceStatus {
+    const { check } = stored;
+    if (check.kind === "checking") return { state: "checking" };
+    if (check.kind === "failed")
+      return { state: "failing", reason: check.reason };
+    if (stored.operatorPause) return { state: "paused", cause: "operator" };
+    if (adminPaused(connector, stored.instance.source_id))
+      return { state: "paused", cause: "admin" };
+    return { state: "working" };
+  }
+
+  function actionsOf(stored: Stored, connector: string): ConnectorAction[] {
+    if (!stored.provisioned) return [];
+    const pause: ConnectorAction = adminPaused(
+      connector,
+      stored.instance.source_id
+    )
+      ? "resume"
+      : "pause";
+    return statusOf(stored, connector).state === "working"
+      ? ["sync_now", pause]
+      : [pause];
+  }
+
+  const view = (stored: Stored): ConnectorInstance => ({
+    ...stored.instance,
+    status: statusOf(stored, stored.instance.connector),
+    actions: actionsOf(stored, stored.instance.connector),
+  });
 
   function list(now = Date.now()) {
     for (const stored of store.values()) settle(stored, now);
-    return [...store.values()].map((stored) => stored.instance);
+    return [...store.values()].map(view);
+  }
+
+  function connections(): MockConnection[] {
+    list();
+    return [...store.values()]
+      .filter((stored) => stored.provisioned)
+      .flatMap((stored) =>
+        [stored.instance.connector, ...stored.instance.bundled].map(
+          (connector) => ({
+            connector,
+            sourceId: stored.instance.source_id,
+            cron:
+              entryOf(stored.instance.connector)?.schedule[0] ?? "0 3 * * *",
+            status: statusOf(stored, connector),
+            actions: actionsOf(stored, connector),
+          })
+        )
+      );
   }
 
   function written(
@@ -265,13 +364,11 @@ export function createConnectorInstanceMocks() {
       revision: String(revision),
       fields: plain,
       secret_fields: secretFields(entry, stored.secrets),
-      state: "pending",
-      reason: null,
       updated_by: "admin@example.com",
       updated_at: now.toISOString(),
     };
-    stored.checkDueAt = now.getTime() + CHECK_MS;
-    return HttpResponse.json(stored.instance, {
+    stored.check = { kind: "checking", dueAt: now.getTime() + CHECK_MS };
+    return HttpResponse.json(view(stored), {
       status,
       headers: { ETag: `"${stored.instance.revision}"` },
     });
@@ -284,22 +381,41 @@ export function createConnectorInstanceMocks() {
     if (!stored)
       return { refusal: problem(404, "No such connector instance.") };
     if (stored.instance.read_only)
-      return { refusal: problem(409, "Your operator manages this connector.") };
+      return {
+        refusal: conflict(
+          409,
+          "READ_ONLY",
+          "An operator manages this connector instance. Only an operator can change or delete it."
+        ),
+      };
     const match = request.headers.get("If-Match");
     if (match === null)
-      return { refusal: problem(428, "If-Match is required.") };
+      return {
+        refusal: conflict(
+          428,
+          "REQUIRED",
+          "Send the ETag of the instance in If-Match."
+        ),
+      };
+    if (stored.changedByOtherAdmin) {
+      revision += 1;
+      stored.instance = {
+        ...stored.instance,
+        revision: String(revision),
+        fields: { ...stored.instance.fields, ...stored.changedByOtherAdmin },
+      };
+      stored.changedByOtherAdmin = undefined;
+    }
     if (match !== `"${stored.instance.revision}"`)
       return {
-        refusal: problem(
+        refusal: conflict(
           412,
-          "Someone changed this connector after you opened it."
+          "STALE",
+          "The connector instance changed after it was read. Reload it and try again."
         ),
       };
     return { stored };
   }
-
-  const entryOf = (connector: string) =>
-    MOCK_CATALOG.find((entry) => entry.name === connector);
 
   const handlers = [
     http.get(`${CONNECTORS_BASE}/connector-catalog`, () =>
@@ -318,15 +434,22 @@ export function createConnectorInstanceMocks() {
           : []),
         ...validate(entry, body.fields),
       ];
-      if (violations.length > 0)
-        return problem(400, "Some fields need a change.", violations);
+      if (violations.length > 0) return fieldProblem(violations);
       const sourceId = `${entry.name}-${slug(name)}`;
       if (store.has(key(entry.name, sourceId)))
-        return problem(409, `The name ${name} is in use.`);
-      if (store.size >= INSTANCE_LIMIT)
-        return problem(
+        return conflict(
           409,
-          `This organization has the most connectors it can have (${INSTANCE_LIMIT}).`
+          "SOURCE_ID_IN_USE",
+          "Another connector instance of this tenant uses this source id."
+        );
+      if (
+        store.size >= INSTANCE_LIMIT ||
+        name.toLowerCase().startsWith(OVER_LIMIT_NAME)
+      )
+        return conflict(
+          409,
+          "INSTANCE_LIMIT",
+          "The tenant has the largest number of connector instances it can have."
         );
       const { plain, secrets } = split(entry, body.fields);
       const at = new Date().toISOString();
@@ -340,16 +463,16 @@ export function createConnectorInstanceMocks() {
           revision: null,
           fields: {},
           secret_fields: {},
-          bundled: entry.bundled_connectors,
-          state: "pending",
-          reason: null,
+          bundled: entry.bundled_connectors.map((bundled) => bundled.name),
           created_by: "admin@example.com",
           created_at: at,
           updated_by: null,
           updated_at: at,
         },
         secrets,
-        checkDueAt: 0,
+        check: { kind: "checking", dueAt: 0 },
+        provisioned: false,
+        operatorPause: false,
       };
       store.set(key(entry.name, sourceId), stored);
       return written(stored, entry, plain, 201);
@@ -360,17 +483,19 @@ export function createConnectorInstanceMocks() {
       const entry = entryOf(stored.instance.connector);
       if (!entry) return problem(409, "This connector is no longer offered.");
       const body = (await request.json()) as PatchInstanceBody;
+      const patch = body.fields ?? {};
+      const again = sendAgain(entry, stored.instance.fields, patch);
+      if (again.length > 0) return fieldProblem(again);
       const merged: Record<string, JsonValue> = {
         ...stored.instance.fields,
         ...stored.secrets,
       };
-      for (const [field, value] of Object.entries(body.fields ?? {})) {
+      for (const [field, value] of Object.entries(patch)) {
         if (value === null) delete merged[field];
         else merged[field] = value;
       }
       const violations = validate(entry, merged);
-      if (violations.length > 0)
-        return problem(400, "Some fields need a change.", violations);
+      if (violations.length > 0) return fieldProblem(violations);
       const { plain, secrets } = split(entry, merged);
       stored.secrets = secrets;
       if (body.display_name !== undefined)
@@ -390,6 +515,7 @@ export function createConnectorInstanceMocks() {
 
   return {
     handlers,
+    connections,
     finishChecks: () => void list(Number.POSITIVE_INFINITY),
   };
 }

@@ -16,6 +16,13 @@ const mocks = vi.hoisted(() => ({
 const NOW = "2026-01-15T12:00:00Z";
 const instance = { connector: "example-tracker", source_id: "main" };
 
+vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
+vi.mock("@/components/portal/connector-instances", () => ({
+  ConnectorDialogs: () => null,
+}));
+vi.mock("@/components/portal/connector-instances/row-menu", () => ({
+  ConnectorRowMenu: () => null,
+}));
 vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => ({ data: mocks.health }),
   useConnectorSchedule: () => ({ data: mocks.schedule }),

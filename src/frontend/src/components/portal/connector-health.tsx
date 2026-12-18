@@ -1,11 +1,5 @@
-import { ChevronRight } from "lucide-react";
-import {
-  useId,
-  useState,
-  type MouseEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { ChevronRight, Plus } from "lucide-react";
+import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConnectorHealth } from "@/api/connector-health-client";
@@ -16,6 +10,10 @@ import {
   Button,
   Collapsible,
   CollapsibleContent,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -27,6 +25,12 @@ import {
   TableRow,
 } from "@gears-frontx/ui-kit";
 import { ConnectorSchedulePane } from "@/components/portal/connector-schedule-pane";
+import {
+  ConnectorDialogs,
+  type ConnectorDialog,
+} from "@/components/portal/connector-instances";
+import { ConnectorStatus } from "@/components/portal/connector-instances/connector-status";
+import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
 import {
   describeRun,
   isActiveRun,
@@ -41,25 +45,34 @@ import { TONE_BADGE } from "./connector-health-tone";
 import { ConnectorScheduleRequestChip } from "@/components/portal/connector-schedule-request-chip";
 import {
   UNMEASURED,
-  describeConnector,
   describeDuration,
   describeNextRun,
   describeRecording,
   describeSchedule,
+  describeSync,
   formatRecords,
   instanceKey,
   panelIdFor,
 } from "@/lib/portal/connector-health";
-import { useConnectorHealth } from "@/queries/connector-health";
+import type { ConnectorRow } from "@/lib/portal/connector-rows";
+import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
-const BASE_COLUMNS = 7;
+const COLUMNS = 8;
 
-export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
+export function ConnectorHealthPane() {
   const { t } = useTranslation();
-  const { data, isPending, isError, refetch } = useConnectorHealth();
+  const {
+    rows,
+    summary: data,
+    catalog,
+    isPending,
+    isError,
+    retry,
+  } = useConnectorList();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
 
   if (isPending)
     return (
@@ -68,21 +81,32 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
         className="min-h-[60vh]"
       />
     );
-  if (isError || data === undefined) {
+  if (isError || data === undefined || rows === undefined) {
     return (
       <div
         data-testid="page-manage-connector-health"
         className="mx-auto w-full max-w-md p-8"
       >
-        <ComingSoon variant="card" state="error" onRetry={() => refetch()} />
+        <ComingSoon variant="card" state="error" onRetry={retry} />
       </div>
     );
   }
 
   const syncActions = data.sync_actions_available === true;
-  const connectors = data.connectors;
+  const entries = catalog.data ?? [];
+  const entryOf = (connector: string) =>
+    entries.find((entry) => entry.name === connector);
   const recording = describeRecording(data);
-  const polling = connectors.some(
+  const add = (
+    <Button
+      icon={<Plus />}
+      disabled={!catalog.isSuccess}
+      onClick={() => setDialog({ kind: "pick" })}
+    >
+      {t("connectors.manage.add")}
+    </Button>
+  );
+  const polling = rows.some(
     (row) => row.schedule_request?.last_observation?.status === "pending"
   );
 
@@ -91,26 +115,32 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
       data-testid="page-manage-connector-health"
       className="mx-auto flex w-full max-w-[121rem] min-w-0 flex-col gap-3 p-4 md:p-6"
     >
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">
-          {t("connectors.title")}
-        </h1>
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            "text-sm",
-            recording.state === "stopped" || recording.state === "unreadable"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
-        >
-          <p>{recording.label}</p>
-          {recording.detail !== "" && <p>{recording.detail}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {t("connectors.title")}
+          </h1>
+          <div
+            role="status"
+            aria-live="polite"
+            className={cn(
+              "text-sm",
+              recording.state === "stopped" || recording.state === "unreadable"
+                ? "text-destructive"
+                : "text-muted-foreground"
+            )}
+          >
+            <p>{recording.label}</p>
+            {recording.detail !== "" && <p>{recording.detail}</p>}
+          </div>
         </div>
+        {rows.length > 0 && add}
       </div>
-
-      {children}
+      {catalog.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("connectors.manage.catalog_failed")}
+        </p>
+      )}
 
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">
@@ -122,12 +152,13 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
           {data.history_read_error}
         </p>
       )}
-      {connectors.length === 0 ? (
-        <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          {recording.state === "never_read"
-            ? t("connectors.empty_never_read")
-            : t("connectors.empty_recorded")}
-        </div>
+      {rows.length === 0 ? (
+        <Empty className="rounded-lg border border-dashed border-border py-10">
+          <EmptyHeader>
+            <EmptyDescription>{t("connectors.manage.empty")}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>{add}</EmptyContent>
+        </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
           <Table containerClassName="@container">
@@ -154,13 +185,13 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
                 <TableHead className="text-right whitespace-normal">
                   {t("connectors.records_reported")}
                 </TableHead>
-                {syncActions && (
-                  <TableHead className="w-32 min-w-32 text-right">{t("connectors.actions.column")}</TableHead>
-                )}
+                <TableHead className="w-32 min-w-32 text-right">
+                  {t("connectors.actions.column")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {connectors.map((row) => {
+              {rows.map((row) => {
                 const run = row.latest_run && projectRun(row.latest_run);
                 const showRun =
                   run &&
@@ -170,7 +201,9 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
                     Date.parse(run.started_at) > Date.parse(data.checked_at));
                 const state = showRun
                   ? describeRun(run.status)
-                  : describeConnector(row);
+                  : row.last_sync
+                    ? describeSync(row.last_sync)
+                    : null;
                 const latest = run ?? row.last_sync;
                 const key = instanceKey(row);
                 const open = expanded === key;
@@ -198,7 +231,7 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
                 return [
                   <TableRow
                     key={key}
-                    data-state-name={state.state}
+                    data-state-name={state?.state}
                     data-state={open ? "selected" : undefined}
                     aria-expanded={open}
                     aria-controls={panelId}
@@ -217,28 +250,33 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
                             open && "rotate-90"
                           )}
                         />
-                        {row.connector}
+                        {row.title}
                       </span>
                     </TableCell>
-                    <TableCell>{row.source_id || UNMEASURED}</TableCell>
+                    <NameCell row={row} />
                     <ScheduleCell row={row} />
                     <TableCell>
-                      {showRun ? (
-                        <ConnectorRunState run={run} asOf={data.as_of} />
-                      ) : (
-                        <Badge
-                          variant={TONE_BADGE[state.tone]}
-                          data-tone={state.tone}
-                        >
-                          {state.state === "syncing" && (
-                            <RunningSyncIndicator />
-                          )}
-                          {state.label}
-                        </Badge>
-                      )}
+                      <ConnectorStatus status={row.status} />
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      <ConnectorTimestamp value={latest?.started_at} />
+                      <div className="flex flex-col items-start gap-1">
+                        {showRun ? (
+                          <ConnectorRunState run={run} asOf={data.as_of} />
+                        ) : (
+                          state && (
+                            <Badge
+                              variant={TONE_BADGE[state.tone]}
+                              data-tone={state.tone}
+                            >
+                              {state.state === "syncing" && (
+                                <RunningSyncIndicator />
+                              )}
+                              {state.label}
+                            </Badge>
+                          )
+                        )}
+                        <ConnectorTimestamp value={latest?.started_at} />
+                      </div>
                     </TableCell>
                     {run ? (
                       <TableCell className="text-right tabular-nums">
@@ -250,11 +288,37 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
                     <TableCell className="text-right tabular-nums">
                       {formatRecords(latest?.records_reported ?? null)}
                     </TableCell>
-                    {syncActions && (
-                      <TableCell className="w-32 min-w-32 text-right" onClick={(event) => event.stopPropagation()}>
-                        <ConnectorSyncAction row={row} run={run} />
-                      </TableCell>
-                    )}
+                    <TableCell
+                      className="w-32 min-w-32 text-right"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        {syncActions && (
+                          <ConnectorSyncAction row={row} run={run} />
+                        )}
+                        <ConnectorRowMenu
+                          row={row}
+                          entry={entryOf(row.connector)}
+                          onEdit={() => {
+                            const entry = entryOf(row.connector);
+                            if (entry && row.instance)
+                              setDialog({
+                                kind: "form",
+                                entry,
+                                instance: row.instance,
+                              });
+                          }}
+                          onRemove={() => {
+                            if (row.instance)
+                              setDialog({
+                                kind: "remove",
+                                instance: row.instance,
+                                title: row.title,
+                              });
+                          }}
+                        />
+                      </div>
+                    </TableCell>
                   </TableRow>,
                   <Collapsible
                     key={`syncs-${key}`}
@@ -263,7 +327,7 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
                     className="hidden has-[[data-slot=connector-details]:not([hidden])]:table-row"
                   >
                     <TableCell
-                      colSpan={BASE_COLUMNS + Number(syncActions)}
+                      colSpan={COLUMNS}
                       id={panelId}
                       className="h-auto! border-b-0! py-0! whitespace-normal"
                     >
@@ -298,7 +362,41 @@ export function ConnectorHealthPane({ children }: { children?: ReactNode }) {
           </Table>
         </div>
       )}
+      <ConnectorDialogs
+        dialog={dialog}
+        catalog={entries}
+        onChange={setDialog}
+      />
     </div>
+  );
+}
+
+function NameCell({ row }: { row: ConnectorRow }) {
+  const { t } = useTranslation();
+  const note = row.includedWith
+    ? t("connectors.manage.included_with", { name: row.includedWith })
+    : row.instance?.read_only
+      ? t("connectors.manage.operator_managed")
+      : null;
+
+  return (
+    <TableCell>
+      <div className="flex flex-col">
+        <span>{row.name || UNMEASURED}</span>
+        {note && (
+          <span
+            className="text-xs text-muted-foreground"
+            title={
+              row.instance?.read_only
+                ? t("connectors.manage.operator_managed_detail")
+                : undefined
+            }
+          >
+            {note}
+          </span>
+        )}
+      </div>
+    </TableCell>
   );
 }
 

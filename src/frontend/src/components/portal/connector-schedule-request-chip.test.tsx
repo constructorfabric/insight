@@ -16,6 +16,13 @@ const mocks = vi.hoisted(() => ({
   reads: vi.fn(),
 }));
 
+vi.mock("@/queries/connector-list", () => import("@/test/connector-list"));
+vi.mock("@/components/portal/connector-instances", () => ({
+  ConnectorDialogs: () => null,
+}));
+vi.mock("@/components/portal/connector-instances/row-menu", () => ({
+  ConnectorRowMenu: () => null,
+}));
 vi.mock("@/queries/connector-schedule-author", () => ({
   useConnectorScheduleAuthor: (personId: string | undefined) =>
     personId === "00000000-0000-4000-8000-000000000001"

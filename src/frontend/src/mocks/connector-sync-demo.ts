@@ -5,73 +5,18 @@ import type {
   ConnectorRunStage,
 } from "@/api/connector-health-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
-import { createConnectorScheduleMocks } from "./connector-schedules";
+import type { MockConnection } from "./connector-instances";
+import type { createConnectorScheduleMocks } from "./connector-schedules";
 
 const tenant = "00000000-0000-0000-0000-000000000001";
-const storageKey = "insight-local-sync-demo";
 const phases = [
   "bronze",
   "transform-staging",
   "identity-seed",
   "transform-legacy",
 ];
-
-const demoConnections = [
-  {
-    connector: "github",
-    sourceId: "github-main",
-    cron: "0 6 * * *",
-    paused: false,
-    records: 2481,
-  },
-  {
-    connector: "github",
-    sourceId: "github-docs",
-    cron: "0 6 * * *",
-    paused: true,
-    records: 614,
-  },
-  {
-    connector: "jira",
-    sourceId: "jira-main",
-    cron: "0 */4 * * *",
-    paused: false,
-    records: 1532,
-  },
-  {
-    connector: "slack",
-    sourceId: "slack-main",
-    cron: "30 7 * * *",
-    paused: false,
-    records: 3900,
-  },
-];
-const connectionKey = (connector: string, sourceId: string) =>
-  `${connector}/${sourceId}`;
-const suspensionKey = (connector: string, sourceId: string) =>
-  `${storageKey}/suspension/${connectionKey(connector, sourceId)}`;
-
-const scheduleMocks = createConnectorScheduleMocks(
-  (connector, sourceId, suspended) => {
-    window.sessionStorage.setItem(
-      suspensionKey(connector, sourceId),
-      String(suspended)
-    );
-  }
-);
-
-function demoSchedule(entry: (typeof demoConnections)[number]) {
-  const { connector, sourceId, paused, cron } = entry;
-  const override = window.sessionStorage.getItem(
-    suspensionKey(connector, sourceId)
-  );
-  return scheduleMocks.summary(connector, sourceId, {
-    suspended: override === null ? paused : override === "true",
-    crons: [cron],
-    timezone: "UTC",
-    origin: "descriptor",
-  });
-}
+const RUN_MS = 16_000;
+const RECORDS = 1200;
 
 interface DemoRun {
   id: string;
@@ -84,41 +29,8 @@ interface DemoRun {
 const iso = (ms: number) => new Date(ms).toISOString();
 const terminalAt = (run: DemoRun) =>
   Math.min(run.cancelAt ?? Infinity, run.completes);
-
-function state(): Record<string, DemoRun[]> {
-  const saved = window.sessionStorage.getItem(storageKey);
-  if (saved) return JSON.parse(saved) as Record<string, DemoRun[]>;
-
-  const now = Date.now();
-  const result = Object.fromEntries(
-    demoConnections.map((entry, index) => {
-      const finished = now - (index + 1) * 1_800_000;
-      const runs: DemoRun[] = [
-        {
-          id: crypto.randomUUID(),
-          started: finished - 16_000,
-          completes: finished,
-          records: entry.records,
-        },
-      ];
-      if (entry.connector === "jira") {
-        runs.unshift({
-          id: crypto.randomUUID(),
-          started: now - 7_000,
-          completes: now + 90_000,
-          records: entry.records,
-        });
-      }
-      return [connectionKey(entry.connector, entry.sourceId), runs];
-    })
-  );
-  save(result);
-  return result;
-}
-
-function save(runs: Record<string, DemoRun[]>) {
-  window.sessionStorage.setItem(storageKey, JSON.stringify(runs));
-}
+const connectionKey = (connector: string, sourceId: string) =>
+  `${connector}/${sourceId}`;
 
 function view(run: DemoRun, now: number): ConnectorRun {
   const end = terminalAt(run);
@@ -181,121 +93,133 @@ function view(run: DemoRun, now: number): ConnectorRun {
   };
 }
 
-function demoSummary(now: Date) {
-  const runs = state();
-  return demoConnections.map((entry) => {
-    const { connector, sourceId } = entry;
-    const history = runs[connectionKey(connector, sourceId)].map((run) =>
-      view(run, +now)
-    );
+const problem = (detail: string, status: number) =>
+  HttpResponse.json({ detail }, { status });
+
+export function createConnectorSyncDemoHandlers(
+  connections: () => MockConnection[],
+  schedules: ReturnType<typeof createConnectorScheduleMocks>
+) {
+  const runs = new Map<string, DemoRun[]>();
+
+  function historyOf(connector: string, sourceId: string): DemoRun[] {
+    const key = connectionKey(connector, sourceId);
+    let history = runs.get(key);
+    if (!history) {
+      const finished = Date.now() - (runs.size + 1) * 1_800_000;
+      history = [
+        {
+          id: crypto.randomUUID(),
+          started: finished - RUN_MS,
+          completes: finished,
+          records: RECORDS,
+        },
+      ];
+      runs.set(key, history);
+    }
+    return history;
+  }
+
+  function summaryRow(connection: MockConnection, now: number) {
+    const { connector, sourceId, cron, status, actions } = connection;
+    const history = historyOf(connector, sourceId).map((run) => view(run, now));
+    const manual = schedules.read(connector, sourceId).suspension.manual;
     return {
       connector,
       tenant_id: tenant,
       source_id: sourceId,
       configured: true,
-      ...demoSchedule(entry),
+      ...schedules.summary(connector, sourceId, {
+        suspended: manual,
+        crons: [cron],
+        timezone: "UTC",
+        origin: "descriptor",
+      }),
+      status,
+      actions,
       latest_run: history[0],
       last_successful_run: history.find((run) => run.status === "succeeded"),
     };
-  });
-}
+  }
 
-const runPath = `${CONNECTORS_BASE}/connectors/:connector/:sourceId/syncs`;
-const problem = (detail: string, status: number) =>
-  HttpResponse.json({ detail }, { status });
+  const runPath = `${CONNECTORS_BASE}/connectors/:connector/:sourceId/syncs`;
 
-const demoSyncHandlers = [
-  http.post(runPath, ({ params, request }) => {
-    const connector = String(params.connector);
-    const sourceId = String(params.sourceId);
-    const runs = state();
-    const history = runs[connectionKey(connector, sourceId)];
-    if (!history) return problem("Connection not found.", 404);
-    const requestId = request.headers.get("Idempotency-Key");
-    if (!requestId) return problem("An idempotency key is required.", 400);
-    const known = history.find(({ id }) => id === requestId);
-    if (known)
-      return HttpResponse.json(view(known, Date.now()), { status: 202 });
-    if (scheduleMocks.read(connector, sourceId).live?.suspended)
-      return problem("Resume the schedule to start a sync.", 409);
-
-    const now = Date.now();
-    const latest = history[0];
-    if (latest && terminalAt(latest) > now)
-      return problem("The sync is already running.", 409);
-    const active: DemoRun = {
-      id: requestId,
-      started: now,
-      completes: now + 16_000,
-      records: history.at(-1)?.records ?? 1000,
-    };
-    history.unshift(active);
-    save(runs);
-    return HttpResponse.json(view(active, now), { status: 202 });
-  }),
-  http.post(`${runPath}/:runId/cancel`, async ({ params, request }) => {
-    const { execution_started_at } = (await request.json()) as {
-      execution_started_at?: string;
-    };
-    const runs = state();
-    const history =
-      runs[connectionKey(String(params.connector), String(params.sourceId))];
-    const run = history?.find(({ id }) => id === params.runId);
-    if (!run) return problem("Sync run not found.", 404);
-    if (Date.parse(execution_started_at ?? "") !== run.started)
-      return problem("The sync execution changed.", 409);
-    const now = Date.now();
-    if (terminalAt(run) > now && run.cancelAt === undefined) {
-      run.cancelAt = now + 1_600;
-      save(runs);
-    }
-    return HttpResponse.json(view(run, now), { status: 202 });
-  }),
-];
-
-function demoHistory(connector: string, sourceId: string | null) {
-  const runs = state();
-  const history = sourceId
-    ? (runs[connectionKey(connector, sourceId)] ?? [])
-    : demoConnections
-        .filter((entry) => entry.connector === connector)
-        .flatMap((entry) => runs[connectionKey(connector, entry.sourceId)]);
-  const now = Date.now();
-  return history
-    .map((run) => view(run, now))
-    .sort((left, right) => right.started_at.localeCompare(left.started_at));
-}
-
-const handlers = [
-  ...demoSyncHandlers,
-  ...scheduleMocks.handlers,
-  http.get(`${CONNECTORS_BASE}/connector-health`, () => {
-    const now = new Date();
-    return HttpResponse.json({
-      as_of: now.toISOString(),
-      checked_at: now.toISOString(),
-      typical_read_interval_ms: 15 * 60_000,
-      history_available: true,
-      sync_actions_available: true,
-      connectors: demoSummary(now),
-    });
-  }),
-  http.get(
-    `${CONNECTORS_BASE}/connector-health/:connector/syncs`,
-    ({ params, request }) => {
+  return [
+    http.post(runPath, ({ params, request }) => {
       const connector = String(params.connector);
-      const sourceId = new URL(request.url).searchParams.get("source_id");
-      return HttpResponse.json({
-        connector,
-        window: 50,
-        syncs: [],
-        runs: demoHistory(connector, sourceId),
-      });
-    }
-  ),
-];
+      const sourceId = String(params.sourceId);
+      const connection = connections().find(
+        (entry) => entry.connector === connector && entry.sourceId === sourceId
+      );
+      if (!connection) return problem("Connection not found.", 404);
+      const requestId = request.headers.get("Idempotency-Key");
+      if (!requestId) return problem("An idempotency key is required.", 400);
+      const history = historyOf(connector, sourceId);
+      const known = history.find(({ id }) => id === requestId);
+      if (known)
+        return HttpResponse.json(view(known, Date.now()), { status: 202 });
+      if (!connection.actions.includes("sync_now"))
+        return problem("A sync cannot start now.", 409);
 
-export function createConnectorSyncDemoHandlers() {
-  demoConnections.forEach(demoSchedule);
-  return handlers;
+      const now = Date.now();
+      const latest = history[0];
+      if (latest && terminalAt(latest) > now)
+        return problem("The sync is already running.", 409);
+      const active: DemoRun = {
+        id: requestId,
+        started: now,
+        completes: now + RUN_MS,
+        records: RECORDS,
+      };
+      history.unshift(active);
+      return HttpResponse.json(view(active, now), { status: 202 });
+    }),
+    http.post(`${runPath}/:runId/cancel`, async ({ params, request }) => {
+      const { execution_started_at } = (await request.json()) as {
+        execution_started_at?: string;
+      };
+      const history = runs.get(
+        connectionKey(String(params.connector), String(params.sourceId))
+      );
+      const run = history?.find(({ id }) => id === params.runId);
+      if (!run) return problem("Sync run not found.", 404);
+      if (Date.parse(execution_started_at ?? "") !== run.started)
+        return problem("The sync execution changed.", 409);
+      const now = Date.now();
+      if (terminalAt(run) > now && run.cancelAt === undefined)
+        run.cancelAt = now + 1_600;
+      return HttpResponse.json(view(run, now), { status: 202 });
+    }),
+    ...schedules.handlers,
+    http.get(`${CONNECTORS_BASE}/connector-health`, () => {
+      const now = new Date();
+      return HttpResponse.json({
+        as_of: now.toISOString(),
+        checked_at: now.toISOString(),
+        typical_read_interval_ms: 15 * 60_000,
+        history_available: true,
+        sync_actions_available: true,
+        connectors: connections().map((connection) =>
+          summaryRow(connection, +now)
+        ),
+      });
+    }),
+    http.get(
+      `${CONNECTORS_BASE}/connector-health/:connector/syncs`,
+      ({ params, request }) => {
+        const connector = String(params.connector);
+        const sourceId = new URL(request.url).searchParams.get("source_id");
+        const now = Date.now();
+        const history = sourceId
+          ? (runs.get(connectionKey(connector, sourceId)) ?? [])
+          : [];
+        return HttpResponse.json({
+          connector,
+          window: 50,
+          syncs: [],
+          runs: history.map((run) => view(run, now)),
+        });
+      }
+    ),
+  ];
 }

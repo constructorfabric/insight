@@ -1,3 +1,7 @@
+import type {
+  ConnectorAction,
+  InstanceStatus,
+} from "@/api/connector-health-client";
 import { CONNECTORS_BASE, ConnectorsApiError } from "@/api/connectors-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
@@ -12,17 +16,18 @@ export interface CatalogField {
   items?: "string" | "integer" | null;
   required: boolean;
   secret: boolean;
+  credential_route: boolean;
   default?: JsonValue;
   order?: number | null;
   format?: string | null;
   pattern?: string | null;
   network?: "url" | "host" | null;
-  minimum?: number;
-  maximum?: number;
-  min_length?: number;
-  max_length?: number;
-  min_items?: number;
-  max_items?: number;
+  minimum?: number | null;
+  maximum?: number | null;
+  min_length?: number | null;
+  max_length?: number | null;
+  min_items?: number | null;
+  max_items?: number | null;
 }
 
 export interface CatalogEntry {
@@ -32,11 +37,9 @@ export interface CatalogEntry {
   readme?: string | null;
   schedule: string[];
   ui_supported: boolean;
-  bundled_connectors: string[];
+  bundled_connectors: { name: string; title: string }[];
   fields: CatalogField[];
 }
-
-export type InstanceState = "pending" | "configured" | "failing";
 
 export interface ConnectorInstance {
   connector: string;
@@ -48,8 +51,8 @@ export interface ConnectorInstance {
   fields: Record<string, JsonValue>;
   secret_fields: Record<string, { set: boolean }>;
   bundled: string[];
-  state: InstanceState;
-  reason: string | null;
+  status: InstanceStatus;
+  actions: ConnectorAction[];
   created_by: string | null;
   created_at: string | null;
   updated_by: string | null;

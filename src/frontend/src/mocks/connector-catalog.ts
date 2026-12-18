@@ -6,9 +6,115 @@ export const MOCK_CATALOG: CatalogEntry[] = [
     bundled_connectors: [],
     fields: [
       {
+        credential_route: false,
+        description:
+          "Hostname or IP of a domain controller / LDAP endpoint (no scheme, no port). E.g. 'dc1.corp.example.com'.",
+        key: "ad_server_host",
+        network: "host",
+        order: 2,
+        required: true,
+        secret: false,
+        title: "Domain Controller Host",
+        type: "string",
+      },
+      {
+        credential_route: true,
+        description:
+          "LDAP port. Defaults to 636 when TLS is enabled, 389 otherwise.",
+        key: "ad_port",
+        order: 3,
+        required: false,
+        secret: false,
+        title: "LDAP Port",
+        type: "integer",
+      },
+      {
+        credential_route: true,
+        default: true,
+        description:
+          "Connect over LDAPS/TLS. Strongly recommended — a plaintext bind sends ad_bind_password in the clear.",
+        key: "ad_use_ssl",
+        order: 4,
+        required: false,
+        secret: false,
+        title: "Use LDAPS (TLS)",
+        type: "boolean",
+      },
+      {
+        credential_route: false,
+        description:
+          "Service-account bind identity. Accepts a full DN ('CN=svc-insight,OU=Service,DC=corp,DC=example,DC=com') or a UPN ('svc-insight@corp.example.com'). Use a read-only account.",
+        key: "ad_bind_dn",
+        order: 6,
+        required: true,
+        secret: false,
+        title: "Bind DN",
+        type: "string",
+      },
+      {
+        credential_route: false,
+        description: "Password for the bind account.",
+        key: "ad_bind_password",
+        order: 7,
+        required: true,
+        secret: true,
+        title: "Bind Password",
+        type: "string",
+      },
+      {
+        credential_route: false,
+        description:
+          "Base DN to search for users (e.g. 'DC=corp,DC=example,DC=com' or a narrower 'OU=Employees,DC=corp,DC=example,DC=com').",
+        key: "ad_search_base",
+        order: 8,
+        required: true,
+        secret: false,
+        title: "Search Base DN",
+        type: "string",
+      },
+      {
+        credential_route: false,
+        default:
+          "(&(objectClass=user)(objectCategory=person)(!(sAMAccountName=krbtgt)))",
+        description:
+          "LDAP filter selecting user objects. Default targets enabled and disabled person accounts but excludes computers, contacts, and krbtgt.",
+        key: "ad_user_filter",
+        order: 9,
+        required: false,
+        secret: false,
+        title: "User LDAP Filter",
+        type: "string",
+      },
+      {
+        credential_route: false,
+        default: 500,
+        description:
+          "LDAP paged-results page size. AD's default MaxPageSize policy is 1000; 500 is safe.",
+        key: "ad_page_size",
+        minimum: 1,
+        order: 10,
+        required: false,
+        secret: false,
+        title: "Paged-Search Page Size",
+        type: "integer",
+      },
+    ],
+    name: "active-directory",
+    readme: "src/ingestion/connectors/hr-directory/active-directory/README.md",
+    schedule: ["0 5 * * *"],
+    title: "Active Directory",
+    ui_supported: true,
+  },
+  {
+    area: "hr-directory",
+    bundled_connectors: [],
+    fields: [
+      {
+        credential_route: false,
         description:
           "BambooHR API key for authentication. Found in BambooHR > Account > API Keys.",
         key: "bamboohr_api_key",
+        min_length: 1,
         order: 2,
         required: true,
         secret: true,
@@ -16,10 +122,10 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: true,
         description:
-          "Your BambooHR subdomain (e.g., 'acme' from acme.bamboohr.com). The bare subdomain only \u2014 not a full hostname or URL.",
+          "Your BambooHR subdomain (e.g., 'acme' from acme.bamboohr.com). The bare subdomain only — not a full hostname or URL.",
         key: "bamboohr_domain",
-        max_length: 63,
         min_length: 1,
         order: 3,
         pattern: "^[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$",
@@ -29,6 +135,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         default: "2020-01-01",
         description:
           "Start date for leave requests and Who's Out history (ISO format YYYY-MM-DD). Defaults to 2020-01-01 if not set.",
@@ -52,6 +159,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
     bundled_connectors: [],
     fields: [
       {
+        credential_route: false,
         description: "Cursor team API key",
         key: "cursor_api_key",
         order: 2,
@@ -69,9 +177,10 @@ export const MOCK_CATALOG: CatalogEntry[] = [
   },
   {
     area: "git",
-    bundled_connectors: ["github-directory"],
+    bundled_connectors: [],
     fields: [
       {
+        credential_route: false,
         description:
           "GitHub personal access token or App installation token. Needs `repo`, `read:org` and `read:project` (classic) or equivalent fine-grained permissions; `read:project` is what the projects_v2 stream reads and is not implied by the other two. The same token is forwarded to the proxy for the clone and never stored there.",
         key: "github_token",
@@ -82,11 +191,10 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         description: "GitHub organization logins to sync.",
         items: "string",
         key: "github_organizations",
-        max_items: 5,
-        min_items: 1,
         order: 3,
         required: true,
         secret: false,
@@ -94,6 +202,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "array",
       },
       {
+        credential_route: false,
         description:
           "Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds the first-sync cost, so choosing it is a deployment decision.",
         format: "date",
@@ -115,6 +224,16 @@ export const MOCK_CATALOG: CatalogEntry[] = [
     area: "git",
     bundled_connectors: [],
     fields: [],
+    name: "github-directory",
+    readme: "src/ingestion/connectors/git/github-directory/README.md",
+    schedule: ["30 * * * *"],
+    title: "GitHub Directory",
+    ui_supported: false,
+  },
+  {
+    area: "git",
+    bundled_connectors: [],
+    fields: [],
     name: "gitlab",
     readme: "src/ingestion/connectors/git/gitlab/README.md",
     schedule: ["0 2 * * *"],
@@ -122,20 +241,11 @@ export const MOCK_CATALOG: CatalogEntry[] = [
     ui_supported: false,
   },
   {
-    area: "crm",
-    bundled_connectors: [],
-    fields: [],
-    name: "hubspot",
-    readme: "src/ingestion/connectors/crm/hubspot/README.md",
-    schedule: ["0 6 * * *"],
-    title: "HubSpot",
-    ui_supported: false,
-  },
-  {
     area: "task-tracking",
     bundled_connectors: [],
     fields: [
       {
+        credential_route: false,
         description:
           "Jira Cloud instance URL (e.g., https://myorg.atlassian.net)",
         key: "jira_instance_url",
@@ -147,6 +257,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         description: "Email for Jira API token authentication",
         key: "jira_email",
         order: 1,
@@ -156,6 +267,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         key: "jira_api_token",
         order: 2,
         required: true,
@@ -164,6 +276,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         default: "2020-01-01",
         description:
           "Earliest date to sync issues from (YYYY-MM-DD). Default: 2020-01-01",
@@ -175,6 +288,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         description:
           "Optional operator override for the instance-specific Story Points custom field ID (e.g., customfield_10016). Leave unset to let dbt resolve it automatically from the /rest/api/3/field metadata.",
         key: "jira_story_points_field_id",
@@ -192,31 +306,6 @@ export const MOCK_CATALOG: CatalogEntry[] = [
     ui_supported: true,
   },
   {
-    area: "testing",
-    bundled_connectors: [],
-    fields: [
-      {
-        key: "api_token",
-        required: true,
-        secret: true,
-        title: "API token",
-        type: "string",
-      },
-      {
-        key: "base_url",
-        network: "url",
-        required: true,
-        secret: false,
-        title: "Instance URL",
-        type: "string",
-      },
-    ],
-    name: "mock",
-    schedule: ["0 4 * * *"],
-    title: "Mock",
-    ui_supported: true,
-  },
-  {
     area: "collaboration",
     bundled_connectors: [],
     fields: [],
@@ -228,9 +317,15 @@ export const MOCK_CATALOG: CatalogEntry[] = [
   },
   {
     area: "collaboration",
-    bundled_connectors: ["zoom-joined"],
+    bundled_connectors: [
+      {
+        name: "zoom-joined",
+        title: "Zoom Joined Meetings",
+      },
+    ],
     fields: [
       {
+        credential_route: true,
         description: "Zoom Server-to-Server OAuth account ID.",
         key: "zoom_account_id",
         order: 2,
@@ -240,6 +335,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         description: "Zoom Server-to-Server OAuth client ID.",
         key: "zoom_client_id",
         order: 3,
@@ -249,6 +345,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         description: "Zoom Server-to-Server OAuth client secret.",
         key: "zoom_client_secret",
         order: 4,
@@ -258,6 +355,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
         type: "string",
       },
       {
+        credential_route: false,
         default: 100,
         description: "Requested page size for paginated Zoom endpoints.",
         key: "page_size",

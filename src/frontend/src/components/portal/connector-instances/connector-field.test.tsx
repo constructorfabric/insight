@@ -14,6 +14,7 @@ const field = (rest: Partial<CatalogField>): CatalogField => ({
   type: "string",
   required: false,
   secret: false,
+  credential_route: false,
   ...rest,
 });
 
@@ -21,11 +22,15 @@ function Harness({
   of,
   initial,
   problem,
+  required,
+  note,
   seen,
 }: {
   of: CatalogField;
   initial: FieldDraft;
   problem?: string;
+  required?: boolean;
+  note?: string;
   seen: FieldDraft[];
 }) {
   const [draft, setDraft] = useState(initial);
@@ -34,6 +39,8 @@ function Harness({
       field={of}
       draft={draft}
       problem={problem}
+      required={required}
+      note={note}
       onChange={(next) => {
         seen.push(next);
         setDraft(next);
@@ -57,6 +64,28 @@ describe("ConnectorField", () => {
     const input = screen.getByRole("textbox", { name: /Example/ });
     expect(input).toBeRequired();
     expect(input).toHaveAccessibleDescription("Read from this date.");
+  });
+
+  it("marks an optional secret required when it must be entered again, and says why", () => {
+    render(
+      <Harness
+        of={field({ secret: true, description: "The API token." })}
+        initial={{
+          kind: "secret",
+          set: false,
+          action: { kind: "replace", value: "" },
+        }}
+        required
+        note="Enter it again. The address or account changed."
+        seen={[]}
+      />
+    );
+
+    const input = screen.getByLabelText(/Example/);
+    expect(input).toBeRequired();
+    expect(input).toHaveAccessibleDescription(
+      "Enter it again. The address or account changed. The API token."
+    );
   });
 
   it.each([

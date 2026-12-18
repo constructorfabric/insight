@@ -22,12 +22,22 @@ export type Drafts = Record<string, FieldDraft>;
 export type SaveRefusal =
   | { kind: "fields"; problems: Record<string, string> }
   | { kind: "stale" }
-  | { kind: "refused"; detail: string }
-  | { kind: "failed" };
+  | { kind: "message"; text: string };
 
 export function orderedFields(entry: CatalogEntry): CatalogField[] {
   const rank = (field: CatalogField) => field.order ?? Number.POSITIVE_INFINITY;
   return entry.fields.toSorted((a, b) => rank(a) - rank(b));
+}
+
+export function fieldSections(entry: CatalogEntry): {
+  required: CatalogField[];
+  advanced: CatalogField[];
+} {
+  const fields = orderedFields(entry);
+  return {
+    required: fields.filter((field) => field.required),
+    advanced: fields.filter((field) => !field.required),
+  };
 }
 
 function draftOf(
@@ -103,6 +113,51 @@ function wireValue(
   }
 }
 
+const sameValue = (left: JsonValue | undefined, right: JsonValue | undefined) =>
+  JSON.stringify(left) === JSON.stringify(right);
+
+export function holdsValue(field: CatalogField, draft: FieldDraft): boolean {
+  if (draft.kind === "secret")
+    return draft.set || wireValue(field, draft) !== undefined;
+  const value = wireValue(field, draft);
+  return (
+    value !== undefined &&
+    !sameValue(value, wireValue(field, draftOf(field, field.default)))
+  );
+}
+
+// SAFETY: a saved secret must not go to an address or account that the admin changed, so each one is entered again.
+export function asksSecretsAgain(
+  entry: CatalogEntry,
+  initial: Drafts,
+  drafts: Drafts
+): boolean {
+  return entry.fields.some(
+    (field) =>
+      (field.network != null || field.credential_route) &&
+      !sameValue(
+        wireValue(field, drafts[field.key]),
+        wireValue(field, initial[field.key])
+      )
+  );
+}
+
+export function shownDrafts(
+  entry: CatalogEntry,
+  initial: Drafts,
+  drafts: Drafts
+): Drafts {
+  if (!asksSecretsAgain(entry, initial, drafts)) return drafts;
+  return Object.fromEntries(
+    Object.entries(drafts).map(([key, draft]) => [
+      key,
+      draft.kind === "secret" && draft.action.kind === "keep"
+        ? { kind: "secret", set: false, action: { kind: "replace", value: "" } }
+        : draft,
+    ])
+  );
+}
+
 export function createFields(
   entry: CatalogEntry,
   drafts: Drafts
@@ -120,21 +175,39 @@ export function patchFields(
   initial: Drafts,
   drafts: Drafts
 ): Record<string, JsonValue | null> {
+  const again = asksSecretsAgain(entry, initial, drafts);
   const fields: Record<string, JsonValue | null> = {};
   for (const field of entry.fields) {
     const draft = drafts[field.key];
     const value = wireValue(field, draft);
     if (draft.kind === "secret") {
+      const before = initial[field.key];
+      const unset = before.kind === "secret" && !before.set;
       if (value !== undefined) fields[field.key] = value;
+      else if (again && unset) fields[field.key] = null;
       continue;
     }
-    if (
-      JSON.stringify(value) !==
-      JSON.stringify(wireValue(field, initial[field.key]))
-    )
+    if (!sameValue(value, wireValue(field, initial[field.key])))
       fields[field.key] = value ?? null;
   }
   return fields;
+}
+
+export function secretsAgainProblems(
+  t: TFunction,
+  entry: CatalogEntry,
+  initial: Drafts,
+  drafts: Drafts
+): Record<string, string> {
+  if (!asksSecretsAgain(entry, initial, drafts)) return {};
+  const problems: Record<string, string> = {};
+  for (const field of entry.fields) {
+    const before = initial[field.key];
+    const saved = before.kind === "secret" && before.set;
+    if (saved && wireValue(field, drafts[field.key]) === undefined)
+      problems[field.key] = t("connectors.manage.enter_again");
+  }
+  return problems;
 }
 
 export function limitProblems(
@@ -181,9 +254,9 @@ function rangeProblem(
   { minimum, maximum }: CatalogField,
   value: number
 ): string | null {
-  if (minimum !== undefined && value < minimum)
+  if (minimum != null && value < minimum)
     return t("connectors.manage.limits.too_small", { minimum });
-  if (maximum !== undefined && value > maximum)
+  if (maximum != null && value > maximum)
     return t("connectors.manage.limits.too_large", { maximum });
   return null;
 }
@@ -195,9 +268,9 @@ function textProblem(
 ): string | null {
   if (text.trim() === "") return null;
   const length = [...text].length;
-  if (min_length !== undefined && length < min_length)
+  if (min_length != null && length < min_length)
     return t("connectors.manage.limits.too_short", { count: min_length });
-  if (max_length !== undefined && length > max_length)
+  if (max_length != null && length > max_length)
     return t("connectors.manage.limits.too_long", { count: max_length });
   if (pattern && !matchesInputPattern(pattern, text))
     return t("connectors.manage.limits.pattern");
@@ -209,9 +282,9 @@ function countProblem(
   { min_items, max_items }: CatalogField,
   count: number
 ): string | null {
-  if (min_items !== undefined && count < min_items)
+  if (min_items != null && count < min_items)
     return t("connectors.manage.limits.too_few", { count: min_items });
-  if (max_items !== undefined && count > max_items)
+  if (max_items != null && count > max_items)
     return t("connectors.manage.limits.too_many", { count: max_items });
   return null;
 }
@@ -220,27 +293,80 @@ function matchesInputPattern(pattern: string, text: string): boolean {
   return new RegExp(`^(?:${pattern})$`, "v").test(text);
 }
 
-interface Violation {
-  field?: string;
-  description?: string;
+export function rebaseDrafts(
+  opened: Drafts,
+  typed: Drafts,
+  latest: Drafts
+): Drafts {
+  return Object.fromEntries(
+    Object.entries(latest).map(([key, draft]) => [
+      key,
+      JSON.stringify(typed[key]) === JSON.stringify(opened[key])
+        ? draft
+        : typed[key],
+    ])
+  );
 }
 
+interface Refusal {
+  detail?: string;
+  context?: {
+    field_violations?: { field?: string; description?: string }[];
+    violations?: { type?: string }[];
+  };
+}
+
+const CONFLICT_TEXT: Record<string, string> = {
+  INSTANCE_LIMIT: "connectors.manage.errors.limit",
+  READ_ONLY: "connectors.manage.errors.read_only",
+};
+
 export function saveRefusal(
+  t: TFunction,
   error: unknown,
   keys: ReadonlySet<string>
 ): SaveRefusal {
-  if (!(error instanceof ConnectorsApiError)) return { kind: "failed" };
-  if (error.status === 412) return { kind: "stale" };
-  if (error.status >= 500 || error.status < 400) return { kind: "failed" };
+  const failed: SaveRefusal = {
+    kind: "message",
+    text: t("connectors.manage.errors.failed"),
+  };
+  if (!(error instanceof ConnectorsApiError)) return failed;
+  const body = error.body as Refusal | null;
 
-  const body = error.body as {
-    detail?: string;
-    context?: { field_violations?: Violation[] };
-  } | null;
-  const violations = body?.context?.field_violations ?? [];
+  switch (error.status) {
+    case 412:
+      return { kind: "stale" };
+    case 428:
+      return { kind: "message", text: t("connectors.manage.errors.reload") };
+    case 503:
+      return {
+        kind: "message",
+        text: t("connectors.manage.errors.unavailable"),
+      };
+    case 409: {
+      const code = body?.context?.violations?.[0]?.type ?? "";
+      if (code === "SOURCE_ID_IN_USE")
+        return {
+          kind: "fields",
+          problems: { display_name: t("connectors.manage.errors.name_in_use") },
+        };
+      const text = CONFLICT_TEXT[code];
+      return text ? { kind: "message", text: t(text) } : failed;
+    }
+    case 400:
+      return fieldRefusal(body, keys) ?? failed;
+    default:
+      return failed;
+  }
+}
+
+function fieldRefusal(
+  body: Refusal | null,
+  keys: ReadonlySet<string>
+): SaveRefusal | null {
   const problems: Record<string, string> = {};
   const unplaced: string[] = [];
-  for (const { field, description } of violations) {
+  for (const { field, description } of body?.context?.field_violations ?? []) {
     if (!description) continue;
     if (field !== undefined && keys.has(field)) problems[field] = description;
     else unplaced.push(description);
@@ -248,19 +374,6 @@ export function saveRefusal(
   if (unplaced.length === 0 && Object.keys(problems).length > 0)
     return { kind: "fields", problems };
 
-  const detail = unplaced.join(" ") || body?.detail;
-  return detail ? { kind: "refused", detail } : { kind: "failed" };
-}
-
-export function refusalText(t: TFunction, refusal: SaveRefusal): string | null {
-  switch (refusal.kind) {
-    case "fields":
-      return null;
-    case "stale":
-      return t("connectors.manage.stale");
-    case "refused":
-      return refusal.detail;
-    case "failed":
-      return t("connectors.manage.failed");
-  }
+  const text = unplaced.join(" ") || body?.detail;
+  return text ? { kind: "message", text } : null;
 }

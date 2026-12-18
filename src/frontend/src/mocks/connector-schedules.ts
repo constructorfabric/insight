@@ -43,7 +43,11 @@ export function createConnectorScheduleMocks(
     connector: string,
     sourceId: string,
     suspended: boolean
-  ) => void
+  ) => void,
+  decide?: (
+    connector: string,
+    sourceId: string
+  ) => Pick<ConnectorSchedule, "instance_status" | "actions"> | undefined
 ) {
   const states = new Map<string, MockSchedule>();
   const suspensionChanges = new Set<string>();
@@ -95,7 +99,11 @@ export function createConnectorScheduleMocks(
 
   function reply(state: ConnectorSchedule) {
     if (state.live?.suspended && !state.read_error) state.status = "paused";
-    Object.assign(state, decision(state.suspension?.manual === true));
+    Object.assign(
+      state,
+      decide?.(state.connector, state.source_id) ??
+        decision(state.suspension?.manual === true)
+    );
     state.resources = {
       requested: {},
       live: state.live ? {} : null,

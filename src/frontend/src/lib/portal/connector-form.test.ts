@@ -10,11 +10,16 @@ import i18n from "@/i18n";
 
 import {
   createFields,
+  fieldSections,
+  holdsValue,
   initialDrafts,
   limitProblems,
   orderedFields,
   patchFields,
+  rebaseDrafts,
   saveRefusal,
+  secretsAgainProblems,
+  shownDrafts,
   type Drafts,
   type FieldDraft,
 } from "./connector-form";
@@ -27,6 +32,7 @@ const field = (
   type: "string",
   required: false,
   secret: false,
+  credential_route: false,
   ...rest,
 });
 
@@ -59,8 +65,8 @@ const INSTANCE: ConnectorInstance = {
   fields: { orgs: ["example-org"], page_size: 50, note: "kept", use_ssl: true },
   secret_fields: { token: { set: true }, spare_token: { set: true } },
   bundled: [],
-  state: "configured",
-  reason: null,
+  status: { state: "working" },
+  actions: ["sync_now", "pause"],
   created_by: null,
   created_at: null,
   updated_by: null,
@@ -273,10 +279,148 @@ describe("patchFields", () => {
   });
 });
 
+describe("fieldSections", () => {
+  it("puts required fields first and every optional field under advanced, each in catalog order", () => {
+    const { required, advanced } = fieldSections(ENTRY);
+
+    expect(required.map((f) => f.key)).toEqual(["token"]);
+    expect(advanced.map((f) => f.key)).toEqual([
+      "page_size",
+      "orgs",
+      "spare_token",
+      "project_ids",
+      "start",
+      "use_ssl",
+      "note",
+    ]);
+  });
+});
+
+describe("holdsValue", () => {
+  const byKey = (key: string) => {
+    const found = ENTRY.fields.find((f) => f.key === key);
+    if (!found) throw new Error(key);
+    return found;
+  };
+
+  it.each([
+    ["start", { kind: "date", value: "2020-01-01" }, false],
+    ["start", { kind: "date", value: "" }, false],
+    ["start", { kind: "date", value: "2024-01-01" }, true],
+    ["use_ssl", { kind: "checkbox", value: false }, false],
+    ["use_ssl", { kind: "checkbox", value: true }, true],
+    ["note", { kind: "text", value: "" }, false],
+    ["orgs", { kind: "list", value: ["example-org"] }, true],
+    [
+      "spare_token",
+      { kind: "secret", set: false, action: { kind: "replace", value: "" } },
+      false,
+    ],
+    [
+      "spare_token",
+      { kind: "secret", set: false, action: { kind: "replace", value: "x" } },
+      true,
+    ],
+    [
+      "spare_token",
+      { kind: "secret", set: true, action: { kind: "keep" } },
+      true,
+    ],
+  ] satisfies [string, FieldDraft, boolean][])(
+    "says %s = %j holds a value: %s",
+    (key, draft, holds) => {
+      expect(holdsValue(byKey(key), draft)).toBe(holds);
+    }
+  );
+});
+
+describe("a changed address or account asks for each saved secret again", () => {
+  const ROUTED: CatalogEntry = {
+    ...ENTRY,
+    fields: [
+      field("url", { network: "url", required: true }),
+      field("account", { credential_route: true }),
+      field("note"),
+      field("token", { secret: true, required: true }),
+      field("spare_token", { secret: true }),
+    ],
+  };
+  const STORED: ConnectorInstance = {
+    ...INSTANCE,
+    fields: { url: "https://a.example.com", account: "a", note: "n" },
+    secret_fields: { token: { set: true }, spare_token: { set: false } },
+  };
+  const initial = initialDrafts(ROUTED, STORED);
+  const text = (value: string): FieldDraft => ({ kind: "text", value });
+
+  it.each([
+    { change: "url", value: "https://b.example.com", again: true },
+    { change: "account", value: "b", again: true },
+    { change: "note", value: "other", again: false },
+    { change: "url", value: "https://a.example.com", again: false },
+  ])(
+    "changing $change to $value asks again: $again",
+    ({ change, value, again }) => {
+      const drafts = { ...initial, [change]: text(value) };
+
+      expect(shownDrafts(ROUTED, initial, drafts).token).toEqual(
+        again
+          ? {
+              kind: "secret",
+              set: false,
+              action: { kind: "replace", value: "" },
+            }
+          : initial.token
+      );
+      expect(
+        Object.keys(secretsAgainProblems(i18n.t, ROUTED, initial, drafts))
+      ).toEqual(again ? ["token"] : []);
+    }
+  );
+
+  it("sends the new secret, and null for a secret that was never saved", () => {
+    const drafts: Drafts = {
+      ...initial,
+      url: text("https://b.example.com"),
+      token: {
+        kind: "secret",
+        set: true,
+        action: { kind: "replace", value: "new" },
+      },
+    };
+
+    expect(patchFields(ROUTED, initial, drafts)).toEqual({
+      url: "https://b.example.com",
+      token: "new",
+      spare_token: null,
+    });
+    expect(secretsAgainProblems(i18n.t, ROUTED, initial, drafts)).toEqual({});
+  });
+});
+
+describe("rebaseDrafts", () => {
+  it("keeps what the admin typed and takes every other field from the latest version", () => {
+    const opened = initialDrafts(ENTRY, INSTANCE);
+    const typed: Drafts = { ...opened, note: { kind: "text", value: "mine" } };
+    const latest = initialDrafts(ENTRY, {
+      ...INSTANCE,
+      fields: { ...INSTANCE.fields, note: "theirs", page_size: 75 },
+    });
+
+    const rebased = rebaseDrafts(opened, typed, latest);
+
+    expect(rebased.note).toEqual({ kind: "text", value: "mine" });
+    expect(rebased.page_size).toEqual({ kind: "number", value: "75" });
+  });
+});
+
 describe("saveRefusal", () => {
   const keys = new Set(["display_name", "token"]);
   const problem = (status: number, context: unknown, detail = "Refused.") =>
     new ConnectorsApiError(status, { status, detail, context });
+  const conflict = (status: number, type: string) =>
+    problem(status, { violations: [{ type, subject: "connector instance" }] });
+  const message = (text: string) => ({ kind: "message", text });
 
   it("marks each field the service refused", () => {
     const error = problem(400, {
@@ -286,7 +430,7 @@ describe("saveRefusal", () => {
       ],
     });
 
-    expect(saveRefusal(error, keys)).toEqual({
+    expect(saveRefusal(i18n.t, error, keys)).toEqual({
       kind: "fields",
       problems: { token: "Enter a value.", display_name: "Enter a name." },
     });
@@ -297,29 +441,52 @@ describe("saveRefusal", () => {
       field_violations: [{ field: "Content-Type", description: "Wrong type." }],
     });
 
-    expect(saveRefusal(error, keys)).toEqual({
-      kind: "refused",
-      detail: "Wrong type.",
-    });
+    expect(saveRefusal(i18n.t, error, keys)).toEqual(message("Wrong type."));
   });
 
-  it("tells a conflict by the service reason", () => {
-    expect(
-      saveRefusal(problem(409, {}, "The name Example is in use."), keys)
-    ).toEqual({
-      kind: "refused",
-      detail: "The name Example is in use.",
-    });
-  });
-
-  it("tells a stale revision apart", () => {
-    expect(saveRefusal(problem(412, {}), keys)).toEqual({ kind: "stale" });
-  });
-
-  it("treats a server or network failure as a failure to retry", () => {
-    expect(saveRefusal(problem(503, {}), keys)).toEqual({ kind: "failed" });
-    expect(saveRefusal(new TypeError("offline"), keys)).toEqual({
-      kind: "failed",
-    });
-  });
+  it.each([
+    {
+      error: conflict(409, "SOURCE_ID_IN_USE"),
+      refusal: {
+        kind: "fields",
+        problems: {
+          display_name:
+            "Another connector uses this name. Choose another name.",
+        },
+      },
+    },
+    {
+      error: conflict(409, "INSTANCE_LIMIT"),
+      refusal: message(
+        "This organization has 20 connectors, the most it can have. Remove one to add another."
+      ),
+    },
+    {
+      error: conflict(409, "READ_ONLY"),
+      refusal: message(
+        "Your operator manages this connector. Ask them to change it."
+      ),
+    },
+    { error: conflict(412, "STALE"), refusal: { kind: "stale" } },
+    {
+      error: conflict(428, "REQUIRED"),
+      refusal: message("Reload the page and try again."),
+    },
+    {
+      error: problem(503, {}),
+      refusal: message(
+        "Connector changes are not available now. Try again in a few minutes."
+      ),
+    },
+    { error: problem(500, {}), refusal: message("Could not save. Try again.") },
+    {
+      error: new TypeError("offline"),
+      refusal: message("Could not save. Try again."),
+    },
+  ])(
+    "answers $error.message with a plain sentence in its place",
+    ({ error, refusal }) => {
+      expect(saveRefusal(i18n.t, error, keys)).toEqual(refusal);
+    }
+  );
 });

@@ -34,23 +34,27 @@ interface Control {
 export function ConnectorField({
   field,
   draft,
+  required = field.required,
+  note,
   problem,
   onChange,
 }: {
   field: CatalogField;
   draft: FieldDraft;
+  required?: boolean;
+  note?: string;
   problem?: string;
   onChange: (draft: FieldDraft) => void;
 }) {
   const id = useId();
   const [chosen, setChosen] = useState(false);
   const label = field.title ?? field.key;
-  const describedBy = field.description ? `${id}-help` : undefined;
+  const describedBy = field.description || note ? `${id}-help` : undefined;
   const control: Control = {
     id,
     "aria-describedby": describedBy,
     "aria-invalid": problem ? true : undefined,
-    required: field.required,
+    required,
   };
 
   if (draft.kind === "checkbox")
@@ -62,7 +66,7 @@ export function ConnectorField({
           onCheckedChange={(value) => onChange({ kind: "checkbox", value })}
         />
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <Help id={describedBy} field={field} problem={problem} />
+        <Help id={describedBy} field={field} note={note} problem={problem} />
       </Field>
     );
 
@@ -86,7 +90,7 @@ export function ConnectorField({
     <Field data-invalid={problem ? true : undefined}>
       <FieldLabel htmlFor={id}>
         {label}
-        {field.required && <span aria-hidden="true">*</span>}
+        {required && <span aria-hidden="true">*</span>}
       </FieldLabel>
       {draft.kind === "list" ? (
         <ListInput
@@ -115,7 +119,7 @@ export function ConnectorField({
           }
         />
       )}
-      <Help id={describedBy} field={field} problem={problem} />
+      <Help id={describedBy} field={field} note={note} problem={problem} />
     </Field>
   );
 }
@@ -126,8 +130,8 @@ type NativeLimits = ReturnType<typeof nativeLimits>;
 
 function nativeLimits(field: CatalogField) {
   return {
-    min: field.minimum,
-    max: field.maximum,
+    min: field.minimum ?? undefined,
+    max: field.maximum ?? undefined,
     pattern: field.pattern ?? undefined,
   };
 }
@@ -135,16 +139,20 @@ function nativeLimits(field: CatalogField) {
 function Help({
   id,
   field,
+  note,
   problem,
 }: {
   id: string | undefined;
   field: CatalogField;
+  note: string | undefined;
   problem: string | undefined;
 }) {
   return (
     <>
-      {field.description && (
-        <FieldDescription id={id}>{field.description}</FieldDescription>
+      {(field.description || note) && (
+        <FieldDescription id={id}>
+          {[note, field.description].filter(Boolean).join(" ")}
+        </FieldDescription>
       )}
       {problem && <FieldError>{problem}</FieldError>}
     </>
