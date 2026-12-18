@@ -1,5 +1,5 @@
-import { ChevronRight, TriangleAlert } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { ChevronDown, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -74,6 +74,7 @@ export function ConnectorForm({
   const [drafts, setDrafts] = useState(base.initial);
   const [name, setName] = useState(instance?.display_name ?? "");
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null);
+  const form = useRef<HTMLFormElement>(null);
   const { required, advanced } = fieldSections(entry);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     advanced.some((field) => holdsValue(field, base.initial[field.key]))
@@ -94,6 +95,15 @@ export function ConnectorForm({
         ? t("connectors.manage.stale")
         : null;
   const includes = entry.bundled_connectors.map(({ title }) => title);
+
+  useEffect(() => {
+    if (refusal?.kind !== "fields") return;
+    form.current
+      ?.querySelector<HTMLElement>(
+        '[data-invalid="true"] :is(input, button, [tabindex="0"])'
+      )
+      ?.focus();
+  }, [refusal]);
 
   function change(key: string, next: FieldDraft) {
     setDrafts((current) => {
@@ -230,6 +240,7 @@ export function ConnectorForm({
         )}
       </DialogHeader>
       <form
+        ref={form}
         id={formId}
         noValidate
         onSubmit={submit}
@@ -265,13 +276,16 @@ export function ConnectorForm({
           {advanced.length > 0 && (
             <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
               <CollapsibleTrigger
-                type="button"
-                className="group inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-sm text-sm font-medium focus-visible:outline-2"
+                className="w-auto text-sm font-medium"
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    end={<ChevronDown aria-hidden />}
+                  />
+                }
               >
-                <ChevronRight
-                  aria-hidden="true"
-                  className="size-4 shrink-0 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
-                />
                 {t("connectors.manage.advanced")}
               </CollapsibleTrigger>
               <CollapsibleContent>

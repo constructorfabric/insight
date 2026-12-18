@@ -9,6 +9,7 @@ import {
   ComboboxChips,
   ComboboxChipsInput,
   Field,
+  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
@@ -65,8 +66,10 @@ export function ConnectorField({
           checked={draft.value}
           onCheckedChange={(value) => onChange({ kind: "checkbox", value })}
         />
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <Help id={describedBy} field={field} note={note} problem={problem} />
+        <FieldContent>
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          <Help id={describedBy} field={field} note={note} problem={problem} />
+        </FieldContent>
       </Field>
     );
 

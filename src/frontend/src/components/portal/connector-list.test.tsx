@@ -603,6 +603,31 @@ describe("adding and changing a connector", () => {
     expect(within(form).getByLabelText(/API Token/)).toHaveValue("new-token");
   });
 
+  it("moves to the first field to fix when Save is refused", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
+    const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+    await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
+    await user.type(within(form).getByLabelText(/GitHub Token/), "x");
+    await user.type(
+      within(form).getByRole("combobox", { name: /Organizations/ }),
+      "example-lab{Enter}"
+    );
+    await user.type(within(form).getByLabelText(/Start Date/), "2026-01-01");
+    await user.clear(within(form).getByLabelText(/^Name/));
+    await user.type(within(form).getByLabelText(/^Name/), "Example Corp");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(within(form).getByLabelText(/^Name/)).toHaveFocus()
+    );
+  });
+
   it("keeps optional fields in a closed Advanced section that opens for an error", async () => {
     const user = userEvent.setup();
     renderPage();
