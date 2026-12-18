@@ -238,14 +238,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.17.21.00-7928ce1" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.17.21.00-7928ce1" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.17.21.00-7928ce1" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/constructorfabric/insight-seed:2026.12.17.21.00-7928ce1" # e.g. "ghcr.io/constructorfabric/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -492,8 +492,7 @@ audit:
 gateway:
   replicaCount: 2
   image:
-    # TEMPORARY: ghcr.io/hello1101n hosts Insight while GitHub blocks the constructorfabric org. Insight will move to another registry soon.
-    repository: ghcr.io/hello1101n/insight-gateway
+    repository: ghcr.io/constructorfabric/insight-gateway
     tag: "" # MUST be set (e.g. "0.1.0")
     pullPolicy: IfNotPresent
   resources:
@@ -517,7 +516,7 @@ gateway:
 authenticator:
   replicaCount: 1
   image:
-    repository: ghcr.io/hello1101n/insight-authenticator
+    repository: ghcr.io/constructorfabric/insight-authenticator
     tag: "" # MUST be set (e.g. "0.1.0")
     pullPolicy: IfNotPresent
   resources:
@@ -792,7 +791,7 @@ analytics:
     passwordSecret: insight-db-creds
     passwordKey: clickhouse-presentation-password
   image:
-    repository: ghcr.io/hello1101n/insight-analytics
+    repository: ghcr.io/constructorfabric/insight-analytics
     tag: "" # MUST be set (e.g. "0.1.0")
     pullPolicy: IfNotPresent
   resources:
@@ -868,7 +867,7 @@ insightV3Core:
     passwordSecret: insight-db-creds
     passwordKey: clickhouse-v3-password
   image:
-    repository: ghcr.io/hello1101n/insight-v3-core
+    repository: ghcr.io/constructorfabric/insight-v3-core
     tag: ""
     pullPolicy: IfNotPresent
   resources:
@@ -958,7 +957,7 @@ gitCliProxy:
   deploy: true
   replicaCount: 1
   image:
-    repository: ghcr.io/hello1101n/insight-git-cli-proxy
+    repository: ghcr.io/constructorfabric/insight-git-cli-proxy
     tag: ""
     pullPolicy: IfNotPresent
   # The git subprocesses run in this pod's cgroup and dominate its memory,
@@ -1032,7 +1031,7 @@ identityResolution:
   replicaCount: 1
   visibilityPolicy: "org_chart"
   image:
-    repository: ghcr.io/hello1101n/insight-identity-resolution
+    repository: ghcr.io/constructorfabric/insight-identity-resolution
     tag: "" # MUST be set (e.g. "0.1.0")
     pullPolicy: IfNotPresent
   resources:
@@ -1082,7 +1081,7 @@ frontend:
   deploy: true
   replicaCount: 1
   image:
-    repository: ghcr.io/hello1101n/insight-frontend
+    repository: ghcr.io/constructorfabric/insight-frontend
     tag: "" # MUST be set (e.g. "0.1.0")
     pullPolicy: IfNotPresent
   resources:
@@ -1133,7 +1132,7 @@ connectors:
   replicaCount: 1
   databaseName: connectors
   image:
-    repository: ghcr.io/hello1101n/insight-connectors
+    repository: ghcr.io/constructorfabric/insight-connectors
     tag: ""
     pullPolicy: IfNotPresent
   resources:
