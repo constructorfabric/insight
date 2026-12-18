@@ -360,7 +360,7 @@ describe("the connector list", () => {
         await screen.findByRole("dialog", { name: "Start sync now?" })
       ).getByRole("button", { name: "Sync now" })
     );
-    await act(() => vi.advanceTimersByTimeAsync(90_000));
+    await act(() => vi.advanceTimersByTimeAsync(22_000));
 
     await waitFor(async () =>
       expect(within(await rowOf(row)).getByText("Working")).toBeInTheDocument()
