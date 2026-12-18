@@ -1124,8 +1124,8 @@
       "cancel": "Cancel sync",
       "confirm_start": "Start sync now?",
       "confirm_cancel": "Cancel this sync?",
-      "start_description": "Start a sync outside the schedule for {{connector}} / {{source}}.",
-      "cancel_description": "Stop the current sync for {{connector}} / {{source}}.",
+      "start_description": "Start a sync outside the schedule for {{connector}} · {{name}}.",
+      "cancel_description": "Stop the current sync for {{connector}} · {{name}}.",
       "changed": "The connection or run state changed. Close this dialog and check the row.",
       "start_failed": "Could not start the sync.",
       "cancel_failed": "Could not cancel the sync."

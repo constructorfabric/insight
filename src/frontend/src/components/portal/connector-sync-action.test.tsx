@@ -3,10 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  ConnectorHealth,
-  ConnectorRun,
-} from "@/api/connector-health-client";
+import type { ConnectorRun } from "@/api/connector-health-client";
+import type { ConnectorRow } from "@/lib/portal/connector-rows";
 import { AppTooltips } from "@/test/tooltip";
 import { ConnectorSyncAction } from "./connector-sync-action";
 
@@ -19,15 +17,19 @@ vi.mock("@/queries/connector-health", () => ({
   useConnectorSyncAction: () => mutation,
 }));
 
-const row: ConnectorHealth = {
+const row: ConnectorRow = {
   connector: "example-tracker",
   configured: true,
   source_id: "main",
   schedule: { crons: ["0 6 * * *"], suspended: false },
   status: { state: "working" },
   actions: ["sync_now", "pause"],
+  title: "Example Tracker",
+  name: "Main",
+  instance: null,
+  includedWith: null,
 };
-const paused: ConnectorHealth = {
+const paused: ConnectorRow = {
   ...row,
   schedule: { crons: ["0 6 * * *"], suspended: true },
   status: { state: "paused", cause: "admin" },
@@ -50,7 +52,11 @@ describe("connector sync actions", () => {
 
     expect(mutation.mutate).not.toHaveBeenCalled();
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText(/example-tracker \/ main/)).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "Start a sync outside the schedule for Example Tracker · Main."
+      )
+    ).toBeInTheDocument();
     await userEvent.click(dialog.getByRole("button", { name: "Sync now" }));
 
     expect(mutation.mutate).toHaveBeenCalledWith(
@@ -65,7 +71,7 @@ describe("connector sync actions", () => {
       rule: "checking",
       listed: { ...row, status: { state: "checking" }, actions: ["pause"] },
     },
-  ] satisfies { rule: string; listed: ConnectorHealth }[])(
+  ] satisfies { rule: string; listed: ConnectorRow }[])(
     "offers no start while the service does not list sync now ($rule)",
     ({ listed }) => {
       render(<ConnectorSyncAction row={listed} />, { wrapper: AppTooltips });

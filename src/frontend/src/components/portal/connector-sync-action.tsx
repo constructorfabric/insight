@@ -3,12 +3,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
-  ConnectorHealth,
   ConnectorRun,
   ConnectorSyncAction as SyncAction,
 } from "@/api/connector-health-client";
 import { refusalSentence } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import type { ConnectorRow } from "@/lib/portal/connector-rows";
 import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncAction } from "@/queries/connector-health";
@@ -17,7 +17,7 @@ export function ConnectorSyncAction({
   row,
   run,
 }: {
-  row: ConnectorHealth;
+  row: ConnectorRow;
   run?: ConnectorRun | null;
 }) {
   const { t } = useTranslation();
@@ -90,10 +90,7 @@ export function ConnectorSyncAction({
           cancel
             ? "connectors.actions.cancel_description"
             : "connectors.actions.start_description",
-          {
-            connector: row.connector,
-            source: row.source_id,
-          }
+          { connector: row.title, name: row.name }
         )}
         confirmLabel={t(
           cancel ? "connectors.actions.cancel" : "connectors.actions.start"

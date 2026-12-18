@@ -284,6 +284,33 @@ describe("the connector list", () => {
     }
   });
 
+  it("names the connector by its title and current name when it asks to sync", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const form = await openForm(
+      user,
+      /GitHub\s*Example Corp/,
+      "GitHub · Example Corp"
+    );
+    const name = within(form).getByLabelText(/^Name/);
+    await user.clear(name);
+    await user.type(name, "Example Renamed");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await settleChecks();
+
+    await user.click(
+      await within(await rowOf(/GitHub\s*Example Renamed/)).findByRole(
+        "button",
+        { name: "Sync now" }
+      )
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Start sync now?",
+    });
+    expect(confirm).toHaveTextContent("GitHub · Example Renamed");
+    expect(confirm).not.toHaveTextContent(/github-example-corp|Example Corp\b/);
+  });
+
   it("shows the sentence of the service when it refuses a pause", async () => {
     const user = userEvent.setup();
     server.use(
