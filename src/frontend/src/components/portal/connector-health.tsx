@@ -19,7 +19,7 @@ import {
   Collapsible,
   CollapsibleContent,
   Empty,
-  EmptyContent,
+  EmptyActions,
   EmptyDescription,
   EmptyHeader,
   Tooltip,
@@ -155,11 +155,11 @@ export function ConnectorHealthPane() {
         </p>
       )}
       {rows.length === 0 ? (
-        <Empty className="max-w-none">
+        <Empty>
           <EmptyHeader>
             <EmptyDescription>{t("connectors.manage.empty")}</EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>{add}</EmptyContent>
+          <EmptyActions>{add}</EmptyActions>
         </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
