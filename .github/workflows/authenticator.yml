@@ -75,7 +75,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: src/backend -> target
           key: authenticator-e2e
@@ -84,7 +84,7 @@ jobs:
       # run-e2e.sh generates the realm through `uv run --project`: the
       # generator is a console script of the seed package, and uv resolves and
       # installs it on first use. The runner has python3 but not uv.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           cache-suffix: authenticator-e2e
           save-cache: ${{ github.event_name == 'push' }}
