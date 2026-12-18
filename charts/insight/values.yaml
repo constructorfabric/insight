@@ -619,7 +619,7 @@ keycloak:
   deploy: false
   image:
     repository: quay.io/keycloak/keycloak
-    tag: "26.7"
+    tag: "26.8.3"
     pullPolicy: IfNotPresent
   # Advertised issuer BASE (must end in /kc) — the URL browser AND
   # authenticator reach, e.g. https://<host>/kc.
