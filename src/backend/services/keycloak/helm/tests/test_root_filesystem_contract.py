@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from theme_harness import SUBCHART, SUBCHART_BASE, keycloak_pod, render
+from theme_harness import SUBCHART, SUBCHART_BASE, keycloak_pod, one, render
 
 QUARKUS_PATH = "/opt/keycloak/lib/quarkus"
 SERVER_WRITABLE_PATHS = ("/opt/keycloak/data", "/tmp")
@@ -47,3 +47,8 @@ def test_server_loads_quarkus_bytecode_from_a_read_only_volume() -> None:
     build_env = _env(build)
     for name in BUILD_OPTIONS:
         assert build_env[name] == server_env[name], f"build option drifted: {name}"
+
+
+def test_upgrade_stops_the_old_server_before_the_new_one_starts() -> None:
+    deployment = one(render(SUBCHART, *SUBCHART_BASE), "Deployment", "keycloak")
+    assert deployment["spec"]["strategy"] == {"type": "Recreate"}
