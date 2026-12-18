@@ -1219,21 +1219,40 @@ seed_identity_projection() {
   local env_file="$1"; shift
   local compose_cmd=("$@")
 
-  # Explicit tenant: the cross-tenant fixture makes inference ambiguous.
-  # Same default as docker-compose.yml's seed-sample.
-  local tenant
-  tenant="$(env_file_value "$env_file" TENANT_DEFAULT_ID)"
-  tenant="${tenant:-00000000-df51-5b42-9538-d2b56b7ee953}"
-
-  echo "=== identity projection: persons-seed (as the k8s CronJob runs it) ==="
-  "${compose_cmd[@]}" exec -T \
-      -e "APP__gears__identity_resolution__config__tenant_default_id=${tenant}" \
-      identity-resolution /app/identity-resolution -c /app/config/insight.yaml seed || {
-    local status=$?
-    echo "ERROR: persons-seed failed (exit ${status}; 2 = another run holds the lock," >&2
-    echo "       3 = input guard refused — see the container log above)." >&2
-    return "$status"
+  # The seed step just wrote the manifest: it names every tenant it seeded.
+  local manifest_in_container manifest
+  manifest_in_container="$(env_file_value "$env_file" SEED_MANIFEST_PATH)"
+  manifest="$ROOT_DIR/src/ingestion/${manifest_in_container#/ingestion/}"
+  [[ -n "$manifest_in_container" ]] || manifest="$ROOT_DIR/src/ingestion/tools/seed/manifest.json"
+  local tenants=()
+  local listed
+  listed="$(python3 -c '
+import json, sys
+tenants = json.load(open(sys.argv[1]))["tenants"]
+print(tenants["default"])
+if tenants.get("other"):
+    print(tenants["other"])
+' "$manifest")" || {
+    echo "ERROR: cannot read the seeded tenants from ${manifest}." >&2
+    return 1
   }
+  local line
+  while IFS= read -r line; do
+    tenants+=("$line")
+  done <<< "$listed"
+
+  local t
+  for t in "${tenants[@]}"; do
+    echo "=== identity projection: persons-seed for tenant ${t} (as the k8s CronJob runs it) ==="
+    "${compose_cmd[@]}" exec -T \
+        -e "APP__gears__identity_resolution__config__tenant_default_id=${t}" \
+        identity-resolution /app/identity-resolution -c /app/config/insight.yaml seed || {
+      local status=$?
+      echo "ERROR: persons-seed failed for tenant ${t} (exit ${status}; 2 = another run holds the lock," >&2
+      echo "       3 = input guard refused — see the container log above)." >&2
+      return "$status"
+    }
+  done
 }
 
 seed_connector_schedules() {

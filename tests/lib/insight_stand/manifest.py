@@ -31,6 +31,7 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final
 
 from .custom_catalogue import CustomBoard, CustomCatalogue
@@ -335,27 +336,42 @@ class GoldenMetrics:
 class Tenants:
     """Every tenant the stand seeded, named.
 
-    `other` is a tenant holding exactly one person and nothing else. It exists
-    because cross-tenant refusal is the one authorization property a
-    single-tenant stand cannot show at all: with one tenant there is no caller
-    who should be refused, so a service ignoring `tenant_id` entirely would pass
-    every test.
+    `other` holds two callers and the twins. `other_tenant_lead` has no role and
+    must be refused. `other_tenant_reader` is the lead above every twin. A twin
+    has the email and the connector sources of a demo person, but its own
+    person ID and activity. `twins` maps a fixture name to the person ID of its
+    twin. `twin_golden_metrics` holds the twins' own expected totals.
 
-    It is optional. A stand seeded before this field existed reports `other` as
-    None, and a test that needs it declares `requires_seed("other_tenant_lead")`
-    rather than reading this — the fixture catalogue is where a missing person
-    is reported by name.
+    All are optional. A stand seeded without the second tenant reports them as
+    None or empty, and a test that needs them declares `requires_seed`.
     """
 
     default: str
     other: str | None
+    twins: Mapping[str, str]
+    twin_golden_metrics: GoldenMetrics | None
 
     @classmethod
     def parse(cls, doc: Mapping[str, Any], fallback: str, where: str) -> Tenants:
         other = doc.get("other")
         if other is not None and not isinstance(other, str):
             raise ManifestError(f"{where}.other: must be a string, got {type(other).__name__}")
-        return cls(default=str(doc.get("default") or fallback), other=other)
+        twins = _as_mapping(doc.get("twins") or {}, f"{where}.twins")
+        for name, person_id in twins.items():
+            if not isinstance(person_id, str):
+                raise ManifestError(f"{where}.twins.{name}: must be a string")
+        golden = doc.get("twin_golden_metrics")
+        return cls(
+            default=str(doc.get("default") or fallback),
+            other=other,
+            twins=MappingProxyType(dict(twins)),
+            twin_golden_metrics=None
+            if golden is None
+            else GoldenMetrics.parse(
+                _as_mapping(golden, f"{where}.twin_golden_metrics"),
+                f"{where}.twin_golden_metrics",
+            ),
+        )
 
 
 @dataclass(frozen=True)

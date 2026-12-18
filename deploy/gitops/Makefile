@@ -82,6 +82,7 @@ KUBE_CTX         ?= $(shell yq -r '.kubeContext // ""' $(INVENTORY) 2>/dev/null)
 NS_APP           ?= $(shell yq -r '.namespaces.services // "insight"'        $(INVENTORY) 2>/dev/null)
 NS_INFRA         ?= $(shell yq -r '.namespaces.infra    // "insight-infra"'  $(INVENTORY) 2>/dev/null)
 RELEASE          ?= $(shell yq -r '.release             // "insight"'        $(INVENTORY) 2>/dev/null)
+NS_CONNECTOR_SECRETS ?= $(NS_APP)-connector-secrets
 
 # Namespaces for the cross-service hostnames in system/*/values.yaml
 # (`loki.${NS_MONITORING}.svc.cluster.local` and friends), substituted by
@@ -1092,6 +1093,10 @@ verify-ci-credential: vpn-up kube-ctx
 	check yes "create RoleBindings in $(AIRBYTE_NAMESPACE)"                  create rolebindings.rbac.authorization.k8s.io -n $(AIRBYTE_NAMESPACE); \
 	check yes "list pods in $(AIRBYTE_NAMESPACE) (capacity and observation)" list pods -n $(AIRBYTE_NAMESPACE); \
 	check yes "read the Airbyte auth Secret" get secrets/airbyte-auth-secrets -n $(AIRBYTE_NAMESPACE); \
+	check yes "create Roles in $(NS_CONNECTOR_SECRETS)"                     create roles.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
+	check yes "create RoleBindings in $(NS_CONNECTOR_SECRETS)"              create rolebindings.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
+	check yes "delete Secrets in $(NS_CONNECTOR_SECRETS) (the connectors Role grants it)" delete secrets -n $(NS_CONNECTOR_SECRETS); \
+	check yes "patch the $(NS_CONNECTOR_SECRETS) namespace (Helm owns it)" patch namespaces/$(NS_CONNECTOR_SECRETS) -n $(NS_CONNECTOR_SECRETS); \
 	check yes "list nodes (capacity)"                                       list nodes; \
 	check yes "create ClusterRoles (node reads)"                             create clusterroles.rbac.authorization.k8s.io; \
 	check yes "create ClusterRoleBindings (node reads)"                      create clusterrolebindings.rbac.authorization.k8s.io; \

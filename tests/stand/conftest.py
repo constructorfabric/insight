@@ -42,6 +42,7 @@ from insight_stand import (  # noqa: E402  (import follows the sys.path bootstra
     MANIFEST_PATH_ENV,
     MEMBER_ROLE,
     OTHER_TENANT_FIXTURE,
+    OTHER_TENANT_READER_FIXTURE,
     ApiClient,
     Manifest,
     ManifestError,
@@ -88,13 +89,29 @@ CAPABILITY_MARKERS: dict[str, str] = {
 # These names are different: the seeder is CONFIGURED not to write them on some
 # stands, so their absence is a property of the stand and resolves like a
 # capability marker — skip that item, with a reason, and run the rest.
+#
+# This is not a new policy, it is the one already written down. tests/stand/
+# README.md, "Cross-tenant refusal": "A cluster stand turns it off … so tests
+# declaring `requires_seed('other_tenant_lead')` skip rather than fail". The
+# seeder says the same from the other side, in
+# src/ingestion/tools/seed/insight_seed/manifest.py, where advertising an absent
+# second tenant "would turn every test that declares
+# requires_seed('other_tenant_lead') from a skip into a failure".
+#
+# Neither was true. The gate treated every declared name as mandatory, so on any
+# cluster stand these two tests aborted the whole session at collection: 264
+# tests, none run, exit 4, before a single request was made — and `--deselect`
+# could not rescue it, because this hook runs before pytest applies deselection.
+# Two optional-by-design tests took down the entire suite.
+_SECOND_TENANT_SKIP = (
+    "the second tenant is written only when SEED_CROSS_TENANT_FIXTURE is on, which "
+    "compose sets and a cluster stand does not: a cluster stand has one tenant, so the "
+    "second-tenant personas have no realm to sign in to; cross-tenant isolation is covered "
+    "on compose"
+)
 OPTIONAL_SEED_FIXTURES: dict[str, str] = {
-    OTHER_TENANT_FIXTURE: (
-        "the second tenant is written only when SEED_CROSS_TENANT_FIXTURE is on, which "
-        "compose sets and a cluster stand does not: a cluster stand has one tenant, so the "
-        "second-tenant persona has no realm to sign in to; cross-tenant refusal is covered "
-        "on compose"
-    ),
+    OTHER_TENANT_FIXTURE: _SECOND_TENANT_SKIP,
+    OTHER_TENANT_READER_FIXTURE: _SECOND_TENANT_SKIP,
 }
 
 #: Where the coverage ledger lands at session end. Read by the gate
@@ -554,6 +571,17 @@ def other_tenant_session(
     failing at login with something less obvious.
     """
     return session_for(OTHER_TENANT_FIXTURE)
+
+
+@pytest.fixture(scope="session")
+def other_tenant_reader_session(
+    session_for: Callable[[str], PersonaSession],
+) -> PersonaSession:
+    """A real login as the second tenant's lead above every twin.
+
+    A test using this must declare `requires_seed("other_tenant_reader")`.
+    """
+    return session_for(OTHER_TENANT_READER_FIXTURE)
 
 
 @pytest.fixture(scope="session")

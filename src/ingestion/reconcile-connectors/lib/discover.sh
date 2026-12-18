@@ -75,13 +75,18 @@ PY
 }
 
 # `kubectl get secret -n NS -l SECRET_LABEL_SELECTOR -o json` and emits TSV:
-#   connector_label<TAB>source_id<TAB>secret_name<TAB>cfg_hash<TAB>tenant
+#   connector_label<TAB>source_id<TAB>secret<TAB>cfg_hash<TAB>tenant
 # Secrets without the `insight.cyberfabric.com/connector` annotation are
 # skipped with a WARN to stderr (Decision #8: bad/unlabelled → WARN+skip).
 # The tenant is the `insight.cyberfabric.com/tenant` label. A Secret without
 # it takes the install tenant only in the app namespace (INSIGHT_NAMESPACE).
 # Elsewhere, and for a bad label, the row has an empty cfg_hash and tenant, and
 # stderr gets a WARN.
+# When CONNECTOR_SECRETS_NAMESPACE is set, the Secrets of that namespace are
+# read too. Their `secret` column is `<namespace>/<name>` (see disc_get_secret),
+# and each of them replaces the app-namespace Secret of the same tenant,
+# connector and source id. A failed listing of either namespace fails this
+# function.
 # A connector whose descriptor sets `secret.from_connector` gets one row per
 # Secret of that connector (see disc_secret_borrowers).
 disc_load_secrets() {
@@ -92,6 +97,15 @@ disc_load_secrets() {
         -l "${SECRET_LABEL_SELECTOR}" -o json 2>/dev/null)"; then
     printf 'disc_load_secrets: kubectl get secret failed in ns %s\n' "${namespace}" >&2
     return 1
+  fi
+  local secrets_namespace="${CONNECTOR_SECRETS_NAMESPACE:-}" preferred=() preferred_json=""
+  if [[ -n "${secrets_namespace}" && "${secrets_namespace}" != "${namespace}" ]]; then
+    if ! preferred_json="$(kubectl -n "${secrets_namespace}" get secret \
+          -l "${SECRET_LABEL_SELECTOR}" -o json 2>/dev/null)"; then
+      printf 'disc_load_secrets: kubectl get secret failed in ns %s\n' "${secrets_namespace}" >&2
+      return 1
+    fi
+    preferred=(--preferred "${secrets_namespace}")
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-list-secrets
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
@@ -104,10 +118,28 @@ disc_load_secrets() {
     legacy_tenant=(--legacy-tenant "${install_tenant}")
   fi
   # shellcheck disable=SC2086 # one CONNECTOR=OWNER word per borrower
-  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" "${legacy_tenant[@]}" ${borrowers}
+  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" \
+    "${legacy_tenant[@]}" "${preferred[@]}" ${borrowers} 3<<<"${preferred_json}"
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
 }
 
+# ---------------------------------------------------------------------------
+# disc_get_secret <secret> [kubectl get args...]
+# `kubectl get secret` for one `secret` column of disc_load_secrets:
+# `<namespace>/<name>`, or a bare name in INSIGHT_NAMESPACE.
+# ---------------------------------------------------------------------------
+disc_get_secret() {
+  local secret="$1" namespace="${INSIGHT_NAMESPACE}"
+  shift
+  if [[ "${secret}" == */* ]]; then
+    namespace="${secret%%/*}"
+    secret="${secret#*/}"
+  fi
+  kubectl -n "${namespace}" get secret "${secret}" "$@"
+}
+
+# ---------------------------------------------------------------------------
+# disc_secret_borrowers
 # One `CONNECTOR=OWNER` line per descriptor that sets `secret.from_connector`:
 # CONNECTOR has no Secret of its own and runs on OWNER's credentials, one
 # instance per OWNER instance. It lets one API account feed connections with

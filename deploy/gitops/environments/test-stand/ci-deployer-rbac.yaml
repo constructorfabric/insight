@@ -153,6 +153,42 @@ subjects:
     name: ci-deployer
     namespace: insight
 ---
+# SAFETY: escalation prevention lets this SA create the Roles of the chart here
+# only when it holds every Secret verb that those Roles grant.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-deployer-connector-secrets.insight
+  namespace: insight-connector-secrets
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: [insight-connectors-connector-secrets, insight-reconcile-connector-secrets]
+    verbs: [get, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-deployer-connector-secrets.insight
+  namespace: insight-connector-secrets
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-deployer-connector-secrets.insight
+subjects:
+  - kind: ServiceAccount
+    name: ci-deployer
+    namespace: insight
+---
 # CRDs `admin` does not aggregate. A superset of the chart's reconcile Role,
 # so escalation prevention lets this SA create it.
 apiVersion: rbac.authorization.k8s.io/v1
