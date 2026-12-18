@@ -76,12 +76,16 @@ fn actions(status: &Status, job: Job, pauses: &[PauseCause]) -> Vec<Action> {
     }
 }
 
-pub(crate) fn pause_action(pauses: &[PauseCause]) -> Action {
-    if pauses.contains(&PauseCause::Admin) {
+fn pause_action(pauses: &[PauseCause]) -> Action {
+    if resume_gate(pauses) {
         Action::Resume
     } else {
         Action::Pause
     }
+}
+
+pub(crate) fn resume_gate(causes: &[PauseCause]) -> bool {
+    causes.contains(&PauseCause::Admin)
 }
 
 impl Status {

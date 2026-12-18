@@ -23,7 +23,7 @@ def test_one_shot_is_gated_by_technical_pause_only(database: MagicMock, monkeypa
     workflow = yaml.safe_dump({"spec": yaml.safe_load(manifest)["spec"]["workflowSpec"]})
 
     for technical in (True, False):
-        database.fetchone.return_value = (1, 0, int(technical), "saved-choice")
+        database.fetchone.return_value = (1, 0, int(technical), "saved-choice", 0)
         database.fetchall.side_effect = (
             [[(1,)], [(1,)], [(1,)], [(1,)]] if technical else [[(1,)], [(1,)], [], [(1,)], [(1,)]]
         )
@@ -35,7 +35,7 @@ OTHER_TENANT = UUID("b0000000-0000-4000-8000-000000000002")
 
 
 def test_suspended_tenant_pauses_only_its_own_schedules(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
-    database.fetchone.return_value = (0, 0, 0, "0")
+    database.fetchone.return_value = (0, 0, 0, "0", 0)
     monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
     connection = MagicMock()
     connection.cursor.return_value.__enter__.return_value = database
@@ -61,7 +61,7 @@ def test_one_shot_of_a_suspended_tenant_is_refused(database: MagicMock, monkeypa
     monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
     manifest = _render("0 2 * * *").stdout
     workflow = yaml.safe_dump({"spec": yaml.safe_load(manifest)["spec"]["workflowSpec"]})
-    database.fetchone.return_value = (0, 0, 0, "saved-choice")
+    database.fetchone.return_value = (0, 0, 0, "saved-choice", 0)
 
     database.fetchall.side_effect = [[(1,)], [(1,)], [(1,)], [(1,)]]
     assert applier.run(ENV, "example", "main", workflow, submit=True) is False
@@ -76,7 +76,7 @@ def test_one_shot_of_a_suspended_tenant_is_refused(database: MagicMock, monkeypa
 def test_new_cronworkflow_of_a_suspended_tenant_is_created_paused(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    database.fetchone.return_value = (0, 0, 0, "saved-choice")
+    database.fetchone.return_value = (0, 0, 0, "saved-choice", 0)
     create = MagicMock()
     monkeypatch.setattr(applier, "create", create)
     monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=None))
@@ -94,7 +94,7 @@ def test_new_cronworkflow_carries_effective_pause_before_creation(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
-    database.fetchone.return_value = (0, 0, 1, "saved-choice")
+    database.fetchone.return_value = (0, 0, 1, "saved-choice", 0)
     create = MagicMock()
     manifest = _render("0 2 * * *").stdout
     monkeypatch.setattr(applier, "create", create)
@@ -176,7 +176,7 @@ def test_deleted_update_cannot_recreate_without_a_suspension_flag(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
-    database.fetchone.return_value = (1, 0, 0, "saved-choice")
+    database.fetchone.return_value = (1, 0, 0, "saved-choice", 0)
     job = {"metadata": {"annotations": {suspension.MANAGED: "true"}}, "spec": {"suspend": True}}
     monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=job))
     monkeypatch.setattr(
@@ -207,3 +207,71 @@ def test_legacy_pause_is_captured_only_without_the_managed_marker(database: Magi
     query, parameters = database.execute.call_args.args
     assert "ON DUPLICATE KEY UPDATE legacy_paused = TRUE" in query
     assert parameters == (TENANT.bytes, "example", "main")
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual-pause", "no-pause"])
+def test_unapplied_settings_suspend_the_schedule_and_applied_settings_lift_only_that_suspension(
+    live_schedules: dict[str, str], monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    job = {"metadata": {"name": "example-main", "namespace": "example", "annotations": {}}, "spec": {"suspend": False}}
+    patched: list[bool] = []
+    monkeypatch.setattr(suspension, "instance_cronworkflows", MagicMock(return_value=[job]))
+    monkeypatch.setattr(suspension, "patch", lambda _job, suspended, _choice, _manifest=None: patched.append(suspended))
+
+    with connect(live_schedules) as connection, connection.cursor() as cursor:
+        if manual:
+            cursor.execute(
+                """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, manual_paused)
+                   VALUES (%s, 'example', 'main', TRUE)""",
+                (TENANT.bytes,),
+            )
+
+        for _ in range(2):
+            suspension.suspend_unapplied_settings(connection, TENANT.bytes, str(TENANT), "example", "main", "example")
+        assert patched == [True, True]
+        assert suspension.read(connection, TENANT.bytes, "example", "main").effective
+
+        suspension.lift_unapplied_settings(connection, TENANT.bytes, "example", "main")
+        assert patched == [True, True], "the apply after the catalog refresh resumes the schedule, not the lift"
+        state = suspension.read(connection, TENANT.bytes, "example", "main")
+        assert (state.manual, state.effective) == (manual, manual)
+
+
+def test_unapplied_settings_suspend_each_cronworkflow_of_the_instance_under_any_name(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def job(name: str, source_id: str) -> dict:
+        labels = {
+            "app.kubernetes.io/component": "connector-sync",
+            "insight.cyberfabric.com/tenant": str(TENANT),
+            "insight.cyberfabric.com/connector": "example",
+        }
+        parameters = [{"name": "insight_source_id", "value": source_id}]
+        return {
+            "metadata": {"name": name, "namespace": "example", "labels": labels, "annotations": {}},
+            "spec": {"suspend": False, "workflowSpec": {"arguments": {"parameters": parameters}}},
+        }
+
+    jobs = [job("example-main", "main"), job("example-earlier-name", "main"), job("example-other", "other")]
+
+    def kubectl(args: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if "-l" in args:
+            wanted = dict(pair.split("=") for pair in args[args.index("-l") + 1].split(","))
+            listed = [each for each in jobs if wanted.items() <= each["metadata"]["labels"].items()]
+            return subprocess.CompletedProcess(args, 0, json.dumps({"items": listed}), "")
+        found = next((each for each in jobs if each["metadata"]["name"] == args[5]), None)
+        return subprocess.CompletedProcess(args, 0, json.dumps(found) if found else "", "")
+
+    patched: list[str] = []
+    monkeypatch.setattr(suspension.subprocess, "run", kubectl)
+    monkeypatch.setattr(
+        suspension, "patch", lambda job, suspended, _choice, _manifest=None: patched.append(job["metadata"]["name"])
+    )
+    connection = database.connection
+    connection.cursor.return_value.__enter__.return_value = database
+    database.fetchall.return_value = [(1,)]
+    database.fetchone.return_value = (0, 0, 0, "0", 1)
+
+    suspension.suspend_unapplied_settings(connection, TENANT.bytes, str(TENANT), "example", "main", "example")
+
+    assert sorted(patched) == ["example-earlier-name", "example-main"], "a schedule under an earlier name syncs too"

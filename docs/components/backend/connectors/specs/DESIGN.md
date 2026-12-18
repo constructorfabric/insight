@@ -628,14 +628,17 @@ comes from the session. An instance of another tenant answers 404. The full cont
   for the tenant and calls the function for each row. For each bundled connector of a row, it calls
   the function again with the check of the row, and with the sync job, the pauses and the latest
   finished sync of the bundled connector. The health rows, the schedule answer and sync now read
-  these decisions. Thus no other code decides a status. The gate of sync now accepts only when the
-  actions hold `sync_now`. The gate of resume calls the same pause rule with the pauses that it
-  reads under the instance lock. Section 7.4 of the management spec gives the rules. A result for
+  these decisions. Thus no other code decides a status. The gate of sync now, `sync_gate`, accepts
+  only when the live sync CronWorkflow is not suspended and the actions hold `sync_now`. The gate
+  of resume, `resume_gate`, is the rule that adds `resume` to the actions. Resume calls it with the
+  pauses that it reads under the instance lock. Section 7.4 of the management spec gives the rules. A result for
   an older `resourceVersion` never sets the status. The reason of a failed check is cut to 1000
   characters.
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
   `connector_cutover_pause` and the list of suspended tenants. A suspended tenant or a legacy pause
-  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`.
+  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The mark
+  `settings_unapplied` gives no cause, so the check result decides the status, and resume stays
+  refused.
 - **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
   bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
   actions, because each of these gates needs the CronWorkflow. Its status does not change. A
@@ -672,7 +675,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   logs a warning that names the list and the tenant. The list then shows its rows without the signals
   of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
   instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
-  without a CronWorkflow, so no row has schedule actions. A failed Secret list, ClickHouse read or
+  without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
+  list, and a sync now answers 409. A failed Secret list, ClickHouse read or
   pause read still answers 503. The health rows and the schedule answer then have no status, and
   the service logs a warning. A sync now without a status answers 503. A resume reads only the
   admin pause.

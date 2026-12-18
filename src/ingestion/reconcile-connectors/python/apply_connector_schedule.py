@@ -19,12 +19,6 @@ from schedule_lock import LOCK_TIMEOUT_SECS, PARENT_SESSION_ENV, cutover_lock, i
 if TYPE_CHECKING:
     import pymysql
 
-TENANT_CONNECTOR_LABELS = (
-    "app.kubernetes.io/component",
-    "insight.cyberfabric.com/tenant",
-    "insight.cyberfabric.com/connector",
-)
-
 
 def apply(manifest: str) -> None:
     subprocess.run(["kubectl", "apply", "-f", "-"], input=manifest, text=True, check=True, timeout=60)
@@ -49,20 +43,14 @@ def parameter(job: dict[str, Any], name: str) -> str | None:
 
 def predecessors(document: dict[str, Any]) -> list[dict[str, Any]]:
     metadata = document["metadata"]
-    selector = ",".join(f"{label}={metadata['labels'][label]}" for label in TENANT_CONNECTOR_LABELS)
-    result = subprocess.run(
-        ["kubectl", "-n", metadata["namespace"], "get", "cronworkflows.argoproj.io", "-l", selector, "-o", "json"],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
+    labels = metadata["labels"]
+    jobs = suspension.instance_cronworkflows(
+        metadata["namespace"],
+        labels["insight.cyberfabric.com/tenant"],
+        labels["insight.cyberfabric.com/connector"],
+        suspension.source_id_of(document),
     )
-    source_id = parameter(document, "insight_source_id")
-    return [
-        job
-        for job in json.loads(result.stdout)["items"]
-        if job["metadata"]["name"] != metadata["name"] and parameter(job, "insight_source_id") == source_id
-    ]
+    return [job for job in jobs if job["metadata"]["name"] != metadata["name"]]
 
 
 def manages_airbyte_sizes(job: dict[str, Any]) -> bool:

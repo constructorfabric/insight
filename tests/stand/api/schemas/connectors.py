@@ -328,7 +328,7 @@ class ConnectorInstance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    actions: list[Action] = Field(..., description='The actions that the service accepts now. Empty when the instance has no sync `CronWorkflow`.')
+    actions: list[Action] = Field(..., description='The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.')
     bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
     connector: str
     created_at: str | None = None

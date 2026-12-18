@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from walk_order import QUARTER_HOUR_SECS, ring_size, walk
+from walk_order import QUARTER_HOUR_SECS, retry_last, ring_size, walk
 
 CHART_VALUES = Path(__file__).resolve().parents[4] / "charts" / "insight" / "values.yaml"
 
@@ -51,3 +51,17 @@ def test_the_rows_of_a_tenant_stay_together_in_the_order_of_the_plan_from_the_st
         ("tenant-a", "alpha"),
         ("tenant-b", "delta"),
     ]
+
+
+def test_the_instances_with_unapplied_settings_come_last_in_an_order_that_changes_each_tick() -> None:
+    rows = [row("tenant-a", "alpha"), *(row("tenant-a", "beta", f"{index:02}") for index in range(8))]
+    tenant_rows = [each[:10] for each in rows]
+    unapplied = {("beta", f"{index:02}") for index in range(0, 8, 2)}
+
+    orders = [retry_last(tenant_rows, unapplied, tick * QUARTER_HOUR_SECS) for tick in range(4)]
+
+    for order in orders:
+        first = [each for each in tenant_rows if (each[0], each[7]) not in unapplied]
+        assert order[: len(first)] == first, "rows without the mark keep the order of the walk"
+        assert sorted(order) == sorted(tenant_rows), "the reorder loses no row"
+    assert len({tuple(each[7] for each in order[-4:]) for order in orders}) > 1, "the retries are shuffled each tick"

@@ -39,6 +39,7 @@ kubectl() {
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf '%s\\tnone\\tdef-1\\n' "$DEF_ACTION"; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_sources()      { printf 'noop\\tsrc-1\\n'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *'; }
 ab_workspace_id()        { printf 'ws-1'; }
@@ -82,7 +83,7 @@ def tick(
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector zoom "{CONNECTOR_DIR}" {version} nocode "" "" \\
-      bronze_zoom main insight-zoom-main 0 0 "" ""
+      bronze_zoom main insight-zoom-main 0 0 "" "" ws-1
     """
     result = subprocess.run(
         ["bash", "-c", script],

@@ -23,6 +23,7 @@ pub(super) struct Suspension {
     technical: bool,
     /// `tenants[].suspended` in the chart (#4390).
     tenant: bool,
+    settings_unapplied: bool,
 }
 
 impl Suspension {
@@ -44,7 +45,7 @@ impl Suspension {
     }
 
     pub(super) fn expected(&self) -> bool {
-        self.manual || self.legacy || self.technical || self.tenant
+        self.manual || self.legacy || self.technical || self.tenant || self.settings_unapplied
     }
 
     pub(super) fn take_legacy(&mut self, observed: &apply::Observation) {
@@ -74,6 +75,7 @@ impl Suspension {
             legacy,
             technical,
             tenant,
+            settings_unapplied: _,
         } = self;
         [
             (*tenant || *legacy, PauseCause::Operator),
@@ -173,7 +175,8 @@ pub(super) async fn read(
                      CAST(COALESCE(s.manual_paused, FALSE) AS UNSIGNED) AS manual,
                      s.manual_revision AS revision,
                      CAST(COALESCE(s.legacy_paused, FALSE) AS UNSIGNED) AS legacy,
-                     {TECHNICAL} AS technical
+                     {TECHNICAL} AS technical,
+                     CAST(COALESCE(s.settings_unapplied, FALSE) AS UNSIGNED) AS settings_unapplied
                  FROM (SELECT 1 AS id) AS scope
                  LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                  LEFT JOIN connector_suspensions s
@@ -190,6 +193,7 @@ pub(super) async fn read(
     Ok(Suspension {
         revision: row.try_get("", "revision")?,
         tenant: cluster.suspended_tenants.contains(&tenant.id()),
+        settings_unapplied: row.try_get::<u64>("", "settings_unapplied")? != 0,
         ..flags(&row)?
     })
 }
@@ -251,10 +255,82 @@ mod tests {
                 legacy,
                 technical,
                 tenant,
+                settings_unapplied: false,
             };
 
             assert_eq!(suspension.causes(), causes, "{suspension:?}");
             assert_eq!(suspension.expected(), !causes.is_empty(), "{suspension:?}");
+        }
+    }
+
+    #[test]
+    fn unapplied_settings_pause_the_schedule_and_are_not_reported_as_a_manual_pause() {
+        let suspension = Suspension {
+            settings_unapplied: true,
+            ..Suspension::default()
+        };
+        let state = suspension.state(suspension.etag(), false);
+
+        assert!(suspension.expected());
+        assert!(!state.manual);
+    }
+
+    #[test]
+    fn unapplied_settings_leave_the_status_to_the_check_and_offer_no_resume() {
+        use chrono::Utc;
+
+        use crate::domain::connector_status::{
+            Action, Check, Decision, Failure, Job, Status, decide,
+        };
+
+        let now = Utc::now();
+        let refused = "The connection check failed.";
+        let failing = Status::Failing {
+            reason: refused.to_owned(),
+            of: Failure::Settings,
+        };
+        for (manual, check, status, actions) in [
+            (
+                false,
+                Check::Waiting { saved_at: now },
+                Status::Checking,
+                vec![Action::Pause],
+            ),
+            (
+                false,
+                Check::Failed { reason: refused },
+                failing.clone(),
+                vec![Action::Pause],
+            ),
+            (
+                true,
+                Check::Failed { reason: refused },
+                failing,
+                vec![Action::Resume],
+            ),
+            (
+                true,
+                Check::Passed,
+                Status::Paused {
+                    cause: PauseCause::Admin,
+                },
+                vec![Action::Resume],
+            ),
+        ] {
+            let suspension = Suspension {
+                manual,
+                settings_unapplied: true,
+                ..Suspension::default()
+            };
+            let job = Job::Scheduled {
+                suspended: suspension.expected(),
+            };
+
+            assert_eq!(
+                decide(check, job, &suspension.causes(), &[], now),
+                Decision { status, actions },
+                "{suspension:?} {check:?}"
+            );
         }
     }
 }

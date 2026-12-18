@@ -1,7 +1,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{
-    Action, Check, Decision, Failure, Job, Part, PauseCause, Status, actions, decide, pause_action,
+    Action, Check, Decision, Failure, Job, Part, PauseCause, Status, actions, decide, resume_gate,
     status,
 };
 use crate::domain::connector_health::{RunOutcome, SyncStatus};
@@ -341,9 +341,8 @@ fn the_served_actions_are_exactly_the_actions_that_the_gates_accept() {
             for recorded in recorded_pauses() {
                 let decision = decide(check, job, &recorded, &parts, now);
                 let scheduled = matches!(job, Job::Scheduled { .. });
-                let resume = scheduled && pause_action(&recorded) == Action::Resume;
-                let sync_now = job == Job::Scheduled { suspended: false }
-                    && crate::domain::sync_actions::sync_gate(Some(&decision)).is_ok();
+                let resume = scheduled && resume_gate(&recorded);
+                let sync_now = crate::domain::sync_actions::sync_gate(job, Some(&decision)).is_ok();
                 let accepted: Vec<Action> = [
                     (sync_now, Action::SyncNow),
                     (scheduled && !resume, Action::Pause),

@@ -272,12 +272,6 @@ MATRIX: Sequence[Expectation] = (
     Expectation("wiki.pages_edited", "wiki", Tier.EXACT_SUM),
 )
 
-#: Metrics the endpoint refuses evidence for today (#2989). Their sweep cases
-#: are strict xfails, so this set retires itself the moment they serve.
-EVIDENCE_BLOCKED: frozenset[str] = frozenset(
-    expectation.metric_key for expectation in MATRIX if expectation.source == "ci"
-)
-
 #: A metric the stand serves but has no evidence for: its measure reads
 #: `class_collab_document_activity`, which no generator writes, so the drilldown
 #: answers 200 with no rows. Named once because two tests need the same

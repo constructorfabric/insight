@@ -425,7 +425,7 @@
       "ConnectorInstance": {
         "properties": {
           "actions": {
-            "description": "The actions that the service accepts now. Empty when the instance has no sync `CronWorkflow`.",
+            "description": "The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.",
             "items": {
               "$ref": "#/components/schemas/Action"
             },

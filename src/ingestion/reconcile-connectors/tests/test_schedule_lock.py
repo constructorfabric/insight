@@ -60,9 +60,32 @@ def test_the_lease_holds_the_lock_until_its_input_ends(
         **{f"CONNECTOR_SCHEDULES_DB_{key}": "x" for key in ("HOST", "USER", "PASSWORD", "NAME")},
     }
 
-    assert schedule_lock.hold(env, "example", "main") == code
+    assert schedule_lock.hold(env, schedule_lock.instance_key(TENANT.bytes, "example", "main")) == code
     assert stdout.getvalue() == reply
     queries = [call.args[0].split("(")[0] for call in database.execute.call_args_list]
     assert queries == (
         ["SELECT GET_LOCK", "SELECT CONNECTION_ID", "SELECT RELEASE_LOCK"] if code == 0 else ["SELECT GET_LOCK"]
     )
+
+
+@pytest.mark.parametrize(
+    ("args", "key"),
+    [
+        (["--connector", "example", "--source-id", "main"], f"{TENANT}/example/main"),
+        (["--object", "definition/example"], "#definition/example"),
+    ],
+    ids=["instance", "shared-object"],
+)
+def test_the_lease_locks_an_instance_of_the_tenant_or_an_object_of_every_tenant(
+    args: list[str], key: str, database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.fetchall.side_effect = [[(1,)], [(42,)], [(1,)]]
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    monkeypatch.setattr("sys.argv", ["schedule_lock.py", "hold", *args])
+    monkeypatch.setenv("INSIGHT_TENANT_ID", str(TENANT))
+    for name in ("HOST", "USER", "PASSWORD", "NAME"):
+        monkeypatch.setenv(f"CONNECTOR_SCHEDULES_DB_{name}", "x")
+
+    assert schedule_lock.main() == 0
+    assert database.execute.call_args_list[0].args[1][0] == key

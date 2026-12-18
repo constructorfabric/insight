@@ -284,7 +284,7 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
         "    connection.__enter__.return_value = connection\n"
         "    cursor = connection.cursor.return_value.__enter__.return_value\n"
         f"    cursor.fetchall.side_effect = [[{(0,) if mode == 'locked' else (1,)!r}], [(1,)], [('example-connector', 'main', 8, {json.dumps(crons)!r}, None)], [(1,)], [(1,)]]\n"
-        "    cursor.fetchone.return_value = (0, 0, 0, '0')\n"
+        "    cursor.fetchone.return_value = (0, 0, 0, '0', 0)\n"
         "    def record(sql, parameters):\n"
         f"        with Path({str(journal)!r}).open('a') as out: out.write(sql + '\\n')\n"
         "    cursor.execute.side_effect = record\n"
