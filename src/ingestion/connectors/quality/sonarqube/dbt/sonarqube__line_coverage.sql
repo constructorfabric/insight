@@ -4,36 +4,83 @@
     schema='staging',
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
+    settings={'deduplicate_merge_projection_mode': 'rebuild'},
+    projections=[{
+        'name': 'sq_watermarks',
+        'query': 'SELECT ' ~ _instance_key(['insight_tenant_id', 'insight_source_id']) ~
+                 ' AS instance, isNotNull(_airbyte_extracted_at) AS present, max(assumeNotNull(_airbyte_extracted_at)) GROUP BY instance, present'
+    }],
     query_settings=instance_query_settings({
-        'max_threads': 4,
         'max_block_size': 8192,
         'min_insert_block_size_bytes': 67108864,
+        'max_threads': 2,
+        'aggregation_memory_efficient_merge_threads': 1,
         'max_bytes_before_external_group_by': 500000000,
         'max_bytes_before_external_sort': 500000000,
     }),
     tags=['sonarqube']
 ) }}
 
-WITH lines AS (
+{% set instances = ref('sonarqube__instances') %}
+
+WITH batch AS (
     SELECT
         {{ bronze_tenant('b.insight_tenant_id') }} AS insight_tenant_id,
         ifNull(b.insight_source_id, '') AS insight_source_id,
         ifNull(b.project_key, '') AS project_key,
         ifNull(b.branch, '') AS branch,
         b.analysis_id AS analysis_id,
+        b._airbyte_extracted_at AS extracted_at,
         ifNull(b.file_key, '') AS file_key,
         b.unique_key AS unique_key,
         b.line_number AS line_number,
         b.metadata AS metadata
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
-    PREWHERE b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
+    PREWHERE b._airbyte_extracted_at > (
+        SELECT min({{ instance_incremental_watermark('_airbyte_extracted_at') }})
+        FROM {{ instances }}
+    )
+    AND b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
     {% endif %}
     WHERE b.record_type = 'coverage' AND b.analysis_id != ''
-    {% if is_incremental() %}
-    ORDER BY b._airbyte_extracted_at DESC
-    LIMIT 1 BY b.unique_key
-    {% endif %}
+),
+
+lines AS (
+    SELECT
+        unique_key,
+        {% if is_incremental() %}
+        argMax(tuple(
+            b.insight_tenant_id,
+            b.insight_source_id,
+            b.project_key,
+            b.branch,
+            b.analysis_id,
+            b.file_key,
+            b.line_number,
+            b.metadata
+        ), b.extracted_at) AS payload,
+        payload.1 AS insight_tenant_id,
+        payload.2 AS insight_source_id,
+        payload.3 AS project_key,
+        payload.4 AS branch,
+        payload.5 AS analysis_id,
+        payload.6 AS file_key,
+        payload.7 AS line_number,
+        payload.8 AS metadata
+    FROM batch AS b
+    GROUP BY unique_key
+        {% else %}
+        insight_tenant_id,
+        insight_source_id,
+        project_key,
+        branch,
+        analysis_id,
+        file_key,
+        line_number,
+        metadata
+    FROM batch
+        {% endif %}
 ),
 
 files AS (
@@ -43,16 +90,19 @@ files AS (
         project_key,
         branch,
         analysis_id,
-        analysis_date,
-        revision,
         file_key,
-        file_path,
-        _airbyte_extracted_at,
-        _version
-    FROM {{ ref('sonarqube__files') }} FINAL
+        argMax(tuple(analysis_date, revision, file_path), _version) AS details,
+        max(_airbyte_extracted_at) AS extracted,
+        max(_version) AS version
+    FROM {{ ref('sonarqube__files') }}
     {% if is_incremental() %}
-    WHERE _airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at') }}
+    PREWHERE _airbyte_extracted_at > (
+        SELECT min({{ instance_incremental_watermark('_airbyte_extracted_at') }})
+        FROM {{ instances }}
+    )
+    AND _airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at') }}
     {% endif %}
+    GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key
 )
 
 SELECT
@@ -62,16 +112,16 @@ SELECT
     l.branch AS branch,
     l.analysis_id AS analysis_id,
     l.unique_key AS unique_key,
-    f.analysis_date AS analysis_date,
-    f.revision AS revision,
+    f.details.1 AS analysis_date,
+    f.details.2 AS revision,
     l.file_key AS file_key,
-    f.file_path AS file_path,
+    f.details.3 AS file_path,
     l.line_number AS line_number,
     JSONExtract(l.metadata, 'lineHits', 'Nullable(UInt64)') AS line_hits,
     JSONExtract(l.metadata, 'conditions', 'Nullable(UInt64)') AS conditions,
     JSONExtract(l.metadata, 'coveredConditions', 'Nullable(UInt64)') AS covered_conditions,
     nullIf(JSONExtractString(l.metadata, 'scmRevision'), '') AS scm_revision,
-    f._airbyte_extracted_at AS _airbyte_extracted_at,
-    f._version AS _version
+    f.extracted AS _airbyte_extracted_at,
+    f.version AS _version
 FROM lines AS l
 INNER JOIN files AS f USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key)

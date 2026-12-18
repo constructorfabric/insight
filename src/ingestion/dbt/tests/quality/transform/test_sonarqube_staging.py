@@ -254,3 +254,59 @@ def test_each_instance_advances_history_and_snapshots_independently(client: Clie
         versions = {"snapshots": 8, "analyses": 9, "files": 6, "line_coverage": 6}
         for model, count in versions.items():
             assert len(staged(model, "unique_key", final=False)) == count, model
+
+
+def test_idle_run_prunes_old_granules_and_keeps_spill_limits(
+    client: Client, profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = str(uuid4())
+    lines = 65536
+    client.command(
+        """
+        INSERT INTO bronze_sonarqube.file_snapshots
+            (_airbyte_extracted_at, insight_tenant_id, insight_source_id, project_key, branch,
+             analysis_id, unique_key, record_type, file_key, line_number, metadata)
+        SELECT toDateTime64('1980-01-01',3), {tenant:String}, 'demo','p','main','a',
+            concat({tenant:String}, '-demo-', toString(number)),
+            multiIf(number=0,'component',number>{lines:UInt64},'complete','coverage'),
+            'f',number,
+            multiIf(number=0,'{"qualifier":"FIL","path":"f"}',number>{lines:UInt64},
+                concat('{"records":',toString({lines:UInt64}+1),'}'),'{}')
+        FROM numbers({size:UInt64})
+        """,
+        parameters={"tenant": tenant, "lines": lines, "size": lines + 2},
+    )
+    monkeypatch.setenv("DBT_QUERY_MEMORY_BYTES", "1000000000")
+    build(profile, "--full-refresh")
+    assert (
+        client.command(
+            "SELECT count() FROM staging.sonarqube__line_coverage FINAL WHERE insight_tenant_id={tenant:String}",
+            parameters={"tenant": tenant},
+        )
+        == lines
+    )
+    start = client.command("SELECT toUnixTimestamp64Micro(now64(6))")
+    build(profile)
+    client.command("SYSTEM FLUSH LOGS")
+    results = client.query(
+        """
+        SELECT extract(query, 'model.ingestion.sonarqube__([a-z_]+)') AS model,
+               read_rows, query
+        FROM system.query_log
+        WHERE type='QueryFinish' AND query_kind='Insert'
+          AND event_time_microseconds >= fromUnixTimestamp64Micro({start:Int64})
+          AND query LIKE '%model.ingestion.sonarqube__%'
+    """,
+        parameters={"start": start},
+    ).result_rows
+    assert {row[0] for row in results} == {"snapshots", "analyses", "files", "line_coverage"}
+    for model, read_rows, sql in results:
+        assert read_rows < lines, model
+        for kind in ("group_by", "sort"):
+            assert f"max_bytes_before_external_{kind}=500000000" in sql, model
+    assert (
+        client.command(
+            "SELECT count() FROM system.data_skipping_indices WHERE database='bronze_sonarqube' AND table='file_snapshots' AND name='sq_extracted'"
+        )
+        == 1
+    )

@@ -9,6 +9,16 @@ sources:
       - name: file_snapshots
 
 models:
+  - name: sonarqube__instances
+    description: Source instances with snapshot rows, including instances without a staging watermark.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: newest
+        description: Latest extraction time in Bronze.
+
   - name: sonarqube__snapshots
     description: One row per project, branch and analysis with snapshot records.
     columns:
@@ -31,6 +41,10 @@ models:
         description: Revision analysed, when supplied.
       - name: snapshot_status
         description: A matching marker count makes the snapshot complete. A later incomplete attempt preserves a complete snapshot.
+      - name: actual_records
+        description: Number of data rows after deduplication.
+      - name: expected_records
+        description: Number of data rows in the completion marker, or null without a marker.
       - name: reported_lines_to_cover
         description: Source measure lines_to_cover for this snapshot.
       - name: reported_uncovered_lines
