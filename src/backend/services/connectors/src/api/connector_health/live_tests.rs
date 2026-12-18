@@ -198,6 +198,7 @@ async fn harness(live: &Live, ctx: SecurityContext) -> Result<Harness, Box<dyn s
         identity,
         cluster: cluster.cluster.clone(),
         schedule_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     });

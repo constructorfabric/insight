@@ -25,7 +25,7 @@ use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
 use model::SourceId;
 pub(crate) use model::{DisplayName, ManagedBy, Revision};
-use reconcile_run::{CONNECTOR_LABEL, SOURCE_ID_LABEL, TENANT_LABEL};
+use reconcile_run::{CONNECTOR_LABEL, TENANT_LABEL};
 pub(crate) use rows::InstanceStatus;
 use store::{ConnectorStore, StoreError, Stored, Write};
 
@@ -47,7 +47,7 @@ pub(crate) enum Error {
     Stale,
     #[error("Connector management is not available on this install.")]
     Unavailable,
-    #[error("Every schedule slot is in use.")]
+    #[error("Every status read slot is in use.")]
     Busy,
     #[error(transparent)]
     Store(StoreError),
@@ -89,6 +89,7 @@ pub(crate) struct Caller<'a> {
     pub(crate) db: &'a DatabaseConnection,
     pub(crate) cluster: &'a Cluster,
     pub(crate) slots: &'a Semaphore,
+    pub(crate) status_slots: &'a Semaphore,
 }
 
 impl From<StoreError> for Error {
@@ -123,8 +124,8 @@ pub(crate) async fn status(
     caller: &Caller<'_>,
     instance: &Instance,
 ) -> Result<Option<Decision>, Error> {
-    // INVARIANT: the permit lives through the reads; status reads share the cap of schedule writes.
-    let _slot = connector_schedules::slot(caller.slots)
+    // INVARIANT: the permit lives through the reads; status reads have their own cap, apart from writes.
+    let _slot = connector_schedules::slot(caller.status_slots)
         .await
         .map_err(|_| Error::Busy)?;
     let statuses = one(caller, instance, None, rows::statuses).await?;
@@ -205,9 +206,8 @@ async fn instance_signals(
     };
     let names: Vec<&str> = members.iter().map(Instance::connector).collect();
     let jobs = format!(
-        "{TENANT_LABEL}={},{SOURCE_ID_LABEL}={},{CONNECTOR_LABEL} in ({})",
+        "{TENANT_LABEL}={},{CONNECTOR_LABEL} in ({})",
         caller.tenant,
-        main.source_id(),
         names.join(",")
     );
     let (stored, runs, cron_workflows, pauses) = tokio::try_join!(

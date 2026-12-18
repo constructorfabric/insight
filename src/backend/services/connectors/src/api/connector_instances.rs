@@ -374,6 +374,7 @@ fn caller<'a>(
         db: &state.db,
         cluster: &state.cluster,
         slots: &state.schedule_slots,
+        status_slots: &state.status_slots,
     })
 }
 

@@ -17,7 +17,7 @@ const COMPONENT_LABEL: &str = "app.kubernetes.io/component";
 const COMPONENT: &str = "connector-reconcile";
 pub(super) const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
 pub(super) const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
-pub(super) const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
+const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {

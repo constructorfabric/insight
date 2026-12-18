@@ -675,12 +675,14 @@ comes from the session. An instance of another tenant answers 404. The full cont
   - the names and labels of the reconcile runs, by the label
     `app.kubernetes.io/component: connector-reconcile`.
 
-  The read of one instance also selects the labels `insight.cyberfabric.com/connector` and
-  `insight.cyberfabric.com/source-id`: the main connector for the reconcile runs, and the main and
-  each bundled connector for the sync CronWorkflows. Its ClickHouse reads bind the connector and the
-  source id of these keys, and the check result binds the `resourceVersion` of the Secret.
-  The read of one instance waits at most 5 s for a permit of the schedule semaphore.
-  Without a permit, the schedule answer has no status and a sync now answers 503.
+  The read of one instance also selects the label `insight.cyberfabric.com/connector`. For the
+  reconcile runs, it selects the main connector and the label `insight.cyberfabric.com/source-id`.
+  For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
+  CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
+  id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read
+  of one instance waits at most 5 s for a permit. Without a permit, the schedule answer has no
+  status and a sync now answers 503.
 
   Each read gets one page of at most 1000 objects. When a read fails or has more objects, the service
   logs a warning that names the list and the tenant. The list then shows its rows without the signals

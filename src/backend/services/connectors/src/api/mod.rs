@@ -34,6 +34,7 @@ pub(crate) struct AppState {
     pub(crate) identity: IdentityClient,
     pub(crate) cluster: crate::infra::cluster::Cluster,
     pub(crate) schedule_slots: tokio::sync::Semaphore,
+    pub(crate) status_slots: tokio::sync::Semaphore,
     pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
     pub(crate) audit: insight_audit::Emitter,
 }
