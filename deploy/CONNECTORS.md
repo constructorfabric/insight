@@ -31,11 +31,14 @@ Connectors pull data from your tools — Jira issues, Slack messages, GitHub pul
 
 ## Anatomy of a connector Secret
 
-Every connector Secret needs three things for the reconcile loop to discover and wire it up:
+Every connector Secret needs these things for the reconcile loop to discover and wire it up:
 
 - **A label**, `app.kubernetes.io/part-of: insight` — the selector the reconcile loop uses to find connector Secrets.
+- **The tenant label**, `insight.cyberfabric.com/tenant: <tenant UUID>` — the tenant that owns the data of the source, in lowercase with hyphens. Only a Secret in the app namespace can omit it: such a Secret belongs to the install tenant (`authenticator.oidc.defaultTenantId`). Reconcile does not apply another Secret without a valid tenant label.
 - **Two annotations**: `insight.cyberfabric.com/connector: <name>` identifies which connector definition to use, and `insight.cyberfabric.com/source-id: <id>` names this specific source instance (the convention is `<name>-main`). Two connectors that describe accounts of the SAME vendor instance must share one source id — an account is keyed on (source type, source id, account id), so a different id makes one account into two. `github` and `github-directory` are such a pair: both use `github-main`.
 - **`stringData`** holding the connector's required fields — credentials, base URLs, and similar settings specific to that tool.
+
+Reconcile reads connector Secrets from two namespaces: the app namespace (`insight`) and `<namespace>-connector-secrets` (`insight-connector-secrets`). The examples in this document are in the app namespace and have no tenant label, so they belong to the install tenant. For a tenant other than the install tenant, add the tenant label. See [the tenant runbook](../docs/operations/MULTI-TENANT-INSTALL.md#add-a-connector-for-a-tenant).
 
 For example, the Jira connector Secret (`connectors/jira.yaml`) looks like this:
 
@@ -89,7 +92,7 @@ kubectl -n insight apply -f connectors/jira.yaml
 
 You only need to create Secrets for the tools you actually use — an unused connector file can be left unfilled and simply not applied.
 
-The reconcile loop scans the `insight` namespace about every 15 minutes. On a new or changed connector Secret, it provisions the matching Airbyte source and connection and starts syncing into Bronze automatically — no further steps once the Secret is applied and filled in correctly.
+The reconcile loop scans the `insight` and `insight-connector-secrets` namespaces about every 15 minutes. On a new or changed connector Secret, it provisions the matching Airbyte source and connection and starts syncing into Bronze automatically — no further steps once the Secret is applied and filled in correctly.
 
 ## Example Secret for every connector
 
