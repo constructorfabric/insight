@@ -47,7 +47,7 @@ dbg_macro = "deny"
 [workspace.dependencies]
 clickhouse = { version = "0.15", features = ["uuid", "chrono"] }
 
-sqlparser = "0.63"
+sqlparser = "0.64"
 schemars = "1.2"
 rmcp = { version = "3.2", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
 
