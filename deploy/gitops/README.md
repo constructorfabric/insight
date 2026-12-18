@@ -433,6 +433,9 @@ localLoginUsers:
 
 ### One host per tenant
 
+The steps to add and suspend a tenant in a hosted install are in
+[the tenant runbook](../../docs/operations/MULTI-TENANT-INSTALL.md).
+
 Each tenant signs in on its own host (#4456). With
 `tenants`, the chart gives the authenticator one entry in
 `idp.hosts` for each tenant:
@@ -505,10 +508,7 @@ data stays. The other tenants do not change.
   used. When the authenticator starts, it revokes all of them.
 - Connector schedules of the tenant pause. The reconcile loop sets
   `spec.suspend` on its CronWorkflows at its next run. A manual sync
-  returns `409` (paused). Reconcile serves one tenant per install
-  (`authenticator.oidc.defaultTenantId`, #4385), so only the schedules
-  of that tenant pause there; the connectors service refuses manual syncs
-  of every suspended tenant.
+  returns `409` (paused).
 
 The deploy restarts the authenticator and the connectors service by
 itself: the host map is in a checksum of the authenticator pods, and the
