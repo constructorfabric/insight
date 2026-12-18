@@ -659,6 +659,25 @@ describe("adding and changing a connector", () => {
     expect(within(form).getByLabelText(/API Token/)).toHaveValue("new-token");
   });
 
+  it("reads the error of a field as the description of its input", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
+    const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    const name = within(form).getByLabelText(/^Name/);
+    await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
+    expect(name).toHaveAccessibleDescription(/^Enter/);
+    expect(within(form).getByLabelText(/GitHub Token/)).toHaveAccessibleDescription(
+      /Enter/
+    );
+  });
+
   it("moves to the first field to fix when Save is refused", async () => {
     const user = userEvent.setup();
     renderPage();

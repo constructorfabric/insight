@@ -50,10 +50,11 @@ export function ConnectorField({
   const id = useId();
   const [chosen, setChosen] = useState(false);
   const label = field.title ?? field.key;
-  const describedBy = field.description || note ? `${id}-help` : undefined;
+  const helpId = field.description || note ? `${id}-help` : undefined;
+  const errorId = problem ? `${id}-error` : undefined;
   const control: Control = {
     id,
-    "aria-describedby": describedBy,
+    "aria-describedby": [helpId, errorId].filter(Boolean).join(" ") || undefined,
     "aria-invalid": problem ? true : undefined,
     required,
   };
@@ -68,7 +69,13 @@ export function ConnectorField({
         />
         <FieldContent>
           <FieldLabel htmlFor={id}>{label}</FieldLabel>
-          <Help id={describedBy} field={field} note={note} problem={problem} />
+          <Help
+            id={helpId}
+            errorId={errorId}
+            field={field}
+            note={note}
+            problem={problem}
+          />
         </FieldContent>
       </Field>
     );
@@ -122,7 +129,13 @@ export function ConnectorField({
           }
         />
       )}
-      <Help id={describedBy} field={field} note={note} problem={problem} />
+      <Help
+        id={helpId}
+        errorId={errorId}
+        field={field}
+        note={note}
+        problem={problem}
+      />
     </Field>
   );
 }
@@ -141,11 +154,13 @@ function nativeLimits(field: CatalogField) {
 
 function Help({
   id,
+  errorId,
   field,
   note,
   problem,
 }: {
   id: string | undefined;
+  errorId: string | undefined;
   field: CatalogField;
   note: string | undefined;
   problem: string | undefined;
@@ -157,7 +172,7 @@ function Help({
           {[note, field.description].filter(Boolean).join(" ")}
         </FieldDescription>
       )}
-      {problem && <FieldError>{problem}</FieldError>}
+      {problem && <FieldError id={errorId}>{problem}</FieldError>}
     </>
   );
 }
@@ -215,6 +230,7 @@ function SetSecret({
   onChange: (draft: FieldDraft) => void;
 }) {
   const { t } = useTranslation();
+  const errorId = useId();
   const choose = (action: SecretAction) => onChange({ ...draft, action });
   const clearing = draft.action.kind === "clear";
   const action = (
@@ -228,6 +244,7 @@ function SetSecret({
       variant="outline"
       size="sm"
       autoFocus={focus}
+      aria-describedby={problem ? errorId : undefined}
       onClick={() => choose(next)}
     >
       {t(`connectors.manage.${name}`)}
@@ -258,7 +275,7 @@ function SetSecret({
           )}
         </ItemActions>
       </Item>
-      {problem && <FieldError>{problem}</FieldError>}
+      {problem && <FieldError id={errorId}>{problem}</FieldError>}
     </Field>
   );
 }

@@ -260,9 +260,12 @@ export function ConnectorForm({
                 required
                 aria-invalid={problems.display_name ? true : undefined}
                 aria-describedby={
-                  changed.has("display_name")
-                    ? `${formId}-name-help`
-                    : undefined
+                  [
+                    changed.has("display_name") && `${formId}-name-help`,
+                    problems.display_name && `${formId}-name-error`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
                 value={name}
                 onChange={(event) => setName(event.target.value)}
@@ -273,7 +276,9 @@ export function ConnectorForm({
                 </FieldDescription>
               )}
               {problems.display_name && (
-                <FieldError>{problems.display_name}</FieldError>
+                <FieldError id={`${formId}-name-error`}>
+                  {problems.display_name}
+                </FieldError>
               )}
             </Field>
             {required.map(fieldOf)}
