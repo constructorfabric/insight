@@ -24,9 +24,6 @@
 #   ch_database_engine  — the `ENGINE =` clause a CREATE DATABASE carries
 #   ch_render_topology  — expand the topology markers in SQL read from stdin
 #   ch_assert_topology  — refuse a deploy this server cannot serve
-#   ch_assert_cluster_server — the server-side prerequisites of cluster mode
-#                         alone, for a conversion that creates the first
-#                         Replicated database itself
 #
 # Required env: whatever lib/ch-exec.sh requires, plus the optional pair above
 # and CLICKHOUSE_PROVISION_ACCESS (unset or true -> roles and users are
@@ -42,10 +39,6 @@ source "${_CH_TOPOLOGY_DIR}/ch-exec.sh"
 # The Keeper path a Replicated database coordinates through. Deterministic per
 # database, so a re-run rejoins its path rather than minting a second one.
 CH_DATABASE_KEEPER_ROOT="/clickhouse/databases"
-
-# The procedure that converts an install from one topology to the other; the
-# guards that refuse the wrong one point at it.
-CH_CONVERSION_RUNBOOK="docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md"
 
 ch_cluster_name() {
   printf '%s' "${CLICKHOUSE_CLUSTER_NAME:-}" | tr -d '[:space:]'
@@ -352,11 +345,16 @@ ERROR: clickhouse.clusterMode is on, but the database '${database}' already
        exists with engine '${engine}'.
 
        Turning the flag on does not convert it, and every table created in it
-       from now on would reach one replica only. Convert the database first,
-       along the standalone-to-cluster runbook
-       (${CH_CONVERSION_RUNBOOK}: convert-database-to-cluster.sh moves
-       the tables into a Replicated one of the same name), then re-run the
-       deploy.
+       from now on would reach one replica only. Move the data by hand, on
+       the node that holds it:
+         1. RENAME DATABASE ${database} TO standalone_${database}.
+         2. CREATE DATABASE ${database} ON CLUSTER $(ch_cluster_name)
+            with the Replicated engine.
+         3. Create each table in ${database} with the Replicated engine.
+         4. Copy the rows with INSERT ... SELECT (FINAL for a Replacing engine).
+         5. Create the views in the order they read each other.
+         6. Compare the row counts, then drop standalone_${database}.
+       Then re-run the deploy.
 MSG
     return 1
   done
@@ -396,10 +394,16 @@ $(printf '%s\n' "${plain}" | sed 's/^/         /')
        or rebuild this deploy issues on them reaches that replica only.
 
        Drop each listed database ON CLUSTER ${name} and let the connector's
-       next sync recreate it with the replicated engines, or convert the
-       tables in place along the standalone-to-cluster runbook
-       (${CH_CONVERSION_RUNBOOK}: convert-database-to-cluster.sh). Then
-       re-run the deploy.
+       next sync recreate it with the replicated engines. Or move each table
+       by hand, and keep its name:
+         1. On each replica named, RENAME TABLE <db>.<table> TO
+            <db>.standalone_<table>.
+         2. CREATE TABLE <db>.<table> ON CLUSTER ${name} with the Replicated
+            engine. Without ON CLUSTER the table stands on one replica only.
+         3. On one replica, copy the rows with INSERT INTO <db>.<table>
+            SELECT ... FROM <db>.standalone_<table> FINAL.
+         4. Compare the row counts, then drop each standalone_<table>.
+       Then re-run the deploy.
 MSG
   return 1
 }
@@ -416,25 +420,17 @@ ERROR: the database '${database}' is Replicated, but clickhouse.clusterMode is
 
        Every creator in this release would now emit standalone DDL into a
        replicated database, and the engines would disagree table by table. Turn
-       clickhouse.clusterMode back on (with clickhouse.clusterName), or convert
-       the database back to a plain one first (${CH_CONVERSION_RUNBOOK},
-       "Rollback").
+       clickhouse.clusterMode back on (with clickhouse.clusterName), or move
+       the data back to a plain database by hand first, on one node:
+         1. CREATE DATABASE standalone_${database} with the Atomic engine.
+         2. Create each table in it with the plain engine.
+         3. Copy the rows with INSERT ... SELECT (FINAL for a Replacing engine).
+         4. Create the views in the order they read each other.
+         5. Compare the row counts, then DROP DATABASE ${database} ON CLUSTER.
+         6. RENAME DATABASE standalone_${database} TO ${database}.
 MSG
     return 1
   done
-}
-
-# What the server must provide before the first Replicated database is created
-# on it: the named cluster, Keeper and the macros. The conversion runs this
-# before it renames anything; a deploy runs it as part of ch_assert_topology.
-ch_assert_cluster_server() {
-  if ! ch_cluster_mode; then
-    echo "ERROR: CLICKHOUSE_CLUSTER_MODE is off; a conversion emits cluster-mode DDL and needs the flag on, with CLICKHOUSE_CLUSTER_NAME." >&2
-    return 1
-  fi
-  _ch_require_cluster_name
-  _ch_require_keeper
-  _ch_require_macros
 }
 
 # Refuse a deploy this warehouse cannot serve, BEFORE anything is created or
@@ -447,7 +443,9 @@ ch_assert_topology() {
   fi
 
   echo "=== Verifying the warehouse can serve a clustered install ==="
-  ch_assert_cluster_server
+  _ch_require_cluster_name
+  _ch_require_keeper
+  _ch_require_macros
   _ch_require_replicated_access_storage
   _ch_require_replicated_databases "$@"
   _ch_require_complete_databases "$@"

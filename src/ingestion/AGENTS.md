@@ -31,7 +31,7 @@ Before you open a PR with a new or changed model, check its plan with `EXPLAIN` 
 
 ### Cluster mode
 
-An install can run on a replicated ClickHouse (`clickhouse.clusterMode`, see `charts/insight/README.md`, "ClickHouse topology", and `docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md`). Each replica holds all rows; there are no shards and no `Distributed` tables. A model must build the same on both topologies.
+An install can run on a replicated ClickHouse (`clickhouse.clusterMode`, see `charts/insight/README.md`, "ClickHouse topology"). Each replica holds all rows; there are no shards and no `Distributed` tables. A model must build the same on both topologies.
 
 - Declare every engine through `insight_engine(...)`, never as a literal. Never write `ON CLUSTER` in a model or a hook: the `Replicated` databases replay the DDL on every replica.
 - One replica runs the whole query. Cluster mode adds no RAM or CPU to a model, so the limits above are per node in both topologies.

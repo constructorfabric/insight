@@ -9,7 +9,7 @@ name: Cluster mode
 # the deploys the warehouse must refuse (the flag the wrong way round, a
 # bronze table from before the flip, a replica down) — then asserts what
 # every node holds. A third leg upgrades a warm installation on the
-# replicated warehouse; a fourth converts a standalone installation onto it.
+# replicated warehouse.
 # src/ingestion/tests/cluster-rig/README.md.
 #
 # The legs run in the merge queue, not on the pull request, the way the
@@ -133,13 +133,6 @@ jobs:
             script: warm-upgrade.sh
             services: false
             memory: 3g
-          # A standalone installation on the first replica, converted along
-          # the runbook, then deployed, synced and asserted as a cluster.
-          - name: Convert a standalone warehouse to a cluster
-            topology: replicated
-            script: convert.sh
-            services: true
-            memory: 2g
     env:
       RIG_TOPOLOGY: ${{ matrix.topology }}
       CLICKHOUSE_MEM_LIMIT: ${{ matrix.memory }}
