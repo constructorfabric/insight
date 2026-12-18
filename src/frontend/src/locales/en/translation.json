@@ -1399,6 +1399,8 @@
       "clear": "Clear",
       "keep": "Keep",
       "remove_item": "Remove {{item}}",
+      "date_placeholder": "January 31, 2026",
+      "open_calendar": "Choose {{field}} on a calendar",
       "limits": {
         "too_small": "Enter a number of {{minimum}} or more.",
         "too_large": "Enter a number of {{maximum}} or less.",

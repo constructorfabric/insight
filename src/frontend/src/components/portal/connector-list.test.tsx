@@ -89,7 +89,10 @@ async function addGitHub(user: UserEvent, name: string, token: string) {
     within(form).getByRole("combobox", { name: /Organizations/ }),
     "example-lab{Enter}"
   );
-  await user.type(within(form).getByLabelText(/Start Date/), "2026-01-01");
+  await user.type(
+    within(form).getByRole("textbox", { name: /Start Date/ }),
+    "January 01, 2026"
+  );
   await user.click(within(form).getByRole("button", { name: "Save" }));
   return form;
 }
@@ -689,13 +692,16 @@ describe("adding and changing a connector", () => {
     const form = await screen.findByRole("dialog", { name: "Add GitHub" });
     await user.click(within(form).getByRole("button", { name: "Save" }));
 
-    for (const [label, sentence] of [
-      [/^Name/, "Enter a value for Name."],
-      [/GitHub Token/, "Enter a value for GitHub Token."],
-      [/Start Date/, "Enter a value for Start Date."],
+    for (const [control, sentence] of [
+      [within(form).getByLabelText(/^Name/), "Enter a value for Name."],
+      [within(form).getByLabelText(/GitHub Token/), "Enter a value for GitHub Token."],
+      [
+        within(form).getByRole("group", { name: "Start Date" }),
+        "Enter a value for Start Date.",
+      ],
     ] as const)
       await waitFor(() =>
-        expect(within(form).getByLabelText(label)).toHaveAccessibleDescription(
+        expect(control).toHaveAccessibleDescription(
           expect.stringContaining(sentence)
         )
       );
@@ -741,7 +747,10 @@ describe("adding and changing a connector", () => {
       within(form).getByRole("combobox", { name: /Organizations/ }),
       "example-lab{Enter}"
     );
-    await user.type(within(form).getByLabelText(/Start Date/), "2026-01-01");
+    await user.type(
+      within(form).getByRole("textbox", { name: /Start Date/ }),
+      "January 01, 2026"
+    );
     await user.clear(within(form).getByLabelText(/^Name/));
     await user.type(within(form).getByLabelText(/^Name/), "Example Corp");
     await user.click(within(form).getByRole("button", { name: "Save" }));

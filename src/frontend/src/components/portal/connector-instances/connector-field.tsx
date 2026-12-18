@@ -8,6 +8,7 @@ import {
   ComboboxChip,
   ComboboxChips,
   ComboboxChipsInput,
+  DatePicker,
   Field,
   FieldContent,
   FieldDescription,
@@ -21,6 +22,7 @@ import {
   ItemTitle,
 } from "@gears-frontx/ui-kit";
 import type { CatalogField } from "@/api/connector-instances-client";
+import { pickedDay, pickerDate } from "@/lib/alerts/moment";
 import type { FieldDraft, SecretAction } from "@/lib/portal/connector-form";
 
 type Draft<K extends FieldDraft["kind"]> = Extract<FieldDraft, { kind: K }>;
@@ -109,6 +111,8 @@ export function ConnectorField({
           draft={draft}
           onChange={onChange}
         />
+      ) : draft.kind === "date" ? (
+        <DateInput {...control} label={label} draft={draft} onChange={onChange} />
       ) : draft.kind === "secret" ? (
         <SecretInput
           {...control}
@@ -140,7 +144,7 @@ export function ConnectorField({
   );
 }
 
-const INPUT_TYPE = { text: "text", date: "date", number: "number" } as const;
+const INPUT_TYPE = { text: "text", number: "number" } as const;
 
 type NativeLimits = ReturnType<typeof nativeLimits>;
 
@@ -174,6 +178,42 @@ function Help({
       )}
       {problem && <FieldError id={errorId}>{problem}</FieldError>}
     </>
+  );
+}
+
+function DateInput({
+  label,
+  draft,
+  onChange,
+  ...control
+}: Control & {
+  label: string;
+  draft: { value: string };
+  onChange: (draft: FieldDraft) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    // WORKAROUND: the kit's DatePicker forwards no aria-describedby or aria-invalid, so the group around it carries them.
+    <div
+      role="group"
+      aria-label={label}
+      aria-describedby={control["aria-describedby"]}
+      aria-invalid={control["aria-invalid"]}
+    >
+      <DatePicker
+        variant="input"
+        id={control.id}
+        placeholder={t("connectors.manage.date_placeholder")}
+        openCalendarLabel={t("connectors.manage.open_calendar", {
+          field: label,
+        })}
+        selected={pickerDate(draft.value)}
+        onSelect={(date) =>
+          onChange({ kind: "date", value: date ? pickedDay(date) : "" })
+        }
+      />
+    </div>
   );
 }
 
