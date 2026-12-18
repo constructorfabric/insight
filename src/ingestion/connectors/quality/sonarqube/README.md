@@ -106,6 +106,12 @@ Each model reads only the extraction windows of up to 40 incomplete inserts from
 Each model records up to three incremental attempts per snapshot, including attempts that write no rows.
 After the third short insert, the post-sync test reports the project, branch, analysis and counts.
 Check the Bronze records before a full refresh.
+
+Two limits follow from the fixed batch ([#4561](https://github.com/constructorfabric/insight/issues/4561)):
+
+- One run stages at most 40 analyses across all sources. While more than 40 branch analyses arrive between two runs, the backlog grows.
+- The first staging of an analysis counts as one of its three attempts. Three transient failures, such as a memory limit or a killed run, therefore end its retries. Stage it again with `dbt run --select tag:sonarqube --full-refresh`.
+
 For each key, the model keeps the newest row in the batch.
 The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one row per key before a merge.
 
