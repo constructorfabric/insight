@@ -95,7 +95,8 @@ dbt adds a minmax index on `_airbyte_extracted_at` to the Airbyte-owned `bronze_
 After an Airbyte reset, the next dbt run restores the index. Reads remain correct without the index.
 
 With one active source, the index limits each read to recent data.
-If another source has an older watermark, ClickHouse can read more history as the table grows. Memory use stays stable.
+If another source has an older watermark, ClickHouse can read more history as the table grows.
+This can also occur if a source never completes a snapshot. The batch limit still applies.
 
 The snapshot model checks for new source keys before it uses the earliest stored watermark.
 Each incremental run stages up to 40 analyses per model for snapshots, files and coverage.
