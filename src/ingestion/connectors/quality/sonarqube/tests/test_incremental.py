@@ -28,6 +28,7 @@ def test_overlap_suppresses_unchanged_details_and_keeps_boundary_changes(
         "qualitygates/project_status",
         "components/tree",
         "measures/component",
+        "measures/search_history",
     }.intersection(paths)
     assert not {"analysis", "metric_history", "issue", "hotspot", "task", "task_history"}.intersection(
         r["record_type"] for r in again
@@ -38,7 +39,7 @@ def test_overlap_suppresses_unchanged_details_and_keeps_boundary_changes(
         if r.path.endswith(("project_analyses/search", "measures/search_history")):
             assert r.qs["from"] == ["2025-01-03t00:00:00+0000"]
         if r.path.endswith("ce/activity"):
-            assert r.qs["minsubmittedat"] == ["2025-01-03t11:00:00+0000"]
+            assert r.qs["minsubmittedat"] == ["2025-01-03t10:00:00+0000"]
     for group in ("issues", "hotspots"):
         page = api[group + "/search"]
         item = page[group][0] | {"updateDate": "2025-01-03T11:00:01+0000"}
@@ -108,7 +109,14 @@ def test_failed_project_keeps_its_cursor_and_later_project_checkpoints(
     assert any(r["project_key"] == "sample" and "HTTP 400" in r["metadata"] for r in records)
     assert any(r["project_key"] == "other" and r["record_type"] == "analysis" for r in records)
     states = [vars(m.state.stream.stream_state)["projects"] for m in messages if m.type == Type.STATE]
-    assert [set(state) for state in states] == [set(), {"other"}]
+    assert set(states[0]) == {"sample"}
+    assert states[-1]["sample"]["failure"]["count"] == 1
+    assert "branch:main" not in states[-1]["sample"]["scopes"]
+    assert [set(state["other"]["scopes"]) for state in states if "other" in state] == [
+        set(),
+        {"branch:main"},
+        {"branch:main", "pull:7"},
+    ]
     order = [r.path.split("/api/")[1] for r in requests_mock.request_history]
     assert order.index("components/show") > max(i for i, p in enumerate(order) if p == "components/search")
 
@@ -132,7 +140,10 @@ def test_new_ids_at_the_same_time_and_new_points_advance_only_after_delivery(
     for path, field, id_field in (("ce/activity", "tasks", "id"), ("project_analyses/search", "analyses", "key")):
         page = api[path]
         head = page[field][0]
-        requests_mock.get(URL + path, json=page | {field: [head, head | {id_field: "new"}]})
+        values = [head, head | {id_field: "new"}]
+        if field == "analyses":
+            values.append(head | {"key": "next", "date": "2025-01-04"})
+        requests_mock.get(URL + path, json=page | {field: values, "paging": page["paging"] | {"total": len(values)}})
     history = api["measures/search_history"]
     series = history["measures"][0]
     requests_mock.get(
@@ -140,14 +151,21 @@ def test_new_ids_at_the_same_time_and_new_points_advance_only_after_delivery(
         json=history | {"measures": [series | {"history": [*series["history"], {"date": "2025-01-04"}]}]},
     )
     requests_mock.get(URL + "issues/search?pullRequest=7", status_code=400)
-    assert list(stream.read_records(MODE))[-1]["record_type"] == "incomplete"
-    assert stream.state == saved
+    records = list(stream.read_records(MODE))
+    assert records[-1]["record_type"] == "incomplete"
+    assert stream.state["projects"]["sample"]["scopes"]["pull:7"] == saved["projects"]["sample"]["scopes"]["pull:7"]
+    for kind, expected in (("task", 1), ("analysis", 2), ("gate_result", 2), ("metric_history", 1)):
+        assert sum(r["record_type"] == kind for r in records) == expected, kind
+    assert [r.qs["analysisid"] for r in requests_mock.request_history if "analysisid" in r.qs][-2:] == [
+        ["new"],
+        ["next"],
+    ]
     requests_mock.get(URL + "issues/search", json=api["issues/search"], headers={"Date": DATE})
     requests_mock.reset_mock()
     records = list(stream.read_records(MODE))
     for kind in ("task", "analysis", "gate_result", "metric_history"):
-        assert sum(r["record_type"] == kind for r in records) == 1, kind
-    assert [r.qs["analysisid"] for r in requests_mock.request_history if "analysisid" in r.qs] == [["new"]]
+        assert sum(r["record_type"] == kind for r in records) == 0, kind
+    assert [r.qs["analysisid"] for r in requests_mock.request_history if "analysisid" in r.qs] == []
     assert not any(
         r["record_type"] in {"task", "analysis", "gate_result", "metric_history"} for r in stream.read_records(MODE)
     )

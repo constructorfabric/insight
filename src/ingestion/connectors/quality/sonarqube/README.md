@@ -18,7 +18,9 @@ All streams and retries in one sync share this limit. A slow response or retry d
 Idle time does not accumulate extra requests. Separate sync processes have independent limits.
 
 Grant Browse access to the projects in scope. Line data needs See Source Code permission.
-Task history, branches and pull requests depend on the account and server edition.
+Task history requires the project Administer permission. Do not grant this permission only for this connector.
+Without this permission, the connector writes an access record for task history.
+Branch and pull request access depends on the account and server edition.
 The connection check reads one page of projects. It does not certify access to all operations.
 
 The descriptor proposes an hourly schedule. The first image build on main supplies the image reference.
@@ -47,9 +49,11 @@ An empty SCM array also uses these fields. Missing values stay null in the blame
 The connector requests 15 metrics per batch. It reads DATA metrics individually per file through `measures/component`.
 For searches above 10,000 results it requests keys from `issues/list` or `hotspots/list` and reads details in batches.
 These internal endpoints depend on the server version. The connector checks the key sets and result counts.
-A 403 or 404 on an optional operation produces an access record. A count mismatch or an invalid page fails the read.
+A 403 or 404 on an optional operation produces an access record. An invalid page stops the affected read.
+The first issue read accepts page shifts. The next sync checks the overlap for changes.
 The task history record distinguishes an empty history from a denied request.
-The source saves each project after it emits the records. A project error preserves the previous cursors.
+The source saves state after each project, branch and pull request. A scope error preserves its previous cursor.
+After three consecutive syncs with a project error, the source skips that project for 24 hours.
 
 ## Snapshot integrity
 

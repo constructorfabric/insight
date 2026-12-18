@@ -22,13 +22,13 @@ from source_sonarqube.api import (
     parse,
     rows,
 )
+from source_sonarqube.catalogue import metric_catalog
 from source_sonarqube.projects import (
     analysis_scope,
     branches,
     component_measures,
     current_inventory,
     current_measures,
-    metric_catalog,
     project_list,
 )
 from source_sonarqube.records import Record, Scope

@@ -11,9 +11,10 @@ from airbyte_cdk.sources import AbstractSource
 from airbyte_cdk.sources.streams import CheckpointMixin, Stream
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
-from source_sonarqube.api import OBJECT, Client, Config, Object, ReadError, invalid, key, parse, rows
+from source_sonarqube.api import OBJECT, Client, Config, Object, ReadError, invalid, parse, rows
+from source_sonarqube.catalogue import catalogue, metric_catalog
 from source_sonarqube.cursors import PROJECTS, Projects
-from source_sonarqube.projects import catalogue, metric_catalog, project_list, projects, read_project
+from source_sonarqube.projects import Job, ProjectReader, projects
 from source_sonarqube.records import Record, Scope
 from source_sonarqube.snapshots import Failures, partitions, snapshot, snapshots
 
@@ -77,23 +78,24 @@ class ProjectData(Bronze, CheckpointMixin):
     def _save(self) -> None:
         self._checkpoint = {"projects": PROJECTS.dump_python(self._projects, mode="json")}
 
-    def stream_slices(self, **kwargs: object) -> Iterator[Object]:
-        self._metrics = [key(item) for item in metric_catalog(self.client)]
-        items = project_list(self.client)
-        active = {key(item) for item in items}
-        self._projects = {k: v for k, v in self._projects.items() if k in active}
-        self._save()
-        yield from items or [{}]
+    def stream_slices(self, **kwargs: object) -> Iterator[Job]:
+        self._reader = ProjectReader(self.client, self._projects)
+        empty = True
+        for job in self._reader.jobs():
+            empty = False
+            yield job
+        if empty:
+            self._save()
+            yield Job(project="", group="", data={}, last=True)
 
     def read_records(
-        self, sync_mode: SyncMode, *, stream_slice: Object | None = None, **kwargs: object
+        self, sync_mode: SyncMode, *, stream_slice: Job | None = None, **kwargs: object
     ) -> Iterator[Record]:
         slices = self.stream_slices() if stream_slice is None else [stream_slice]
-        for item in slices:
-            if not item:
-                return
-            yield from read_project(self.client, item, self._metrics, self._projects)
-            self._save()
+        for job in slices:
+            if job and job["project"]:
+                yield from self._reader.read(job)
+                self._save()
 
 
 class Catalogue(Bronze, CheckpointMixin):

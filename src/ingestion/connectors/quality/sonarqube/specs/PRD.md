@@ -143,6 +143,8 @@ Set `since` on `qualityprofiles/changelog` to the previous read time.
 Request active rules with `qprofile`, `activation=true` and `f=actives`.
 Keep the active rules and parameter values per profile separately from the rule defaults.
 Include rules that no profile uses.
+Split searches above 10,000 rules by repository. Split large groups further by severity, status and type.
+Check the total number of distinct rules before you save the catalogue cursor.
 
 ### 10. Git blame and duplication
 
@@ -157,7 +159,8 @@ Each block uses `_ref` within that response, `from` for its first line and `size
 ### 11. Report processing
 
 Read `ce/component` for the queue and the latest task in `current`. Use these records for diagnostics only.
-Read all available pages of `ce/activity` where permissions allow.
+Read up to 10,000 tasks from `ce/activity`. Record a truncated result if more tasks exist.
+The API requires the project Administer permission. Record denied access if the account lacks this permission.
 
 Keep the task ID, type and status. Include the project and submitter when available.
 Keep the submission, start and end times. Preserve duration, warnings and error information when present.
@@ -200,14 +203,21 @@ A repeated read of a task must not count it twice when it moves from the queue t
 ### History and failures
 
 - **First sync.** Read all history the API exposes. Read the current file snapshot where available.
-- **Projects.** Read the complete project list first. Save the state after each project. Keep separate cursors for branches and pull requests.
+- **Projects.** Read the complete project list first. Stop with a limit error above 10,000 projects.
+  Save the state after each project, branch and pull request.
 - **Findings.** Use the first response date from the server for each scope. Subtract one hour from the previous start time.
+  Use the earliest new analysis date if it precedes this time. For a pull request, use its changed `analysisDate`.
+  Accept page shifts on the first issue read. The next read checks the overlap.
   Read issues in descending order of update time. Stop before the first older issue. Check all hotspot update times.
   Skip unchanged items in the overlap. Request changelogs and reviews only for new or changed items.
-- **History.** Use the latest analysis date and metric point date in each scope for the two `from` filters.
-  Use the latest project submission time for `minSubmittedAt`. Keep new analysis and task IDs at the same time.
+- **History.** Resume analyses from the latest analysis date. Keep new IDs at the same time.
+  Read metric history from the previous history cursor through the newest analysis date. Use that date for every batch and the next cursor.
+  Skip metric history if the cursor covers the latest analysis.
+  Set `minSubmittedAt` one hour before the latest task submission. Remove repeated task IDs in that interval.
 - **Catalogue.** Skip the catalogue for 24 hours after a complete read. Resume profile changes with `since`.
-- **Delivery.** Advance cursors only after record delivery. On a project error, record the reason and keep the previous cursors. Continue with the next project.
+- **Delivery.** Advance cursors only after record delivery. On a scope error, record the reason and keep its previous cursor. Continue with the other scopes.
+  Count one failure per project per sync. After three consecutive failures, skip the project for 24 hours of server time.
+  Log the project and reason once per skip. Clear the count after a successful sync or when the interval ends.
 - **Snapshots.** Read every page and file range before you mark a snapshot complete.
 - **Missed analysis.** If the API retains analysis B but only exposes lines for C, store B in history without a line snapshot.
 - **Concurrent analysis.** If C replaces B during a read, never combine their files or mark B complete.

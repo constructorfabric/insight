@@ -1,8 +1,14 @@
+import json
+import logging
 from collections.abc import Generator, Iterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import batched
+from typing import TypedDict
 
+from pydantic import TypeAdapter
+
+from source_sonarqube.activity import project_details
 from source_sonarqube.api import (
     KEY,
     OBJECT,
@@ -17,10 +23,12 @@ from source_sonarqube.api import (
     parse,
     rows,
 )
+from source_sonarqube.catalogue import metric_catalog
 from source_sonarqube.cursors import (
     OVERLAP,
     Boundary,
     Cursor,
+    Failure,
     Project,
     Projects,
     digest,
@@ -31,48 +39,7 @@ from source_sonarqube.cursors import (
 from source_sonarqube.records import Record, Scope
 
 SEARCH_LIMIT = 10_000
-RULE_FIELDS = (
-    "actives,cleanCodeAttribute,createdAt,debtRemFn,defaultDebtRemFn,defaultRemFn,deprecatedKeys,"
-    "descriptionSections,educationPrinciples,gapDescription,htmlDesc,htmlNote,internalKey,isExternal,"
-    "isTemplate,lang,langName,mdDesc,mdNote,name,noteLogin,params,remFn,remFnOverloaded,repo,scope,"
-    "severity,status,sysTags,tags,templateKey,updatedAt"
-)
-
-
-def metric_catalog(client: Client) -> list[Object]:
-    return list(client.items("metrics/search", "metrics"))
-
-
-def catalogue(client: Client, previous: datetime | None = None) -> Iterator[Record]:
-    root = Scope(client)
-    for metric in metric_catalog(client):
-        yield root.record("metric", metric, key(metric))
-    for profile in rows(client.get("qualityprofiles/search"), "profiles"):
-        pid = key(profile)
-        yield root.record("profile", profile, pid)
-        try:
-            yield from profile_details(root, profile, previous)
-        except Unavailable as exc:
-            yield root.unavailable(exc, pid)
-    for rule in client.items("rules/search", "rules", f=RULE_FIELDS):
-        yield root.record("rule", {"catalog": rule, "detail": {"rule": rule, "actives": []}}, key(rule))
-
-
-def profile_details(root: Scope, profile: Object, previous: datetime | None) -> Iterator[Record]:
-    pid = key(profile)
-    for page in root.client.pages("rules/search", qprofile=pid, activation="true", f="actives"):
-        active = parse(OBJECT, page.get("actives", {}))
-        for rule in rows(page, "rules"):
-            rid = key(rule)
-            yield root.record("active_rule", {"profile": pid, "rule": rid, "settings": rows(active, rid)}, pid, rid)
-    for event in root.client.items(
-        "qualityprofiles/changelog",
-        "events",
-        qualityProfile=key(profile, "name"),
-        language=key(profile, "language"),
-        **since(previous, "since"),
-    ):
-        yield root.record("profile_change", {"profile": pid, "event": event}, pid, digest(event))
+LOGGER = logging.getLogger(__name__)
 
 
 def project_list(client: Client) -> list[Object]:
@@ -83,113 +50,134 @@ def branches(project: Scope) -> list[Object]:
     return rows(project.client.get("project_branches/list", project=project.project), "branches")
 
 
+class Job(TypedDict):
+    project: str
+    group: str
+    data: Object
+    last: bool
+
+
+def project_jobs(scope: Scope, item: Object) -> list[Job]:
+    jobs = [Job(project=scope.project, group="project", data=item, last=False)]
+    for group, path, field in (
+        ("branch", "project_branches/list", "branches"),
+        ("pull", "project_pull_requests/list", "pullRequests"),
+    ):
+        try:
+            values = rows(scope.client.get(path, project=scope.project), field)
+        except Unauthorized:
+            raise
+        except Unavailable as exc:
+            jobs.append(
+                Job(project=scope.project, group="access", data={"path": path, "status": exc.status}, last=False)
+            )
+            values = []
+        except ReadError as exc:
+            jobs.append(Job(project=scope.project, group="error", data={"reason": str(exc)}, last=False))
+            continue
+        if group == "branch" and not values:
+            values = [{}]
+        jobs.extend(Job(project=scope.project, group=group, data=value, last=False) for value in values)
+    jobs[-1]["last"] = True
+    return jobs
+
+
+class ProjectReader:
+    def __init__(self, client: Client, state: Projects) -> None:
+        self.client = client
+        self.state = state
+        self.failed: set[str] = set()
+        self.active: dict[str, set[str]] = {}
+        self.retain: set[str] = set()
+
+    def jobs(self) -> Iterator[Job]:
+        self.client.server_date = None
+        self.metrics = [key(m) for m in metric_catalog(self.client)]
+        fallback = self.client.server_date
+        self.client.server_date = None
+        items = project_list(self.client)
+        self.now = self.client.server_date or fallback
+        for stale in self.state.keys() - {key(i) for i in items}:
+            del self.state[stale]
+
+        for item in items:
+            pid = key(item)
+            previous = self.state.get(pid, Project())
+            failure = previous.failure
+            if failure and failure.retry_at and self.now:
+                if self.now < failure.retry_at:
+                    LOGGER.warning(
+                        json.dumps(
+                            {"message": "The source skipped a project.", "project": pid, "reason": failure.reason}
+                        )
+                    )
+                    continue
+                self.state[pid] = previous.model_copy(update={"failure": None})
+            self.active[pid] = set()
+            yield from project_jobs(Scope(self.client, pid), item)
+
+    def read(self, job: Job) -> Iterator[Record]:
+        pid = job["project"]
+        previous = self.state.get(pid, Project())
+        scope = Scope(self.client, pid)
+        try:
+            updated = yield from self.process(scope, job, previous)
+        except Unauthorized:
+            raise
+        except ReadError as exc:
+            yield scope.incomplete(str(exc))
+            if pid not in self.failed:
+                count = previous.failure.count + 1 if previous.failure else 1
+                retry_at = self.now + timedelta(days=1) if self.now and count >= 3 else None
+                failure = Failure(count=count, reason=str(exc), retry_at=retry_at)
+                self.state[pid] = previous.model_copy(update={"failure": failure})
+                self.failed.add(pid)
+            return
+        if job["last"] and pid not in self.failed:
+            updated = updated.model_copy(update={"failure": None})
+            if pid not in self.retain:
+                scopes = {k: v for k, v in updated.scopes.items() if k in self.active[pid]}
+                updated = updated.model_copy(update={"scopes": scopes})
+        self.state[pid] = updated
+
+    def process(self, scope: Scope, job: Job, previous: Project) -> Generator[Record, None, Project]:
+        group = job["group"]
+        data = job["data"]
+        if group == "project":
+            yield scope.record("project", data)
+            return (yield from project_details(scope, previous, SEARCH_LIMIT))
+        if group == "error":
+            raise ReadError(key(data, "reason"))
+        if group == "access":
+            self.retain.add(scope.project)
+            yield scope.unavailable(Unavailable(key(data, "path"), parse(TypeAdapter(int), data["status"])))
+            return previous
+
+        if group == "branch":
+            if data:
+                scope = replace(scope, branch=key(data, "name"))
+                yield scope.record("branch", data)
+            name = "branch:" + scope.branch
+            cursor = yield from branch_data(scope, self.metrics, previous.scopes.get(name, Cursor()), previous.queue)
+        else:
+            scope = replace(scope, pull_request=key(data))
+            yield scope.record("pull_request", data)
+            name = "pull:" + scope.pull_request
+            old = previous.scopes.get(name, Cursor())
+            inventory = digest(data)
+            if inventory != old.inventory:
+                yield from current_inventory(scope, self.metrics)
+            date = timestamp(key(data, "analysisDate")) if data.get("analysisDate") else None
+            earliest = date if date != old.pull_date else None
+            cursor = yield from findings(scope, old, inventory=inventory, earliest=earliest, pull_date=date)
+        self.active[scope.project].add(name)
+        return previous.model_copy(update={"scopes": previous.scopes | {name: cursor}})
+
+
 def projects(client: Client) -> Iterator[Record]:
-    metrics = [key(m) for m in metric_catalog(client)]
-    for item in project_list(client):
-        yield from read_project(client, item, metrics, {})
-
-
-def read_project(client: Client, item: Object, metrics: list[str], state: Projects) -> Iterator[Record]:
-    project = Scope(client, key(item))
-    previous = state.get(project.project, Project())
-    yield project.record("project", item)
-    try:
-        updated = yield from project_data(project, previous, metrics)
-    except Unauthorized:
-        raise
-    except ReadError as exc:
-        yield project.incomplete(str(exc))
-        return
-    state[project.project] = updated
-
-
-def project_data(project: Scope, previous: Project, metrics: list[str]) -> Generator[Record, None, Project]:
-    tasks, queue, access = yield from project_details(project, previous)
-    scopes = {}
-    try:
-        branch_list = branches(project)
-    except Unavailable as exc:
-        yield project.unavailable(exc)
-        branch_list = []
-        scopes.update(previous.scopes)
-
-    for branch in branch_list or [None]:
-        scope = replace(project, branch=key(branch, "name")) if branch is not None else project
-        if branch is not None:
-            yield scope.record("branch", branch)
-        name = "branch:" + scope.branch
-        scopes[name] = yield from branch_data(scope, metrics, previous.scopes.get(name, Cursor()), queue)
-
-    try:
-        pulls = project.client.get("project_pull_requests/list", project=project.project)
-    except Unavailable as exc:
-        yield project.unavailable(exc)
-        scopes.update({k: v for k, v in previous.scopes.items() if k.startswith("pull:")})
-        return Project(scopes=scopes, tasks=tasks, queue=queue, task_access=access)
-
-    for pull in rows(pulls, "pullRequests"):
-        scope = replace(project, pull_request=key(pull))
-        yield scope.record("pull_request", pull)
-        name = "pull:" + scope.pull_request
-        old = previous.scopes.get(name, Cursor())
-        inventory = digest(pull)
-        if inventory != old.inventory:
-            yield from current_inventory(scope, metrics)
-        scopes[name] = yield from findings(scope, old, inventory=inventory)
-    return Project(scopes=scopes, tasks=tasks, queue=queue, task_access=access)
-
-
-def project_details(scope: Scope, previous: Project) -> Generator[Record, None, tuple[Boundary, str, int]]:
-    client = scope.client
-    try:
-        detail = client.get("components/show", component=scope.project)
-        yield scope.record("project_details", detail)
-    except Unavailable as exc:
-        yield scope.unavailable(exc)
-    try:
-        assignment = client.get("qualitygates/get_by_project", project=scope.project)
-        yield scope.record("gate_assignment", assignment)
-        gate = parse(OBJECT, assignment.get("qualityGate"))
-        yield scope.record("gate", client.get("qualitygates/show", name=key(gate, "name")))
-    except Unavailable as exc:
-        yield scope.unavailable(exc)
-    try:
-        profiles = client.get("qualityprofiles/search", project=scope.project)
-        for profile in rows(profiles, "profiles"):
-            yield scope.record("project_profile", profile, key(profile))
-    except Unavailable as exc:
-        yield scope.unavailable(exc)
-    queue = previous.queue
-    try:
-        data = client.get("ce/component", component=scope.project)
-        yield scope.record("queue", data)
-        queue = digest(data)
-        for task in rows(data, "queue") if queue != previous.queue else []:
-            yield scope.record("task", task, key(task, "id"))
-        if data.get("current") and queue != previous.queue:
-            current = parse(OBJECT, data["current"])
-            yield scope.record("task", current, key(current, "id"))
-    except Unavailable as exc:
-        yield scope.unavailable(exc)
-    tasks = previous.tasks
-    try:
-        for task in client.items(
-            "ce/activity", "tasks", component=scope.project, **since(tasks.date, "minSubmittedAt")
-        ):
-            submitted = timestamp(key(task, "submittedAt"))
-            tid = key(task, "id")
-            if not previous.tasks.contains(submitted, tid):
-                yield scope.record("task", task, tid)
-                tasks = tasks.advance(submitted, tid)
-        access = 200
-        if previous.task_access != access:
-            yield scope.record("task_history", {"available": True})
-    except Unavailable as exc:
-        access = exc.status
-        if previous.task_access != access:
-            yield scope.record("task_history", {"available": False, "status": exc.status})
-        tasks = previous.tasks
-    return tasks, queue, access
+    reader = ProjectReader(client, {})
+    for job in reader.jobs():
+        yield from reader.read(job)
 
 
 def analysis_scope(scope: Scope, analysis: Object) -> Scope:
@@ -200,6 +188,7 @@ def analysis_scope(scope: Scope, analysis: Object) -> Scope:
 
 def branch_data(scope: Scope, metrics: list[str], old: Cursor, queue: str) -> Generator[Record, None, Cursor]:
     analyses = old.analyses
+    earliest = None
     try:
         for analysis in scope.client.items(
             "project_analyses/search", "analyses", project=scope.project, **scope.params, **since(old.analyses.date)
@@ -208,6 +197,7 @@ def branch_data(scope: Scope, metrics: list[str], old: Cursor, queue: str) -> Ge
             result = analysis_scope(scope, analysis)
             if old.analyses.contains(date, result.analysis):
                 continue
+            earliest = min(earliest, date) if earliest else date
             yield result.record("analysis", analysis)
             try:
                 status = scope.client.get("qualitygates/project_status", analysisId=result.analysis)
@@ -225,14 +215,15 @@ def branch_data(scope: Scope, metrics: list[str], old: Cursor, queue: str) -> Ge
         if inventory != old.inventory:
             yield from current_inventory(scope, metrics)
 
-    history = yield from metric_history(scope, metrics, old.history)
-    return (yield from findings(scope, old, analyses=analyses, history=history, inventory=inventory))
+    history = old.history
+    if analyses.date and (not history or analyses.date > history):
+        history = yield from metric_history(scope, metrics, history, analyses.date)
+    return (yield from findings(scope, old, earliest=earliest, analyses=analyses, history=history, inventory=inventory))
 
 
 def metric_history(
-    scope: Scope, metrics: list[str], previous: datetime | None
+    scope: Scope, metrics: list[str], previous: datetime | None, newest: datetime
 ) -> Generator[Record, None, datetime | None]:
-    newest = previous
     try:
         for batch in batched(metrics, 15):
             for page in scope.client.pages(
@@ -241,16 +232,16 @@ def metric_history(
                 metrics=",".join(batch),
                 **scope.params,
                 **since(previous),
+                **since(newest, "to"),
             ):
                 for series in rows(page, "measures"):
                     metric = key(series, "metric")
                     for point in rows(series, "history"):
                         date = key(point, "date")
                         instant = timestamp(date)
-                        if previous and instant <= previous:
+                        if instant > newest or previous and instant <= previous:
                             continue
                         yield scope.record("metric_history", {"metric": metric, "point": point}, metric, date)
-                        newest = max(newest, instant) if newest else instant
     except Unavailable as exc:
         yield scope.unavailable(exc)
         return previous
@@ -269,13 +260,14 @@ def search(scope: Scope, group: str, floor: datetime | None = None, **filters: s
             **scope.params,
         }
     seen: set[str] = set()
-    for data in scope.client.pages(path, **params, **filters):
+    initial = group == "issues" and floor is None
+    for data in scope.client.pages(path, tolerate_shift=initial, **params, **filters):
         page = parse(PAGE, data)
         total = page.paging.total if page.paging else page.total
         if total is None:
             raise ReadError("Missing search total")
         if total > SEARCH_LIMIT and (group != "issues" or not floor):
-            yield from large_search(scope, group, total, params, filters)
+            yield from large_search(scope, group, total, params, filters, initial)
             return
         for item in rows(data, group):
             if floor and group == "issues" and finding_time(item) < floor:
@@ -283,19 +275,22 @@ def search(scope: Scope, group: str, floor: datetime | None = None, **filters: s
             seen.add(key(item))
             yield item
         if len(seen) >= SEARCH_LIMIT and total > SEARCH_LIMIT:
-            yield from large_search(scope, group, total, params, filters)
+            yield from large_search(scope, group, total, params, filters, initial)
             return
-    if len(seen) != total:
+    if not initial and len(seen) != total:
         raise ReadError(f"Incomplete results for {path}")
 
 
-def large_search(scope: Scope, group: str, total: int, params: Params, filters: dict[str, str]) -> Iterator[Object]:
+def large_search(
+    scope: Scope, group: str, total: int, params: Params, filters: dict[str, str], initial: bool
+) -> Iterator[Object]:
     seen: set[str] = set()
     for index in range(1, (total + 99) // 100 + 1):
         page = scope.client.get(group + "/list", project=scope.project, **scope.params, **filters, p=index, ps=100)
         keys = [key(item) for item in rows(page, group)]
-        if not keys or len(set(keys)) != len(keys) or seen.intersection(keys):
+        if not initial and (not keys or len(set(keys)) != len(keys) or seen.intersection(keys)):
             raise ReadError(f"Unstable {group} index")
+        keys = list(dict.fromkeys(k for k in keys if k not in seen))
         seen.update(keys)
         for batch in batched(keys, 50):
             selected = scope.client.items(group + "/search", group, **params, **{group: ",".join(batch)})
@@ -303,15 +298,26 @@ def large_search(scope: Scope, group: str, total: int, params: Params, filters: 
             if {key(item) for item in details} != set(batch):
                 raise ReadError(f"Incomplete {group} details")
             yield from details
-    if len(seen) != total:
+    if not initial and len(seen) != total:
         raise ReadError(f"Incomplete {group} index")
 
 
 def findings(
-    scope: Scope, old: Cursor, *, inventory: str, analyses: Boundary | None = None, history: datetime | None = None
+    scope: Scope,
+    old: Cursor,
+    *,
+    inventory: str,
+    earliest: datetime | None = None,
+    pull_date: datetime | None = None,
+    analyses: Boundary | None = None,
+    history: datetime | None = None,
 ) -> Generator[Record, None, Cursor]:
     client = scope.client
     client.server_date = None
+    floor = old.floor
+    for date in (old.pending_floor, earliest):
+        if date and floor:
+            floor = min(floor, date)
     recent = {}
     seen = set()
     available = True
@@ -321,9 +327,9 @@ def findings(
     ):
         for value in values:
             try:
-                for item in search(scope, group, old.floor, **{field: value}):
+                for item in search(scope, group, floor, **{field: value}):
                     updated = finding_time(item)
-                    if old.floor and updated < old.floor:
+                    if floor and updated < floor:
                         continue
                     identity = group + ":" + key(item)
                     fingerprint = digest(item)
@@ -342,6 +348,8 @@ def findings(
         started=client.server_date if available else old.started,
         recent=recent if available else old.recent,
         inventory=inventory,
+        pull_date=pull_date,
+        pending_floor=floor if not available and floor != old.floor else None,
         analyses=analyses or old.analyses,
         history=history,
     )

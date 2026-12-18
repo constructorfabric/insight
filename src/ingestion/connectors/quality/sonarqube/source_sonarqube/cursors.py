@@ -44,6 +44,8 @@ class Cursor(BaseModel, frozen=True):
     recent: dict[str, str] = {}
     analyses: Boundary = Boundary()
     history: AwareDatetime | None = None
+    pull_date: AwareDatetime | None = None
+    pending_floor: AwareDatetime | None = None
     inventory: str = ""
 
     @property
@@ -51,9 +53,17 @@ class Cursor(BaseModel, frozen=True):
         return self.started - OVERLAP if self.started else None
 
 
+class Failure(BaseModel, frozen=True):
+    count: int
+    reason: str
+    retry_at: AwareDatetime | None = None
+
+
 class Project(BaseModel, frozen=True):
     scopes: dict[str, Cursor] = {}
     tasks: Boundary = Boundary()
+    recent_tasks: dict[str, AwareDatetime] = {}
+    failure: Failure | None = None
     queue: str = ""
     task_access: int | None = None
 

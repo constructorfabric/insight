@@ -8,7 +8,8 @@ from conftest import TENANT, URL
 from pydantic import HttpUrl
 from requests_mock import Mocker
 from source_sonarqube.api import Client, Object, Page, Paging, ReadError
-from source_sonarqube.projects import catalogue, projects, search
+from source_sonarqube.catalogue import catalogue
+from source_sonarqube.projects import projects, search
 from source_sonarqube.records import Scope
 from source_sonarqube.source import SonarQube
 

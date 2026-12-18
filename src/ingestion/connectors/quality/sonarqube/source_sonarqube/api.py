@@ -167,7 +167,7 @@ class Client:
         except ValidationError as exc:
             raise invalid(exc) from None
 
-    def pages(self, path: str, **params: str | int) -> Iterator[Object]:
+    def pages(self, path: str, *, tolerate_shift: bool = False, **params: str | int) -> Iterator[Object]:
         def read(index: int) -> tuple[Object, int, int]:
             data = self.get(path, **params, p=index, ps=100)
             page = parse(PAGE, data)
@@ -181,11 +181,13 @@ class Client:
             return data, count, size
 
         first, total, page_size = read(1)
+        if path == "components/search" and total > 10_000:
+            raise ReadError("SonarQube components/search exceeds the 10,000 project limit")
         yield first
         page_count = (total + page_size - 1) // page_size
         for index in range(2, page_count + 1):
             data, count, size = read(index)
-            if count != total:
+            if count != total and not tolerate_shift:
                 raise ReadError(f"Result count changed for {path}")
             if size != page_size:
                 raise ReadError(f"Page size changed for {path}")
