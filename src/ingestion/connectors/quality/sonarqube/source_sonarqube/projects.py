@@ -121,13 +121,18 @@ class ProjectReader:
         previous = self.state.get(pid, Project())
         scope = Scope(self.client, pid)
         try:
+            if job["group"] == "branch" and job["data"]:
+                scope = replace(scope, branch=key(job["data"], "name"))
+            if job["group"] == "pull":
+                scope = replace(scope, pull_request=key(job["data"]))
             updated = yield from self.process(scope, job, previous)
         except Unauthorized:
             raise
         except ReadError as exc:
-            yield scope.incomplete(str(exc))
+            prior = previous.failure.count if previous.failure else 0
+            count = min(3, prior + int(pid not in self.failed))
+            yield scope.incomplete(str(exc), attempt=f"{job['group']}-{count}")
             if pid not in self.failed:
-                count = previous.failure.count + 1 if previous.failure else 1
                 retry_at = self.now + timedelta(days=1) if self.now and count >= 3 else None
                 failure = Failure(count=count, reason=str(exc), retry_at=retry_at)
                 self.state[pid] = previous.model_copy(update={"failure": failure})
@@ -155,12 +160,10 @@ class ProjectReader:
 
         if group == "branch":
             if data:
-                scope = replace(scope, branch=key(data, "name"))
                 yield scope.record("branch", data)
             name = "branch:" + scope.branch
             cursor = yield from branch_data(scope, self.metrics, previous.scopes.get(name, Cursor()), previous.queue)
         else:
-            scope = replace(scope, pull_request=key(data))
             yield scope.record("pull_request", data)
             name = "pull:" + scope.pull_request
             old = previous.scopes.get(name, Cursor())

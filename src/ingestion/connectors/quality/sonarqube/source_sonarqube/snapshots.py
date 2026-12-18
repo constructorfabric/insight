@@ -37,23 +37,43 @@ RANGE = 500
 MAX_LINES = 2_000_000
 MAX_SNAPSHOT_BYTES = 8 * 1024**3
 MAX_ANALYSIS_FAILURES = 3
+MAX_DEFERRALS = 3
 PARTITION = TypeAdapter(tuple[str, str])
 LOGGER = logging.getLogger(__name__)
 
 
 class FailedAnalysis(BaseModel, frozen=True):
     analysis_id: Identifier
-    count: int = Field(strict=True, ge=1, le=MAX_ANALYSIS_FAILURES)
+    count: int = Field(strict=True, ge=0, le=MAX_ANALYSIS_FAILURES)
+    deferrals: int = Field(default=0, strict=True, ge=0, le=MAX_DEFERRALS)
 
 
 type Failures = dict[str, FailedAnalysis]
 
 
-def failure_count(failed: Failures, partition: str, analysis_id: str) -> int:
+def attempts(failed: Failures, partition: str, analysis_id: str) -> FailedAnalysis:
     previous = failed.get(partition)
     if previous is None or previous.analysis_id != analysis_id:
-        return 0
-    return previous.count
+        return FailedAnalysis(analysis_id=analysis_id, count=0)
+    return previous
+
+
+class AnalysisBusy(Exception):
+    pass
+
+
+def defer(result: Scope, partition: str, failed: Failures) -> Iterator[Record]:
+    previous = attempts(failed, partition, result.analysis)
+    count = min(MAX_DEFERRALS, previous.deferrals + 1)
+    fields = {
+        "project_key": result.project,
+        "branch": result.branch,
+        "analysis_id": result.analysis,
+        "deferrals": count,
+    }
+    LOGGER.warning(json.dumps({"message": "A compute task delayed the snapshot.", **fields}), extra=fields)
+    yield result.incomplete("analysis_in_progress", attempt=f"defer-{count}")
+    failed[partition] = previous.model_copy(update={"deferrals": count})
 
 
 class Coverage(BaseModel, frozen=True):
@@ -245,36 +265,43 @@ def incomplete(result: Scope, error: ReadError | OSError, partition: str, failed
 
     try:
         if busy(result):
-            yield result.incomplete("analysis_in_progress")
+            yield from defer(result, partition, failed)
             return
     except Unauthorized:
         raise
     except ReadError:
         pass
 
-    yield result.incomplete(reason, error.file_key if isinstance(error, ReadError) else None)
-    count = min(MAX_ANALYSIS_FAILURES, failure_count(failed, partition, result.analysis) + 1)
-    failed[partition] = FailedAnalysis(analysis_id=result.analysis, count=count)
+    previous = attempts(failed, partition, result.analysis)
+    count = min(MAX_ANALYSIS_FAILURES, previous.count + 1)
+    yield result.incomplete(
+        reason, error.file_key if isinstance(error, ReadError) else None, attempt=f"failure-{count}"
+    )
+    failed[partition] = previous.model_copy(update={"count": count})
 
 
 def busy(scope: Scope) -> bool:
     data = scope.client.get("ce/component", component=scope.project)
-    if rows(data, "queue"):
-        return True
+    tasks = rows(data, "queue")
     current = parse(OBJECT, data.get("current") or {})
-    return current.get("status") in ("PENDING", "IN_PROGRESS")
+    if current.get("status") in ("PENDING", "IN_PROGRESS"):
+        tasks.append(current)
+    for task in tasks:
+        if task.get("pullRequest") or task.get("branchType") == "PULL_REQUEST":
+            continue
+        if not scope.branch or not task.get("branch") or task["branch"] == scope.branch:
+            return True
+    return False
 
 
 def capture(result: Scope, metrics: list[Object], date: JsonValue) -> Generator[Record, None, bool]:
     if busy(result):
-        yield result.incomplete("analysis_in_progress")
-        return False
+        raise AnalysisBusy
 
     with TemporaryFile() as spool:
         count = buffer_rows(spool, snapshot_rows(result, metrics))
         if busy(result):
-            yield result.incomplete("analysis_in_progress")
-            return False
+            raise AnalysisBusy
         if current(result) != result:
             yield result.incomplete("analysis_changed")
             return False
@@ -295,9 +322,8 @@ def capture_or_inventory(result: Scope, metrics: list[Object], analysis: Object)
             return False
         yield from current_inventory(scope, [key(metric) for metric in metrics])
         if busy(result):
-            yield result.incomplete("analysis_in_progress")
-            return False
-        return exc.status == 403
+            raise AnalysisBusy
+        return exc.status in (403, 404)
 
 
 def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed: Failures) -> Iterator[Record]:
@@ -310,17 +336,20 @@ def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed:
         result = analysis_scope(scope, analysis)
         if result.analysis == state.get(partition):
             return
-        if failure_count(failed, partition, result.analysis) >= MAX_ANALYSIS_FAILURES:
+        previous = attempts(failed, partition, result.analysis)
+        if previous.count >= MAX_ANALYSIS_FAILURES or previous.deferrals >= MAX_DEFERRALS:
+            message = "Three snapshot reads failed. The source skips this analysis."
+            if previous.deferrals >= MAX_DEFERRALS:
+                message = "Three compute checks delayed the snapshot. The source skips this analysis."
             fields = {"project_key": scope.project, "branch": scope.branch, "analysis_id": result.analysis}
-            LOGGER.warning(
-                json.dumps({"message": "Three snapshot reads failed. The source skips this analysis.", **fields}),
-                extra=fields,
-            )
+            LOGGER.warning(json.dumps({"message": message, **fields}), extra=fields)
             return
         done = yield from capture_or_inventory(result, metrics, analysis)
         if done:
             state[partition] = result.analysis
             failed.pop(partition, None)
+    except AnalysisBusy:
+        yield from defer(result, partition, failed)
     except Unauthorized:
         raise
     except Unavailable as exc:

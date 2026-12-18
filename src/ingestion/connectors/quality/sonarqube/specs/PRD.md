@@ -222,17 +222,18 @@ A repeated read of a task must not count it twice when it moves from the queue t
 - **Missed analysis.** If the API retains analysis B but only exposes lines for C, store B in history without a line snapshot.
 - **Concurrent analysis.** If C replaces B during a read, never combine their files or mark B complete.
 - **Compute tasks.** Check `ce/component` before and after each snapshot. A queued or active task emits `incomplete` with `analysis_in_progress`.
-  Retry on the next sync without a failure count.
+  Ignore tasks for other branches and pull requests. If a task lacks a branch, defer each branch.
+  Log the project, branch and deferral count. Skip that analysis after three deferrals. Keep the read failure count separate.
 - **Partitions.** Save state after each project and branch. Remove absent partitions only after complete lists.
 - **Retries.** Retry only transport errors and HTTP 429, 500, 502, 503 and 504.
   After retry exhaustion or a storage error, check the analysis again. Stop the stream if the check fails.
 - **Data error.** If the analysis stays current, emit one `incomplete` record per failed read. Skip that analysis after three consecutive failures for the same project and branch.
 - **Failure count.** Start a new count for each new analysis. Clear the count after a complete read.
-  Keep each incomplete attempt under a separate key. Log each skip with the project, branch and analysis.
+  Use a stable key for each attempt number and type. Reuse the key for an unconfirmed error. Log each skip with the project, branch and analysis.
 - **Authentication error.** Stop the stream on HTTP 401. Keep earlier checkpoints.
 - **Interrupted read.** A retry must recover available records without duplicating them. Preserve earlier complete snapshots.
 - **Missing access.** Distinguish an unavailable operation from an empty result. Never report unread history as complete.
-  After HTTP 403 on line data, read the inventory. Save the analysis ID and wait for a new analysis.
+  After HTTP 403 or 404 on coverage, blame or duplication data, read the inventory. Save the analysis ID and wait for a new analysis.
 
 ### Snapshot retention
 

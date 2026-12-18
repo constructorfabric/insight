@@ -108,8 +108,12 @@ def test_failed_project_skips_until_server_day_passes(
 ) -> None:
     stream = ProjectData(client)
     requests_mock.get(URL + "issues/changelog?issue=issue", status_code=400)
+    keys = set()
     for _ in range(3):
-        assert any(r["record_type"] == "incomplete" for r in list(stream.read_records(MODE)))
+        errors = [r for r in stream.read_records(MODE) if r["record_type"] == "incomplete"]
+        assert [(r["branch"], r["pull_request"]) for r in errors] == [("main", ""), ("", "7")]
+        keys.update(r["unique_key"] for r in errors)
+    assert len(keys) == 6
     caplog.clear()
     with caplog.at_level(logging.WARNING):
         assert not list(stream.read_records(MODE))

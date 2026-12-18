@@ -269,7 +269,10 @@ def test_busy_compute_engine_defers_without_failure(
     requests_mock.get(URL + "ce/component", ([idle] if after else []) + [{"json": busy}, idle])
     error, state = sync(client)
     assert json.loads(error.record.data["metadata"]) == {"reason": "analysis_in_progress"}
-    assert checkpoint(state) == {"last_analysis": {}, "failed_analysis": {}}
+    assert checkpoint(state) == {
+        "last_analysis": {},
+        "failed_analysis": {MAIN: {"analysis_id": "b", "count": 0, "deferrals": 1}},
+    }
     assert any(r.path.endswith("sources/lines") for r in requests_mock.request_history) == after
     assert list(sync(client, state.state))[-2].record.data["record_type"] == "complete"
 
@@ -344,7 +347,10 @@ def test_busy_engine_overrides_read_errors(client: Client, api: dict[str, Object
     )
     error, state = sync(client)
     assert json.loads(error.record.data["metadata"]) == {"reason": "analysis_in_progress"}
-    assert checkpoint(state) == {"last_analysis": {}, "failed_analysis": {}}
+    assert checkpoint(state) == {
+        "last_analysis": {},
+        "failed_analysis": {MAIN: {"analysis_id": "b", "count": 0, "deferrals": 1}},
+    }
 
 
 def test_empty_project_list_clears_the_persisted_checkpoint(

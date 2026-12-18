@@ -59,7 +59,10 @@ After three consecutive syncs with a project error, the source skips that projec
 
 A snapshot belongs to one project, branch and analysis ID. The revision can repeat across analyses.
 The source checks the task queue before and after it buffers a snapshot in a temporary file.
-A queued or active task defers the snapshot without a failure count. It checks the current analysis ID again before it emits any file rows.
+A queued or active task for the branch defers the snapshot. The source ignores tasks for other branches and pull requests.
+A task without a branch can defer any branch. Each deferral logs the project, branch and count.
+After three deferrals, the source skips that analysis. Deferrals do not count as read failures.
+The source checks the current analysis ID again before it emits any file rows.
 An ID change discards the buffer and emits an `incomplete` record. A retry reads the current analysis.
 If a data error occurs and the analysis stays current, the source emits one `incomplete` record.
 Its metadata contains the reason and the file key for a file error.
@@ -71,7 +74,7 @@ The source saves state after each project and branch.
 HTTP 401 stops the stream. After a retry or storage failure, the source checks the analysis again.
 If this check fails, the stream stops. Earlier checkpoints remain available.
 An inaccessible file operation emits `unavailable`. The connector can still read the current inventory without an analysis ID.
-After a 403 on line data and an inventory read, the source waits for the next analysis.
+After HTTP 403 or 404 on coverage, blame or duplication data, the source reads the inventory and waits for the next analysis.
 A pull request without an analysis ID also has an inventory in `project_data`.
 Use only snapshots with a `complete` record and the matching number of rows for historical coverage.
 The `complete` marker contains the analysis date and the record count. The count excludes the marker.

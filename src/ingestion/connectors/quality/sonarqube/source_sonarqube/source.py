@@ -146,7 +146,7 @@ class Snapshots(Bronze, CheckpointMixin):
     def _save(self) -> None:
         self._checkpoint = {
             "last_analysis": self._state.copy(),
-            "failed_analysis": FAILURES.dump_python(self._failed, mode="json"),
+            "failed_analysis": FAILURES.dump_python(self._failed, mode="json", exclude_defaults=True),
         }
 
     @state.setter
