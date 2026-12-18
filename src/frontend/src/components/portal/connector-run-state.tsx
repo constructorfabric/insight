@@ -53,8 +53,8 @@ export function RunTooltip({
       </TooltipTrigger>
       <TooltipContent id={id} role="tooltip">
         <div className="flex flex-col gap-1">
-          {lines.map((line) => (
-            <span key={line}>{line}</span>
+          {lines.map((line, index) => (
+            <span key={index}>{line}</span>
           ))}
         </div>
       </TooltipContent>
@@ -159,7 +159,6 @@ export function ConnectorLastSync({
             {result.label}
           </Badge>
         )}
-        {/* INVARIANT: below a 48rem table the time does not fit beside Actions; the tooltip carries it. */}
         {time && (
           <time
             dateTime={startedAt ?? undefined}
