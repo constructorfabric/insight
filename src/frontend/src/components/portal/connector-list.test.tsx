@@ -141,6 +141,51 @@ describe("the connector list", () => {
     );
   });
 
+  it("keeps duration and records in the expanded history, not in the list", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf(/GitHub\s*Example Corp/);
+
+    expect(
+      screen.getAllByRole("columnheader").map((head) => head.textContent)
+    ).toEqual([
+      "Connector",
+      "Name",
+      "Next sync",
+      "Status",
+      "Last sync started (UTC)",
+      "Actions",
+    ]);
+    await user.click(row);
+    expect(
+      await screen.findByRole("columnheader", { name: "Duration" })
+    ).toBeInTheDocument();
+  });
+
+  it("shows a long name and a long failure in full only where there is room", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const long = "Example Corporation Engineering Platform Mirror Europe West";
+    await addGitHub(user, long, "bad-token");
+    await settleChecks();
+    const row = /GitHub\s*Example Corporation/;
+    await waitFor(async () =>
+      expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument()
+    );
+
+    expect(within(await rowOf(row)).getByText(long)).toHaveAttribute(
+      "title",
+      long
+    );
+    await user.click(await rowOf(row));
+    const panel = document.getElementById(
+      (await rowOf(row)).getAttribute("aria-controls")!
+    )!;
+    expect(
+      within(panel).getByText("GitHub refused the credentials.")
+    ).toBeVisible();
+  });
+
   it("offers no change or removal of an operator connector and says why", async () => {
     const user = userEvent.setup();
     renderPage();

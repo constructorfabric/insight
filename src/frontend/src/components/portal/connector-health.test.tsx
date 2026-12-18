@@ -620,8 +620,6 @@ describe("the pane prints what it was served", () => {
       "Next sync",
       "Status",
       "Last sync started (UTC)",
-      "Duration",
-      "Records reported",
       "Actions",
     ]);
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
@@ -721,7 +719,7 @@ describe("the pane prints what it was served", () => {
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
   });
 
-  it("prints an unrecorded schedule as unknown and spans all eight columns when expanded", async () => {
+  it("prints an unrecorded schedule as unknown and spans all six columns when expanded", async () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -743,10 +741,10 @@ describe("the pane prints what it was served", () => {
     await userEvent.click(rowFor("example-tracker"));
     expect(
       screen.getByText(/no sync has been recorded/i).closest("td")
-    ).toHaveAttribute("colspan", "8");
+    ).toHaveAttribute("colspan", "6");
   });
 
-  it("keeps the served order rather than sorting again", () => {
+  it("keeps the order of the rows it is given", () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -935,82 +933,6 @@ describe("the pane prints what it was served", () => {
       .map((row) => row.getAttribute("aria-controls"));
 
     expect(controls[0]).not.toBe(controls[1]);
-  });
-
-  it("prints an unmeasured number as absence, not as a zero", () => {
-    mocks.summary.data = summary({
-      connectors: [
-        {
-          connector: "alpha",
-          tenant_id: "acme",
-          source_id: "main",
-          configured: true,
-          status: { state: "working" },
-          schedule: {
-            suspended: false,
-            crons: ["0 * * * *"],
-            timezone: "UTC",
-            origin: "default",
-          },
-          last_sync: {
-            job_id: "1",
-            status: "running",
-            started_at: null,
-            duration_ms: null,
-            records_reported: null,
-          },
-        },
-      ],
-    });
-    render(<ConnectorHealthPane />);
-
-    const row = rowFor("alpha");
-    expect(within(row).getAllByText("—")).toHaveLength(3);
-    expect(within(row).queryByText("0")).not.toBeInTheDocument();
-  });
-
-  it("says how long a sync in flight has been going, not that it took no time", () => {
-    mocks.summary.data = summary({
-      connectors: [
-        {
-          connector: "alpha",
-          configured: true,
-          last_sync: {
-            job_id: "1",
-            status: "running",
-            started_at: "2026-01-15T10:46:00.000Z",
-            duration_ms: 0,
-            records_reported: null,
-          },
-        },
-      ],
-    });
-    render(<ConnectorHealthPane />);
-
-    const row = rowFor("alpha");
-    expect(within(row).getByText("1h 14m so far")).toBeInTheDocument();
-    expect(within(row).queryByText("0s")).not.toBeInTheDocument();
-  });
-
-  it("says a reported zero is a zero", () => {
-    mocks.summary.data = summary({
-      connectors: [
-        {
-          connector: "alpha",
-          configured: true,
-          last_sync: {
-            job_id: "1",
-            status: "succeeded",
-            started_at: NOW,
-            duration_ms: 0,
-            records_reported: 0,
-          },
-        },
-      ],
-    });
-    render(<ConnectorHealthPane />);
-
-    expect(within(rowFor("alpha")).getByText("0")).toBeInTheDocument();
   });
 
   it("keeps the connector list visible when managed history is unavailable", () => {
@@ -2454,7 +2376,6 @@ describe("connector workflow runs", () => {
         .join(" ");
       expect(accessibleText).not.toMatch(/\bchecks\b/i);
       expect(row.getByText("Succeeded")).toBeVisible();
-      expect(row.getByText("50s")).toBeVisible();
       expect(screen.getByText("No active run")).toBeVisible();
       expect(
         screen.queryByText("No successful sync yet")
@@ -2674,8 +2595,6 @@ describe("connector workflow runs", () => {
     render(<ConnectorHealthPane />);
     const row = rowFor("jira");
     expect(within(row).getByText("Queued")).toBeVisible();
-    expect(within(row).getByText("0")).toBeVisible();
-    expect(within(row).getByText("1m 0s so far")).toBeVisible();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(row);
     const card = (heading: string) =>

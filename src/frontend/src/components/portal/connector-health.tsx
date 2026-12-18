@@ -1,4 +1,4 @@
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
 import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +6,8 @@ import type { ConnectorHealth } from "@/api/connector-health-client";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
+  Alert,
+  AlertDescription,
   Badge,
   Button,
   Collapsible,
@@ -35,7 +37,6 @@ import {
   describeRun,
   isActiveRun,
   projectRun,
-  runDuration,
 } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
@@ -45,12 +46,10 @@ import { TONE_BADGE } from "./connector-health-tone";
 import { ConnectorScheduleRequestChip } from "@/components/portal/connector-schedule-request-chip";
 import {
   UNMEASURED,
-  describeDuration,
   describeNextRun,
   describeRecording,
   describeSchedule,
   describeSync,
-  formatRecords,
   instanceKey,
   panelIdFor,
 } from "@/lib/portal/connector-health";
@@ -59,7 +58,7 @@ import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
-const COLUMNS = 8;
+const COLUMNS = 6;
 
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
@@ -161,31 +160,32 @@ export function ConnectorHealthPane() {
         </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
-          <Table containerClassName="@container">
+          <Table
+            containerClassName="@container"
+            className="[--table-pinned-fill:var(--background)]"
+          >
             <TableHeader>
               <TableRow className={syncActions ? "[&>th]:px-3!" : undefined}>
                 <TableHead className="whitespace-normal">
                   {t("connectors.connector")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="w-full whitespace-normal">
                   {t("connectors.instance")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="min-w-20 whitespace-normal">
                   {t("connectors.next_sync")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="w-32 min-w-32 whitespace-normal">
                   {t("connectors.state")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="whitespace-normal @5xl:whitespace-nowrap">
                   {t("connectors.last_sync_started")}
                 </TableHead>
-                <TableHead className="text-right whitespace-normal">
-                  {t("connectors.duration")}
-                </TableHead>
-                <TableHead className="text-right whitespace-normal">
-                  {t("connectors.records_reported")}
-                </TableHead>
-                <TableHead className="w-32 min-w-32 text-right">
+                <TableHead
+                  pinned
+                  style={{ insetInlineEnd: 0 }}
+                  className="w-32 min-w-32 text-right"
+                >
                   {t("connectors.actions.column")}
                 </TableHead>
               </TableRow>
@@ -241,7 +241,7 @@ export function ConnectorHealthPane() {
                       syncActions && "[&>td]:px-3!"
                     )}
                   >
-                    <TableCell>
+                    <TableCell className="whitespace-normal @5xl:whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <ChevronRight
                           aria-hidden="true"
@@ -255,10 +255,10 @@ export function ConnectorHealthPane() {
                     </TableCell>
                     <NameCell row={row} />
                     <ScheduleCell row={row} />
-                    <TableCell>
-                      <ConnectorStatus status={row.status} />
+                    <TableCell className="whitespace-normal">
+                      <ConnectorStatus status={row.status} clamped />
                     </TableCell>
-                    <TableCell className="tabular-nums">
+                    <TableCell className="whitespace-normal tabular-nums @5xl:whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1">
                         {showRun ? (
                           <ConnectorRunState run={run} asOf={data.as_of} />
@@ -278,17 +278,9 @@ export function ConnectorHealthPane() {
                         <ConnectorTimestamp value={latest?.started_at} />
                       </div>
                     </TableCell>
-                    {run ? (
-                      <TableCell className="text-right tabular-nums">
-                        {runDuration(run, data.as_of)}
-                      </TableCell>
-                    ) : (
-                      <DurationCell sync={row.last_sync} asOf={data.as_of} />
-                    )}
-                    <TableCell className="text-right tabular-nums">
-                      {formatRecords(latest?.records_reported ?? null)}
-                    </TableCell>
                     <TableCell
+                      pinned
+                      style={{ insetInlineEnd: 0 }}
                       className="w-32 min-w-32 text-right"
                       onClick={(event) => event.stopPropagation()}
                     >
@@ -336,6 +328,14 @@ export function ConnectorHealthPane() {
                         inert={!open}
                         className="min-w-0 overflow-clip! [contain:inline-size] motion-safe:transition-[height,opacity] motion-safe:duration-350 motion-safe:ease-out motion-safe:data-[ending-style]:opacity-0 motion-safe:data-[starting-style]:opacity-0"
                       >
+                        {row.status?.state === "failing" && (
+                          <Alert variant="destructive" className="mt-3">
+                            <TriangleAlert />
+                            <AlertDescription>
+                              {row.status.reason}
+                            </AlertDescription>
+                          </Alert>
+                        )}
                         <ConnectorSyncHistory
                           instance={row}
                           asOf={data.as_of}
@@ -380,12 +380,14 @@ function NameCell({ row }: { row: ConnectorRow }) {
       : null;
 
   return (
-    <TableCell>
+    <TableCell className="max-w-0 min-w-24">
       <div className="flex flex-col">
-        <span>{row.name || UNMEASURED}</span>
+        <span className="truncate" title={row.name}>
+          {row.name || UNMEASURED}
+        </span>
         {note && (
           <span
-            className="text-xs text-muted-foreground"
+            className="truncate text-xs text-muted-foreground"
             title={
               row.instance?.read_only
                 ? t("connectors.manage.operator_managed_detail")
@@ -459,18 +461,5 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
         <ConnectorScheduleRequestChip row={row} />
       </div>
     </TableCell>
-  );
-}
-
-function DurationCell({
-  sync,
-  asOf,
-}: {
-  sync: ConnectorHealth["last_sync"];
-  asOf: string;
-}) {
-  const duration = describeDuration(sync, asOf);
-  return (
-    <TableCell className="text-right tabular-nums">{duration.text}</TableCell>
   );
 }

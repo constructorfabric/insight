@@ -35,11 +35,13 @@ export function joinConnectorRows(
     health.map((row) => [keyOf(row.connector, row.source_id), row])
   );
   const joined = new Set<string>();
-  const rows: ConnectorRow[] = [];
+  const groups: ConnectorRow[][] = [];
 
   for (const instance of instances) {
     const key = keyOf(instance.connector, instance.source_id);
     joined.add(key);
+    const rows: ConnectorRow[] = [];
+    groups.push(rows);
     rows.push({
       configured: false,
       ...healthOf.get(key),
@@ -71,13 +73,27 @@ export function joinConnectorRows(
   for (const row of health) {
     if (joined.has(keyOf(row.connector, row.source_id)) || !row.status)
       continue;
-    rows.push({
-      ...row,
-      title: titleOf(row.connector),
-      name: row.source_id ?? "",
-      instance: null,
-      includedWith: null,
-    });
+    groups.push([
+      {
+        ...row,
+        title: titleOf(row.connector),
+        name: row.source_id ?? "",
+        instance: null,
+        includedWith: null,
+      },
+    ]);
   }
-  return rows;
+  return groups.sort(([left], [right]) => byTitleThenName(left, right)).flat();
+}
+
+const collator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+function byTitleThenName(left: ConnectorRow, right: ConnectorRow): number {
+  return (
+    collator.compare(left.title, right.title) ||
+    collator.compare(left.name, right.name)
+  );
 }

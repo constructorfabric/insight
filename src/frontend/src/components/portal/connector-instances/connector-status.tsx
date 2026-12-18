@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Badge, type BadgeProps } from "@gears-frontx/ui-kit";
 import type { InstanceStatus } from "@/api/connector-health-client";
 import { UNMEASURED } from "@/lib/portal/connector-health";
+import { cn } from "@/lib/utils";
 
 const STATUS_BADGE = {
   checking: "secondary",
@@ -13,8 +14,10 @@ const STATUS_BADGE = {
 
 export function ConnectorStatus({
   status,
+  clamped = false,
 }: {
   status: InstanceStatus | null | undefined;
+  clamped?: boolean;
 }) {
   const { t } = useTranslation();
   if (!status) return UNMEASURED;
@@ -25,12 +28,26 @@ export function ConnectorStatus({
         {t(`connectors.status.${status.state}`)}
       </Badge>
       {status.state === "failing" && (
-        <p className="text-xs whitespace-normal text-destructive">
+        <p
+          className={cn(
+            "text-xs whitespace-normal text-destructive",
+            clamped && "line-clamp-2"
+          )}
+          title={clamped ? status.reason : undefined}
+        >
           {status.reason}
         </p>
       )}
       {status.state === "paused" && (
-        <p className="text-xs whitespace-normal text-muted-foreground">
+        <p
+          className={cn(
+            "text-xs whitespace-normal text-muted-foreground",
+            clamped && "line-clamp-2"
+          )}
+          title={
+            clamped ? t(`connectors.status.cause.${status.cause}`) : undefined
+          }
+        >
           {t(`connectors.status.cause.${status.cause}`)}
         </p>
       )}
