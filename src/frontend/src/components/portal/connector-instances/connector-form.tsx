@@ -74,6 +74,7 @@ export function ConnectorForm({
   const [drafts, setDrafts] = useState(base.initial);
   const [name, setName] = useState(instance?.display_name ?? "");
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null);
+  const [edited, setEdited] = useState<ReadonlySet<string>>(new Set());
   const form = useRef<HTMLFormElement>(null);
   const { required, advanced } = fieldSections(entry);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
@@ -87,7 +88,11 @@ export function ConnectorForm({
     const opened = base.initial[field.key];
     return again && opened.kind === "secret" && opened.set;
   };
-  const problems = refusal?.kind === "fields" ? refusal.problems : {};
+  const problems = Object.fromEntries(
+    Object.entries(refusal?.kind === "fields" ? refusal.problems : {}).filter(
+      ([key]) => !edited.has(key)
+    )
+  );
   const message =
     refusal?.kind === "message"
       ? refusal.text
@@ -106,6 +111,7 @@ export function ConnectorForm({
   }, [refusal]);
 
   function change(key: string, next: FieldDraft) {
+    setEdited((current) => new Set(current).add(key));
     setDrafts((current) => {
       const before = current[key];
       return {
@@ -120,6 +126,7 @@ export function ConnectorForm({
 
   function refuse(next: SaveRefusal) {
     setRefusal(next);
+    setEdited(new Set());
     if (
       next.kind === "fields" &&
       advanced.some((field) => field.key in next.problems)
@@ -268,7 +275,10 @@ export function ConnectorForm({
                     .join(" ") || undefined
                 }
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => {
+                  setEdited((current) => new Set(current).add("display_name"));
+                  setName(event.target.value);
+                }}
               />
               {changed.has("display_name") && (
                 <FieldDescription id={`${formId}-name-help`}>

@@ -678,6 +678,31 @@ describe("adding and changing a connector", () => {
     );
   });
 
+  it("clears the error of a field when the admin changes that field", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
+    const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    const name = within(form).getByLabelText(/^Name/);
+    const token = within(form).getByLabelText(/GitHub Token/);
+    await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
+
+    await user.type(name, "Example Lab");
+    await user.type(token, "x");
+
+    expect(name).not.toHaveAttribute("aria-invalid");
+    expect(name).not.toHaveAccessibleDescription(/Enter/);
+    expect(token).not.toHaveAttribute("aria-invalid");
+    expect(
+      within(form).getByRole("combobox", { name: /Organizations/ })
+    ).toHaveAttribute("aria-invalid", "true");
+  });
+
   it("moves to the first field to fix when Save is refused", async () => {
     const user = userEvent.setup();
     renderPage();
