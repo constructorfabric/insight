@@ -19,8 +19,7 @@
 #   ${ARGO_INSTANCE_ID}     — required: must match the Argo controller's
 #                              `instanceID:` config, otherwise the controller
 #                              ignores the workflow.
-#   ${ARGO_SERVICE_ACCOUNT} — SA the workflow pods run under (chart provides
-#                              {release}-reconcile)
+#   ${ARGO_SERVICE_ACCOUNT} — SA the workflow pods run under
 #
 # We submit `ingestion-pipeline` (not bare `airbyte-sync`) so the chained
 # DAG fires sync → dbt-run. Otherwise
