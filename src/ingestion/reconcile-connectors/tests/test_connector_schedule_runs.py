@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import Definition, Source, cron_workflow_name, listing, plan_row, sync_user
+from reconcile_inputs import SECRETS_STILL_GONE, Definition, Source, cron_workflow_name, listing, plan_row, sync_user
 from test_connector_schedule_client import GOOD
 from test_cronworkflow_error_logging import STUBS, run_caller
 from test_render_cronworkflow import _render
@@ -296,6 +296,7 @@ def test_unavailable_schedule_reads_still_remove_deleted_instances(tmp_path: Pat
         ab_list_sources() {{ printf '%s' {shlex.quote(listing(sources))}; }}
         ab_delete_source() {{ printf 'source %s\n' "$1" >> '{calls}'; }}
         disc_load_descriptors() {{ printf '%s' {shlex.quote(plan)}; }}
+        {SECRETS_STILL_GONE}
         kubectl() {{
           [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || {{ printf 'example-tenant'; return 0; }}
           [[ "$*" == *' delete '* ]] || return 1

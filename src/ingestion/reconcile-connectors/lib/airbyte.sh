@@ -162,6 +162,7 @@ ab__curl() {
   local body="${3:-}"
   local write_out="${4:-}"
   local token="${5:-}"
+  local max_time_secs="${6:-}"
   if [[ -z "${token}" ]]; then
     token="$(ab__token_for_request)" || return 1
   fi
@@ -171,6 +172,7 @@ ab__curl() {
   else
     set -- --fail-with-body
   fi
+  [[ -z "${max_time_secs}" ]] || set -- "$@" --max-time "${max_time_secs}"
   if [[ -n "${body}" ]]; then
     printf '%s' "${body}" \
       | curl --silent --show-error "$@" \
@@ -191,7 +193,8 @@ ab__curl() {
 ab__destination_write() {
   local operation="$1" destination="$2" body="$3" token response="" status transfer=0
   if token="$(ab__token_for_request)"; then
-    response="$(ab__curl POST "/api/v1/destinations/${operation}" "${body}" $'\n%{http_code}' "${token}")" || transfer=$?
+    response="$(ab__curl POST "/api/v1/destinations/${operation}" "${body}" $'\n%{http_code}' "${token}" \
+      "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || transfer=$?
   fi
 
   status="${response##*$'\n'}"
@@ -205,18 +208,83 @@ ab__destination_write() {
     return 0
   fi
 
-  printf '%s\0%s\0%s' "${body}" "${token}" "${response}" \
+  printf '%s\0%s' "${token}" "${response}" \
     | python3 "${_AIRBYTE_PY_DIR}/destination_write_error.py" "${operation}" "${destination}" "${status}" >&2
   return 1
 }
 
 # ---------------------------------------------------------------------------
-# ab_workspace_id — return the single workspace id; assert exactly one.
+# ab_source_definition_spec <workspace_id> <definition_id>
+# Prints the answer of POST /api/v1/source_definition_specifications/get. A run
+# reads the spec of a definition once and keeps it in its temporary directory.
+# Logs an ERROR and returns 1 when the read fails.
+# ---------------------------------------------------------------------------
+AB_SPEC_TIMEOUT_SECS=30
+ab_source_definition_spec() {
+  local workspace_id="$1" definition_id="$2" spec cached=""
+  if [[ -n "${_AB_DESTINATION_WRITES:-}" && "${definition_id}" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    cached="${_AB_DESTINATION_WRITES}/spec.${definition_id}"
+    [[ ! -f "${cached}" ]] || { cat "${cached}"; return 0; }
+  fi
+  if spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
+      "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
+      "" "" "${AB_SPEC_TIMEOUT_SECS}")"; then
+    [[ -z "${cached}" ]] || printf '%s' "${spec}" > "${cached}" || rm -f "${cached}"
+    printf '%s' "${spec}"
+    return 0
+  fi
+  _log_json ERROR "" "The spec read of the source definition failed. The run records no result, and the next tick reads it again." \
+    "$(jq -cn --arg definition_id "${definition_id}" '{definition_id: $definition_id}')" >&2
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# ab_check_source <workspace_id> <definition_id> <config_file> <spec_file>
+# The call creates no source and answers when the check pod ends. Prints the
+# verdict of python/instance_result.py:
+# `passed`, or `failed<TAB><reason>`. A 4xx answer is a failed check with the
+# fixed reason. Returns 1 without a verdict when Airbyte gives no answer or
+# another status than 200.
+# ---------------------------------------------------------------------------
+AB_CHECK_TIMEOUT_SECS=300
+ab_check_source() {
+  local workspace_id="$1" definition_id="$2" config_file="$3" spec_file="$4"
+  local body response status transfer=0 timed_out=() fields
+  body="$(python3 -c 'import json, sys
+print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
+                  "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
+    "${workspace_id}" "${definition_id}" "${config_file}")" || return 1
+  response="$(ab__curl POST /api/v1/scheduler/sources/check_connection "${body}" \
+    $'\n%{http_code}' "" "${AB_CHECK_TIMEOUT_SECS}")" || transfer=$?
+  status="${response##*$'\n'}"
+  response="${response%$'\n'*}"
+  [[ "${status}" =~ ^[0-9]{3}$ ]] || status=0
+  # curl exits 28 when --max-time ends the call.
+  [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
+  fields="$(jq -cn --arg definition_id "${definition_id}" --argjson http_status "$((10#${status}))" \
+    '{definition_id: $definition_id, http_status: $http_status}')"
+  # SAFETY: 401, 403, 408 and 429 are faults of the call, not of the settings of the admin.
+  if [[ "${transfer}" -ne 28 && "${status}" == 4[0-9][0-9] && ! "${status}" =~ ^(401|403|408|429)$ ]]; then
+    _log_json WARN "" "Airbyte refused the connection check call. The run records a failed check." "${fields}" >&2
+    printf 'failed\tThe connection check failed.\n'
+    return 0
+  fi
+  if [[ "${transfer}" -ne 28 && "${status}" != 200 ]]; then
+    _log_json ERROR "" "The connection check call to Airbyte failed. The run records no result, and the next tick checks again." \
+      "${fields}" >&2
+    return 1
+  fi
+  printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
+    "${timed_out[@]}" --config-file "${config_file}" --spec-file "${spec_file}"
+}
+
+# ---------------------------------------------------------------------------
+# ab_workspace_id [max_time_secs] — return the single workspace id; assert exactly one.
 # ---------------------------------------------------------------------------
 ab_workspace_id() {
   local resp
   resp="$(ab__curl POST /api/v1/workspaces/list_by_organization_id \
-    '{"organizationId":"00000000-0000-0000-0000-000000000000"}')"
+    '{"organizationId":"00000000-0000-0000-0000-000000000000"}' "" "" "${1:-}")"
   printf '%s' "${resp}" | python3 -c '
 import sys, json
 ws = json.load(sys.stdin).get("workspaces", [])
@@ -797,20 +865,23 @@ ab_destination_version() {
 # when its stored connectionConfiguration differs. Airbyte lists a secret as
 # "**********". A dedicated sync account uses the Secret revision to detect drift.
 # Other masked values are skipped. One decision line goes to stderr per call.
+# Each call has a time limit, because the caller holds the shared lock of the
+# destination.
 # ---------------------------------------------------------------------------
+AB_DESTINATION_CALL_TIMEOUT_SECS=60
 ab_ensure_destination() {
   local name="$1"
   local definition_id="$2"
   local config_json="$3"
   local workspace_id
-  workspace_id="$(ab_workspace_id)" || return 1
+  workspace_id="$(ab_workspace_id "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || return 1
 
   local list_resp found
   list_resp="$(ab__curl POST /api/v1/destinations/list \
-    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")")" || return 1
+    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")" "" "" "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || return 1
   # "<destinationId>\t<drifted keys>" for the named destination, or nothing.
   found="$(printf '%s\0%s' "$config_json" "$list_resp" \
-    | python3 "${_AIRBYTE_PY_DIR}/destination_credentials.py" drift "${name}")" || return $?
+    | python3 "${_AIRBYTE_PY_DIR}/destination_credentials.py" drift "${name}")" || return 1
 
   local body resp dest_id
   if [[ -n "${found}" ]]; then

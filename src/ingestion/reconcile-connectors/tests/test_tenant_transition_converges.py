@@ -87,7 +87,7 @@ def reconcile_connection(tmp_path: Path, **env: str) -> Pass:
     command = f"""
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
-    reconcile_connections jira src-1 {CFG_HASH} bronze_jira {SOURCE_NAME}
+    reconcile_connections jira src-1 {CFG_HASH} bronze_jira {SOURCE_NAME} '{{}}'
     """
     return run(tmp_path, command, **env)
 
