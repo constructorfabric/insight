@@ -1922,11 +1922,8 @@ jobs:
     if: |
       needs.changes.outputs.ui_tests == 'true'
       || (github.event_name == 'workflow_dispatch' && !inputs.frontend_only)
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: ${{ fromJson(needs.changes.outputs.arches) }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || ((vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large') }}
+    # INVARIANT: CI and stands run the ui-tests image only on amd64.
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1939,8 +1936,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build ui-tests image (load locally, amd64 only)
-        if: matrix.arch == 'amd64'
+      - name: Build ui-tests image (load locally)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1954,7 +1950,6 @@ jobs:
           cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:ui-tests-amd64,mode=max,ignore-error=true', env.BUILDCACHE) || '' }}
 
       - name: Validate suite collection, imports and Chromium
-        if: matrix.arch == 'amd64'
         run: |
           docker run --rm insight-ui-tests:ci-validate \
             --collect-only -q --confcutdir=/tests/stand/meta /tests/stand/meta
@@ -1968,11 +1963,11 @@ jobs:
         with:
           context: .
           file: deploy/compose/ui-tests.Dockerfile
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/amd64
           outputs: type=image,name=${{ env.IMAGE_PREFIX }}/insight-ui-tests,push-by-digest=true,name-canonical=true,push=${{ needs.changes.outputs.should_push == 'true' }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
-          cache-from: type=registry,ref=${{ env.BUILDCACHE }}:ui-tests-${{ matrix.arch }}
-          cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:ui-tests-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
+          cache-from: type=registry,ref=${{ env.BUILDCACHE }}:ui-tests-amd64
+          cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:ui-tests-amd64,mode=max,ignore-error=true', env.BUILDCACHE) || '' }}
 
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
@@ -1984,7 +1979,7 @@ jobs:
         if: needs.changes.outputs.should_push == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-ui-tests-${{ matrix.arch }}
+          name: digests-ui-tests-amd64
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -1998,7 +1993,7 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 60
     steps:
-      - name: Require the platform builds to have passed
+      - name: Require the ui-tests build to have passed
         if: needs.ui-tests.result != 'success'
         run: |
           echo "::error::ui-tests finished '${{ needs.ui-tests.result }}' — nothing to merge."
@@ -2022,7 +2017,7 @@ jobs:
           tags: |
             type=raw,value=${{ needs.changes.outputs.build_tag }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-      - name: Create multi-arch manifest and push
+      - name: Create manifest and push
         working-directory: ${{ runner.temp }}/digests
         run: |
           mapfile -t tags < <(jq -r '.tags[] | "-t", .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
