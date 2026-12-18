@@ -19,25 +19,46 @@ const now = "2026-11-20T01:03:00Z";
 
 describe("connector run state", () => {
   it.each([
-    ["airbyte_launch_rejected", "Airbyte refused the sync request"],
-    ["airbyte_launch_unconfirmed", "Airbyte did not confirm the sync launch"],
+    [
+      "airbyte_launch_rejected",
+      "The sync did not start. The next scheduled sync tries again. If this repeats, ask your operator.",
+    ],
+    [
+      "airbyte_launch_unconfirmed",
+      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+    ],
     [
       "airbyte_launch_unreadable",
-      "The Airbyte job list was unavailable. The sync launch is not confirmed.",
+      "The list of running syncs did not load, so the start of the sync is not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
     ],
-    ["airbyte_job_failed", "The Airbyte job failed"],
-    ["airbyte_job_cancelled", "Airbyte cancelled the job"],
-    ["clickhouse_memory_limit", "ClickHouse memory limit exceeded"],
+    [
+      "airbyte_job_failed",
+      "The data load failed. The next scheduled sync tries again. If this repeats, ask your operator.",
+    ],
+    [
+      "airbyte_job_cancelled",
+      "The data load was cancelled. The next scheduled sync tries again.",
+    ],
+    [
+      "clickhouse_memory_limit",
+      "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+    ],
     [
       "clickhouse_user_memory_limit",
-      "Syncs reached their shared ClickHouse memory limit",
+      "Syncs that ran at the same time used all their shared memory. The next scheduled sync tries again. If this repeats, ask your operator.",
     ],
     [
       "clickhouse_server_memory_pressure",
-      "ClickHouse ran out of available server memory",
+      "The data store ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
     ],
-    ["pod_oom", "The sync exceeded its memory limit"],
-    ["source_pod_oom", "The source exceeded its memory limit"],
+    [
+      "pod_oom",
+      "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+    ],
+    [
+      "source_pod_oom",
+      "The read from the source ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.",
+    ],
     ["workflow_not_found", "The sync record could not be found"],
     ["wait_timeout", "Waited over 6 hours"],
     [
@@ -96,7 +117,7 @@ describe("connector run state", () => {
     const reasons = [
       ["lock", "another-sync", "Waiting for a lock held by another-sync"],
       ["lock", null, "Waiting for a lock"],
-      ["placement", null, "Waiting for cluster capacity"],
+      ["placement", null, "Waiting for free resources"],
     ] as const;
     for (const [kind, holder, reason] of reasons) {
       const view = describeRunState(

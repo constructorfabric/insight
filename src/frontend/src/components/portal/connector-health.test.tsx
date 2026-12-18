@@ -1632,7 +1632,7 @@ describe("connector workflow runs", () => {
     const queued = band.getByLabelText(/Queued · 20s/);
     await userEvent.hover(queued);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Waiting for a lock.*Waiting for cluster capacity/s
+      /Waiting for a lock.*Waiting for free resources/s
     );
     const gap = band.getByLabelText("15 Jan 2026 · 11:59:35 · Queued · 5s");
     expect(gap).toBeVisible();
@@ -1659,15 +1659,15 @@ describe("connector workflow runs", () => {
     [
       true,
       "Insufficient memory",
-      "Waiting for cluster capacity — another sync is active (Insufficient memory)",
+      "Waiting for free resources — another sync is active (Insufficient memory)",
     ],
-    [true, null, "Waiting for cluster capacity — another sync is active"],
+    [true, null, "Waiting for free resources — another sync is active"],
     [
       false,
       "<scheduler> no room",
-      "Waiting for cluster capacity (<scheduler> no room)",
+      "Waiting for free resources (<scheduler> no room)",
     ],
-    [false, null, "Waiting for cluster capacity"],
+    [false, null, "Waiting for free resources"],
   ])(
     "shows the placement detail for blocked by sync %s and reason %s",
     async (blocked_by_sync, reason, detail) => {
@@ -1702,9 +1702,9 @@ describe("connector workflow runs", () => {
   );
 
   it.each([
-    [false, null, "Load cancelled: no room on a node. Waiting to send again."],
-    [true, "20", "Load cancelled: no room on a node. Sent again."],
-    [true, null, "Load cancelled: no room on a node."],
+    [false, null, "Load cancelled: not enough free resources. Waiting to send again."],
+    [true, "20", "Load cancelled: not enough free resources. Sent again."],
+    [true, null, "Load cancelled: not enough free resources."],
   ])(
     "shows one neutral Bronze line for a withdrawal (closed %s, current job %s)",
     async (closed, job, message) => {
@@ -1811,8 +1811,8 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Bronze").closest("li")!;
     const lines = within(bronze).getAllByText(/Load cancelled/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
-      "Load cancelled: no room on a node. Sent again.",
+      "Load cancelled: not enough free resources. Sent again. • Insufficient memory",
+      "Load cancelled: not enough free resources. Sent again.",
     ]);
   });
 
@@ -1851,8 +1851,8 @@ describe("connector workflow runs", () => {
     const bronze = runSteps().getByText("Bronze").closest("li")!;
     const lines = within(bronze).getAllByText(/Load cancelled/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
-      "Load cancelled: no room on a node. Waiting to send again.",
+      "Load cancelled: not enough free resources. Sent again. • Insufficient memory",
+      "Load cancelled: not enough free resources. Waiting to send again.",
     ]);
   });
 
@@ -2071,7 +2071,7 @@ describe("connector workflow runs", () => {
     await userEvent.click(row);
     expect(row).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(
-      within(row).getByText("The sync exceeded its memory limit")
+      within(row).getByText("The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.")
     );
     expect(row).toHaveAttribute("aria-expanded", "true");
   });
@@ -2426,25 +2426,25 @@ describe("connector workflow runs", () => {
   );
 
   it.each([
-    ["airbyte_launch_rejected", "Airbyte refused the sync request", "failed"],
+    ["airbyte_launch_rejected", "The sync did not start. The next scheduled sync tries again. If this repeats, ask your operator.", "failed"],
     [
       "airbyte_launch_unconfirmed",
-      "Airbyte did not confirm the sync launch",
+      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
       "starting",
     ],
     [
       "airbyte_launch_unreadable",
-      "The Airbyte job list was unavailable. The sync launch is not confirmed.",
+      "The list of running syncs did not load, so the start of the sync is not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
       "starting",
     ],
     [
       "airbyte_pod_too_large",
-      "The Airbyte pod is too large for any eligible node",
+      "The sync needs more memory than the platform can give. Ask your operator.",
       "failed",
     ],
     [
       "airbyte_capacity_wait_exceeded",
-      "The wait for Airbyte cluster capacity reached its time limit",
+      "The sync waited too long for free resources. The next scheduled sync tries again. If this repeats, ask your operator.",
       "failed",
     ],
   ] as const)(
@@ -2508,7 +2508,7 @@ describe("connector workflow runs", () => {
     await userEvent.hover(badge);
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent(
-      /transform-jira-silver.*ClickHouse reported UNKNOWN_IDENTIFIER \(code 47\)/
+      /transform-jira-silver.*Error UNKNOWN_IDENTIFIER \(code 47\)/
     );
     expect(tooltip).not.toHaveTextContent(
       "clickhouse_query_error:47:UNKNOWN_IDENTIFIER"
@@ -2664,7 +2664,7 @@ describe("connector workflow runs", () => {
       )
     );
     expect(rows().getByText("Gold")).toBeVisible();
-    expect(screen.getByText("ClickHouse memory limit exceeded")).toBeVisible();
+    expect(screen.getByText("The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.")).toBeVisible();
     expect(rows().queryByText("Bronze")).not.toBeInTheDocument();
     const strip = within(
       screen.getByRole("figure", { name: "Steps of the selected sync" })
