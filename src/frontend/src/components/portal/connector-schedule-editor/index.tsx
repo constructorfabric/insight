@@ -100,7 +100,9 @@ export function ConnectorScheduleEditor({
     choice.kind === "custom" ? validateScheduleCrons(crons) : [];
   const canBuild = crons.length > 0 && clientErrors.length === 0;
   const errors = [...clientErrors, ...fieldErrors];
-  const changed = JSON.stringify(crons) !== JSON.stringify(opened);
+  const changed =
+    JSON.stringify(choiceCrons(detectChoice(crons))) !==
+    JSON.stringify(choiceCrons(detectChoice(opened)));
   const alerts = errors.filter((violation) => {
     const index = rowIndex(violation);
     return choice.kind !== "custom" || index === null || index >= crons.length;

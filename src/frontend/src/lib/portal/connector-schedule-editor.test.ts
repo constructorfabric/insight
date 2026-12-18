@@ -16,6 +16,17 @@ it.each(HOUR_CHOICES)("detects the compiled %s-hour UTC preset", (hours) => {
 });
 
 it.each([
+  ["0 */4 * * *", 4, "00:00"],
+  ["30 */6 * * *", 6, "00:30"],
+  ["5 */1 * * *", 1, "00:05"],
+] as const)(
+  "detects the stepped cron %s as its hour preset",
+  (cron, hours, time) => {
+    expect(detectChoice([cron])).toEqual({ kind: "hours", hours, time });
+  }
+);
+
+it.each([
   ["01:00", "0 1 * * *", "0 1 * * 1-5"],
   ["23:30", "30 23 * * *", "30 23 * * 1-5"],
   ["08:45", "45 8 * * *", "45 8 * * 1-5"],
@@ -53,7 +64,8 @@ it("keeps unmatched ordered rows custom without interpreting or splitting their 
   for (const crons of [
     ["0 3 * * *", "0 6 * * *"],
     ["0 6 * * *", "0 3 * * *"],
-    ["0 */6 * * *"],
+    ["0 */5 * * *"],
+    ["60 */4 * * *"],
     ["00 03 * * *"],
     ["0 24 * * *"],
     ["15 * * * *", "15 * * * *"],

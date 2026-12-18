@@ -42,6 +42,16 @@ export function choiceCrons(choice: ScheduleChoice): string[] {
 export function detectChoice(crons: string[]): ScheduleChoice {
   if (crons.length !== 1) return { kind: "custom", crons: [...crons] };
 
+  const stepped = /^([1-5]?\d) \*\/(\d+) \* \* \*$/.exec(crons[0]);
+  const steppedHours = Number(stepped?.[2]);
+  if (stepped && HOUR_CHOICES.some((hours) => hours === steppedHours)) {
+    return {
+      kind: "hours",
+      hours: steppedHours,
+      time: clock(Number(stepped[1])),
+    };
+  }
+
   for (const hours of HOUR_CHOICES) {
     for (let minute = 0; minute < hours * 60; minute++) {
       const choice = { kind: "hours", hours, time: clock(minute) } as const;
