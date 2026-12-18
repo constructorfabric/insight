@@ -2030,7 +2030,7 @@ wheels = [
 
 [[package]]
 name = "source-hubspot-insight"
-version = "1.0.0"
+version = "1.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "airbyte-cdk" },
