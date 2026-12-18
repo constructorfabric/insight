@@ -529,6 +529,32 @@ describe("adding and changing a connector", () => {
     );
   });
 
+  it("offers Edit in place of Sync now on a row that fails and cannot sync", async () => {
+    const user = fakeTimers();
+    renderPage();
+    await addGitHub(user, "Example Lab", "bad-token");
+    await settleChecks();
+    const row = /GitHub\s*Example Lab/;
+    await waitFor(async () =>
+      expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument()
+    );
+
+    expect(
+      within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(await rowOf(/GitHub\s*Example Corp/)).queryByRole("button", {
+        name: "Edit",
+      })
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(await rowOf(row)).getByRole("button", { name: "Edit" })
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "GitHub · Example Lab" })
+    ).toBeInTheDocument();
+  });
+
   it("asks for the saved token again when the address changes, and says why", async () => {
     const user = userEvent.setup();
     renderPage();

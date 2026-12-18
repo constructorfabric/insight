@@ -97,3 +97,14 @@ function byTitleThenName(left: ConnectorRow, right: ConnectorRow): number {
     collator.compare(left.name, right.name)
   );
 }
+
+export function canEdit(
+  row: ConnectorRow,
+  entry: CatalogEntry | undefined
+): boolean {
+  return (
+    row.instance !== null &&
+    !row.instance.read_only &&
+    entry?.ui_supported === true
+  );
+}

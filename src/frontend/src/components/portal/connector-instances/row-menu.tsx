@@ -12,7 +12,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import type { CatalogEntry } from "@/api/connector-instances-client";
 import { refusalSentence } from "@/api/connectors-client";
-import type { ConnectorRow } from "@/lib/portal/connector-rows";
+import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
 import { useConnectorScheduleSuspension } from "@/queries/connector-health";
 
 export function ConnectorRowMenu({
@@ -31,7 +31,7 @@ export function ConnectorRowMenu({
   const pauses = row.actions?.includes("pause") === true;
   const resumes = row.actions?.includes("resume") === true;
   const editable = row.instance !== null && !row.instance.read_only;
-  const edits = editable && entry?.ui_supported === true;
+  const edits = canEdit(row, entry);
   if (!pauses && !resumes && !editable) return null;
 
   return (

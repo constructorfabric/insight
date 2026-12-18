@@ -53,7 +53,7 @@ import {
   instanceKey,
   panelIdFor,
 } from "@/lib/portal/connector-health";
-import type { ConnectorRow } from "@/lib/portal/connector-rows";
+import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
 import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
@@ -205,6 +205,16 @@ export function ConnectorHealthPane() {
                     ? describeSync(row.last_sync)
                     : null;
                 const latest = run ?? row.last_sync;
+                const entry = entryOf(row.connector);
+                const edit = () => {
+                  if (entry && row.instance)
+                    setDialog({ kind: "form", entry, instance: row.instance });
+                };
+                // WORKAROUND: the service does not say why a row fails, so a failing row without sync_now counts as a settings problem.
+                const fixable =
+                  row.status?.state === "failing" &&
+                  row.actions?.includes("sync_now") !== true &&
+                  canEdit(row, entry);
                 const key = instanceKey(row);
                 const open = expanded === key;
                 const panelId = panelIdFor(row);
@@ -285,21 +295,25 @@ export function ConnectorHealthPane() {
                       onClick={(event) => event.stopPropagation()}
                     >
                       <div className="flex items-center justify-end gap-1">
-                        {syncActions && (
-                          <ConnectorSyncAction row={row} run={run} />
+                        {fixable ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="w-24"
+                            onClick={edit}
+                          >
+                            {t("common.actions.edit")}
+                          </Button>
+                        ) : (
+                          syncActions && (
+                            <ConnectorSyncAction row={row} run={run} />
+                          )
                         )}
                         <ConnectorRowMenu
                           row={row}
-                          entry={entryOf(row.connector)}
-                          onEdit={() => {
-                            const entry = entryOf(row.connector);
-                            if (entry && row.instance)
-                              setDialog({
-                                kind: "form",
-                                entry,
-                                instance: row.instance,
-                              });
-                          }}
+                          entry={entry}
+                          onEdit={edit}
                           onRemove={() => {
                             if (row.instance)
                               setDialog({
