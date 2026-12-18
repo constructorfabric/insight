@@ -78,7 +78,9 @@ class ProjectData(Bronze, CheckpointMixin):
     def _save(self) -> None:
         self._checkpoint = {"projects": PROJECTS.dump_python(self._projects, mode="json")}
 
-    def stream_slices(self, **kwargs: object) -> Iterator[Job]:
+    def stream_slices(self, *, sync_mode: SyncMode = SyncMode.incremental, **kwargs: object) -> Iterator[Job]:
+        if sync_mode == SyncMode.full_refresh:
+            self.state = {}
         self._reader = ProjectReader(self.client, self._projects)
         empty = True
         for job in self._reader.jobs():
@@ -91,7 +93,7 @@ class ProjectData(Bronze, CheckpointMixin):
     def read_records(
         self, sync_mode: SyncMode, *, stream_slice: Job | None = None, **kwargs: object
     ) -> Iterator[Record]:
-        slices = self.stream_slices() if stream_slice is None else [stream_slice]
+        slices = self.stream_slices(sync_mode=sync_mode) if stream_slice is None else [stream_slice]
         for job in slices:
             if job and job["project"]:
                 yield from self._reader.read(job)
@@ -114,6 +116,8 @@ class Catalogue(Bronze, CheckpointMixin):
         self._last: datetime | None = parse(TypeAdapter(AwareDatetime | None), value.get("last_read"))
 
     def read_records(self, sync_mode: SyncMode, **kwargs: object) -> Iterator[Record]:
+        if sync_mode == SyncMode.full_refresh:
+            self.state = {}
         self.client.server_date = None
         self.client.get("metrics/search", p=1, ps=1)
         started = self.client.server_date
@@ -155,7 +159,9 @@ class Snapshots(Bronze, CheckpointMixin):
         self._failed: Failures = parse(FAILURES, value.get("failed_analysis", {}))
         self._save()
 
-    def stream_slices(self, **kwargs: object) -> Iterator[Partition]:
+    def stream_slices(self, *, sync_mode: SyncMode = SyncMode.incremental, **kwargs: object) -> Iterator[Partition]:
+        if sync_mode == SyncMode.full_refresh:
+            self.state = {}
         self._metrics = metric_catalog(self.client)
         empty = True
         for scope, error in partitions(self.client, self._state, self._failed):
@@ -169,6 +175,8 @@ class Snapshots(Bronze, CheckpointMixin):
         self, sync_mode: SyncMode, *, stream_slice: Partition | None = None, **kwargs: object
     ) -> Iterator[Record]:
         if stream_slice is None:
+            if sync_mode == SyncMode.full_refresh:
+                self.state = {}
             yield from super().read_records(sync_mode)
             return
         if not stream_slice["project"]:

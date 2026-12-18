@@ -287,3 +287,24 @@ def test_state_errors_keep_field_names_and_hide_map_keys(
     assert error_type in message
     for field in fields:
         assert field in message
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("sliced", [False, True])
+def test_full_refresh_replays_every_stream_with_saved_state(
+    client: Client, api: dict[str, Object], index: int, sliced: bool
+) -> None:
+    source = SonarQube()
+    config = client.config.model_dump()
+    first = source.streams(config)[index]
+    expected = list(first.read_records(SyncMode.incremental))
+    stream = source.streams(config)[index]
+    stream.state = first.state
+    mode = SyncMode.full_refresh
+    actual = []
+    if sliced:
+        for part in stream.stream_slices(sync_mode=mode, stream_state=first.state):
+            actual.extend(stream.read_records(mode, stream_slice=part, stream_state=first.state))
+    else:
+        actual.extend(stream.read_records(mode, stream_state=first.state))
+    assert expected and actual == expected
