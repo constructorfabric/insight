@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -26,6 +27,7 @@ import type {
 } from "@/api/connector-instances-client";
 import {
   asksSecretsAgain,
+  changedFields,
   createFields,
   fieldSections,
   holdsValue,
@@ -67,6 +69,8 @@ export function ConnectorForm({
     instance,
     initial: initialDrafts(entry, instance),
   }));
+  const [opened] = useState(base);
+  const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
   const [drafts, setDrafts] = useState(base.initial);
   const [name, setName] = useState(instance?.display_name ?? "");
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null);
@@ -129,6 +133,10 @@ export function ConnectorForm({
       return;
     }
     const latestDrafts = initialDrafts(entry, latest);
+    const others = changedFields(opened.initial, latestDrafts);
+    if (latest.display_name !== opened.instance?.display_name)
+      others.add("display_name");
+    setChanged(others);
     setDrafts(rebaseDrafts(base.initial, drafts, latestDrafts));
     if (name === base.instance?.display_name) setName(latest.display_name);
     setBase({ instance: latest, initial: latestDrafts });
@@ -182,13 +190,22 @@ export function ConnectorForm({
     });
   }
 
+  const changedNote = (key: string) =>
+    changed.has(key) ? t("connectors.manage.changed_by_other") : undefined;
   const fieldOf = (field: CatalogField) => (
     <ConnectorField
       key={field.key}
       field={field}
       draft={shown[field.key]}
       required={field.required || reentered(field)}
-      note={reentered(field) ? t("connectors.manage.enter_again") : undefined}
+      note={
+        [
+          reentered(field) ? t("connectors.manage.enter_again") : undefined,
+          changedNote(field.key),
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       problem={problems[field.key]}
       onChange={(next) => change(field.key, next)}
     />
@@ -229,9 +246,17 @@ export function ConnectorForm({
               autoFocus
               required
               aria-invalid={problems.display_name ? true : undefined}
+              aria-describedby={
+                changed.has("display_name") ? `${formId}-name-help` : undefined
+              }
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
+            {changed.has("display_name") && (
+              <FieldDescription id={`${formId}-name-help`}>
+                {changedNote("display_name")}
+              </FieldDescription>
+            )}
             {problems.display_name && (
               <FieldError>{problems.display_name}</FieldError>
             )}

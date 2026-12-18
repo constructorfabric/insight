@@ -1437,6 +1437,7 @@
       "includes": "Also adds {{titles}}, with its own status and syncs.",
       "advanced": "Advanced settings",
       "enter_again": "Enter it again. The address or account changed.",
+      "changed_by_other": "Someone else changed this value.",
       "stale": "Someone else changed this connector. The form now shows their version with your changes. Check it and save again.",
       "more": "More actions for {{name}}",
       "errors": {

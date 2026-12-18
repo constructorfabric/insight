@@ -584,6 +584,25 @@ describe("adding and changing a connector", () => {
     );
   });
 
+  it("keeps the token the admin typed after an address change, with nothing to keep", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const form = await openForm(
+      user,
+      /Jira\s*Example Ops/,
+      "Jira · Example Ops"
+    );
+    const url = within(form).getByLabelText(/Jira Instance URL/);
+    await user.clear(url);
+    await user.type(url, "https://new.example.com");
+    await user.type(within(form).getByLabelText(/API Token/), "new-token");
+
+    expect(
+      within(form).queryByRole("button", { name: "Keep" })
+    ).not.toBeInTheDocument();
+    expect(within(form).getByLabelText(/API Token/)).toHaveValue("new-token");
+  });
+
   it("keeps optional fields in a closed Advanced section that opens for an error", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -669,6 +688,17 @@ describe("adding and changing a connector", () => {
     expect(points).toHaveValue("customfield_1");
     expect(within(form).getByLabelText(/Email/)).toHaveValue(
       "other-admin@example.com"
+    );
+    expect(within(form).getByLabelText(/Email/)).toHaveAccessibleDescription(
+      expect.stringContaining("Someone else changed this value.")
+    );
+    expect(
+      within(form).getByLabelText(/Jira Instance URL/)
+    ).not.toHaveAccessibleDescription(
+      expect.stringContaining("Someone else changed this value.")
+    );
+    expect(name).not.toHaveAccessibleDescription(
+      expect.stringContaining("Someone else changed this value.")
     );
 
     await user.click(within(form).getByRole("button", { name: "Save" }));

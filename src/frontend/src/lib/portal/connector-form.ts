@@ -151,10 +151,25 @@ export function shownDrafts(
   return Object.fromEntries(
     Object.entries(drafts).map(([key, draft]) => [
       key,
-      draft.kind === "secret" && draft.action.kind === "keep"
-        ? { kind: "secret", set: false, action: { kind: "replace", value: "" } }
+      draft.kind === "secret"
+        ? {
+            kind: "secret",
+            set: false,
+            action:
+              draft.action.kind === "replace"
+                ? draft.action
+                : { kind: "replace", value: "" },
+          }
         : draft,
     ])
+  );
+}
+
+export function changedFields(opened: Drafts, latest: Drafts): Set<string> {
+  return new Set(
+    Object.keys(latest).filter(
+      (key) => JSON.stringify(opened[key]) !== JSON.stringify(latest[key])
+    )
   );
 }
 
