@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
+use axum::http::{Method, StatusCode};
 use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{instance_rows, instance_status};
 use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause};
+use crate::domain::connector_health::read_health;
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::connector_status::Decision;
 use crate::test_support::audited_caller;
@@ -206,9 +208,23 @@ async fn single(harness: &Harness, instance: &Instance) -> Result<Option<Decisio
 async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decision>, String> {
     let ctx = audited_caller(TENANT_A, PERSON, None).map_err(|error| error.to_string())?;
     let store = harness.store.as_deref();
-    let rows = instance_rows(&harness.state, &harness.catalog, store, &ctx)
+    let scoped = harness
+        .state
+        .ch
+        .scoped(&ctx)
+        .map_err(|error| error.to_string())?;
+    let health = read_health(scoped)
         .await
-        .map_err(|error| format!("{error:?}"))?;
+        .map_err(|error| error.to_string())?;
+    let rows = instance_rows(
+        &harness.state,
+        &harness.catalog,
+        store,
+        &ctx,
+        &health.summaries,
+    )
+    .await
+    .map_err(|error| format!("{error:?}"))?;
     Ok(rows
         .into_iter()
         .find(|row| instance.matches(&row.connector, &row.source_id))
@@ -387,5 +403,33 @@ async fn the_status_of_one_instance_waits_for_a_schedule_slot_and_gives_it_back(
     let read = single(&harness, &instance).await?;
     assert!(read.is_some());
     assert_eq!(harness.state.schedule_slots.available_permits(), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_health_page_reads_the_health_of_the_ledger_once() -> R {
+    let harness = seeded().await?;
+
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{health}");
+    let reads = harness
+        .recorded
+        .lock()
+        .map_err(|_| "ledger")?
+        .queries
+        .iter()
+        .filter(|query| query.contains("AS interval_ms"))
+        .count();
+    assert_eq!(reads, 1);
+    let shown = health["connectors"]
+        .as_array()
+        .ok_or("connectors")?
+        .iter()
+        .find(|row| row["connector"] == "gitlab" && row["source_id"] == "operated")
+        .map(|row| row["status"].clone());
+    assert_eq!(shown, Some(json!({"state": "working"})), "{health}");
     Ok(())
 }

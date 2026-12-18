@@ -21,6 +21,7 @@ use utoipa::openapi::schema::Schema;
 use super::error::ConnectorInstanceError;
 use super::{ADMIN_ONLY, AppState, audit_instance, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
+use crate::domain::connector_health::ConnectorSummary;
 use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
 };
@@ -315,9 +316,10 @@ pub(super) async fn instance_rows(
     catalog: &ConnectorCatalog,
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
+    health: &[ConnectorSummary],
 ) -> Result<Vec<InstanceStatus>, StatusUnread> {
     let read = match caller(state, catalog, store, ctx) {
-        Ok(caller) => connector_instances::statuses(&caller)
+        Ok(caller) => connector_instances::statuses(&caller, health)
             .await
             .map_err(|error| error.to_string()),
         Err(error) => Err(format!("{error:?}")),

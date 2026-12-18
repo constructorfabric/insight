@@ -111,12 +111,12 @@ pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, 
     rows_of(caller, signals, &health.summaries, rows::rows).await
 }
 
-pub(crate) async fn statuses(caller: &Caller<'_>) -> Result<Vec<InstanceStatus>, Error> {
-    let (signals, health) = tokio::try_join!(
-        tenant_signals(caller, caller.store),
-        read_health(caller.ledger).map_err(Error::from),
-    )?;
-    rows_of(caller, signals, &health.summaries, rows::statuses).await
+pub(crate) async fn statuses(
+    caller: &Caller<'_>,
+    health: &[ConnectorSummary],
+) -> Result<Vec<InstanceStatus>, Error> {
+    let signals = tenant_signals(caller, caller.store).await?;
+    rows_of(caller, signals, health, rows::statuses).await
 }
 
 pub(crate) async fn status(
