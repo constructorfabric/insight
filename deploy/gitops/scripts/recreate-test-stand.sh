@@ -71,7 +71,8 @@ MARIADB_PORT="$(yq -r '.mariadb.port // 3306' "$VALUES")"
 CH_HOST="$(yq -r '.clickhouse.host' "$VALUES")"
 CH_PORT="$(yq -r '.clickhouse.port // 8123' "$VALUES")"
 CH_USER="$(yq -r '.clickhouse.username // "insight"' "$VALUES")"
-V3_ENABLED="$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")"
+V3_ENABLED=true
+[ "$(yq -r '.global.insightV3Core.deploy' "$VALUES")" = "false" ] && V3_ENABLED=false
 V3_DB=""
 [ "$V3_ENABLED" = "true" ] && V3_DB="$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")"
 MARIADB_DROPPED="${IDENTITY_DB}, ${KEYCLOAK_DB}, ${ANALYTICS_DB}${V3_DB:+, $V3_DB}"

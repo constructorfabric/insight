@@ -5,13 +5,8 @@ dataset. The caller sends a personal API token as `Authorization: Bearer <token>
 
 ## Enable
 
-Deploy the service:
-
-```yaml
-global:
-  insightV3Core:
-    deploy: true
-```
+The chart deploys the service by default. An install with
+`global.insightV3Core.deploy: false` does not serve the endpoint.
 
 The service needs no ingest Secret. The gateway serves the endpoint on the
 `/api/v3` route.

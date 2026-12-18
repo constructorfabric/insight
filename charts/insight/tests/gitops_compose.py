@@ -14,6 +14,8 @@ STUB_KUBECTL = """#!/usr/bin/env bash
 case "$*" in
   *"get sealedsecret"*) exit 1 ;;
   *"-o jsonpath="*) printf '%s' "$STUB_SECRET_VALUE" ;;
+  *"create secret generic"*"--dry-run=client"*) printf 'apiVersion: v1\\nkind: Secret\\nmetadata:\\n  name: %s\\n' "$6" ;;
+  *"annotate --local"*) cat ;;
   *" get "*) exit 0 ;;
   *"create -f -"*|*"replace -f -"*) { echo "---"; cat; } >> "$STUB_MANIFESTS" ;;
 esac

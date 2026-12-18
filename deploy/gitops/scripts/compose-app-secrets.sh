@@ -27,8 +27,8 @@
 #   .redis.host      .redis.port
 #   .identityResolution.databaseName (defaults to "identity")
 #   .insightV3Core.existingSecret (optional; when set and
-#                                  .global.insightV3Core.deploy is true, compose
-#                                  that Secret)
+#                                  .global.insightV3Core.deploy is not false,
+#                                  compose that Secret)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -95,7 +95,7 @@ CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
 CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
 # A Secret name left behind after the service is turned off composes nothing.
-if [ "$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")" != "true" ]; then
+if [ "$(yq -r '.global.insightV3Core.deploy' "$VALUES")" = "false" ]; then
   CORE_CONFIG_SECRET=""
 fi
 CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
