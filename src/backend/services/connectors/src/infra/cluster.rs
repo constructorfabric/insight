@@ -43,6 +43,23 @@ impl Error {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ServiceAccount(String);
+
+impl ServiceAccount {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let valid = !raw.is_empty()
+            && raw
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'.');
+        valid.then(|| Self(raw.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Cluster {
     api: Option<Api<DynamicObject>>,
@@ -55,6 +72,7 @@ pub(crate) struct Cluster {
     call_timeout: Duration,
     pub(crate) namespace: String,
     pub(crate) reconcile_workflow_name: String,
+    pub(crate) workflow_account: Option<ServiceAccount>,
     /// Tenants with `tenants[].suspended` in the chart (#4390): their schedules stay paused.
     pub(crate) suspended_tenants: Arc<HashSet<uuid::Uuid>>,
 }
@@ -72,6 +90,7 @@ impl Cluster {
             call_timeout: CALL_TIMEOUT,
             namespace: String::new(),
             reconcile_workflow_name: String::new(),
+            workflow_account: None,
             suspended_tenants: Arc::default(),
         }
     }
@@ -92,6 +111,11 @@ impl Cluster {
 
     pub(crate) fn with_reconcile_workflow(mut self, name: String) -> Self {
         self.reconcile_workflow_name = name;
+        self
+    }
+
+    pub(crate) fn with_workflow_account(mut self, account: ServiceAccount) -> Self {
+        self.workflow_account = Some(account);
         self
     }
 

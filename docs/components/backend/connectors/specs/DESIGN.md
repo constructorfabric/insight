@@ -561,7 +561,9 @@ caller's tenant has the configured instance. Then it takes a sync slot and the i
 by schedule edits and reconcile, verifies the CronWorkflow, and rejects a paused schedule or an
 active run. It submits a namespaced `ingestion-pipeline` Workflow
 with the instance parameters and the same connection mutex as a scheduled run. The pipeline can
-coalesce a scheduled run after a qualifying manual run succeeds.
+coalesce a scheduled run after a qualifying manual run succeeds. The Workflow runs under the
+account in `workflow_service_account` (the chart supplies `argo-workflow`), not under the account
+that the CronWorkflow names.
 
 The `<release>-connectors` service account may create Workflows in its namespace only with the
 local `ingestion-pipeline` reference and the chart's expected Workflow service account. The

@@ -5,6 +5,7 @@ use serde::Deserialize;
 use toolkit::bootstrap::AppConfig;
 use url::Url;
 
+use crate::infra::cluster::ServiceAccount;
 use crate::infra::cluster::capacity::AirbytePlacement;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -36,6 +37,7 @@ pub(crate) struct GearConfig {
     pub(crate) namespace: String,
     pub(crate) tenant_id: String,
     pub(crate) reconcile_workflow_name: String,
+    pub(crate) workflow_service_account: String,
     pub(crate) airbyte_namespace: String,
     pub(crate) airbyte_placement: AirbytePlacement,
     pub(crate) airbyte_reader: AirbyteReader,
@@ -65,6 +67,7 @@ impl Default for GearConfig {
             namespace: String::new(),
             tenant_id: String::new(),
             reconcile_workflow_name: String::new(),
+            workflow_service_account: String::new(),
             airbyte_namespace: String::new(),
             airbyte_placement: AirbytePlacement::default(),
             airbyte_reader: AirbyteReader::default(),
@@ -121,6 +124,15 @@ impl GearConfig {
         Ok(SecretString::from(url.to_string()))
     }
 
+    pub(crate) fn workflow_service_account(&self) -> anyhow::Result<ServiceAccount> {
+        ServiceAccount::parse(&self.workflow_service_account).ok_or_else(|| {
+            config_error(
+                "workflow_service_account",
+                "must be a nonempty cluster identifier",
+            )
+        })
+    }
+
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         self.database_url()?;
         if self.cluster.enabled {
@@ -136,6 +148,7 @@ impl GearConfig {
                     return Err(config_error(key, "must be a nonempty cluster identifier"));
                 }
             }
+            self.workflow_service_account()?;
         }
         for (key, value) in [
             ("clickhouse_url", self.clickhouse_url.as_str()),
