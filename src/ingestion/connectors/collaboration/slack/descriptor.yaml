@@ -23,7 +23,7 @@ title: "Slack"
 #   extract they already built, so a gap of more than 3 days heals (#4323,
 #   #4317). MAJOR so reconcile runs the one-shot `dbt --full-refresh` that
 #   removes the stored duplicate keys and creates the new table engine.
-version: "2029.11.0"
+version: "2029.12.0"
 type: cdk
 schedule: 0 4 * * *
 # images.cdk.image stays empty until the first main build of build-images.yml,
@@ -33,7 +33,7 @@ images:
     name: source-slack-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-slack-insight:2026.12.15.10.46-1ac040e"
+    image: "ghcr.io/constructorfabric/source-slack-insight:2026.12.18.23.19-81da634"
 dbt_select: tag:slack+
 workflow: sync
 connection:

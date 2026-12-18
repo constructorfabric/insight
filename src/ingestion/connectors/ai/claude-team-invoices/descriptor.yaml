@@ -13,7 +13,7 @@ title: "Claude Team Invoices"
 # 1.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "1.6.0"
+version: "1.7.0"
 type: cdk
 schedule: "0 4 * * *" # daily at 04:00 UTC — invoices are monthly; a daily pass keeps a new one within a day
 workflow: sync
@@ -25,7 +25,7 @@ images:
     name: source-claude-team-invoices-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-claude-team-invoices-insight:2026.12.15.10.46-1ac040e"
+    image: "ghcr.io/constructorfabric/source-claude-team-invoices-insight:2026.12.18.23.19-81da634"
 dbt_select: "tag:claude-team-invoices+"
 connection:
   # Its own namespace, though it is the same vendor through the same proxy: dbt

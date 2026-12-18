@@ -12,7 +12,7 @@ type: cdk
 # 2.28.1: the `bamboohr_domain` pattern escapes the hyphen in its character
 #   class, so a browser form can compile it. PATCH per ADR-0015: the accepted
 #   values do not change.
-version: "2.29.0"
+version: "2.30.0"
 schedule: 0 * * * *
 dbt_select: tag:bamboohr+
 workflow: sync
@@ -24,7 +24,7 @@ images:
     name: source-bamboohr-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/constructorfabric/source-bamboohr-insight:2026.12.17.11.08-a40dbdf"
+    image: "ghcr.io/constructorfabric/source-bamboohr-insight:2026.12.18.23.19-81da634"
 connection:
   namespace: bronze_bamboohr
 secret:
