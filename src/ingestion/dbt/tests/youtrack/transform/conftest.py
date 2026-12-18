@@ -148,21 +148,30 @@ class Warehouse:
         return self.client.query(sql).named_results()
 
 
-@pytest.fixture(scope="session")
-def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
-    if os.environ["YOUTRACK_TEST_DISPOSABLE"] != "yes":
-        raise RuntimeError("Use only a disposable ClickHouse: this suite resets its YouTrack tables")
-    connection = Connection(
+def disposable_connection() -> Connection:
+    return Connection(
         host=os.environ["CLICKHOUSE_HOST"],
         port=int(os.environ["CLICKHOUSE_HTTP_PORT"]),
         user=os.environ["CLICKHOUSE_USER"],
         password=os.environ["CLICKHOUSE_PASSWORD"],
         schema="default",
     )
-    profile = tmp_path_factory.mktemp("profile")
-    (profile / "profiles.yml").write_text(
-        yaml.safe_dump(build_profile("test", connection, correlated_subqueries=False, threads=2))
+
+
+def write_profile(directory: Path) -> Path:
+    """Write the deploy's profile for this warehouse; it reads DBT_QUERY_MEMORY_BYTES when written."""
+    (directory / "profiles.yml").write_text(
+        yaml.safe_dump(build_profile("test", disposable_connection(), correlated_subqueries=False, threads=2))
     )
+    return directory
+
+
+@pytest.fixture(scope="session")
+def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Warehouse]:
+    if os.environ["YOUTRACK_TEST_DISPOSABLE"] != "yes":
+        raise RuntimeError("Use only a disposable ClickHouse: this suite resets its YouTrack tables")
+    connection = disposable_connection()
+    profile = write_profile(tmp_path_factory.mktemp("profile"))
     client = clickhouse_connect.get_client(
         host=connection.host, port=connection.port, username=connection.user, password=connection.password
     )
@@ -199,8 +208,10 @@ def case(warehouse: Warehouse) -> Warehouse:
         "youtrack__users_snapshot",
         "youtrack__comment_observations",
         "youtrack__work_item_observations",
+        "youtrack__identity_inputs",
     ]:
         warehouse.client.command("TRUNCATE TABLE IF EXISTS staging." + name)
+    warehouse.client.command("TRUNCATE TABLE IF EXISTS identity.identity_inputs")
     for table in ["task_field_roles", "task_value_map", "field_value_map", "field_value_defaults"]:
         warehouse.client.command("TRUNCATE TABLE config." + table)
     return warehouse
