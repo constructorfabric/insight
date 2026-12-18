@@ -251,7 +251,10 @@ describe("the connector list", () => {
         `${CONNECTORS_BASE}/connectors/:connector/:sourceId/syncs`,
         () =>
           HttpResponse.json(
-            { status: 409, detail: "The schedule of this connector is paused." },
+            {
+              status: 409,
+              detail: "The schedule of this connector is paused.",
+            },
             { status: 409 }
           )
       )
@@ -328,6 +331,39 @@ describe("adding and changing a connector", () => {
         within(await rowOf(/GitHub\s*Example Lab/)).getByText("Working")
       ).toBeInTheDocument()
     );
+  });
+
+  it("shows a new bundled connector with its main one, and no sync before it existed", async () => {
+    const user = fakeTimers();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    await user.click(within(picker).getByRole("button", { name: /^Zoom$/ }));
+    const form = await screen.findByRole("dialog", { name: "Add Zoom" });
+    await user.type(within(form).getByLabelText(/^Name/), "Example Meet");
+    await user.type(within(form).getByLabelText(/Account ID/), "example");
+    await user.type(within(form).getByLabelText(/Client ID/), "example");
+    await user.type(within(form).getByLabelText(/Client Secret/), "example");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    const bundled = /Zoom Joined Meetings\s*Example Meet/;
+    expect(
+      within(await rowOf(bundled)).getByText("Checking")
+    ).toBeInTheDocument();
+    await settleChecks();
+    await waitFor(async () =>
+      expect(
+        within(await rowOf(bundled)).getByText("Working")
+      ).toBeInTheDocument()
+    );
+
+    const rows = screen.getAllByRole("row");
+    const main = rows.indexOf(await rowOf(/^Zoom\s*Example Meet/));
+    expect(rows[main + 1]).toBe(await rowOf(bundled));
+    for (const row of [rows[main], rows[main + 1]])
+      expect(row).not.toHaveAttribute("data-state-name");
   });
 
   it("shows the reason of a refused token and lets the admin fix it", async () => {

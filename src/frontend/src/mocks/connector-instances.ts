@@ -40,6 +40,7 @@ interface Stored {
 export interface MockConnection {
   connector: string;
   sourceId: string;
+  createdAt: number;
   cron: string;
   status: InstanceStatus;
   actions: ConnectorAction[];
@@ -335,20 +336,18 @@ export function createConnectorInstanceMocks(
 
   function connections(): MockConnection[] {
     list();
-    return [...store.values()]
-      .filter((stored) => stored.provisioned)
-      .flatMap((stored) =>
-        [stored.instance.connector, ...stored.instance.bundled].map(
-          (connector) => ({
-            connector,
-            sourceId: stored.instance.source_id,
-            cron:
-              entryOf(stored.instance.connector)?.schedule[0] ?? "0 3 * * *",
-            status: statusOf(stored, connector),
-            actions: actionsOf(stored, connector),
-          })
-        )
-      );
+    return [...store.values()].flatMap((stored) =>
+      [stored.instance.connector, ...stored.instance.bundled].map(
+        (connector) => ({
+          connector,
+          sourceId: stored.instance.source_id,
+          createdAt: Date.parse(stored.instance.created_at ?? "") || 0,
+          cron: entryOf(stored.instance.connector)?.schedule[0] ?? "0 3 * * *",
+          status: statusOf(stored, connector),
+          actions: actionsOf(stored, connector),
+        })
+      )
+    );
   }
 
   function written(

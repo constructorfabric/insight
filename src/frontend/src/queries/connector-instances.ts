@@ -78,7 +78,11 @@ export function useSaveConnectorInstance() {
           ? list.map((row) => (sameInstance(row, saved) ? saved : row))
           : [...(list ?? []), saved]
       ),
-    onSettled: () => void client.invalidateQueries({ queryKey: key }),
+    onSettled: () =>
+      void Promise.all([
+        client.invalidateQueries({ queryKey: key }),
+        client.invalidateQueries({ queryKey: HEALTH_KEY }),
+      ]),
   });
 }
 

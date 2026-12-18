@@ -102,19 +102,26 @@ export function createConnectorSyncDemoHandlers(
 ) {
   const runs = new Map<string, DemoRun[]>();
 
-  function historyOf(connector: string, sourceId: string): DemoRun[] {
+  function historyOf({
+    connector,
+    sourceId,
+    createdAt,
+  }: MockConnection): DemoRun[] {
     const key = connectionKey(connector, sourceId);
     let history = runs.get(key);
     if (!history) {
       const finished = Date.now() - (runs.size + 1) * 1_800_000;
-      history = [
-        {
-          id: crypto.randomUUID(),
-          started: finished - RUN_MS,
-          completes: finished,
-          records: RECORDS,
-        },
-      ];
+      history =
+        finished - RUN_MS > createdAt
+          ? [
+              {
+                id: crypto.randomUUID(),
+                started: finished - RUN_MS,
+                completes: finished,
+                records: RECORDS,
+              },
+            ]
+          : [];
       runs.set(key, history);
     }
     return history;
@@ -122,7 +129,7 @@ export function createConnectorSyncDemoHandlers(
 
   function summaryRow(connection: MockConnection, now: number) {
     const { connector, sourceId, cron, status, actions } = connection;
-    const history = historyOf(connector, sourceId).map((run) => view(run, now));
+    const history = historyOf(connection).map((run) => view(run, now));
     const manual = schedules.read(connector, sourceId).suspension.manual;
     return {
       connector,
@@ -137,8 +144,9 @@ export function createConnectorSyncDemoHandlers(
       }),
       status,
       actions,
-      latest_run: history[0],
-      last_successful_run: history.find((run) => run.status === "succeeded"),
+      latest_run: history[0] ?? null,
+      last_successful_run:
+        history.find((run) => run.status === "succeeded") ?? null,
     };
   }
 
@@ -154,7 +162,7 @@ export function createConnectorSyncDemoHandlers(
       if (!connection) return problem("Connection not found.", 404);
       const requestId = request.headers.get("Idempotency-Key");
       if (!requestId) return problem("An idempotency key is required.", 400);
-      const history = historyOf(connector, sourceId);
+      const history = historyOf(connection);
       const known = history.find(({ id }) => id === requestId);
       if (known)
         return HttpResponse.json(view(known, Date.now()), { status: 202 });
