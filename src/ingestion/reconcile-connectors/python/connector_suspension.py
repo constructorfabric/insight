@@ -14,7 +14,7 @@ import pymysql
 from instance_resources import AIRBYTE_MANAGED, DEPLOYMENT_RESOURCES
 from read_connector_schedules import MAX_ROWS, ScheduleReadError
 from schedule_database import connect, install_tenant
-from schedule_lock import LOCK_TIMEOUT_SECS, PARENT_SESSION_ENV, cutover_lock, instance_lock
+from schedule_lock import PARENT_SESSION_ENV, cutover_lock, instance_lock, lock_timeout_secs
 
 MANAGED = "insight.cyberfabric.com/suspension-managed"
 CHOICE = "insight.cyberfabric.com/suspension-choice"
@@ -200,7 +200,14 @@ def sync(
 def suspend_unapplied_settings(
     connection: pymysql.Connection, tenant: bytes, tenant_label: str, connector: str, source_id: str, namespace: str
 ) -> None:
-    with instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)):
+    with instance_lock(
+        connection,
+        tenant,
+        connector,
+        source_id,
+        os.environ.get(PARENT_SESSION_ENV),
+        timeout_secs=lock_timeout_secs(os.environ),
+    ):
         with connection.cursor() as cursor:
             cursor.execute(
                 """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, settings_unapplied)
@@ -213,7 +220,14 @@ def suspend_unapplied_settings(
 
 def lift_unapplied_settings(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> None:
     with (
-        instance_lock(connection, tenant, connector, source_id, os.environ.get(PARENT_SESSION_ENV)),
+        instance_lock(
+            connection,
+            tenant,
+            connector,
+            source_id,
+            os.environ.get(PARENT_SESSION_ENV),
+            timeout_secs=lock_timeout_secs(os.environ),
+        ),
         connection.cursor() as cursor,
     ):
         cursor.execute(
@@ -234,7 +248,7 @@ def unapplied(connection: pymysql.Connection, tenant: bytes) -> list[tuple[str, 
 
 
 def set_phase(connection: pymysql.Connection, command: Literal["start", "catalog", "abort"]) -> None:
-    with cutover_lock(connection), connection.cursor() as cursor:
+    with cutover_lock(connection, timeout_secs=lock_timeout_secs(os.environ)), connection.cursor() as cursor:
         if command == "abort":
             cursor.execute("DELETE FROM connector_cutover_pause WHERE id = 1", None)
         elif command == "start":
@@ -264,7 +278,7 @@ def apply_cutover(
         patch(job, starting or was_suspended, "0")
         return
 
-    with instance_lock(connection, tenant, connector, source_id):
+    with instance_lock(connection, tenant, connector, source_id, timeout_secs=lock_timeout_secs(os.environ)):
         job = cronworkflow(namespace, name)
         if job is None:
             return
@@ -295,7 +309,7 @@ def main() -> int:
     parser.add_argument("--was-suspended", action="store_true")
     args = parser.parse_args()
     try:
-        with connect(os.environ, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection:
+        with connect(os.environ, lock_timeout_secs=lock_timeout_secs(os.environ)) as connection:
             if args.command in ("suspend", "restore"):
                 if not args.namespace or not args.name:
                     parser.error("suspend and restore require --namespace and --name")

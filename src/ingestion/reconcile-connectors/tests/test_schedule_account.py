@@ -14,6 +14,7 @@ import pymysql
 import pytest
 from delete_connector_schedule import run
 from schedule_database import connect
+from schedule_lock import LOCK_TIMEOUT_ENV
 from test_connector_schedule_client import ENV, TENANT
 
 if TYPE_CHECKING:
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 GENERATION = "00000000-0000-4000-8000-000000000001"
 NEIGHBOUR = UUID("b0000000-0000-4000-8000-000000000002")
+LOCK_WAIT_SECS = 2
+LOCK_WAIT_ENV = {LOCK_TIMEOUT_ENV: str(LOCK_WAIT_SECS)}
 ACCOUNT_ENV = {
     **ENV,
     "CONNECTOR_SCHEDULES_ACCOUNT_USER": "example_schedule",
