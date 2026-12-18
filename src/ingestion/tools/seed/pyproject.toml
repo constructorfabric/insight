@@ -23,11 +23,11 @@ requires-python = ">=3.12"
 # install of this package resolve dbt-core, including the one a realm
 # generation needs.
 dependencies = [
-    "pymysql==1.2.3",
-    "clickhouse-connect==1.12.0",
+    "pymysql==1.2.4",
+    "clickhouse-connect==1.14.0",
     # INVARIANT: exact pin — Faker's en_US pool changes between releases, and a
     # float pin would rename a stand's whole growth population on a rebuild.
-    "faker==40.44.0",
+    "faker==40.69.0",
 ]
 
 [project.optional-dependencies]
@@ -44,8 +44,8 @@ dev = [
     "mypy>=2,<3",
     # Same pin as the ruff-pre-commit hook in .pre-commit-config.yaml, so a local
     # run and the commit hook cannot reach different verdicts.
-    "ruff==0.17.3",
-    "types-pymysql==1.2.0.20260923",
+    "ruff==0.17.7",
+    "types-pymysql==1.2.4.20261204",
     # The tests are pytest-style; the image-validation step in build-images.yml
     # installs pytest transiently on top of the built image to run them, so the
     # published image itself still ships without it.
