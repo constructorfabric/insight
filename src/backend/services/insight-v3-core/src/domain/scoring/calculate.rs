@@ -474,7 +474,7 @@ fn reading(person: &InputPerson, metric: &MetricEntry, rule: NoValue) -> Option<
         .get(&metric.id)
         .copied()
         .filter(|value| value.is_finite());
-    let no_source_rows = person.no_source_rows.contains(&metric.id);
+    let no_source_rows = metric.no_value.is_none() && person.no_source_rows.contains(&metric.id);
     match (raw, rule, metric.better) {
         (Some(value), NoValue::Zero | NoValue::NotApplicable, Better::More | Better::Less) => {
             Some(value)

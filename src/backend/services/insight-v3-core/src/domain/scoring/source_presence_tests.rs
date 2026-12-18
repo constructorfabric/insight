@@ -178,13 +178,13 @@ fn a_person_with_no_row_in_any_source_scores_zero_and_keeps_a_rank() {
 }
 
 #[test]
-fn a_stated_zero_rule_still_gives_n_a_with_no_source_row() {
+fn a_stated_zero_rule_keeps_zero_with_no_source_row() {
     let report = run(&formula_with_stale(Some(NoValue::Zero)), &cohort(), &[]);
 
     let stale = metric_of(row(&report, "untracked"), STALE);
 
-    assert_eq!(stale.raw, None, "{stale:?}");
-    assert!(!stale.applicable, "{stale:?}");
+    assert_eq!(stale.raw, Some(0.0), "{stale:?}");
+    assert!(stale.applicable, "{stale:?}");
 }
 
 #[test]
