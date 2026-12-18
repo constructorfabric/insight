@@ -55,13 +55,11 @@ export function ConnectorRunState({
   run,
   asOf,
   timing,
-  showRunning = false,
   inlineReason = false,
 }: {
   run: ConnectorRun;
   asOf: string;
   timing?: RunTiming;
-  showRunning?: boolean;
   inlineReason?: boolean;
 }) {
   const { t } = useTranslation();
@@ -72,12 +70,6 @@ export function ConnectorRunState({
       : view.failure
         ? stageFailureDetails(view.failure)
         : [];
-
-  const running = t("connectors.runs.running");
-  const label =
-    showRunning && view.kind === "running" && view.label !== running
-      ? t("connectors.runs.running_step", { step: view.label })
-      : view.label;
   const reason = view.failure
     ? stageFailureReason(view.failure)
     : view.state === "wait_timeout"
@@ -99,7 +91,7 @@ export function ConnectorRunState({
           }
         >
           {view.kind === "running" && <RunningSyncIndicator />}
-          {label}
+          {view.label}
         </Badge>
       </RunTooltip>
       {view.kind === "failed" && reason && (

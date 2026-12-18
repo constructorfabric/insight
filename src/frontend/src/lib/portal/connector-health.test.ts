@@ -139,7 +139,7 @@ describe("what a row says", () => {
       pending: "queued",
       running: "syncing",
       incomplete: "sync incomplete",
-      succeeded: "Ready",
+      succeeded: "Succeeded",
       failed: "sync failed",
       cancelled: "sync cancelled",
       unknown: "state unknown",

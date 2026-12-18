@@ -52,11 +52,7 @@ export function describeRun(status: string) {
     ? (status as keyof typeof states)
     : "unknown";
   const [kind, tone] = states[state];
-  const label =
-    state === "loading"
-      ? stepLabel("bronze")
-      : i18n.t(`connectors.runs.${kind}`);
-  return { state, kind, tone, label };
+  return { state, kind, tone, label: i18n.t(`connectors.runs.${kind}`) };
 }
 
 const failures = new Set(["failed", "not_started", "wait_timeout"]);

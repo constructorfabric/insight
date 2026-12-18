@@ -120,7 +120,7 @@ const STATE: Record<SyncStatus, ConnectorStateView> = {
     label: "sync cancelled",
     tone: "idle",
   },
-  succeeded: { state: "sync_ok", label: "Ready", tone: "ok" },
+  succeeded: { state: "sync_ok", label: "Succeeded", tone: "ok" },
   unknown: { state: "state_unknown", label: "state unknown", tone: "unknown" },
 };
 

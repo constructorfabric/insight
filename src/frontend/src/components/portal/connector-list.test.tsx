@@ -259,6 +259,31 @@ describe("the connector list", () => {
     expect(document.body).not.toHaveTextContent(/Suspended|Manual pause/);
   });
 
+  it("names a finished sync Succeeded and a running one Running, never by its step", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const row = /GitHub\s*Example Corp/;
+    const lastSync = async () =>
+      within(await rowOf(row)).getAllByRole("cell")[4];
+    expect(await lastSync()).toHaveTextContent(/^Succeeded/);
+
+    await user.click(
+      within(await rowOf(row)).getByRole("button", { name: "Sync now" })
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Start sync now?" })
+      ).getByRole("button", { name: "Sync now" })
+    );
+    for (const seconds of [6, 6]) {
+      await act(() => vi.advanceTimersByTimeAsync(seconds * 1_000));
+      await waitFor(async () =>
+        expect(await lastSync()).toHaveTextContent(/^Running/)
+      );
+      expect(await lastSync()).not.toHaveTextContent(/Bronze|Silver|Gold/);
+    }
+  });
+
   it("shows the sentence of the service when it refuses a pause", async () => {
     const user = userEvent.setup();
     server.use(

@@ -1296,7 +1296,7 @@ describe("a row expands to its recent syncs", () => {
     });
     render(<ConnectorHealthPane />);
 
-    await userEvent.click(screen.getByText("Ready"));
+    await userEvent.click(screen.getByText("Succeeded"));
 
     expect(rowFor("alpha")).toHaveAttribute("aria-expanded", "true");
   });
@@ -1546,7 +1546,7 @@ describe("connector workflow runs", () => {
     ).toBeTruthy();
 
     await userEvent.click(
-      within(olderRow).getByRole("cell", { name: "Ready" })
+      within(olderRow).getByRole("cell", { name: "Succeeded" })
     );
     expect(within(steps()).getByText("11:58:00")).toBeVisible();
     expect(olderRow).toHaveAttribute("data-state", "selected");
@@ -1814,7 +1814,7 @@ describe("connector workflow runs", () => {
       const row = within(rowFor("example"));
       const expectedTone = job ? "active" : "idle";
       expectTone(
-        row.getByText(job ? "Bronze" : closed ? "Cancelled" : "Queued"),
+        row.getByText(job ? "Running" : closed ? "Cancelled" : "Queued"),
         expectedTone
       );
       expect
@@ -1985,7 +1985,7 @@ describe("connector workflow runs", () => {
   );
 
   it.each([
-    ["succeeded", "Ready", "ok"],
+    ["succeeded", "Succeeded", "ok"],
     ["transforming", "Running", "active"],
   ] as const)(
     "renders the %s badge with its state tone",
@@ -2099,7 +2099,7 @@ describe("connector workflow runs", () => {
     expect(segment).toHaveAccessibleDescription("Metrics computed");
   });
 
-  it("opens a managed row by clicking its Ready badge", async () => {
+  it("opens a managed row by clicking its Succeeded badge", async () => {
     await openRun({
       ...run(1),
       status: "succeeded",
@@ -2108,7 +2108,7 @@ describe("connector workflow runs", () => {
     const row = rowFor("example");
     await userEvent.click(row);
     expect(row).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(within(row).getByText("Ready"));
+    await userEvent.click(within(row).getByText("Succeeded"));
     expect(row).toHaveAttribute("aria-expanded", "true");
   });
 
@@ -2179,7 +2179,7 @@ describe("connector workflow runs", () => {
       ],
     });
     const row = rowFor("example");
-    const badge = within(row).getByText("Failed · Gold");
+    const badge = within(row).getByText("Failed");
     const trigger = badge.closest<HTMLElement>("[tabindex]")!;
     await act(async () => {
       trigger.focus();
@@ -2205,7 +2205,7 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    expect(currentRun().getByText("Silver · Running")).toBeVisible();
+    expect(currentRun().getByText("Running")).toBeVisible();
     expect(runSteps().getByText("Silver").closest("li")).toHaveAttribute(
       "aria-current",
       "step"
@@ -2226,13 +2226,13 @@ describe("connector workflow runs", () => {
     const row = within(rowFor("example"));
     expect(row.getByText("The step failed")).toBeVisible();
     expect(row.queryByText("dbt_compile_error")).not.toBeInTheDocument();
-    await userEvent.hover(row.getByText("Failed · Gold"));
+    await userEvent.hover(row.getByText("Failed"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       /transform-legacy.*dbt_compile_error/
     );
   });
 
-  it("counts overlapping Bronze attempts once and keeps a recovered run Ready", async () => {
+  it("counts overlapping Bronze attempts once and keeps a recovered run Succeeded", async () => {
     await openRun({
       ...run(5),
       status: "succeeded",
@@ -2250,7 +2250,7 @@ describe("connector workflow runs", () => {
     expect(bronze).toHaveTextContent("3m 20s");
     expect(within(bronze).getByRole("img", { name: "Complete" })).toBeVisible();
     expect(runBand().getAllByLabelText(/Bronze · /)).toHaveLength(1);
-    expect(within(rowFor("example")).getByText("Ready")).toBeVisible();
+    expect(within(rowFor("example")).getByText("Succeeded")).toBeVisible();
   });
 
   it("extends a running step's band to the snapshot without a Queued tail", async () => {
@@ -2328,19 +2328,19 @@ describe("connector workflow runs", () => {
       ],
     });
     const row = within(rowFor("example"));
-    expectTone(row.getByText("Failed · Silver"), "failing");
+    expectTone(row.getByText("Failed"), "failing");
     expect(row.getByText("Waited over 6 hours")).toBeVisible();
     expect(row.queryByText("Queued")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", {
-        name: "15 Jan 2026 · 05:00:00 · Failed · Silver",
+        name: "15 Jan 2026 · 05:00:00 · Failed",
       })
     ).toBeVisible();
     const band = screen.getByRole("figure", {
       name: "Steps of the selected sync",
     });
     const header = within(band.closest("section")!);
-    expect(header.getByText("Failed · Silver")).toBeVisible();
+    expect(header.getByText("Failed")).toBeVisible();
     expect(header.getByText("Waited over 6 hours")).toBeVisible();
     const silver = runSteps().getByText("Silver").closest("li")!;
     expect(within(silver).getByRole("img", { name: "Failed" })).toBeVisible();
@@ -2389,7 +2389,7 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    expect(within(rowFor("example")).getByText("Ready")).toBeVisible();
+    expect(within(rowFor("example")).getByText("Succeeded")).toBeVisible();
     expect(screen.queryByText(/Quality checks failed/)).not.toBeInTheDocument();
   });
 
@@ -2412,7 +2412,7 @@ describe("connector workflow runs", () => {
     const timeline = within(
       screen.getByRole("list", { name: "Run steps (UTC)" })
     );
-    expect(within(rowFor("example")).getByText("Ready")).toBeVisible();
+    expect(within(rowFor("example")).getByText("Succeeded")).toBeVisible();
     expect(timeline.queryByText("Queued")).not.toBeInTheDocument();
   });
 
@@ -2421,7 +2421,7 @@ describe("connector workflow runs", () => {
     ["succeeded", "succeeded", NOW],
     ["failed", "failed", NOW],
   ] as const)(
-    "ends the run at Ready and hides %s checks",
+    "ends the run at Succeeded and hides %s checks",
     async (status, runStatus, end) => {
       await openRun({
         ...run(1),
@@ -2453,14 +2453,14 @@ describe("connector workflow runs", () => {
         )
         .join(" ");
       expect(accessibleText).not.toMatch(/\bchecks\b/i);
-      expect(row.getByText("Ready")).toBeVisible();
+      expect(row.getByText("Succeeded")).toBeVisible();
       expect(row.getByText("50s")).toBeVisible();
       expect(screen.getByText("No active run")).toBeVisible();
       expect(
         screen.queryByText("No successful sync yet")
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "15 Jan 2026 · 11:59:00 · Ready" })
+        screen.getByRole("button", { name: "15 Jan 2026 · 11:59:00 · Succeeded" })
       ).toHaveAttribute("aria-pressed", "true");
       const band = screen.getByRole("figure", {
         name: "Steps of the selected sync",
@@ -2527,7 +2527,7 @@ describe("connector workflow runs", () => {
         ],
       });
       const row = within(rowFor("example"));
-      const badge = row.getByText("Failed · Bronze");
+      const badge = row.getByText("Failed");
       expect(row.getByText(label)).toBeVisible();
       expect(screen.queryByText(reason)).not.toBeInTheDocument();
       expect(screen.getByText("No active run")).toBeVisible();
@@ -2555,7 +2555,7 @@ describe("connector workflow runs", () => {
       ],
     });
     const row = within(rowFor("example"));
-    const badge = row.getByText("Failed · Gold");
+    const badge = row.getByText("Failed");
     expect(
       row.getByText("A calculation refers to an unknown field")
     ).toBeVisible();
@@ -2573,7 +2573,7 @@ describe("connector workflow runs", () => {
   });
 
   it.each([
-    { status: "loading", finished_at: null, checked_at: NOW, label: "Bronze" },
+    { status: "loading", finished_at: null, checked_at: NOW, label: "Running" },
     { status: "failed", finished_at: NOW, checked_at: null, label: "Failed" },
   ])(
     "shows $label for a managed row missing from inventory",
@@ -2760,11 +2760,11 @@ describe("connector workflow runs", () => {
       screen.getByRole("list", { name: /status/i })
     ).getAllByRole("button");
     expect(marks).toHaveLength(50);
-    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Ready");
+    expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:10:00 · Succeeded");
     expect(marks.at(-2)).toHaveAccessibleName(
       "15 Jan 2026 · 11:58:00 · Failed"
     );
-    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Ready");
+    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Succeeded");
     const older = screen.getByRole("button", { name: "Older runs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();
@@ -2779,7 +2779,7 @@ describe("connector workflow runs", () => {
     );
     expect(details.getByText("1,282")).toBeVisible();
     expect(details.getByText("3s")).toBeVisible();
-    expect(details.getByText("Ready")).toBeVisible();
+    expect(details.getByText("Succeeded")).toBeVisible();
     expect(details.queryByText("Transformations")).not.toBeInTheDocument();
   });
 
@@ -2810,7 +2810,7 @@ describe("connector workflow runs", () => {
     await userEvent.click(rowFor("jira"));
     const history = within(screen.getByRole("list", { name: /status/i }));
     expect(history.getAllByRole("listitem")).toHaveLength(2);
-    expect(history.getByRole("button", { name: /Ready$/ })).toBeVisible();
+    expect(history.getByRole("button", { name: /Succeeded$/ })).toBeVisible();
     expect(history.getByRole("button", { name: /Failed$/ })).toBeVisible();
   });
 

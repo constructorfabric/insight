@@ -89,7 +89,6 @@ function RunMetrics({
                 run={run}
                 asOf={asOf}
                 timing={timing ?? undefined}
-                showRunning
               />
             )}
           <p className="text-xs text-muted-foreground tabular-nums">
@@ -133,7 +132,6 @@ function RunMetrics({
                         run={run}
                         asOf={asOf}
                         timing={timing ?? undefined}
-                        showRunning
                       />
                     ) : (
                       <RunTooltip lines={details}>
