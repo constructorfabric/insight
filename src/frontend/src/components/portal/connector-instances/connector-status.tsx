@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { Badge, type BadgeProps } from "@gears-frontx/ui-kit";
 import type { InstanceStatus } from "@/api/connector-health-client";
 import { UNMEASURED } from "@/lib/portal/connector-health";
-import { cn } from "@/lib/utils";
 import { RunTooltip } from "../connector-run-state";
 
 const STATUS_BADGE = {
@@ -15,10 +14,10 @@ const STATUS_BADGE = {
 
 export function ConnectorStatus({
   status,
-  clamped = false,
+  reasonInline = false,
 }: {
   status: InstanceStatus | null | undefined;
-  clamped?: boolean;
+  reasonInline?: boolean;
 }) {
   const { t } = useTranslation();
   if (!status) return UNMEASURED;
@@ -29,25 +28,17 @@ export function ConnectorStatus({
       : status.state === "paused"
         ? t(`connectors.status.cause.${status.cause}`)
         : null;
-  const detailInline = status.state === "failing";
+  const inline = reasonInline && status.state === "failing";
 
   return (
     <div className="flex flex-col items-start gap-1">
-      <RunTooltip lines={detail && !detailInline ? [detail] : []}>
+      <RunTooltip lines={detail && !inline ? [detail] : []}>
         <Badge variant={STATUS_BADGE[status.state]} dot>
           {t(`connectors.status.${status.state}`)}
         </Badge>
       </RunTooltip>
-      {detail && detailInline && (
-        <p
-          className={cn(
-            "text-xs whitespace-normal text-destructive",
-            clamped && "line-clamp-2"
-          )}
-          title={clamped ? detail : undefined}
-        >
-          {detail}
-        </p>
+      {inline && (
+        <p className="text-xs whitespace-normal text-destructive">{detail}</p>
       )}
     </div>
   );

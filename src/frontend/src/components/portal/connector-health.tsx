@@ -269,7 +269,7 @@ export function ConnectorHealthPane() {
                     <NameCell row={row} />
                     <ScheduleCell row={row} />
                     <TableCell className="whitespace-normal">
-                      <ConnectorStatus status={row.status} clamped />
+                      <ConnectorStatus status={row.status} />
                     </TableCell>
                     <TableCell className="whitespace-normal tabular-nums @5xl:whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1">

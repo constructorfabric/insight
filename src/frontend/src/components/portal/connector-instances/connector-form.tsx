@@ -246,7 +246,9 @@ export function ConnectorForm({
               })
             : t("connectors.manage.add_title", { connector: entry.title })}
         </DialogTitle>
-        {base.instance && <ConnectorStatus status={base.instance.status} />}
+        {base.instance && (
+          <ConnectorStatus status={base.instance.status} reasonInline />
+        )}
         {includes.count > 0 && (
           <DialogDescription>
             {t("connectors.manage.includes", includes)}

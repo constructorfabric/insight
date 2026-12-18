@@ -62,17 +62,17 @@ function renderPage() {
 
 const rowOf = (name: RegExp) => screen.findByRole("row", { name });
 
-async function expectPausedCell(name: RegExp, cause: string) {
+async function expectStatusCell(name: RegExp, state: string, detail: string) {
   const cell = within(await rowOf(name)).getAllByRole("cell")[3];
-  expect(cell).toHaveTextContent(/^Paused$/);
+  expect(cell).toHaveTextContent(new RegExp(`^${state}$`));
   const trigger = within(cell)
-    .getByText("Paused")
+    .getByText(state)
     .closest<HTMLElement>("[tabindex]")!;
   await act(async () => {
     trigger.focus();
   });
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(cause);
-  expect(trigger).toHaveAccessibleDescription(cause);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(detail);
+  expect(trigger).toHaveAccessibleDescription(detail);
   await act(async () => {
     trigger.blur();
   });
@@ -146,8 +146,9 @@ describe("the connector list", () => {
       within(await rowOf(/Jira\s*Example Shared/)).getByText("Working")
     ).toBeInTheDocument();
     const operatorPaused = await rowOf(/Jira\s*Example Ops/);
-    await expectPausedCell(
+    await expectStatusCell(
       /Jira\s*Example Ops/,
+      "Paused",
       "Paused by your operator. Ask them to resume it."
     );
     expect(
@@ -261,7 +262,7 @@ describe("the connector list", () => {
     await waitFor(async () =>
       expect(within(await rowOf(row)).getByText("Paused")).toBeInTheDocument()
     );
-    await expectPausedCell(row, "Paused by an admin.");
+    await expectStatusCell(row, "Paused", "Paused by an admin.");
     expect(
       within(await menuOf(user, row)).getByRole("menuitem", {
         name: "Resume schedule",
@@ -282,7 +283,7 @@ describe("the connector list", () => {
     await waitFor(async () =>
       expect(within(await rowOf(row)).getByText("Paused")).toBeInTheDocument()
     );
-    await expectPausedCell(row, "Paused by an admin.");
+    await expectStatusCell(row, "Paused", "Paused by an admin.");
     expect(
       document.querySelector("[data-slot=connector-schedule-pane]")
     ).toHaveTextContent("Paused by an admin.");
@@ -570,13 +571,21 @@ describe("adding and changing a connector", () => {
     await addGitHub(user, "Example Lab", "bad-token");
     await settleChecks();
     const row = /GitHub\s*Example Lab/;
+    const reason = "GitHub refused the credentials.";
     await waitFor(async () =>
-      expect(
-        within(await rowOf(row)).getByText("GitHub refused the credentials.")
-      ).toBeInTheDocument()
+      expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument()
     );
+    await expectStatusCell(row, "Failing", reason);
+    expect(within(await rowOf(row)).queryByText(reason)).toBeNull();
+
+    await user.click(await rowOf(row));
+    const panel = document.getElementById(
+      (await rowOf(row)).getAttribute("aria-controls")!
+    )!;
+    expect(within(panel).getByRole("alert")).toHaveTextContent(reason);
 
     const form = await openForm(user, row, "GitHub · Example Lab");
+    expect(within(form).getByText(reason)).toBeVisible();
     await user.click(within(form).getByRole("button", { name: "Replace" }));
     await user.type(within(form).getByLabelText(/GitHub Token/), "good-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
