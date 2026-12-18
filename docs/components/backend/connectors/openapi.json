@@ -1977,7 +1977,7 @@
                 }
               }
             },
-            "description": "The instance is saved and its reconcile run is submitted",
+            "description": "The instance is saved. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
             "headers": {
               "ETag": {
                 "description": "The quoted Secret resourceVersion of the instance",
@@ -2122,7 +2122,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The Secret is deleted and the reconcile run is submitted"
+            "description": "The Secret is deleted. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change."
           },
           "400": {
             "content": {
@@ -2416,7 +2416,7 @@
                 }
               }
             },
-            "description": "The instance is saved and its reconcile run is submitted",
+            "description": "The instance is saved. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
             "headers": {
               "ETag": {
                 "description": "The quoted Secret resourceVersion of the instance",
