@@ -282,6 +282,9 @@ definitions:
               - "null"
         additionalProperties: true
 
+# INVARIANT: a field marked `required` in a stream schema still lands as a
+# Nullable bronze column: destination-clickhouse makes every column outside the
+# sort key nullable.
 streams:
   - type: DeclarativeStream
     name: jira_boards
