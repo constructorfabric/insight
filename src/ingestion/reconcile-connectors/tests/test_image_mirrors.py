@@ -97,7 +97,7 @@ def definitions_decision(tmp_path: Path, current_repo: str, desired: str, mirror
     export CURRENT_REPO="{current_repo}" MIGRATED="{migrated}"
     source "{ROOT}/lib/reconcile.sh"
     {DEFINITION_STUBS}
-    decision="$(reconcile_definitions alpha 1.0.0 cdk "{tmp_path}" "{desired}")" || exit 1
+    decision="$(reconcile_definitions workspace-1 alpha 1.0.0 cdk "{tmp_path}" "{desired}")" || exit 1
     reconcile_migrate_definitions $'alpha\\tdir\\t1.0.0\\tcdk\\t{desired}\\t\\tbronze_alpha\\tmain\\tsecret\\thash\\ttenant' ' '
     printf '%s' "$decision"
     """
