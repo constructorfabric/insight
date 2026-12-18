@@ -1,6 +1,6 @@
 # ADR-004: Authentication System Selection - OIDC with ZTA Passport
 
-**Status**: Accepted  
+**Status**: Superseded by [docs/components/backend/authenticator/DESIGN.md](../../../docs/components/backend/authenticator/DESIGN.md)  
 **Date**: 2024-03-13  
 **Decision Makers**: Engineering Team  
 **Related PRD**: `docs/backend/PRD.md`  

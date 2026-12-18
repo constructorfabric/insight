@@ -1105,11 +1105,8 @@ The following quality characteristics from ISO/IEC 25010:2023 and Constructor St
 | ZTA Passport (OIDC) | Enterprise SSO authentication provider | p1 |
 | Panopticum API | User directory and organizational metadata | p1 |
 | ClickHouse Database | Analytics data storage and query engine | p1 |
-| Django 5.2+ | Web framework and ORM | p1 |
-| Django REST Framework | REST API framework | p1 |
 | Authlib | OIDC/OAuth client library | p1 |
 | clickhouse-connect | ClickHouse Python client | p1 |
-| SQLite | User data persistence | p1 |
 | Frontend Application | React dashboard consuming APIs | p1 |
 
 ## 11. Assumptions
@@ -1120,7 +1117,6 @@ The following quality characteristics from ISO/IEC 25010:2023 and Constructor St
 - Frontend handles CORS preflight requests appropriately
 - Network connectivity is reliable between backend and external services
 - SSL/TLS certificates are properly configured for HTTPS
-- Django SECRET_KEY is securely managed in production environment
 - Database backups are handled by infrastructure/operations team
 - Single organization deployment (no multi-tenancy required)
 
