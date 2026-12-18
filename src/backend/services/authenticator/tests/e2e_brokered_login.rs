@@ -118,10 +118,20 @@ async fn a_login_through_an_idp_the_map_does_not_name_is_refused() {
         outcome.session.is_none(),
         "a refused login must get no session"
     );
-    let log = std::fs::read_to_string(env("AUTH_LOG")).unwrap();
+    let log_path = env("AUTH_LOG");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let audited = loop {
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let found = log
+            .lines()
+            .any(|line| line.contains("login_denied_unresolvable_login") && line.contains("stray"));
+        if found || std::time::Instant::now() >= deadline {
+            break found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
     assert!(
-        log.lines()
-            .any(|line| line.contains("login_denied_unresolvable_login") && line.contains("stray")),
+        audited,
         "the refusal must be audited with the alias it refused"
     );
 }
