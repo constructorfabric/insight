@@ -210,7 +210,7 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         assert sql("SELECT count() FROM dbt_test__audit.assert_changelog_items_not_double_encoded", sync=True) == "0"
         sync_history = (
             "SELECT count() FROM ingestion_history.sync_events "
-            f"WHERE tenant_id = '{TENANT}' AND source_id = 'example' AND event = 'sync.completed' "
+            f"WHERE insight_tenant_id = '{TENANT}' AND source_id = 'example' AND event = 'sync.completed' "
             "AND status = 'succeeded' AND job_updated_at IS NOT NULL"
         )
         assert sql(sync_history, sync=True) == "0", "should let dbt tests read the sync history"

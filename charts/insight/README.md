@@ -326,6 +326,15 @@ GRANT SELECT ON system.tables TO insight_sync;
 GRANT SELECT ON system.columns TO insight_sync;
 ```
 
+Upgrade note (#477): an upgrade does not change the grants of an operator-managed sync user.
+Before you upgrade to a release with #477, run this statement for the sync user.
+On a cluster, run it on each replica, or once with a replicated user directory.
+Without this grant, the data-quality check `assert_ai_invoiced_seats_receive_a_price` stops with Code 497.
+
+```sql
+GRANT SELECT ON ingestion_history.sync_events TO insight_sync;
+```
+
 On a cluster, apply the same account and grants on every replica.
 Use a replicated user directory to apply them once.
 Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllReplicas`.
