@@ -359,9 +359,8 @@ clickhouse:
   # quorum: with two replicas, a replica restart stops those until it is
   # back (the destination's, dataset and usage-event writes carry no quorum
   # and keep landing); three replicas tolerate one down.
-  # Flipping the pair converts nothing that already stands: an existing
-  # install converts its databases first (docs/operations/
-  # CLICKHOUSE-CLUSTER-CONVERSION.md), and the deploy refuses until it has.
+  # Flipping the pair converts nothing that already stands: move an existing
+  # install's data by hand first (INSERT ... SELECT); the deploy refuses until then.
   # Defaults are a standalone single node.
   clusterMode: false
   clusterName: ""
