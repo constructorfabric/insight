@@ -161,6 +161,20 @@ describe("the connector list", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens and closes a row by a click on its Status badge", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf(/Jira\s*Example Ops/);
+    const badge = within(within(row).getAllByRole("cell")[3]!).getByText(
+      "Paused"
+    );
+
+    await user.click(badge);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    await user.click(badge);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("keeps the bundled connector right after its main connector", async () => {
     renderPage();
     await rowOf(/Zoom Joined Meetings/);
