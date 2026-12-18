@@ -91,6 +91,12 @@ Each GET has a 5-second connection timeout and a 30-second read timeout. The cli
 
 ## Incremental staging
 
+dbt adds a minmax index on `_airbyte_extracted_at` to the Airbyte-owned `bronze_sonarqube.file_snapshots` table.
+After an Airbyte reset, the next dbt run restores the index. Reads remain correct without the index.
+
+With one active source, the index limits each read to recent data.
+If another source has an older watermark, ClickHouse can read more history as the table grows. Memory use stays stable.
+
 Each model reads new Bronze rows after the last extraction time for each tenant and source.
 For each key, the model keeps the newest row in the batch.
 The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one row per key before a merge.

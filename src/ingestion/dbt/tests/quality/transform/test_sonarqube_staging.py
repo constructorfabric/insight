@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import clickhouse_connect
 import pytest
+import yaml
 from clickhouse_connect.driver.client import Client
 
 DBT = Path(__file__).resolve().parents[3]
@@ -310,3 +311,45 @@ def test_idle_run_prunes_old_granules_and_keeps_spill_limits(
         )
         == 1
     )
+
+
+def test_sync_grants_allow_index_creation_and_repeated_builds(client: Client, profile: Path, tmp_path: Path) -> None:
+    from dbt_profiles import Connection, build_profile
+
+    user = "sonar_" + uuid4().hex
+    password = uuid4().hex
+    host = os.environ["CLICKHOUSE_HOST"]
+    port = int(os.environ["CLICKHOUSE_PORT"])
+    connection = Connection(host=host, port=port, user=user, password=password)
+    (tmp_path / "profiles.yml").write_text(
+        yaml.safe_dump(build_profile("local", connection, correlated_subqueries=True))
+    )
+    environment = os.environ | {
+        "CLICKHOUSE_URL": f"http://{host}:{port}",
+        "CLICKHOUSE_DATABASE": "insight",
+        "CLICKHOUSE_SYNC_USER": user,
+        "CLICKHOUSE_SYNC_PASSWORD": password,
+        "CLICKHOUSE_SYNC_TOTAL_MEMORY_BYTES": "2000000000",
+    }
+    client.command("CREATE DATABASE IF NOT EXISTS dbt_test__audit")
+    client.command("ALTER TABLE bronze_sonarqube.file_snapshots DROP INDEX IF EXISTS sq_extracted")
+    try:
+        subprocess.run(
+            ["bash", str(DBT.parent / "scripts/bootstrap-db/provision-sync-access.sh")],
+            check=True,
+            env=environment,
+            timeout=120,
+        )
+        for action in (["run", "--full-refresh"], ["run"], ["test"]):
+            subprocess.run(
+                [os.environ["DBT_EXECUTABLE"], *action, "--profiles-dir", str(tmp_path), "--select", "tag:sonarqube"],
+                cwd=DBT,
+                check=True,
+                timeout=300,
+            )
+        ddl = client.command("SHOW CREATE TABLE bronze_sonarqube.file_snapshots")
+        assert "INDEX sq_extracted " in ddl
+        assert "PROJECTION sq_instances" not in ddl
+        assert "deduplicate_merge_projection_mode" not in ddl
+    finally:
+        client.command(f"DROP USER IF EXISTS {user}")

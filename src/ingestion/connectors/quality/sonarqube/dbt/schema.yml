@@ -10,14 +10,12 @@ sources:
 
 models:
   - name: sonarqube__instances
-    description: Source instances with snapshot rows, including instances without a staging watermark.
+    description: Source instances with staged snapshots.
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.
       - name: insight_source_id
         description: Connector instance within the tenant.
-      - name: newest
-        description: Latest extraction time in Bronze.
 
   - name: sonarqube__snapshots
     description: One row per project, branch and analysis with snapshot records.

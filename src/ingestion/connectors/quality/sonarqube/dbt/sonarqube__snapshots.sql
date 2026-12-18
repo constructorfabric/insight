@@ -5,19 +5,10 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     pre_hook=[
-        "{% if execute and not run_query(\"SELECT 1 FROM system.data_skipping_indices WHERE database='bronze_sonarqube' AND table='file_snapshots' AND name='sq_extracted'\").rows %}
-        ALTER TABLE {{ source('bronze_sonarqube', 'file_snapshots') }}
-            MODIFY SETTING deduplicate_merge_projection_mode = 'rebuild', lightweight_mutation_projection_mode = 'rebuild'
-        {% endif %}",
-        "{% if execute and not run_query(\"SELECT 1 FROM system.data_skipping_indices WHERE database='bronze_sonarqube' AND table='file_snapshots' AND name='sq_extracted'\").rows %}
+        "{% if execute and not run_query(\"SELECT 1 FROM system.tables WHERE database='bronze_sonarqube' AND name='file_snapshots' AND position(create_table_query, 'INDEX sq_extracted ') > 0\").rows %}
         ALTER TABLE {{ source('bronze_sonarqube', 'file_snapshots') }}
             ADD INDEX IF NOT EXISTS sq_extracted _airbyte_extracted_at TYPE minmax GRANULARITY 1,
-            ADD PROJECTION IF NOT EXISTS sq_instances (
-                SELECT lower(ifNull(insight_tenant_id, '')) AS tenant, ifNull(insight_source_id, '') AS source_id,
-                       max(_airbyte_extracted_at) GROUP BY tenant, source_id
-            ),
-            MATERIALIZE INDEX sq_extracted,
-            MATERIALIZE PROJECTION sq_instances
+            MATERIALIZE INDEX sq_extracted
         {% endif %}"
     ],
     query_settings=instance_query_settings({
@@ -29,8 +20,6 @@
     }),
     tags=['sonarqube']
 ) }}
-
-{% set instances = ref('sonarqube__instances') %}
 
 WITH batch AS (
     SELECT
@@ -49,8 +38,12 @@ WITH batch AS (
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
     PREWHERE b._airbyte_extracted_at > (
-        SELECT min({{ instance_incremental_watermark('_airbyte_extracted_at') }})
-        FROM {{ instances }}
+        SELECT min(watermark)
+        FROM (
+            SELECT max(_airbyte_extracted_at) AS watermark
+            FROM {{ this }}
+            GROUP BY insight_tenant_id, insight_source_id
+        )
     )
     AND b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
     {% endif %}
