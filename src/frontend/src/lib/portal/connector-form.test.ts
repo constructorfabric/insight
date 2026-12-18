@@ -162,7 +162,6 @@ describe("limitProblems", () => {
       field("domain", {
         min_length: 3,
         max_length: 5,
-        pattern: "[a-z\\-]+",
       }),
       field("key", { secret: true, max_length: 4 }),
       field("orgs", { type: "array", min_items: 2, max_items: 3 }),
@@ -190,16 +189,6 @@ describe("limitProblems", () => {
     ],
     ["domain", text("ab"), "Enter 3 characters or more."],
     ["domain", text("abcdef"), "Enter 5 characters or fewer."],
-    [
-      "domain",
-      text("ab_c"),
-      "Enter a value in the form that the connector accepts.",
-    ],
-    [
-      "domain",
-      text("abc\nd"),
-      "Enter a value in the form that the connector accepts.",
-    ],
     ["key", secret("12345"), "Enter 4 characters or fewer."],
     ["orgs", list("a"), "Enter 2 items or more."],
     ["orgs", list("a", "b", "c", "d"), "Enter 3 items or fewer."],

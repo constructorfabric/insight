@@ -300,7 +300,7 @@ function rangeProblem(
 
 function textProblem(
   t: TFunction,
-  { min_length, max_length, pattern }: CatalogField,
+  { min_length, max_length }: CatalogField,
   text: string
 ): string | null {
   if (text.trim() === "") return null;
@@ -309,8 +309,6 @@ function textProblem(
     return t("connectors.manage.limits.too_short", { count: min_length });
   if (max_length != null && length > max_length)
     return t("connectors.manage.limits.too_long", { count: max_length });
-  if (pattern && !matchesInputPattern(pattern, text))
-    return t("connectors.manage.limits.pattern");
   return null;
 }
 
@@ -324,10 +322,6 @@ function countProblem(
   if (max_items != null && count > max_items)
     return t("connectors.manage.limits.too_many", { count: max_items });
   return null;
-}
-
-function matchesInputPattern(pattern: string, text: string): boolean {
-  return new RegExp(`^(?:${pattern})$`, "v").test(text);
 }
 
 export function rebaseDrafts(

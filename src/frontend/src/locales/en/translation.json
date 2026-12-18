@@ -1411,8 +1411,7 @@
         "too_few_one": "Enter {{count}} item or more.",
         "too_few_other": "Enter {{count}} items or more.",
         "too_many_one": "Enter {{count}} item or fewer.",
-        "too_many_other": "Enter {{count}} items or fewer.",
-        "pattern": "Enter a value in the form that the connector accepts."
+        "too_many_other": "Enter {{count}} items or fewer."
       },
       "remove": "Remove",
       "remove_title": "Remove {{connector}} · {{name}}?",
