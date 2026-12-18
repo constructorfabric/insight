@@ -190,18 +190,20 @@ impl ConnectorStore for KubernetesStore {
         let label = tenant.to_string();
         let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
         let mut instances = Vec::new();
+        let mut fetched = 0;
         loop {
             let page = call(self.api.list(&params)).await?;
+            fetched += page.items.len();
+            if fetched > MAX_SECRETS {
+                return Err(StoreError::Unavailable(
+                    "the tenant has too many connector Secrets".into(),
+                ));
+            }
             instances.extend(
                 page.items
                     .into_iter()
                     .filter_map(|secret| stored(&label, secret)),
             );
-            if instances.len() > MAX_SECRETS {
-                return Err(StoreError::Unavailable(
-                    "the tenant has too many connector Secrets".into(),
-                ));
-            }
             let Some(token) = page.metadata.continue_.filter(|token| !token.is_empty()) else {
                 return Ok(instances);
             };
