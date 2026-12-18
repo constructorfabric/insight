@@ -4,8 +4,8 @@ import pytest
 from airbyte_cdk.models import SyncMode
 from conftest import URL
 from requests_mock import Mocker
-from source_sonarqube.api import Client, Object, Paging, ReadError
-from source_sonarqube.snapshots import snapshots
+from source_sonarqube.api import Client, Object, Paging
+from source_sonarqube.snapshots import FailedAnalysis, snapshots
 from source_sonarqube.source import Snapshots
 
 
@@ -45,13 +45,21 @@ def test_changed_analysis_discards_every_file_and_preserves_checkpoint(
     assert set(state.values()) == {"prior"}
 
 
+def assert_file_failure(client: Client, state: dict[str, str], reason: str) -> None:
+    failed = {}
+    (record,) = snapshots(client, state, failed)
+    assert record["record_type"] == "incomplete"
+    assert record["analysis_id"] == "b"
+    assert json.loads(record["metadata"]) == {"reason": reason, "file_key": "file"}
+    assert failed == {'["sample", "main"]': FailedAnalysis(analysis_id="b", count=1)}
+
+
 def test_missing_blame_range_cannot_complete_snapshot(
     client: Client, api: dict[str, Object], requests_mock: Mocker
 ) -> None:
     requests_mock.get(URL + "sources/scm", json=api["sources/scm-next"])
     state = {}
-    with pytest.raises(ReadError, match="contiguous"):
-        list(snapshots(client, state))
+    assert_file_failure(client, state, "Line coverage and blame ranges must be contiguous")
     assert not state
 
 
@@ -71,8 +79,7 @@ def test_denied_file_is_retried_without_advancing_state(
 def test_short_file_cannot_complete_snapshot(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
     requests_mock.get(URL + "sources/lines?from=3", json=api["sources/empty"])
     state = {}
-    with pytest.raises(ReadError, match="Incomplete file"):
-        list(snapshots(client, state))
+    assert_file_failure(client, state, "Incomplete file coverage")
     assert not state
 
 
@@ -88,8 +95,7 @@ def test_short_test_file_does_not_advance_the_checkpoint(
     )
     requests_mock.get(URL + "sources/lines?from=3", json=api["sources/empty"])
     state = {}
-    with pytest.raises(ReadError, match="Incomplete file coverage"):
-        list(snapshots(client, state))
+    assert_file_failure(client, state, "Incomplete file coverage")
     assert not state
 
 
@@ -124,17 +130,20 @@ def test_overlapping_pages_abort_before_delivery_and_allow_retry(
         requests_mock.get(URL + f"{path}?p={index}", json={"paging": paging.model_dump(), "components": [file]})
 
     state = {'["sample", "main"]': "a"}
-    emitted = []
-    with pytest.raises(ReadError, match="Duplicate component"):
-        emitted.extend(snapshots(client, state))
-    assert not emitted
+    failed = {}
+    (record,) = snapshots(client, state, failed)
+    assert record["record_type"] == "incomplete"
+    assert record["analysis_id"] == "b"
+    assert json.loads(record["metadata"]) == {"reason": f"Duplicate component in {path}"}
+    assert failed == {'["sample", "main"]': FailedAnalysis(analysis_id="b", count=1)}
     assert state == {'["sample", "main"]': "a"}
 
     requests_mock.get(URL + path, json=api[path])
-    retry = list(snapshots(client, state))
+    retry = list(snapshots(client, state, failed))
     assert retry[-1]["record_type"] == "complete"
     assert json.loads(retry[-1]["metadata"])["records"] == len({row["unique_key"] for row in retry[:-1]})
     assert state == {'["sample", "main"]': "b"}
+    assert not failed
 
 
 def test_checkpoints_are_independent_per_project_and_branch(
@@ -159,8 +168,7 @@ def test_conflicting_blame_aborts_snapshot(client: Client, api: dict[str, Object
     binding["scm"][0][3] = "conflicting"
     requests_mock.get(URL + "sources/scm?from=1", json=binding)
     state = {}
-    with pytest.raises(ReadError, match="revisions differ"):
-        list(snapshots(client, state))
+    assert_file_failure(client, state, "Coverage and blame revisions differ")
     assert not state
 
 

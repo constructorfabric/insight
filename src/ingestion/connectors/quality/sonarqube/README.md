@@ -36,7 +36,7 @@ The destination uses `append_dedup`. Read the tables with `FINAL` for one logica
 | Table | Contents | Read pattern |
 |---|---|---|
 | `project_data` | Projects, branches, PRs, analyses, gate results, historical metrics, issues, reviews, profiles and processing tasks | Read the available history and current state again on each sync. |
-| `file_snapshots` | Project and file measures, directory tree, line coverage, blame and duplicate groups | Read files for each new current analysis. Save the last complete ID per project and branch. |
+| `file_snapshots` | Project and file measures, directory tree, line coverage, blame and duplicate groups | Save the last complete analysis ID, the failed analysis ID and its failure count per project and branch. |
 | `catalogue` | Metric definitions, rules, active settings, profiles and profile changes | Read the full catalogue, including the details of each rule. |
 
 A user's login, issue text, rule examples and comments can occur in metadata. Restrict access to Bronze.
@@ -56,6 +56,13 @@ A failed detail request preserves the last good rule detail. A separate summary 
 A snapshot belongs to one project, branch and analysis ID. The revision can repeat across analyses.
 The source buffers one snapshot in a temporary file. It checks the current analysis ID again before it emits any file rows.
 An ID change discards the buffer and emits an `incomplete` record. A retry reads the current analysis.
+If a data error occurs and the analysis stays current, the source emits one `incomplete` record.
+Its metadata contains the reason and the file key for a file error.
+The source retries the same analysis on the next sync until three consecutive reads fail.
+After the third failure, the source skips that analysis. Each new analysis starts a separate count.
+A complete read clears the failed ID and its count.
+The source saves state after each project and branch.
+HTTP 401 or exhausted retries stop the stream. Earlier checkpoints remain available.
 An inaccessible file operation emits `unavailable`. The connector can still read the current inventory without an analysis ID.
 A pull request without an analysis ID also has an inventory in `project_data`.
 Use only snapshots with a `complete` record and the matching number of rows for historical coverage.
@@ -63,7 +70,7 @@ The `complete` marker excludes itself from its count. A missing marker means tha
 Check the latest extraction time of access records. A historical denial can remain after a successful read.
 
 The source retains previous complete snapshots. It does not delete records when a project disappears.
-Airbyte state skips unchanged file snapshots. A reset cannot recover lines from an analysis that is no longer current.
+Airbyte state skips unchanged complete snapshots. A reset cannot recover lines from an analysis that is no longer current.
 The connector reads 500 lines per range. It limits each response to 32 MiB, each file to two million lines and each buffer to 8 GiB.
 Each GET has a 5-second connection timeout and a 30-second read timeout. Transient errors have up to three attempts.
 

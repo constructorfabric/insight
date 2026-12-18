@@ -1,12 +1,25 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from itertools import batched
 from tempfile import TemporaryFile
+from typing import BinaryIO
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from source_sonarqube.api import Client, Object, ReadError, Unavailable, key, parse, rows
+from source_sonarqube.api import (
+    Client,
+    Identifier,
+    Object,
+    ReadError,
+    RetriesExhausted,
+    Unauthorized,
+    Unavailable,
+    key,
+    parse,
+    rows,
+)
 from source_sonarqube.projects import (
     analysis_scope,
     branches,
@@ -21,6 +34,22 @@ from source_sonarqube.records import Record, Scope
 RANGE = 500
 MAX_LINES = 2_000_000
 MAX_SNAPSHOT_BYTES = 8 * 1024**3
+MAX_ANALYSIS_FAILURES = 3
+
+
+class FailedAnalysis(BaseModel, frozen=True):
+    analysis_id: Identifier
+    count: int = Field(strict=True, ge=1, le=MAX_ANALYSIS_FAILURES)
+
+
+type Failures = dict[str, FailedAnalysis]
+
+
+def failure_count(failed: Failures, partition: str, analysis_id: str) -> int:
+    previous = failed.get(partition)
+    if previous is None or previous.analysis_id != analysis_id:
+        return 0
+    return previous.count
 
 
 class Coverage(BaseModel, frozen=True):
@@ -79,6 +108,23 @@ def line_data(scope: Scope, file: str, expected_lines: int | None) -> Iterator[R
     yield scope.record("duplication", duplicate, file=file)
 
 
+@contextmanager
+def file_context(file: str) -> Iterator[None]:
+    try:
+        yield
+    except ReadError as exc:
+        exc.file_key = file
+        raise
+
+
+def file_measures(scope: Scope, file: str, measures: Iterable[Object], lengths: dict[str, int]) -> Iterator[Record]:
+    for measure in measures:
+        metric = key(measure, "metric")
+        if metric == "lines" and measure.get("value") is not None:
+            lengths[file] = parse(LENGTH, measure["value"])
+        yield scope.record("measure", measure, metric, file=file)
+
+
 def snapshot_rows(scope: Scope, metrics: list[Object]) -> Iterator[Record]:
     bulk = [key(m) for m in metrics if m.get("type") != "DATA"]
     single = [key(m) for m in metrics if m.get("type") == "DATA"]
@@ -94,23 +140,22 @@ def snapshot_rows(scope: Scope, metrics: list[Object]) -> Iterator[Record]:
             **scope.params,
         )
         for component in components:
-            for measure in rows(component, "measures"):
-                if key(measure, "metric") == "lines" and measure.get("value") is not None:
-                    lengths[key(component)] = parse(LENGTH, measure["value"])
-                yield scope.record("measure", measure, key(measure, "metric"), file=key(component))
+            file = key(component)
+            with file_context(file):
+                yield from file_measures(scope, file, rows(component, "measures"), lengths)
+
     for component in scope.client.components(
         "components/tree", component=scope.project, strategy="all", **scope.params
     ):
         file = key(component)
         yield scope.record("component", component, file=file)
-        if key(component, "qualifier") not in {"FIL", "UTS"}:
-            continue
-        expected = lengths.get(file)
-        for measure in component_measures(scope, single if component["qualifier"] == "FIL" else bulk + single, file):
-            if key(measure, "metric") == "lines" and measure.get("value") is not None:
-                expected = parse(LENGTH, measure["value"])
-            yield scope.record("measure", measure, key(measure, "metric"), file=file)
-        yield from line_data(scope, file, expected)
+        with file_context(file):
+            qualifier = key(component, "qualifier")
+            if qualifier not in {"FIL", "UTS"}:
+                continue
+            measures = component_measures(scope, single if qualifier == "FIL" else bulk + single, file)
+            yield from file_measures(scope, file, measures, lengths)
+            yield from line_data(scope, file, lengths.get(file))
 
 
 def current(scope: Scope) -> Scope | None:
@@ -119,40 +164,87 @@ def current(scope: Scope) -> Scope | None:
     return analysis_scope(scope, analyses[0]) if analyses else None
 
 
-def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str]) -> Iterator[Record]:
-    partition = json.dumps([scope.project, scope.branch])
-    result = current(scope)
-    if result is None or state.get(partition) == result.analysis:
-        return
-    with TemporaryFile() as spool:
-        count = 0
-        for record in snapshot_rows(result, metrics):
-            spool.write(RECORD.dump_json(record) + b"\n")
-            if spool.tell() > MAX_SNAPSHOT_BYTES:
-                raise ReadError("Snapshot exceeds temporary storage limit")
-            count += 1
-        if current(scope) != result:
-            yield result.record("incomplete", {"reason": "analysis_changed"})
-            return
-        spool.seek(0)
-        for raw in spool:
-            yield RECORD.validate_json(raw)
-        yield result.record("complete", {"records": count})
-        state[partition] = result.analysis
+def buffer_rows(spool: BinaryIO, records: Iterator[Record]) -> int:
+    count = 0
+    for record in records:
+        spool.write(RECORD.dump_json(record) + b"\n")
+        if spool.tell() > MAX_SNAPSHOT_BYTES:
+            raise ReadError("Snapshot exceeds temporary storage limit")
+        count += 1
+    spool.seek(0)
+    return count
 
 
-def snapshots(client: Client, state: dict[str, str]) -> Iterator[Record]:
-    metrics = metric_catalog(client)
+def partitions(client: Client) -> Iterator[Scope]:
     for project in project_list(client):
         root = Scope(client, key(project))
         try:
             scopes = [replace(root, branch=key(b, "name"), is_main=b.get("isMain") is True) for b in branches(root)]
         except Unavailable:
             scopes = []
-        for scope in scopes or [replace(root, is_main=True)]:
-            try:
-                yield from snapshot(scope, metrics, state)
-            except Unavailable as exc:
-                yield scope.unavailable(exc)
-                if exc.path in {"sources/lines", "sources/scm", "duplications/show"}:
-                    yield from current_inventory(scope, [key(metric) for metric in metrics])
+        yield from scopes or [replace(root, is_main=True)]
+
+
+def incomplete(result: Scope, error: ReadError, partition: str, failed: Failures) -> Iterator[Record]:
+    try:
+        latest = current(result)
+    except Unavailable as exc:
+        yield result.unavailable(exc)
+        return
+    except (RetriesExhausted, Unauthorized):
+        raise
+    except ReadError as exc:
+        yield result.record("incomplete", {"reason": str(exc)})
+        return
+
+    if not result.analysis:
+        yield result.record("incomplete", {"reason": str(error)})
+        return
+    if latest != result:
+        yield result.record("incomplete", {"reason": "analysis_changed"})
+        return
+
+    metadata: Object = {"reason": str(error)}
+    if error.file_key is not None:
+        metadata["file_key"] = error.file_key
+    yield result.record("incomplete", metadata)
+    count = failure_count(failed, partition, result.analysis) + 1
+    failed[partition] = FailedAnalysis(analysis_id=result.analysis, count=count)
+
+
+def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed: Failures) -> Iterator[Record]:
+    partition = json.dumps([scope.project, scope.branch])
+    result = scope
+    try:
+        result = current(scope)
+        if result is None or result.analysis == state.get(partition):
+            return
+        if failure_count(failed, partition, result.analysis) >= MAX_ANALYSIS_FAILURES:
+            return
+
+        with TemporaryFile() as spool:
+            count = buffer_rows(spool, snapshot_rows(result, metrics))
+            if current(scope) != result:
+                yield result.record("incomplete", {"reason": "analysis_changed"})
+                return
+            for raw in spool:
+                yield RECORD.validate_json(raw)
+
+        yield result.record("complete", {"records": count})
+        state[partition] = result.analysis
+        failed.pop(partition, None)
+    except Unavailable as exc:
+        yield scope.unavailable(exc)
+        if exc.path in {"sources/lines", "sources/scm", "duplications/show"}:
+            yield from current_inventory(scope, [key(metric) for metric in metrics])
+    except (RetriesExhausted, Unauthorized):
+        raise
+    except ReadError as exc:
+        yield from incomplete(result, exc, partition, failed)
+
+
+def snapshots(client: Client, state: dict[str, str], failed: Failures | None = None) -> Iterator[Record]:
+    metrics = metric_catalog(client)
+    failures = {} if failed is None else failed
+    for scope in partitions(client):
+        yield from snapshot(scope, metrics, state, failures)

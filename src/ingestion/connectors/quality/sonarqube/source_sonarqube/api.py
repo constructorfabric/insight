@@ -26,6 +26,14 @@ MAX_BYTES = 32 * 1024 * 1024
 
 
 class ReadError(RuntimeError):
+    file_key: str | None = None
+
+
+class RetriesExhausted(ReadError):
+    pass
+
+
+class Unauthorized(ReadError):
     pass
 
 
@@ -126,16 +134,18 @@ class Client:
                     status = response.status_code
                     if status == 200:
                         return self.decode(response)
+                    if status == 401:
+                        raise Unauthorized(f"SonarQube {path} returned HTTP 401")
                     if status in {403, 404}:
                         raise Unavailable(path, status)
-                    if status not in {429, 500, 502, 503, 504}:
+                    if status != 429 and not 500 <= status < 600:
                         raise ReadError(f"SonarQube {path} returned HTTP {status}")
                     delay = response.headers.get("Retry-After", "")
             except requests.RequestException:
                 delay = ""
             if attempt < 2:
                 sleep(min(int(delay), 30) if delay.isdecimal() and len(delay) < 6 else 2**attempt)
-        raise ReadError(f"SonarQube {path} exhausted its retries")
+        raise RetriesExhausted(f"SonarQube {path} exhausted its retries")
 
     @staticmethod
     def decode(response: requests.Response) -> Object:

@@ -201,6 +201,9 @@ A repeated read of a task must not count it twice when it moves from the queue t
 - **Later sync.** Read new history and changes. Read every page and file range before treating a snapshot as complete.
 - **Missed analysis.** If the API retains analysis B but only exposes lines for C, store B in history without a line snapshot.
 - **Concurrent analysis.** If C replaces B during a read, never combine their files or mark B complete.
+- **Data error.** If the analysis stays current, emit one `incomplete` record per failed read. Skip that analysis after three consecutive failures for the same project and branch.
+- **Failure count.** Start a new count for each new analysis. Clear the count after a complete read.
+- **Authentication error.** Stop the stream on HTTP 401. Keep earlier checkpoints.
 - **Interrupted read.** A retry must recover available records without duplicating them. Preserve earlier complete snapshots.
 - **Missing access.** Distinguish an unavailable operation from an empty result. Never report unread history as complete.
 

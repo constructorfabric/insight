@@ -4,8 +4,8 @@ from itertools import islice
 import pytest
 from conftest import URL
 from requests_mock import Mocker
-from source_sonarqube.api import Client, Object, ReadError
-from source_sonarqube.snapshots import snapshots
+from source_sonarqube.api import Client, Object
+from source_sonarqube.snapshots import FailedAnalysis, snapshots
 
 
 def test_replay_after_interrupted_delivery(client: Client, api: dict[str, Object]) -> None:
@@ -70,9 +70,16 @@ def test_spool_overflow_keeps_the_previous_analysis(
 ) -> None:
     saved = {json.dumps(["sample", "main"]): "a"}
     state = saved.copy()
+    failed = {}
     with monkeypatch.context() as patch:
         patch.setattr("source_sonarqube.snapshots.MAX_SNAPSHOT_BYTES", 1)
-        with pytest.raises(ReadError, match="temporary storage"):
-            next(snapshots(client, state))
+        (record,) = snapshots(client, state, failed)
+    assert record["record_type"] == "incomplete"
+    assert record["analysis_id"] == "b"
+    assert json.loads(record["metadata"]) == {"reason": "Snapshot exceeds temporary storage limit"}
+    assert failed == {json.dumps(["sample", "main"]): FailedAnalysis(analysis_id="b", count=1)}
     assert state == saved
-    assert list(snapshots(client, state))[-1]["analysis_id"] == "b"
+    retry = list(snapshots(client, state, failed))
+    assert retry[-1]["analysis_id"] == "b"
+    assert retry[-1]["record_type"] == "complete"
+    assert not failed
