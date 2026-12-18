@@ -322,10 +322,7 @@ pub(super) async fn instance_rows(
             .map_err(|error| error.to_string()),
         Err(error) => Err(format!("{error:?}")),
     };
-    read.map_err(|error| {
-        tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
-        StatusUnread
-    })
+    unread(read)
 }
 
 pub(super) async fn instance_status(
@@ -335,11 +332,20 @@ pub(super) async fn instance_status(
     ctx: &SecurityContext,
     instance: &Instance,
 ) -> Result<Option<Decision>, StatusUnread> {
-    let rows = instance_rows(state, catalog, store, ctx).await?;
-    Ok(rows
-        .into_iter()
-        .find(|row| instance.matches(&row.connector, &row.source_id))
-        .map(|row| row.decision))
+    let read = match caller(state, catalog, store, ctx) {
+        Ok(caller) => connector_instances::status(&caller, instance)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(format!("{error:?}")),
+    };
+    unread(read)
+}
+
+fn unread<T>(read: Result<T, String>) -> Result<T, StatusUnread> {
+    read.map_err(|error| {
+        tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
+        StatusUnread
+    })
 }
 
 fn caller<'a>(

@@ -14,14 +14,18 @@ use sea_orm::DatabaseConnection;
 use tokio::sync::Semaphore;
 
 use crate::domain::connector_catalog::{CatalogEntry, ConnectorCatalog};
-use crate::domain::connector_health::{read_finished, read_health, read_results};
+use crate::domain::connector_health::{
+    ConnectorSummary, read_configured, read_finished, read_health, read_results,
+};
 use crate::domain::connector_schedules::validation::Violation;
-use crate::domain::connector_schedules::{self, Instance, Tenant};
+use crate::domain::connector_schedules::{self, Instance, Pauses, Tenant};
+use crate::domain::connector_status::Decision;
 use crate::infra::cluster::{self, Cluster};
 use dto::{ConnectorInstance, CreateRequest, PatchRequest};
 pub(crate) use fields::{Fields, SecretData, StoredData};
 use model::SourceId;
 pub(crate) use model::{DisplayName, ManagedBy, Revision};
+use reconcile_run::{CONNECTOR_LABEL, SOURCE_ID_LABEL, TENANT_LABEL};
 pub(crate) use rows::InstanceStatus;
 use store::{ConnectorStore, StoreError, Stored, Write};
 
@@ -98,31 +102,135 @@ impl From<StoreError> for Error {
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
-    rows_of(caller, Some(store), rows::rows).await
+    let (signals, health) = tokio::try_join!(
+        tenant_signals(caller, Some(store)),
+        read_health(caller.ledger).map_err(Error::from),
+    )?;
+    rows_of(caller, signals, &health.summaries, rows::rows).await
 }
 
 pub(crate) async fn statuses(caller: &Caller<'_>) -> Result<Vec<InstanceStatus>, Error> {
-    rows_of(caller, caller.store, rows::statuses).await
+    let (signals, health) = tokio::try_join!(
+        tenant_signals(caller, caller.store),
+        read_health(caller.ledger).map_err(Error::from),
+    )?;
+    rows_of(caller, signals, &health.summaries, rows::statuses).await
 }
 
-async fn rows_of<T>(
+pub(crate) async fn status(
     caller: &Caller<'_>,
-    store: Option<&dyn ConnectorStore>,
+    instance: &Instance,
+) -> Result<Option<Decision>, Error> {
+    let statuses = one(caller, instance, None, rows::statuses).await?;
+    Ok(statuses
+        .into_iter()
+        .find(|row| instance.matches(&row.connector, &row.source_id))
+        .map(|row| row.decision))
+}
+
+async fn one<T>(
+    caller: &Caller<'_>,
+    instance: &Instance,
+    known: Option<Vec<Stored>>,
     build: impl FnOnce(&ConnectorCatalog, Tenant, Vec<Stored>, &rows::Facts<'_>) -> T,
 ) -> Result<T, Error> {
+    let main = rows::main_instance(caller.catalog, instance);
+    let members = rows::members(caller.catalog, &main);
+    let keys: Vec<(&str, &str)> = members
+        .iter()
+        .map(|member| (member.connector(), member.source_id()))
+        .collect();
+    let (signals, health) = tokio::try_join!(
+        instance_signals(caller, &main, &members, known),
+        read_configured(caller.ledger, &keys).map_err(Error::from),
+    )?;
+    rows_of(caller, signals, &health, build).await
+}
+
+#[derive(Debug)]
+struct Signals {
+    stored: Vec<Stored>,
+    runs: Vec<Instance>,
+    cron_workflows: Vec<DynamicObject>,
+    pauses: Pauses,
+}
+
+async fn tenant_signals(
+    caller: &Caller<'_>,
+    store: Option<&dyn ConnectorStore>,
+) -> Result<Signals, Error> {
     let stored = async {
         match store {
             Some(store) => store.list(caller.tenant).await.map_err(Error::from),
             None => Ok(Vec::new()),
         }
     };
-    let (stored, runs, cron_workflows, health, pauses) = tokio::try_join!(
+    let jobs = format!("{TENANT_LABEL}={}", caller.tenant);
+    let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
         stored,
-        reconcile_runs(caller).map(Ok),
-        sync_cron_workflows(caller).map(Ok),
-        read_health(caller.ledger).map_err(Error::from),
+        reconcile_runs(caller, None).map(Ok),
+        sync_cron_workflows(caller, &jobs).map(Ok),
         connector_schedules::pauses(caller.db, caller.cluster, caller.tenant).map_err(Error::from),
     )?;
+    Ok(Signals {
+        stored,
+        runs,
+        cron_workflows,
+        pauses,
+    })
+}
+
+async fn instance_signals(
+    caller: &Caller<'_>,
+    main: &Instance,
+    members: &[Instance],
+    known: Option<Vec<Stored>>,
+) -> Result<Signals, Error> {
+    let stored = async {
+        match (known, caller.store) {
+            (Some(known), _) => Ok(known),
+            (None, Some(store)) => store
+                .get(caller.tenant, main)
+                .await
+                .map(|found| found.into_iter().collect())
+                .map_err(Error::from),
+            (None, None) => Ok(Vec::new()),
+        }
+    };
+    let names: Vec<&str> = members.iter().map(Instance::connector).collect();
+    let jobs = format!(
+        "{TENANT_LABEL}={},{SOURCE_ID_LABEL}={},{CONNECTOR_LABEL} in ({})",
+        caller.tenant,
+        main.source_id(),
+        names.join(",")
+    );
+    let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
+        stored,
+        reconcile_runs(caller, Some(main)).map(Ok),
+        sync_cron_workflows(caller, &jobs).map(Ok),
+        connector_schedules::instance_pauses(caller.db, caller.cluster, caller.tenant, members)
+            .map_err(Error::from),
+    )?;
+    Ok(Signals {
+        stored,
+        runs,
+        cron_workflows,
+        pauses,
+    })
+}
+
+async fn rows_of<T>(
+    caller: &Caller<'_>,
+    signals: Signals,
+    health: &[ConnectorSummary],
+    build: impl FnOnce(&ConnectorCatalog, Tenant, Vec<Stored>, &rows::Facts<'_>) -> T,
+) -> Result<T, Error> {
+    let Signals {
+        stored,
+        runs,
+        cron_workflows,
+        pauses,
+    } = signals;
     let revisions: Vec<&str> = stored
         .iter()
         .map(|stored| stored.revision.as_str())
@@ -131,7 +239,7 @@ async fn rows_of<T>(
         caller.catalog,
         caller.tenant,
         &stored,
-        &health.summaries,
+        health,
         &runs,
         &cron_workflows,
     );
@@ -140,7 +248,7 @@ async fn rows_of<T>(
         read_finished(caller.ledger, &parts),
     )?;
     let facts = rows::Facts {
-        health: &health.summaries,
+        health,
         finished: &finished,
         results: &results,
         pauses: &pauses,
@@ -151,14 +259,13 @@ async fn rows_of<T>(
     Ok(build(caller.catalog, caller.tenant, stored, &facts))
 }
 
-async fn reconcile_runs(caller: &Caller<'_>) -> Vec<Instance> {
-    let listed = reconcile_run::instances_with_runs(caller.cluster, caller.tenant).await;
+async fn reconcile_runs(caller: &Caller<'_>, of: Option<&Instance>) -> Vec<Instance> {
+    let listed = reconcile_run::instances_with_runs(caller.cluster, caller.tenant, of).await;
     or_no_signal(listed, "Workflow", caller.tenant)
 }
 
-async fn sync_cron_workflows(caller: &Caller<'_>) -> Vec<DynamicObject> {
-    let tenant = format!("{}={}", reconcile_run::TENANT_LABEL, caller.tenant);
-    match caller.cluster.list_sync_jobs(&tenant).await {
+async fn sync_cron_workflows(caller: &Caller<'_>, labels: &str) -> Vec<DynamicObject> {
+    match caller.cluster.list_sync_jobs(labels).await {
         Err(cluster::Error::Disabled) => Vec::new(),
         listed => or_no_signal(listed, "CronWorkflow", caller.tenant),
     }
@@ -184,7 +291,8 @@ pub(crate) async fn get(
     caller: &Caller<'_>,
     instance: &Instance,
 ) -> Result<ConnectorInstance, Error> {
-    list(caller)
+    caller.store.ok_or(Error::Unavailable)?;
+    one(caller, instance, None, rows::rows)
         .await?
         .into_iter()
         .find(|row| instance.matches(&row.connector, &row.source_id))
@@ -296,8 +404,8 @@ async fn editable<'a>(
         }
         (Some(_), _) => Err(Conflict::ReadOnly.into()),
         (None, _) => {
-            let listed = list(caller).await?;
-            let known = listed
+            let rows = one(caller, instance, Some(Vec::new()), rows::rows).await?;
+            let known = rows
                 .iter()
                 .any(|row| instance.matches(&row.connector, &row.source_id));
             Err(if known {

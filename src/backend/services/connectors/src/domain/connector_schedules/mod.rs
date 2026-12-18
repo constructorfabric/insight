@@ -146,6 +146,15 @@ pub(crate) async fn pauses(
     suspension::read_tenant(db, cluster, tenant).await
 }
 
+pub(crate) async fn instance_pauses(
+    db: &DatabaseConnection,
+    cluster: &Cluster,
+    tenant: Tenant,
+    instances: &[Instance],
+) -> Result<Pauses, Error> {
+    suspension::read_instances(db, cluster, tenant, instances).await
+}
+
 pub(crate) async fn get(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,

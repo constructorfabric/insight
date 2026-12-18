@@ -119,13 +119,18 @@ static LAST_FINISHED_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| {
+static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| configured_set_sql(""));
+
+static CONFIGURED_INSTANCES_SQL: LazyLock<String> =
+    LazyLock::new(|| configured_set_sql(" AND has(?, (connector, source_id))"));
+
+fn configured_set_sql(scope: &str) -> String {
     format!(
         "SELECT DISTINCT {INSTANCE_COLUMNS}, schedules, schedule_timezone, schedule_origin, schedule_suspended \
          FROM {TABLE} \
-         WHERE event = '{CONNECTOR_CONFIGURED}' AND tick_id = ?"
+         WHERE event = '{CONNECTOR_CONFIGURED}' AND tick_id = ?{scope}"
     )
-});
+}
 
 static RUN_RESULTS_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -332,6 +337,32 @@ pub(crate) async fn read_health(
         has_history,
         summaries,
     })
+}
+
+pub(crate) async fn read_configured(
+    tenant: Scoped<'_>,
+    instances: &[(&str, &str)],
+) -> Result<Vec<ConnectorSummary>, insight_clickhouse::Error> {
+    if instances.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sealed = match tenant
+        .unfiltered(&SEALED_TICK_SQL)
+        .fetch_optional::<SealedTickRow>()
+        .await
+    {
+        Ok(row) => row,
+        Err(error) if absent_ledger(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let query = sealed
+        .map(|tick| {
+            tenant
+                .query(&CONFIGURED_INSTANCES_SQL)
+                .map(|query| query.bind(tick.tick_id).bind(instances))
+        })
+        .transpose()?;
+    Ok(merge(Vec::new(), configured_set(query).await?))
 }
 
 async fn configured_set(
@@ -545,7 +576,7 @@ mod guards {
         include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
     const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
-    fn statements() -> [(&'static str, &'static str); 8] {
+    fn statements() -> [(&'static str, &'static str); 9] {
         [
             ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
             ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
@@ -553,6 +584,10 @@ mod guards {
             ("READ_INTERVAL_SQL", READ_INTERVAL_SQL.as_str()),
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
             ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
+            (
+                "CONFIGURED_INSTANCES_SQL",
+                CONFIGURED_INSTANCES_SQL.as_str(),
+            ),
             ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
             ("INSTANCE_HISTORY_SQL", INSTANCE_HISTORY_SQL.as_str()),
         ]
@@ -629,6 +664,10 @@ mod guards {
             ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
             ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
             ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
+            (
+                "CONFIGURED_INSTANCES_SQL",
+                CONFIGURED_INSTANCES_SQL.as_str(),
+            ),
             ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
             ("INSTANCE_HISTORY_SQL", INSTANCE_HISTORY_SQL.as_str()),
         ] {
@@ -885,8 +924,10 @@ mod guards {
 
     #[test]
     fn the_configured_set_is_bounded_by_its_tick_not_by_a_limit() {
-        let sql = normalised(&CONFIGURED_SET_SQL);
-        assert!(sql.contains("tick_id = ?"), "{sql}");
-        assert!(!sql.contains("limit "), "{sql}");
+        for sql in [&*CONFIGURED_SET_SQL, &*CONFIGURED_INSTANCES_SQL] {
+            let sql = normalised(sql);
+            assert!(sql.contains("tick_id = ?"), "{sql}");
+            assert!(!sql.contains("limit "), "{sql}");
+        }
     }
 }

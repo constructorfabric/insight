@@ -16,8 +16,8 @@ const CONTROLLER: &str = "workflows.argoproj.io/controller-instanceid";
 const COMPONENT_LABEL: &str = "app.kubernetes.io/component";
 const COMPONENT: &str = "connector-reconcile";
 pub(super) const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
-const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
-const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
+pub(super) const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
+pub(super) const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {
@@ -74,11 +74,20 @@ pub(crate) async fn start(
 pub(super) async fn instances_with_runs(
     cluster: &Cluster,
     tenant: Tenant,
+    of: Option<&Instance>,
 ) -> Result<Vec<Instance>, RunError> {
     let Some(api) = observer::workflow_api(cluster) else {
         return Ok(Vec::new());
     };
-    let selector = format!("{COMPONENT_LABEL}={COMPONENT},{TENANT_LABEL}={tenant}");
+    let tenant_runs = format!("{COMPONENT_LABEL}={COMPONENT},{TENANT_LABEL}={tenant}");
+    let selector = match of {
+        Some(instance) => format!(
+            "{tenant_runs},{CONNECTOR_LABEL}={},{SOURCE_ID_LABEL}={}",
+            instance.connector(),
+            instance.source_id()
+        ),
+        None => tenant_runs,
+    };
     let runs = cluster::list_tenant_metadata(&api, &selector, CALL_TIMEOUT).await?;
     Ok(runs
         .iter()

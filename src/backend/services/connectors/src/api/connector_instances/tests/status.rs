@@ -1,0 +1,373 @@
+use std::sync::Arc;
+
+use chrono::{TimeDelta, Utc};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::super::{instance_rows, instance_status};
+use super::{ADMIN_ROLE, Harness, PERSON, R, TENANT_A, TENANT_B, pause};
+use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_status::Decision;
+use crate::test_support::audited_caller;
+
+const CONFIGURED: (&str, &str) = ("connector.configured", "");
+const CHECK_FAILED: (&str, &str) = ("connector.check_failed", "The token expired.");
+const LIVE: bool = false;
+const SUSPENDED: bool = true;
+
+#[derive(Debug)]
+struct Seed {
+    tenant: Uuid,
+    connector: &'static str,
+    source_id: &'static str,
+    secret: bool,
+    result: Option<(&'static str, &'static str)>,
+    jobs: &'static [(&'static str, bool)],
+    finished: &'static [(&'static str, &'static str)],
+}
+
+impl Seed {
+    const fn of(connector: &'static str, source_id: &'static str) -> Self {
+        Self {
+            tenant: TENANT_A,
+            connector,
+            source_id,
+            secret: true,
+            result: Some(CONFIGURED),
+            jobs: &[],
+            finished: &[],
+        }
+    }
+}
+
+fn seeds() -> [Seed; 11] {
+    [
+        Seed {
+            result: None,
+            ..Seed::of("github", "checking")
+        },
+        Seed {
+            jobs: &[("github", LIVE)],
+            ..Seed::of("github", "working")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            jobs: &[("github", LIVE)],
+            ..Seed::of("github", "check-failed")
+        },
+        Seed {
+            jobs: &[("github", LIVE)],
+            ..Seed::of("github", "paused-admin")
+        },
+        Seed {
+            jobs: &[("github", SUSPENDED)],
+            ..Seed::of("github", "paused-operator")
+        },
+        Seed {
+            jobs: &[("github", LIVE)],
+            ..Seed::of("github", "paused-upgrade")
+        },
+        Seed {
+            result: Some(CHECK_FAILED),
+            jobs: &[("github", SUSPENDED)],
+            ..Seed::of("github", "unapplied")
+        },
+        Seed::of("github", "no-job"),
+        Seed {
+            jobs: &[("zoom", LIVE), ("zoom-joined", LIVE)],
+            finished: &[("zoom", "succeeded"), ("zoom-joined", "failed")],
+            ..Seed::of("zoom", "main")
+        },
+        Seed {
+            secret: false,
+            result: None,
+            jobs: &[("gitlab", LIVE)],
+            ..Seed::of("gitlab", "operated")
+        },
+        Seed {
+            tenant: TENANT_B,
+            result: Some(CHECK_FAILED),
+            jobs: &[("github", SUSPENDED)],
+            ..Seed::of("github", "working")
+        },
+    ]
+}
+
+async fn seeded() -> Result<Harness, Box<dyn std::error::Error>> {
+    let pauses = vec![
+        pause(Some("paused-admin"), true, false),
+        pause(Some("paused-upgrade"), false, true),
+        pause(None, false, false),
+    ];
+    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    let saved_at = Utc::now() - TimeDelta::minutes(5);
+    for seed in seeds() {
+        let tenant = seed.tenant.to_string();
+        let revision = if seed.secret {
+            put_secret(&harness, &seed, saved_at).await
+        } else {
+            let mut configured = harness.configured.lock().map_err(|_| "ledger")?;
+            configured.push([seed.connector, &tenant, seed.source_id].map(str::to_owned));
+            None
+        };
+        {
+            let mut recorded = harness.recorded.lock().map_err(|_| "ledger")?;
+            if let (Some((event, reason)), Some(revision)) = (seed.result, &revision) {
+                let row = [
+                    seed.connector,
+                    &tenant,
+                    seed.source_id,
+                    revision,
+                    event,
+                    reason,
+                ];
+                recorded.results.push(row.map(str::to_owned));
+            }
+            for (connector, status) in seed.finished {
+                let row = [*connector, &tenant, seed.source_id, *status];
+                recorded.finished.push(row.map(str::to_owned));
+            }
+        }
+        for (connector, suspended) in seed.jobs {
+            let job = cron_workflow(&seed, connector, *suspended)?;
+            harness.stub.put_cron_workflow(job).await;
+        }
+    }
+    Ok(harness)
+}
+
+async fn put_secret(
+    harness: &Harness,
+    seed: &Seed,
+    saved_at: chrono::DateTime<Utc>,
+) -> Option<String> {
+    let name = format!("insight-c-{}-{}", seed.tenant, seed.source_id);
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": name,
+                "creationTimestamp": saved_at.to_rfc3339(),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": seed.tenant.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api",
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": seed.connector,
+                    "insight.cyberfabric.com/source-id": seed.source_id,
+                    "insight.cyberfabric.com/updated-at": saved_at.to_rfc3339(),
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    harness
+        .stub
+        .secrets()
+        .await
+        .iter()
+        .find(|secret| secret["metadata"]["name"] == name)
+        .and_then(|secret| secret["metadata"]["resourceVersion"].as_str())
+        .map(str::to_owned)
+}
+
+fn cron_workflow(
+    seed: &Seed,
+    connector: &str,
+    suspended: bool,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let tenant = Tenant::parse(seed.tenant).ok_or("tenant")?;
+    let instance = Instance::parse(connector, seed.source_id)?;
+    Ok(json!({
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+        "metadata": {
+            "name": instance.workflow_name(tenant)?,
+            "labels": {
+                "app.kubernetes.io/component": "connector-sync",
+                "insight.cyberfabric.com/tenant": seed.tenant.to_string(),
+                "insight.cyberfabric.com/connector": connector,
+                "insight.cyberfabric.com/source-id": seed.source_id,
+            }
+        },
+        "spec": {"schedules": ["0 5 * * *"], "suspend": suspended}
+    }))
+}
+
+async fn single(harness: &Harness, instance: &Instance) -> Result<Option<Decision>, String> {
+    let ctx = audited_caller(TENANT_A, PERSON, None).map_err(|error| error.to_string())?;
+    let store = harness.store.as_deref();
+    instance_status(&harness.state, &harness.catalog, store, &ctx, instance)
+        .await
+        .map_err(|error| format!("{error:?}"))
+}
+
+async fn listed(harness: &Harness, instance: &Instance) -> Result<Option<Decision>, String> {
+    let ctx = audited_caller(TENANT_A, PERSON, None).map_err(|error| error.to_string())?;
+    let store = harness.store.as_deref();
+    let rows = instance_rows(&harness.state, &harness.catalog, store, &ctx)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(rows
+        .into_iter()
+        .find(|row| instance.matches(&row.connector, &row.source_id))
+        .map(|row| row.decision))
+}
+
+fn shown(decision: Option<&Decision>) -> Value {
+    decision.map_or(
+        Value::Null,
+        |decision| json!({"status": decision.status, "actions": decision.actions}),
+    )
+}
+
+fn pause_reads(harness: &mut Harness) -> Result<String, &'static str> {
+    let state = Arc::get_mut(&mut harness.state).ok_or("the state is shared")?;
+    let log = std::mem::take(&mut state.db).into_transaction_log();
+    Ok(format!("{log:?}"))
+}
+
+#[tokio::test]
+async fn the_status_of_one_instance_is_the_status_the_list_gives_it() -> R {
+    let harness = seeded().await?;
+
+    for (connector, source_id, state, actions) in [
+        ("github", "checking", "checking", json!([])),
+        ("github", "working", "working", json!(["sync_now", "pause"])),
+        ("github", "check-failed", "failing", json!(["pause"])),
+        ("github", "paused-admin", "paused", json!(["resume"])),
+        ("github", "paused-operator", "paused", json!(["pause"])),
+        ("github", "paused-upgrade", "paused", json!(["pause"])),
+        ("github", "unapplied", "failing", json!(["pause"])),
+        ("github", "no-job", "working", json!([])),
+        ("zoom", "main", "failing", json!(["sync_now", "pause"])),
+        (
+            "zoom-joined",
+            "main",
+            "failing",
+            json!(["sync_now", "pause"]),
+        ),
+        (
+            "gitlab",
+            "operated",
+            "working",
+            json!(["sync_now", "pause"]),
+        ),
+    ] {
+        let instance = Instance::parse(connector, source_id)?;
+
+        let one = single(&harness, &instance).await?;
+        let all = listed(&harness, &instance).await?;
+
+        let case = format!("{connector}/{source_id}");
+        let one = shown(one.as_ref());
+        assert_eq!(one, shown(all.as_ref()), "{case}");
+        assert_eq!(one["status"]["state"], state, "{case}: {one}");
+        assert_eq!(one["actions"], actions, "{case}: {one}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_status_of_one_instance_reads_only_that_instance_and_its_bundled_connectors() -> R {
+    let mut harness = seeded().await?;
+    let instance = Instance::parse("zoom-joined", "main")?;
+    let seen_lists = harness.stub.list_calls().await.len();
+    let seen_queries = harness.recorded.lock().map_err(|_| "ledger")?.queries.len();
+
+    let decision = single(&harness, &instance).await?;
+
+    assert!(decision.is_some());
+    let calls = harness.stub.list_calls().await.split_off(seen_lists);
+    let asked: Vec<(&str, &str, Option<&str>)> = calls
+        .iter()
+        .map(|call| {
+            (
+                call.resource,
+                call.selector.as_str(),
+                call.fields.as_deref(),
+            )
+        })
+        .collect();
+    let secrets =
+        format!("app.kubernetes.io/part-of=insight,insight.cyberfabric.com/tenant={TENANT_A}");
+    let name = format!("metadata.name=insight-c-{TENANT_A}-main");
+    let runs = format!(
+        "app.kubernetes.io/component=connector-reconcile,insight.cyberfabric.com/tenant={TENANT_A},\
+         insight.cyberfabric.com/connector=zoom,insight.cyberfabric.com/source-id=main"
+    );
+    let jobs = format!(
+        "app.kubernetes.io/component=connector-sync,insight.cyberfabric.com/tenant={TENANT_A},\
+         insight.cyberfabric.com/source-id=main,insight.cyberfabric.com/connector in (zoom,zoom-joined)"
+    );
+    let expected = [
+        ("secrets", secrets.as_str(), Some(name.as_str())),
+        ("workflows", runs.as_str(), None),
+        ("cronworkflows", jobs.as_str(), None),
+    ];
+    for call in &expected {
+        assert!(asked.contains(call), "{call:?} not in {asked:?}");
+    }
+    assert_eq!(asked.len(), expected.len(), "{asked:?}");
+
+    let queries = harness
+        .recorded
+        .lock()
+        .map_err(|_| "ledger")?
+        .queries
+        .split_off(seen_queries);
+    for marker in ["schedule_suspended", "finished_status"] {
+        let query = queries
+            .iter()
+            .find(|query| query.contains(marker))
+            .ok_or(marker)?;
+        assert!(
+            query.contains("[('zoom','main'),('zoom-joined','main')]"),
+            "{query}"
+        );
+    }
+    let others = [
+        "'checking'",
+        "'working'",
+        "'no-job'",
+        "'operated'",
+        "'github'",
+    ];
+    for query in &queries {
+        assert!(!others.iter().any(|other| query.contains(other)), "{query}");
+    }
+
+    let pauses = pause_reads(&mut harness)?;
+    assert!(pauses.contains("\"zoom-joined\""), "{pauses}");
+    assert!(!pauses.contains("\"working\""), "{pauses}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_status_of_one_instance_never_reads_the_same_instance_of_another_tenant() -> R {
+    let harness = seeded().await?;
+    let instance = Instance::parse("github", "working")?;
+    let foreign_secret = format!("insight-c-{TENANT_B}-working");
+    let foreign_job = instance.workflow_name(Tenant::parse(TENANT_B).ok_or("tenant")?)?;
+    let seen = harness.stub.list_calls().await.len();
+
+    let decision = single(&harness, &instance).await?;
+
+    let one = shown(decision.as_ref());
+    assert_eq!(one["status"], json!({"state": "working"}), "{one}");
+    let calls = harness.stub.list_calls().await.split_off(seen);
+    let served: Vec<&str> = calls
+        .iter()
+        .flat_map(|call| &call.served)
+        .map(String::as_str)
+        .collect();
+    assert!(!served.contains(&foreign_secret.as_str()), "{served:?}");
+    assert!(!served.contains(&foreign_job.as_str()), "{served:?}");
+    let tenant = TENANT_A.to_string();
+    assert!(
+        calls.iter().all(|call| call.selector.contains(&tenant)),
+        "{calls:?}"
+    );
+    Ok(())
+}

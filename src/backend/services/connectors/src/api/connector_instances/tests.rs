@@ -39,10 +39,19 @@ const ABSENT_LEDGER: &str =
 const MOCKED_CLICKHOUSE: &str = "http://mocked.clickhouse.test";
 
 type Configured = Arc<std::sync::Mutex<Vec<[String; 3]>>>;
+type Recorded = Arc<std::sync::Mutex<LedgerRows>>;
+
+#[derive(Debug, Default)]
+struct LedgerRows {
+    results: Vec<[String; 6]>,
+    finished: Vec<[String; 4]>,
+    queries: Vec<String>,
+}
 
 struct Harness {
     stub: InstanceStub,
     configured: Configured,
+    recorded: Recorded,
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
     store: Store,
@@ -77,11 +86,12 @@ impl Harness {
             let _ = axum::serve(listener, upstream).await;
         });
         let configured = Configured::default();
+        let recorded = Recorded::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let ledger_url = format!("{MOCKED_CLICKHOUSE}:{}", listener.local_addr()?.port());
         let ledger = Router::new()
             .fallback(any(ledger))
-            .with_state(Arc::clone(&configured));
+            .with_state((Arc::clone(&configured), Arc::clone(&recorded)));
         let ledger = tokio::spawn(async move {
             let _ = axum::serve(listener, ledger).await;
         });
@@ -103,6 +113,7 @@ impl Harness {
         Ok(Self {
             stub,
             configured,
+            recorded,
             state,
             catalog: Arc::new(load(false)?),
             store,
@@ -178,15 +189,27 @@ fn put_string(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(value.as_bytes());
 }
 
-async fn ledger(State(configured): State<Configured>, sql: Bytes) -> Response {
+async fn ledger(
+    State((configured, recorded)): State<(Configured, Recorded)>,
+    uri: axum::http::Uri,
+    sql: Bytes,
+) -> Response {
     let instances = configured
         .lock()
         .map(|instances| instances.clone())
         .unwrap_or_default();
+    let sql = String::from_utf8_lossy(&sql).into_owned();
+    let scope = uri.query().unwrap_or_default();
+    let Ok(mut recorded) = recorded.lock() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    recorded.queries.push(sql.clone());
     if instances.is_empty() {
         return (StatusCode::NOT_FOUND, ABSENT_LEDGER).into_response();
     }
-    let sql = String::from_utf8_lossy(&sql);
+    let bound = |connector: &str, source_id: &str| {
+        !sql.contains("has(") || sql.contains(&format!("('{connector}','{source_id}')"))
+    };
     let mut rows = Vec::new();
     if sql.contains("AS sealed_at") {
         put_string(&mut rows, "example-tick");
@@ -194,7 +217,10 @@ async fn ledger(State(configured): State<Configured>, sql: Bytes) -> Response {
     } else if sql.contains("AS interval_ms") {
         rows.extend_from_slice(&[0; 16]);
     } else if sql.contains("schedule_suspended") {
-        for instance in &instances {
+        let shown = instances.iter().filter(|[connector, tenant, source_id]| {
+            scope.contains(tenant.as_str()) && bound(connector, source_id)
+        });
+        for instance in shown {
             for column in instance {
                 put_string(&mut rows, column);
             }
@@ -202,6 +228,21 @@ async fn ledger(State(configured): State<Configured>, sql: Bytes) -> Response {
             put_string(&mut rows, "");
             put_string(&mut rows, "");
             rows.push(0);
+        }
+    } else if sql.contains("result_event") {
+        let shown = recorded.results.iter().filter(|row| {
+            scope.contains(row[1].as_str()) && sql.contains(&format!("'{}'", row[3]))
+        });
+        for column in shown.flatten() {
+            put_string(&mut rows, column);
+        }
+    } else if sql.contains("finished_status") {
+        let shown = recorded
+            .finished
+            .iter()
+            .filter(|row| scope.contains(row[1].as_str()) && bound(&row[0], &row[2]));
+        for column in shown.flatten() {
+            put_string(&mut rows, column);
         }
     }
     rows.into_response()
@@ -2026,3 +2067,5 @@ async fn a_bundled_connector_checks_while_the_check_of_its_main_waits() -> R {
     );
     Ok(())
 }
+
+mod status;

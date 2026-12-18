@@ -108,6 +108,36 @@ pub(crate) async fn read_tenant(
     cluster: &Cluster,
     tenant: Tenant,
 ) -> Result<Pauses, Error> {
+    read_pauses(db, cluster, tenant, "", Vec::new()).await
+}
+
+pub(crate) async fn read_instances(
+    db: &DatabaseConnection,
+    cluster: &Cluster,
+    tenant: Tenant,
+    instances: &[Instance],
+) -> Result<Pauses, Error> {
+    let scope = instances
+        .iter()
+        .map(|_| "(connector = ? AND source_id = ?)")
+        .chain(std::iter::once("FALSE"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let values = instances
+        .iter()
+        .flat_map(|instance| [instance.connector(), instance.source_id()])
+        .map(Into::into)
+        .collect();
+    read_pauses(db, cluster, tenant, &format!(" AND ({scope})"), values).await
+}
+
+async fn read_pauses(
+    db: &DatabaseConnection,
+    cluster: &Cluster,
+    tenant: Tenant,
+    scope: &str,
+    values: Vec<sea_orm::Value>,
+) -> Result<Pauses, Error> {
     // INVARIANT: the row with no instance answers for every instance that has no suspension row.
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
@@ -121,11 +151,11 @@ pub(crate) async fn read_tenant(
                  LEFT JOIN connector_cutover_pause p ON p.id = scope.id
                  LEFT JOIN (
                      SELECT connector, source_id, manual_paused, legacy_paused, catalog_generation
-                     FROM connector_suspensions WHERE insight_tenant_id = ?
+                     FROM connector_suspensions WHERE insight_tenant_id = ?{scope}
                      UNION ALL SELECT NULL, NULL, NULL, NULL, NULL
                  ) AS s ON TRUE"
             ),
-            [tenant.id().into()],
+            std::iter::once(tenant.id().into()).chain(values),
         ))
         .await?;
     let suspended_tenant = cluster.suspended_tenants.contains(&tenant.id());

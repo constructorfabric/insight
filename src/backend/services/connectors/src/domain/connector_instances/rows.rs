@@ -223,6 +223,22 @@ pub(crate) fn sync_parts<'a>(
         .collect()
 }
 
+pub(crate) fn main_instance(catalog: &ConnectorCatalog, instance: &Instance) -> Instance {
+    catalog
+        .main_of(instance.connector())
+        .and_then(|main| Instance::parse(&main.name, instance.source_id()).ok())
+        .unwrap_or_else(|| instance.clone())
+}
+
+pub(crate) fn members(catalog: &ConnectorCatalog, main: &Instance) -> Vec<Instance> {
+    let bundled = catalog
+        .entry(main.connector())
+        .into_iter()
+        .flat_map(|entry| &entry.bundled_connectors)
+        .filter_map(|bundled| Instance::parse(&bundled.name, main.source_id()).ok());
+    std::iter::once(main.clone()).chain(bundled).collect()
+}
+
 fn parts<'a>(
     catalog: &'a ConnectorCatalog,
     tenant_id: &str,
