@@ -62,6 +62,23 @@ function renderPage() {
 
 const rowOf = (name: RegExp) => screen.findByRole("row", { name });
 
+async function expectPausedCell(name: RegExp, cause: string) {
+  const cell = within(await rowOf(name)).getAllByRole("cell")[3];
+  expect(cell).toHaveTextContent(/^Paused$/);
+  const trigger = within(cell)
+    .getByText("Paused")
+    .closest<HTMLElement>("[tabindex]")!;
+  await act(async () => {
+    trigger.focus();
+  });
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(cause);
+  expect(trigger).toHaveAccessibleDescription(cause);
+  await act(async () => {
+    trigger.blur();
+  });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+}
+
 async function menuOf(user: UserEvent, name: RegExp) {
   await user.click(
     within(await rowOf(name)).getByRole("button", { name: /More actions/ })
@@ -129,12 +146,10 @@ describe("the connector list", () => {
       within(await rowOf(/Jira\s*Example Shared/)).getByText("Working")
     ).toBeInTheDocument();
     const operatorPaused = await rowOf(/Jira\s*Example Ops/);
-    expect(within(operatorPaused).getByText("Paused")).toBeInTheDocument();
-    expect(
-      within(operatorPaused).getByText(
-        "Paused by your operator. Ask them to resume it."
-      )
-    ).toBeInTheDocument();
+    await expectPausedCell(
+      /Jira\s*Example Ops/,
+      "Paused by your operator. Ask them to resume it."
+    );
     expect(
       within(operatorPaused).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
@@ -244,10 +259,9 @@ describe("the connector list", () => {
     );
     const row = /GitHub\s*Example Corp/;
     await waitFor(async () =>
-      expect(
-        within(await rowOf(row)).getByText("Paused by an admin.")
-      ).toBeInTheDocument()
+      expect(within(await rowOf(row)).getByText("Paused")).toBeInTheDocument()
     );
+    await expectPausedCell(row, "Paused by an admin.");
     expect(
       within(await menuOf(user, row)).getByRole("menuitem", {
         name: "Resume schedule",
@@ -266,10 +280,12 @@ describe("the connector list", () => {
     );
 
     await waitFor(async () =>
-      expect(
-        within(await rowOf(row)).getByText("Paused by an admin.")
-      ).toBeInTheDocument()
+      expect(within(await rowOf(row)).getByText("Paused")).toBeInTheDocument()
     );
+    await expectPausedCell(row, "Paused by an admin.");
+    expect(
+      document.querySelector("[data-slot=connector-schedule-pane]")
+    ).toHaveTextContent("Paused by an admin.");
     expect(
       within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
     ).not.toBeInTheDocument();
