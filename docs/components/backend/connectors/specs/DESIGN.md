@@ -675,7 +675,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   logs a warning that names the list and the tenant. The list then shows its rows without the signals
   of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
   instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
-  without a CronWorkflow, so no row has schedule actions. A failed Secret list, ClickHouse read or
+  without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
+  list, and a sync now answers 409. A failed Secret list, ClickHouse read or
   pause read still answers 503. The health rows and the schedule answer then have no status, and
   the service logs a warning. A sync now without a status answers 503. A resume reads only the
   admin pause.
