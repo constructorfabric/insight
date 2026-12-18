@@ -24,8 +24,8 @@ Ask the user (skip questions where context already provides the answer):
 
 1. Fetch API documentation via WebFetch
 2. Identify: endpoints, auth flow, pagination pattern, rate limits
-3. Identify: available fields per stream, primary keys, cursor fields
-4. Summarize findings for user confirmation
+3. Identify: available fields per stream, primary keys, cursor fields, and how a later sync finds what changed in each stream, for example an updated-since filter, a sort by update time or a changelog. A stream with no such way re-reads everything on every sync.
+4. Summarize findings for user confirmation, naming each stream that re-reads everything
 
 ## Phase 3: Create Package
 
@@ -992,6 +992,8 @@ cp "$CONN/configured_catalog.json.bak" "$CONN/configured_catalog.json"
 rm "$CONN/configured_catalog.json.bak"
 ```
 
+A CDK connector runs the same loop through the executable its `pyproject.toml` names under `[project.scripts]`: `uv run --project "$CONN" <executable> read --config <file> --catalog <file> --state <file>` replaces `source.sh read`. The config file holds what `source.sh` builds from the Secret and the tenant file, with each value of the JSON type `spec.json` declares. The catalog comes from `uv run --project "$CONN" <executable> discover --config <file>`, wrapped the way `generate-catalog.sh` wraps it.
+
 Acceptance criteria for each stream:
 - [ ] First-read record count > 0 (unless source genuinely has no data — rare).
 - [ ] Error count = 0 in both runs (any `ERROR` / `FATAL` log message is a runtime bug — fix before deploy).
@@ -1000,6 +1002,7 @@ Acceptance criteria for each stream:
 - [ ] For substreams, parent records are enumerated first and child records reference valid parent ids (use the parent's stable internal id field — e.g. `youtrack_id` from `record['id']` — for routing, NOT a nullable `record.get('idReadable')`-style field, since YouTrack/Jira can return `null` for human-readable IDs in some payloads).
 - [ ] Every `SubstreamPartitionRouter` parent requests a minimal field set; during a substream's `read`, the parent's SQLite requests-cache stays in the KB range (a cache growing to tens/hundreds of MB means a heavy parent — restructure before deploy, see MUST NOT list above).
 - [ ] For incremental streams, the **resume read** (second run, with the captured STATE persisted in `state.json`) returns a strict subset of the first-read records — usually zero. If the resume read returns the same count as the first read, the cursor is not advancing and the manifest is broken.
+- [ ] Some streams read the whole source on every sync, whatever their resume read returns: a full-refresh stream, and an incremental one whose requests carry no change filter. Give such a stream a cursor and a change filter when reading only changes keeps its meaning; a census that finds deleted records has to read everything. Otherwise the README's Streams section names the stream, gives the reason, and states what one sync costs in requests and records for a source of a size it names, such as 1,000 issues.
 
 If any stream fails, do NOT deploy. Fix the manifest and re-run both `validate-strict` and the per-stream `read`.
 
