@@ -604,19 +604,47 @@ describe("adding and changing a connector", () => {
     );
   });
 
-  it("shows a failed change as Failing, not Paused, and offers Pause, not Resume", async () => {
-    const user = fakeTimers();
-    renderPage();
-    const row = /GitHub\s*Example Corp/;
+  async function saveRefusedToken(user: UserEvent, row: RegExp) {
     const form = await openForm(user, row, "GitHub · Example Corp");
     await user.click(within(form).getByRole("button", { name: "Replace" }));
     await user.type(within(form).getByLabelText(/GitHub Token/), "bad-token");
     await user.click(within(form).getByRole("button", { name: "Save" }));
     await settleChecks();
-
     await waitFor(async () =>
       expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument()
     );
+  }
+
+  async function expectPaneFailing(user: UserEvent, row: RegExp) {
+    await user.click(await rowOf(row));
+    const pane = await waitFor(() => {
+      const status = document.querySelector<HTMLElement>(
+        "[data-slot=schedule-header-status]"
+      );
+      expect(status).toHaveTextContent(/^Failing$/);
+      return status!.closest<HTMLElement>(
+        "[data-slot=connector-schedule-pane]"
+      )!;
+    });
+    const trigger = within(pane)
+      .getByText("Failing")
+      .closest<HTMLElement>("[tabindex]")!;
+    await act(async () => {
+      trigger.focus();
+    });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "GitHub refused the credentials."
+    );
+    expect(pane).not.toHaveTextContent(/Paused|waiting/i);
+    return pane;
+  }
+
+  it("shows a failed change as Failing in the row and the pane, and offers Pause", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const row = /GitHub\s*Example Corp/;
+    await saveRefusedToken(user, row);
+
     await waitFor(async () =>
       expect(
         within(await rowOf(row)).getAllByRole("cell")[2]
@@ -631,11 +659,38 @@ describe("adding and changing a connector", () => {
     ).toEqual(["Edit", "Pause schedule", "Remove"]);
     await user.keyboard("{Escape}");
 
-    await user.click(await rowOf(row));
-    expect(await screen.findByText("Waiting for the check")).toBeVisible();
+    const pane = await expectPaneFailing(user, row);
     expect(
-      document.querySelector("[data-slot=connector-schedule-pane]")
-    ).not.toHaveTextContent(/Paused|Resume/);
+      within(pane).getByRole("button", { name: "Pause schedule" })
+    ).toBeInTheDocument();
+  });
+
+  it("shows an admin pause whose new settings fail as Failing with the reason, and offers Resume", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const row = /GitHub\s*Example Corp/;
+    await user.click(
+      within(await menuOf(user, row)).getByRole("menuitem", {
+        name: "Pause schedule",
+      })
+    );
+    await waitFor(async () =>
+      expect(within(await rowOf(row)).getByText("Paused")).toBeInTheDocument()
+    );
+
+    await saveRefusedToken(user, row);
+
+    expect((await rowOf(row)).querySelector('[title="Paused"]')).toBeNull();
+    expect(
+      within(await menuOf(user, row))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent)
+    ).toEqual(["Edit", "Resume schedule", "Remove"]);
+    await user.keyboard("{Escape}");
+    const pane = await expectPaneFailing(user, row);
+    expect(
+      within(pane).getByRole("button", { name: "Resume schedule" })
+    ).toBeInTheDocument();
   });
 
   it("offers Edit in place of Sync now on a row that fails and cannot sync", async () => {

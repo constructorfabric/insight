@@ -230,6 +230,7 @@ export function ConnectorSchedulePane({
       {editing && schedule && query.data ? (
         <ConnectorScheduleEditor
           read={query.data}
+          status={row.status}
           save={save}
           reload={reload}
           onClose={close}
@@ -238,7 +239,7 @@ export function ConnectorSchedulePane({
         <div className="min-w-0 space-y-2 [overflow-wrap:anywhere] whitespace-normal">
           <ConnectorScheduleHeader
             schedule={schedule}
-            paused={paused !== null}
+            status={row.status}
             loading={query.isPending && !schedule && row.source_id != null}
           >
             {schedule && (

@@ -264,21 +264,19 @@ it("keeps the current attention mark when the cached instance revision is older"
   );
 });
 
-it("explains Paused while the collapsed row's schedule details load", async () => {
-  mocks.summaryStatus = "paused";
-  render(<ConnectorHealthPane />, { wrapper: AppTooltips });
-  const chip = screen.getByRole("img", { name: "Paused" });
-  await userEvent.hover(chip);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Paused. Schedule details are loading."
-  );
-});
+it.each([false, true])(
+  "shows no mark beside Next sync for a paused schedule, error %s",
+  (scheduleError) => {
+    mocks.summaryStatus = "paused";
+    mocks.scheduleError = scheduleError;
+    render(<ConnectorHealthPane />, { wrapper: AppTooltips });
+    expect(screen.queryByRole("img", { name: "Paused" })).toBeNull();
+  }
+);
 
 it.each([
   ["pending", "Pending", false],
   ["pending", "Pending", true],
-  ["paused", "Paused", false],
-  ["paused", "Paused", true],
 ] as const)(
   "explains %s when schedule details fail to load: label %s, cached %s",
   async (status, label, cached) => {

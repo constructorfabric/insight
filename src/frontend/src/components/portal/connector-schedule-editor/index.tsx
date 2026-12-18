@@ -3,7 +3,10 @@ import i18n from "@/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ConnectorsApiError } from "@/api/connectors-client";
-import type { ScheduleRead } from "@/api/connector-health-client";
+import type {
+  InstanceStatus,
+  ScheduleRead,
+} from "@/api/connector-health-client";
 import { CronRows } from "./crons";
 import { MinuteField } from "./minute";
 import { TimeSelect } from "./time";
@@ -38,6 +41,7 @@ import {
 
 interface Props {
   read: ScheduleRead;
+  status?: InstanceStatus | null;
   save: (etag: string, crons: string[] | null) => Promise<ScheduleRead>;
   reload: () => Promise<ScheduleRead>;
   onClose: () => void;
@@ -62,6 +66,7 @@ function storedCrons(read: ScheduleRead): string[] {
 
 export function ConnectorScheduleEditor({
   read,
+  status,
   save,
   reload,
   onClose,
@@ -239,7 +244,7 @@ export function ConnectorScheduleEditor({
         }
       }}
     >
-      <ConnectorScheduleHeader schedule={current.schedule} />
+      <ConnectorScheduleHeader schedule={current.schedule} status={status} />
       {message && (
         <Alert role="alert" data-refusal tabIndex={-1} variant="destructive">
           {message}

@@ -3,13 +3,11 @@ import i18n from "@/i18n";
 import type {
   ConnectorSchedule,
   InheritedSchedule,
+  InstanceStatus,
   ScheduleRequestState,
 } from "@/api/connector-health-client";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
-import {
-  awaitsCheck,
-  scheduleStatusView,
-} from "@/lib/portal/connector-schedule-status";
+import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
 import {
   deploymentScheduleAvailability,
   inheritedScheduleSentence,
@@ -110,7 +108,8 @@ function pendingTooltip(
 
 export function scheduleTooltip(
   schedule: ConnectorSchedule | ScheduleRequestState | undefined,
-  person = i18n.t("connectors.schedule.another_admin")
+  person = i18n.t("connectors.schedule.another_admin"),
+  instance?: InstanceStatus | null
 ): ScheduleTooltipContent {
   const notLoaded = i18n.t("connectors.schedule.not_loaded");
   if (!schedule) return { status: notLoaded, rows: [] };
@@ -142,12 +141,13 @@ export function scheduleTooltip(
     : [];
   switch (schedule.status) {
     case "paused":
+      if (!instance || instance.state === "paused")
+        return {
+          status: i18n.t("connectors.schedule.paused_detail"),
+          rows: [],
+        };
       return {
-        status: i18n.t(
-          awaitsCheck(schedule.status, schedule.instance_status)
-            ? "connectors.schedule.awaiting_check_detail"
-            : "connectors.schedule.paused_detail"
-        ),
+        status: instance.state === "failing" ? instance.reason : undefined,
         rows: [],
       };
     case "inherited":
