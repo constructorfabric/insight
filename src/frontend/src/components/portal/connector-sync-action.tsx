@@ -1,9 +1,4 @@
-import {
-  Button,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@gears-frontx/ui-kit";
+import { Button } from "@gears-frontx/ui-kit";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -32,14 +27,9 @@ export function ConnectorSyncAction({
     mutation.isPending ||
     mutation.awaitingObservation ||
     activeRun?.status === "cancelling";
-  const reason =
-    activeRun || row.actions?.includes("sync_now")
-      ? null
-      : row.status?.state === "paused"
-        ? t("connectors.actions.resume_to_start")
-        : t("connectors.actions.unavailable");
+  const startable = row.actions?.includes("sync_now") === true;
 
-  if (!row.source_id || (!row.actions && !activeRun)) return null;
+  if (!row.source_id || (!activeRun && !startable)) return null;
 
   const label = t(
     mutation.awaitingObservation
@@ -54,7 +44,7 @@ export function ConnectorSyncAction({
       ? activeRun?.sync_id !== approval.runId ||
         (activeRun.execution_started_at ?? activeRun.started_at) !==
           approval.executionStartedAt
-      : activeRun !== null || reason !== null;
+      : activeRun !== null || !startable;
 
   const button = (
     <Button
@@ -63,7 +53,7 @@ export function ConnectorSyncAction({
       variant="outline"
       className={cn("w-24", activeRun && !waiting && "text-destructive")}
       aria-busy={waiting}
-      disabled={waiting || reason !== null}
+      disabled={waiting}
       onClick={() => {
         mutation.reset();
         setApproval(
@@ -84,18 +74,7 @@ export function ConnectorSyncAction({
 
   return (
     <>
-      {reason ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={<span tabIndex={0} className="inline-flex" />}
-          >
-            {button}
-          </TooltipTrigger>
-          <TooltipContent>{reason}</TooltipContent>
-        </Tooltip>
-      ) : (
-        button
-      )}
+      {button}
       <ConfirmDialog
         open={approval !== null}
         onOpenChange={(open) => {

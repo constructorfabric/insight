@@ -59,22 +59,20 @@ describe("connector sync actions", () => {
     );
   });
 
-  it("disables start when the schedule is paused", () => {
-    render(<ConnectorSyncAction row={paused} />, { wrapper: AppTooltips });
+  it.each([
+    { rule: "paused", listed: paused },
+    {
+      rule: "checking",
+      listed: { ...row, status: { state: "checking" }, actions: ["pause"] },
+    },
+  ] satisfies { rule: string; listed: ConnectorHealth }[])(
+    "offers no start while the service does not list sync now ($rule)",
+    ({ listed }) => {
+      render(<ConnectorSyncAction row={listed} />, { wrapper: AppTooltips });
 
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
-  });
-
-  it("disables start when the service does not list sync now", () => {
-    const checking: ConnectorHealth = {
-      ...row,
-      status: { state: "checking" },
-      actions: ["pause"],
-    };
-    render(<ConnectorSyncAction row={checking} />, { wrapper: AppTooltips });
-
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
-  });
+      expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    }
+  );
 
   it("cancels the visible active run even when the schedule is paused", async () => {
     render(<ConnectorSyncAction row={paused} run={active} />, {

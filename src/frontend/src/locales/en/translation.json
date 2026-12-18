@@ -1129,8 +1129,6 @@
       "start_description": "Start a sync outside the schedule for {{connector}} / {{source}}.",
       "cancel_description": "Stop the current sync for {{connector}} / {{source}}.",
       "changed": "The connection or run state changed. Close this dialog and check the row.",
-      "resume_to_start": "Resume the schedule to start a sync.",
-      "unavailable": "This connection is unavailable for sync.",
       "start_failed": "Could not start the sync.",
       "cancel_failed": "Could not cancel the sync."
     },
