@@ -469,7 +469,7 @@ redpanda:
 # producer applies them when it creates the topic. A change does not alter a
 # topic that exists: use `rpk topic alter-config` for that.
 audit:
-  topicRetentionMs: 86400000 # 1 day. No consumer reads the topic yet. 0 = cluster default.
+  topicRetentionMs: 604800000 # 7 days: the topic is the only copy of the events until an audit store exists. 0 = cluster default.
   topicReplicationFactor: 1
 # ═══════════════════════════════════════════════════════════════════════════
 #  APPLICATION SERVICES (mandatory — no deploy-flag)

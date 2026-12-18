@@ -125,7 +125,7 @@ CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_r
 # see AUTHENTICATOR_IDENTITY_URL below.
 IDENTITY_URL=$(yq -r '.identityUrl // ""' "$VALUES")
 AUDIT_BROKERS=$(yq -r '.redpanda.brokers // ""' "$VALUES")
-AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 86400000' "$VALUES")
+AUDIT_RETENTION_MS=$(yq -r '.audit.topicRetentionMs // 604800000' "$VALUES")
 AUDIT_REPLICATION_FACTOR=$(yq -r '.audit.topicReplicationFactor // 1' "$VALUES")
 [ -n "$IDENTITY_URL" ] && [ "$IDENTITY_URL" != "null" ] || IDENTITY_URL="http://${RELEASE}-identity-resolution:8082"
 ANALYTICS_URL="http://${RELEASE}-analytics:8081"
