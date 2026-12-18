@@ -316,6 +316,44 @@ async fn a_secret_of_another_tenant_is_neither_listed_nor_read() -> R {
 }
 
 #[tokio::test]
+async fn a_secret_of_another_tenant_that_the_server_returns_anyway_is_not_listed() -> R {
+    let stub = InstanceStub::start().await?;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let data = github_data()?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let own = write(&store, owner, &instance, &data).await?;
+    let foreign = write(&store, other, &instance, &data).await?;
+    stub.ignore_label_selector().await;
+    let display_name = DisplayName::parse("Renamed").ok_or("display name")?;
+    let change = Write {
+        tenant: owner,
+        instance: &instance,
+        display_name: &display_name,
+        data: &data,
+        created_by: AUTHOR,
+        author: AUTHOR,
+        at: Utc::now(),
+    };
+
+    let listed = store.list(owner).await?;
+    let changed = store
+        .update(&foreign.name, &change, &foreign.revision)
+        .await;
+
+    let listed: Vec<&str> = listed.iter().map(|stored| stored.name.as_str()).collect();
+    assert_eq!(listed, [own.name.as_str()]);
+    assert!(matches!(changed, Err(StoreError::NotFound)), "{changed:?}");
+    let unchanged = stub
+        .secrets()
+        .await
+        .into_iter()
+        .any(|secret| secret["metadata"]["resourceVersion"] == foreign.revision.as_str());
+    assert!(unchanged, "{} was changed", foreign.name);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_tenant_label_in_another_spelling_is_not_listed() -> R {
     let stub = InstanceStub::start().await?;
     let owner = tenant(0xab)?;

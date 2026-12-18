@@ -24,6 +24,7 @@ struct StubState {
     version: u64,
     workflows: Vec<Value>,
     refuse_workflows: bool,
+    ignore_label_selector: bool,
     lists: Vec<ListCall>,
 }
 
@@ -118,6 +119,10 @@ impl InstanceStub {
     pub(crate) async fn refuse_workflows(&self) {
         self.state.lock().await.refuse_workflows = true;
     }
+
+    pub(crate) async fn ignore_label_selector(&self) {
+        self.state.lock().await.ignore_label_selector = true;
+    }
 }
 
 fn status(code: u16, reason: &str) -> Response {
@@ -153,6 +158,7 @@ async fn list(
 ) -> Json<Value> {
     let mut state = state.lock().await;
     let selector = query.label_selector.unwrap_or_default();
+    let every_label = state.ignore_label_selector;
     let name = query
         .field_selector
         .as_deref()
@@ -160,7 +166,7 @@ async fn list(
     let items: Vec<Value> = state
         .secrets
         .values()
-        .filter(|secret| selected(secret, &selector))
+        .filter(|secret| every_label || selected(secret, &selector))
         .filter(|secret| name.is_none_or(|name| secret["metadata"]["name"] == name))
         .cloned()
         .collect();

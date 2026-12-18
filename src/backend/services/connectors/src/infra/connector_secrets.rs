@@ -91,16 +91,16 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
     }
 }
 
-// INVARIANT: the tenant boundary. Each Secret that the store reads passes this check.
-fn of_tenant(tenant: Tenant, metadata: &ObjectMeta) -> bool {
+// INVARIANT: the selector asks for one tenant; this check refuses anything else the server returns.
+fn of_tenant(tenant: &str, metadata: &ObjectMeta) -> bool {
     metadata
         .labels
         .as_ref()
         .and_then(|labels| labels.get(TENANT))
-        .is_some_and(|label| *label == tenant.to_string())
+        .is_some_and(|label| label == tenant)
 }
 
-fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
+fn stored(tenant: &str, secret: Secret) -> Option<Stored> {
     if !of_tenant(tenant, &secret.metadata) {
         return None;
     }
@@ -180,13 +180,14 @@ fn connector_secrets(tenant: Tenant) -> ListParams {
 }
 
 fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
-    stored(tenant, secret)
+    stored(&tenant.to_string(), secret)
         .ok_or_else(|| StoreError::Unavailable("the written connector Secret is unreadable".into()))
 }
 
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
+        let label = tenant.to_string();
         let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
         let mut instances = Vec::new();
         loop {
@@ -194,7 +195,7 @@ impl ConnectorStore for KubernetesStore {
             instances.extend(
                 page.items
                     .into_iter()
-                    .filter_map(|secret| stored(tenant, secret)),
+                    .filter_map(|secret| stored(&label, secret)),
             );
             if instances.len() > MAX_SECRETS {
                 return Err(StoreError::Unavailable(
@@ -221,11 +222,12 @@ impl ConnectorStore for KubernetesStore {
     ) -> Result<Stored, StoreError> {
         // INVARIANT: the Role grants list but not get on connector Secrets.
         let named = connector_secrets(write.tenant).fields(&format!("metadata.name={name}"));
+        let label = write.tenant.to_string();
         let current = call(self.api.list(&named))
             .await?
             .items
             .into_iter()
-            .find(|secret| of_tenant(write.tenant, &secret.metadata))
+            .find(|secret| of_tenant(&label, &secret.metadata))
             .ok_or(StoreError::NotFound)?;
         if current.metadata.resource_version.as_deref() != Some(revision.as_str()) {
             return Err(StoreError::Stale);
