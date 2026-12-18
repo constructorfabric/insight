@@ -2,7 +2,6 @@ import { Cron } from "croner";
 
 import type {
   AppliedSchedule,
-  ConnectorHealth,
   ConnectorHealthSummary,
   ConnectorInstanceRef,
   SyncFact,
@@ -93,8 +92,6 @@ function describeNextRunDelay(delay: number): string {
 export type ConnectorTone = "failing" | "unknown" | "active" | "ok" | "idle";
 
 export type ConnectorStateName =
-  | "no_longer_configured"
-  | "never_synced"
   | "queued"
   | "syncing"
   | "sync_failed"
@@ -127,18 +124,6 @@ const STATE: Record<SyncStatus, ConnectorStateView> = {
   unknown: { state: "state_unknown", label: "state unknown", tone: "unknown" },
 };
 
-const NO_LONGER_CONFIGURED: ConnectorStateView = {
-  state: "no_longer_configured",
-  label: "no longer configured",
-  tone: "idle",
-};
-
-const NEVER_SYNCED: ConnectorStateView = {
-  state: "never_synced",
-  label: "never synced",
-  tone: "idle",
-};
-
 function parseSyncStatus(word: string): SyncStatus {
   return Object.hasOwn(STATE, word) ? (word as SyncStatus) : "unknown";
 }
@@ -146,19 +131,6 @@ function parseSyncStatus(word: string): SyncStatus {
 function stateOf(status: string): ConnectorStateView {
   const view = STATE[parseSyncStatus(status)];
   return { ...view, label: i18n.t(`connectors.${view.state}`) };
-}
-
-export function describeConnector(row: ConnectorHealth): ConnectorStateView {
-  if (!row.configured) {
-    return {
-      ...NO_LONGER_CONFIGURED,
-      label: i18n.t("connectors.no_longer_configured"),
-    };
-  }
-  if (row.last_sync == null) {
-    return { ...NEVER_SYNCED, label: i18n.t("connectors.never_synced") };
-  }
-  return stateOf(row.last_sync.status);
 }
 
 export function describeSync(sync: SyncFact): ConnectorStateView {
