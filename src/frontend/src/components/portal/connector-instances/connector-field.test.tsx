@@ -134,7 +134,7 @@ describe("ConnectorField", () => {
     expect(screen.getByText("Enter a value.")).toBeInTheDocument();
   });
 
-  it("types a number into a number input", async () => {
+  it("drafts the digits typed into an integer field as text", async () => {
     const user = userEvent.setup();
     const seen: FieldDraft[] = [];
     render(

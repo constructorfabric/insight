@@ -126,7 +126,7 @@ describe("the connector list", () => {
     renderPage();
 
     expect(
-      within(await rowOf(/GitHub\s*Example Corp/)).getByText("Working")
+      within(await rowOf(/Jira\s*Example Shared/)).getByText("Working")
     ).toBeInTheDocument();
     const operatorPaused = await rowOf(/Jira\s*Example Ops/);
     expect(within(operatorPaused).getByText("Paused")).toBeInTheDocument();
@@ -324,7 +324,7 @@ describe("the connector list", () => {
   it("names a finished sync Succeeded and a running one Running, never by its step", async () => {
     const user = fakeTimers();
     renderPage();
-    const row = /GitHub\s*Example Corp/;
+    const row = /Jira\s*Example Shared/;
     const lastSync = async () =>
       within(await rowOf(row)).getAllByRole("cell")[4];
     expect(await lastSync()).toHaveTextContent(/^Succeeded/);
@@ -349,7 +349,7 @@ describe("the connector list", () => {
   it("turns a row that failed on its sync to Working once Sync now succeeds, with no reload", async () => {
     const user = fakeTimers();
     renderPage();
-    const row = /Jira\s*Example Shared/;
+    const row = /GitHub\s*Example Corp/;
     expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument();
 
     await user.click(

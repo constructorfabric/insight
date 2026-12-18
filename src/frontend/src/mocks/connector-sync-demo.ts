@@ -30,7 +30,7 @@ interface DemoRun {
 export type SyncOutcome = "succeeded" | "failed";
 type RunOwner = Pick<MockConnection, "connector" | "sourceId" | "createdAt">;
 
-const SEEDED_FAILURE = "jira/jira-example-shared";
+const SEEDED_FAILURE = "github/github-example-corp";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const terminalAt = (run: DemoRun) =>
