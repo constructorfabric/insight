@@ -44,9 +44,6 @@ subjects:
     name: {{ include "insight.fullname" . }}-reconcile
     namespace: {{ .Release.Namespace }}
   - kind: ServiceAccount
-    name: {{ include "insight.workflowServiceAccount" . }}
-    namespace: {{ .Release.Namespace }}
-  - kind: ServiceAccount
     name: {{ include "insight.fullname" . }}-airbyte-trigger
     namespace: {{ .Release.Namespace }}
   - kind: ServiceAccount

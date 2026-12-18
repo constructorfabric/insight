@@ -169,7 +169,10 @@ def test_the_sync_account_reads_no_connector_secret_and_writes_no_workflow(umbre
         for verb in rule["verbs"]
     }
 
-    assert secret_verbs(umbrella, account, SECRETS_NAMESPACE) == {}
+    namespaces = {APP_NAMESPACE} | {namespace_of(doc) for doc in umbrella}
+    granted = {namespace: verbs for namespace in namespaces if (verbs := secret_verbs(umbrella, account, namespace))}
+
+    assert granted == {}
     assert workflow_verbs <= {"get", "list", "watch"}
 
 
@@ -217,7 +220,15 @@ def test_the_chart_owns_the_connector_secrets_namespace_of_its_app_namespace(umb
 
 def test_the_deploy_leaves_the_connector_secrets_namespace_to_the_chart() -> None:
     result = subprocess.run(
-        ["make", "-n", "deploy-insight", "bootstrap-namespaces", "ENV=test-stand", "KUBE_CTX=contract-test", "RELEASE=contract-test"],
+        [
+            "make",
+            "-n",
+            "deploy-insight",
+            "bootstrap-namespaces",
+            "ENV=test-stand",
+            "KUBE_CTX=contract-test",
+            "RELEASE=contract-test",
+        ],
         cwd=CHART.parents[1] / "deploy/gitops",
         capture_output=True,
         text=True,
