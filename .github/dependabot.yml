@@ -52,9 +52,9 @@ updates:
       # 2026-10-28) also moves package.json engines and .nvmrc, so it is deliberate.
       - dependency-name: node
         versions: [">=25"]
-      # The ui-tests base ships the browsers for one playwright version in tests/uv.lock; move both by hand.
+      # One playwright version lives here, in tests/uv.lock and in UI_TESTS_IMAGE of the stand workflows; move all by hand.
       - dependency-name: playwright/python
-        versions: [">1.64.1"]
+        versions: [">1.66.0"]
 
   - package-ecosystem: cargo
     directory: /src/backend
@@ -158,9 +158,9 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
     ignore:
-      # Moves by hand with the playwright/python base of deploy/compose/ui-tests.Dockerfile.
+      # Moves by hand with deploy/compose/ui-tests.Dockerfile and UI_TESTS_IMAGE of the stand workflows.
       - dependency-name: playwright
-        versions: [">1.64.1"]
+        versions: [">1.66.0"]
 
   # Frontend package tree. Grouped so a week's worth of bumps arrives as one
   # reviewable change rather than one pull request per package.
