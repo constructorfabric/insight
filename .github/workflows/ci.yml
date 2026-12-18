@@ -28,6 +28,7 @@ on:
       # The tenant guards scan every dbt model. The connector wiring guard also
       # reads the shared class_people union in silver/_shared.
       - "src/ingestion/dbt/**"
+      - "tests/datapath/meta/test_metric_evidence_contract.py"
       - "src/ingestion/silver/**"
       - "src/ingestion/gold/**"
       # connector-tests-harness / connector-mock-tests component root.
@@ -54,6 +55,7 @@ on:
       - ".github/workflows/scripts/start-clickhouse.sh"
       - "src/ingestion/scripts/**"
       - "src/ingestion/dbt/**"
+      - "tests/datapath/meta/test_metric_evidence_contract.py"
       - "src/ingestion/silver/**"
       - "src/ingestion/gold/**"
       - "src/ingestion/tests/connectors/**"
@@ -259,6 +261,10 @@ jobs:
       - name: Incremental boundaries are scoped per source
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/incremental_boundary.py
+
+      - name: dbt evidence matches the Analytics contract
+        if: ${{ !cancelled() }}
+        run: python3 -m pytest -q --noconftest tests/datapath/meta/test_metric_evidence_contract.py
 
       - name: dbt models keep tenants apart
         if: ${{ !cancelled() }}
