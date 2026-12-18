@@ -255,3 +255,15 @@ def test_the_sync_user_may_sync_replicas_of_dbt_tables_only_in_cluster_mode(tmp_
         ]
     else:
         assert granted == []
+
+
+@pytest.mark.parametrize("cluster", [True, False], ids=["cluster", "standalone"])
+def test_the_sync_user_may_count_replicas_only_in_cluster_mode(tmp_path: Path, cluster: bool) -> None:
+    result, statements = _provision_with_memory_metrics(tmp_path, "", cluster=cluster, total="12345")
+
+    assert result.returncode == 0, result.stderr
+    granted = [statement for statement in statements if "system.replicas" in statement]
+    if cluster:
+        assert granted == ["GRANT SELECT(database, table, active_replicas) ON system.replicas TO `sync_fixture`"]
+    else:
+        assert granted == []
