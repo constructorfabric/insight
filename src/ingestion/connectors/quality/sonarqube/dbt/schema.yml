@@ -41,6 +41,12 @@ models:
         description: A matching marker count makes the snapshot complete. A later incomplete attempt preserves a complete snapshot.
       - name: actual_records
         description: Number of data rows after deduplication.
+      - name: expected_lines
+        description: Number of distinct coverage records in the snapshot.
+      - name: first_line_at
+        description: Earliest extraction time of a coverage row in this snapshot.
+      - name: snapshot_extracted_at
+        description: Extraction time of this snapshot before subsequent incomplete attempts.
       - name: expected_records
         description: Number of data rows in the completion marker, or null without a marker.
       - name: reported_lines_to_cover
@@ -161,4 +167,4 @@ models:
       - name: _airbyte_extracted_at
         description: Latest extraction time for the snapshot.
       - name: _version
-        description: Snapshot extraction time in milliseconds since the epoch.
+        description: Time of the coverage insert in microseconds since the epoch. Each attempt has a separate version.

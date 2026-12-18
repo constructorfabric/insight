@@ -6,14 +6,15 @@
     order_by=['unique_key'],
     settings={'deduplicate_merge_projection_mode': 'rebuild'},
     projections=[{
-        'name': 'sq_watermarks',
-        'query': 'SELECT ' ~ _instance_key(['insight_tenant_id', 'insight_source_id']) ~
-                 ' AS instance, isNotNull(_airbyte_extracted_at) AS present, max(assumeNotNull(_airbyte_extracted_at)) GROUP BY instance, present'
+        'name': 'sq_line_counts',
+        'query': 'SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version, count() '
+                 ~ 'GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version'
     }],
     query_settings=instance_query_settings({
         'max_block_size': 8192,
-        'min_insert_block_size_bytes': 67108864,
-        'max_threads': 2,
+        'min_insert_block_size_bytes': 16777216,
+        'min_insert_block_size_rows': 32768,
+        'max_threads': 1,
         'aggregation_memory_efficient_merge_threads': 1,
         'max_bytes_before_external_group_by': 500000000,
         'max_bytes_before_external_sort': 500000000,
@@ -21,9 +22,46 @@
     tags=['sonarqube']
 ) }}
 
-{% set instances = ref('sonarqube__instances') %}
+{% set snapshots = ref('sonarqube__snapshots') %}
+{% set grain = 'insight_tenant_id, insight_source_id, project_key, branch, analysis_id' %}
 
-WITH batch AS (
+WITH
+{% if is_incremental() %}
+attempts AS (
+    SELECT
+        {{ grain }},
+        _airbyte_extracted_at,
+        _version,
+        count() AS staged_lines
+    FROM {{ this }}
+    GROUP BY {{ grain }}, _airbyte_extracted_at, _version
+),
+
+counts AS (
+    SELECT
+        {{ grain }},
+        _airbyte_extracted_at AS snapshot_extracted_at,
+        max(staged_lines) AS staged_lines
+    FROM attempts
+    GROUP BY {{ grain }}, _airbyte_extracted_at
+),
+
+pending AS (
+    SELECT
+        s.insight_tenant_id,
+        s.insight_source_id,
+        s.project_key,
+        s.branch,
+        s.analysis_id,
+        s.first_line_at,
+        s.snapshot_extracted_at
+    FROM {{ snapshots }} AS s FINAL
+    LEFT JOIN counts AS c USING ({{ grain }}, snapshot_extracted_at)
+    WHERE s.snapshot_status = 'complete' AND s.expected_lines > ifNull(c.staged_lines, 0)
+),
+{% endif %}
+
+batch AS (
     SELECT
         {{ bronze_tenant('b.insight_tenant_id') }} AS insight_tenant_id,
         ifNull(b.insight_source_id, '') AS insight_source_id,
@@ -37,11 +75,11 @@ WITH batch AS (
         b.metadata AS metadata
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
-    PREWHERE b._airbyte_extracted_at > (
-        SELECT min({{ instance_incremental_watermark('_airbyte_extracted_at') }})
-        FROM {{ instances }}
-    )
-    AND b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
+    PREWHERE b._airbyte_extracted_at >= (SELECT min(first_line_at) FROM pending)
+        AND b._airbyte_extracted_at <= (SELECT max(snapshot_extracted_at) FROM pending)
+        AND (lower(b.insight_tenant_id), b.insight_source_id, b.project_key, b.branch, b.analysis_id) IN (
+            SELECT {{ grain }} FROM pending
+        )
     {% endif %}
     WHERE b.record_type = 'coverage' AND b.analysis_id != ''
 ),
@@ -92,15 +130,14 @@ files AS (
         analysis_id,
         file_key,
         argMax(tuple(analysis_date, revision, file_path), _version) AS details,
-        max(_airbyte_extracted_at) AS extracted,
-        max(_version) AS version
+        max(_airbyte_extracted_at) AS extracted
     FROM {{ ref('sonarqube__files') }}
     {% if is_incremental() %}
-    PREWHERE _airbyte_extracted_at > (
-        SELECT min({{ instance_incremental_watermark('_airbyte_extracted_at') }})
-        FROM {{ instances }}
-    )
-    AND _airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at') }}
+    PREWHERE _airbyte_extracted_at >= (SELECT min(snapshot_extracted_at) FROM pending)
+        AND _airbyte_extracted_at <= (SELECT max(snapshot_extracted_at) FROM pending)
+        AND ({{ grain }}, _airbyte_extracted_at) IN (
+            SELECT {{ grain }}, snapshot_extracted_at FROM pending
+        )
     {% endif %}
     GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key
 )
@@ -122,6 +159,6 @@ SELECT
     JSONExtract(l.metadata, 'coveredConditions', 'Nullable(UInt64)') AS covered_conditions,
     nullIf(JSONExtractString(l.metadata, 'scmRevision'), '') AS scm_revision,
     f.extracted AS _airbyte_extracted_at,
-    f.version AS _version
+    toUInt64(toUnixTimestamp64Micro(now64(6))) AS _version
 FROM lines AS l
 INNER JOIN files AS f USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key)

@@ -97,7 +97,10 @@ After an Airbyte reset, the next dbt run restores the index. Reads remain correc
 With one active source, the index limits each read to recent data.
 If another source has an older watermark, ClickHouse can read more history as the table grows. Memory use stays stable.
 
-Each model reads new Bronze rows after the last extraction time for each tenant and source.
+The snapshot model checks for new source keys before it uses the earliest stored watermark.
+The snapshot, analysis and file models apply the last extraction time for each tenant and source.
+The coverage model compares the expected line count of each complete analysis with the largest count from one insert attempt.
+If the count is too small, the next run reads that analysis again. A new attempt has a separate version.
 For each key, the model keeps the newest row in the batch.
 The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one row per key before a merge.
 

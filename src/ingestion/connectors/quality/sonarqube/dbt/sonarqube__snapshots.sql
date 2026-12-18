@@ -21,6 +21,10 @@
     tags=['sonarqube']
 ) }}
 
+{% if is_incremental() %}
+{% set prefixes = run_query("SELECT DISTINCT hex(concat(insight_tenant_id, '-', insight_source_id, '-[')) FROM " ~ this) %}
+{% endif %}
+
 WITH batch AS (
     SELECT
         {{ bronze_tenant('b.insight_tenant_id') }} AS insight_tenant_id,
@@ -43,6 +47,19 @@ WITH batch AS (
             SELECT max(_airbyte_extracted_at) AS watermark
             FROM {{ this }}
             GROUP BY insight_tenant_id, insight_source_id
+
+            UNION ALL
+
+            SELECT toDateTime64(0, 3) AS watermark
+            FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS probe
+            WHERE probe.analysis_id != ''
+                {% for prefix in prefixes.rows %}
+                AND NOT startsWith(probe.unique_key, unhex('{{ prefix[0] }}'))
+                {% endfor %}
+                AND (lower(probe.insight_tenant_id), probe.insight_source_id) NOT IN (
+                    SELECT insight_tenant_id, insight_source_id FROM {{ this }}
+                )
+            LIMIT 1
         )
     )
     AND b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
@@ -105,6 +122,9 @@ summaries AS (
         concat(insight_tenant_id, '-', insight_source_id, '-', toJSONString([project_key, branch, assumeNotNull(analysis_id)])) AS unique_key,
         max(latest) AS _airbyte_extracted_at,
         countIf(record_type NOT IN ('complete', 'incomplete', 'unavailable')) AS actual_records,
+        countIf(record_type = 'coverage') AS expected_lines,
+        minIf(latest, record_type = 'coverage') AS first_line_at,
+        max(latest) AS snapshot_extracted_at,
         max(JSONExtract(marker, 'records', 'Nullable(UInt64)')) AS expected_records,
         if(actual_records = expected_records, 'complete', 'incomplete') AS snapshot_status,
         max(parseDateTime64BestEffortOrNull(JSONExtractString(marker, 'date'), 3, 'UTC')) AS analysis_date,
@@ -127,7 +147,7 @@ SELECT
     s.analysis_id AS analysis_id,
     s.unique_key AS unique_key,
     {% for column in [
-        'analysis_date', 'revision', 'snapshot_status', 'actual_records', 'expected_records',
+        'analysis_date', 'revision', 'snapshot_status', 'actual_records', 'expected_lines', 'first_line_at', 'snapshot_extracted_at', 'expected_records',
         'reported_lines_to_cover', 'reported_uncovered_lines', 'reported_line_coverage_pct'
     ] %}
     {% if is_incremental() %}

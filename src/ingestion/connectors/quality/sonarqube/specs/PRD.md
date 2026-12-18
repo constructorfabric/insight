@@ -236,6 +236,12 @@ A repeated read of a task must not count it twice when it moves from the queue t
 - **Missing access.** Distinguish an unavailable operation from an empty result. Never report unread history as complete.
   After HTTP 403 or 404 on coverage, blame or duplication data, read the inventory. Save the analysis ID and wait for a new analysis.
 
+### Coverage recovery
+
+For each complete snapshot, count the distinct coverage records separately from the other records.
+Compare that count with the staged line count for each insert attempt.
+If no attempt contains all lines, read the coverage for that snapshot again on the next run.
+
 ### Snapshot index
 
 dbt adds a minmax index on `_airbyte_extracted_at` to the Airbyte-owned `bronze_sonarqube.file_snapshots` table.

@@ -18,6 +18,8 @@ DBT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(DBT / "tests"))
 
 
+HISTORY_START = datetime(1980, 1, 1, tzinfo=UTC)
+
 COLUMNS = [
     "_airbyte_extracted_at",
     "insight_tenant_id",
@@ -256,6 +258,11 @@ def test_each_instance_advances_history_and_snapshots_independently(client: Clie
         for model, count in versions.items():
             assert len(staged(model, "unique_key", final=False)) == count, model
 
+        earlier = (HISTORY_START - start) // timedelta(seconds=1)
+        emit("new-source", "earlier", earlier, "complete", 8)
+        build(profile)
+        assert ("new-source", "earlier", 8) in staged("line_coverage", "line_hits")
+
 
 def test_idle_run_prunes_old_granules_and_keeps_spill_limits(
     client: Client, profile: Path, monkeypatch: pytest.MonkeyPatch
@@ -267,15 +274,15 @@ def test_idle_run_prunes_old_granules_and_keeps_spill_limits(
         INSERT INTO bronze_sonarqube.file_snapshots
             (_airbyte_extracted_at, insight_tenant_id, insight_source_id, project_key, branch,
              analysis_id, unique_key, record_type, file_key, line_number, metadata)
-        SELECT toDateTime64('1980-01-01',3), {tenant:String}, 'demo','p','main','a',
-            concat({tenant:String}, '-demo-', toString(number)),
+        SELECT {stamp:DateTime64(3)}, {tenant:String}, 'demo','p','main','a',
+            concat({tenant:String}, '-demo-[', toString(number), ']'),
             multiIf(number=0,'component',number>{lines:UInt64},'complete','coverage'),
             'f',number,
             multiIf(number=0,'{"qualifier":"FIL","path":"f"}',number>{lines:UInt64},
                 concat('{"records":',toString({lines:UInt64}+1),'}'),'{}')
         FROM numbers({size:UInt64})
         """,
-        parameters={"tenant": tenant, "lines": lines, "size": lines + 2},
+        parameters={"stamp": HISTORY_START, "tenant": tenant, "lines": lines, "size": lines + 2},
     )
     monkeypatch.setenv("DBT_QUERY_MEMORY_BYTES", "1000000000")
     build(profile, "--full-refresh")
@@ -353,3 +360,63 @@ def test_sync_grants_allow_index_creation_and_repeated_builds(client: Client, pr
         assert "deduplicate_merge_projection_mode" not in ddl
     finally:
         client.command(f"DROP USER IF EXISTS {user}")
+
+
+def test_partial_line_insert_recovers_older_and_newest_analyses(client: Client, profile: Path) -> None:
+    tenant = str(uuid4())
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for i in range(3):
+        prefix = f"{tenant}-demo-{i}"
+        scope = [start + timedelta(seconds=i), tenant, "demo", "p", "main", str(i)]
+        rows = [[*scope, prefix + "f", "component", "f", None, '{"qualifier":"FIL","path":"f"}']]
+        for line in (1, 2, 3):
+            rows.append([*scope, prefix + str(line), "coverage", "f", line, '{"lineHits":1}'])
+        rows.append(
+            [
+                start + timedelta(seconds=i, milliseconds=500),
+                *scope[1:],
+                prefix + "done",
+                "complete",
+                "",
+                None,
+                '{"records":4}',
+            ]
+        )
+        client.insert("bronze_sonarqube.file_snapshots", rows, column_names=COLUMNS)
+    build(profile, "--full-refresh")
+    params = {"tenant": tenant}
+
+    def counts() -> list[tuple[object, ...]]:
+        return client.query(
+            """
+            SELECT analysis_id,count()
+            FROM staging.sonarqube__line_coverage FINAL
+            WHERE insight_tenant_id={tenant:String}
+            GROUP BY analysis_id ORDER BY analysis_id
+            """,
+            parameters=params,
+        ).result_rows
+
+    client.command(
+        """
+        ALTER TABLE staging.sonarqube__line_coverage DELETE
+        WHERE insight_tenant_id={tenant:String} AND analysis_id!='1' AND line_number>1
+        SETTINGS mutations_sync=1
+        """,
+        parameters=params,
+    )
+    with unmerged(client):
+        assert counts() == [("0", 1), ("1", 3), ("2", 1)]
+        build(profile)
+        assert counts() == [("0", 3), ("1", 3), ("2", 3)]
+        build(profile)
+        assert (
+            client.command(
+                """
+            SELECT count() FROM staging.sonarqube__line_coverage
+            WHERE insight_tenant_id={tenant:String}
+        """,
+                parameters=params,
+            )
+            == 11
+        )
