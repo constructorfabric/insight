@@ -408,7 +408,6 @@ export function useConnectorSyncAction(
       await Promise.all([
         client.invalidateQueries({ queryKey: [...KEY, "summary", scope] }),
         client.invalidateQueries({ queryKey: [...KEY, "syncs", instanceKey(instance), scope] }),
-        client.invalidateQueries({ queryKey: INSTANCES_KEY }),
       ]);
     },
   });
