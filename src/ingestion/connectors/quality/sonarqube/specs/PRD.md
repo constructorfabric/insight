@@ -62,7 +62,7 @@ Keep the project key with each record.
 
 ### 3. Analysis history
 
-Read all available pages of `project_analyses/search` for each project and branch.
+Read `project_analyses/search` for each project and branch from the newest stored analysis date.
 Keep the analysis key, date and revision. Preserve project version, CI information and events when present.
 The analysis key identifies a run even when two runs share a Git revision.
 
@@ -129,7 +129,7 @@ Keep the review history and comments, including empty lists.
 ### 8. Quality Gates
 
 Read the project assignment from `qualitygates/get_by_project` and the conditions and thresholds from `qualitygates/show`.
-Read `qualitygates/project_status` by `analysisId` for every available analysis.
+Read `qualitygates/project_status` by `analysisId` once for each new analysis.
 Keep the overall result and the condition results that the API returns for that analysis.
 Do not apply the current thresholds to earlier results.
 
@@ -137,7 +137,9 @@ Do not apply the current thresholds to earlier results.
 
 Read `qualityprofiles/search` and `qualityprofiles/changelog` for the available profiles and languages.
 Keep project associations, profile identifiers and the full available change history.
-Read the complete rule catalogue with `rules/search` and rule details with `rules/show`.
+Read the catalogue at most once every 24 hours. Use the server time at the start of the last complete read.
+Request all fields in `f` from `rules/search` for rule details.
+Set `since` on `qualityprofiles/changelog` to the previous read time.
 Request active rules with `qprofile`, `activation=true` and `f=actives`.
 Keep the active rules and parameter values per profile separately from the rule defaults.
 Include rules that no profile uses.
@@ -198,7 +200,15 @@ A repeated read of a task must not count it twice when it moves from the queue t
 ### History and failures
 
 - **First sync.** Read all history the API exposes. Read the current file snapshot where available.
-- **Later sync.** Read new history and changes. Read every page and file range before treating a snapshot as complete.
+- **Projects.** Read the complete project list first. Save the state after each project. Keep separate cursors for branches and pull requests.
+- **Findings.** Use the first response date from the server for each scope. Subtract one hour from the previous start time.
+  Read issues in descending order of update time. Stop before the first older issue. Check all hotspot update times.
+  Skip unchanged items in the overlap. Request changelogs and reviews only for new or changed items.
+- **History.** Use the latest analysis date and metric point date in each scope for the two `from` filters.
+  Use the latest project submission time for `minSubmittedAt`. Keep new analysis and task IDs at the same time.
+- **Catalogue.** Skip the catalogue for 24 hours after a complete read. Resume profile changes with `since`.
+- **Delivery.** Advance cursors only after record delivery. On a project error, record the reason and keep the previous cursors. Continue with the next project.
+- **Snapshots.** Read every page and file range before you mark a snapshot complete.
 - **Missed analysis.** If the API retains analysis B but only exposes lines for C, store B in history without a line snapshot.
 - **Concurrent analysis.** If C replaces B during a read, never combine their files or mark B complete.
 - **Data error.** If the analysis stays current, emit one `incomplete` record per failed read. Skip that analysis after three consecutive failures for the same project and branch.

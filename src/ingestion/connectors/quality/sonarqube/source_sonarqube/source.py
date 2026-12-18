@@ -1,6 +1,7 @@
 import logging
 import sys
 from collections.abc import Callable, Iterator, Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypedDict
 
@@ -8,10 +9,11 @@ from airbyte_cdk.entrypoint import launch
 from airbyte_cdk.models import ConnectorSpecification, SyncMode
 from airbyte_cdk.sources import AbstractSource
 from airbyte_cdk.sources.streams import CheckpointMixin, Stream
-from pydantic import TypeAdapter, ValidationError
+from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
-from source_sonarqube.api import OBJECT, Client, Config, Object, ReadError, invalid, parse, rows
-from source_sonarqube.projects import catalogue, metric_catalog, projects
+from source_sonarqube.api import OBJECT, Client, Config, Object, ReadError, invalid, key, parse, rows
+from source_sonarqube.cursors import PROJECTS, Projects
+from source_sonarqube.projects import catalogue, metric_catalog, project_list, projects, read_project
 from source_sonarqube.records import Record, Scope
 from source_sonarqube.snapshots import Failures, partitions, snapshot, snapshots
 
@@ -54,6 +56,69 @@ class Bronze(Stream):
 
     def read_records(self, sync_mode: SyncMode, **kwargs: object) -> Iterator[Record]:
         yield from self.reader(self.client)
+
+
+class ProjectData(Bronze, CheckpointMixin):
+    cursor_field = "project_key"
+
+    def __init__(self, client: Client) -> None:
+        super().__init__(client, "project_data", projects)
+        self.state = {}
+
+    @property
+    def state(self) -> Object:
+        return self._checkpoint
+
+    @state.setter
+    def state(self, value: Mapping[str, object]) -> None:
+        self._projects: Projects = parse(PROJECTS, value.get("projects", {}))
+        self._save()
+
+    def _save(self) -> None:
+        self._checkpoint = {"projects": PROJECTS.dump_python(self._projects, mode="json")}
+
+    def stream_slices(self, **kwargs: object) -> Iterator[Object]:
+        self._metrics = [key(item) for item in metric_catalog(self.client)]
+        items = project_list(self.client)
+        active = {key(item) for item in items}
+        self._projects = {k: v for k, v in self._projects.items() if k in active}
+        self._save()
+        yield from items
+
+    def read_records(
+        self, sync_mode: SyncMode, *, stream_slice: Object | None = None, **kwargs: object
+    ) -> Iterator[Record]:
+        slices = self.stream_slices() if stream_slice is None else [stream_slice]
+        for item in slices:
+            yield from read_project(self.client, item, self._metrics, self._projects)
+            self._save()
+
+
+class Catalogue(Bronze, CheckpointMixin):
+    cursor_field = "unique_key"
+
+    def __init__(self, client: Client) -> None:
+        super().__init__(client, "catalogue", catalogue)
+        self.state = {}
+
+    @property
+    def state(self) -> Object:
+        return {"last_read": self._last.isoformat() if self._last else None}
+
+    @state.setter
+    def state(self, value: Mapping[str, object]) -> None:
+        self._last: datetime | None = parse(TypeAdapter(AwareDatetime | None), value.get("last_read"))
+
+    def read_records(self, sync_mode: SyncMode, **kwargs: object) -> Iterator[Record]:
+        self.client.server_date = None
+        self.client.get("metrics/search", p=1, ps=1)
+        started = self.client.server_date
+        if not started:
+            raise ReadError("Missing SonarQube server date")
+        if self._last and started < self._last + timedelta(days=1):
+            return
+        yield from catalogue(self.client, self._last)
+        self._last = started
 
 
 class Partition(TypedDict):
@@ -111,7 +176,7 @@ class SonarQube(AbstractSource):
 
     def streams(self, config: Mapping[str, object]) -> list[Stream]:
         client = client_for(config)
-        return [Bronze(client, "project_data", projects), Snapshots(client), Bronze(client, "catalogue", catalogue)]
+        return [ProjectData(client), Snapshots(client), Catalogue(client)]
 
 
 def main() -> None:

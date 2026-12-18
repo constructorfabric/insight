@@ -1,4 +1,6 @@
 from collections.abc import Iterator
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from time import monotonic, sleep
 from typing import Annotated
 from uuid import UUID
@@ -109,6 +111,7 @@ def rows(row: Object, field: str) -> list[Object]:
 class Client:
     def __init__(self, config: Config) -> None:
         self.config = config
+        self.server_date: datetime | None = None
         self.url = str(config.sonarqube_url).rstrip("/") + "/api/"
         self.session = requests.Session()
         self.session.headers["Authorization"] = "Bearer " + config.sonarqube_token.get_secret_value()
@@ -133,6 +136,11 @@ class Client:
                 ) as response:
                     status = response.status_code
                     if status == 200:
+                        if self.server_date is None and (header := response.headers.get("Date")):
+                            try:
+                                self.server_date = parsedate_to_datetime(header).astimezone(UTC)
+                            except (ValueError, OverflowError):
+                                raise ReadError("Invalid SonarQube server date") from None
                         return self.decode(response)
                     if status == 401:
                         raise Unauthorized(f"SonarQube {path} returned HTTP 401")

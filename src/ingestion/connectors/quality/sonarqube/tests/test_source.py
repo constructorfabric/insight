@@ -23,7 +23,11 @@ def test_discovery_and_check_untouched_by_empty_catalog(
     assert source.spec(logger).connectionSpecification["properties"]["sonarqube_token"]["airbyte_secret"]
     discovered = source.discover(logger, config)
     assert [s.name for s in discovered.streams] == ["project_data", "file_snapshots", "catalogue"]
-    assert [s.default_cursor_field for s in discovered.streams if s.source_defined_cursor] == [["analysis_id"]]
+    assert [s.default_cursor_field for s in discovered.streams if s.source_defined_cursor] == [
+        ["project_key"],
+        ["analysis_id"],
+        ["unique_key"],
+    ]
     for stream in discovered.streams:
         assert stream.source_defined_primary_key == [["unique_key"]]
         assert "insight_source_id" in stream.json_schema["properties"]
@@ -188,13 +192,17 @@ def test_large_search_reads_keys_then_fetches_full_details(
         assert details.qs["additionalfields"] == ["_all"]
 
 
-def test_inaccessible_details_do_not_replace_known_rule(
+def test_rule_details_come_from_search_even_when_show_is_denied(
     client: Client, api: dict[str, Object], requests_mock: Mocker
 ) -> None:
     requests_mock.get(URL + "rules/show?key=active", status_code=403)
     records = list(catalogue(client))
-    assert len([r for r in records if r["record_type"] == "rule"]) == 1
-    assert any(r["record_type"] == "rule_summary" for r in records)
+    assert len([r for r in records if r["record_type"] == "rule"]) == 2
+    assert not any(r["record_type"] == "rule_summary" for r in records)
+    search_request = next(
+        r for r in requests_mock.request_history if r.path.endswith("rules/search") and "activation" not in r.qs
+    )
+    assert {"params", "descriptionsections", "updatedat", "actives"} <= set(search_request.qs["f"][0].split(","))
 
 
 @pytest.mark.parametrize("path", ["components/search", "components/tree"])
@@ -206,8 +214,11 @@ def test_project_inventory_rejects_duplicate_components(
     paging = Paging(pageIndex=1, pageSize=100, total=2)
     component = api[path]["components"][-1]
     requests_mock.get(URL + path, json={"paging": paging.model_dump(), "components": [component, component]})
-    with pytest.raises(ReadError, match="Duplicate component"):
-        list(projects(client))
+    if path == "components/search":
+        with pytest.raises(ReadError, match="Duplicate component"):
+            list(projects(client))
+    else:
+        assert any("Duplicate component" in r["metadata"] for r in projects(client) if r["record_type"] == "incomplete")
 
 
 def test_items_reject_a_short_page_with_unchanged_total(client: Client, requests_mock: Mocker) -> None:

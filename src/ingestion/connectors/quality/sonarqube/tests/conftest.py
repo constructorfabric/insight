@@ -29,7 +29,7 @@ def api(requests_mock: Mocker) -> dict[str, Object]:
         Path(__file__).with_name("fixtures").joinpath("responses.json").read_bytes()
     )
     for path, body in data.items():
-        requests_mock.get(URL + path, json=body)
+        requests_mock.get(URL + path, json=body, headers={"Date": "Fri, 03 Jan 2025 12:00:00 GMT"})
     requests_mock.get(URL + "rules/search?activation=true", json=data["rules/active"])
     requests_mock.get(
         URL + "measures/component?component=file&metricKeys=quality_profiles",

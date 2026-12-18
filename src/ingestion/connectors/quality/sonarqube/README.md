@@ -35,9 +35,9 @@ The destination uses `append_dedup`. Read the tables with `FINAL` for one logica
 
 | Table | Contents | Read pattern |
 |---|---|---|
-| `project_data` | Projects, branches, PRs, analyses, gate results, historical metrics, issues, reviews, profiles and processing tasks | Read the available history and current state again on each sync. |
+| `project_data` | Projects, branches, PRs, analyses, gate results, historical metrics, issues, reviews, profiles and processing tasks | Save history cursors per project and scope. Check updated findings with a one-hour overlap. |
 | `file_snapshots` | Project and file measures, directory tree, line coverage, blame and duplicate groups | Save the last complete analysis ID, the failed analysis ID and its failure count per project and branch. |
-| `catalogue` | Metric definitions, rules, active settings, profiles and profile changes | Read the full catalogue, including the details of each rule. |
+| `catalogue` | Metric definitions, rules, active settings, profiles and profile changes | Read rule details in search results every 24 hours. Resume profile changes from the previous read. |
 
 A user's login, issue text, rule examples and comments can occur in metadata. Restrict access to Bronze.
 The source never requests raw files. It accepts only the specified coverage and revision fields from line responses.
@@ -49,7 +49,7 @@ For searches above 10,000 results it requests keys from `issues/list` or `hotspo
 These internal endpoints depend on the server version. The connector checks the key sets and result counts.
 A 403 or 404 on an optional operation produces an access record. A count mismatch or an invalid page fails the read.
 The task history record distinguishes an empty history from a denied request.
-A failed detail request preserves the last good rule detail. A separate summary holds the current catalogue entry.
+The source saves each project after it emits the records. A project error preserves the previous cursors.
 
 ## Snapshot integrity
 
