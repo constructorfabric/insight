@@ -498,5 +498,8 @@ describe("adding and changing a connector", () => {
         screen.queryByRole("row", { name: /Example Corp/ })
       ).not.toBeInTheDocument()
     );
+    expect(
+      screen.queryByRole("row", { name: /github-example-corp/ })
+    ).not.toBeInTheDocument();
   });
 });

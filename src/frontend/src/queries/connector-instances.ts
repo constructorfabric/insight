@@ -24,6 +24,7 @@ import { useAuth } from "@/auth/use-auth";
 const CHECKING_POLL_MS = 5_000;
 const SAVE_KEY = ["connector-instance-save"] as const;
 export const INSTANCES_KEY = ["connector-instances"] as const;
+export const HEALTH_KEY = ["connector-health"] as const;
 
 export type InstanceWrite =
   | { kind: "create"; body: CreateInstanceBody }
@@ -90,10 +91,13 @@ export function useRemoveConnectorInstance() {
   const key = instancesKey(useScope());
   return useMutation({
     mutationFn: deleteConnectorInstance,
-    onSuccess: (_, removed) =>
+    onSuccess: async (_, removed) => {
+      // INVARIANT: the health rows refresh first, so a removed connector never shows as a health-only row.
+      await client.invalidateQueries({ queryKey: HEALTH_KEY });
       client.setQueryData<ConnectorInstance[]>(key, (list) =>
         list?.filter((row) => !sameInstance(row, removed))
-      ),
+      );
+    },
     onSettled: () => void client.invalidateQueries({ queryKey: key }),
   });
 }

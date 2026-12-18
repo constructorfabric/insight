@@ -204,6 +204,14 @@ it.each([
     ],
     expected: [],
   },
+  {
+    rule: "a health row that omits the status has no row, whatever its actions",
+    instances: [],
+    rows: [
+      health("github", "gone", { status: undefined, actions: ["sync_now"] }),
+    ],
+    expected: [],
+  },
 ])("$rule", ({ instances, rows, expected }) => {
   const joined = joinConnectorRows(instances, rows, CATALOG);
 
