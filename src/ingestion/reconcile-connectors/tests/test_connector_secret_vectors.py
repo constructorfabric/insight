@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[2]
 PYTHON = ROOT / "python"
 VECTORS = json.loads((ROOT / "testdata" / "connector-secrets.json").read_text(encoding="utf-8"))
 
@@ -50,6 +51,7 @@ def test_reconcile_finds_the_instance_of_a_service_written_secret(vector: dict) 
 @pytest.mark.parametrize("vector", VECTORS, ids=[vector["case"] for vector in VECTORS])
 def test_reconcile_gives_airbyte_the_config_of_the_shared_vector(vector: dict) -> None:
     data = _run("extract_secret_data.py", json.dumps(vector["secret"]))
+    spec = ["--spec-file", str(REPO / vector["spec"])] if "spec" in vector else []
     config = _run(
         "compose_source_config.py",
         data,
@@ -57,6 +59,7 @@ def test_reconcile_gives_airbyte_the_config_of_the_shared_vector(vector: dict) -
         vector["tenant"],
         "--source-id",
         vector["source_id"],
+        *spec,
     )
 
     assert json.loads(config) == vector["airbyte_config"]
