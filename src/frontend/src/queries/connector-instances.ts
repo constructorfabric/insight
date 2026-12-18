@@ -83,7 +83,7 @@ export function useSaveConnectorInstance() {
     onSettled: () =>
       void Promise.all([
         client.invalidateQueries({ queryKey: key }),
-        client.invalidateQueries({ queryKey: HEALTH_KEY }),
+        client.invalidateQueries({ queryKey: [...HEALTH_KEY, "summary"] }),
       ]),
   });
 }

@@ -25,6 +25,7 @@ import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { createConnectorInstanceMocks } from "@/mocks/connector-instances";
 
 import {
+  HEALTH_KEY,
   useConnectorCatalog,
   useConnectorInstances,
   useRemoveConnectorInstance,
@@ -77,6 +78,24 @@ const GITHUB = {
 };
 
 describe("connector instance hooks", () => {
+  it("refresh the summary after a save, not the schedules or syncs", async () => {
+    const client = newClient();
+    const parts = ["summary", "schedule", "syncs"];
+    for (const part of parts) client.setQueryData([...HEALTH_KEY, part], {});
+    const { result } = renderHook(() => useList(), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.list.data).toBeDefined());
+
+    await act(() =>
+      result.current.save.mutateAsync({ kind: "create", body: GITHUB })
+    );
+
+    expect(
+      parts.map(
+        (part) => client.getQueryState([...HEALTH_KEY, part])?.isInvalidated
+      )
+    ).toEqual([true, false, false]);
+  });
+
   it("read the catalog", async () => {
     const { result } = renderHook(() => useConnectorCatalog(), {
       wrapper: wrapper(),
