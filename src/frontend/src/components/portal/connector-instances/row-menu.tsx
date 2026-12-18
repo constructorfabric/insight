@@ -82,7 +82,7 @@ export function ConnectorRowMenu({
         )}
         {editable && (
           <>
-            <DropdownMenuSeparator />
+            {(edits || pauses || resumes) && <DropdownMenuSeparator />}
             <DropdownMenuItem variant="destructive" onClick={onRemove}>
               {t("connectors.manage.remove")}
             </DropdownMenuItem>
