@@ -64,6 +64,7 @@ _PARAMETERS: Final[dict[str, str]] = {
     SOME_METRIC_KEY: "{metric_key}",
     SOME_ACCOUNT_ID: "{account_id}",
     SOME_CONNECTOR: "{connector}",
+    SOME_SOURCE_ID: "{source_id}",
 }
 
 

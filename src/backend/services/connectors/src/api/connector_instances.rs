@@ -63,7 +63,7 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::CREATED,
-            "The instance is saved and its reconcile run is submitted",
+            "The instance is saved. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
         )
         .response_header(etag())
         .standard_errors(openapi)
@@ -106,7 +106,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::OK,
-            "The instance is saved and its reconcile run is submitted",
+            "The instance is saved. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
         )
         .response_header(etag())
         .standard_errors(openapi)
@@ -139,7 +139,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .param(if_match())
         .no_content_response(
             StatusCode::NO_CONTENT,
-            "The Secret is deleted and the reconcile run is submitted",
+            "The Secret is deleted. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
         )
         .standard_errors(openapi)
         .error_503(openapi)

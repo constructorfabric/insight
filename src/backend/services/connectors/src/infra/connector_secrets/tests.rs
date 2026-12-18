@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::secret;
+use super::{MAX_SECRETS, secret};
 use crate::domain::connector_catalog::load;
 use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Write};
 use crate::domain::connector_instances::{DisplayName, Fields, ManagedBy, SecretData};
@@ -377,6 +377,34 @@ async fn a_tenant_label_in_another_spelling_is_not_listed() -> R {
     let listed = stub.store().list(owner).await?;
 
     assert!(listed.is_empty(), "{listed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tenant_with_more_secrets_than_the_cap_is_refused_even_when_none_is_an_instance() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+    for n in 0..=MAX_SECRETS {
+        stub.put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{owner}-unannotated-{n}"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": owner.to_string()
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    }
+
+    let listed = stub.store().list(owner).await;
+
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
     Ok(())
 }
 
