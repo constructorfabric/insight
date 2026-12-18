@@ -41,6 +41,10 @@ models:
         description: A matching marker count makes the snapshot complete. A later incomplete attempt preserves a complete snapshot.
       - name: actual_records
         description: Number of data rows after deduplication.
+      - name: expected_files
+        description: Number of distinct components with a file or test file qualifier.
+      - name: first_file_at
+        description: Earliest extraction time of a component or measure in the snapshot.
       - name: expected_lines
         description: Number of distinct coverage records in the snapshot.
       - name: first_line_at
@@ -57,6 +61,8 @@ models:
         description: Source measure line_coverage in percent, with source rounding.
       - name: _airbyte_extracted_at
         description: Latest extraction time for the snapshot.
+      - name: batch_watermark
+        description: Last safe extraction time before the next batch for the source.
       - name: _version
         description: Snapshot extraction time in milliseconds since the epoch.
 
@@ -128,7 +134,7 @@ models:
       - name: _airbyte_extracted_at
         description: Latest extraction time for the snapshot.
       - name: _version
-        description: Snapshot extraction time in milliseconds since the epoch.
+        description: Time of the file insert in microseconds since the epoch. Each attempt has a separate version.
 
   - name: sonarqube__line_coverage
     description: One row per source line in a complete file snapshot.

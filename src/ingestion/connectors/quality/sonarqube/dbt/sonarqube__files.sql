@@ -6,9 +6,9 @@
     order_by=['unique_key'],
     settings={'deduplicate_merge_projection_mode': 'rebuild'},
     projections=[{
-        'name': 'sq_watermarks',
-        'query': 'SELECT ' ~ _instance_key(['insight_tenant_id', 'insight_source_id']) ~
-                 ' AS instance, isNotNull(_airbyte_extracted_at) AS present, max(assumeNotNull(_airbyte_extracted_at)) GROUP BY instance, present'
+        'name': 'sq_file_counts',
+        'query': 'SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version, count() '
+                 ~ 'GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version'
     }],
     indexes=[{'name': 'sq_extracted', 'definition': '_airbyte_extracted_at TYPE minmax GRANULARITY 1'}],
     query_settings=instance_query_settings({
@@ -21,7 +21,7 @@
     tags=['sonarqube']
 ) }}
 
-{% set instances = ref('sonarqube__instances') %}
+{% set batch_rows = sonarqube_batch('file') %}
 
 WITH batch AS (
     SELECT
@@ -40,11 +40,10 @@ WITH batch AS (
         JSONExtractString(b.metadata, 'value') AS metric_value
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
-    PREWHERE b._airbyte_extracted_at > (
-        SELECT min({{ instance_incremental_watermark('_airbyte_extracted_at') }})
-        FROM {{ instances }}
-    )
-    AND b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
+    PREWHERE {{ sonarqube_windows(batch_rows) }}
+        AND (lower(b.insight_tenant_id), b.insight_source_id, b.project_key, b.branch, b.analysis_id) IN (
+            {{ sonarqube_keys(batch_rows) }}
+        )
     {% endif %}
     WHERE b.analysis_id != '' AND b.file_key != '' AND b.record_type IN ('component', 'measure')
 ),
@@ -127,8 +126,8 @@ SELECT
     c.reported_lines_to_cover AS reported_lines_to_cover,
     c.reported_uncovered_lines AS reported_uncovered_lines,
     c.reported_line_coverage_pct AS reported_line_coverage_pct,
-    s._airbyte_extracted_at AS _airbyte_extracted_at,
-    s._version AS _version
+    s.snapshot_extracted_at AS _airbyte_extracted_at,
+    toUInt64(toUnixTimestamp64Micro(now64(6))) AS _version
 FROM components AS c
 INNER JOIN {{ ref('sonarqube__snapshots') }} AS s FINAL USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
 WHERE s.snapshot_status = 'complete'

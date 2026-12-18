@@ -22,46 +22,9 @@
     tags=['sonarqube']
 ) }}
 
-{% set snapshots = ref('sonarqube__snapshots') %}
-{% set grain = 'insight_tenant_id, insight_source_id, project_key, branch, analysis_id' %}
+{% set batch_rows = sonarqube_batch('line') %}
 
-WITH
-{% if is_incremental() %}
-attempts AS (
-    SELECT
-        {{ grain }},
-        _airbyte_extracted_at,
-        _version,
-        count() AS staged_lines
-    FROM {{ this }}
-    GROUP BY {{ grain }}, _airbyte_extracted_at, _version
-),
-
-counts AS (
-    SELECT
-        {{ grain }},
-        _airbyte_extracted_at AS snapshot_extracted_at,
-        max(staged_lines) AS staged_lines
-    FROM attempts
-    GROUP BY {{ grain }}, _airbyte_extracted_at
-),
-
-pending AS (
-    SELECT
-        s.insight_tenant_id,
-        s.insight_source_id,
-        s.project_key,
-        s.branch,
-        s.analysis_id,
-        s.first_line_at,
-        s.snapshot_extracted_at
-    FROM {{ snapshots }} AS s FINAL
-    LEFT JOIN counts AS c USING ({{ grain }}, snapshot_extracted_at)
-    WHERE s.snapshot_status = 'complete' AND s.expected_lines > ifNull(c.staged_lines, 0)
-),
-{% endif %}
-
-batch AS (
+WITH batch AS (
     SELECT
         {{ bronze_tenant('b.insight_tenant_id') }} AS insight_tenant_id,
         ifNull(b.insight_source_id, '') AS insight_source_id,
@@ -75,10 +38,9 @@ batch AS (
         b.metadata AS metadata
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
-    PREWHERE b._airbyte_extracted_at >= (SELECT min(first_line_at) FROM pending)
-        AND b._airbyte_extracted_at <= (SELECT max(snapshot_extracted_at) FROM pending)
+    PREWHERE {{ sonarqube_windows(batch_rows) }}
         AND (lower(b.insight_tenant_id), b.insight_source_id, b.project_key, b.branch, b.analysis_id) IN (
-            SELECT {{ grain }} FROM pending
+            {{ sonarqube_keys(batch_rows) }}
         )
     {% endif %}
     WHERE b.record_type = 'coverage' AND b.analysis_id != ''
@@ -133,11 +95,20 @@ files AS (
         max(_airbyte_extracted_at) AS extracted
     FROM {{ ref('sonarqube__files') }}
     {% if is_incremental() %}
-    PREWHERE _airbyte_extracted_at >= (SELECT min(snapshot_extracted_at) FROM pending)
-        AND _airbyte_extracted_at <= (SELECT max(snapshot_extracted_at) FROM pending)
-        AND ({{ grain }}, _airbyte_extracted_at) IN (
-            SELECT {{ grain }}, snapshot_extracted_at FROM pending
-        )
+    PREWHERE _airbyte_extracted_at IN (
+        {% for row in batch_rows %}
+        fromUnixTimestamp64Milli({{ row[6] | int }}){% if not loop.last %},{% endif %}
+        {% else %}
+        NULL
+        {% endfor %}
+    )
+    AND (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at) IN (
+        {% for row in batch_rows %}
+        ({% for field in row[:5] %}unhex('{{ field }}'), {% endfor %}fromUnixTimestamp64Milli({{ row[6] | int }})){% if not loop.last %},{% endif %}
+        {% else %}
+        ('', '', '', '', '', toDateTime64(0, 3))
+        {% endfor %}
+    )
     {% endif %}
     GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key
 )

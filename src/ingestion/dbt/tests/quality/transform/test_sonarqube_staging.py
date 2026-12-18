@@ -420,3 +420,45 @@ def test_partial_line_insert_recovers_older_and_newest_analyses(client: Client, 
             )
             == 11
         )
+
+
+def insert_snapshots(client: Client, tenant: str, size: int) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    rows = []
+    history = []
+    for i in range(size):
+        prefix = f"{tenant}-demo-[{i}]"
+        scope = [tenant, "demo", "p", "main", str(i)]
+        history.append([start, *scope, prefix, "analysis", "", None, "{}"])
+        for file in ("f", "g"):
+            key = prefix + file
+            rows.append([start, *scope, key, "component", file, None, '{"qualifier":"FIL","path":"f"}'])
+            rows.append([start, *scope, key + "1", "coverage", file, 1, '{"lineHits":1}'])
+        rows.append([start + timedelta(seconds=1), *scope, prefix + "done", "complete", "", None, '{"records":4}'])
+    client.insert("bronze_sonarqube.file_snapshots", rows, column_names=COLUMNS)
+    client.insert("bronze_sonarqube.project_data", history, column_names=COLUMNS)
+
+
+def test_batches_keep_interleaved_analyses_whole_and_drain_tied_timestamps(client: Client, profile: Path) -> None:
+    tenant = str(uuid4())
+    build(profile, "--full-refresh")
+    insert_snapshots(client, tenant, 41)
+
+    def count(model: str) -> int:
+        return client.command(
+            f"SELECT count() FROM staging.sonarqube__{model} FINAL WHERE insight_tenant_id={{tenant:String}}",
+            parameters={"tenant": tenant},
+        )
+
+    subprocess.run(
+        [os.environ["DBT_EXECUTABLE"], "run", "--profiles-dir", str(profile), "--select", "sonarqube__snapshots"],
+        cwd=DBT,
+        check=True,
+        timeout=300,
+    )
+    assert count("snapshots") == 40
+    build(profile)
+    assert count("snapshots") == count("analyses") == 41
+    assert count("files") == count("line_coverage") == 80
+    build(profile)
+    assert count("files") == count("line_coverage") == 82

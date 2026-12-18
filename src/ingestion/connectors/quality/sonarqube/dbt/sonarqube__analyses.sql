@@ -32,21 +32,23 @@ WITH analyses AS (
     UNION ALL
 
     SELECT
-        insight_tenant_id,
-        insight_source_id,
-        project_key,
-        branch,
-        analysis_id,
-        unique_key,
-        analysis_date,
-        revision,
-        _airbyte_extracted_at AS extracted_at
-    FROM {{ this }} FINAL
-    WHERE (insight_tenant_id, insight_source_id, project_key, branch, analysis_id) IN (
-        SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id
-        FROM {{ ref('sonarqube__snapshots') }} FINAL
-        WHERE _airbyte_extracted_at > {{ instance_incremental_watermark('snapshot_extracted_at') }}
-    )
+        h.insight_tenant_id,
+        h.insight_source_id,
+        h.project_key,
+        h.branch,
+        h.analysis_id,
+        h.unique_key,
+        h.analysis_date,
+        h.revision,
+        h._airbyte_extracted_at AS extracted_at
+    FROM {{ this }} AS h FINAL
+    LEFT SEMI JOIN {{ ref('sonarqube__snapshots') }} AS s FINAL
+        ON h.insight_tenant_id = s.insight_tenant_id
+        AND h.insight_source_id = s.insight_source_id
+        AND h.project_key = s.project_key
+        AND h.branch = s.branch
+        AND h.analysis_id = s.analysis_id
+        AND h.snapshot_extracted_at < s._airbyte_extracted_at
     {% endif %}
 )
 

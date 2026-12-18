@@ -23,6 +23,59 @@
 
 {% if is_incremental() %}
 {% set prefixes = run_query("SELECT DISTINCT hex(concat(insight_tenant_id, '-', insight_source_id, '-[')) FROM " ~ this) %}
+{% set candidates %}
+    WITH changes AS (
+        SELECT
+            {{ bronze_tenant('b.insight_tenant_id') }} AS insight_tenant_id,
+            ifNull(b.insight_source_id, '') AS insight_source_id,
+            ifNull(b.project_key, '') AS project_key,
+            ifNull(b.branch, '') AS branch,
+            b.analysis_id AS analysis_id,
+            min(b._airbyte_extracted_at) AS first_at,
+            max(b._airbyte_extracted_at) AS last_at
+        FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b
+        PREWHERE b._airbyte_extracted_at > (
+            SELECT min(watermark)
+            FROM (
+                SELECT max(batch_watermark) AS watermark
+                FROM {{ this }}
+                GROUP BY insight_tenant_id, insight_source_id
+
+                UNION ALL
+
+                SELECT toDateTime64(0, 3) AS watermark
+                FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS probe
+                WHERE probe.analysis_id != ''
+                    {% for prefix in prefixes.rows %}
+                    AND NOT startsWith(probe.unique_key, unhex('{{ prefix[0] }}'))
+                    {% endfor %}
+                    AND (lower(probe.insight_tenant_id), probe.insight_source_id) NOT IN (
+                        SELECT insight_tenant_id, insight_source_id FROM {{ this }}
+                    )
+                LIMIT 1
+            )
+        )
+        AND b._airbyte_extracted_at > {{ instance_incremental_watermark('batch_watermark', ['b.insight_tenant_id', 'b.insight_source_id']) }}
+        WHERE b.analysis_id != ''
+        GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id
+    )
+
+    SELECT
+        hex(c.insight_tenant_id),
+        hex(c.insight_source_id),
+        hex(c.project_key),
+        hex(c.branch),
+        hex(c.analysis_id),
+        toUnixTimestamp64Milli(c.first_at),
+        toUnixTimestamp64Milli(c.last_at)
+    FROM changes AS c
+    LEFT JOIN {{ this }} AS s FINAL USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
+    WHERE c.last_at > ifNull(s._airbyte_extracted_at, toDateTime64(0, 3))
+    ORDER BY c.first_at, c.insight_tenant_id, c.insight_source_id, c.project_key, c.branch, c.analysis_id
+    LIMIT {{ sonarqube_batch_size() + 1 }}
+{% endset %}
+{% set changes = run_query(candidates).rows %}
+{% set batch_rows = changes[:sonarqube_batch_size()] %}
 {% endif %}
 
 WITH batch AS (
@@ -36,33 +89,16 @@ WITH batch AS (
         b.record_type AS record_type,
         b.revision AS revision,
         b._airbyte_extracted_at AS extracted_at,
+        if(b.record_type = 'component', JSONExtractString(b.metadata, 'qualifier'), NULL) AS qualifier,
         if(b.record_type = 'complete', b.metadata, NULL) AS marker,
         if(b.file_key = '' AND b.record_type = 'measure', JSONExtractString(b.metadata, 'metric'), NULL) AS metric,
         if(b.file_key = '' AND b.record_type = 'measure', JSONExtractString(b.metadata, 'value'), NULL) AS metric_value
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
-    PREWHERE b._airbyte_extracted_at > (
-        SELECT min(watermark)
-        FROM (
-            SELECT max(_airbyte_extracted_at) AS watermark
-            FROM {{ this }}
-            GROUP BY insight_tenant_id, insight_source_id
-
-            UNION ALL
-
-            SELECT toDateTime64(0, 3) AS watermark
-            FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS probe
-            WHERE probe.analysis_id != ''
-                {% for prefix in prefixes.rows %}
-                AND NOT startsWith(probe.unique_key, unhex('{{ prefix[0] }}'))
-                {% endfor %}
-                AND (lower(probe.insight_tenant_id), probe.insight_source_id) NOT IN (
-                    SELECT insight_tenant_id, insight_source_id FROM {{ this }}
-                )
-            LIMIT 1
+    PREWHERE {{ sonarqube_windows(batch_rows) }}
+        AND (lower(b.insight_tenant_id), b.insight_source_id, b.project_key, b.branch, b.analysis_id) IN (
+            {{ sonarqube_keys(batch_rows) }}
         )
-    )
-    AND b._airbyte_extracted_at > {{ instance_incremental_watermark('_airbyte_extracted_at', ['b.insight_tenant_id', 'b.insight_source_id']) }}
     {% endif %}
     WHERE b.analysis_id != ''
 ),
@@ -82,7 +118,8 @@ records AS (
             b.revision,
             b.marker,
             b.metric,
-            b.metric_value
+            b.metric_value,
+            b.qualifier
         ), b.extracted_at) AS payload,
         payload.1 AS insight_tenant_id,
         payload.2 AS insight_source_id,
@@ -93,7 +130,8 @@ records AS (
         payload.7 AS revision,
         payload.8 AS marker,
         payload.9 AS metric,
-        payload.10 AS metric_value
+        payload.10 AS metric_value,
+        payload.11 AS qualifier
     FROM batch AS b
     GROUP BY unique_key
         {% else %}
@@ -107,7 +145,8 @@ records AS (
         revision,
         marker,
         metric,
-        metric_value
+        metric_value,
+        qualifier
     FROM batch
         {% endif %}
 ),
@@ -122,6 +161,8 @@ summaries AS (
         concat(insight_tenant_id, '-', insight_source_id, '-', toJSONString([project_key, branch, assumeNotNull(analysis_id)])) AS unique_key,
         max(latest) AS _airbyte_extracted_at,
         countIf(record_type NOT IN ('complete', 'incomplete', 'unavailable')) AS actual_records,
+        countIf(record_type = 'component' AND qualifier IN ('FIL', 'UTS')) AS expected_files,
+        minIf(latest, record_type IN ('component', 'measure')) AS first_file_at,
         countIf(record_type = 'coverage') AS expected_lines,
         minIf(latest, record_type = 'coverage') AS first_line_at,
         max(latest) AS snapshot_extracted_at,
@@ -147,7 +188,7 @@ SELECT
     s.analysis_id AS analysis_id,
     s.unique_key AS unique_key,
     {% for column in [
-        'analysis_date', 'revision', 'snapshot_status', 'actual_records', 'expected_lines', 'first_line_at', 'snapshot_extracted_at', 'expected_records',
+        'analysis_date', 'revision', 'snapshot_status', 'actual_records', 'expected_files', 'first_file_at', 'expected_lines', 'first_line_at', 'snapshot_extracted_at', 'expected_records',
         'reported_lines_to_cover', 'reported_uncovered_lines', 'reported_line_coverage_pct'
     ] %}
     {% if is_incremental() %}
@@ -157,6 +198,11 @@ SELECT
     {% endif %}
     {% endfor %}
     s._airbyte_extracted_at AS _airbyte_extracted_at,
+    {% if is_incremental() and changes | length > sonarqube_batch_size() %}
+    least(s._airbyte_extracted_at, fromUnixTimestamp64Milli({{ changes[-1][5] | int - 1 }})) AS batch_watermark,
+    {% else %}
+    s._airbyte_extracted_at AS batch_watermark,
+    {% endif %}
     toUInt64(toUnixTimestamp64Milli(s._airbyte_extracted_at)) AS _version
 FROM summaries AS s
 {% if is_incremental() %}
