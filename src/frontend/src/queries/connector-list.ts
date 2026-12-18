@@ -11,7 +11,6 @@ export function useConnectorList() {
   const health = useConnectorHealth();
   const instances = useConnectorInstances();
   const { refetch: refetchInstances } = instances;
-  // INVARIANT: a row's status comes from this list and its syncs from the summary, so the two are read together.
   useEffect(() => {
     if (health.dataUpdatedAt > 0) void refetchInstances({ cancelRefetch: false });
   }, [health.dataUpdatedAt, refetchInstances]);

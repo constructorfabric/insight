@@ -231,13 +231,13 @@ export function requiredProblems(
   drafts: Drafts
 ): Record<string, string> {
   const problems: Record<string, string> = {};
-  for (const field of entry.fields) {
+  for (const field of entry.fields.filter(({ required }) => required)) {
     const draft = drafts[field.key];
     const empty =
       draft.kind === "secret"
         ? !holdsValue(field, draft)
         : wireValue(field, draft) === undefined;
-    if (field.required && empty)
+    if (empty)
       problems[field.key] = requiredSentence(t, field.title ?? field.key);
   }
   return problems;
