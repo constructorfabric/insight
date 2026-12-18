@@ -65,24 +65,6 @@ function ItemLabel({ text }: { text: DisplayText }) {
   return <span>{resolveText(t, text)}</span>;
 }
 
-export function UnbuiltRow({ item }: { item: PaneItem }) {
-  const Icon = item.icon;
-  return (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        data-planned
-        aria-disabled
-      >
-        <Icon />
-        <ItemLabel text={item.label} />
-      </SidebarMenuButton>
-      <SidebarMenuBadge>
-        <ItemLabel text={PLANNED_GROUP_LABEL} />
-      </SidebarMenuBadge>
-    </SidebarMenuItem>
-  );
-}
-
 export function ItemButton({
   item,
   active,
@@ -94,7 +76,6 @@ export function ItemButton({
 }) {
   const { setItem } = usePortalNavActions();
   const dismiss = useDismissDrawer();
-  if (item.unbuilt) return <UnbuiltRow item={item} />;
 
   const Icon = item.icon;
   return (

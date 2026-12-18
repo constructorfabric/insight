@@ -39,7 +39,7 @@ describe("one navigation per intent", () => {
     ["/home", "attention", "/home/attention"],
     ["/home/attention", null, "/home"],
     ["/explore/ai", "idle-seats", "/explore/ai/seats"],
-    ["/manage/assistant", "whats-new", "/manage/news"],
+    ["/manage/usage", "whats-new", "/manage/news"],
     ["/people/p-1", "git_output", "/people/p-1/git-output"],
     ["/people/p-1/team", "metrics", "/people/p-1/team/metrics"],
   ])("from %s, opens item %s at %s", (from, item, to) => {

@@ -222,11 +222,7 @@ CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
         # asserted in test_connector_health.py.
         "/v1/connector-health",
         f"/v1/connector-health/{SOME_CONNECTOR}/syncs",
-        # Ingestion intensity (ops). `.authenticated()` at the edge; the admin gate
-        # is inside the handler, so it is invisible here and asserted in
-        # test_ingestion.py.
-        "/v1/ingestion/intensity",
-        # Connector catalog. The same admin gate as ingestion intensity, asserted in
+        # Connector catalog. The same admin gate as connector health, asserted in
         # test_connector_catalog.py.
         "/v1/connector-catalog",
     )

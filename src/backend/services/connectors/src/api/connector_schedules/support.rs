@@ -129,7 +129,6 @@ pub(super) fn state(
         identity,
         cluster: crate::infra::cluster::Cluster::disabled(),
         schedule_slots: tokio::sync::Semaphore::new(4),
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     })
 }

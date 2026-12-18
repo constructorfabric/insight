@@ -141,7 +141,7 @@ nav:
     - "zone:directions/dir:dev/lens:git-output"
     - "zone:person/section:git_output"
   planned:
-    - "zone:manage/item:config"
+    - "zone:manage/item:platform-usage"
     - "zone:custom/item:alerts"
 ```
 
@@ -185,7 +185,7 @@ Build-time (Vite, `.env.local`):
 | `VITE_ENABLE_MOCKS` | `"true"` to enable MSW (dev only; stripped from prod). |
 | `VITE_API_PROXY_TARGET` | Dev-only `/api` proxy target (e.g. `http://localhost:8080`). |
 | `VITE_API_BASE` | Override analytics API base URL (default `/api/analytics/v1`). |
-| `VITE_CONNECTORS_BASE` | Override connector health, syncs and ingestion API base URL (default `/api/connectors/v1`). |
+| `VITE_CONNECTORS_BASE` | Override connector health and syncs API base URL (default `/api/connectors/v1`). |
 | `VITE_IDENTITY_BASE` | Override identity API base URL (default `/api/identity/v1`). |
 | `VITE_SENTRY_DSN` | Sentry DSN for local runs only; a deployed stand uses `sentry.dsn`. Unset means Sentry never initializes. |
 | `VITE_APP_RELEASE` | Release attached to events. Defaults to `local-<git sha>`; CI passes the image tag. |
@@ -243,7 +243,7 @@ the reader is; the query string carries only that page's own settings, plus
 | `/people/$person`, `/people/$person/$section` | One person, and one of their sections |
 | `/people/$person/team`, `/people/$person/team/roster`, `/people/$person/team/metrics` | That person's team (`?metrics=&compare=` on the metrics view) |
 | `/reports/$view` | Reports |
-| `/manage/$surface`, `/manage/identities/$mode`, `/manage/ingestion/$connector` | Manage |
+| `/manage/$surface`, `/manage/identities/$mode` | Manage |
 | `/dashboards/...` | Dashboards, metrics, widgets, datasets and alerts |
 
 Paths use short names; the zone and item ids the install's `frontend.nav`

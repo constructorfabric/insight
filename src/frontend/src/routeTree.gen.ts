@@ -39,8 +39,6 @@ import { Route as ShellExploreAiIndexRouteImport } from './routes/_shell.explore
 import { Route as ShellExploreAiViewRouteImport } from './routes/_shell.explore.ai.$view'
 import { Route as ShellManageIdentitiesIndexRouteImport } from './routes/_shell.manage.identities.index'
 import { Route as ShellManageIdentitiesModeRouteImport } from './routes/_shell.manage.identities.$mode'
-import { Route as ShellManageIngestionIndexRouteImport } from './routes/_shell.manage.ingestion.index'
-import { Route as ShellManageIngestionConnectorRouteImport } from './routes/_shell.manage.ingestion.$connector'
 import { Route as ShellPeoplePersonIndexRouteImport } from './routes/_shell.people.$person.index'
 import { Route as ShellPeoplePersonSectionRouteImport } from './routes/_shell.people.$person.$section'
 import { Route as ShellDashboardsAlertsIdIndexRouteImport } from './routes/_shell.dashboards.alerts.$id.index'
@@ -208,18 +206,6 @@ const ShellManageIdentitiesModeRoute =
     path: '/manage/identities/$mode',
     getParentRoute: () => ShellRoute,
   } as any)
-const ShellManageIngestionIndexRoute =
-  ShellManageIngestionIndexRouteImport.update({
-    id: '/manage/ingestion/',
-    path: '/manage/ingestion/',
-    getParentRoute: () => ShellRoute,
-  } as any)
-const ShellManageIngestionConnectorRoute =
-  ShellManageIngestionConnectorRouteImport.update({
-    id: '/manage/ingestion/$connector',
-    path: '/manage/ingestion/$connector',
-    getParentRoute: () => ShellRoute,
-  } as any)
 const ShellPeoplePersonIndexRoute = ShellPeoplePersonIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -285,7 +271,6 @@ export interface FileRoutesByFullPath {
   '/explore/$dir/$lens': typeof ShellExploreDirLensRoute
   '/explore/ai/$view': typeof ShellExploreAiViewRoute
   '/manage/identities/$mode': typeof ShellManageIdentitiesModeRoute
-  '/manage/ingestion/$connector': typeof ShellManageIngestionConnectorRoute
   '/people/$person/$section': typeof ShellPeoplePersonSectionRoute
   '/dashboards/alerts/': typeof ShellDashboardsAlertsIndexRoute
   '/dashboards/datasets/': typeof ShellDashboardsDatasetsIndexRoute
@@ -294,7 +279,6 @@ export interface FileRoutesByFullPath {
   '/explore/$dir/': typeof ShellExploreDirIndexRoute
   '/explore/ai/': typeof ShellExploreAiIndexRoute
   '/manage/identities/': typeof ShellManageIdentitiesIndexRoute
-  '/manage/ingestion/': typeof ShellManageIngestionIndexRoute
   '/people/$person/': typeof ShellPeoplePersonIndexRoute
   '/dashboards/alerts/$id/edit': typeof ShellDashboardsAlertsIdEditRoute
   '/dashboards/edit/$kind/$name': typeof ShellDashboardsEditKindNameRoute
@@ -323,7 +307,6 @@ export interface FileRoutesByTo {
   '/explore/$dir/$lens': typeof ShellExploreDirLensRoute
   '/explore/ai/$view': typeof ShellExploreAiViewRoute
   '/manage/identities/$mode': typeof ShellManageIdentitiesModeRoute
-  '/manage/ingestion/$connector': typeof ShellManageIngestionConnectorRoute
   '/people/$person/$section': typeof ShellPeoplePersonSectionRoute
   '/dashboards/alerts': typeof ShellDashboardsAlertsIndexRoute
   '/dashboards/datasets': typeof ShellDashboardsDatasetsIndexRoute
@@ -332,7 +315,6 @@ export interface FileRoutesByTo {
   '/explore/$dir': typeof ShellExploreDirIndexRoute
   '/explore/ai': typeof ShellExploreAiIndexRoute
   '/manage/identities': typeof ShellManageIdentitiesIndexRoute
-  '/manage/ingestion': typeof ShellManageIngestionIndexRoute
   '/people/$person': typeof ShellPeoplePersonIndexRoute
   '/dashboards/alerts/$id/edit': typeof ShellDashboardsAlertsIdEditRoute
   '/dashboards/edit/$kind/$name': typeof ShellDashboardsEditKindNameRoute
@@ -365,7 +347,6 @@ export interface FileRoutesById {
   '/_shell/explore/$dir/$lens': typeof ShellExploreDirLensRoute
   '/_shell/explore/ai/$view': typeof ShellExploreAiViewRoute
   '/_shell/manage/identities/$mode': typeof ShellManageIdentitiesModeRoute
-  '/_shell/manage/ingestion/$connector': typeof ShellManageIngestionConnectorRoute
   '/_shell/people/$person/$section': typeof ShellPeoplePersonSectionRoute
   '/_shell/dashboards/alerts/': typeof ShellDashboardsAlertsIndexRoute
   '/_shell/dashboards/datasets/': typeof ShellDashboardsDatasetsIndexRoute
@@ -374,7 +355,6 @@ export interface FileRoutesById {
   '/_shell/explore/$dir/': typeof ShellExploreDirIndexRoute
   '/_shell/explore/ai/': typeof ShellExploreAiIndexRoute
   '/_shell/manage/identities/': typeof ShellManageIdentitiesIndexRoute
-  '/_shell/manage/ingestion/': typeof ShellManageIngestionIndexRoute
   '/_shell/people/$person/': typeof ShellPeoplePersonIndexRoute
   '/_shell/dashboards/alerts/$id/edit': typeof ShellDashboardsAlertsIdEditRoute
   '/_shell/dashboards/edit/$kind/$name': typeof ShellDashboardsEditKindNameRoute
@@ -407,7 +387,6 @@ export interface FileRouteTypes {
     | '/explore/$dir/$lens'
     | '/explore/ai/$view'
     | '/manage/identities/$mode'
-    | '/manage/ingestion/$connector'
     | '/people/$person/$section'
     | '/dashboards/alerts/'
     | '/dashboards/datasets/'
@@ -416,7 +395,6 @@ export interface FileRouteTypes {
     | '/explore/$dir/'
     | '/explore/ai/'
     | '/manage/identities/'
-    | '/manage/ingestion/'
     | '/people/$person/'
     | '/dashboards/alerts/$id/edit'
     | '/dashboards/edit/$kind/$name'
@@ -445,7 +423,6 @@ export interface FileRouteTypes {
     | '/explore/$dir/$lens'
     | '/explore/ai/$view'
     | '/manage/identities/$mode'
-    | '/manage/ingestion/$connector'
     | '/people/$person/$section'
     | '/dashboards/alerts'
     | '/dashboards/datasets'
@@ -454,7 +431,6 @@ export interface FileRouteTypes {
     | '/explore/$dir'
     | '/explore/ai'
     | '/manage/identities'
-    | '/manage/ingestion'
     | '/people/$person'
     | '/dashboards/alerts/$id/edit'
     | '/dashboards/edit/$kind/$name'
@@ -486,7 +462,6 @@ export interface FileRouteTypes {
     | '/_shell/explore/$dir/$lens'
     | '/_shell/explore/ai/$view'
     | '/_shell/manage/identities/$mode'
-    | '/_shell/manage/ingestion/$connector'
     | '/_shell/people/$person/$section'
     | '/_shell/dashboards/alerts/'
     | '/_shell/dashboards/datasets/'
@@ -495,7 +470,6 @@ export interface FileRouteTypes {
     | '/_shell/explore/$dir/'
     | '/_shell/explore/ai/'
     | '/_shell/manage/identities/'
-    | '/_shell/manage/ingestion/'
     | '/_shell/people/$person/'
     | '/_shell/dashboards/alerts/$id/edit'
     | '/_shell/dashboards/edit/$kind/$name'
@@ -722,20 +696,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellManageIdentitiesModeRouteImport
       parentRoute: typeof ShellRoute
     }
-    '/_shell/manage/ingestion/': {
-      id: '/_shell/manage/ingestion/'
-      path: '/manage/ingestion'
-      fullPath: '/manage/ingestion/'
-      preLoaderRoute: typeof ShellManageIngestionIndexRouteImport
-      parentRoute: typeof ShellRoute
-    }
-    '/_shell/manage/ingestion/$connector': {
-      id: '/_shell/manage/ingestion/$connector'
-      path: '/manage/ingestion/$connector'
-      fullPath: '/manage/ingestion/$connector'
-      preLoaderRoute: typeof ShellManageIngestionConnectorRouteImport
-      parentRoute: typeof ShellRoute
-    }
     '/_shell/people/$person/': {
       id: '/_shell/people/$person/'
       path: '/'
@@ -857,11 +817,9 @@ interface ShellRouteChildren {
   ShellExploreDirLensRoute: typeof ShellExploreDirLensRoute
   ShellExploreAiViewRoute: typeof ShellExploreAiViewRoute
   ShellManageIdentitiesModeRoute: typeof ShellManageIdentitiesModeRoute
-  ShellManageIngestionConnectorRoute: typeof ShellManageIngestionConnectorRoute
   ShellExploreDirIndexRoute: typeof ShellExploreDirIndexRoute
   ShellExploreAiIndexRoute: typeof ShellExploreAiIndexRoute
   ShellManageIdentitiesIndexRoute: typeof ShellManageIdentitiesIndexRoute
-  ShellManageIngestionIndexRoute: typeof ShellManageIngestionIndexRoute
 }
 
 const ShellRouteChildren: ShellRouteChildren = {
@@ -878,11 +836,9 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellExploreDirLensRoute: ShellExploreDirLensRoute,
   ShellExploreAiViewRoute: ShellExploreAiViewRoute,
   ShellManageIdentitiesModeRoute: ShellManageIdentitiesModeRoute,
-  ShellManageIngestionConnectorRoute: ShellManageIngestionConnectorRoute,
   ShellExploreDirIndexRoute: ShellExploreDirIndexRoute,
   ShellExploreAiIndexRoute: ShellExploreAiIndexRoute,
   ShellManageIdentitiesIndexRoute: ShellManageIdentitiesIndexRoute,
-  ShellManageIngestionIndexRoute: ShellManageIngestionIndexRoute,
 }
 
 const ShellRouteWithChildren = ShellRoute._addFileChildren(ShellRouteChildren)

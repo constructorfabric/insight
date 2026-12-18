@@ -9,7 +9,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
     let paths = json["paths"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paths object missing"))?;
-    assert_eq!(paths.len(), 8);
+    assert_eq!(paths.len(), 7);
     for (path, operation_id) in [
         (
             "/v1/connector-health",
@@ -18,10 +18,6 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         (
             "/v1/connector-health/{connector}/syncs",
             "analytics_api.connector_health.syncs",
-        ),
-        (
-            "/v1/ingestion/intensity",
-            "analytics_api.ingestion.intensity",
         ),
     ] {
         assert_eq!(paths[path]["get"]["operationId"], operation_id, "{path}");
@@ -71,13 +67,9 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         "AppliedSchedule",
         "ConnectorHealth",
         "ConnectorHealthResponse",
-        "Grain",
-        "IngestionIntensityResponse",
-        "IngestionPoint",
         "ScheduleOrigin",
         "SuspensionRequest",
         "SuspensionState",
-        "Series",
         "SyncFact",
         "SyncHistoryResponse",
     ] {
