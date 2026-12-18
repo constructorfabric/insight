@@ -191,6 +191,90 @@ describe("the connector list", () => {
     ).toBeInTheDocument();
   });
 
+  it("pauses from the schedule pane and the row, its menu and Sync now follow", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = /GitHub\s*Example Corp/;
+    await user.click(await rowOf(row));
+
+    await user.click(
+      await screen.findByRole("button", { name: "Pause schedule" })
+    );
+
+    await waitFor(async () =>
+      expect(
+        within(await rowOf(row)).getByText("Paused by an admin.")
+      ).toBeInTheDocument()
+    );
+    expect(
+      within(await rowOf(row)).queryByRole("button", { name: "Sync now" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(await menuOf(user, row)).getByRole("menuitem", {
+        name: "Resume schedule",
+      })
+    ).toBeInTheDocument();
+  });
+
+  it("shows the sentence of the service when it refuses a pause", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.put(
+        `${CONNECTORS_BASE}/connectors/:connector/:sourceId/schedule/suspension`,
+        () =>
+          HttpResponse.json(
+            { status: 409, detail: "An upgrade holds this connector." },
+            { status: 409 }
+          )
+      )
+    );
+    renderPage();
+
+    await user.click(
+      within(await menuOf(user, /GitHub\s*Example Corp/)).getByRole(
+        "menuitem",
+        { name: "Pause schedule" }
+      )
+    );
+
+    await waitFor(() =>
+      expect(toastsOf(toast, "error")).toEqual([
+        expect.objectContaining({ title: "An upgrade holds this connector." }),
+      ])
+    );
+  });
+
+  it("shows the sentence of the service when it refuses a sync", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(
+        `${CONNECTORS_BASE}/connectors/:connector/:sourceId/syncs`,
+        () =>
+          HttpResponse.json(
+            { status: 409, detail: "The schedule of this connector is paused." },
+            { status: 409 }
+          )
+      )
+    );
+    renderPage();
+
+    await user.click(
+      within(await rowOf(/GitHub\s*Example Corp/)).getByRole("button", {
+        name: "Sync now",
+      })
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Start sync now?",
+    });
+    await user.click(within(confirm).getByRole("button", { name: "Sync now" }));
+
+    expect(
+      await within(confirm).findByText(
+        "The schedule of this connector is paused."
+      )
+    ).toBeInTheDocument();
+  });
+
   it("says how to start when there is no connector", async () => {
     server.use(
       http.get(`${CONNECTORS_BASE}/connectors`, () =>

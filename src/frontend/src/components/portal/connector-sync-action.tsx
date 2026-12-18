@@ -7,6 +7,7 @@ import type {
   ConnectorRun,
   ConnectorSyncAction as SyncAction,
 } from "@/api/connector-health-client";
+import { refusalSentence } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
@@ -102,11 +103,12 @@ export function ConnectorSyncAction({
         confirmDisabled={approvalStale || waiting}
         error={
           mutation.isError
-            ? t(
+            ? (refusalSentence(mutation.error) ??
+              t(
                 cancel
                   ? "connectors.actions.cancel_failed"
                   : "connectors.actions.start_failed"
-              )
+              ))
             : approvalStale
               ? t("connectors.actions.changed")
               : null

@@ -6,7 +6,11 @@ import type {
   ConnectorHealth,
   ScheduleRead,
 } from "@/api/connector-health-client";
-import { ConnectorsApiError, isScheduleBusy } from "@/api/connectors-client";
+import {
+  ConnectorsApiError,
+  isScheduleBusy,
+  refusalSentence,
+} from "@/api/connectors-client";
 import { Alert, Button, toast } from "@gears-frontx/ui-kit";
 import { ConnectorScheduleHeader } from "./connector-schedule-header";
 import { ConnectorScheduleStatus } from "./connector-schedule-status";
@@ -353,13 +357,14 @@ export function ConnectorSchedulePane({
           )}
           {suspension.isError && !suspensionConfirmed && (
             <Alert role="alert" variant="destructive">
-              {t(
-                suspensionConflict
-                  ? "connectors.schedule.suspension_conflict"
-                  : isScheduleBusy(suspension.error)
-                    ? "connectors.schedule.suspension_busy"
-                    : "connectors.schedule.suspension_error"
-              )}
+              {(suspension.isRefused && refusalSentence(suspension.error)) ||
+                t(
+                  suspensionConflict
+                    ? "connectors.schedule.suspension_conflict"
+                    : isScheduleBusy(suspension.error)
+                      ? "connectors.schedule.suspension_busy"
+                      : "connectors.schedule.suspension_error"
+                )}
             </Alert>
           )}
           {query.isPending && row.source_id != null && (

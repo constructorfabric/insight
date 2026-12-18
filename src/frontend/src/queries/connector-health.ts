@@ -198,12 +198,13 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
   const mutation = useMutation({
     mutationKey,
     mutationFn: async ({
-      etag,
+      etag: knownEtag,
       suspended,
     }: {
-      etag: string;
+      etag?: string;
       suspended: boolean;
     }) => {
+      const etag = knownEtag ?? (await suspensionEtag());
       const result = await putConnectorScheduleSuspension(
         instance,
         etag,
@@ -259,36 +260,29 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
         if (!read.schedule.live && !read.schedule.suspension?.pending)
           throw new Error("Live schedule unavailable");
       } finally {
-        await client.invalidateQueries({ queryKey: summaryKey, exact: true });
+        await Promise.all([
+          client.invalidateQueries({ queryKey: summaryKey, exact: true }),
+          client.invalidateQueries({ queryKey: INSTANCES_KEY }),
+        ]);
       }
     },
   });
+  async function suspensionEtag(): Promise<string> {
+    const read = await client.fetchQuery({
+      queryKey: scheduleKey,
+      queryFn: () => getConnectorSchedule(instance),
+      staleTime: 0,
+    });
+    const etag =
+      read.schedule.suspension?.etag ?? read.schedule.live?.suspension_etag;
+    if (!etag) throw new Error("The schedule serves no pause revision.");
+    return etag;
+  }
   return {
     ...mutation,
     isPending: pending > 0,
     isRefused: isSuspensionRefusal(mutation.error),
   };
-}
-
-export function useConnectorPause(instance: ConnectorInstanceRef) {
-  const client = useQueryClient();
-  const { session } = useAuth();
-  const scope = sessionAuthorizationScope(session);
-  const suspension = useConnectorScheduleSuspension(instance);
-  return useMutation({
-    mutationFn: async (suspended: boolean) => {
-      const read = await client.fetchQuery({
-        queryKey: [...KEY, "schedule", instanceKey(instance), scope],
-        queryFn: () => getConnectorSchedule(instance),
-        staleTime: 0,
-      });
-      const etag =
-        read.schedule.suspension?.etag ?? read.schedule.live?.suspension_etag;
-      if (!etag) throw new Error("The schedule serves no pause revision.");
-      await suspension.mutateAsync({ etag, suspended });
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: INSTANCES_KEY }),
-  });
 }
 
 function isSuspensionRefusal(error: unknown): boolean {

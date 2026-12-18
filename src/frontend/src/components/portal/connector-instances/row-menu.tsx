@@ -11,8 +11,9 @@ import {
   toast,
 } from "@gears-frontx/ui-kit";
 import type { CatalogEntry } from "@/api/connector-instances-client";
+import { refusalSentence } from "@/api/connectors-client";
 import type { ConnectorRow } from "@/lib/portal/connector-rows";
-import { useConnectorPause } from "@/queries/connector-health";
+import { useConnectorScheduleSuspension } from "@/queries/connector-health";
 
 export function ConnectorRowMenu({
   row,
@@ -26,7 +27,7 @@ export function ConnectorRowMenu({
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
-  const pause = useConnectorPause(row);
+  const pause = useConnectorScheduleSuspension(row);
   const pauses = row.actions?.includes("pause") === true;
   const resumes = row.actions?.includes("resume") === true;
   const editable = row.instance !== null && !row.instance.read_only;
@@ -58,13 +59,18 @@ export function ConnectorRowMenu({
           <DropdownMenuItem
             disabled={pause.isPending}
             onClick={() =>
-              pause.mutate(pauses, {
-                onError: () =>
-                  toast.add({
-                    type: "error",
-                    title: t("connectors.manage.errors.pause_failed"),
-                  }),
-              })
+              pause.mutate(
+                { suspended: pauses },
+                {
+                  onError: (error) =>
+                    toast.add({
+                      type: "error",
+                      title:
+                        refusalSentence(error) ??
+                        t("connectors.manage.errors.pause_failed"),
+                    }),
+                }
+              )
             }
           >
             {t(
