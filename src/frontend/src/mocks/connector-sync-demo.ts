@@ -23,8 +23,14 @@ interface DemoRun {
   started: number;
   completes: number;
   cancelAt?: number;
+  fails?: boolean;
   records: number;
 }
+
+export type SyncOutcome = "succeeded" | "failed";
+type RunOwner = Pick<MockConnection, "connector" | "sourceId" | "createdAt">;
+
+const SEEDED_FAILURE = "jira/jira-example-shared";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const terminalAt = (run: DemoRun) =>
@@ -36,6 +42,7 @@ function view(run: DemoRun, now: number): ConnectorRun {
   const end = terminalAt(run);
   const finished = now >= end;
   const cancelled = end < run.completes;
+  const failed = finished && !cancelled && run.fails === true;
   const observed = Math.min(now, end);
   const startOffsets = [4_000, 10_000, 13_000, 15_000];
   const finishOffsets = [10_000, 13_000, 15_000, run.completes - run.started];
@@ -45,7 +52,9 @@ function view(run: DemoRun, now: number): ConnectorRun {
     if (index > 0 && observed < started) return [];
     const status =
       observed >= ended
-        ? "succeeded"
+        ? failed && index === phases.length - 1
+          ? "failed"
+          : "succeeded"
         : observed >= started
           ? finished
             ? "cancelled"
@@ -73,7 +82,9 @@ function view(run: DemoRun, now: number): ConnectorRun {
   const status = finished
     ? cancelled
       ? "cancelled"
-      : "succeeded"
+      : failed
+        ? "failed"
+        : "succeeded"
     : run.cancelAt !== undefined
       ? "cancelling"
       : observed < run.started + 4000
@@ -96,17 +107,13 @@ function view(run: DemoRun, now: number): ConnectorRun {
 const problem = (detail: string, status: number) =>
   HttpResponse.json({ detail }, { status });
 
-export function createConnectorSyncDemoHandlers(
+export function createConnectorSyncDemo(
   connections: () => MockConnection[],
   schedules: ReturnType<typeof createConnectorScheduleMocks>
 ) {
   const runs = new Map<string, DemoRun[]>();
 
-  function historyOf({
-    connector,
-    sourceId,
-    createdAt,
-  }: MockConnection): DemoRun[] {
+  function historyOf({ connector, sourceId, createdAt }: RunOwner): DemoRun[] {
     const key = connectionKey(connector, sourceId);
     let history = runs.get(key);
     if (!history) {
@@ -118,6 +125,7 @@ export function createConnectorSyncDemoHandlers(
                 id: crypto.randomUUID(),
                 started: finished - RUN_MS,
                 completes: finished,
+                fails: key === SEEDED_FAILURE,
                 records: RECORDS,
               },
             ]
@@ -125,6 +133,17 @@ export function createConnectorSyncDemoHandlers(
       runs.set(key, history);
     }
     return history;
+  }
+
+  function outcome(owner: RunOwner): SyncOutcome | null {
+    const now = Date.now();
+    const last = historyOf(owner)
+      .map((run) => view(run, now).status)
+      .find(
+        (status): status is SyncOutcome =>
+          status === "succeeded" || status === "failed"
+      );
+    return last ?? null;
   }
 
   function summaryRow(connection: MockConnection, now: number) {
@@ -152,7 +171,7 @@ export function createConnectorSyncDemoHandlers(
 
   const runPath = `${CONNECTORS_BASE}/connectors/:connector/:sourceId/syncs`;
 
-  return [
+  const handlers = [
     http.post(runPath, ({ params, request }) => {
       const connector = String(params.connector);
       const sourceId = String(params.sourceId);
@@ -230,4 +249,6 @@ export function createConnectorSyncDemoHandlers(
       }
     ),
   ];
+
+  return { handlers, outcome };
 }

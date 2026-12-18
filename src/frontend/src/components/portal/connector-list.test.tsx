@@ -329,6 +329,30 @@ describe("the connector list", () => {
     }
   });
 
+  it("turns a row that failed on its sync to Working once Sync now succeeds, with no reload", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const row = /Jira\s*Example Shared/;
+    expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument();
+
+    await user.click(
+      within(await rowOf(row)).getByRole("button", { name: "Sync now" })
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Start sync now?" })
+      ).getByRole("button", { name: "Sync now" })
+    );
+    await act(() => vi.advanceTimersByTimeAsync(90_000));
+
+    await waitFor(async () =>
+      expect(within(await rowOf(row)).getByText("Working")).toBeInTheDocument()
+    );
+    expect(within(await rowOf(row)).getAllByRole("cell")[4]).toHaveTextContent(
+      /^Succeeded/
+    );
+  });
+
   it("names the connector by its title and current name when it asks to sync", async () => {
     const user = fakeTimers();
     renderPage();

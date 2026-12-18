@@ -91,6 +91,26 @@ describe("connector instance mocks", () => {
     ]);
   });
 
+  it("fail an instance whose last sync failed, offer Sync now, and work again after a success", async () => {
+    let outcome: "failed" | "succeeded" = "failed";
+    mocks = createConnectorInstanceMocks(undefined, () => outcome);
+    server.use(...mocks.handlers);
+    const exampleCorp = async () =>
+      (await listConnectorInstances()).find(
+        (i) => i.display_name === "Example Corp"
+      );
+
+    expect(await exampleCorp()).toMatchObject({
+      status: { state: "failing", reason: expect.stringContaining("sync") },
+      actions: ["sync_now", "pause"],
+    });
+    outcome = "succeeded";
+    expect(await exampleCorp()).toMatchObject({
+      status: { state: "working" },
+      actions: ["sync_now", "pause"],
+    });
+  });
+
   it("create a checking instance with no actions and show it in the list", async () => {
     const created = await createConnectorInstance({
       connector: "github",

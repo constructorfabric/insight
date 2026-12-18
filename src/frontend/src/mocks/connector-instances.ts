@@ -13,12 +13,14 @@ import type {
 } from "@/api/connector-instances-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { MOCK_CATALOG } from "./connector-catalog";
+import type { SyncOutcome } from "./connector-sync-demo";
 
 const INSTANCES = `${CONNECTORS_BASE}/connectors`;
 const INSTANCE = `${INSTANCES}/:connector/:sourceId`;
 const CHECK_MS = 4_000;
 const INSTANCE_LIMIT = 20;
 const REFUSED_SECRET = "bad";
+const SYNC_FAILED = "The last sync failed. Sync now to try again.";
 const OVER_LIMIT_NAME = "over limit";
 const SEND_AGAIN =
   "Enter this value again. A changed destination does not get a saved secret value.";
@@ -272,7 +274,12 @@ function seed(): Stored[] {
 }
 
 export function createConnectorInstanceMocks(
-  adminPaused: (connector: string, sourceId: string) => boolean = () => false
+  adminPaused: (connector: string, sourceId: string) => boolean = () => false,
+  lastSync: (
+    connector: string,
+    sourceId: string,
+    createdAt: number
+  ) => SyncOutcome | null = () => null
 ) {
   const store = new Map<string, Stored>();
   const key = (connector: string, sourceId: string) =>
@@ -286,6 +293,8 @@ export function createConnectorInstanceMocks(
 
   const entryOf = (connector: string) =>
     MOCK_CATALOG.find((entry) => entry.name === connector);
+  const createdAt = (stored: Stored) =>
+    Date.parse(stored.instance.created_at ?? "") || 0;
 
   function settle(stored: Stored, now: number) {
     if (stored.check.kind !== "checking" || stored.check.dueAt > now) return;
@@ -307,6 +316,8 @@ export function createConnectorInstanceMocks(
     if (stored.operatorPause) return { state: "paused", cause: "operator" };
     if (adminPaused(connector, stored.instance.source_id))
       return { state: "paused", cause: "admin" };
+    const sync = lastSync(connector, stored.instance.source_id, createdAt(stored));
+    if (sync === "failed") return { state: "failing", reason: SYNC_FAILED };
     return { state: "working" };
   }
 
@@ -318,9 +329,11 @@ export function createConnectorInstanceMocks(
     )
       ? "resume"
       : "pause";
-    return statusOf(stored, connector).state === "working"
-      ? ["sync_now", pause]
-      : [pause];
+    const { state } = statusOf(stored, connector);
+    const syncs =
+      state === "working" ||
+      (state === "failing" && stored.check.kind === "passed");
+    return syncs ? ["sync_now", pause] : [pause];
   }
 
   const view = (stored: Stored): ConnectorInstance => ({
@@ -341,7 +354,7 @@ export function createConnectorInstanceMocks(
         (connector) => ({
           connector,
           sourceId: stored.instance.source_id,
-          createdAt: Date.parse(stored.instance.created_at ?? "") || 0,
+          createdAt: createdAt(stored),
           cron: entryOf(stored.instance.connector)?.schedule[0] ?? "0 3 * * *",
           status: statusOf(stored, connector),
           actions: actionsOf(stored, connector),

@@ -1,6 +1,6 @@
 import { createConnectorInstanceMocks } from "./connector-instances";
 import { createConnectorScheduleMocks } from "./connector-schedules";
-import { createConnectorSyncDemoHandlers } from "./connector-sync-demo";
+import { createConnectorSyncDemo } from "./connector-sync-demo";
 
 export function createConnectorMocks() {
   const connections = () => instances.connections();
@@ -18,15 +18,15 @@ export function createConnectorMocks() {
       );
     }
   );
+  const syncs = createConnectorSyncDemo(connections, schedules);
   const instances = createConnectorInstanceMocks(
     (connector, sourceId) =>
-      schedules.read(connector, sourceId).suspension.manual
+      schedules.read(connector, sourceId).suspension.manual,
+    (connector, sourceId, createdAt) =>
+      syncs.outcome({ connector, sourceId, createdAt })
   );
   return {
     instances,
-    handlers: [
-      ...instances.handlers,
-      ...createConnectorSyncDemoHandlers(connections, schedules),
-    ],
+    handlers: [...instances.handlers, ...syncs.handlers],
   };
 }

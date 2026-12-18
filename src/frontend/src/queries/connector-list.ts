@@ -1,7 +1,10 @@
 import { useMemo } from "react";
 
 import { joinConnectorRows } from "@/lib/portal/connector-rows";
-import { useConnectorHealth } from "@/queries/connector-health";
+import {
+  healthPollInterval,
+  useConnectorHealth,
+} from "@/queries/connector-health";
 import {
   useConnectorCatalog,
   useConnectorInstances,
@@ -9,7 +12,7 @@ import {
 
 export function useConnectorList() {
   const health = useConnectorHealth();
-  const instances = useConnectorInstances();
+  const instances = useConnectorInstances(healthPollInterval(health.data));
   const catalog = useConnectorCatalog();
   const rows = useMemo(
     () =>

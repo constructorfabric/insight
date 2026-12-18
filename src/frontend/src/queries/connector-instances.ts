@@ -50,7 +50,9 @@ export function useConnectorCatalog(): UseQueryResult<CatalogEntry[]> {
   });
 }
 
-export function useConnectorInstances(): UseQueryResult<ConnectorInstance[]> {
+export function useConnectorInstances(
+  pollMs: number | false = false
+): UseQueryResult<ConnectorInstance[]> {
   const scope = useScope();
   return useQuery({
     queryKey: instancesKey(scope),
@@ -58,7 +60,7 @@ export function useConnectorInstances(): UseQueryResult<ConnectorInstance[]> {
     refetchInterval: (query) =>
       query.state.data?.some((instance) => instance.status.state === "checking")
         ? CHECKING_POLL_MS
-        : false,
+        : pollMs,
   });
 }
 

@@ -98,17 +98,21 @@ export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
     },
     staleTime: 0,
     refetchOnMount: "always",
-    refetchInterval: (query) => {
-      const rows = query.state.data?.connectors;
-      if (query.state.data?.sync_actions_available && rows?.some((row) => row.latest_run && isActiveRun(row.latest_run)))
-        return ACTIVE_RUN_POLL_MS;
-      if (rows?.some((row) => row.status?.state === "checking"))
-        return CHECKING_POLL_MS;
-      return rows?.some((row) => scheduleNeedsPolling(row.schedule_request?.last_observation?.status))
-        ? PENDING_POLL_MS
-        : RECHECK_MS;
-    },
+    refetchInterval: (query) => healthPollInterval(query.state.data),
   });
+}
+
+export function healthPollInterval(
+  summary: ConnectorHealthSummary | undefined
+): number {
+  const rows = summary?.connectors;
+  if (summary?.sync_actions_available && rows?.some((row) => row.latest_run && isActiveRun(row.latest_run)))
+    return ACTIVE_RUN_POLL_MS;
+  if (rows?.some((row) => row.status?.state === "checking"))
+    return CHECKING_POLL_MS;
+  return rows?.some((row) => scheduleNeedsPolling(row.schedule_request?.last_observation?.status))
+    ? PENDING_POLL_MS
+    : RECHECK_MS;
 }
 
 export function scheduleNeedsPolling(
@@ -408,6 +412,7 @@ export function useConnectorSyncAction(
       await Promise.all([
         client.invalidateQueries({ queryKey: [...KEY, "summary", scope] }),
         client.invalidateQueries({ queryKey: [...KEY, "syncs", instanceKey(instance), scope] }),
+        client.invalidateQueries({ queryKey: INSTANCES_KEY }),
       ]);
     },
   });
