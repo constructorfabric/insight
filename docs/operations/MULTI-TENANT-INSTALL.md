@@ -347,6 +347,12 @@ and there is no read API.
 - `audit.topicRetentionMs` and `audit.topicReplicationFactor` apply only when
   the first producer creates the topic. To change a topic that exists, use
   `rpk topic alter-config`.
+- Keep the events for 7 days or more: the topic is the only copy of the
+  events. The default retention is 7 days. A topic that an earlier release
+  created keeps 1 day. Set 7 days on it:
+  `rpk topic alter-config insight.audit.events --set retention.ms=604800000`.
+- On a cluster with three brokers or more, set
+  `audit.topicReplicationFactor` to 3 before the first deploy.
 - [`docs/components/backend/audit/AUDIT-EVENTS.md`](../components/backend/audit/AUDIT-EVENTS.md)
   lists the events and the fields.
 

@@ -69,7 +69,7 @@ audit:
   brokers: ""
   topic: "insight.audit.events"
   # Applied when the authenticator creates the topic. 0 = cluster default.
-  retentionMs: 86400000
+  retentionMs: 604800000
   replicationFactor: 1
 
 resources:
