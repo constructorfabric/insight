@@ -371,3 +371,21 @@ async fn the_status_of_one_instance_never_reads_the_same_instance_of_another_ten
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn the_status_of_one_instance_waits_for_a_schedule_slot_and_gives_it_back() -> R {
+    let harness = seeded().await?;
+    let instance = Instance::parse("github", "working")?;
+    let busy = harness.state.schedule_slots.acquire_many(4).await?;
+    tokio::time::pause();
+
+    let unread = single(&harness, &instance).await;
+
+    assert!(unread.is_err(), "{unread:?}");
+    drop(busy);
+    tokio::time::resume();
+    let read = single(&harness, &instance).await?;
+    assert!(read.is_some());
+    assert_eq!(harness.state.schedule_slots.available_permits(), 4);
+    Ok(())
+}

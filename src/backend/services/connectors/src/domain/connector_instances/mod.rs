@@ -47,6 +47,8 @@ pub(crate) enum Error {
     Stale,
     #[error("Connector management is not available on this install.")]
     Unavailable,
+    #[error("Every schedule slot is in use.")]
+    Busy,
     #[error(transparent)]
     Store(StoreError),
     #[error(transparent)]
@@ -121,6 +123,10 @@ pub(crate) async fn status(
     caller: &Caller<'_>,
     instance: &Instance,
 ) -> Result<Option<Decision>, Error> {
+    // INVARIANT: the permit lives through the reads; status reads share the cap of schedule writes.
+    let _slot = connector_schedules::slot(caller.slots)
+        .await
+        .map_err(|_| Error::Busy)?;
     let statuses = one(caller, instance, None, rows::statuses).await?;
     Ok(statuses
         .into_iter()

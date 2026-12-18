@@ -496,7 +496,7 @@ fn domain_error(error: Error) -> CanonicalError {
             .with_precondition_violation(IF_MATCH, error.to_string(), "STALE")
             .with_override(Http::status_code(412))
             .create(),
-        Error::Unavailable => CanonicalError::service_unavailable()
+        Error::Unavailable | Error::Busy => CanonicalError::service_unavailable()
             .with_detail(error.to_string())
             .create(),
         Error::Store(error) => {
