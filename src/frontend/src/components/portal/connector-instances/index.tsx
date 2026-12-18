@@ -7,6 +7,7 @@ import type {
 } from "@/api/connector-instances-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { saveRefusal } from "@/lib/portal/connector-form";
+import { bundledTitles } from "@/lib/portal/connector-rows";
 import {
   useConnectorInstanceSaving,
   useRemoveConnectorInstance,
@@ -40,6 +41,12 @@ export function ConnectorDialogs({
   );
   const addable = catalog.filter((entry) => !bundled.has(entry.name));
   const refusal = remove.error && saveRefusal(t, remove.error, NO_FIELDS);
+  const removedToo =
+    dialog.kind === "remove"
+      ? bundledTitles(
+          catalog.find(({ name }) => name === dialog.instance.connector)
+        )
+      : null;
 
   function close() {
     remove.reset();
@@ -91,7 +98,14 @@ export function ConnectorDialogs({
             connector: dialog.title,
             name: dialog.instance.display_name,
           })}
-          description={t("connectors.manage.remove_description")}
+          description={[
+            t("connectors.manage.remove_description"),
+            removedToo?.count
+              ? t("connectors.manage.removes_too", removedToo)
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" ")}
           confirmLabel={t("connectors.manage.remove")}
           destructive
           isPending={remove.isPending}

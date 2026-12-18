@@ -3,12 +3,20 @@ import type {
   CatalogEntry,
   ConnectorInstance,
 } from "@/api/connector-instances-client";
+import { LOCALE } from "@/config/constants";
 
 export interface ConnectorRow extends ConnectorHealth {
   title: string;
   name: string;
   instance: ConnectorInstance | null;
   includedWith: string | null;
+}
+
+const TITLE_LIST = new Intl.ListFormat(LOCALE, { type: "conjunction" });
+
+export function bundledTitles(entry: CatalogEntry | undefined) {
+  const titles = entry?.bundled_connectors.map(({ title }) => title) ?? [];
+  return { titles: TITLE_LIST.format(titles), count: titles.length };
 }
 
 const keyOf = (connector: string, sourceId: string | null | undefined) =>

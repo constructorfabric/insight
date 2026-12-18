@@ -43,6 +43,7 @@ import {
   type FieldDraft,
   type SaveRefusal,
 } from "@/lib/portal/connector-form";
+import { bundledTitles } from "@/lib/portal/connector-rows";
 import {
   useConnectorInstances,
   useSaveConnectorInstance,
@@ -101,7 +102,7 @@ export function ConnectorForm({
       : refusal?.kind === "stale"
         ? t("connectors.manage.stale")
         : null;
-  const includes = entry.bundled_connectors.map(({ title }) => title);
+  const includes = bundledTitles(entry);
 
   useEffect(() => {
     if (refusal?.kind !== "fields") return;
@@ -246,9 +247,9 @@ export function ConnectorForm({
             : t("connectors.manage.add_title", { connector: entry.title })}
         </DialogTitle>
         {base.instance && <ConnectorStatus status={base.instance.status} />}
-        {includes.length > 0 && (
+        {includes.count > 0 && (
           <DialogDescription>
-            {t("connectors.manage.includes", { titles: includes.join(", ") })}
+            {t("connectors.manage.includes", includes)}
           </DialogDescription>
         )}
       </DialogHeader>

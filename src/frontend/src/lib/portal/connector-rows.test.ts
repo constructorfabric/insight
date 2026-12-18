@@ -6,7 +6,9 @@ import type {
   ConnectorInstance,
 } from "@/api/connector-instances-client";
 
-import { joinConnectorRows } from "./connector-rows";
+import i18n from "@/i18n";
+
+import { bundledTitles, joinConnectorRows } from "./connector-rows";
 
 const CATALOG: CatalogEntry[] = [
   {
@@ -278,4 +280,27 @@ it.each([
       included: row.includedWith,
     }))
   ).toEqual(expected);
+});
+
+it.each([
+  [
+    ["Zoom Joined Meetings"],
+    "Also adds Zoom Joined Meetings, with its own status and syncs.",
+    "Zoom Joined Meetings is removed too.",
+  ],
+  [
+    ["Example Calls", "Example Rooms"],
+    "Also adds Example Calls and Example Rooms, each with its own status and syncs.",
+    "Example Calls and Example Rooms are removed too.",
+  ],
+])("names the bundled connectors %j in one sentence", (titles, adds, removes) => {
+  const entry = {
+    ...CATALOG[0],
+    bundled_connectors: titles.map((title) => ({ name: title, title })),
+  };
+
+  expect(i18n.t("connectors.manage.includes", bundledTitles(entry))).toBe(adds);
+  expect(i18n.t("connectors.manage.removes_too", bundledTitles(entry))).toBe(
+    removes
+  );
 });

@@ -97,6 +97,20 @@ async function addGitHub(user: UserEvent, name: string, token: string) {
   return form;
 }
 
+async function addZoom(user: UserEvent, name: string) {
+  await user.click(
+    await screen.findByRole("button", { name: "Add connector" })
+  );
+  const picker = await screen.findByRole("dialog", { name: "Add connector" });
+  await user.click(within(picker).getByRole("button", { name: /^Zoom$/ }));
+  const form = await screen.findByRole("dialog", { name: "Add Zoom" });
+  await user.type(within(form).getByLabelText(/^Name/), name);
+  for (const label of [/Account ID/, /Client ID/, /Client Secret/])
+    await user.type(within(form).getByLabelText(label), "example-value");
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+  return form;
+}
+
 async function settleChecks() {
   mocks.instances.finishChecks();
   await act(() => vi.advanceTimersByTimeAsync(6_000));
@@ -678,6 +692,28 @@ describe("adding and changing a connector", () => {
     expect(name).toHaveAccessibleDescription(/^Enter/);
     expect(within(form).getByLabelText(/GitHub Token/)).toHaveAccessibleDescription(
       /Enter/
+    );
+  });
+
+  it("names the bundled connectors that leave with a removed connector", async () => {
+    const user = fakeTimers();
+    renderPage();
+    await addZoom(user, "Example Meetings");
+    await settleChecks();
+
+    await user.click(
+      within(await menuOf(user, /^Zoom\s*Example Meetings/)).getByRole(
+        "menuitem",
+        { name: "Remove" }
+      )
+    );
+
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Remove Zoom · Example Meetings?",
+      })
+    ).toHaveAccessibleDescription(
+      expect.stringContaining("Zoom Joined Meetings is removed too.")
     );
   });
 
