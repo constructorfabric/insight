@@ -225,6 +225,28 @@ export function secretsAgainProblems(
   return problems;
 }
 
+export function requiredProblems(
+  t: TFunction,
+  entry: CatalogEntry,
+  drafts: Drafts
+): Record<string, string> {
+  const problems: Record<string, string> = {};
+  for (const field of entry.fields) {
+    const draft = drafts[field.key];
+    const empty =
+      draft.kind === "secret"
+        ? !holdsValue(field, draft)
+        : wireValue(field, draft) === undefined;
+    if (field.required && empty)
+      problems[field.key] = requiredSentence(t, field.title ?? field.key);
+  }
+  return problems;
+}
+
+export function requiredSentence(t: TFunction, title: string): string {
+  return t("connectors.manage.errors.required", { field: title });
+}
+
 export function limitProblems(
   t: TFunction,
   entry: CatalogEntry,

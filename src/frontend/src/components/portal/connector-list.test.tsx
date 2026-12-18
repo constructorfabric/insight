@@ -678,6 +678,29 @@ describe("adding and changing a connector", () => {
     );
   });
 
+  it("names each required field that is empty", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connector" })
+    );
+    const picker = await screen.findByRole("dialog", { name: "Add connector" });
+    await user.click(within(picker).getByRole("button", { name: /^GitHub$/ }));
+    const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+
+    for (const [label, sentence] of [
+      [/^Name/, "Enter a value for Name."],
+      [/GitHub Token/, "Enter a value for GitHub Token."],
+      [/Start Date/, "Enter a value for Start Date."],
+    ] as const)
+      await waitFor(() =>
+        expect(within(form).getByLabelText(label)).toHaveAccessibleDescription(
+          expect.stringContaining(sentence)
+        )
+      );
+  });
+
   it("clears the error of a field when the admin changes that field", async () => {
     const user = userEvent.setup();
     renderPage();

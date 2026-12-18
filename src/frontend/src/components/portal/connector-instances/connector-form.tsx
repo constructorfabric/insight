@@ -35,6 +35,8 @@ import {
   limitProblems,
   patchFields,
   rebaseDrafts,
+  requiredProblems,
+  requiredSentence,
   saveRefusal,
   secretsAgainProblems,
   shownDrafts,
@@ -163,6 +165,10 @@ export function ConnectorForm({
   function submit(event: FormEvent) {
     event.preventDefault();
     const local = {
+      ...(name.trim() === ""
+        ? { display_name: requiredSentence(t, t("connectors.manage.name")) }
+        : {}),
+      ...requiredProblems(t, entry, shown),
       ...limitProblems(t, entry, shown),
       ...(base.instance
         ? secretsAgainProblems(t, entry, base.initial, drafts)

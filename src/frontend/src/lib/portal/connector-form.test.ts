@@ -17,6 +17,7 @@ import {
   orderedFields,
   patchFields,
   rebaseDrafts,
+  requiredProblems,
   saveRefusal,
   secretsAgainProblems,
   shownDrafts,
@@ -412,6 +413,45 @@ describe("rebaseDrafts", () => {
     expect(rebased.note).toEqual({ kind: "text", value: "mine" });
     expect(rebased.page_size).toEqual({ kind: "number", value: "75" });
   });
+});
+
+describe("requiredProblems", () => {
+  const entry: CatalogEntry = {
+    ...ENTRY,
+    fields: [
+      field("token", { secret: true, required: true, title: "API Token" }),
+      field("orgs", { type: "array", items: "string", required: true }),
+      field("start", { format: "date", required: true, title: "Start" }),
+      field("note"),
+    ],
+  };
+
+  it.each([
+    [
+      "names each empty required field by its title or key",
+      initialDrafts(entry),
+      {
+        token: "Enter a value for API Token.",
+        orgs: "Enter a value for orgs.",
+        start: "Enter a value for Start.",
+      },
+    ],
+    [
+      "accepts a saved secret it keeps",
+      {
+        token: { kind: "secret", set: true, action: { kind: "keep" } },
+        orgs: { kind: "list", value: ["example-org"] },
+        start: { kind: "date", value: "2026-01-01" },
+        note: { kind: "text", value: "" },
+      },
+      {},
+    ],
+  ] satisfies [string, Drafts, Record<string, string>][])(
+    "%s",
+    (_, drafts, expected) => {
+      expect(requiredProblems(i18n.t, entry, drafts)).toEqual(expected);
+    }
+  );
 });
 
 describe("saveRefusal", () => {

@@ -1444,6 +1444,7 @@
       "more": "More actions for {{name}}",
       "errors": {
         "failed": "Could not save. Try again.",
+        "required": "Enter a value for {{field}}.",
         "remove_failed": "Could not remove. Try again.",
         "reload": "Reload the page and try again.",
         "unavailable": "Connector changes are not available now. Try again in a few minutes.",
