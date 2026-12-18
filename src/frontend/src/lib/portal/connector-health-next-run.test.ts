@@ -153,7 +153,7 @@ describe("the next scheduled start", () => {
         schedule({ suspended: true, timezone: null, crons: ["@every 5m"] }),
         NOW
       )
-    ).toEqual({ text: "Suspended", detail: "Suspended: no run is scheduled." });
+    ).toEqual({ text: "Paused", detail: "Paused: no sync is scheduled." });
   });
 
   it("a missing timezone takes precedence over unreadable expressions", () => {

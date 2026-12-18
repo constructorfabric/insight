@@ -402,7 +402,7 @@ function NameCell({ row }: { row: ConnectorRow }) {
 
 function ScheduleCell({ row }: { row: ConnectorHealth }) {
   const request = row.schedule_request;
-  const schedule =
+  const planned =
     request?.last_observation?.status === "applied" && request.crons.length
       ? {
           crons: request.crons,
@@ -410,6 +410,8 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
           suspended: row.schedule?.suspended ?? false,
         }
       : row.schedule;
+  const schedule =
+    planned?.suspended || row.status?.state === "paused" ? null : planned;
   const tooltipId = useId();
   const nextRun =
     schedule == null ? null : describeNextRun(schedule, new Date());

@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 import { ConnectorsApiError } from "@/api/connectors-client";
 
-import { mocks, pane, read } from "./fixtures";
+import { mocks, pane, read, row } from "./fixtures";
 
 it("uses the observed schedule state to offer pause and resume", async () => {
   const view = render(pane());
@@ -110,13 +110,14 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
     pending: true,
   };
   mocks.query.data = paused;
-  render(pane());
+  render(pane({ ...row, status: { state: "paused", cause: "upgrade" } }));
 
-  expect(screen.getByText(/tenant migration is holding/)).toBeVisible();
+  expect(
+    screen.getByText("Paused during an upgrade. It resumes by itself.")
+  ).toBeVisible();
   expect(
     screen.getByText("Waiting for the schedule to apply the change.")
   ).toBeVisible();
-  expect(screen.queryByText(/Manual pause is on/)).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
   expect(mocks.suspend).toHaveBeenLastCalledWith({
     suspended: true,
@@ -124,7 +125,7 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
   });
 });
 
-it("names an operator pause and keeps the manual choice beside it", () => {
+it("says what the served status says about a pause, in one line", () => {
   const paused = read();
   paused.schedule.live!.suspended = true;
   paused.schedule.status = "paused";
@@ -135,11 +136,13 @@ it("names an operator pause and keeps the manual choice beside it", () => {
     pending: false,
   };
   mocks.query.data = paused;
-  render(pane());
+  render(pane({ ...row, status: { state: "paused", cause: "operator" } }));
 
-  expect(screen.getByText("An operator paused this schedule.")).toBeVisible();
-  expect(screen.getByText(/Manual pause is on/)).toBeVisible();
-  expect(screen.queryByText(/tenant migration is holding/)).toBeNull();
+  expect(
+    screen.getByText("Paused by your operator. Ask them to resume it.")
+  ).toBeVisible();
+  expect(screen.getByText("Paused")).toBeVisible();
+  expect(screen.queryByText(/Manual pause|Paused by an admin/)).toBeNull();
 });
 
 it("offers only the schedule action that the service lists", () => {

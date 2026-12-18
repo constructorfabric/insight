@@ -30,16 +30,16 @@ describe("the recorded schedule", () => {
       );
       expect(
         describeSchedule({ ...schedule, timezone: "UTC", suspended: true })
-      ).toBe("UTC · suspended");
+      ).toBe("UTC · paused");
       expect(
         describeSchedule({ ...schedule, timezone: null, suspended: true })
-      ).toBe("controller time · suspended");
+      ).toBe("controller time · paused");
     }
   );
 
   it.each([
-    ["Europe/Sofia", "annotation", "Europe/Sofia · suspended"],
-    [null, null, "controller time · suspended"],
+    ["Europe/Sofia", "annotation", "Europe/Sofia · paused"],
+    [null, null, "controller time · paused"],
   ] as const)(
     "shows suspension with timezone %s without origin %s",
     (timezone, origin, text) => {

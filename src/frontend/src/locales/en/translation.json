@@ -1086,8 +1086,8 @@
     "duration": "Duration",
     "records_reported": "Records reported",
     "next_sync": "Next sync",
-    "suspended": "Suspended",
-    "suspended_detail": "Suspended: no run is scheduled.",
+    "suspended": "Paused",
+    "suspended_detail": "Paused: no sync is scheduled.",
     "unknown": "Unknown",
     "unknown_timezone": "The schedule has no recorded time zone.",
     "unknown_expression": "Next run unknown: a recorded expression cannot be read.",
@@ -1096,7 +1096,7 @@
     "in_hours": "in ~{{count}} h",
     "in_days": "in ~{{count}} d",
     "controller_time": "controller time",
-    "schedule_suspended": "{{timezone}} · suspended",
+    "schedule_suspended": "{{timezone}} · paused",
     "just_now": "just now",
     "minutes_ago": "{{count}} min ago",
     "hours_ago": "{{count}} h ago",
@@ -1210,9 +1210,6 @@
       "unavailable_error": "Schedule unavailable",
       "pause": "Pause schedule",
       "resume": "Resume schedule",
-      "pause_manual": "Manual pause is on.",
-      "pause_cutover": "The tenant migration is holding this schedule until its catalog is ready.",
-      "pause_legacy": "An operator paused this schedule.",
       "pause_pending": "Waiting for the schedule to apply the change.",
       "suspension_busy": "The schedule is busy. Try again.",
       "suspension_conflict": "Someone changed the manual pause. Review the latest setting before trying again.",
@@ -1462,7 +1459,7 @@
       "failing": "Failing",
       "paused": "Paused",
       "cause": {
-        "operator": "Paused by your operator.",
+        "operator": "Paused by your operator. Ask them to resume it.",
         "upgrade": "Paused during an upgrade. It resumes by itself.",
         "admin": "Paused by an admin."
       }

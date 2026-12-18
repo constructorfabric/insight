@@ -426,7 +426,7 @@ describe("the pane prints what it was served", () => {
       ).not.toBeInTheDocument();
     }
   );
-  it("shows suspension and exposes its schedule on keyboard focus", async () => {
+  it("shows no next sync while the schedule is paused", () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -444,25 +444,9 @@ describe("the pane prints what it was served", () => {
     });
     render(<ConnectorHealthPane />);
 
-    const row = rowFor("example-tracker");
-    const trigger = within(row).getByRole("button");
-    expect(trigger).toHaveTextContent(/^Suspended$/);
-    const user = userEvent.setup();
-    for (let stop = 0; stop < 5 && document.activeElement !== trigger; stop++) {
-      await user.tab();
-    }
-    expect(trigger).toHaveFocus();
-    const tooltip = await screen.findByRole("tooltip");
-    expectTooltipLines(tooltip, [
-      "0 22 * * *",
-      "0 10 * * *",
-      "UTC · suspended",
-      "Suspended: no run is scheduled.",
-    ]);
-    expect(within(tooltip).getByText("UTC · suspended")).toHaveClass(
-      "text-muted-foreground"
-    );
-    expect(within(tooltip).getByText("0 22 * * *")).toHaveClass("font-mono");
+    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+    expect(cell).toHaveTextContent(/^—$/);
+    expect(within(cell).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("keeps each sibling's next sync and schedule on its own row", async () => {
@@ -471,7 +455,7 @@ describe("the pane prints what it was served", () => {
         crons: ["0 5 * * *"],
         timezone: "UTC",
         origin: "annotation",
-        suspended: true,
+        suspended: false,
       },
       {
         crons: ["0 17 * * *"],
@@ -494,14 +478,11 @@ describe("the pane prints what it was served", () => {
 
     const rows = screen.getAllByRole("row", { expanded: false });
     expect(rows).toHaveLength(2);
-    for (const [index, detail] of [
-      "UTC · suspended",
-      "Europe/Berlin",
-    ].entries()) {
+    for (const [index, detail] of ["UTC", "Europe/Berlin"].entries()) {
       const cell = within(rows[index]).getAllByRole("cell")[2];
       const trigger = within(cell).getByRole("button");
       expect(trigger).toHaveTextContent(
-        index === 0 ? /^Suspended$/ : /^in ~4 h$/
+        index === 0 ? /^in ~\d+ h$/ : /^in ~4 h$/
       );
       await act(async () => {
         trigger.focus();

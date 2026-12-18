@@ -10,17 +10,19 @@ import { useConnectorScheduleAuthor } from "@/queries/connector-schedule-author"
 
 export function ConnectorScheduleHeader({
   schedule,
+  paused = false,
   loading = false,
   children,
 }: {
   schedule: ConnectorSchedule | undefined;
+  paused?: boolean;
   loading?: boolean;
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const person = useConnectorScheduleAuthor(schedule?.requested?.updated_by);
   const { label, Icon, variant, iconClass } = scheduleStatusView(
-    schedule?.status,
+    paused ? "paused" : schedule?.status,
     schedule?.pending_reason
   );
   return (

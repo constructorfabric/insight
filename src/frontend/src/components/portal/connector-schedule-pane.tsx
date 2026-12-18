@@ -177,10 +177,7 @@ export function ConnectorSchedulePane({
   const differs = schedule?.status === "pending" || schedule?.status === null;
   const live = schedule ? schedule.live : row.schedule;
   const pauseState = schedule?.suspension;
-  const pauseCause =
-    schedule?.instance_status?.state === "paused"
-      ? schedule.instance_status.cause
-      : null;
+  const paused = row.status?.state === "paused" ? row.status : null;
   const listed = schedule?.actions;
   const manualPaused = listed?.includes("resume")
     ? true
@@ -241,6 +238,7 @@ export function ConnectorSchedulePane({
         <div className="min-w-0 space-y-2 [overflow-wrap:anywhere] whitespace-normal">
           <ConnectorScheduleHeader
             schedule={schedule}
+            paused={paused !== null}
             loading={query.isPending && !schedule && row.source_id != null}
           >
             {schedule && (
@@ -288,29 +286,17 @@ export function ConnectorSchedulePane({
               </div>
             )}
           </ConnectorScheduleHeader>
-          {pauseState &&
-            (pauseState.manual ||
-              pauseCause === "upgrade" ||
-              pauseCause === "operator" ||
-              pauseState.pending) && (
-              <div
-                className="space-y-1 text-sm text-muted-foreground"
-                aria-live="polite"
-              >
-                {pauseState.manual && (
-                  <p>{t("connectors.schedule.pause_manual")}</p>
-                )}
-                {pauseCause === "upgrade" && (
-                  <p>{t("connectors.schedule.pause_cutover")}</p>
-                )}
-                {pauseCause === "operator" && (
-                  <p>{t("connectors.schedule.pause_legacy")}</p>
-                )}
-                {pauseState.pending && (
-                  <p>{t("connectors.schedule.pause_pending")}</p>
-                )}
-              </div>
-            )}
+          {(paused || pauseState?.pending) && (
+            <div
+              className="space-y-1 text-sm text-muted-foreground"
+              aria-live="polite"
+            >
+              {paused && <p>{t(`connectors.status.cause.${paused.cause}`)}</p>}
+              {pauseState?.pending && (
+                <p>{t("connectors.schedule.pause_pending")}</p>
+              )}
+            </div>
+          )}
           {override && (
             <p className="text-xs text-muted-foreground">
               {t("connectors.schedule.request_author", {
@@ -336,7 +322,7 @@ export function ConnectorSchedulePane({
             <ConnectorScheduleRuns
               crons={live.crons}
               timezone={live.timezone}
-              suspended={live.suspended}
+              suspended={live.suspended || paused !== null}
             />
           )}
           {schedule && (

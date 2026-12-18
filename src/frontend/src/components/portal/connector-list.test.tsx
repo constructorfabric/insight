@@ -114,7 +114,9 @@ describe("the connector list", () => {
     const operatorPaused = await rowOf(/Jira\s*Example Ops/);
     expect(within(operatorPaused).getByText("Paused")).toBeInTheDocument();
     expect(
-      within(operatorPaused).getByText("Paused by your operator.")
+      within(operatorPaused).getByText(
+        "Paused by your operator. Ask them to resume it."
+      )
     ).toBeInTheDocument();
     expect(
       within(operatorPaused).queryByRole("button", { name: "Sync now" })
@@ -214,6 +216,47 @@ describe("the connector list", () => {
         name: "Resume schedule",
       })
     ).toBeInTheDocument();
+  });
+
+  it("says Paused in one way in the row and the pane, with no next sync", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const operator = /Jira\s*Example Ops/;
+    const nextSync = async (name: RegExp) =>
+      within(await rowOf(name)).getAllByRole("cell")[2];
+
+    expect(await nextSync(operator)).toHaveTextContent(/^—$/);
+    await user.click(await rowOf(operator));
+    const pane = await screen.findByText("Schedule");
+    const details = pane.closest("[data-slot=connector-schedule-pane]")!;
+    await waitFor(() =>
+      expect(
+        within(details as HTMLElement).getByText(
+          "Paused by your operator. Ask them to resume it."
+        )
+      ).toBeInTheDocument()
+    );
+    expect(
+      within(details as HTMLElement).getByText("Paused")
+    ).toBeInTheDocument();
+    expect(details).not.toHaveTextContent(
+      /Default|Suspended|suspended|Manual pause/
+    );
+    expect(details.querySelector("time")).toBeNull();
+
+    const admin = /GitHub\s*Example Corp/;
+    await user.click(await rowOf(operator));
+    await user.click(await rowOf(admin));
+    await user.click(
+      await screen.findByRole("button", { name: "Pause schedule" })
+    );
+    expect(
+      await screen.findByRole("button", { name: "Resume schedule" })
+    ).toBeInTheDocument();
+    await waitFor(async () =>
+      expect(await nextSync(admin)).toHaveTextContent(/^—$/)
+    );
+    expect(document.body).not.toHaveTextContent(/Suspended|Manual pause/);
   });
 
   it("shows the sentence of the service when it refuses a pause", async () => {
