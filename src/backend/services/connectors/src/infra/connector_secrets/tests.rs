@@ -262,11 +262,61 @@ async fn a_change_for_another_tenant_does_not_find_the_secret() -> R {
     assert!(matches!(changed, Err(StoreError::NotFound)), "{changed:?}");
     let metadata = &stub.secrets().await[0]["metadata"];
     assert_eq!(metadata["resourceVersion"], created.revision.as_str());
+    let served: Vec<String> = stub
+        .list_calls()
+        .await
+        .into_iter()
+        .flat_map(|call| call.served)
+        .collect();
+    assert!(served.is_empty(), "{served:?}");
     Ok(())
 }
 
 #[tokio::test]
-async fn a_change_writes_the_tenant_and_managed_by_labels_of_the_service() -> R {
+async fn a_list_names_the_tenant_in_its_selector() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+
+    stub.store().list(owner).await?;
+
+    let selectors: Vec<String> = stub
+        .list_calls()
+        .await
+        .into_iter()
+        .map(|call| call.selector)
+        .collect();
+    let expected =
+        format!("app.kubernetes.io/part-of=insight,insight.cyberfabric.com/tenant={owner}");
+    assert_eq!(selectors, [expected]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_secret_of_another_tenant_is_neither_listed_nor_read() -> R {
+    let stub = InstanceStub::start().await?;
+    let store = stub.store();
+    let instance = Instance::parse("github", "github-example")?;
+    let data = github_data()?;
+    let (owner, other) = (tenant(1)?, tenant(2)?);
+    let own = write(&store, owner, &instance, &data).await?;
+    let foreign = write(&store, other, &instance, &data).await?;
+
+    let listed = store.list(owner).await?;
+
+    let listed: Vec<&str> = listed.iter().map(|stored| stored.name.as_str()).collect();
+    assert_eq!(listed, [own.name.as_str()]);
+    let served: Vec<String> = stub
+        .list_calls()
+        .await
+        .into_iter()
+        .flat_map(|call| call.served)
+        .collect();
+    assert_eq!(served, [own.name.as_str()], "{} was read", foreign.name);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tenant_label_in_another_spelling_is_not_listed() -> R {
     let stub = InstanceStub::start().await?;
     let owner = tenant(0xab)?;
     stub.put_secret(json!({
@@ -275,7 +325,34 @@ async fn a_change_writes_the_tenant_and_managed_by_labels_of_the_service() -> R 
             "name": format!("insight-c-{owner}-github-example"),
             "labels": {
                 "app.kubernetes.io/part-of": "insight",
-                "insight.cyberfabric.com/tenant": owner.to_string().to_uppercase(),
+                "insight.cyberfabric.com/tenant": owner.to_string().to_uppercase()
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "github",
+                "insight.cyberfabric.com/source-id": "github-example"
+            }
+        },
+        "data": {}
+    }))
+    .await;
+
+    let listed = stub.store().list(owner).await?;
+
+    assert!(listed.is_empty(), "{listed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_writes_the_managed_by_label_of_the_service() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+    stub.put_secret(json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": format!("insight-c-{owner}-github-example"),
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": owner.to_string(),
                 "insight.cyberfabric.com/managed-by": "example-tool"
             },
             "annotations": {
@@ -306,7 +383,6 @@ async fn a_change_writes_the_tenant_and_managed_by_labels_of_the_service() -> R 
         .await?;
 
     let labels = &stub.secrets().await[0]["metadata"]["labels"];
-    assert_eq!(labels["insight.cyberfabric.com/tenant"], owner.to_string());
     assert_eq!(
         labels["insight.cyberfabric.com/managed-by"],
         "connectors-api"
@@ -448,31 +524,5 @@ fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
             );
         }
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_namespace_with_more_secrets_than_one_read_may_scan_is_refused() -> R {
-    let stub = InstanceStub::start().await?;
-    let other = tenant(2)?;
-    for index in 0..=super::MAX_SCANNED_SECRETS {
-        stub.put_secret(json!({
-            "metadata": {
-                "name": format!("insight-example-{index}"),
-                "labels": {
-                    "app.kubernetes.io/part-of": "insight",
-                    "insight.cyberfabric.com/tenant": other.to_string(),
-                },
-            },
-        }))
-        .await;
-    }
-
-    let listed = stub.store().list(tenant(1)?).await;
-
-    assert!(
-        matches!(listed, Err(StoreError::Unavailable(_))),
-        "{listed:?}"
-    );
     Ok(())
 }

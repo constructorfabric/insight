@@ -24,6 +24,13 @@ struct StubState {
     version: u64,
     workflows: Vec<Value>,
     refuse_workflows: bool,
+    lists: Vec<ListCall>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ListCall {
+    pub(crate) selector: String,
+    pub(crate) served: Vec<String>,
 }
 
 pub(crate) struct InstanceStub {
@@ -100,6 +107,10 @@ impl InstanceStub {
         state.secrets.insert(name, secret);
     }
 
+    pub(crate) async fn list_calls(&self) -> Vec<ListCall> {
+        self.state.lock().await.lists.clone()
+    }
+
     pub(crate) async fn workflows(&self) -> Vec<Value> {
         self.state.lock().await.workflows.clone()
     }
@@ -140,7 +151,7 @@ async fn list(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
 ) -> Json<Value> {
-    let state = state.lock().await;
+    let mut state = state.lock().await;
     let selector = query.label_selector.unwrap_or_default();
     let name = query
         .field_selector
@@ -153,6 +164,11 @@ async fn list(
         .filter(|secret| name.is_none_or(|name| secret["metadata"]["name"] == name))
         .cloned()
         .collect();
+    let served = items
+        .iter()
+        .filter_map(|secret| secret["metadata"]["name"].as_str().map(str::to_owned))
+        .collect();
+    state.lists.push(ListCall { selector, served });
     Json(json!({"apiVersion": "v1", "kind": "SecretList", "metadata": {}, "items": items}))
 }
 

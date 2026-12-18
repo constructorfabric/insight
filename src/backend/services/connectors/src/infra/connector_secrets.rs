@@ -17,7 +17,6 @@ use crate::domain::run_history::observer::kubernetes_time;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_SIZE: u32 = 100;
 const MAX_SECRETS: usize = 1_000;
-const MAX_SCANNED_SECRETS: usize = 10_000;
 const FIELD_MANAGER: &str = "insight-connectors";
 
 const PART_OF: &str = "app.kubernetes.io/part-of";
@@ -98,8 +97,7 @@ fn of_tenant(tenant: Tenant, metadata: &ObjectMeta) -> bool {
         .labels
         .as_ref()
         .and_then(|labels| labels.get(TENANT))
-        .and_then(|label| Tenant::parse_label(label))
-        == Some(tenant)
+        .is_some_and(|label| *label == tenant.to_string())
 }
 
 fn stored(tenant: Tenant, secret: Secret) -> Option<Stored> {
@@ -177,9 +175,8 @@ async fn call<T>(
     }
 }
 
-// INVARIANT: the tenant label has more than one spelling, so only `of_tenant` selects by its value.
-fn connector_secrets() -> ListParams {
-    ListParams::default().labels(&format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}"))
+fn connector_secrets(tenant: Tenant) -> ListParams {
+    ListParams::default().labels(&format!("{PART_OF}={PART_OF_INSIGHT},{TENANT}={tenant}"))
 }
 
 fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
@@ -190,17 +187,10 @@ fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
-        let mut params = connector_secrets().limit(PAGE_SIZE);
+        let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
         let mut instances = Vec::new();
-        let mut scanned = 0;
         loop {
             let page = call(self.api.list(&params)).await?;
-            scanned += page.items.len();
-            if scanned > MAX_SCANNED_SECRETS {
-                return Err(StoreError::Unavailable(
-                    "the namespace has too many connector Secrets".into(),
-                ));
-            }
             instances.extend(
                 page.items
                     .into_iter()
@@ -230,7 +220,7 @@ impl ConnectorStore for KubernetesStore {
         revision: &Revision,
     ) -> Result<Stored, StoreError> {
         // INVARIANT: the Role grants list but not get on connector Secrets.
-        let named = connector_secrets().fields(&format!("metadata.name={name}"));
+        let named = connector_secrets(write.tenant).fields(&format!("metadata.name={name}"));
         let current = call(self.api.list(&named))
             .await?
             .items

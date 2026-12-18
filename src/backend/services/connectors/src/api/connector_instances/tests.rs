@@ -408,55 +408,6 @@ async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() ->
 }
 
 #[tokio::test]
-async fn an_operator_secret_blocks_its_source_id_in_every_spelling_of_the_tenant_label() -> R {
-    for label in [
-        TENANT_A.to_string().to_uppercase(),
-        TENANT_A.simple().to_string(),
-    ] {
-        let harness = Harness::start(ADMIN_ROLE).await?;
-        harness
-            .stub
-            .put_secret(json!({
-                "apiVersion": "v1", "kind": "Secret",
-                "metadata": {
-                    "name": "insight-jira-shared",
-                    "labels": {
-                        "app.kubernetes.io/part-of": "insight",
-                        "insight.cyberfabric.com/tenant": label
-                    },
-                    "annotations": {
-                        "insight.cyberfabric.com/connector": "jira",
-                        "insight.cyberfabric.com/source-id": "shared"
-                    }
-                },
-                "data": {}
-            }))
-            .await;
-
-        let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
-        let (_, _, listed) = harness
-            .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
-            .await?;
-        let (_, _, other_listed) = harness
-            .call(TENANT_B, Method::GET, "/v1/connectors", &[], None)
-            .await?;
-        let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
-
-        assert_eq!(status, StatusCode::CONFLICT, "{label}: {body}");
-        assert!(
-            body.to_string().contains("SOURCE_ID_IN_USE"),
-            "{label}: {body}"
-        );
-        let row = &listed["instances"][0];
-        assert_eq!(row["source_id"], "shared", "{label}: {listed}");
-        assert_eq!(row["read_only"], true, "{label}: {listed}");
-        assert_eq!(other_listed, json!({"instances": []}), "{label}");
-        assert_eq!(other_tenant, StatusCode::CREATED, "{label}");
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it() -> R {
     let harness = Harness::with_ledger(ADMIN_ROLE, Some(("github", "shared"))).await?;
     harness
