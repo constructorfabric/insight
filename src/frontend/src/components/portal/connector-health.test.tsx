@@ -449,6 +449,29 @@ describe("the pane prints what it was served", () => {
     expect(within(cell).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("says Paused once, in the status, for a paused row", () => {
+    mocks.summary.data = summary({
+      connectors: [
+        {
+          connector: "example-tracker",
+          configured: true,
+          status: { state: "paused", cause: "admin" },
+          schedule_request: {
+            revision: 2,
+            crons: ["0 22 * * *"],
+            last_observation: { status: "paused", observed_at: NOW },
+          },
+          last_sync: null,
+        },
+      ],
+    });
+    render(<ConnectorHealthPane />);
+
+    const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
+    expect(cell).toHaveTextContent(/^—$/);
+    expect(within(cell).queryByRole("img")).not.toBeInTheDocument();
+  });
+
   it("keeps each sibling's next sync and schedule on its own row", async () => {
     const schedules = [
       {

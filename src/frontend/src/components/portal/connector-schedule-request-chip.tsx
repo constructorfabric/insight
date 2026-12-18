@@ -55,6 +55,7 @@ function RequestStatus({
     currentStatus != null
   )
     return null;
+  if (currentStatus === "paused" && row.status?.state === "paused") return null;
   const { label, Icon, tone, iconClass } = scheduleStatusView(
     currentStatus,
     schedule?.pending_reason
