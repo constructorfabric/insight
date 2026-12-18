@@ -745,9 +745,9 @@ describe("adding and changing a connector", () => {
     const confirm = await screen.findByRole("dialog", {
       name: "Remove GitHub · Example Corp?",
     });
-    expect(
-      within(confirm).getByText("Syncs stop. The data already loaded stays.")
-    ).toBeInTheDocument();
+    expect(confirm).toHaveAccessibleDescription(
+      "Syncs stop. The data already loaded stays. The connector and its sync history leave this list."
+    );
     await user.click(within(confirm).getByRole("button", { name: "Remove" }));
 
     await waitFor(() =>
@@ -758,5 +758,8 @@ describe("adding and changing a connector", () => {
     expect(
       screen.queryByRole("row", { name: /github-example-corp/ })
     ).not.toBeInTheDocument();
+    expect(toastsOf(toast, "success")).toEqual([
+      expect.objectContaining({ title: "Removed GitHub · Example Corp." }),
+    ]);
   });
 });

@@ -101,7 +101,20 @@ export function ConnectorDialogs({
               ? refusal.text
               : t("connectors.manage.errors.remove_stale"))
           }
-          onConfirm={() => remove.mutate(dialog.instance, { onSuccess: close })}
+          onConfirm={() =>
+            remove.mutate(dialog.instance, {
+              onSuccess: () => {
+                close();
+                toast.add({
+                  type: "success",
+                  title: t("connectors.manage.removed", {
+                    connector: dialog.title,
+                    name: dialog.instance.display_name,
+                  }),
+                });
+              },
+            })
+          }
         />
       )}
     </>
