@@ -596,9 +596,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
 [management/SPEC.md](management/SPEC.md), sections 5 to 7.
 
 - **Store.** The `ConnectorStore` trait holds the instances. Its Kubernetes implementation writes the
-  Secret `insight-c-<tenant>-<source_id>` in `connector_secrets_namespace`. It finds the Secret of an
-  instance by its labels and annotations, not by its name. Without a cluster or a namespace, the
-  routes answer 503.
+  Secret `insight-c-<tenant>-<source_id>` in `connector_secrets_namespace`. To find the Secret of one
+  instance, it lists the Secrets of the tenant that have this name. When no Secret has this name, it
+  lists all Secrets of the tenant and finds the instance by its annotations. Without a cluster or a
+  namespace, the routes answer 503.
 - **Encoding.** The Secret data has the encoding that reconcile reads from operator Secrets: text as
   is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
   the type of the connector spec. The vectors in
@@ -624,8 +625,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
 - **Status.** The pure function `connector_status::decide` is the entry point. It decides the
   status and the actions of each instance together. Its inputs are values: the check of the saved
   `resourceVersion`, the sync job, the pause causes, the latest finished sync of each part, the
-  time of the last save and the time of the request. The instance list gathers these values once
-  for the tenant and calls the function for each row. For each bundled connector of a row, it calls
+  time of the last save and the time of the request. The instance list and the health rows gather
+  these values once for the tenant and call the function for each row. The schedule answer, sync
+  now, the read, the change and the delete of one instance gather the same values only for that
+  instance and its bundled connectors, and call the same row code. For each bundled connector of a row, it calls
   the function again with the check of the row, and with the sync job, the pauses and the latest
   finished sync of the bundled connector. The health rows, the schedule answer and sync now read
   these decisions. Thus no other code decides a status. The gate of sync now, `sync_gate`, accepts
@@ -635,7 +638,8 @@ comes from the session. An instance of another tenant answers 404. The full cont
   an older `resourceVersion` never sets the status. The reason of a failed check is cut to 1000
   characters.
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
-  `connector_cutover_pause` and the list of suspended tenants. A suspended tenant or a legacy pause
+  `connector_cutover_pause` and the list of suspended tenants. For one instance, the query reads only
+  the rows of the instance and its bundled connectors. A suspended tenant or a legacy pause
   gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The mark
   `settings_unapplied` gives no cause, so the check result decides the status, and resume stays
   refused.
@@ -670,6 +674,15 @@ comes from the session. An instance of another tenant answers 404. The full cont
   - the sync CronWorkflows, with their labels and `spec.suspend`;
   - the names and labels of the reconcile runs, by the label
     `app.kubernetes.io/component: connector-reconcile`.
+
+  The read of one instance also selects the label `insight.cyberfabric.com/connector`. For the
+  reconcile runs, it selects the main connector and the label `insight.cyberfabric.com/source-id`.
+  For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
+  CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
+  id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read
+  of one instance waits at most 5 s for a permit. Without a permit, the schedule answer has no
+  status and a sync now answers 503.
 
   Each read gets one page of at most 1000 objects. When a read fails or has more objects, the service
   logs a warning that names the list and the tenant. The list then shows its rows without the signals

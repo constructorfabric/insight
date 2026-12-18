@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::secret;
+use super::{MAX_SECRETS, secret};
 use crate::domain::connector_catalog::load;
 use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Write};
 use crate::domain::connector_instances::{DisplayName, Fields, ManagedBy, SecretData};
@@ -381,6 +381,34 @@ async fn a_tenant_label_in_another_spelling_is_not_listed() -> R {
 }
 
 #[tokio::test]
+async fn a_tenant_with_more_secrets_than_the_cap_is_refused_even_when_none_is_an_instance() -> R {
+    let stub = InstanceStub::start().await?;
+    let owner = tenant(1)?;
+    for n in 0..=MAX_SECRETS {
+        stub.put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{owner}-unannotated-{n}"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": owner.to_string()
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    }
+
+    let listed = stub.store().list(owner).await;
+
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_change_writes_the_managed_by_label_of_the_service() -> R {
     let stub = InstanceStub::start().await?;
     let owner = tenant(1)?;
@@ -561,6 +589,67 @@ fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
                 written["metadata"][part]
             );
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_get_asks_for_the_name_of_the_instance_in_its_tenant_before_it_lists_the_tenant() -> R {
+    let owner = tenant(1)?;
+    let api_shape = Instance::parse("github", "github-example")?;
+    let earlier_shape = Instance::parse("github", "github-earlier")?;
+    let tenant_selector =
+        format!("app.kubernetes.io/part-of=insight,insight.cyberfabric.com/tenant={owner}");
+    for (instance, earlier, asked) in [
+        (
+            &api_shape,
+            false,
+            vec![Some(
+                "metadata.name=insight-c-00000000-0000-0000-0000-000000000001-github-example",
+            )],
+        ),
+        (
+            &earlier_shape,
+            true,
+            vec![
+                Some("metadata.name=insight-c-00000000-0000-0000-0000-000000000001-github-earlier"),
+                None,
+            ],
+        ),
+    ] {
+        let stub = InstanceStub::start().await?;
+        let store = stub.store();
+        if earlier {
+            stub.put_secret(json!({
+                "apiVersion": "v1", "kind": "Secret",
+                "metadata": {
+                    "name": "insight-c-example-earlier-shape",
+                    "labels": {
+                        "app.kubernetes.io/part-of": "insight",
+                        "insight.cyberfabric.com/tenant": owner.to_string()
+                    },
+                    "annotations": {
+                        "insight.cyberfabric.com/connector": "github",
+                        "insight.cyberfabric.com/source-id": "github-earlier"
+                    }
+                },
+                "data": {}
+            }))
+            .await;
+        } else {
+            write(&store, owner, instance, &github_data()?).await?;
+        }
+
+        let found = store.get(owner, instance).await?;
+
+        assert!(found.is_some(), "{instance:?}");
+        let calls = stub.list_calls().await;
+        let fields: Vec<Option<&str>> = calls.iter().map(|call| call.fields.as_deref()).collect();
+        assert_eq!(fields, asked, "{instance:?}");
+        assert!(
+            calls.iter().all(|call| call.selector == tenant_selector),
+            "{calls:?}"
+        );
     }
     Ok(())
 }

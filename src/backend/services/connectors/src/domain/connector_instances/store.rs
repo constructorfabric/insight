@@ -46,14 +46,7 @@ pub(crate) struct Write<'a> {
 pub(crate) trait ConnectorStore: Send + Sync + std::fmt::Debug {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError>;
 
-    async fn get(&self, tenant: Tenant, instance: &Instance) -> Result<Option<Stored>, StoreError> {
-        let stored = self.list(tenant).await?;
-        Ok(stored.into_iter().find(|stored| {
-            stored
-                .instance
-                .matches(instance.connector(), instance.source_id())
-        }))
-    }
+    async fn get(&self, tenant: Tenant, instance: &Instance) -> Result<Option<Stored>, StoreError>;
 
     async fn create(&self, write: &Write<'_>) -> Result<Stored, StoreError>;
 

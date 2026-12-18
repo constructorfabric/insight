@@ -109,7 +109,7 @@ async fn the_runs_of_a_tenant_name_only_the_instances_that_the_api_started_for_i
         .await;
     }
 
-    let runs = instances_with_runs(&stub.cluster(), tenant).await?;
+    let runs = instances_with_runs(&stub.cluster(), tenant, None).await?;
 
     let named: Vec<(&str, &str)> = runs
         .iter()
@@ -138,7 +138,7 @@ async fn more_runs_than_one_page_holds_fail_the_run_list() -> R {
         .await;
     }
 
-    let runs = instances_with_runs(&stub.cluster(), tenant).await;
+    let runs = instances_with_runs(&stub.cluster(), tenant, None).await;
 
     assert!(runs.is_err(), "{runs:?}");
     Ok(())

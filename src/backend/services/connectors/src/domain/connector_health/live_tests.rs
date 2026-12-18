@@ -294,6 +294,48 @@ async fn the_ledger_reads_answer_from_real_rows() {
 
     truncate(&ch).await;
     the_resolution_survives_every_way_it_used_to_be_wrong(&ch, &at).await;
+
+    truncate(&ch).await;
+    the_configured_read_of_one_instance_answers_only_that_instance(&ch, &at).await;
+}
+
+async fn the_configured_read_of_one_instance_answers_only_that_instance(
+    ch: &insight_clickhouse::Client,
+    at: &Stamps,
+) {
+    insert(
+        ch,
+        &[
+            seal("tick-3", &at.tick_3),
+            configured("alpha", "tick-3", &at.tick_3),
+            configured("alpha", "tick-3", &at.tick_3).of_instance("second"),
+            configured("bravo", "tick-3", &at.tick_3),
+            Row {
+                tenant_id: "00000000-0000-0000-0000-00000004438e",
+                ..configured("alpha", "tick-3", &at.tick_3)
+            },
+        ],
+    )
+    .await;
+
+    let scoped = ch.scoped(&caller()).expect("scope");
+    let rows = super::read::read_configured(scoped, &[("alpha", SOURCE)])
+        .await
+        .expect("read");
+
+    let read: Vec<(&str, &str, &str, bool)> = rows
+        .iter()
+        .map(|row| {
+            let instance = &row.instance;
+            (
+                instance.connector.as_str(),
+                instance.tenant_id.as_str(),
+                instance.source_id.as_str(),
+                row.configured,
+            )
+        })
+        .collect();
+    assert_eq!(read, [("alpha", TENANT, SOURCE, true)]);
 }
 
 async fn the_resolution_survives_every_way_it_used_to_be_wrong(

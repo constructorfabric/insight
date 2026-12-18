@@ -279,6 +279,7 @@ async fn fixture_state() -> Result<AppState> {
         ch: insight_clickhouse::Client::new(config),
         identity: crate::infra::identity::IdentityClient::new("http://127.0.0.1:1")?,
         schedule_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     })

@@ -21,6 +21,7 @@ use utoipa::openapi::schema::Schema;
 use super::error::ConnectorInstanceError;
 use super::{ADMIN_ONLY, AppState, audit_instance, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
+use crate::domain::connector_health::ConnectorSummary;
 use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
 };
@@ -62,7 +63,7 @@ pub(super) fn register(mut router: Router, openapi: &dyn OpenApiRegistry) -> Rou
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::CREATED,
-            "The instance is saved and its reconcile run is submitted",
+            "The instance is saved. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
         )
         .response_header(etag())
         .standard_errors(openapi)
@@ -105,7 +106,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::OK,
-            "The instance is saved and its reconcile run is submitted",
+            "The instance is saved. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
         )
         .response_header(etag())
         .standard_errors(openapi)
@@ -138,7 +139,7 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .param(if_match())
         .no_content_response(
             StatusCode::NO_CONTENT,
-            "The Secret is deleted and the reconcile run is submitted",
+            "The Secret is deleted. The service submits a reconcile run. If the submission does not succeed, the next scheduled reconcile run applies the change.",
         )
         .standard_errors(openapi)
         .error_503(openapi)
@@ -315,17 +316,15 @@ pub(super) async fn instance_rows(
     catalog: &ConnectorCatalog,
     store: Option<&dyn ConnectorStore>,
     ctx: &SecurityContext,
+    health: &[ConnectorSummary],
 ) -> Result<Vec<InstanceStatus>, StatusUnread> {
     let read = match caller(state, catalog, store, ctx) {
-        Ok(caller) => connector_instances::statuses(&caller)
+        Ok(caller) => connector_instances::statuses(&caller, health)
             .await
             .map_err(|error| error.to_string()),
         Err(error) => Err(format!("{error:?}")),
     };
-    read.map_err(|error| {
-        tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
-        StatusUnread
-    })
+    unread(read)
 }
 
 pub(super) async fn instance_status(
@@ -335,11 +334,20 @@ pub(super) async fn instance_status(
     ctx: &SecurityContext,
     instance: &Instance,
 ) -> Result<Option<Decision>, StatusUnread> {
-    let rows = instance_rows(state, catalog, store, ctx).await?;
-    Ok(rows
-        .into_iter()
-        .find(|row| instance.matches(&row.connector, &row.source_id))
-        .map(|row| row.decision))
+    let read = match caller(state, catalog, store, ctx) {
+        Ok(caller) => connector_instances::status(&caller, instance)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(format!("{error:?}")),
+    };
+    unread(read)
+}
+
+fn unread<T>(read: Result<T, String>) -> Result<T, StatusUnread> {
+    read.map_err(|error| {
+        tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
+        StatusUnread
+    })
 }
 
 fn caller<'a>(
@@ -366,6 +374,7 @@ fn caller<'a>(
         db: &state.db,
         cluster: &state.cluster,
         slots: &state.schedule_slots,
+        status_slots: &state.status_slots,
     })
 }
 
@@ -490,7 +499,7 @@ fn domain_error(error: Error) -> CanonicalError {
             .with_precondition_violation(IF_MATCH, error.to_string(), "STALE")
             .with_override(Http::status_code(412))
             .create(),
-        Error::Unavailable => CanonicalError::service_unavailable()
+        Error::Unavailable | Error::Busy => CanonicalError::service_unavailable()
             .with_detail(error.to_string())
             .create(),
         Error::Store(error) => {

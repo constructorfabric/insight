@@ -103,7 +103,7 @@ impl Fields {
         let SecretData(mut data) = self.encode();
         let untouched = stored.0.iter().filter(|(key, _)| !patch.contains_key(*key));
         for (key, value) in untouched {
-            data.entry(key.clone()).or_insert_with(|| value.clone());
+            data.insert(key.clone(), value.clone());
         }
         SecretData(data)
     }

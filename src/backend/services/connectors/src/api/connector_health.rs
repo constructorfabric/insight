@@ -43,6 +43,13 @@ pub async fn get_connector_health(
         Err(error) => return Err(read_error(error)),
     };
 
+    let statuses = if ledger_error.is_none() {
+        instance_rows(&state, &catalog, store.as_deref(), &ctx, &facts.summaries)
+            .await
+            .ok()
+    } else {
+        None
+    };
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
     if let Err(error) = crate::domain::connector_health::schedules::enrich(
         &state.db,
@@ -73,7 +80,7 @@ pub async fn get_connector_health(
         response.schedule_read_error =
             Some("Current connector configuration and schedules could not be read.".into());
     }
-    if let Ok(rows) = instance_rows(&state, &catalog, store.as_deref(), &ctx).await {
+    if let Some(rows) = statuses {
         let statuses = rows
             .iter()
             .map(|row| {

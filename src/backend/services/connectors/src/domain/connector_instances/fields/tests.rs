@@ -279,6 +279,34 @@ fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R
 }
 
 #[test]
+fn a_patch_keeps_the_stored_bytes_of_each_field_it_does_not_name() -> R {
+    let entry = entry()?;
+    let mut written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode()
+        .entries()
+        .clone();
+    written.insert("example_organizations".into(), br#"["a", "b"]"#.to_vec());
+    let stored = StoredData::new(written);
+    let patched = |patch: Value| -> Result<_, Box<dyn std::error::Error>> {
+        let patch = form(patch);
+        let fields = stored
+            .validate_patch(&entry, &patch)
+            .map_err(|v| format!("{v:?}"))?;
+        Ok(fields.encode_over(&stored, &patch).entries().clone())
+    };
+
+    let untouched = patched(json!({}))?;
+    let named = patched(json!({"example_organizations": ["a", "b"]}))?;
+    let cleared = patched(json!({"example_page_size": null}))?;
+
+    assert_eq!(untouched["example_organizations"], br#"["a", "b"]"#);
+    assert_eq!(named["example_organizations"], br#"["a","b"]"#);
+    assert!(!cleared.contains_key("example_page_size"));
+    Ok(())
+}
+
+#[test]
 fn a_merge_patch_cannot_clear_a_required_secret_or_name_an_unknown_key() -> R {
     let entry = entry()?;
     let written = Fields::validate(&entry, &complete())

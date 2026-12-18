@@ -113,7 +113,7 @@ impl Instance {
             self.connector.as_str(),
             self.source_id.as_str()
         ));
-        let mut key = format!("{digest:x}");
+        let mut key = hex::encode(digest);
         key.truncate(INSTANCE_KEY_HEX_CHARS);
         key
     }

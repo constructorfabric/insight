@@ -32,7 +32,9 @@ struct StubState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ListCall {
+    pub(crate) resource: &'static str,
     pub(crate) selector: String,
+    pub(crate) fields: Option<String>,
     pub(crate) served: Vec<String>,
 }
 
@@ -161,14 +163,43 @@ struct ListQuery {
     field_selector: Option<String>,
 }
 
-fn selected(secret: &Value, selector: &str) -> bool {
-    selector
-        .split(',')
-        .filter(|term| !term.is_empty())
-        .all(|term| match term.split_once('=') {
-            Some((key, value)) => secret["metadata"]["labels"][key] == value,
-            None => !secret["metadata"]["labels"][term].is_null(),
-        })
+fn selected(object: &Value, selector: &str) -> bool {
+    let labels = &object["metadata"]["labels"];
+    terms(selector).into_iter().all(|term| {
+        if let Some((key, values)) = term.split_once(" in (") {
+            let values = values.trim_end_matches(')').split(',');
+            return values.map(str::trim).any(|value| labels[key] == value);
+        }
+        match term.split_once('=') {
+            Some((key, value)) => labels[key] == value,
+            None => !labels[term].is_null(),
+        }
+    })
+}
+
+fn terms(selector: &str) -> Vec<&str> {
+    let mut terms = Vec::new();
+    let (mut start, mut depth) = (0, 0_i32);
+    for (at, character) in selector.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                terms.push(&selector[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    terms.push(&selector[start..]);
+    terms.into_iter().filter(|term| !term.is_empty()).collect()
+}
+
+fn names(items: &[Value]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| item["metadata"]["name"].as_str().map(str::to_owned))
+        .collect()
 }
 
 async fn list(
@@ -189,11 +220,13 @@ async fn list(
         .filter(|secret| name.is_none_or(|name| secret["metadata"]["name"] == name))
         .cloned()
         .collect();
-    let served = items
-        .iter()
-        .filter_map(|secret| secret["metadata"]["name"].as_str().map(str::to_owned))
-        .collect();
-    state.lists.push(ListCall { selector, served });
+    let served = names(&items);
+    state.lists.push(ListCall {
+        resource: "secrets",
+        selector,
+        fields: query.field_selector.clone(),
+        served,
+    });
     Json(json!({"apiVersion": "v1", "kind": "SecretList", "metadata": {}, "items": items}))
 }
 
@@ -275,35 +308,49 @@ async fn list_cron_workflows(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let state = state.lock().await;
-    if state.refused_lists.contains("cronworkflows") {
-        return status(500, "InternalError");
-    }
-    argo_page("CronWorkflowList", &state.cron_workflows, &query)
+    argo_page(&state, "cronworkflows", "CronWorkflowList", &query).await
 }
 
 async fn list_workflows(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let state = state.lock().await;
-    if state.refused_lists.contains("workflows") {
-        return status(500, "InternalError");
-    }
-    argo_page("WorkflowList", &state.workflows, &query)
+    argo_page(&state, "workflows", "WorkflowList", &query).await
 }
 
-fn argo_page(kind: &str, objects: &[Value], query: &ListQuery) -> Response {
-    let selector = query.label_selector.as_deref().unwrap_or_default();
-    let mut items: Vec<&Value> = objects
+async fn argo_page(
+    state: &Mutex<StubState>,
+    resource: &'static str,
+    kind: &str,
+    query: &ListQuery,
+) -> Response {
+    let mut state = state.lock().await;
+    if state.refused_lists.contains(resource) {
+        return status(500, "InternalError");
+    }
+    let selector = query.label_selector.clone().unwrap_or_default();
+    let objects = if resource == "workflows" {
+        &state.workflows
+    } else {
+        &state.cron_workflows
+    };
+    let mut items: Vec<Value> = objects
         .iter()
-        .filter(|object| selected(object, selector))
+        .filter(|object| selected(object, &selector))
+        .cloned()
         .collect();
     let mut metadata = json!({});
     if let Some(limit) = query.limit.filter(|limit| items.len() > *limit) {
         items.truncate(limit);
         metadata["continue"] = json!("example-continue");
     }
+    let served = names(&items);
+    state.lists.push(ListCall {
+        resource,
+        selector,
+        fields: None,
+        served,
+    });
     Json(json!({"apiVersion": "argoproj.io/v1alpha1", "kind": kind, "metadata": metadata, "items": items}))
         .into_response()
 }
