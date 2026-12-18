@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
-use super::connector_status::{Action, Decision, Status};
+use super::connector_status::{Action, Decision, Job, Status};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -106,10 +106,8 @@ async fn submit(
         return Err(Error::NotFound);
     }
     // SAFETY: the status misses a suspend by reconcile before a delete, by hand, or after the read.
-    if cron.data.pointer("/spec/suspend").and_then(Value::as_bool) == Some(true) {
-        return Err(Error::Paused);
-    }
-    sync_gate(decision)?;
+    let suspended = cron.data.pointer("/spec/suspend").and_then(Value::as_bool) == Some(true);
+    sync_gate(Job::Scheduled { suspended }, decision)?;
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
@@ -120,14 +118,18 @@ async fn submit(
     receipt_for(&created, instance, tenant)
 }
 
-pub(crate) fn sync_gate(decision: Option<&Decision>) -> Result<(), Error> {
-    match decision {
-        Some(decision) if decision.actions.contains(&Action::SyncNow) => Ok(()),
-        Some(Decision {
-            status: Status::Paused { .. },
-            ..
-        }) => Err(Error::Paused),
-        Some(_) | None => Err(Error::NotReady),
+pub(crate) fn sync_gate(job: Job, decision: Option<&Decision>) -> Result<(), Error> {
+    match (job, decision) {
+        (Job::Scheduled { suspended: true }, _) => Err(Error::Paused),
+        (_, Some(decision)) if decision.actions.contains(&Action::SyncNow) => Ok(()),
+        (
+            _,
+            Some(Decision {
+                status: Status::Paused { .. },
+                ..
+            }),
+        ) => Err(Error::Paused),
+        (_, Some(_) | None) => Err(Error::NotReady),
     }
 }
 

@@ -628,9 +628,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
   for the tenant and calls the function for each row. For each bundled connector of a row, it calls
   the function again with the check of the row, and with the sync job, the pauses and the latest
   finished sync of the bundled connector. The health rows, the schedule answer and sync now read
-  these decisions. Thus no other code decides a status. The gate of sync now accepts only when the
-  actions hold `sync_now`. The gate of resume calls the same pause rule with the pauses that it
-  reads under the instance lock. Section 7.4 of the management spec gives the rules. A result for
+  these decisions. Thus no other code decides a status. The gate of sync now, `sync_gate`, accepts
+  only when the live sync CronWorkflow is not suspended and the actions hold `sync_now`. The gate
+  of resume, `resume_gate`, is the rule that adds `resume` to the actions. Resume calls it with the
+  pauses that it reads under the instance lock. Section 7.4 of the management spec gives the rules. A result for
   an older `resourceVersion` never sets the status. The reason of a failed check is cut to 1000
   characters.
 - **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,

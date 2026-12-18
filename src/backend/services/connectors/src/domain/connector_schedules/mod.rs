@@ -17,7 +17,7 @@ use sea_orm::DatabaseConnection;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::domain::connector_status::{Action, pause_action};
+use crate::domain::connector_status::resume_gate;
 use crate::infra::cluster::Cluster;
 use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
@@ -220,7 +220,7 @@ async fn set_suspension_locked(
         if suspension.etag() != etag {
             return Err(Error::SuspensionStale);
         }
-        if !suspended && pause_action(&suspension.causes()) != Action::Resume {
+        if !suspended && !resume_gate(&suspension.causes()) {
             return Err(Error::ResumeUnavailable);
         }
 
