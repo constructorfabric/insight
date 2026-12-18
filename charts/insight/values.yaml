@@ -619,7 +619,7 @@ keycloak:
   deploy: false
   image:
     repository: quay.io/keycloak/keycloak
-    tag: "26.7"
+    tag: "26.8.3"
     pullPolicy: IfNotPresent
   # Advertised issuer BASE (must end in /kc) — the URL browser AND
   # authenticator reach, e.g. https://<host>/kc.
@@ -707,8 +707,7 @@ keycloakConfig:
 # suspended: true stops the tenant (#4390). Its realm is disabled, the
 # authenticator refuses every sign-in and token of the tenant and revokes its
 # sessions and MCP grants when it starts, and its connector schedules pause
-# (manual syncs return Paused; reconcile pauses only the install tenant
-# until #4385). The data stays. The deploy restarts the
+# (manual syncs return Paused). The data stays. The deploy restarts the
 # authenticator and connectors by itself. A gateway JWT or MCP access token
 # issued before it stays valid until it expires (5 and 10 minutes by
 # default). Set false or remove the key to resume; users sign in again.

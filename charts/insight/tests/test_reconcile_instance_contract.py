@@ -150,3 +150,12 @@ def test_every_reconcile_pod_reads_the_connector_secrets_namespace(chart: dict[t
         assert {"name": "CONNECTOR_SECRETS_NAMESPACE", "value": "default-connector-secrets"} in run["container"][
             "env"
         ], f"{kind} should read the connector Secrets of its app namespace"
+
+
+@pytest.mark.parametrize("override", [[], ["--set", "fullnameOverride=example-insight"]], ids=["release", "override"])
+def test_the_connectors_service_reads_the_reconcile_cronworkflow_that_the_chart_renders(override: list[str]) -> None:
+    chart = render(*override)
+    (tick,) = (name for kind, name in chart if kind == "CronWorkflow" and name.endswith("-reconcile-loop"))
+    (container,) = chart["Deployment", "contract-connectors"]["spec"]["template"]["spec"]["containers"]
+
+    assert {"name": "APP__gears__connectors__config__reconcile_workflow_name", "value": tick} in container["env"]

@@ -14,6 +14,10 @@ SECRETS_NAMESPACE = "example-connector-secrets"
 
 KUBECTL = r"""#!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == get && "$2" == namespace ]]; then
+  printf 'namespace/%s\n' "$3"
+  exit 0
+fi
 if [[ "$1" == -n && "$3" == get && "$4" == secret ]]; then
   listing="$SECRETS_DIR/$2.json"
   [[ -f "$listing" ]] || { printf 'Error from server (Forbidden): secrets in %s\n' "$2" >&2; exit 1; }

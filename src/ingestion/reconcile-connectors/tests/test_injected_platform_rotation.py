@@ -38,6 +38,7 @@ kubectl() {
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf 'noop\\tnone\\tdef-1\\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_catalog_tag()  { printf 'catalog:current'; }
 reconcile_classify_change() { printf 'noop'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *\\n0 17 * * *'; }
@@ -76,7 +77,7 @@ def tick(tmp_path: Path, proxy_token: str, update_fails: bool = False) -> list[s
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector bitbucket-cloud "{CONNECTOR_DIR}" 1.0.0 nocode "" "" \\
-      bronze_bitbucket_cloud main insight-bitbucket-cloud-main 0 0 "" ""
+      bronze_bitbucket_cloud main insight-bitbucket-cloud-main 0 0 "" "" ws-1
     """
     result = subprocess.run(
         ["bash", "-c", script],

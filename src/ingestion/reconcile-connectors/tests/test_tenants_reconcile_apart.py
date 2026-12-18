@@ -121,6 +121,7 @@ disc_load_descriptors() { printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONN
 disc_secret_borrowers() { :; }
 valsec_check_secret() { :; }
 reconcile_definitions() { printf 'noop\tnone\tdef-jira\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_instance_settings() { printf '{}'; }
 argo_cutover_generation() { :; }
 reconcile_catalog_tag() { printf 'tag-1'; }

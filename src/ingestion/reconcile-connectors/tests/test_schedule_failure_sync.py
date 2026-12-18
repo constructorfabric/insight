@@ -46,11 +46,13 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         }}
         disc_load_instances() {{ printf '%s\n' {shlex.quote(plan)}; }}
         reconcile_definitions() {{ printf 'republish\t{bump_kind}\texample-definition\n'; }}
+        ab_source_definition_spec() {{ printf '{{}}'; }}
         reconcile_refresh_catalog() {{ printf 'catalog\n' >> '{calls}'; }}
         argo_apply_cronworkflow() {{ printf 'apply\n' >> '{calls}'; }}
         reconcile_prune_removed_instances() {{ :; }}
         reconcile_gc_orphans() {{ :; }}
         sweep_run() {{ :; }}
+        ab_workspace_id() {{ printf example-workspace; }}
         kubectl() {{
           case "$*" in
             *' -o json') printf '{{"metadata": {{"resourceVersion": "1"}}, "data": {{}}}}' ;;

@@ -80,7 +80,7 @@ spec:
               value: {{ required "tenantId is required" .Values.tenantId | quote }}
             {{- end }}
             - name: APP__gears__connectors__config__reconcile_workflow_name
-              value: {{ printf "%s-reconcile-loop" .Release.Name | quote }}
+              value: {{ default (printf "%s-reconcile-loop" .Release.Name) .Values.cluster.reconcileWorkflow | quote }}
             {{- include "insight-connectors.databaseEnv" . | nindent 12 }}
             {{- include "insight-connectors.readEnv" . | nindent 12 }}
           securityContext:

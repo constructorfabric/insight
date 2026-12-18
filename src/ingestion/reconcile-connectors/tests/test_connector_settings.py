@@ -105,6 +105,7 @@ kubectl() {
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf 'noop\\tnone\\tdef-1\\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_classify_change() { printf 'noop'; }
 reconcile_catalog_tag()  { printf 'catalog:current'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 6 * * *'; }
@@ -143,7 +144,7 @@ def tick(tmp_path: Path, items: list[dict]) -> tuple[int, list[str]]:
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector hubspot "{CONNECTOR_DIR}" 3.10.0 cdk "" "" \\
-      bronze_hubspot main insight-hubspot-main 0 0 "" ""
+      bronze_hubspot main insight-hubspot-main 0 0 "" "" ws-1
     """
     result = subprocess.run(
         ["bash", "-c", script],

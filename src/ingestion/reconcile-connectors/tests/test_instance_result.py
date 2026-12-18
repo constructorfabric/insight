@@ -3,46 +3,63 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import instance_result
 import pytest
-from instance_result import REDACTED, Verdict, plain_keys, verdict
+from instance_result import CHECK_FAILED, Verdict, plain_keys, verdict
 from sweep import ledger
 
+PY_DIR = Path(__file__).resolve().parents[1] / "python"
 TOKEN = "ghp_exampleTokenValue0000"
 CONFIG = {"credentials": {"token": TOKEN}, "org": "acme", "insight_source_id": "main"}
 
 
-def answer(status: str, message: str | None = None) -> str:
-    return json.dumps({"status": status, "message": message, "jobInfo": {"succeeded": True}})
+def answer(status: str, message: str | None = None, job_succeeded: bool = True) -> str:
+    return json.dumps({"status": status, "message": message, "jobInfo": {"succeeded": job_succeeded}})
 
 
 @pytest.mark.parametrize(
-    ("http_status", "timed_out", "body", "expected"),
+    ("timed_out", "body", "expected"),
     [
-        (200, False, answer("succeeded"), Verdict(True, "")),
-        (200, False, answer("failed", "GitHub refused the token"), Verdict(False, "GitHub refused the token")),
-        (200, False, answer("failed"), Verdict(False, "The check failed.")),
-        (0, True, "", Verdict(False, "The check did not finish")),
-        (422, False, json.dumps({"message": "token is required"}), Verdict(False, "token is required")),
-        (500, False, "upstream error", Verdict(False, "The check did not run: Airbyte answered HTTP 500.")),
-        (200, False, json.dumps({"status": "pending"}), Verdict(False, "The check answer is unreadable.")),
-        (200, False, "not json", Verdict(False, "The check answer is unreadable.")),
+        (False, answer("succeeded"), Verdict(True, "")),
+        (False, answer("failed", "GitHub refused the token"), Verdict(False, "GitHub refused the token")),
+        (False, answer("failed"), Verdict(False, "The connection check failed.")),
+        (True, "", Verdict(False, "The connection check did not finish.")),
+        (False, json.dumps({"status": "pending"}), Verdict(False, "The connection check failed.")),
+        (False, "not json", Verdict(False, "The connection check failed.")),
+        (
+            False,
+            answer("failed", "Pod check-example failed to start", job_succeeded=False),
+            Verdict(False, "The connection check failed."),
+        ),
     ],
-    ids=["passed", "failed", "failed-silently", "timeout", "refused", "server-error", "unknown-status", "garbage"],
+    ids=["passed", "failed", "failed-silently", "timeout", "unknown-status", "garbage", "job-did-not-run"],
 )
 def test_the_verdict_comes_from_the_check_status_not_from_the_job(
-    http_status: int, timed_out: bool, body: str, expected: Verdict
+    timed_out: bool, body: str, expected: Verdict
 ) -> None:
-    assert verdict(http_status, timed_out, body, CONFIG) == expected, f"should read: {body!r}"
+    assert verdict(timed_out, body, CONFIG) == expected, f"should read: {body!r}"
 
 
-def test_a_reason_hides_every_config_value_and_keeps_the_names_of_the_instance() -> None:
-    body = answer("failed", f"401 for token {TOKEN} of org acme on source main")
-
-    assert verdict(200, False, body, CONFIG).reason == "401 for token *** of org *** on source main"
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        (f"401 for token {TOKEN} of org acme on source main", CHECK_FAILED),
+        (f"401 for token {TOKEN[5:13]}", CHECK_FAILED),
+        (f"401 for token {TOKEN[5:12]}", f"401 for token {TOKEN[5:12]}"),
+        ("401 on source main\n  from the API", "401 on source main\n  from the API"),
+    ],
+    ids=["whole-value", "eight-characters", "seven-characters", "names-of-the-instance"],
+)
+def test_a_reason_is_the_message_as_it_is_or_the_fixed_reason_when_it_holds_a_piece_of_a_secret(
+    message: str, reason: str
+) -> None:
+    assert verdict(False, answer("failed", message), CONFIG).reason == reason
 
 
 PEM = "-----BEGIN KEY-----\nMIIEvQIBADANBgkq\n-----END KEY-----"
@@ -89,6 +106,9 @@ def b64(text: str) -> str:
         ({"token": "SuperSecretToken1"}, "bad token 5375706572536563726574546f6b656e31", "5375706572"),
         ({"token": "it's\"secret\\x1"}, "bad config {'token': 'it\\'s\"secret\\\\x1'}", "secret"),
         ({"token": "STRASSE-secret"}, "bad straße-SECRET", "SECRET"),
+        ({"token": "SuperSecretToken1"}, f"basic {b64(b64('SuperSecretToken1'))}", "U3VwZXJT"),
+        ({"token": "SuperSecretToken1"}, "bad token Super%2553ecretToken1", "Super%25"),
+        ({"token": "SuperSecretToken1"}, "bad config {'token': 'Super\\x53ecretToken1'}", "Super"),
     ],
     ids=[
         "short",
@@ -115,29 +135,17 @@ def b64(text: str) -> str:
         "hex",
         "python-repr",
         "case-folded",
+        "base64-twice",
+        "percent-twice",
+        "python-hex-escape",
     ],
 )
-def test_a_reason_carries_no_spelling_of_a_config_value(config: dict[str, Any], message: str, secret: str) -> None:
-    reason = verdict(200, False, answer("failed", message), config).reason
+def test_a_message_with_any_spelling_of_a_config_value_is_not_shown(
+    config: dict[str, Any], message: str, secret: str
+) -> None:
+    reason = verdict(False, answer("failed", message), config).reason
 
-    assert secret not in reason, f"should hide {secret!r}: {reason!r}"
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        f"GET https://host/v1/hooks/{b64('super:SuperSecretToken1')}",
-        "bad token 5375706572536563726574546f6b656e31",
-        "bad config {'token': 'Super\\x53ecretToken1'}",
-        f"basic {b64(b64('SuperSecretToken1'))}",
-        "bad token Super%2553ecretToken1",
-    ],
-    ids=["base64-after-a-path", "hex", "python-repr", "base64-twice", "percent-twice"],
-)
-def test_a_message_with_a_value_that_only_a_decoding_shows_is_not_shown(message: str) -> None:
-    reason = verdict(200, False, answer("failed", message), {"token": "SuperSecretToken1"}).reason
-
-    assert reason == instance_result.CREDENTIAL_IN_MESSAGE
+    assert reason == CHECK_FAILED, f"should hide {secret!r}: {reason!r}"
 
 
 @pytest.mark.parametrize(
@@ -150,7 +158,7 @@ def test_a_message_with_a_value_that_only_a_decoding_shows_is_not_shown(message:
     ids=["one-digit", "one-character", "three-characters"],
 )
 def test_a_value_shorter_than_the_minimum_leaves_the_message_as_it_is(config: dict[str, Any], message: str) -> None:
-    assert verdict(200, False, answer("failed", message), config).reason == message
+    assert verdict(False, answer("failed", message), config).reason == message
 
 
 API_TOKEN = "s3cr3t-T0k3n-value"
@@ -190,29 +198,26 @@ START_CURSOR = base64.urlsafe_b64encode(json.dumps({"start": "2024-01-01"}).enco
     ids=["word-inside-a-word", "quoted-value", "url", "base64-of-a-plain-value", "number"],
 )
 def test_a_message_that_holds_only_plain_values_is_shown_as_it_is(message: str) -> None:
-    reason = verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason
+    reason = verdict(False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason
 
     assert reason == message
 
 
 @pytest.mark.parametrize(
-    ("message", "reason"),
+    "message",
     [
-        (f"401 for token {API_TOKEN} of user@example.com", "401 for token *** of user@example.com"),
-        (f"401 for token x{API_TOKEN}x of PROJ", "401 for token x***x of PROJ"),
-        (f"401 for {API_TOKEN.upper()}", "401 for ***"),
-        (
-            f"GET https://example.atlassian.net/v1/{b64('user@example.com:' + API_TOKEN)}",
-            instance_result.CREDENTIAL_IN_MESSAGE,
-        ),
+        f"401 for token {API_TOKEN} of user@example.com",
+        f"401 for token x{API_TOKEN}x of PROJ",
+        f"401 for {API_TOKEN.upper()}",
+        f"GET https://example.atlassian.net/v1/{b64('user@example.com:' + API_TOKEN)}",
     ],
     ids=["plain-text", "inside-a-word", "other-case", "base64-after-a-path"],
 )
-def test_a_secret_field_value_is_hidden_wherever_it_occurs(message: str, reason: str) -> None:
-    assert verdict(200, False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == reason
+def test_a_secret_field_value_is_found_wherever_it_occurs(message: str) -> None:
+    assert verdict(False, answer("failed", message), JIRA_CONFIG, JIRA_PLAIN_KEYS).reason == CHECK_FAILED
 
 
-SECRET = "Zx9-example-secret"
+SECRET = "Zx9-fixture-secret"
 
 
 def spec_of(**fields: Any) -> str:
@@ -222,24 +227,23 @@ def spec_of(**fields: Any) -> str:
 @pytest.mark.parametrize(
     "value", [{"org": SECRET}, [SECRET], json.dumps({"org": SECRET})], ids=["object", "array", "json-string"]
 )
-def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
+def test_each_value_inside_a_secret_field_is_a_secret(value: Any) -> None:
     keys = plain_keys(spec_of(org={"type": "string"}, credential={"airbyte_secret": True}))
-    body = answer("failed", f"{SECRET} refused for example-org")
+    config = {"org": "example-org", "credential": value}
 
-    assert verdict(200, False, body, {"org": "example-org", "credential": value}, keys).reason == (
-        "*** refused for example-org"
-    )
+    assert verdict(False, answer("failed", f"{SECRET} refused"), config, keys).reason == CHECK_FAILED
+    assert verdict(False, answer("failed", "refused for example-org"), config, keys).reason == "refused for example-org"
 
 
 @pytest.mark.parametrize(
     ("spec", "config", "reason"),
     [
-        (spec_of(), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
-        (spec_of(org={}, token={}), {"org": "example-org", "token": SECRET}, "*** refused for ***"),
+        (spec_of(), {"org": "example-org", "token": SECRET}, CHECK_FAILED),
+        (spec_of(org={}, token={}), {"org": "example-org", "token": SECRET}, CHECK_FAILED),
         (
             spec_of(org={}, token={"airbyte_secret": True}),
             {"org": "example-org", "renamed_token": SECRET},
-            "*** refused for example-org",
+            "refused for example-org",
         ),
         (
             spec_of(
@@ -247,15 +251,16 @@ def test_each_value_inside_a_secret_field_is_hidden(value: Any) -> None:
                 a={"oneOf": [{"properties": {"token": {}}}, {"properties": {"token": {"airbyte_secret": True}}}]},
             ),
             {"org": "example-org", "a": {"token": SECRET}},
-            "*** refused for example-org",
+            "refused for example-org",
         ),
     ],
     ids=["no-field", "no-secret-field", "key-the-spec-does-not-list", "a-secret-mark-wins-over-a-plain-listing"],
 )
-def test_a_value_the_spec_does_not_call_plain_is_hidden(spec: str, config: dict[str, Any], reason: str) -> None:
-    body = answer("failed", f"{SECRET} refused for example-org")
+def test_a_value_the_spec_does_not_call_plain_is_a_secret(spec: str, config: dict[str, Any], reason: str) -> None:
+    keys = plain_keys(spec)
 
-    assert verdict(200, False, body, config, plain_keys(spec)).reason == reason
+    assert verdict(False, answer("failed", f"{SECRET} refused"), config, keys).reason == CHECK_FAILED
+    assert verdict(False, answer("failed", "refused for example-org"), config, keys).reason == reason
 
 
 NESTED_SPEC = {
@@ -271,60 +276,81 @@ NESTED_SPEC = {
         }
     }
 }
-NESTED_CONFIG = {"org": "example-org", "credentials": {"auth_type": "token", "access_token": "example-access-token"}}
+NESTED_CONFIG = {"org": "example-org", "credentials": {"auth_type": "token", "access_token": "fixture-access-token"}}
 
 
 @pytest.mark.parametrize(
     ("spec", "reason"),
     [
-        (json.dumps(NESTED_SPEC), "token *** of example-org refused"),
-        ("", "*** *** of *** refused"),
-        (json.dumps({"message": "Internal Server Error"}), "*** *** of *** refused"),
-        (json.dumps({"connectionSpecification": None}), "*** *** of *** refused"),
+        (json.dumps(NESTED_SPEC), "token of example-org refused"),
+        ("", CHECK_FAILED),
+        (json.dumps({"message": "Internal Server Error"}), CHECK_FAILED),
+        (json.dumps({"connectionSpecification": None}), CHECK_FAILED),
     ],
     ids=["nested-secret-field", "no-spec", "error-answer", "null-spec"],
 )
-def test_the_spec_of_the_definition_names_the_values_to_hide_and_without_it_every_value_is_hidden(
+def test_the_spec_of_the_definition_names_the_secret_values_and_without_it_every_value_is_one(
     spec: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "config.json").write_text(json.dumps(NESTED_CONFIG))
     (tmp_path / "spec.json").write_text(spec)
-    monkeypatch.setattr("sys.stdin", io.StringIO(answer("failed", "token example-access-token of example-org refused")))
+    monkeypatch.setattr("sys.stdin", io.StringIO(answer("failed", "token of example-org refused")))
     files = ["--config-file", str(tmp_path / "config.json"), "--spec-file", str(tmp_path / "spec.json")]
 
-    assert instance_result.main(["verdict", "--status", "200", *files]) == 0
+    assert instance_result.main(["verdict", *files]) == 0
     assert capsys.readouterr().out == f"failed\t{reason}\n"
 
 
 @pytest.mark.parametrize(
-    ("http_status", "timed_out", "body", "config"),
+    ("timed_out", "body", "config"),
     [
-        (0, True, "", {"mode": "check did not finish"}),
-        (200, False, answer("failed"), {"mode": "The check failed."}),
-        (500, False, "upstream error", {"mode": "Airbyte answered HTTP"}),
+        (True, "", {"mode": "The connection check did not finish."}),
+        (False, answer("failed"), {"mode": "The connection check failed."}),
     ],
-    ids=["timeout", "failed-silently", "server-error"],
+    ids=["timeout", "failed-silently"],
 )
-def test_a_fixed_reason_is_never_masked(http_status: int, timed_out: bool, body: str, config: dict[str, Any]) -> None:
-    assert REDACTED not in verdict(http_status, timed_out, body, config).reason
-
-
-def test_overlapping_values_are_hidden_as_one() -> None:
-    reason = verdict(200, False, answer("failed", "xx abcdef-ghi yy"), {"a": "abcdef", "b": "def-ghi"}).reason
-
-    assert reason == "xx *** yy"
+def test_a_fixed_reason_is_never_compared_with_the_config(timed_out: bool, body: str, config: dict[str, Any]) -> None:
+    assert verdict(timed_out, body, config).reason == config["mode"]
 
 
 def test_a_config_value_nested_past_the_recursion_limit_leaves_the_verdict_readable() -> None:
     nested = "[" * 100_000
 
-    assert verdict(200, False, answer("failed", "GitHub refused the token"), {"token": nested}) == Verdict(
+    assert verdict(False, answer("failed", "GitHub refused the token"), {"token": nested}) == Verdict(
         False, "GitHub refused the token"
     )
 
 
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        (f"401 for {TOKEN[:5]}\0{TOKEN[5:12]}", CHECK_FAILED),
+        ("401 for\0 example-org", "401 for example-org"),
+        ("  401 for example-org \n\n", "401 for example-org"),
+    ],
+    ids=["nul-joins-a-piece", "nul-dropped", "outer-whitespace-dropped"],
+)
+def test_the_reason_is_the_text_that_was_checked_as_the_shell_and_the_ledger_keep_it(
+    message: str, reason: str, tmp_path: Path
+) -> None:
+    (tmp_path / "config.json").write_text(json.dumps(CONFIG))
+    (tmp_path / "spec.json").write_text("")
+    (tmp_path / "answer.json").write_text(answer("failed", message))
+    script = f"""
+    verdict="$(python3 {PY_DIR / "instance_result.py"} verdict --config-file {tmp_path / "config.json"} \\
+      --spec-file {tmp_path / "spec.json"} < {tmp_path / "answer.json"})"
+    printf '%s' "$verdict"
+    """
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+
+    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+
+    assert result.stdout == f"failed\t{reason}", result.stderr
+    assert verdict(False, answer("failed", message), CONFIG).reason == reason
+
+
 def test_a_reason_is_cut_to_what_the_portal_shows() -> None:
-    reason = verdict(200, False, answer("failed", "x" * 5000), CONFIG).reason
+    reason = verdict(False, answer("failed", "x" * 5000), CONFIG).reason
 
     assert len(reason) == instance_result.REASON_MAX_CHARS
 
@@ -345,7 +371,12 @@ IDENTITY = ["--connector", "github", "--source-id", "main", "--tenant", "1111111
     [
         ("configured", "", "connector.configured", ""),
         ("check_failed", "GitHub refused the token", "connector.check_failed", "GitHub refused the token"),
-        ("provisioning_failed", "", "connector.check_failed", instance_result.PROVISIONING_FAILED),
+        (
+            "provisioning_failed",
+            "",
+            "connector.check_failed",
+            "The connection check passed, but the connector could not be set up. Insight tries again automatically.",
+        ),
     ],
 )
 def test_a_run_records_one_result_with_the_revision_it_read(
