@@ -216,7 +216,7 @@ export const MOCK_CATALOG: CatalogEntry[] = [
     ],
     name: "github",
     readme: "src/ingestion/connectors/git/github/README.md",
-    schedule: ["0 */4 * * *"],
+    schedule: ["0 0,4,8,12,16,20 * * *"],
     title: "GitHub",
     ui_supported: true,
   },

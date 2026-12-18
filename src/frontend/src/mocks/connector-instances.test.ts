@@ -27,6 +27,9 @@ import {
   type CatalogEntry,
 } from "@/api/connector-instances-client";
 import { ConnectorsApiError } from "@/api/connectors-client";
+import { detectChoice } from "@/lib/portal/connector-schedule-editor";
+
+import { MOCK_CATALOG } from "./connector-catalog";
 import { createConnectorInstanceMocks } from "./connector-instances";
 
 const realCatalog = JSON.parse(
@@ -66,6 +69,16 @@ const GITHUB_FIELDS = {
 };
 
 describe("connector instance mocks", () => {
+  it("serve a GitHub schedule that the schedule editor shows as its 4-hour preset", () => {
+    const github = MOCK_CATALOG.find((entry) => entry.name === "github");
+
+    expect(detectChoice(github?.schedule ?? [])).toEqual({
+      kind: "hours",
+      hours: 4,
+      time: "00:00",
+    });
+  });
+
   it("serve the fields of the real catalog for every mocked connector", async () => {
     const catalog = await getConnectorCatalog();
 
