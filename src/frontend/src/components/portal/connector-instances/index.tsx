@@ -40,7 +40,8 @@ export function ConnectorDialogs({
     catalog.flatMap((entry) => entry.bundled_connectors.map(({ name }) => name))
   );
   const addable = catalog.filter((entry) => !bundled.has(entry.name));
-  const refusal = remove.error && saveRefusal(t, remove.error, NO_FIELDS);
+  const refusal =
+    remove.error && saveRefusal(t, remove.error, NO_FIELDS, "remove");
   const removedToo =
     dialog.kind === "remove"
       ? bundledTitles(

@@ -358,14 +358,20 @@ const CONFLICT_TEXT: Record<string, string> = {
   READ_ONLY: "connectors.manage.errors.read_only",
 };
 
+const FAILED_TEXT = {
+  save: "connectors.manage.errors.failed",
+  remove: "connectors.manage.errors.remove_failed",
+} as const;
+
 export function saveRefusal(
   t: TFunction,
   error: unknown,
-  keys: ReadonlySet<string>
+  keys: ReadonlySet<string>,
+  action: keyof typeof FAILED_TEXT = "save"
 ): SaveRefusal {
   const failed: SaveRefusal = {
     kind: "message",
-    text: t("connectors.manage.errors.failed"),
+    text: t(FAILED_TEXT[action]),
   };
   if (!(error instanceof ConnectorsApiError)) return failed;
   const body = error.body as Refusal | null;

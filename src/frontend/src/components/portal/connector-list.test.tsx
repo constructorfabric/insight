@@ -695,6 +695,31 @@ describe("adding and changing a connector", () => {
     );
   });
 
+  it("says that a removal failed, not a save", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    server.use(
+      http.delete(
+        `${CONNECTORS_BASE}/connectors/:connector/:sourceId`,
+        () => new HttpResponse(null, { status: 500 })
+      )
+    );
+    await user.click(
+      within(await menuOf(user, /GitHub\s*Example Corp/)).getByRole(
+        "menuitem",
+        { name: "Remove" }
+      )
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Remove GitHub · Example Corp?",
+    });
+    await user.click(within(confirm).getByRole("button", { name: "Remove" }));
+
+    expect(
+      await within(confirm).findByText("Could not remove. Try again.")
+    ).toBeInTheDocument();
+  });
+
   it("names the bundled connectors that leave with a removed connector", async () => {
     const user = fakeTimers();
     renderPage();
