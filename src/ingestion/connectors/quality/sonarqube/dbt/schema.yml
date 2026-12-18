@@ -101,6 +101,19 @@ models:
       - name: _version
         description: Sum of the two extraction times in milliseconds. Each stream can advance this version independently.
 
+  - name: sonarqube__attempts
+    description: The file and coverage hooks record each attempt before the insert, even if the insert writes no rows.
+    columns:
+      - name: unique_key
+        description: Snapshot key with the file or line suffix.
+        data_tests: [not_null, not_empty]
+      - name: snapshot_extracted_at
+        description: Extraction time of the complete snapshot for this attempt.
+      - name: attempts
+        description: Number of incremental attempts for this snapshot and model, up to three.
+      - name: _version
+        description: Start of the attempt in microseconds since the epoch.
+
   - name: sonarqube__files
     description: One row per file in a complete snapshot, including files without measured lines.
     columns:

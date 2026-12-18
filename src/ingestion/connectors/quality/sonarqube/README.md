@@ -98,9 +98,13 @@ With one active source, the index limits each read to recent data.
 If another source has an older watermark, ClickHouse can read more history as the table grows. Memory use stays stable.
 
 The snapshot model checks for new source keys before it uses the earliest stored watermark.
-The snapshot, analysis and file models apply the last extraction time for each tenant and source.
-The coverage model compares the expected line count of each complete analysis with the largest count from one insert attempt.
-If the count is too small, the next run reads that analysis again. A new attempt has a separate version.
+Each incremental run stages up to 40 analyses per model for snapshots, files and coverage.
+The snapshot model leaves the watermark before the first analysis outside the batch. Analyses can share extraction times.
+The file and coverage models compare each expected count with the largest count from one insert.
+Each model reads only the extraction windows of up to 40 incomplete inserts from complete snapshots.
+Each model records up to three incremental attempts per snapshot, including attempts that write no rows.
+After the third short insert, the post-sync test reports the project, branch, analysis and counts.
+Check the Bronze records before a full refresh.
 For each key, the model keeps the newest row in the batch.
 The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one row per key before a merge.
 
@@ -108,6 +112,7 @@ The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one
 |---|---|
 | `sonarqube__snapshots` | One row per project, branch and analysis with snapshot data. A later incomplete attempt preserves a complete snapshot and its project measures. |
 | `sonarqube__analyses` | One row per analysis record. New records and new snapshots update this table independently. The status stays `missing` until snapshot rows arrive. |
+| `sonarqube__attempts` | Number of file or coverage insert attempts for each snapshot. |
 | `sonarqube__files` | Files and file measures from complete snapshots. The marker supplies the date and revision before the analysis record arrives. |
 | `sonarqube__line_coverage` | Source lines and coverage measurements for these files. A null hit count means no measurement. |
 

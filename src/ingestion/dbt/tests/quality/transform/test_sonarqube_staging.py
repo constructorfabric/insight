@@ -304,6 +304,7 @@ def test_idle_run_prunes_old_granules_and_keeps_spill_limits(
         WHERE type='QueryFinish' AND query_kind='Insert'
           AND event_time_microseconds >= fromUnixTimestamp64Micro({start:Int64})
           AND query LIKE '%model.ingestion.sonarqube__%'
+          AND query NOT ILIKE '%insert into `staging`.`sonarqube__attempts`%'
     """,
         parameters={"start": start},
     ).result_rows
@@ -462,3 +463,51 @@ def test_batches_keep_interleaved_analyses_whole_and_drain_tied_timestamps(clien
     assert count("files") == count("line_coverage") == 80
     build(profile)
     assert count("files") == count("line_coverage") == 82
+
+
+def test_lost_files_recover_or_stop_and_report_the_analysis(client: Client, profile: Path) -> None:
+    tenant = str(uuid4())
+    params = {"tenant": tenant}
+    insert_snapshots(client, tenant, 3)
+    build(profile, "--full-refresh")
+    for table in ("staging.sonarqube__files", "staging.sonarqube__line_coverage", "bronze_sonarqube.file_snapshots"):
+        condition = "analysis_id != '0' AND" if table.startswith("bronze") else ""
+        client.command(
+            f"""
+            ALTER TABLE {table} DELETE WHERE insight_tenant_id={{tenant:String}}
+                AND {condition} (file_key='g' OR analysis_id='2')
+            SETTINGS mutations_sync=1
+            """,
+            parameters=params,
+        )
+    for _ in range(4):
+        build(profile)
+    for model in ("files", "line_coverage"):
+        assert client.query(
+            f"""
+            SELECT analysis_id, count() FROM staging.sonarqube__{model} FINAL
+            WHERE insight_tenant_id={{tenant:String}} GROUP BY analysis_id ORDER BY analysis_id
+            """,
+            parameters=params,
+        ).result_rows == [("0", 2), ("1", 1)]
+    assert client.query(
+        """
+        SELECT attempts, count() FROM staging.sonarqube__attempts FINAL
+        WHERE startsWith(unique_key, {tenant:String}) GROUP BY attempts ORDER BY attempts
+        """,
+        parameters=params,
+    ).result_rows == [(1, 2), (3, 4)]
+    audit = "assert_sonarqube_complete_snapshot_counts"
+    database = client.command("SELECT database FROM system.tables WHERE name={name:String}", parameters={"name": audit})
+    assert client.query(
+        f"""
+        SELECT project_key, branch, analysis_id, record_kind, actual_records, expected_records
+        FROM `{database}`.{audit} WHERE insight_tenant_id={{tenant:String}} ORDER BY analysis_id, record_kind
+        """,
+        parameters=params,
+    ).result_rows == [
+        ("p", "main", "1", "file", 1, 2),
+        ("p", "main", "1", "line", 1, 2),
+        ("p", "main", "2", "file", 0, 2),
+        ("p", "main", "2", "line", 0, 2),
+    ]

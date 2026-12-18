@@ -23,7 +23,7 @@
     )
 {% endmacro %}
 
-{% macro sonarqube_pending(target, kind) %}
+{% macro sonarqube_pending(target, kind, exhausted=false) %}
     {% set grain = 'insight_tenant_id, insight_source_id, project_key, branch, analysis_id' %}
     WITH inserts AS (
         SELECT
@@ -54,12 +54,31 @@
         s.first_{{ kind }}_at AS first_at,
         s.snapshot_extracted_at AS snapshot_extracted_at,
         s.expected_{{ kind }}s AS expected,
-        ifNull(c.actual, 0) AS actual_count
+        ifNull(c.actual, 0) AS actual_count,
+        ifNull(a.attempts, 0) AS attempt_count
     FROM {{ ref('sonarqube__snapshots') }} AS s FINAL
     LEFT JOIN counts AS c USING ({{ grain }}, snapshot_extracted_at)
+    LEFT JOIN {{ ref('sonarqube__attempts') }} AS a FINAL
+        ON a.unique_key = concat(s.unique_key, '-{{ kind }}')
+        AND a.snapshot_extracted_at = s.snapshot_extracted_at
     WHERE s.snapshot_status = 'complete' AND expected > actual_count
+        AND attempt_count {% if exhausted %}>= 3{% else %}< 3{% endif %}
+    {% if not exhausted %}
     ORDER BY snapshot_extracted_at, attempt_key
     LIMIT {{ sonarqube_batch_size() }}
+    {% endif %}
+{% endmacro %}
+
+{% macro sonarqube_start_attempt(kind) %}
+    {% if is_incremental() %}
+        INSERT INTO {{ ref('sonarqube__attempts') }} (unique_key, snapshot_extracted_at, attempts, _version)
+        SELECT
+            attempt_key,
+            snapshot_extracted_at,
+            attempt_count + 1,
+            toUInt64(toUnixTimestamp64Micro(now64(6)))
+        FROM ({{ sonarqube_pending(this, kind) }})
+    {% endif %}
 {% endmacro %}
 
 {% macro sonarqube_batch(kind) %}

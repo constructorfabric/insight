@@ -5,6 +5,7 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'deduplicate_merge_projection_mode': 'rebuild'},
+    pre_hook="{{ sonarqube_start_attempt('line') }}",
     projections=[{
         'name': 'sq_line_counts',
         'query': 'SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _airbyte_extracted_at, _version, count() '

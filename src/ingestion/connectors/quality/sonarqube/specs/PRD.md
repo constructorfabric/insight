@@ -238,9 +238,12 @@ A repeated read of a task must not count it twice when it moves from the queue t
 
 ### Coverage recovery
 
-For each complete snapshot, count the distinct coverage records separately from the other records.
-Compare that count with the staged line count for each insert attempt.
-If no attempt contains all lines, read the coverage for that snapshot again on the next run.
+Each incremental run processes up to 40 analyses per model for snapshots, files and coverage.
+Keep all records of each analysis together. Use the extraction window of each pending analysis.
+For each complete snapshot, count the distinct files and coverage records separately.
+Compare each count with the largest count from one insert attempt for that snapshot.
+Record each attempt before the insert. Stop after three incremental attempts per model and snapshot.
+If the count stays low, report the project, branch, analysis and counts in the post-sync test.
 
 ### Snapshot index
 
