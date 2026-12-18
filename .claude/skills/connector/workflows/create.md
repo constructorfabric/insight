@@ -24,7 +24,7 @@ Ask the user (skip questions where context already provides the answer):
 
 1. Fetch API documentation via WebFetch
 2. Identify: endpoints, auth flow, pagination pattern, rate limits
-3. Identify: available fields per stream, primary keys, cursor fields, and how a later sync finds what changed in each stream, for example an updated-since filter, a sort by update time or a changelog. A stream with no such way re-reads everything on every sync.
+3. Identify: available fields per stream, primary keys, cursor fields, and how a later sync finds what changed in each stream, for example an updated-since filter, a changelog, or a sort by update time that stops paging at the saved cursor. A stream with no such way re-reads everything on every sync.
 4. Summarize findings for user confirmation, naming each stream that re-reads everything
 
 ## Phase 3: Create Package
@@ -836,7 +836,14 @@ After creating all files, run:
 
 ## Phase 5: Local Testing (MANDATORY before Airbyte)
 
-All testing MUST happen locally first via `source.sh` before uploading to Airbyte.
+All testing MUST happen locally first before uploading to Airbyte: through `source.sh` for a nocode connector.
+
+A CDK connector has no `connector.yaml`, so `source.sh` and `generate-catalog.sh` refuse it. It runs this phase through the executable its `pyproject.toml` names under `[project.scripts]`, as `uv run --project <connector dir> <executable> <command>`:
+- `spec` must print a `SPEC` message. It replaces the two validators of §5.2.
+- `check --config <file>`, `discover --config <file>` and `read --config <file> --catalog <file> --state <file>` replace `source.sh check`, `discover` and `read`. The config file holds what `source.sh` builds from the Secret and the tenant file, with each value of the JSON type `spec.json` declares.
+- The catalog is the `discover` output, wrapped the way `generate-catalog.sh` wraps it.
+- The schemas are the `json_schema` of each stream in the `discover` output. Every cursor field exists in them, as §5.5 requires of a manifest. `generate-schema.sh` (§5.4) and §5.5 serve a nocode manifest.
+- The tests are the connector's own suite in `tests/`, covering every stream `discover` returns. §5.7's shared harness and file layout load a manifest. Run the suite from the connector directory with `uv run --locked --extra dev python -m pytest`.
 
 **Airbyte Builder note**: after importing/exporting via Builder, expect these changes to the manifest:
 - `username` and `password` fields added to `spec.connection_specification` (Builder artifact from `BasicHttpAuthenticator`). Delete them when the connector does not use them. Otherwise mark `password` with `airbyte_secret: true`: the catalog generator refuses a plain credential field.
@@ -992,7 +999,7 @@ cp "$CONN/configured_catalog.json.bak" "$CONN/configured_catalog.json"
 rm "$CONN/configured_catalog.json.bak"
 ```
 
-A CDK connector runs the same loop through the executable its `pyproject.toml` names under `[project.scripts]`: `uv run --project "$CONN" <executable> read --config <file> --catalog <file> --state <file>` replaces `source.sh read`. The config file holds what `source.sh` builds from the Secret and the tenant file, with each value of the JSON type `spec.json` declares. The catalog comes from `uv run --project "$CONN" <executable> discover --config <file>`, wrapped the way `generate-catalog.sh` wraps it.
+A CDK connector runs the same loop with its own `read`, config file and catalog, as the start of Phase 5 describes.
 
 Acceptance criteria for each stream:
 - [ ] First-read record count > 0 (unless source genuinely has no data — rare).
@@ -1001,10 +1008,10 @@ Acceptance criteria for each stream:
 - [ ] `null_cursor=0` for every stream that has a cursor field. The destination creates the cursor column NOT NULL, exactly like `unique_key`, so a single record without a cursor value fails every sync attempt (`An attempt to write null into not nullable column '<cursor>'`). Declaring the field in the schema is not enough — the API may omit it on some records (system-defined objects, never-modified rows). Stamp a fallback in the connector (e.g. `createdAt`, else a fixed sentinel that staging maps back to NULL) or pick a cursor every record carries.
 - [ ] For substreams, parent records are enumerated first and child records reference valid parent ids (use the parent's stable internal id field — e.g. `youtrack_id` from `record['id']` — for routing, NOT a nullable `record.get('idReadable')`-style field, since YouTrack/Jira can return `null` for human-readable IDs in some payloads).
 - [ ] Every `SubstreamPartitionRouter` parent requests a minimal field set; during a substream's `read`, the parent's SQLite requests-cache stays in the KB range (a cache growing to tens/hundreds of MB means a heavy parent — restructure before deploy, see MUST NOT list above).
-- [ ] For incremental streams, the **resume read** (second run, with the captured STATE persisted in `state.json`) returns a strict subset of the first-read records — usually zero. If the resume read returns the same count as the first read, the cursor is not advancing and the manifest is broken.
-- [ ] Some streams read the whole source on every sync, whatever their resume read returns: a full-refresh stream, and an incremental one whose requests carry no change filter. Give such a stream a cursor and a change filter when reading only changes keeps its meaning; a census that finds deleted records has to read everything. Otherwise the README's Streams section names the stream, gives the reason, and states what one sync costs in requests and records for a source of a size it names, such as 1,000 issues.
+- [ ] For an incremental stream that reads only changes (the next item covers the rest), the **resume read** (second run, with the captured STATE persisted in `state.json`) returns a strict subset of the first-read records — usually zero. The cursor the first read saved is no older than the newest cursor value among its records. The count test means something only when the first read returned records older than where the resume read starts: the saved cursor, minus any lookback window. A stream with a lookback window re-reads the last days before its cursor on every sync, so set its start date at least a week before those days. When such older records exist and the resume read returns the same count as the first read, the cursor is not advancing and the stream is broken.
+- [ ] Some streams read the whole source on every sync, whatever their resume read returns: a full-refresh stream, and an incremental one whose requests neither filter by change nor stop paging at the saved cursor. Give such a stream a cursor and one of those two when reading only changes keeps its meaning; a census that finds deleted records has to read everything. Otherwise the README's Streams section names the stream, gives the reason, and states what one sync costs in requests and records for a source of a size it names, such as 1,000 issues.
 
-If any stream fails, do NOT deploy. Fix the manifest and re-run both `validate-strict` and the per-stream `read`.
+If any stream fails, do NOT deploy. Fix the manifest or the CDK code and re-run §5.2 and the per-stream `read`.
 
 ### 5.7 Write mock-server tests (MANDATORY before deploy)
 

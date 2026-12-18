@@ -30,6 +30,8 @@ src/ingestion/tests/connectors/.venv/bin/pytest src/ingestion/connectors/<catego
 
 Must exit 0. If `tests/` does not exist, this check FAILS: report the connector as non-compliant with the mock-test spec (see `create.md` §5.7) — a missing suite is a validation failure to fix by authoring the suite, not a skippable gap.
 
+A CDK connector has no `connector.yaml`. It runs `spec` in place of the two validators, and its own test suite, as the start of `create.md` Phase 5 describes.
+
 ## Step 2: Builder-UI compatibility checklist (manifest-only)
 
 If `validate-strict` passed, these are already satisfied automatically — but eyeball them when reviewing a PR to catch intent mistakes:
@@ -64,7 +66,7 @@ Run the per-stream `read` loop from `create.md` §5.6 and verify, for every stre
 - [ ] Every emitted record contains `tenant_id`, `insight_source_id`, `unique_key`.
 - [ ] `null_cursor=0` for every stream with a cursor: no record arrives with a null or missing `cursor_field` value (the destination stores the cursor NOT NULL). Applies to CDK connectors as much as nocode; check the mock-test fixtures cover a record without the field when the API can omit it.
 - [ ] For substreams, the parent_key/partition_field uses the parent's stable internal id (e.g. `youtrack_id` from `record['id']`), NOT a nullable human-readable field like `id_readable` from `record.get('idReadable')` — a `null` value silently routes to `.../None/<endpoint>` which 404s and drops the slice.
-- [ ] For incremental streams, a **resume read** (second run after capturing the emitted `STATE` message from stdout and writing it to `state.json`) returns a strict subset of the first-read records — usually zero. The skill's smoke-test script in `create.md` §5.6 does this capture + persist + resume automatically. A naive "second consecutive read" without persisting state cannot validate cursor advancement (`source.sh read` writes Airbyte Protocol JSON to stdout but does not update `state.json` itself).
+- [ ] For incremental streams, a **resume read** (second run after capturing the emitted `STATE` message from stdout and writing it to `state.json`) returns a strict subset of the first-read records — usually zero. The skill's smoke-test script in `create.md` §5.6 does this capture + persist + resume automatically. A naive "second consecutive read" without persisting state cannot validate cursor advancement (`source.sh read` writes Airbyte Protocol JSON to stdout but does not update `state.json` itself). Check the saved cursor and read equal counts as `create.md` §5.6 states: equal counts fail the stream only when the first read returned records older than where the resume read starts. A stream that reads the whole source answers to the next item instead.
 - [ ] Every stream that reads the whole source on every sync meets that item of the `create.md` §5.6 acceptance criteria.
 
 ## Step 3: Spec-level checklist
@@ -77,7 +79,7 @@ Read connector package files and verify each item:
 - [ ] `README.md` exists with prerequisites, K8s Secret fields, streams table, and multi-instance example
 - [ ] K8s Secret example in `secrets/connectors/<name>.yaml.example` with `insight.cyberfabric.com/source-id` annotation
 - [ ] `dbt/` directory with at least one .sql model and schema.yml
-- [ ] `tests/` directory with `test_<stream>.py` per descriptor stream, `config.py`, and `fixtures/` (mock-server tests per `create.md` §5.7; fixtures contain NO real customer data)
+- [ ] `tests/` directory: for nocode, `test_<stream>.py` per descriptor stream, `config.py`, and `fixtures/` (mock-server tests per `create.md` §5.7); for CDK, the connector's own suite covering every stream `discover` returns. Fixtures contain NO real customer data.
 
 ### Manifest (nocode)
 - [ ] `version: 7.0.4` or compatible
