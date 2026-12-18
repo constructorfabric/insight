@@ -108,7 +108,7 @@ deployment_rows AS (
         d.repo_full_name AS repo_full_name,
         d.deployment_id AS deployment_id,
         d.environment AS environment,
-        if(coalesce(o.state, '') = '', 'pending', o.state) AS outcome,
+        coalesce(nullIf(o.state, ''), 'pending') AS outcome,
         -- Non-production splits by the vendor's transient flag: 'preview' is
         -- an environment that exists to be torn down, 'static' one that
         -- persists (staging, QA).
@@ -121,7 +121,7 @@ deployment_rows AS (
             [
                 tuple('repository', d.repo_full_name, toNullable(d.repo_full_name)),
                 tuple('environment', d.environment, toNullable(d.environment)),
-                tuple('outcome', if(coalesce(o.state, '') = '', 'pending', o.state), toNullable(if(coalesce(o.state, '') = '', 'pending', o.state))),
+                tuple('outcome', outcome, toNullable(outcome)),
                 tuple(
                     'env_kind',
                     multiIf(d.is_production = 1, 'production', d.is_transient = 1, 'preview', 'static'),
@@ -173,7 +173,7 @@ SELECT
         'repository', repo_full_name,
         'pipeline', pipeline_key,
         'branch', branch,
-        'outcome', outcome,
+        'outcome', coalesce(outcome, ''),
         'attempt', toString(attempt)
     ) AS details
 FROM run_rows
