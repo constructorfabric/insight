@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass, replace
+from uuid import uuid4
 
 from source_sonarqube.api import Client, Object, Params, Unavailable
 
@@ -40,6 +41,12 @@ class Scope:
             "line_number": line,
             "metadata": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
         }
+
+    def incomplete(self, reason: str, file_key: str | None = None) -> Record:
+        metadata: Object = {"reason": reason}
+        if file_key is not None:
+            metadata["file_key"] = file_key
+        return self.record("incomplete", metadata, uuid4().hex)
 
     def unavailable(self, error: Unavailable, *context: str) -> Record:
         return replace(self, analysis="", revision="").record(

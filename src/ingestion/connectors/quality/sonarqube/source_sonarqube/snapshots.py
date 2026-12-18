@@ -1,14 +1,16 @@
 import json
-from collections.abc import Iterable, Iterator
+import logging
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from itertools import batched
 from tempfile import TemporaryFile
 from typing import BinaryIO
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 
 from source_sonarqube.api import (
+    OBJECT,
     Client,
     Identifier,
     Object,
@@ -35,6 +37,8 @@ RANGE = 500
 MAX_LINES = 2_000_000
 MAX_SNAPSHOT_BYTES = 8 * 1024**3
 MAX_ANALYSIS_FAILURES = 3
+PARTITION = TypeAdapter(tuple[str, str])
+LOGGER = logging.getLogger(__name__)
 
 
 class FailedAnalysis(BaseModel, frozen=True):
@@ -180,41 +184,120 @@ def buffer_rows(spool: BinaryIO, records: Iterator[Record]) -> int:
     return count
 
 
-def partitions(client: Client) -> Iterator[Scope]:
-    for project in project_list(client):
-        root = Scope(client, key(project))
+def partitions(client: Client, state: dict[str, str], failed: Failures) -> Iterator[tuple[Scope, str | None]]:
+    projects = project_list(client)
+    active = {key(item): set() for item in projects}
+    for name in state.keys() | failed.keys():
+        try:
+            project, _ = PARTITION.validate_json(name)
+        except ValidationError:
+            raise ReadError("Invalid snapshot partition") from None
+        if project in active:
+            active[project].add(name)
+        else:
+            state.pop(name, None)
+            failed.pop(name, None)
+
+    for project, previous in active.items():
+        root = Scope(client, project)
         try:
             scopes = [replace(root, branch=key(b, "name"), is_main=b.get("isMain") is True) for b in branches(root)]
+        except Unauthorized:
+            raise
         except Unavailable:
-            scopes = []
-        yield from scopes or [replace(root, is_main=True)]
+            yield replace(root, is_main=True), None
+            continue
+        except ReadError as exc:
+            yield root, str(exc)
+            continue
+        scopes = scopes or [replace(root, is_main=True)]
+        for name in previous - {json.dumps([project, s.branch]) for s in scopes}:
+            state.pop(name, None)
+            failed.pop(name, None)
+        for scope in scopes:
+            yield scope, None
 
 
-def incomplete(result: Scope, error: ReadError, partition: str, failed: Failures) -> Iterator[Record]:
+def incomplete(result: Scope, error: ReadError | OSError, partition: str, failed: Failures) -> Iterator[Record]:
+    transient = isinstance(error, (RetriesExhausted, OSError))
+    reason = "Temporary storage error" if isinstance(error, OSError) else str(error)
     try:
         latest = current(result)
-    except Unavailable as exc:
-        yield result.unavailable(exc)
-        return
-    except (RetriesExhausted, Unauthorized):
+    except Unauthorized:
         raise
     except ReadError as exc:
-        yield result.record("incomplete", {"reason": str(exc)})
+        if transient:
+            raise
+        if isinstance(exc, Unavailable):
+            yield result.unavailable(exc)
+        else:
+            yield result.incomplete(str(exc))
         return
 
     if not result.analysis:
-        yield result.record("incomplete", {"reason": str(error)})
-        return
+        if not transient or latest is None:
+            yield result.incomplete(reason)
+            return
+        result = latest
     if latest != result:
-        yield result.record("incomplete", {"reason": "analysis_changed"})
+        yield result.incomplete("analysis_changed")
         return
 
-    metadata: Object = {"reason": str(error)}
-    if error.file_key is not None:
-        metadata["file_key"] = error.file_key
-    yield result.record("incomplete", metadata)
-    count = failure_count(failed, partition, result.analysis) + 1
+    try:
+        if busy(result):
+            yield result.incomplete("analysis_in_progress")
+            return
+    except Unauthorized:
+        raise
+    except ReadError:
+        pass
+
+    yield result.incomplete(reason, error.file_key if isinstance(error, ReadError) else None)
+    count = min(MAX_ANALYSIS_FAILURES, failure_count(failed, partition, result.analysis) + 1)
     failed[partition] = FailedAnalysis(analysis_id=result.analysis, count=count)
+
+
+def busy(scope: Scope) -> bool:
+    data = scope.client.get("ce/component", component=scope.project)
+    if rows(data, "queue"):
+        return True
+    current = parse(OBJECT, data.get("current") or {})
+    return current.get("status") in ("PENDING", "IN_PROGRESS")
+
+
+def capture(result: Scope, metrics: list[Object], date: JsonValue) -> Generator[Record, None, bool]:
+    if busy(result):
+        yield result.incomplete("analysis_in_progress")
+        return False
+
+    with TemporaryFile() as spool:
+        count = buffer_rows(spool, snapshot_rows(result, metrics))
+        if busy(result):
+            yield result.incomplete("analysis_in_progress")
+            return False
+        if current(result) != result:
+            yield result.incomplete("analysis_changed")
+            return False
+        for raw in spool:
+            yield RECORD.validate_json(raw)
+
+    yield result.record("complete", {"records": count, "date": date})
+    return True
+
+
+def capture_or_inventory(result: Scope, metrics: list[Object], analysis: Object) -> Generator[Record, None, bool]:
+    try:
+        return (yield from capture(result, metrics, analysis.get("date")))
+    except Unavailable as exc:
+        scope = replace(result, analysis="", revision="")
+        yield scope.unavailable(exc)
+        if exc.path not in {"sources/lines", "sources/scm", "duplications/show"}:
+            return False
+        yield from current_inventory(scope, [key(metric) for metric in metrics])
+        if busy(result):
+            yield result.incomplete("analysis_in_progress")
+            return False
+        return exc.status == 403
 
 
 def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed: Failures) -> Iterator[Record]:
@@ -228,31 +311,29 @@ def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed:
         if result.analysis == state.get(partition):
             return
         if failure_count(failed, partition, result.analysis) >= MAX_ANALYSIS_FAILURES:
+            fields = {"project_key": scope.project, "branch": scope.branch, "analysis_id": result.analysis}
+            LOGGER.warning(
+                json.dumps({"message": "Three snapshot reads failed. The source skips this analysis.", **fields}),
+                extra=fields,
+            )
             return
-
-        with TemporaryFile() as spool:
-            count = buffer_rows(spool, snapshot_rows(result, metrics))
-            if current(scope) != result:
-                yield result.record("incomplete", {"reason": "analysis_changed"})
-                return
-            for raw in spool:
-                yield RECORD.validate_json(raw)
-
-        yield result.record("complete", {"records": count, "date": analysis.get("date")})
-        state[partition] = result.analysis
-        failed.pop(partition, None)
+        done = yield from capture_or_inventory(result, metrics, analysis)
+        if done:
+            state[partition] = result.analysis
+            failed.pop(partition, None)
+    except Unauthorized:
+        raise
     except Unavailable as exc:
         yield scope.unavailable(exc)
-        if exc.path in {"sources/lines", "sources/scm", "duplications/show"}:
-            yield from current_inventory(scope, [key(metric) for metric in metrics])
-    except (RetriesExhausted, Unauthorized):
-        raise
-    except ReadError as exc:
+    except (ReadError, OSError) as exc:
         yield from incomplete(result, exc, partition, failed)
 
 
 def snapshots(client: Client, state: dict[str, str], failed: Failures | None = None) -> Iterator[Record]:
     metrics = metric_catalog(client)
     failures = {} if failed is None else failed
-    for scope in partitions(client):
-        yield from snapshot(scope, metrics, state, failures)
+    for scope, error in partitions(client, state, failures):
+        if error:
+            yield scope.incomplete(error)
+        else:
+            yield from snapshot(scope, metrics, state, failures)

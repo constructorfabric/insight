@@ -54,16 +54,20 @@ The source saves each project after it emits the records. A project error preser
 ## Snapshot integrity
 
 A snapshot belongs to one project, branch and analysis ID. The revision can repeat across analyses.
-The source buffers one snapshot in a temporary file. It checks the current analysis ID again before it emits any file rows.
+The source checks the task queue before and after it buffers a snapshot in a temporary file.
+A queued or active task defers the snapshot without a failure count. It checks the current analysis ID again before it emits any file rows.
 An ID change discards the buffer and emits an `incomplete` record. A retry reads the current analysis.
 If a data error occurs and the analysis stays current, the source emits one `incomplete` record.
 Its metadata contains the reason and the file key for a file error.
 The source retries the same analysis on the next sync until three consecutive reads fail.
-After the third failure, the source skips that analysis. Each new analysis starts a separate count.
+After the third failure, the source skips that analysis. Each skip logs the project, branch and analysis. Each attempt has a separate failure key.
+Each new analysis starts a separate count.
 A complete read clears the failed ID and its count.
 The source saves state after each project and branch.
-HTTP 401 or exhausted retries stop the stream. Earlier checkpoints remain available.
+HTTP 401 stops the stream. After a retry or storage failure, the source checks the analysis again.
+If this check fails, the stream stops. Earlier checkpoints remain available.
 An inaccessible file operation emits `unavailable`. The connector can still read the current inventory without an analysis ID.
+After a 403 on line data and an inventory read, the source waits for the next analysis.
 A pull request without an analysis ID also has an inventory in `project_data`.
 Use only snapshots with a `complete` record and the matching number of rows for historical coverage.
 The `complete` marker contains the analysis date and the record count. The count excludes the marker.
@@ -73,7 +77,7 @@ Check the latest extraction time of access records. A historical denial can rema
 The source retains previous complete snapshots. It does not delete records when a project disappears.
 Airbyte state skips unchanged complete snapshots. A reset cannot recover lines from an analysis that is no longer current.
 The connector reads 500 lines per range. It limits each response to 32 MiB, each file to two million lines and each buffer to 8 GiB.
-Each GET has a 5-second connection timeout and a 30-second read timeout. Transient errors have up to three attempts.
+Each GET has a 5-second connection timeout and a 30-second read timeout. The client retries transport errors and HTTP 429, 500, 502, 503 and 504 twice at most.
 
 ## Incremental staging
 

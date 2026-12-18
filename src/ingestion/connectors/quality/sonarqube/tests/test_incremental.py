@@ -151,3 +151,27 @@ def test_new_ids_at_the_same_time_and_new_points_advance_only_after_delivery(
     assert not any(
         r["record_type"] in {"task", "analysis", "gate_result", "metric_history"} for r in stream.read_records(MODE)
     )
+
+
+def test_empty_project_listing_removes_project_cursors(
+    client: Client, api: dict[str, Object], requests_mock: Mocker
+) -> None:
+    source = SonarQube()
+    config = client.config.model_dump() | {"sonarqube_token": "example"}
+    logger = logging.getLogger(__name__)
+    stream = source.discover(logger, config).streams[0]
+    configured = ConfiguredAirbyteStream(
+        stream=stream,
+        sync_mode=MODE,
+        destination_sync_mode=DestinationSyncMode.append_dedup,
+        cursor_field=stream.default_cursor_field,
+    )
+    catalog = ConfiguredAirbyteCatalog(streams=[configured])
+    saved = [m.state for m in source.read(logger, config, catalog, []) if m.type == Type.STATE]
+    requests_mock.get(
+        URL + "components/search", json={"paging": {"pageIndex": 1, "pageSize": 100, "total": 0}, "components": []}
+    )
+    states = [
+        vars(m.state.stream.stream_state) for m in source.read(logger, config, catalog, saved) if m.type == Type.STATE
+    ]
+    assert states == [{"projects": {}}]

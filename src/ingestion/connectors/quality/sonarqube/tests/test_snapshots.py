@@ -76,7 +76,7 @@ def test_missing_blame_range_cannot_complete_snapshot(
     assert not state
 
 
-def test_denied_file_is_retried_without_advancing_state(
+def test_denied_file_waits_for_the_next_analysis_after_inventory(
     client: Client, api: dict[str, Object], requests_mock: Mocker
 ) -> None:
     requests_mock.get(URL + "sources/lines?from=1", [{"status_code": 403}, {"json": api["sources/lines"]}])
@@ -84,9 +84,11 @@ def test_denied_file_is_retried_without_advancing_state(
     denied = list(snapshots(client, state))
     assert [r["record_type"] for r in denied] == ["unavailable", "measure", "component", "component", "measure"]
     assert all(not r["analysis_id"] for r in denied)
-    assert not state
-    assert list(snapshots(client, state))[-1]["record_type"] == "complete"
     assert set(state.values()) == {"b"}
+    assert not list(snapshots(client, state))
+    requests_mock.get(URL + "project_analyses/search", json={"analyses": [{"key": "c"}]})
+    assert list(snapshots(client, state))[-1]["record_type"] == "complete"
+    assert set(state.values()) == {"c"}
 
 
 def test_short_file_cannot_complete_snapshot(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:

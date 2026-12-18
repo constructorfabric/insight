@@ -98,7 +98,7 @@ def read_project(client: Client, item: Object, metrics: list[str], state: Projec
     except Unauthorized:
         raise
     except ReadError as exc:
-        yield project.record("incomplete", {"reason": str(exc)})
+        yield project.incomplete(str(exc))
         return
     state[project.project] = updated
 

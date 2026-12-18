@@ -83,13 +83,15 @@ class ProjectData(Bronze, CheckpointMixin):
         active = {key(item) for item in items}
         self._projects = {k: v for k, v in self._projects.items() if k in active}
         self._save()
-        yield from items
+        yield from items or [{}]
 
     def read_records(
         self, sync_mode: SyncMode, *, stream_slice: Object | None = None, **kwargs: object
     ) -> Iterator[Record]:
         slices = self.stream_slices() if stream_slice is None else [stream_slice]
         for item in slices:
+            if not item:
+                return
             yield from read_project(self.client, item, self._metrics, self._projects)
             self._save()
 
@@ -125,29 +127,41 @@ class Partition(TypedDict):
     project: str
     branch: str
     is_main: bool
+    error: str | None
 
 
 class Snapshots(Bronze, CheckpointMixin):
     cursor_field = "analysis_id"
 
     def __init__(self, client: Client) -> None:
-        self._state: dict[str, str] = {}
-        self._failed: Failures = {}
+        self.state = {}
         super().__init__(client, "file_snapshots", self.read_snapshots)
 
     @property
     def state(self) -> Object:
-        return {"last_analysis": self._state.copy(), "failed_analysis": FAILURES.dump_python(self._failed, mode="json")}
+        return self._checkpoint
+
+    def _save(self) -> None:
+        self._checkpoint = {
+            "last_analysis": self._state.copy(),
+            "failed_analysis": FAILURES.dump_python(self._failed, mode="json"),
+        }
 
     @state.setter
     def state(self, value: Mapping[str, object]) -> None:
         self._state = parse(STATE, value.get("last_analysis", {}))
-        self._failed = parse(FAILURES, value.get("failed_analysis", {}))
+        self._failed: Failures = parse(FAILURES, value.get("failed_analysis", {}))
+        self._save()
 
     def stream_slices(self, **kwargs: object) -> Iterator[Partition]:
         self._metrics = metric_catalog(self.client)
-        for scope in partitions(self.client):
-            yield Partition(project=scope.project, branch=scope.branch, is_main=scope.is_main)
+        empty = True
+        for scope, error in partitions(self.client, self._state, self._failed):
+            empty = False
+            yield Partition(project=scope.project, branch=scope.branch, is_main=scope.is_main, error=error)
+        if empty:
+            self._save()
+            yield Partition(project="", branch="", is_main=False, error=None)
 
     def read_records(
         self, sync_mode: SyncMode, *, stream_slice: Partition | None = None, **kwargs: object
@@ -155,11 +169,18 @@ class Snapshots(Bronze, CheckpointMixin):
         if stream_slice is None:
             yield from super().read_records(sync_mode)
             return
-        scope = Scope(self.client, **stream_slice)
-        yield from snapshot(scope, self._metrics, self._state, self._failed)
+        if not stream_slice["project"]:
+            return
+        scope = Scope(self.client, stream_slice["project"], stream_slice["branch"], is_main=stream_slice["is_main"])
+        if error := stream_slice["error"]:
+            yield scope.incomplete(error)
+        else:
+            yield from snapshot(scope, self._metrics, self._state, self._failed)
+        self._save()
 
     def read_snapshots(self, client: Client) -> Iterator[Record]:
         yield from snapshots(client, self._state, self._failed)
+        self._save()
 
 
 class SonarQube(AbstractSource):

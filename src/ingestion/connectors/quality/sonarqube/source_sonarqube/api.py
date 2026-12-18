@@ -146,7 +146,7 @@ class Client:
                         raise Unauthorized(f"SonarQube {path} returned HTTP 401")
                     if status in {403, 404}:
                         raise Unavailable(path, status)
-                    if status != 429 and not 500 <= status < 600:
+                    if status not in {429, 500, 502, 503, 504}:
                         raise ReadError(f"SonarQube {path} returned HTTP {status}")
                     delay = response.headers.get("Retry-After", "")
             except requests.RequestException:
