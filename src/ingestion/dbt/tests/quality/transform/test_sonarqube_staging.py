@@ -2,8 +2,11 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 import clickhouse_connect
@@ -14,20 +17,53 @@ DBT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(DBT / "tests"))
 
 
+COLUMNS = [
+    "_airbyte_extracted_at",
+    "insight_tenant_id",
+    "insight_source_id",
+    "project_key",
+    "branch",
+    "analysis_id",
+    "unique_key",
+    "record_type",
+    "file_key",
+    "line_number",
+    "metadata",
+]
+
+
+@pytest.fixture(scope="module")
+def profile(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if os.getenv("TRANSFORM_TEST_DISPOSABLE") != "yes":
+        pytest.skip("Requires a disposable ClickHouse warehouse")
+    from disposable import prepare
+
+    path = tmp_path_factory.mktemp("profile")
+    prepare(("sonarqube",), path)
+    return path
+
+
+@pytest.fixture
+def client(profile: Path) -> Iterator[Client]:
+    with clickhouse_connect.get_client(
+        host=os.environ["CLICKHOUSE_HOST"],
+        port=int(os.environ["CLICKHOUSE_PORT"]),
+        username=os.environ["CLICKHOUSE_USER"],
+        password=os.environ["CLICKHOUSE_PASSWORD"],
+    ) as connection:
+        yield connection
+
+
+def build(profile: Path, *flags: str) -> None:
+    subprocess.run(
+        [os.environ["DBT_EXECUTABLE"], "build", "--profiles-dir", str(profile), "--select", "tag:sonarqube", *flags],
+        cwd=DBT,
+        check=True,
+        timeout=300,
+    )
+
+
 def seed(client: Client, tenant: str) -> None:
-    columns = [
-        "_airbyte_extracted_at",
-        "insight_tenant_id",
-        "insight_source_id",
-        "project_key",
-        "branch",
-        "analysis_id",
-        "unique_key",
-        "record_type",
-        "file_key",
-        "line_number",
-        "metadata",
-    ]
     stamp = datetime.now(UTC)
     history = []
     snapshots = []
@@ -46,11 +82,11 @@ def seed(client: Client, tenant: str) -> None:
             marker = json.dumps({"records": 5 if branch == "short" else 4})
             snapshots.append([*scope, prefix + "-done", "complete", "", None, marker])
 
-    client.insert("bronze_sonarqube.project_data", history, column_names=columns)
+    client.insert("bronze_sonarqube.project_data", history, column_names=COLUMNS)
     client.insert(
         "bronze_sonarqube.file_snapshots",
         snapshots + snapshots,
-        column_names=columns,
+        column_names=COLUMNS,
         settings={"optimize_on_insert": 0},
     )
     raw = client.query(
@@ -63,60 +99,158 @@ def seed(client: Client, tenant: str) -> None:
     assert raw.result_rows == [(2 * len(snapshots), len(snapshots))]
 
 
-def test_only_complete_snapshots_expose_files_and_lines_after_replay(tmp_path: Path) -> None:
-    if os.getenv("TRANSFORM_TEST_DISPOSABLE") != "yes":
-        pytest.skip("Requires a disposable ClickHouse warehouse")
-    from disposable import prepare
-
-    prepare(("sonarqube",), tmp_path)
+def test_only_complete_snapshots_expose_files_and_lines_after_replay(client: Client, profile: Path) -> None:
     tenant = str(uuid4())
-    with clickhouse_connect.get_client(
-        host=os.environ["CLICKHOUSE_HOST"],
-        port=int(os.environ["CLICKHOUSE_PORT"]),
-        username=os.environ["CLICKHOUSE_USER"],
-        password=os.environ["CLICKHOUSE_PASSWORD"],
-    ) as client:
-        seed(client, tenant)
-        subprocess.run(
-            [os.environ["DBT_EXECUTABLE"], "run", "--profiles-dir", str(tmp_path), "--select", "tag:sonarqube"],
-            cwd=DBT,
-            check=True,
-        )
-        params = {"tenant": tenant}
-        analyses = client.query(
-            """
-            SELECT branch, snapshot_status FROM staging.sonarqube__analyses FINAL
-            WHERE insight_tenant_id = {tenant:String} ORDER BY branch
+    seed(client, tenant)
+    build(profile, "--full-refresh")
+    params = {"tenant": tenant}
+    analyses = client.query(
+        """
+        SELECT branch, snapshot_status FROM staging.sonarqube__analyses FINAL
+        WHERE insight_tenant_id = {tenant:String} ORDER BY branch
+        """,
+        parameters=params,
+    )
+    assert analyses.result_rows == [
+        ("feature", "complete"),
+        ("main", "complete"),
+        ("missing", "missing"),
+        ("short", "incomplete"),
+        ("unmarked", "incomplete"),
+    ]
+    files = client.query(
+        """
+        SELECT branch, file_path FROM staging.sonarqube__files FINAL
+        WHERE insight_tenant_id = {tenant:String} ORDER BY branch
+        """,
+        parameters=params,
+    )
+    assert files.result_rows == [("feature", "feature.py"), ("main", "main.py")]
+    lines = client.query(
+        """
+        SELECT branch, file_path, line_number, line_hits, scm_revision FROM staging.sonarqube__line_coverage FINAL
+        WHERE insight_tenant_id = {tenant:String} ORDER BY branch, line_number
+        """,
+        parameters=params,
+    )
+    assert lines.result_rows == [
+        ("feature", "feature.py", 1, None, None),
+        ("feature", "feature.py", 2, 0, "feature-2"),
+        ("feature", "feature.py", 3, 17, "feature-3"),
+        ("main", "main.py", 1, None, None),
+        ("main", "main.py", 2, 0, "main-2"),
+        ("main", "main.py", 3, 17, "main-3"),
+    ]
+
+
+@contextmanager
+def unmerged(client: Client) -> Iterator[None]:
+    tables = ["bronze_sonarqube.file_snapshots", "bronze_sonarqube.project_data"]
+    tables.extend(f"staging.sonarqube__{name}" for name in ("snapshots", "analyses", "files", "line_coverage"))
+    try:
+        for table in tables:
+            client.command(f"SYSTEM STOP MERGES {table}")
+        yield
+    finally:
+        for table in tables:
+            client.command(f"SYSTEM START MERGES {table}")
+
+
+def test_each_instance_advances_history_and_snapshots_independently(client: Client, profile: Path) -> None:
+    tenant = str(uuid4())
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    date = "2026-01-01T10:00:00+0200"
+
+    def emit(
+        source: str, analysis: str, tick: int, kind: Literal["analysis", "complete", "incomplete"], hits: int = 0
+    ) -> None:
+        stamp = start + timedelta(seconds=tick)
+        prefix = f"{tenant}-{source}-{analysis}"
+        scope = [stamp, tenant, source, "project", "main", analysis]
+
+        if kind == "analysis":
+            rows = [[*scope, prefix, kind, "", None, json.dumps({"date": date}), "history"]]
+            client.insert("bronze_sonarqube.project_data", rows, column_names=[*COLUMNS, "revision"])
+            return
+
+        if kind == "incomplete":
+            rows = [[*scope, prefix + "-failed", kind, "", None, "{}", "failed"]]
+        else:
+            marker = json.dumps({"records": 4, "date": date})
+            measure = json.dumps({"metric": "lines_to_cover", "value": "1"})
+            component = json.dumps({"qualifier": "FIL", "path": "file.py"})
+            line = json.dumps({"lineHits": hits})
+            rows = [
+                [*scope, prefix + "-project", "measure", "", None, measure, "snapshot"],
+                [*scope, prefix + "-file", "component", "file", None, component, "snapshot"],
+                [*scope, prefix + "-measure", "measure", "file", None, measure, "snapshot"],
+                [*scope, prefix + "-line", "coverage", "file", 1, line, "snapshot"],
+                [*scope, prefix + "-done", "complete", "", None, marker, "snapshot"],
+            ]
+
+        client.insert("bronze_sonarqube.file_snapshots", rows, column_names=[*COLUMNS, "revision"])
+
+    def staged(model: str, columns: str, *, final: bool = True) -> list[tuple[object, ...]]:
+        result = client.query(
+            f"""
+            SELECT insight_source_id, analysis_id, {columns}
+            FROM staging.sonarqube__{model} {"FINAL" if final else ""}
+            WHERE insight_tenant_id = {{tenant:String}}
+            ORDER BY insight_source_id, analysis_id
             """,
-            parameters=params,
+            parameters={"tenant": tenant},
         )
-        assert analyses.result_rows == [
-            ("feature", "complete"),
-            ("main", "complete"),
-            ("missing", "missing"),
-            ("short", "incomplete"),
-            ("unmarked", "incomplete"),
+        return result.result_rows
+
+    emit("a", "early", 100, "complete", 1)
+    emit("a", "late", 101, "analysis")
+    emit("a", "retry", 101, "analysis")
+    emit("a", "retry", 102, "incomplete")
+    emit("b", "early", 1, "analysis")
+    emit("b", "early", 2, "complete", 2)
+    build(profile, "--full-refresh")
+
+    assert staged("analyses", "snapshot_status") == [
+        ("a", "late", "missing"),
+        ("a", "retry", "incomplete"),
+        ("b", "early", "complete"),
+    ]
+    assert staged("files", "toHour(analysis_date), revision, reported_lines_to_cover") == [
+        ("a", "early", 8, "snapshot", 1),
+        ("b", "early", 8, "snapshot", 1),
+    ]
+    assert staged("line_coverage", "line_hits") == [("a", "early", 1), ("b", "early", 2)]
+
+    with unmerged(client):
+        emit("a", "early", 102, "analysis")
+        emit("a", "late", 104, "complete", 3)
+        emit("a", "retry", 105, "complete", 4)
+        emit("b", "new", 3, "analysis")
+        emit("b", "new", 4, "complete", 5)
+        build(profile)
+
+        keys = [("a", "early"), ("a", "late"), ("a", "retry"), ("b", "early"), ("b", "new")]
+        expected = [(*key, "complete", 1) for key in keys]
+        assert staged("analyses", "snapshot_status, reported_lines_to_cover") == expected
+        assert staged("analyses", "toHour(analysis_date), revision") == [(*key, 8, "history") for key in keys]
+        assert staged("line_coverage", "line_hits") == [
+            (*key, hits) for key, hits in zip(keys, (1, 3, 4, 2, 5), strict=True)
         ]
-        files = client.query(
-            """
-            SELECT branch, file_path FROM staging.sonarqube__files FINAL
-            WHERE insight_tenant_id = {tenant:String} ORDER BY branch
-            """,
-            parameters=params,
-        )
-        assert files.result_rows == [("feature", "feature.py"), ("main", "main.py")]
-        lines = client.query(
-            """
-            SELECT branch, file_path, line_number, line_hits, scm_revision FROM staging.sonarqube__line_coverage
-            WHERE insight_tenant_id = {tenant:String} ORDER BY branch, line_number
-            """,
-            parameters=params,
-        )
-        assert lines.result_rows == [
-            ("feature", "feature.py", 1, None, None),
-            ("feature", "feature.py", 2, 0, "feature-2"),
-            ("feature", "feature.py", 3, 17, "feature-3"),
-            ("main", "main.py", 1, None, None),
-            ("main", "main.py", 2, 0, "main-2"),
-            ("main", "main.py", 3, 17, "main-3"),
+
+        emit("a", "retry", 106, "incomplete")
+        emit("b", "new", 5, "complete", 6)
+        emit("b", "new", 6, "complete", 7)
+        build(profile)
+
+        assert staged("snapshots", "snapshot_status, reported_lines_to_cover") == expected
+        assert staged("analyses", "snapshot_status, reported_lines_to_cover") == expected
+        assert staged("files", "revision") == [(*key, "snapshot") for key in keys]
+        assert staged("line_coverage", "line_hits") == [
+            (*key, hits) for key, hits in zip(keys, (1, 3, 4, 2, 7), strict=True)
         ]
+        assert staged("snapshots", "revision") == [(*key, "snapshot") for key in keys]
+
+        build(profile)
+        versions = {"snapshots": 8, "analyses": 9, "files": 6, "line_coverage": 6}
+        for model, count in versions.items():
+            assert len(staged(model, "unique_key", final=False)) == count, model

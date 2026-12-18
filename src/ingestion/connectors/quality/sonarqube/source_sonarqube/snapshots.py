@@ -158,10 +158,15 @@ def snapshot_rows(scope: Scope, metrics: list[Object]) -> Iterator[Record]:
             yield from line_data(scope, file, lengths.get(file))
 
 
-def current(scope: Scope) -> Scope | None:
+def current_analysis(scope: Scope) -> Object | None:
     page = scope.client.get("project_analyses/search", project=scope.project, ps=1, p=1, **scope.params)
     analyses = rows(page, "analyses")
-    return analysis_scope(scope, analyses[0]) if analyses else None
+    return analyses[0] if analyses else None
+
+
+def current(scope: Scope) -> Scope | None:
+    analysis = current_analysis(scope)
+    return analysis_scope(scope, analysis) if analysis is not None else None
 
 
 def buffer_rows(spool: BinaryIO, records: Iterator[Record]) -> int:
@@ -216,8 +221,11 @@ def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed:
     partition = json.dumps([scope.project, scope.branch])
     result = scope
     try:
-        result = current(scope)
-        if result is None or result.analysis == state.get(partition):
+        analysis = current_analysis(scope)
+        if analysis is None:
+            return
+        result = analysis_scope(scope, analysis)
+        if result.analysis == state.get(partition):
             return
         if failure_count(failed, partition, result.analysis) >= MAX_ANALYSIS_FAILURES:
             return
@@ -230,7 +238,7 @@ def snapshot(scope: Scope, metrics: list[Object], state: dict[str, str], failed:
             for raw in spool:
                 yield RECORD.validate_json(raw)
 
-        yield result.record("complete", {"records": count})
+        yield result.record("complete", {"records": count, "date": analysis.get("date")})
         state[partition] = result.analysis
         failed.pop(partition, None)
     except Unavailable as exc:

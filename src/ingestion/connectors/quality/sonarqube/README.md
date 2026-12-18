@@ -66,13 +66,27 @@ HTTP 401 or exhausted retries stop the stream. Earlier checkpoints remain availa
 An inaccessible file operation emits `unavailable`. The connector can still read the current inventory without an analysis ID.
 A pull request without an analysis ID also has an inventory in `project_data`.
 Use only snapshots with a `complete` record and the matching number of rows for historical coverage.
-The `complete` marker excludes itself from its count. A missing marker means that no full snapshot is available.
+The `complete` marker contains the analysis date and the record count. The count excludes the marker.
+A missing marker means that no full snapshot is available.
 Check the latest extraction time of access records. A historical denial can remain after a successful read.
 
 The source retains previous complete snapshots. It does not delete records when a project disappears.
 Airbyte state skips unchanged complete snapshots. A reset cannot recover lines from an analysis that is no longer current.
 The connector reads 500 lines per range. It limits each response to 32 MiB, each file to two million lines and each buffer to 8 GiB.
 Each GET has a 5-second connection timeout and a 30-second read timeout. Transient errors have up to three attempts.
+
+## Incremental staging
+
+Each model reads new Bronze rows after the last extraction time for each tenant and source.
+For each key, the model keeps the newest row in the batch.
+The models append versions to ReplacingMergeTree tables. Use `FINAL` to read one row per key before a merge.
+
+| Model | Contents |
+|---|---|
+| `sonarqube__snapshots` | One row per project, branch and analysis with snapshot data. A later incomplete attempt preserves a complete snapshot and its project measures. |
+| `sonarqube__analyses` | One row per analysis record. New records and new snapshots update this table independently. The status stays `missing` until snapshot rows arrive. |
+| `sonarqube__files` | Files and file measures from complete snapshots. The marker supplies the date and revision before the analysis record arrives. |
+| `sonarqube__line_coverage` | Source lines and coverage measurements for these files. A null hit count means no measurement. |
 
 ## Local checks
 

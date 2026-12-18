@@ -32,6 +32,19 @@ def test_ranges_keep_one_blame_record_no_code_and_distinct_coverage(
     assert not list(resumed.read_records(SyncMode.incremental))
 
 
+def test_complete_marker_uses_the_buffered_analysis_date(
+    client: Client, api: dict[str, Object], requests_mock: Mocker
+) -> None:
+    date = "2026-01-01T10:00:00+0200"
+    page = api["project_analyses/search"]
+    dated = page | {"analyses": [{"key": "b", "revision": "same", "date": date}]}
+    requests_mock.get(URL + "project_analyses/search", [{"json": dated}, {"json": page}])
+
+    *rows, marker = snapshots(client, {})
+    assert marker["record_type"] == "complete"
+    assert json.loads(marker["metadata"]) == {"records": len(rows), "date": date}
+
+
 def test_changed_analysis_discards_every_file_and_preserves_checkpoint(
     client: Client, api: dict[str, Object], requests_mock: Mocker
 ) -> None:

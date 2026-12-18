@@ -207,9 +207,17 @@ A repeated read of a task must not count it twice when it moves from the queue t
 - **Interrupted read.** A retry must recover available records without duplicating them. Preserve earlier complete snapshots.
 - **Missing access.** Distinguish an unavailable operation from an empty result. Never report unread history as complete.
 
+### Snapshot retention
+
+Insight keeps the snapshot rows of every analysis without a time limit, even after project removal.
+Deletion requires a separate change.
+
+In a synthetic project, 2,000 files each have 100 lines, one component, three measures, one blame record and one duplication record.
+With three project measures, no directories and one complete marker, each analysis adds 212,004 rows.
+One new analysis per hourly sync adds 5,088,096 rows per day.
+
 ## 4. Operational questions
 
 - What polling interval fits the server's load and the maximum acceptable delay for new analyses?
 - Which server editions and permissions should operators support?
-- How long should snapshots remain available after a project disappears?
 - Which roles can read authors and free text in Bronze?

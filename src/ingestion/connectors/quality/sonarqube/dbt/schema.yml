@@ -9,6 +9,39 @@ sources:
       - name: file_snapshots
 
 models:
+  - name: sonarqube__snapshots
+    description: One row per project, branch and analysis with snapshot records.
+    columns:
+      - name: insight_tenant_id
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        description: Connector instance within the tenant.
+      - name: project_key
+        description: Project identifier on the source server.
+      - name: branch
+        description: Branch name, empty for an unqualified default branch.
+      - name: analysis_id
+        description: Native analysis ID within the project and branch.
+      - name: unique_key
+        description: Tenant and instance prefix with the project, branch and analysis ID.
+        data_tests: [not_null, not_empty]
+      - name: analysis_date
+        description: UTC time of the analysis from the complete marker.
+      - name: revision
+        description: Revision analysed, when supplied.
+      - name: snapshot_status
+        description: A matching marker count makes the snapshot complete. A later incomplete attempt preserves a complete snapshot.
+      - name: reported_lines_to_cover
+        description: Source measure lines_to_cover for this snapshot.
+      - name: reported_uncovered_lines
+        description: Source measure uncovered_lines for this snapshot.
+      - name: reported_line_coverage_pct
+        description: Source measure line_coverage in percent, with source rounding.
+      - name: _airbyte_extracted_at
+        description: Latest extraction time for the snapshot.
+      - name: _version
+        description: Snapshot extraction time in milliseconds since the epoch.
+
   - name: sonarqube__analyses
     description: One row per project analysis, including those without a usable snapshot.
     columns:
@@ -24,7 +57,7 @@ models:
         description: Native analysis ID within the project and branch.
       - name: unique_key
         description: Source row key including tenant, instance, project, branch, analysis and entity.
-        data_tests: [not_null, unique]
+        data_tests: [not_null, not_empty]
       - name: analysis_date
         description: UTC time of the analysis from the analysis history.
       - name: revision
@@ -37,6 +70,12 @@ models:
         description: Source measure uncovered_lines for this snapshot.
       - name: reported_line_coverage_pct
         description: Source measure line_coverage in percent, with source rounding.
+      - name: _airbyte_extracted_at
+        description: Extraction time of the analysis record.
+      - name: snapshot_extracted_at
+        description: Latest extraction time for the snapshot, or the epoch if the snapshot is missing.
+      - name: _version
+        description: Sum of the two extraction times in milliseconds. Each stream can advance this version independently.
 
   - name: sonarqube__files
     description: One row per file in a complete snapshot, including files without measured lines.
@@ -53,9 +92,9 @@ models:
         description: Native analysis ID within the project and branch.
       - name: unique_key
         description: Source row key including tenant, instance, project, branch, analysis and entity.
-        data_tests: [not_null, unique]
+        data_tests: [not_null, not_empty]
       - name: analysis_date
-        description: UTC time of the analysis from the analysis history.
+        description: UTC time of the analysis from the complete marker.
       - name: revision
         description: Revision analysed, when supplied.
       - name: file_key
@@ -68,6 +107,10 @@ models:
         description: Source measure uncovered_lines for this snapshot.
       - name: reported_line_coverage_pct
         description: Source measure line_coverage in percent, with source rounding.
+      - name: _airbyte_extracted_at
+        description: Latest extraction time for the snapshot.
+      - name: _version
+        description: Snapshot extraction time in milliseconds since the epoch.
 
   - name: sonarqube__line_coverage
     description: One row per source line in a complete file snapshot.
@@ -84,9 +127,9 @@ models:
         description: Native analysis ID within the project and branch.
       - name: unique_key
         description: Source row key including tenant, instance, project, branch, analysis and entity.
-        data_tests: [not_null, unique]
+        data_tests: [not_null, not_empty]
       - name: analysis_date
-        description: UTC time of the analysis from the analysis history.
+        description: UTC time of the analysis from the complete marker.
       - name: revision
         description: Revision analysed, when supplied.
       - name: file_key
@@ -103,3 +146,7 @@ models:
         description: Conditions exercised on this line when supplied.
       - name: scm_revision
         description: Revision that last changed this line when supplied.
+      - name: _airbyte_extracted_at
+        description: Latest extraction time for the snapshot.
+      - name: _version
+        description: Snapshot extraction time in milliseconds since the epoch.
