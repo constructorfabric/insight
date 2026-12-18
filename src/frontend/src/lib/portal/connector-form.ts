@@ -324,9 +324,9 @@ export function rebaseDrafts(
 }
 
 interface Refusal {
-  detail?: string;
+  detail?: unknown;
   context?: {
-    field_violations?: { field?: string; description?: string }[];
+    field_violations?: { field?: unknown; description?: unknown }[];
     violations?: { type?: string }[];
   };
 }
@@ -382,13 +382,15 @@ function fieldRefusal(
   const problems: Record<string, string> = {};
   const unplaced: string[] = [];
   for (const { field, description } of body?.context?.field_violations ?? []) {
-    if (!description) continue;
-    if (field !== undefined && keys.has(field)) problems[field] = description;
+    if (typeof description !== "string" || description === "") continue;
+    if (typeof field === "string" && keys.has(field))
+      problems[field] = description;
     else unplaced.push(description);
   }
   if (unplaced.length === 0 && Object.keys(problems).length > 0)
     return { kind: "fields", problems };
 
-  const text = unplaced.join(" ") || body?.detail;
+  const detail = typeof body?.detail === "string" ? body.detail : "";
+  const text = unplaced.join(" ") || detail;
   return text ? { kind: "message", text } : null;
 }

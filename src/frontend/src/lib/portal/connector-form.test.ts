@@ -444,6 +444,23 @@ describe("saveRefusal", () => {
     expect(saveRefusal(i18n.t, error, keys)).toEqual(message("Wrong type."));
   });
 
+  it("falls back to a plain sentence when the refusal holds no text", () => {
+    const error = new ConnectorsApiError(400, {
+      status: 400,
+      detail: { text: "Refused." },
+      context: {
+        field_violations: [
+          { field: "token", description: { text: "Enter a value." } },
+          { field: "Content-Type", description: ["Wrong type."] },
+        ],
+      },
+    });
+
+    expect(saveRefusal(i18n.t, error, keys)).toEqual(
+      message("Could not save. Try again.")
+    );
+  });
+
   it.each([
     {
       error: conflict(409, "SOURCE_ID_IN_USE"),
