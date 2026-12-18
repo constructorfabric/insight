@@ -580,6 +580,37 @@ describe("adding and changing a connector", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps Cancel sync on a failing row while its sync runs", async () => {
+    const user = fakeTimers();
+    renderPage();
+    await addGitHub(user, "Example Lab", "good-token");
+    await settleChecks();
+    const row = /GitHub\s*Example Lab/;
+    await user.click(
+      await within(await rowOf(row)).findByRole("button", { name: "Sync now" })
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Start sync now?" })
+      ).getByRole("button", { name: "Sync now" })
+    );
+    const form = await openForm(user, row, "GitHub · Example Lab");
+    await user.click(within(form).getByRole("button", { name: "Replace" }));
+    await user.type(within(form).getByLabelText(/GitHub Token/), "bad-token");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await settleChecks();
+
+    await waitFor(async () =>
+      expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument()
+    );
+    expect(
+      within(await rowOf(row)).getByRole("button", { name: "Cancel sync" })
+    ).toBeInTheDocument();
+    expect(
+      within(await rowOf(row)).queryByRole("button", { name: "Edit" })
+    ).not.toBeInTheDocument();
+  });
+
   it("asks for the saved token again when the address changes, and says why", async () => {
     const user = userEvent.setup();
     renderPage();

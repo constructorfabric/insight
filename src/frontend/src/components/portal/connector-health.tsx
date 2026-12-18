@@ -216,6 +216,7 @@ export function ConnectorHealthPane() {
                 const editInsteadOfSync =
                   row.status?.state === "failing" &&
                   row.actions?.includes("sync_now") !== true &&
+                  !(run && isActiveRun(run)) &&
                   canEdit(row, entry);
                 const key = instanceKey(row);
                 const open = expanded === key;
