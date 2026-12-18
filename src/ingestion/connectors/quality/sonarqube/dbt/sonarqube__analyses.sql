@@ -3,7 +3,7 @@
     schema='staging',
     engine=insight_engine('ReplacingMergeTree'),
     order_by=['unique_key'],
-    tags=['sonarqube']
+    tags=['sonarqube', 'silver:class_quality_analyses']
 ) }}
 
 WITH analyses AS (
