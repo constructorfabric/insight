@@ -14,7 +14,6 @@ import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
   Alert,
   AlertDescription,
-  Badge,
   Button,
   Collapsible,
   CollapsibleContent,
@@ -46,9 +45,7 @@ import {
 } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
-import { ConnectorTimestamp } from "./connector-timestamp";
-import { ConnectorRunState, RunningSyncIndicator } from "./connector-run-state";
-import { TONE_BADGE } from "./connector-health-tone";
+import { ConnectorLastSync } from "./connector-run-state";
 import { ConnectorScheduleRequestChip } from "@/components/portal/connector-schedule-request-chip";
 import {
   UNMEASURED,
@@ -181,9 +178,7 @@ export function ConnectorHealthPane() {
                 <TableHead className="w-32 min-w-32 whitespace-normal">
                   {t("connectors.state")}
                 </TableHead>
-                <TableHead className="whitespace-normal @5xl:whitespace-nowrap">
-                  {t("connectors.last_sync_started")}
-                </TableHead>
+                <TableHead>{t("connectors.last_sync")}</TableHead>
                 <TableHead
                   pinned
                   style={{ insetInlineEnd: 0 }}
@@ -207,7 +202,6 @@ export function ConnectorHealthPane() {
                   : row.last_sync
                     ? describeSync(row.last_sync)
                     : null;
-                const latest = run ?? row.last_sync;
                 const entry = entryOf(row.connector);
                 const edit = () => {
                   if (entry && row.instance)
@@ -271,25 +265,13 @@ export function ConnectorHealthPane() {
                     <TableCell className="whitespace-normal">
                       <ConnectorStatus status={row.status} />
                     </TableCell>
-                    <TableCell className="whitespace-normal tabular-nums @5xl:whitespace-nowrap">
-                      <div className="flex flex-col items-start gap-1">
-                        {showRun ? (
-                          <ConnectorRunState run={run} asOf={data.as_of} />
-                        ) : (
-                          state && (
-                            <Badge
-                              variant={TONE_BADGE[state.tone]}
-                              data-tone={state.tone}
-                            >
-                              {state.state === "syncing" && (
-                                <RunningSyncIndicator />
-                              )}
-                              {state.label}
-                            </Badge>
-                          )
-                        )}
-                        <ConnectorTimestamp value={latest?.started_at} />
-                      </div>
+                    <TableCell className="tabular-nums">
+                      <ConnectorLastSync
+                        run={showRun ? run : null}
+                        sync={row.last_sync}
+                        startedAt={(run ?? row.last_sync)?.started_at}
+                        asOf={data.as_of}
+                      />
                     </TableCell>
                     <TableCell
                       pinned
