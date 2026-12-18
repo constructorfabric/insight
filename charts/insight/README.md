@@ -330,6 +330,8 @@ Use a replicated user directory to apply them once.
 Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllReplicas`.
 Before dbt exchanges a rebuilt table into place, it syncs the replica. Without
 `SYSTEM SYNC REPLICA`, every dbt table model fails with Code 497 from its second build on.
+The identity-seed step of a sync reads the replica count from `system.replicas`.
+Without that grant, the step fails with Code 497.
 
 ```sql
 GRANT CLUSTER, REMOTE ON *.* TO insight_sync;
@@ -337,6 +339,7 @@ GRANT SYSTEM SYNC REPLICA ON staging.* TO insight_sync;
 GRANT SYSTEM SYNC REPLICA ON silver.* TO insight_sync;
 GRANT SYSTEM SYNC REPLICA ON identity.* TO insight_sync;
 GRANT SYSTEM SYNC REPLICA ON insight.* TO insight_sync;
+GRANT SELECT(database, table, active_replicas) ON system.replicas TO insight_sync;
 ```
 
 ### Provision the service users on an operator-managed ClickHouse server
