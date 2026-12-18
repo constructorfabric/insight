@@ -1082,7 +1082,7 @@
     "connector": "Connector",
     "instance": "Name",
     "state": "Status",
-    "last_sync": "Last sync",
+    "last_sync": "Last sync (UTC)",
     "duration": "Duration",
     "records_reported": "Records reported",
     "next_sync": "Next sync",

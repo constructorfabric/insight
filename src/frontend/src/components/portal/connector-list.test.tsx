@@ -186,7 +186,7 @@ describe("the connector list", () => {
       "Name",
       "Next sync",
       "Status",
-      "Last sync",
+      "Last sync (UTC)",
       "Actions",
     ]);
     await user.click(row);

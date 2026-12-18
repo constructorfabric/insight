@@ -178,7 +178,9 @@ export function ConnectorHealthPane() {
                 <TableHead className="w-32 min-w-32 whitespace-normal">
                   {t("connectors.state")}
                 </TableHead>
-                <TableHead>{t("connectors.last_sync")}</TableHead>
+                <TableHead className="whitespace-normal">
+                  {t("connectors.last_sync")}
+                </TableHead>
                 <TableHead
                   pinned
                   style={{ insetInlineEnd: 0 }}

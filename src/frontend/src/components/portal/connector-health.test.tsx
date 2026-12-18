@@ -642,7 +642,7 @@ describe("the pane prints what it was served", () => {
       "Name",
       "Next sync",
       "Status",
-      "Last sync",
+      "Last sync (UTC)",
       "Actions",
     ]);
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[2];
