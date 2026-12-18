@@ -49,7 +49,7 @@ export function ConnectorDialogs({
   function saved() {
     close();
     toast.add({
-      type: "success",
+      type: "info",
       title: t("connectors.manage.saved"),
       description: t("connectors.manage.saved_detail"),
     });

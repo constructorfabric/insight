@@ -455,12 +455,13 @@ describe("adding and changing a connector", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     );
-    expect(toastsOf(toast, "success")).toEqual([
+    expect(toastsOf(toast, "info")).toEqual([
       expect.objectContaining({
         title: "Saved. Not confirmed yet.",
         description: "The connection check runs now.",
       }),
     ]);
+    expect(toastsOf(toast, "success")).toEqual([]);
     expect(
       within(await rowOf(/GitHub\s*Example Lab/)).getByText("Checking")
     ).toBeInTheDocument();
