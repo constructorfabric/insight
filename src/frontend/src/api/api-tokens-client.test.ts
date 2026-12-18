@@ -95,17 +95,13 @@ describe("createApiToken", () => {
 });
 
 describe("revokeApiToken", () => {
-  it("posts the reason to the token's revoke action", async () => {
+  it("posts to the token's revoke action without a body", async () => {
     mockFetch.mockResolvedValueOnce(response(null, { status: 204 }));
 
-    await expect(revokeApiToken("t-1", "superseded")).resolves.toBeUndefined();
+    await expect(revokeApiToken("t-1")).resolves.toBeUndefined();
     expect(mockFetch).toHaveBeenCalledWith(
       "/api/authenticator/v1/api-tokens/t-1/revoke",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: "superseded" }),
-      }
+      { method: "POST" }
     );
   });
 });

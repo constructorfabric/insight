@@ -17,11 +17,13 @@ use sea_orm::DatabaseConnection;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::domain::connector_status::{Action, pause_action};
 use crate::infra::cluster::Cluster;
 use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
-pub(crate) use instance::{Instance, Tenant};
+pub(crate) use instance::{Instance, SLUG_MAX_CHARS, SLUG_PATTERN, Tenant, is_slug};
 use resources::{ResourcePatch, ResourceState, Resources};
+pub(crate) use suspension::Pauses;
 use validation::Crons;
 
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +79,8 @@ pub(crate) enum Error {
     ResetUnavailable,
     #[error("The connector has no scheduled sync job yet")]
     SuspensionUnavailable,
+    #[error("The schedule has no pause that an admin started.")]
+    ResumeUnavailable,
     #[error("The sync job suspension could not be confirmed. Reload its state and try again.")]
     SuspensionUnconfirmed,
     #[error("schedule save task failed")]
@@ -134,15 +138,12 @@ pub(crate) async fn require_configured(
     membership::require(ch, tenant, instance).await
 }
 
-pub(crate) async fn is_paused(
+pub(crate) async fn pauses(
     db: &DatabaseConnection,
     cluster: &Cluster,
     tenant: Tenant,
-    instance: &Instance,
-) -> Result<bool, Error> {
-    Ok(suspension::read(db, cluster, tenant, instance)
-        .await?
-        .expected())
+) -> Result<Pauses, Error> {
+    suspension::read_tenant(db, cluster, tenant).await
 }
 
 pub(crate) async fn get(
@@ -218,6 +219,9 @@ async fn set_suspension_locked(
         let object = apply::require_suspension_target(&cluster, tenant, instance).await?;
         if suspension.etag() != etag {
             return Err(Error::SuspensionStale);
+        }
+        if !suspended && pause_action(&suspension.causes()) != Action::Resume {
+            return Err(Error::ResumeUnavailable);
         }
 
         let original = apply::observation(Some(&object))?;
@@ -416,6 +420,8 @@ fn response(
         suspension: None,
         inherited: observed.inherited,
         status: readable.then_some(status),
+        instance_status: None,
+        actions: None,
         read_error: observed.read_error,
         pending_reason: readable.then_some(pending_reason).flatten(),
         next_reconcile_at: None,

@@ -7,6 +7,7 @@ convention the identity-resolution service's schema uses.
 
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 import os
 import uuid as uuid_mod
@@ -23,9 +24,11 @@ from .profiles import (
     DEV_SEED_SOURCE_TYPE,
     ORG_CHART_SOURCE_TYPE,
     TENANT_OTHER,
+    TWIN_EMAIL_OBSERVED_AT,
     Person,
     build_other_tenant_roster,
     build_seeded_roster,
+    build_twin_roster,
     get_dev_user_email,
     get_idp_source_type,
     get_login_id_pairs,
@@ -37,7 +40,7 @@ LOG = logging.getLogger("seed.identity")
 # shared prefix rather than spelled out, because `preflight` matches on that
 # prefix to tell demo rows from rows another writer owns — a reason that drifted
 # out of the namespace would make the whole stand look foreign.
-_REASON_ROSTER = f"{config.SEED_REASON_PREFIX}demo roster"
+REASON_ROSTER = f"{config.SEED_REASON_PREFIX}demo roster"
 _REASON_LOGIN_ID = f"{config.SEED_REASON_PREFIX}login id"
 _REASON_NAMES = f"{config.SEED_REASON_PREFIX}demo names"
 _REASON_ORG_CHART = f"{config.SEED_REASON_PREFIX}demo org-chart"
@@ -141,15 +144,21 @@ def seed_persons(
     cur: pymysql.cursors.Cursor,
     tenant_uuid: str,
     roster: Iterable[Person],
+    *,
+    observed_at: _dt.datetime | None = None,
 ) -> int:
-    """Insert one observation row per person (value_type='email')."""
+    """Insert one observation row per person (value_type='email'), at `observed_at` if given."""
+    # The column is a naive UTC DATETIME(6).
+    created_at = (
+        None if observed_at is None else observed_at.astimezone(_dt.UTC).replace(tzinfo=None)
+    )
     sql = """
         INSERT INTO persons (
             value_type, insight_source_type, insight_source_id,
             insight_tenant_id, value_id,
-            person_id, author_person_id, reason
+            person_id, author_person_id, reason, created_at
         ) VALUES (
-            'email', %s, %s, %s, %s, %s, %s, %s
+            'email', %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, UTC_TIMESTAMP(6))
         )
     """
     inserted = 0
@@ -165,7 +174,8 @@ def seed_persons(
                 p.email,
                 _bin(p.uuid),
                 _bin(AUTHOR_PERSON_UUID),
-                _REASON_ROSTER,
+                REASON_ROSTER,
+                created_at,
             ),
         )
         inserted += cur.rowcount
@@ -428,28 +438,20 @@ def run() -> None:
         dev_email,
     )
 
-    # The second tenant's population, seeded by the SAME functions rather than
-    # by a variant of them: every row they write is already tenant-scoped, so
-    # running them again under a different tenant is the whole difference. A
-    # per-person tenant field would have had to thread through five writers and
-    # every generator, to express one row.
-    #
-    # Off on a cluster stand: a second tenant makes identity-resolution's
-    # scheduled projection abort on its tenant-mismatch guard, and the suite
-    # that reads this fixture only ever runs against compose. `manifest.py`
-    # reads the same switch, so a stand seeded without it advertises no
-    # `other_tenant_lead` fixture and the tests that need one skip.
-    other_roster = (
-        build_other_tenant_roster() if config.cross_tenant_fixture_enabled(os.environ) else []
-    )
-    if other_roster:
+    # INVARIANT: `manifest.py` reads the same switch. A stand seeded without it
+    # advertises no second tenant, and the tests that need one skip.
+    cross_tenant = config.cross_tenant_fixture_enabled(os.environ)
+    other_roster = build_other_tenant_roster() if cross_tenant else []
+    twins = build_twin_roster(roster) if cross_tenant else []
+    if cross_tenant:
         LOG.info(
-            "seeding %d person(s) under tenant %s (cross-tenant refusal fixture)",
+            "seeding %d caller(s) and %d twin(s) under tenant %s (cross-tenant fixture)",
             len(other_roster),
+            len(twins),
             TENANT_OTHER,
         )
     else:
-        LOG.info("cross-tenant refusal fixture disabled (%s)", config.CROSS_TENANT_FIXTURE_ENV)
+        LOG.info("cross-tenant fixture disabled (%s)", config.CROSS_TENANT_FIXTURE_ENV)
 
     with _connect() as conn:
         cur = conn.cursor()
@@ -460,13 +462,20 @@ def run() -> None:
         n_org = seed_org_chart(cur, tenant, roster)
         n_roles = seed_person_roles(cur, tenant, roster)
 
-        # No org_chart and no person_roles for them: they are a caller, not a
-        # subject. An edge would put them in somebody's subtree, and a role
-        # would make the refusal ambiguous — is it the tenant or the grant?
+        # INVARIANT: no person_roles in the second tenant. A role would make a
+        # cross-tenant refusal ambiguous: the tenant or the grant?
         if other_roster:
             n_persons += seed_persons(cur, TENANT_OTHER, other_roster)
             n_login_id += seed_login_ids(cur, TENANT_OTHER, other_roster)
             n_names += seed_person_names(cur, TENANT_OTHER, other_roster)
+            n_people += seed_people(cur, TENANT_OTHER, other_roster)
+
+        # Twins do not sign in, so they get no login rows.
+        if twins:
+            n_persons += seed_persons(cur, TENANT_OTHER, twins, observed_at=TWIN_EMAIL_OBSERVED_AT)
+            n_names += seed_person_names(cur, TENANT_OTHER, twins)
+            n_people += seed_people(cur, TENANT_OTHER, twins)
+            n_org += seed_org_chart(cur, TENANT_OTHER, twins)
 
     LOG.info(
         "DONE: persons=%d (new), login_id=%d (new), names=%d (new), people=%d (new), "

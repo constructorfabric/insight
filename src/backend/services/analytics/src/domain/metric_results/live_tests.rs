@@ -19,33 +19,15 @@ use super::view::Bucket;
 use crate::domain::metric_definitions::definition::ValueTransform;
 use crate::domain::metric_definitions::definition::{
     AliasCollapse, ComputationSpec, CustomObservationSql, MetricBase, MetricDefinition,
-    MetricDirection, MetricFormat, MetricInput, MetricInputRole, ObservationSource,
-    RatioDenominatorAggregation,
+    MetricDirection, MetricFormat, MetricInput, MetricInputRole, MissingNumerator,
+    ObservationSource, RatioDenominatorAggregation,
 };
 use crate::domain::not_ready::NotReadyReason;
-
-const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
+use crate::live_clickhouse::client_or_skip;
 
 const TENANT: Uuid = Uuid::from_u128(0x2581);
 const OTHER_TENANT: Uuid = Uuid::from_u128(0x2582);
 const PERSON: Uuid = Uuid::from_u128(0xfeed);
-
-fn client_or_skip() -> Option<insight_clickhouse::Client> {
-    let url = std::env::var(URL_VAR).unwrap_or_default();
-    if url.is_empty() {
-        eprintln!("skipping: {URL_VAR} not set");
-        return None;
-    }
-    let mut config = insight_clickhouse::Config::new(url, "default");
-    if let (Ok(user), Ok(password)) = (
-        std::env::var("INTEGRATION_TESTS_CLICKHOUSE_USER"),
-        std::env::var("INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"),
-    ) && !user.is_empty()
-    {
-        config = config.with_auth(user, password);
-    }
-    Some(insight_clickhouse::Client::new(config))
-}
 
 fn nullable_date_sql() -> String {
     format!(
@@ -242,6 +224,7 @@ fn disjoint_ratio_metric() -> MetricDefinition {
             },
             scale: 100.0,
             denominator_aggregation: RatioDenominatorAggregation::Sum,
+            missing_numerator: MissingNumerator::Null,
         },
     }
 }

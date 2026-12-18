@@ -95,11 +95,6 @@ name = "ADR-0001: A Separate Service Instead of Extending Analytics"
 
 [[systems.artifacts]]
 kind = "ADR"
-path = "docs/domain/insight-v3/specs/ADR/0002-static-ingest-token.md"
-name = "ADR-0002: A Static Ingest Token Instead of the Platform OIDC Path"
-
-[[systems.artifacts]]
-kind = "ADR"
 path = "docs/domain/insight-v3/specs/ADR/0003-frontend-left-untouched.md"
 name = "ADR-0003: Leave the Existing Frontend Untouched"
 
@@ -162,11 +157,6 @@ traceability = "DOCS-ONLY"
 kind = "ADR"
 path = "docs/domain/insight-v3/specs/ADR/0001-separate-service.md"
 name = "ADR-0001: A Separate Service Instead of Extending Analytics"
-
-[[systems.artifacts]]
-kind = "ADR"
-path = "docs/domain/insight-v3/specs/ADR/0002-static-ingest-token.md"
-name = "ADR-0002: A Static Ingest Token Instead of the Platform OIDC Path"
 
 [[systems.artifacts]]
 kind = "ADR"

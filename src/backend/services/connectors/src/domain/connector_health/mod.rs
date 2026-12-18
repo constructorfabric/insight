@@ -10,7 +10,8 @@ mod tests;
 mod live_tests;
 
 pub(crate) use model::{
-    ConnectorHealth, ConnectorHealthResponse, LedgerFacts, SyncHistoryResponse,
+    ConnectorHealth, ConnectorHealthResponse, ConnectorSummary, InstanceKey, LedgerFacts,
+    RunOutcome, RunResult, SyncHistoryResponse, SyncStatus,
 };
 pub(crate) use name::{ConnectorName, SourceId};
-pub(crate) use read::{HISTORY_WINDOW, read_health, read_syncs};
+pub(crate) use read::{HISTORY_WINDOW, read_finished, read_health, read_results, read_syncs};

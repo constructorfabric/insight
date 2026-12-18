@@ -33,6 +33,10 @@ spec:
       {{- end }}
       {{- end }}
       enableServiceLinks: false
+      {{- with .Values.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true

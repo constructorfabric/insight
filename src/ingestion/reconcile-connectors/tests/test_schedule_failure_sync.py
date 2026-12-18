@@ -53,7 +53,7 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         sweep_run() {{ :; }}
         kubectl() {{
           case "$*" in
-            *' -o json') printf '{{"stringData": {{}}}}' ;;
+            *' -o json') printf '{{"metadata": {{"resourceVersion": "1"}}, "data": {{}}}}' ;;
             *' -o jsonpath='*) {"return 1" if failure == "secret" else "return 0"} ;;
             'create -f -') cat > '{manifest}'; printf 'sync\n' >> '{calls}' ;;
             *) printf 'unexpected %s\n' "$*" >> '{calls}'; return 1 ;;

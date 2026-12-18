@@ -153,6 +153,8 @@ async fn answer_for(
             resolver,
             audit: &Emitter::disabled(AUDIT_SERVICE),
             correlation_id: "",
+            request_host: "",
+            host_tenant: crate::host_binding::HostTenant::AnyTenant,
         },
         authorization,
         asked,
@@ -260,6 +262,8 @@ async fn an_mcp_exchange_is_audited_as_an_issued_mcp_token() -> R {
             resolver: &Roles::Admin,
             audit: &audit,
             correlation_id: "corr-1",
+            request_host: "",
+            host_tenant: crate::host_binding::HostTenant::AnyTenant,
         },
         Some(&bearer(&minted_token())),
         mcp_v3()?,
@@ -302,6 +306,8 @@ async fn a_gateway_exchange_writes_no_audit_event() -> R {
             resolver: &Roles::Admin,
             audit: &audit,
             correlation_id: "",
+            request_host: "",
+            host_tenant: crate::host_binding::HostTenant::AnyTenant,
         },
         Some(&bearer(&minted_token())),
         sql_api(),
@@ -552,16 +558,17 @@ async fn a_known_token_is_exchanged_for_a_gateway_jwt_with_the_decided_claims() 
 }
 
 #[tokio::test]
-async fn the_jwt_and_its_cache_never_outlive_the_token() -> R {
+async fn the_jwt_never_outlives_the_token_and_a_cache_keeps_the_grant_five_seconds_at_most() -> R {
     let keystore = keystore()?;
     let cfg = config();
     let ttl = Duration::seconds(i64::try_from(cfg.jwt_ttl_seconds)?);
 
     for (expires_in, expected, lifetime) in [
-        (Duration::days(30), "max-age=30", ttl),
+        (Duration::days(30), "max-age=5", ttl),
         (Duration::seconds(59), "no-store", Duration::seconds(59)),
         (Duration::seconds(60), "no-store", Duration::seconds(60)),
-        (Duration::seconds(75), "max-age=15", Duration::seconds(75)),
+        (Duration::seconds(65), "max-age=5", Duration::seconds(65)),
+        (Duration::seconds(63), "max-age=3", Duration::seconds(63)),
     ] {
         let db = MockDatabase::new(DatabaseBackend::MySql)
             .append_query_results([[row(now() + expires_in)]])

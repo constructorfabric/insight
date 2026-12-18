@@ -104,3 +104,15 @@ def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
     """The sync CronWorkflow name, an oracle that `test_object_names.py` pins to the shared vectors."""
     key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:20]
     return f"{connector}-{key}-sync"
+
+
+PROVISION_ONLY = """
+reconcile__check_needed() { return 1; }
+reconcile_lock_instance() { :; }
+reconcile_unlock_instance() { :; }
+_reconcile_end_instance() { cat >/dev/null; }
+"""
+
+SECRETS_STILL_GONE = """
+disc_load_instances() { :; }
+"""

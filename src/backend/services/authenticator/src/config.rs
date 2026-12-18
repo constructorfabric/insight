@@ -49,10 +49,12 @@ pub struct LoginSource {
 
 pub type BrokeredIdps = HashMap<uuid::Uuid, HashMap<String, LoginSource>>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginSources {
-    Install(LoginSource),
-    PerBrokeredIdp(BrokeredIdps),
+pub type LocalLogin = HashMap<uuid::Uuid, LoginSource>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoginSources {
+    pub brokered_idps: BrokeredIdps,
+    pub local_login: LocalLogin,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -65,12 +67,15 @@ pub struct IdpConfig {
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "tenant_claim")]
     pub retired_tenant_claim: Option<serde::de::IgnoredAny>,
-    pub source_type: String,
-    /// The generic OIDC `sub` is NOT the stable directory id for directory-backed
-    /// IdPs (Entra: `oid`).
-    pub external_id_claim: String,
+    // WORKAROUND: config Secrets of older installs still set these keys; accepted and ignored.
+    #[serde(rename = "source_type")]
+    pub retired_source_type: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "external_id_claim")]
+    pub retired_external_id_claim: Option<serde::de::IgnoredAny>,
     #[serde(deserialize_with = "de_json_map")]
     pub brokered_idps: BrokeredIdps,
+    #[serde(deserialize_with = "de_json_map")]
+    pub local_login: LocalLogin,
     pub resolve_by: ResolveBy,
     pub provision_on_login: bool,
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
@@ -95,9 +100,10 @@ impl Default for IdpConfig {
             client_id: String::new(),
             client_secret: None,
             retired_tenant_claim: None,
-            source_type: String::new(),
-            external_id_claim: "sub".to_owned(),
+            retired_source_type: None,
+            retired_external_id_claim: None,
             brokered_idps: HashMap::new(),
+            local_login: HashMap::new(),
             resolve_by: ResolveBy::ExternalId,
             provision_on_login: false,
             retired_default_tenant_id: None,
@@ -116,13 +122,9 @@ impl Default for IdpConfig {
 impl IdpConfig {
     #[must_use]
     pub fn login_sources(&self) -> LoginSources {
-        if self.brokered_idps.is_empty() {
-            LoginSources::Install(LoginSource {
-                source_type: self.source_type.clone(),
-                external_id_claim: self.external_id_claim.clone(),
-            })
-        } else {
-            LoginSources::PerBrokeredIdp(self.brokered_idps.clone())
+        LoginSources {
+            brokered_idps: self.brokered_idps.clone(),
+            local_login: self.local_login.clone(),
         }
     }
 
@@ -164,6 +166,12 @@ impl IdpConfig {
         }
         if self.retired_tenant_claim.is_some() {
             keys.push("tenant_claim");
+        }
+        if self.retired_source_type.is_some() {
+            keys.push("source_type");
+        }
+        if self.retired_external_id_claim.is_some() {
+            keys.push("external_id_claim");
         }
         keys
     }
@@ -556,37 +564,41 @@ fn validate_service_tokens(st: &ServiceTokensConfig, bind_addr: &str) -> anyhow:
 
 fn validate_login_sources(idp: &IdpConfig) -> anyhow::Result<()> {
     if idp.resolve_by == ResolveBy::Email {
-        anyhow::ensure!(
-            idp.brokered_idps.is_empty(),
-            "idp.brokered_idps cannot be used with idp.resolve_by=email — \
-             an email login reads no source type"
-        );
+        for (name, is_empty) in [
+            ("idp.brokered_idps", idp.brokered_idps.is_empty()),
+            ("idp.local_login", idp.local_login.is_empty()),
+        ] {
+            anyhow::ensure!(
+                is_empty,
+                "{name} cannot be used with idp.resolve_by=email: an email login reads no source type"
+            );
+        }
         return Ok(());
     }
 
-    match idp.login_sources() {
-        LoginSources::Install(source) => {
-            for (name, value) in [
-                ("idp.source_type", &source.source_type),
-                ("idp.external_id_claim", &source.external_id_claim),
-            ] {
-                anyhow::ensure!(
-                    !value.trim().is_empty(),
-                    "{name} is required (empty) when idp.resolve_by is external_id \
-                     and idp.brokered_idps is empty"
-                );
-            }
-        }
-        LoginSources::PerBrokeredIdp(by_tenant) => {
-            anyhow::ensure!(
-                idp.source_type.trim().is_empty(),
-                "idp.source_type must be empty when idp.brokered_idps is set — \
-                 each brokered IdP names its own source type"
-            );
-            for (tenant, by_alias) in &by_tenant {
-                validate_tenant_idps(tenant, by_alias)?;
-            }
-        }
+    anyhow::ensure!(
+        !idp.brokered_idps.is_empty() || !idp.local_login.is_empty(),
+        "idp.resolve_by=external_id needs a source per tenant: set idp.brokered_idps \
+         (identity providers) or idp.local_login (realm users)"
+    );
+    for (tenant, by_alias) in &idp.brokered_idps {
+        validate_tenant_idps(tenant, by_alias)?;
+    }
+    for (tenant, source) in &idp.local_login {
+        validate_source(&format!("idp.local_login.{tenant}"), source)?;
+    }
+    Ok(())
+}
+
+fn validate_source(path: &str, source: &LoginSource) -> anyhow::Result<()> {
+    for (name, value) in [
+        ("source_type", &source.source_type),
+        ("external_id_claim", &source.external_id_claim),
+    ] {
+        anyhow::ensure!(
+            !value.trim().is_empty(),
+            "{path}.{name} is required (empty)"
+        );
     }
     Ok(())
 }
@@ -604,15 +616,7 @@ fn validate_tenant_idps(
             !alias.trim().is_empty(),
             "idp.brokered_idps.{tenant} has an empty alias"
         );
-        for (name, value) in [
-            ("source_type", &source.source_type),
-            ("external_id_claim", &source.external_id_claim),
-        ] {
-            anyhow::ensure!(
-                !value.trim().is_empty(),
-                "idp.brokered_idps.{tenant}.{alias}.{name} is required (empty)"
-            );
-        }
+        validate_source(&format!("idp.brokered_idps.{tenant}.{alias}"), source)?;
     }
     Ok(())
 }
@@ -717,7 +721,7 @@ mod tests {
             idp: IdpConfig {
                 issuer_url: "https://idp.example".to_owned(),
                 client_id: "client".to_owned(),
-                source_type: "ms-entra".to_owned(),
+                local_login: HashMap::from([(TENANT, source("keycloak", "sub"))]),
                 ..IdpConfig::default()
             },
             database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
@@ -879,7 +883,7 @@ mod tests {
     #[test]
     fn each_retired_key_a_config_still_sets_is_reported() {
         for (yaml, expected) in [
-            ("source_type: faketest", vec![]),
+            ("local_login: \"\"", vec![]),
             ("default_tenant_id: \"\"", vec!["default_tenant_id"]),
             (
                 "hosts:\n  a.example:\n    default_tenant_id: \"\"",
@@ -956,11 +960,10 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
 
     #[test]
     fn resolve_by_defaults_to_external_id() {
-        let idp: IdpConfig = serde_yaml::from_str("source_type: faketest").expect("parses");
+        let idp: IdpConfig = serde_yaml::from_str("{}").expect("parses");
         assert_eq!(idp.resolve_by, ResolveBy::ExternalId);
 
-        let idp: IdpConfig =
-            serde_yaml::from_str("source_type: faketest\nresolve_by: email").expect("parses");
+        let idp: IdpConfig = serde_yaml::from_str("resolve_by: email").expect("parses");
         assert_eq!(idp.resolve_by, ResolveBy::Email);
     }
 
@@ -990,6 +993,7 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
     fn provisioning_is_refused_in_email_mode_rather_than_silently_inert() {
         let mut cfg = valid_config();
         cfg.idp.resolve_by = ResolveBy::Email;
+        cfg.idp.local_login.clear();
         cfg.idp.provision_on_login = true;
         assert!(
             cfg.validate().is_err(),
@@ -1000,45 +1004,197 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
         assert!(cfg.validate().is_ok());
     }
 
-    #[test]
-    fn external_id_knobs_are_required_only_in_that_mode() {
-        let mut cfg = valid_config();
-        cfg.idp.source_type = String::new();
-        assert!(cfg.validate().is_err(), "source_type required by default");
-
-        let mut cfg = valid_config();
-        cfg.idp.external_id_claim = String::new();
-        assert!(
-            cfg.validate().is_err(),
-            "external_id_claim required by default"
-        );
-
-        let mut cfg = valid_config();
-        cfg.idp.resolve_by = ResolveBy::Email;
-        cfg.idp.source_type = String::new();
-        cfg.idp.external_id_claim = String::new();
-        assert!(
-            cfg.validate().is_ok(),
-            "email mode needs neither external-id knob"
-        );
-    }
-
     const TENANT: uuid::Uuid = uuid::Uuid::from_u128(0xa);
+    const OTHER_TENANT: uuid::Uuid = uuid::Uuid::from_u128(0xb);
+
+    fn source(source_type: &str, claim: &str) -> LoginSource {
+        LoginSource {
+            source_type: source_type.to_owned(),
+            external_id_claim: claim.to_owned(),
+        }
+    }
 
     fn brokered(entries: &[(&str, &str, &str)]) -> BrokeredIdps {
         let by_alias = entries
             .iter()
-            .map(|(alias, source_type, claim)| {
-                (
-                    (*alias).to_owned(),
-                    LoginSource {
-                        source_type: (*source_type).to_owned(),
-                        external_id_claim: (*claim).to_owned(),
-                    },
-                )
-            })
+            .map(|(alias, source_type, claim)| ((*alias).to_owned(), source(source_type, claim)))
             .collect();
         HashMap::from([(TENANT, by_alias)])
+    }
+
+    #[test]
+    fn a_config_secret_that_still_sets_an_install_wide_source_key_boots_and_reports_it() {
+        for (yaml, expected) in [
+            ("source_type: faketest", vec!["source_type"]),
+            ("source_type: \"\"", vec!["source_type"]),
+            ("external_id_claim: sub", vec!["external_id_claim"]),
+            (
+                "source_type: ms-entra\nexternal_id_claim: idp_sub",
+                vec!["source_type", "external_id_claim"],
+            ),
+        ] {
+            let mut cfg = valid_config();
+            let parsed: IdpConfig = serde_yaml::from_str(yaml).expect("the retired key parses");
+            cfg.idp.retired_source_type = parsed.retired_source_type;
+            cfg.idp.retired_external_id_claim = parsed.retired_external_id_claim;
+
+            cfg.validate()
+                .unwrap_or_else(|e| panic!("should boot with {yaml}: {e}"));
+            assert_eq!(cfg.idp.retired_keys(), expected, "wrong keys for: {yaml}");
+            assert_eq!(
+                cfg.idp.login_sources(),
+                valid_config().idp.login_sources(),
+                "{yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_retired_source_key_does_not_stand_in_for_the_per_tenant_tables() {
+        let mut cfg = valid_config();
+        cfg.idp.brokered_idps = HashMap::new();
+        cfg.idp.local_login = HashMap::new();
+        let parsed: IdpConfig =
+            serde_yaml::from_str("source_type: ms-entra\nexternal_id_claim: idp_sub")
+                .expect("parses");
+        cfg.idp.retired_source_type = parsed.retired_source_type;
+        cfg.idp.retired_external_id_claim = parsed.retired_external_id_claim;
+
+        assert!(
+            cfg.validate().is_err(),
+            "external_id with no per-tenant source must not boot"
+        );
+    }
+
+    #[test]
+    fn local_login_parses_native_map_and_json_string_shapes() {
+        let expected = HashMap::from([(TENANT, source("keycloak", "idp_sub"))]);
+        for yaml in [
+            "local_login:\n  00000000-0000-0000-0000-00000000000a:\n    source_type: keycloak\n    external_id_claim: idp_sub",
+            r#"local_login: '{"00000000-0000-0000-0000-00000000000a": {"source_type": "keycloak", "external_id_claim": "idp_sub"}}'"#,
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("parses");
+            assert_eq!(idp.local_login, expected, "wrong map for: {yaml}");
+        }
+
+        let idp: IdpConfig = serde_yaml::from_str("local_login: \"\"").expect("empty parses");
+        assert!(idp.local_login.is_empty());
+
+        for bad in [
+            "local_login: '{broken'",
+            r#"local_login: '{"tenant-a": {"source_type": "keycloak", "external_id_claim": "sub"}}'"#,
+            r#"local_login: '{"00000000-0000-0000-0000-00000000000a": {"source_type": "keycloak"}}'"#,
+            r#"local_login: '{"00000000-0000-0000-0000-00000000000a": {"source_type": "x", "external_id_claim": "y", "alias": "z"}}'"#,
+        ] {
+            assert!(
+                serde_yaml::from_str::<IdpConfig>(bad).is_err(),
+                "should reject: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_login_sources_hold_both_per_tenant_tables() {
+        let mut idp = valid_config().idp;
+        idp.brokered_idps = brokered(&[("github", "github", "idp_sub")]);
+        idp.local_login
+            .insert(OTHER_TENANT, source("keycloak", "idp_sub"));
+
+        let sources = idp.login_sources();
+
+        assert_eq!(sources.brokered_idps, idp.brokered_idps);
+        assert_eq!(sources.local_login, idp.local_login);
+    }
+
+    #[test]
+    fn the_per_tenant_sources_are_validated_at_boot() {
+        let with = |by_alias: &[(&str, &str, &str)], local: &[(uuid::Uuid, &str, &str)]| {
+            let mut cfg = valid_config();
+            cfg.idp.brokered_idps = if by_alias.is_empty() {
+                HashMap::new()
+            } else {
+                brokered(by_alias)
+            };
+            cfg.idp.local_login = local
+                .iter()
+                .map(|(tenant, source_type, claim)| (*tenant, source(source_type, claim)))
+                .collect();
+            cfg
+        };
+        let email = |mut cfg: AuthenticatorConfig| {
+            cfg.idp.resolve_by = ResolveBy::Email;
+            cfg
+        };
+
+        for (case, cfg) in [
+            (
+                "brokered IdPs only",
+                with(
+                    &[
+                        ("entra", "ms-entra", "idp_sub"),
+                        ("github", "github", "idp_sub"),
+                    ],
+                    &[],
+                ),
+            ),
+            (
+                "local login only",
+                with(&[], &[(TENANT, "keycloak", "sub")]),
+            ),
+            (
+                "brokered and local login in one tenant",
+                with(
+                    &[("entra", "ms-entra", "idp_sub")],
+                    &[(TENANT, "keycloak", "idp_sub")],
+                ),
+            ),
+            (
+                "local login in two tenants",
+                with(
+                    &[],
+                    &[
+                        (TENANT, "keycloak", "sub"),
+                        (OTHER_TENANT, "keycloak", "sub"),
+                    ],
+                ),
+            ),
+            ("email mode without sources", email(with(&[], &[]))),
+        ] {
+            assert!(cfg.validate().is_ok(), "should accept: {case}");
+        }
+
+        for (case, cfg) in [
+            ("external_id mode without sources", with(&[], &[])),
+            ("empty alias", with(&[(" ", "ms-entra", "idp_sub")], &[])),
+            (
+                "empty brokered source type",
+                with(&[("entra", "", "idp_sub")], &[]),
+            ),
+            (
+                "empty brokered claim",
+                with(&[("entra", "ms-entra", " ")], &[]),
+            ),
+            ("tenant without IdPs", {
+                let mut cfg = with(&[], &[(TENANT, "keycloak", "sub")]);
+                cfg.idp.brokered_idps = HashMap::from([(TENANT, HashMap::new())]);
+                cfg
+            }),
+            (
+                "empty local source type",
+                with(&[], &[(TENANT, " ", "sub")]),
+            ),
+            ("empty local claim", with(&[], &[(TENANT, "keycloak", "")])),
+            (
+                "email mode with brokered IdPs",
+                email(with(&[("entra", "ms-entra", "idp_sub")], &[])),
+            ),
+            (
+                "email mode with local login",
+                email(with(&[], &[(TENANT, "keycloak", "sub")])),
+            ),
+        ] {
+            assert!(cfg.validate().is_err(), "should reject: {case}");
+        }
     }
 
     #[test]
@@ -1065,69 +1221,6 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
                 serde_yaml::from_str::<IdpConfig>(bad).is_err(),
                 "should reject: {bad}"
             );
-        }
-    }
-
-    #[test]
-    fn an_empty_brokered_idps_map_keeps_the_install_wide_source() {
-        let idp = valid_config().idp;
-        assert_eq!(
-            idp.login_sources(),
-            LoginSources::Install(LoginSource {
-                source_type: "ms-entra".to_owned(),
-                external_id_claim: "sub".to_owned(),
-            })
-        );
-
-        let by_alias = brokered(&[("github", "github", "idp_sub")]);
-        let idp = IdpConfig {
-            source_type: String::new(),
-            brokered_idps: by_alias.clone(),
-            ..idp
-        };
-        assert_eq!(idp.login_sources(), LoginSources::PerBrokeredIdp(by_alias));
-    }
-
-    #[test]
-    fn brokered_idps_are_validated_at_boot() {
-        let per_idp = |source_type: &str, by_alias: &[(&str, &str, &str)]| {
-            let mut cfg = valid_config();
-            cfg.idp.source_type = source_type.to_owned();
-            cfg.idp.brokered_idps = brokered(by_alias);
-            cfg
-        };
-        assert!(
-            per_idp(
-                "",
-                &[
-                    ("entra", "ms-entra", "idp_sub"),
-                    ("github", "github", "idp_sub")
-                ]
-            )
-            .validate()
-            .is_ok(),
-            "a map of complete entries without an install-wide source type is valid"
-        );
-
-        for (case, cfg) in [
-            (
-                "install-wide source type beside the map",
-                per_idp("ms-entra", &[("entra", "ms-entra", "idp_sub")]),
-            ),
-            ("empty alias", per_idp("", &[(" ", "ms-entra", "idp_sub")])),
-            (
-                "empty source type",
-                per_idp("", &[("entra", "", "idp_sub")]),
-            ),
-            ("empty claim", per_idp("", &[("entra", "ms-entra", " ")])),
-            ("tenant without IdPs", per_idp("", &[])),
-            ("email mode", {
-                let mut cfg = per_idp("", &[("entra", "ms-entra", "idp_sub")]);
-                cfg.idp.resolve_by = ResolveBy::Email;
-                cfg
-            }),
-        ] {
-            assert!(cfg.validate().is_err(), "should reject: {case}");
         }
     }
 
@@ -1176,7 +1269,6 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "tenant_id":
         let yaml = r#"
 issuer_url: ""
 client_id: ""
-source_type: faketest
 hosts:
   a.example:
     issuer_url: https://kc.example/realms/a
@@ -1191,7 +1283,6 @@ hosts:
         );
 
         let yaml = r#"
-source_type: faketest
 hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id": "client-b", "tenant_id": "00000000-0000-4000-8000-00000000000b"}}'
 "#;
         let idp: IdpConfig = serde_yaml::from_str(yaml).expect("JSON-string shape parses");

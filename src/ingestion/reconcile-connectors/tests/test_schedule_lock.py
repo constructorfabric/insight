@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import io
 from unittest.mock import MagicMock
 from uuid import UUID
 
+import pytest
+import schedule_lock
 from schedule_lock import instance_lock
 
 
@@ -14,3 +17,52 @@ def test_instance_lock_key_names_the_tenant_as_the_connectors_service_does() -> 
         pass
     keys = [call.args[1][0] for call in cursor.execute.call_args_list]
     assert keys == ["11111111-1111-4111-8111-111111111111/example/main"] * 2, keys
+
+
+TENANT = UUID("11111111-1111-4111-8111-111111111111")
+
+
+def lock_queries(connection: MagicMock) -> list[str]:
+    cursor = connection.cursor.return_value.__enter__.return_value
+    return [call.args[0].split("(")[0] for call in cursor.execute.call_args_list]
+
+
+def test_a_child_of_the_run_that_holds_the_lock_does_not_wait_for_it() -> None:
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value.fetchall.return_value = [(42,)]
+
+    with instance_lock(connection, TENANT.bytes, "example", "main", parent_session="42"):
+        pass
+
+    assert lock_queries(connection) == ["SELECT IS_USED_LOCK"]
+
+
+def test_a_lock_that_another_session_holds_is_taken_as_usual() -> None:
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value.fetchall.side_effect = [[(7,)], [(1,)], [(1,)]]
+
+    with instance_lock(connection, TENANT.bytes, "example", "main", parent_session="42"):
+        pass
+
+    assert lock_queries(connection) == ["SELECT IS_USED_LOCK", "SELECT GET_LOCK", "SELECT RELEASE_LOCK"]
+
+
+@pytest.mark.parametrize(("acquired", "reply", "code"), [(1, "held 42\n", 0), (0, "busy\n", 3)])
+def test_the_lease_holds_the_lock_until_its_input_ends(
+    acquired: int, reply: str, code: int, database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.fetchall.side_effect = [[(acquired,)], [(42,)], [(1,)]]
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr("sys.stdout", stdout)
+    env = {
+        "INSIGHT_TENANT_ID": str(TENANT),
+        **{f"CONNECTOR_SCHEDULES_DB_{key}": "x" for key in ("HOST", "USER", "PASSWORD", "NAME")},
+    }
+
+    assert schedule_lock.hold(env, "example", "main") == code
+    assert stdout.getvalue() == reply
+    queries = [call.args[0].split("(")[0] for call in database.execute.call_args_list]
+    assert queries == (
+        ["SELECT GET_LOCK", "SELECT CONNECTION_ID", "SELECT RELEASE_LOCK"] if code == 0 else ["SELECT GET_LOCK"]
+    )

@@ -8,11 +8,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from reconcile_inputs import PROVISION_ONLY
 
 ROOT = Path(__file__).resolve().parents[1]
 REASON = "example renderer refused the schedule"
 
-STUBS = """
+STUBS = (
+    """
 reconcile_resolve_deployment_schedule() { printf 'default\n0 0 * * *'; }
 disc_instances_of() { printf 'main\texample-secret\thash\n'; }
 valsec_check_secret() { return 0; }
@@ -35,9 +37,11 @@ kubectl() {
     return 1
   fi
   [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || return 0
-  printf '{"stringData": {}}'
+  printf '{"metadata": {"resourceVersion": "1"}, "data": {}}'
 }
 """
+    + PROVISION_ONLY
+)
 
 
 def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.CompletedProcess[str]:
@@ -50,7 +54,7 @@ def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.C
     calls = {
         "reconcile": f"""
           _reconcile_one_connector example-connector {shlex.quote(str(tmp_path))} 1 nocode '' '' \\
-            bronze_example main example-secret hash 0 1 '' ''
+            bronze_example main example-secret 0 1 '' ''
         """,
         "adopt": f"""
           _adopt_one_connector example-connector {shlex.quote(str(tmp_path))} 1 nocode '' '' \\

@@ -223,13 +223,25 @@ def test_refused_personal_token_is_401_and_asked_again(client):
         assert _stub_calls(client, token) == attempt
 
 
-def test_instance_token_reaches_the_upstream_unchanged(client):
+@pytest.mark.parametrize(
+    "authorization",
+    [None, "Bearer static-token-" + "D" * 20, "Basic dXNlcjpwYXNz"],
+)
+def test_the_sql_api_without_a_personal_token_is_401_before_the_upstream(client, authorization):
     before = _stub_calls(client)
-    status, _, body = _sql(client, "instance-token-" + "D" * 20)
-    assert status == 200, f"got {status}"
-    echoed = json.loads(body)["headers"]
-    assert echoed["authorization"] == "Bearer instance-token-" + "D" * 20
-    assert "cookie" not in echoed
+    headers = {"Cookie": "__Host-sid=ignored"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    status, response_headers, body = client.request(
+        f"{GW}/api/sql/query", headers=headers, method="POST", data={"q": "select 1"}
+    )
+    assert status == 401, f"{authorization!r}: got {status}"
+    assert response_headers["www-authenticate"] == "Bearer"
+    assert response_headers["cache-control"] == "no-store"
+    problem = json.loads(body)
+    assert "headers" not in problem, f"{authorization!r}: the upstream answered"
+    assert problem["type"] == UNAUTHENTICATED_TYPE
+    assert problem["context"]["reason"] == "INVALID_API_TOKEN"
     assert _stub_calls(client) == before
 
 

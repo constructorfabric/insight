@@ -33,6 +33,7 @@ const MAX_EMAIL_CHARS: usize = 254;
 
 pub(crate) static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
 pub(crate) static X_GATEWAY_TENANT: HeaderName = HeaderName::from_static("x-gateway-tenant");
+pub(crate) static X_GATEWAY_HOST: HeaderName = HeaderName::from_static("x-gateway-host");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginParams {
@@ -248,16 +249,13 @@ pub async fn callback(
             );
             return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
+        Err(crate::oidc::ExchangeError::InvalidTenant { sub }) => {
+            return login_denied_invalid_tenant(&state, &sub);
+        }
     };
 
     let Some(tenant_id) = crate::oidc::login_tenant(&idp.identity.tenant_id) else {
-        tracing::warn!(
-            target: "audit",
-            event = "login_denied_invalid_tenant",
-            idp_sub = %idp.identity.sub,
-            "Login denied: the id_token tenant claim is missing or is not a UUID."
-        );
-        return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
+        return login_denied_invalid_tenant(&state, &idp.identity.sub);
     };
     idp.identity.tenant_id = tenant_id.to_string();
     if state.cfg.idp.is_suspended(tenant_id) {
@@ -372,12 +370,22 @@ pub async fn callback(
     }
 }
 
-pub(super) fn request_host(headers: &axum::http::HeaderMap) -> String {
+pub(crate) fn request_host(headers: &axum::http::HeaderMap) -> String {
     headers
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_owned()
+}
+
+fn login_denied_invalid_tenant(state: &AppState, idp_sub: &str) -> Response {
+    tracing::warn!(
+        target: "audit",
+        event = "login_denied_invalid_tenant",
+        idp_sub = %idp_sub,
+        "Login denied: the id_token tenant claim is missing or is not a UUID."
+    );
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
 }
 
 fn login_denied_unknown_host(host: &str) -> Response {
@@ -811,6 +819,7 @@ pub async fn api_token_authz(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
     let request_id = correlation_id(&headers);
+    let host = gateway_host(&headers);
 
     crate::api_tokens::exchange::respond(
         &crate::api_tokens::exchange::ExchangeEnv {
@@ -821,6 +830,8 @@ pub async fn api_token_authz(
             resolver: state.resolver.as_ref(),
             audit: &state.audit,
             correlation_id: &request_id,
+            request_host: &host,
+            host_tenant: crate::host_binding::HostTenant::of(&state.oidc, &host),
         },
         authorization,
         asked,
@@ -854,6 +865,7 @@ impl NoLiveSession {
 async fn resolve_live_session(
     state: &AppState,
     jar: &CookieJar,
+    request_host: &str,
     now: u64,
 ) -> Result<LiveSession, NoLiveSession> {
     let token = cookie::read(jar).ok_or(NoLiveSession::Absent)?;
@@ -881,6 +893,9 @@ async fn resolve_live_session(
             .map_err(NoLiveSession::StoreUnavailable)?;
         return Err(NoLiveSession::Absent);
     }
+    if !on_own_host(state, request_host, &session_id, &record) {
+        return Err(NoLiveSession::Absent);
+    }
     Ok(LiveSession {
         token,
         session_id,
@@ -888,11 +903,46 @@ async fn resolve_live_session(
     })
 }
 
-pub async fn authz(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
+fn on_own_host(
+    state: &AppState,
+    request_host: &str,
+    session_id: &str,
+    record: &SessionRecord,
+) -> bool {
+    let Err(denial) =
+        crate::host_binding::check_request_host(&state.oidc, request_host, &record.tenant_id)
+    else {
+        return true;
+    };
+    tracing::warn!(
+        target: "audit",
+        event = "session_denied_other_host",
+        reason = denial.reason(),
+        session_id = %session_id,
+        tenant_id = %record.tenant_id,
+        host = %sanitize_for_log(request_host, MAX_HOST_CHARS),
+        "Session refused: the request Host does not belong to the tenant of the session."
+    );
+    false
+}
+
+fn gateway_host(headers: &axum::http::HeaderMap) -> String {
+    headers
+        .get(&X_GATEWAY_HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub async fn authz(
+    Extension(state): Extension<Arc<AppState>>,
+    jar: CookieJar,
+    headers: axum::http::HeaderMap,
+) -> Response {
     let now = now_secs();
     let LiveSession {
         session_id, record, ..
-    } = match resolve_live_session(&state, &jar, now).await {
+    } = match resolve_live_session(&state, &jar, &gateway_host(&headers), now).await {
         Ok(live) => live,
         Err(NoLiveSession::StoreUnavailable(e)) => {
             tracing::warn!(error = %e, "authz: session store unavailable");
@@ -996,8 +1046,13 @@ pub async fn jwks(Extension(state): Extension<Arc<AppState>>) -> Response {
     )
 }
 
-pub async fn me(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
-    let record = match resolve_live_session(&state, &jar, now_secs()).await {
+pub async fn me(
+    Extension(state): Extension<Arc<AppState>>,
+    jar: CookieJar,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let record = match resolve_live_session(&state, &jar, &request_host(&headers), now_secs()).await
+    {
         Ok(live) => live.record,
         Err(no_session) => return no_session.response(),
     };
@@ -1024,8 +1079,13 @@ pub async fn me(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> R
     json_ok(body.to_string())
 }
 
-pub async fn csrf(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
-    let record = match resolve_live_session(&state, &jar, now_secs()).await {
+pub async fn csrf(
+    Extension(state): Extension<Arc<AppState>>,
+    jar: CookieJar,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let record = match resolve_live_session(&state, &jar, &request_host(&headers), now_secs()).await
+    {
         Ok(live) => live.record,
         Err(no_session) => return no_session.response(),
     };
@@ -1042,7 +1102,7 @@ pub async fn refresh(
         token,
         session_id,
         record,
-    } = match resolve_live_session(&state, &jar, now).await {
+    } = match resolve_live_session(&state, &jar, &request_host(&headers), now).await {
         Ok(live) => live,
         Err(NoLiveSession::Absent) => return unauthenticated_clear_cookie(jar),
         Err(store_unavailable) => return store_unavailable.response(),
@@ -1215,13 +1275,17 @@ pub async fn logout(
     (jar, resp).into_response()
 }
 
-pub async fn sessions_list(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
+pub async fn sessions_list(
+    Extension(state): Extension<Arc<AppState>>,
+    jar: CookieJar,
+    headers: axum::http::HeaderMap,
+) -> Response {
     let now = now_secs();
     let LiveSession {
         session_id: current_id,
         record,
         ..
-    } = match resolve_live_session(&state, &jar, now).await {
+    } = match resolve_live_session(&state, &jar, &request_host(&headers), now).await {
         Ok(live) => live,
         Err(no_session) => return no_session.response(),
     };
@@ -1264,6 +1328,9 @@ pub async fn sessions_revoke_one(
         Ok(None) => return unauthenticated(),
         Err(e) => return internal_problem("session_store", &e),
     };
+    if !on_own_host(&state, &request_host(&headers), &current_id, &record) {
+        return unauthenticated();
+    }
 
     let target = match state.sessions.load_session(&target_id).await {
         Ok(t) => t,
@@ -1313,11 +1380,14 @@ pub async fn sessions_revoke_all(
     let Some(token) = cookie::read(&jar) else {
         return unauthenticated();
     };
-    let (_, record) = match state.sessions.resolve_by_token(&token).await {
+    let (current_id, record) = match state.sessions.resolve_by_token(&token).await {
         Ok(Some(r)) => r,
         Ok(None) => return unauthenticated(),
         Err(e) => return internal_problem("session_store", &e),
     };
+    if !on_own_host(&state, &request_host(&headers), &current_id, &record) {
+        return unauthenticated();
+    }
 
     let revoked = match state
         .sessions

@@ -42,6 +42,7 @@ from insight_stand import (  # noqa: E402  (import follows the sys.path bootstra
     MANIFEST_PATH_ENV,
     MEMBER_ROLE,
     OTHER_TENANT_FIXTURE,
+    OTHER_TENANT_READER_FIXTURE,
     ApiClient,
     Manifest,
     ManifestError,
@@ -102,13 +103,15 @@ CAPABILITY_MARKERS: dict[str, str] = {
 # tests, none run, exit 4, before a single request was made — and `--deselect`
 # could not rescue it, because this hook runs before pytest applies deselection.
 # Two optional-by-design tests took down the entire suite.
+_SECOND_TENANT_SKIP = (
+    "the second tenant is written only when SEED_CROSS_TENANT_FIXTURE is on, which "
+    "compose sets and a cluster stand does not: a cluster stand has one tenant, so the "
+    "second-tenant personas have no realm to sign in to; cross-tenant isolation is covered "
+    "on compose"
+)
 OPTIONAL_SEED_FIXTURES: dict[str, str] = {
-    OTHER_TENANT_FIXTURE: (
-        "the second tenant is written only when SEED_CROSS_TENANT_FIXTURE is on, which "
-        "compose sets and a cluster stand does not (a second tenant aborts "
-        "identity-resolution's scheduled projection); cross-tenant refusal is covered on "
-        "compose"
-    ),
+    OTHER_TENANT_FIXTURE: _SECOND_TENANT_SKIP,
+    OTHER_TENANT_READER_FIXTURE: _SECOND_TENANT_SKIP,
 }
 
 #: Where the coverage ledger lands at session end. Read by the gate
@@ -583,6 +586,17 @@ def other_tenant_session(
     failing at login with something less obvious.
     """
     return session_for(OTHER_TENANT_FIXTURE)
+
+
+@pytest.fixture(scope="session")
+def other_tenant_reader_session(
+    session_for: Callable[[str], PersonaSession],
+) -> PersonaSession:
+    """A real login as the second tenant's lead above every twin.
+
+    A test using this must declare `requires_seed("other_tenant_reader")`.
+    """
+    return session_for(OTHER_TENANT_READER_FIXTURE)
 
 
 @pytest.fixture(scope="session")

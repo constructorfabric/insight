@@ -8,24 +8,22 @@ its port. Each entry names the issuer of the tenant realm, the callback on the
 tenant host and the tenant UUID; a suspended tenant also gets suspended: true.
 display_name and settings.frontend.nav go to the SPA through /auth/me.
 The authenticator refuses a sign-in whose token tenant is not the tenant of
-the host, and every sign-in and token of a suspended tenant. Empty map: no
-tenants.
+the host, and every sign-in and token of a suspended tenant.
 */}}
 {{- define "insight.authenticatorHosts" -}}
 {{- $tenants := include "insight.tenants" . | fromYamlArray -}}
 {{- $hosts := dict -}}
-{{- if $tenants -}}
-{{- $kcPath := (urlParse (tpl (required "keycloak.hostname is required: each tenant realm serves its issuer on the tenant host under its path" .Values.keycloak.hostname) .)).path -}}
 {{- range $i, $t := $tenants -}}
   {{- $at := printf "tenants[%d]" $i -}}
   {{- $key := regexReplaceAll ":[0-9]+$" $t.host "" -}}
   {{- if hasKey $hosts $key -}}
     {{- fail (printf "%s.host %q has the host name of another tenant: the authenticator selects the tenant by host name, without the port." $at $t.host) -}}
   {{- end -}}
+  {{- $kcUrl := include "insight.tenantKeycloakUrl" (dict "root" $ "tenant" $t) -}}
   {{- $entry := dict
-        "issuer_url" (printf "https://%s%s/realms/%s" $t.host $kcPath $t.realm)
+        "issuer_url" (printf "%s/realms/%s" $kcUrl $t.realm)
         "client_id" "insight-authenticator"
-        "redirect_uri" (printf "https://%s/auth/callback" $t.host)
+        "redirect_uri" (printf "%s://%s/auth/callback" (urlParse $kcUrl).scheme $t.host)
         "tenant_id" $t.tenantId -}}
   {{- if $t.suspended -}}
     {{- $_ := set $entry "suspended" true -}}
@@ -58,7 +56,6 @@ tenants.
   {{- end -}}
   {{- $_ := set $hosts $key $entry -}}
 {{- end -}}
-{{- end -}}
 {{- toJson $hosts -}}
 {{- end -}}
 
@@ -70,7 +67,8 @@ origin of a tenant host on that host only.
 {{- define "insight.authenticatorCsrfOrigins" -}}
 {{- $origins := .Values.authenticator.csrfOrigins | default list -}}
 {{- range $t := include "insight.tenants" . | fromYamlArray -}}
-  {{- $origins = append $origins (printf "https://%s" $t.host) -}}
+  {{- $kcUrl := include "insight.tenantKeycloakUrl" (dict "root" $ "tenant" $t) -}}
+  {{- $origins = append $origins (printf "%s://%s" (urlParse $kcUrl).scheme $t.host) -}}
 {{- end -}}
 {{- $origins | uniq | join " " -}}
 {{- end -}}
@@ -103,33 +101,46 @@ A route without hostnames serves every host.
 {{- end -}}
 
 {{/*
-insight.brokeredIdps returns the authenticator brokered_idps map as JSON:
-tenant UUID -> IdP alias -> source_type and external_id_claim, from each
-identity provider in `tenants`. Empty map: no provider sets sourceType or
-externalIdClaim, and the install keeps authenticator.oidc.sourceType.
+insight.loginSources returns the person lookup of each login as JSON:
+{"brokered_idps": tenant UUID -> IdP alias -> {source_type, external_id_claim},
+ "local_login": tenant UUID -> {source_type, external_id_claim}}.
+With authenticator.oidc.resolveBy external_id, each identity provider and
+each localLogin sets sourceType and externalIdClaim. With email, none does:
+an email login reads no source type, and both maps are empty.
 */}}
-{{- define "insight.brokeredIdps" -}}
-{{- $tenants := include "insight.tenants" . | fromYamlArray -}}
-{{- $brokered := false -}}
-{{- range $t := $tenants -}}
-  {{- range $idp := $t.identityProviders -}}
-    {{- if or (hasKey $idp "sourceType") (hasKey $idp "externalIdClaim") -}}
-      {{- $brokered = true -}}
+{{- define "insight.loginSources" -}}
+{{- $resolveBy := (default dict (default dict .Values.authenticator).oidc).resolveBy | default "external_id" -}}
+{{- $brokered := dict -}}
+{{- $local := dict -}}
+{{- range $i, $t := include "insight.tenants" . | fromYamlArray -}}
+  {{- $sources := list -}}
+  {{- range $j, $idp := $t.identityProviders | default list -}}
+    {{- $sources = append $sources (dict "at" (printf "tenants[%d].identityProviders[%d] (alias %s)" $i $j $idp.alias) "entry" $idp) -}}
+  {{- end -}}
+  {{- with $t.localLogin -}}
+    {{- $sources = append $sources (dict "at" (printf "tenants[%d].localLogin" $i) "entry" .) -}}
+  {{- end -}}
+  {{- range $source := $sources -}}
+    {{- $set := or $source.entry.sourceType $source.entry.externalIdClaim -}}
+    {{- if and (eq $resolveBy "email") $set -}}
+      {{- fail (printf "%s sets sourceType or externalIdClaim, but authenticator.oidc.resolveBy is email: an email login reads no source type. Delete both keys." $source.at) -}}
+    {{- end -}}
+    {{- if and (eq $resolveBy "external_id") (not (and $source.entry.sourceType $source.entry.externalIdClaim)) -}}
+      {{- fail (printf "%s needs sourceType and externalIdClaim: a login through it is looked up by them." $source.at) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if eq $resolveBy "external_id" -}}
+    {{- $byAlias := dict -}}
+    {{- range $idp := $t.identityProviders | default list -}}
+      {{- $_ := set $byAlias $idp.alias (dict "source_type" $idp.sourceType "external_id_claim" $idp.externalIdClaim) -}}
+    {{- end -}}
+    {{- if $byAlias -}}
+      {{- $_ := set $brokered $t.tenantId $byAlias -}}
+    {{- end -}}
+    {{- with $t.localLogin -}}
+      {{- $_ := set $local $t.tenantId (dict "source_type" .sourceType "external_id_claim" .externalIdClaim) -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
-{{- $byTenant := dict -}}
-{{- if $brokered -}}
-{{- range $i, $t := $tenants -}}
-  {{- $byAlias := dict -}}
-  {{- range $j, $idp := $t.identityProviders -}}
-    {{- if not (and $idp.sourceType $idp.externalIdClaim) -}}
-      {{- fail (printf "tenants[%d].identityProviders[%d] (alias %q) needs sourceType and externalIdClaim: another identity provider sets them, so every login is looked up by the source type of its provider." $i $j $idp.alias) -}}
-    {{- end -}}
-    {{- $_ := set $byAlias $idp.alias (dict "source_type" $idp.sourceType "external_id_claim" $idp.externalIdClaim) -}}
-  {{- end -}}
-  {{- $_ := set $byTenant $t.tenantId $byAlias -}}
-{{- end -}}
-{{- end -}}
-{{- toJson $byTenant -}}
+{{- toJson (dict "brokered_idps" $brokered "local_login" $local) -}}
 {{- end -}}

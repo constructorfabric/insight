@@ -172,9 +172,17 @@ export function ConnectorSchedulePane({
   const override = isScheduleOverride(request);
   const differs = schedule?.status === "pending" || schedule?.status === null;
   const live = schedule ? schedule.live : row.schedule;
-  const suspended = schedule?.live?.suspended;
   const pauseState = schedule?.suspension;
-  const manualPaused = pauseState?.manual ?? suspended;
+  const pauseCause =
+    schedule?.instance_status?.state === "paused"
+      ? schedule.instance_status.cause
+      : null;
+  const listed = schedule?.actions;
+  const manualPaused = listed?.includes("resume")
+    ? true
+    : listed?.includes("pause")
+      ? false
+      : undefined;
   const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
   const suspensionObserved =
     !query.isError &&
@@ -235,7 +243,6 @@ export function ConnectorSchedulePane({
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {suspensionETag &&
                   manualPaused !== undefined &&
-                  suspended !== undefined &&
                   schedule.status !== null &&
                   !query.isError && (
                     <Button
@@ -279,8 +286,8 @@ export function ConnectorSchedulePane({
           </ConnectorScheduleHeader>
           {pauseState &&
             (pauseState.manual ||
-              pauseState.technical ||
-              pauseState.legacy ||
+              pauseCause === "upgrade" ||
+              pauseCause === "operator" ||
               pauseState.pending) && (
               <div
                 className="space-y-1 text-sm text-muted-foreground"
@@ -289,10 +296,10 @@ export function ConnectorSchedulePane({
                 {pauseState.manual && (
                   <p>{t("connectors.schedule.pause_manual")}</p>
                 )}
-                {pauseState.technical && (
+                {pauseCause === "upgrade" && (
                   <p>{t("connectors.schedule.pause_cutover")}</p>
                 )}
-                {pauseState.legacy && (
+                {pauseCause === "operator" && (
                   <p>{t("connectors.schedule.pause_legacy")}</p>
                 )}
                 {pauseState.pending && (

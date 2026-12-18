@@ -34,6 +34,9 @@ E2E_USER=dev@company.nonpresent
 SEED_DIR="$ROOT_DIR/src/ingestion/tools/seed"
 KC_TENANT_ID=00000000-df51-5b42-9538-d2b56b7ee953
 KC_TENANT_B_ID=00000000-0000-4000-8000-00000000000b
+LOCAL_LOGIN_SOURCE='{"source_type": "faketest", "external_id_claim": "email"}'
+LOCAL_LOGIN_A="{\"$KC_TENANT_ID\": $LOCAL_LOGIN_SOURCE}"
+LOCAL_LOGIN_A_AND_B="{\"$KC_TENANT_ID\": $LOCAL_LOGIN_SOURCE, \"$KC_TENANT_B_ID\": $LOCAL_LOGIN_SOURCE}"
 pids=()
 
 cleanup() {
@@ -167,8 +170,7 @@ APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
 APP__gears__authenticator__config__idp__issuer_url="$ISSUER" \
 APP__gears__authenticator__config__idp__client_id=insight-authenticator \
 APP__gears__authenticator__config__idp__client_secret=insight-authenticator-dev-secret \
-APP__gears__authenticator__config__idp__source_type=faketest \
-APP__gears__authenticator__config__idp__external_id_claim=email \
+APP__gears__authenticator__config__idp__local_login="$LOCAL_LOGIN_A" \
 APP__gears__authenticator__config__redirect_uri="http://localhost:$AUTH_PORT/auth/callback" \
 APP__gears__authenticator__config__service_tokens__public_key_dir="$SVC_KEYS_DIR" \
 APP__gears__authenticator__config__idp__refresh_safety_margin_seconds=10 \
@@ -200,8 +202,7 @@ APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
 APP__gears__authenticator__config__idp__issuer_url="$ISSUER" \
 APP__gears__authenticator__config__idp__client_id=insight-authenticator \
 APP__gears__authenticator__config__idp__client_secret=insight-authenticator-dev-secret \
-APP__gears__authenticator__config__idp__source_type=faketest \
-APP__gears__authenticator__config__idp__external_id_claim=email \
+APP__gears__authenticator__config__idp__local_login="$LOCAL_LOGIN_A" \
 APP__gears__authenticator__config__redirect_uri="http://localhost:$AUTH2_PORT/auth/callback" \
 APP__gears__authenticator__config__service_tokens__public_key_dir="$SVC_KEYS_DIR" \
   ./target/release/authenticator -c "$AUTH2_CONFIG" run \
@@ -224,12 +225,13 @@ APP__gears__authenticator__config__database_url="$DATABASE_URL" \
 APP__gears__authenticator__config__signing_keys_path="$KEYS_DIR" \
 APP__gears__authenticator__config__identity_url="http://localhost:$IDENTITY_PORT" \
 APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
-APP__gears__authenticator__config__idp__source_type=faketest \
-APP__gears__authenticator__config__idp__external_id_claim=email \
+APP__gears__authenticator__config__idp__local_login="$LOCAL_LOGIN_A_AND_B" \
 APP__gears__authenticator__config__idp__hosts="{\"tenant-a.example\": {\"issuer_url\": \"$ISSUER\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\", \"tenant_id\": \"$KC_TENANT_ID\"}, \"tenant-b.example\": {\"issuer_url\": \"$ISSUER_B\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\", \"tenant_id\": \"$KC_TENANT_B_ID\"}}" \
 APP__gears__authenticator__config__redirect_uri="http://localhost:$AUTH3_PORT/auth/callback" \
 APP__gears__authenticator__config__service_tokens__public_key_dir="$SVC_KEYS_DIR" \
 APP__gears__authenticator__config__token_login_enabled=true \
+APP__gears__authenticator__config__mcp_oauth__enabled=true \
+APP__gears__authenticator__config__mcp_oauth__public_url="http://localhost:$AUTH3_PORT" \
   ./target/release/authenticator -c "$AUTH3_CONFIG" run \
   >/tmp/authenticator-e2e-auth3.log 2>&1 &
 pids+=($!)
@@ -313,6 +315,12 @@ AUTH_BASE="http://localhost:$AUTH3_PORT" AUTH_FLAT_BASE="http://localhost:$AUTH_
   IDENTITY_BASE="http://localhost:$IDENTITY_PORT" DATABASE_URL="$DATABASE_URL" \
   E2E_TENANT_A="$KC_TENANT_ID" E2E_TENANT_B="$KC_TENANT_B_ID" \
   cargo test --release -p authenticator --test e2e_token_login -- --ignored --nocapture
+
+echo "==> run the cross-host loop (a session or token of one tenant on the host of another)"
+AUTH_BASE="http://localhost:$AUTH3_PORT" \
+  IDENTITY_BASE="http://localhost:$IDENTITY_PORT" DATABASE_URL="$DATABASE_URL" \
+  E2E_TENANT_A="$KC_TENANT_ID" E2E_TENANT_B="$KC_TENANT_B_ID" \
+  cargo test --release -p authenticator --test e2e_cross_host -- --ignored --nocapture
 
 echo "==> run the brokered login loop (one source type per brokered IdP)"
 AUTH_BASE="http://localhost:$AUTH4_PORT" AUTH_LOG=/tmp/authenticator-e2e-auth4.log \

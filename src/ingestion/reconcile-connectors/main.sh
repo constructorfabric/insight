@@ -16,6 +16,11 @@
 # annotation pass on existing legacy resources (no creates / deletes).
 # ---------------------------------------------------------------------------
 
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 1) )); then
+  printf 'Reconcile needs bash 4.1 or later. This bash is %s.\n' "${BASH_VERSION}" >&2
+  exit 2
+fi
+
 set -euo pipefail
 
 SCRIPT_DIR="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )"
@@ -177,6 +182,7 @@ main() {
   # ARGO_INSTANCE_ID empty and the label is omitted.
   export ARGO_INSTANCE_ID="${ARGO_INSTANCE_ID:-}"  # RULE-DEFAULTS-OK: optional gating label, empty == no filter
   : "${ARGO_SERVICE_ACCOUNT:?ARGO_SERVICE_ACCOUNT must be set -- the K8s ServiceAccount Argo workflow pods run under, needs read access to airbyte auth secrets and create/patch workflowtaskresults. The standard chart provides RELEASE-reconcile.}"
+  : "${CONNECTOR_SECRETS_NAMESPACE:?CONNECTOR_SECRETS_NAMESPACE must be set -- the namespace of the connector Secrets that the connectors service writes. Without it, reconcile deletes the instances of those Secrets. The standard chart sets NAMESPACE-connector-secrets, named after the app namespace.}"
 
   # Preflight: probe Airbyte before touching any layer. Without this, a
   # dead port-forward / unreachable service cascades into a python

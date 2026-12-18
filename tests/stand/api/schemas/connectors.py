@@ -13,11 +13,35 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class Action(StrEnum):
+    sync_now = 'sync_now'
+    pause = 'pause'
+    resume = 'resume'
+
+
+class BundledConnector(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: str
+    title: str
+
+
 class CancelRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     execution_started_at: AwareDatetime
+
+
+class CreateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    connector: str
+    display_name: str
+    fields: dict[str, Any] | None = None
+    source_id: str | None = Field(None, description='Omit it to get `<connector>-<slug of display_name>`.', max_length=63, pattern='^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
 
 
 class FieldType(StrEnum):
@@ -55,9 +79,36 @@ class LockWaitKind(StrEnum):
     lock = 'lock'
 
 
+class ManagedBy(StrEnum):
+    connectors_api = 'connectors-api'
+    operator = 'operator'
+
+
 class Network(StrEnum):
     url = 'url'
     host = 'host'
+
+
+class PatchRequest(BaseModel):
+    """
+    A JSON merge patch: an absent key keeps its value, a value replaces it, and `null` clears an optional field.
+    """
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    display_name: str | None = None
+    fields: dict[str, Any] | None = None
+
+
+class PauseCause(StrEnum):
+    """
+    `admin`: an admin paused the schedule and can resume it. `operator`: the operator paused the
+    schedule or suspended the tenant. `upgrade`: an upgrade paused the schedule, and the pause ends
+    without an action.
+    """
+    operator = 'operator'
+    upgrade = 'upgrade'
+    admin = 'admin'
 
 
 class PendingReason(StrEnum):
@@ -136,6 +187,13 @@ class ScheduleStatus(StrEnum):
     paused = 'paused'
 
 
+class SecretFieldState(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    set: bool = Field(..., description='Whether the Secret holds a value for the field. The value itself is never served.')
+
+
 class Series(StrEnum):
     """
     What one plotted band counts. `Total` exists because the full-period trend
@@ -148,6 +206,59 @@ class Series(StrEnum):
     total = 'total'
 
 
+class State(StrEnum):
+    checking = 'checking'
+
+
+class Status1(BaseModel):
+    """
+    No connection check result exists yet for the saved settings.
+    """
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State
+
+
+class State1(StrEnum):
+    working = 'working'
+
+
+class Status2(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: State1
+
+
+class State2(StrEnum):
+    failing = 'failing'
+
+
+class Status3(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reason: str = Field(..., description='A plain sentence for the admin. Never holds a secret value.')
+    state: State2
+
+
+class State3(StrEnum):
+    paused = 'paused'
+
+
+class Status4(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cause: PauseCause
+    state: State3
+
+
+class Status(RootModel[Status1 | Status2 | Status3 | Status4]):
+    root: Status1 | Status2 | Status3 | Status4
+
+
 class SuspensionRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -156,15 +267,15 @@ class SuspensionRequest(BaseModel):
 
 
 class SuspensionState(BaseModel):
+    """
+    The pause that an admin controls. `instance_status` tells which pause holds.
+    """
     model_config = ConfigDict(
         extra='forbid',
     )
     etag: str
-    legacy: bool
     manual: bool
     pending: bool
-    technical: bool = Field(..., description='The platform pauses the schedule during a connector cutover.')
-    tenant: bool = Field(..., description='The tenant is suspended in the chart (`tenants[].suspended`).')
 
 
 class SyncFact(BaseModel):
@@ -192,6 +303,7 @@ class CatalogField(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    credential_route: bool = Field(..., description='True when the field picks the host, port, transport security or account that a saved credential is used for. A change to the field needs every secret field again in the same change.')
     default: Any | None = None
     description: str | None = None
     format: str | None = None
@@ -210,6 +322,27 @@ class CatalogField(BaseModel):
     secret: bool
     title: str | None = None
     type: FieldType
+
+
+class ConnectorInstance(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    actions: list[Action] = Field(..., description='The actions that the service accepts now. Empty when the instance has no sync `CronWorkflow`.')
+    bundled: list[str] = Field(..., description='The bundled connectors that come with this instance.')
+    connector: str
+    created_at: str | None = None
+    created_by: str | None = None
+    display_name: str
+    fields: dict[str, Any] = Field(..., description='The plain catalog fields with their values.')
+    managed_by: ManagedBy
+    read_only: bool = Field(..., description='True for an instance that only an operator can change.')
+    revision: str | None = Field(None, description='The Secret `resourceVersion`, also sent as the `ETag`. Absent for an operator instance.')
+    secret_fields: dict[str, SecretFieldState]
+    source_id: str
+    status: Status
+    updated_at: str | None = None
+    updated_by: str | None = None
 
 
 class IngestionIntensityResponse(BaseModel):
@@ -231,6 +364,13 @@ class InheritedSchedule(BaseModel):
     )
     crons: list[str]
     origin: ScheduleOrigin
+
+
+class InstanceList(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    instances: list[ConnectorInstance]
 
 
 class LiveSchedule(BaseModel):
@@ -295,8 +435,10 @@ class ScheduleResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    actions: list[Action] | None = Field(None, description='The actions that the service accepts now. Absent when the status cannot be read or the\ninstance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.')
     connector: str
     inherited: InheritedSchedule | None = None
+    instance_status: Status | None = None
     live: LiveSchedule | None = None
     next_reconcile_at: AwareDatetime | None = None
     pending_reason: PendingReason | None = None
@@ -315,7 +457,7 @@ class CatalogEntry(BaseModel):
         extra='forbid',
     )
     area: str
-    bundled_connectors: list[str]
+    bundled_connectors: list[BundledConnector]
     fields: list[CatalogField]
     name: str
     readme: str | None = None
@@ -393,6 +535,7 @@ class ConnectorHealth(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    actions: list[Action] | None = Field(None, description='The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.')
     configured: bool = Field(..., description='Present in the newest sealed snapshot of the set the controller manages.')
     connector: str
     last_successful_run: Run | None = None
@@ -401,6 +544,7 @@ class ConnectorHealth(BaseModel):
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
     source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent when the ledger row has no source id.")
+    status: Status | None = None
     tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
 
 

@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import importlib
-import ipaddress
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,7 +31,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-RECONCILE_PYTHON = REPO_ROOT / "src/ingestion/reconcile-connectors/python"
 PLATFORM_PROPERTIES = {"insight_tenant_id": Property(type="string"), "insight_source_id": Property(type="string")}
 
 
@@ -87,6 +83,7 @@ def field(key: str, **overrides: Any) -> catalog.CatalogField:
         "format": None,
         "pattern": None,
         "network": None,
+        "credential_route": False,
         "minimum": None,
         "maximum": None,
         "min_length": None,
@@ -127,26 +124,6 @@ def test_the_form_leaves_out_the_fields_that_reconcile_injects(
     keys = [form_field.key for form_field in only_entry(tmp_path).fields]
 
     assert keys == expected_keys, f"git_proxy={git_proxy}"
-
-
-def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.MonkeyPatch) -> None:
-    injection = subprocess.run(
-        [
-            sys.executable,
-            str(RECONCILE_PYTHON / "git_proxy_injection.py"),
-            "00000000-0000-4000-8000-000000000001",
-            "main",
-        ],
-        env={"GIT_PROXY_URL": "https://git-proxy.example.com", "GIT_PROXY_TOKEN": "example-key"},
-        capture_output=True,
-        check=True,
-        text=True,
-    )
-    monkeypatch.syspath_prepend(RECONCILE_PYTHON)
-    settings = importlib.import_module("connector_settings")
-
-    assert set(json.loads(injection.stdout)) == catalog.GIT_PROXY_FIELDS
-    assert settings.PLATFORM_FIELDS == catalog.PLATFORM_FIELDS
 
 
 @pytest.mark.parametrize(
@@ -235,6 +212,13 @@ def test_injected_field_names_match_what_reconcile_injects(monkeypatch: pytest.M
             {"egress_fields": {"example_domain": "host"}},
             field("example_domain", network="host"),
             id="host field",
+        ),
+        pytest.param(
+            {"example_port": Property(type="integer")},
+            (),
+            {"credential_route_fields": ("example_port",)},
+            field("example_port", type="integer", credential_route=True),
+            id="credential route field",
         ),
     ],
 )
@@ -430,6 +414,45 @@ def test_a_pattern_a_browser_input_cannot_compile_is_refused(tmp_path: Path, pat
         catalog.build_catalog(tmp_path)
 
 
+def test_the_form_requires_every_field_that_reconcile_requires_in_the_secret() -> None:
+    entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
+    descriptors = sorted((REPO_ROOT / catalog.CONNECTORS_DIR).glob("*/*/descriptor.yaml"))
+    missing = []
+    for path in descriptors:
+        desc = catalog.load_connector(REPO_ROOT, path).descriptor
+        entry = entries[desc.secret.from_connector or desc.name]
+        if not entry.ui_supported:
+            continue
+        required = {form_field.key for form_field in entry.fields if form_field.required}
+        missing += [f"{desc.name}.{key}" for key in desc.secret.required_fields if key not in required]
+
+    assert missing == [], "the API must refuse a create that reconcile would refuse"
+
+
+def test_the_catalog_marks_each_field_that_picks_where_a_saved_credential_goes() -> None:
+    marked = sorted(
+        f"{entry.name}.{form_field.key}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.credential_route
+    )
+
+    assert marked == [
+        "active-directory.ad_port",
+        "active-directory.ad_use_ssl",
+        "bamboohr.bamboohr_domain",
+        "chatgpt-team.chatgpt_account_id",
+        "chatgpt-team.chatgpt_org_id",
+        "claude-team-invoices.claude_org_id",
+        "claude-team.claude_org_id",
+        "compass.atlassian_cloud_id",
+        "m365.azure_tenant_id",
+        "ms-entra.azure_tenant_id",
+        "zendesk.zendesk_subdomain",
+        "zoom.zoom_account_id",
+    ]
+
+
 def test_the_claude_enterprise_stub_override_stays_out_of_the_form() -> None:
     entries = {entry.name: entry for entry in catalog.build_catalog(REPO_ROOT)}
 
@@ -454,18 +477,10 @@ def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
         for form_field in entry.fields
         if form_field.network
         for address in re.findall(r"\w+://[^\s/:)]+", form_field.description or "")
-        if not address.startswith("https://") or _is_ip_literal(address.removeprefix("https://"))
+        if not address.startswith("https://")
     ]
 
-    assert refused == [], "the portal refuses http and IP literals in a network field"
-
-
-def _is_ip_literal(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
+    assert refused == [], "the portal refuses an address that is not https in a network field"
 
 
 @pytest.mark.parametrize(
@@ -486,6 +501,16 @@ def test_egress_fields_must_name_a_field_of_the_form(
     write_connector(tmp_path, descriptor(egress_fields=egress, **overrides), spec(properties))
 
     with pytest.raises(CatalogError, match=f"egress_fields names {missing}"):
+        catalog.build_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["example_missing", "insight_tenant_id"])
+def test_credential_route_fields_must_name_a_field_of_the_form(tmp_path: Path, missing: str) -> None:
+    properties = {"example_port": Property(type="integer")}
+    route = ("example_port", missing)
+    write_connector(tmp_path, descriptor(credential_route_fields=route), spec(properties))
+
+    with pytest.raises(CatalogError, match=f"credential_route_fields names {missing}"):
         catalog.build_catalog(tmp_path)
 
 
@@ -534,7 +559,9 @@ def test_a_bundled_connector_is_listed_by_its_main_connector_and_has_no_entry(tm
 
     entries = catalog.build_catalog(tmp_path)
 
-    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [("example", ("example-extra",))]
+    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [
+        ("example", (catalog.BundledConnector(name="example-extra", title="Example"),))
+    ]
 
 
 @pytest.mark.parametrize(

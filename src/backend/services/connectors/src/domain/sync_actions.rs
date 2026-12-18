@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
+use super::connector_status::{Action, Decision, Status};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
 
@@ -24,6 +25,8 @@ pub(crate) enum Error {
     NotFound,
     #[error("Resume the schedule to start a sync.")]
     Paused,
+    #[error("Start a sync after the connection check passes.")]
+    NotReady,
     #[error("The sync is already running.")]
     Active,
     #[error("The sync execution changed.")]
@@ -63,6 +66,7 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
+    decision: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
@@ -71,7 +75,7 @@ pub(crate) async fn start(
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
     let lock = lock::acquire(&state.db, tenant, instance).await?;
-    let result = submit(state, &api, tenant, instance, request_id).await;
+    let result = submit(state, &api, tenant, instance, request_id, decision).await;
     if let Err(error) = lock.release().await {
         tracing::warn!(%error, "The sync operation lock release did not complete.");
     }
@@ -84,6 +88,7 @@ async fn submit(
     tenant: Tenant,
     instance: &Instance,
     request_id: Uuid,
+    decision: Option<&Decision>,
 ) -> Result<Receipt, Error> {
     let name = format!("manual-sync-{}", request_id.simple());
     let label = tenant.to_string();
@@ -100,14 +105,11 @@ async fn submit(
     if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
         return Err(Error::NotFound);
     }
-    if connector_schedules::is_paused(&state.db, &state.cluster, tenant, instance).await?
-        || cron
-            .data
-            .pointer("/spec/suspend")
-            .is_some_and(|value| value != false)
-    {
+    // SAFETY: the status misses a suspend by reconcile before a delete, by hand, or after the read.
+    if cron.data.pointer("/spec/suspend").and_then(Value::as_bool) == Some(true) {
         return Err(Error::Paused);
     }
+    sync_gate(decision)?;
     if has_active_run(api, instance, tenant).await? {
         return Err(Error::Active);
     }
@@ -116,6 +118,17 @@ async fn submit(
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
     receipt_for(&created, instance, tenant)
+}
+
+pub(crate) fn sync_gate(decision: Option<&Decision>) -> Result<(), Error> {
+    match decision {
+        Some(decision) if decision.actions.contains(&Action::SyncNow) => Ok(()),
+        Some(Decision {
+            status: Status::Paused { .. },
+            ..
+        }) => Err(Error::Paused),
+        Some(_) | None => Err(Error::NotReady),
+    }
 }
 
 fn receipt_for(
@@ -396,6 +409,10 @@ mod tests {
             crate::infra::cluster_stub::TENANT,
             &instance,
             Uuid::now_v7(),
+            Some(&Decision {
+                status: Status::Working,
+                actions: vec![Action::SyncNow],
+            }),
         )
         .await;
 

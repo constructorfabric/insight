@@ -43,6 +43,7 @@ static-authz-plugin = { workspace = true }
 grpc_hub = { workspace = true }
 service_discovery = { workspace = true }
 types_registry = { workspace = true }
+regex = "1"
 reqwest = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }

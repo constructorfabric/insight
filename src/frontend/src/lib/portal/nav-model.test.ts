@@ -4,6 +4,7 @@ import i18n from "@/i18n";
 import { resolveText } from "@/i18n/localized-text";
 
 import {
+  dashboardBrowsePlanned,
   defaultZoneItem,
   MANAGE_ITEMS,
   manageGroupsFor,
@@ -12,6 +13,7 @@ import {
   partitionByReadiness,
   peopleItemsFor,
   resolveZoneItem,
+  starterDashboards,
   teamViewItem,
   ZONES,
   zoneItems,
@@ -253,12 +255,22 @@ describe("peopleItemsFor", () => {
   });
 
   it.each([false, true])(
-    "keeps Metrics view and hides the cohort views when the viewer cannot see other people (flat: %s)",
+    "keeps Metrics view and the own Work profile when the viewer cannot see other people (flat: %s)",
     (flat) => {
-      const items = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: false });
+      const items = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: false, hasReports: false });
 
-      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics"]);
-      expect(resolveText(i18n.t, items[0]!.label), `flat=${flat}`).toBe("Metrics view");
+      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics", "scoring"]);
+      expect(items.map((item) => resolveText(i18n.t, item.label)), `flat=${flat}`).toEqual(["Metrics view", "Work profile"]);
+    },
+  );
+
+  it.each([false, true])(
+    "names Work profile for a viewer with no reports who can see other people (flat: %s)",
+    (flat) => {
+      const scoring = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: true, hasReports: false })
+        .find((item) => item.id === "scoring");
+
+      expect(resolveText(i18n.t, scoring!.label)).toBe("Work profile");
     },
   );
 
@@ -289,5 +301,32 @@ describe("teamViewItem", () => {
 
   it("keeps a live team view the URL names", () => {
     expect(teamViewItem("metrics", false, myTeamPlanned)).toBe("metrics");
+  });
+});
+
+describe("dashboardBrowsePlanned", () => {
+  it("lists starred and starter with no policy", () => {
+    expect(dashboardBrowsePlanned(EMPTY_NAV_POLICY).map((i) => i.id)).toEqual([
+      "starred",
+      "starter",
+    ]);
+  });
+
+  it("drops an entry under nav.hide", () => {
+    const policy = parseNavPolicy({ hide: ["zone:custom/item:starred"] });
+
+    expect(dashboardBrowsePlanned(policy).map((i) => i.id)).toEqual(["starter"]);
+  });
+});
+
+describe("starterDashboards", () => {
+  it("is shown with no policy", () => {
+    expect(starterDashboards(EMPTY_NAV_POLICY)?.id).toBe("starter-dashboards");
+  });
+
+  it("is null under nav.hide", () => {
+    const policy = parseNavPolicy({ hide: ["zone:overview/item:starter-dashboards"] });
+
+    expect(starterDashboards(policy)).toBeNull();
   });
 });

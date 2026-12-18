@@ -1,6 +1,7 @@
 // Each integration-test crate compiles its own copy; none uses the full surface.
 #![allow(dead_code)]
 
+pub mod api_token;
 pub mod broker;
 pub mod kc;
 pub mod store;

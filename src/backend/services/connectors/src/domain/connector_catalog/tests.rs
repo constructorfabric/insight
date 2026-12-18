@@ -2,13 +2,6 @@ use super::{ConnectorCatalog, load};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
-const INJECTED_FIELDS: [&str; 4] = [
-    "insight_tenant_id",
-    "insight_source_id",
-    "git_proxy_url",
-    "git_proxy_token",
-];
-
 fn names(catalog: &ConnectorCatalog) -> Vec<&str> {
     catalog
         .connectors
@@ -28,23 +21,6 @@ fn every_connector_the_portal_can_draw_has_a_form_field() -> R {
 }
 
 #[test]
-fn no_field_that_reconcile_injects_reaches_the_catalog() -> R {
-    let catalog = load(true)?;
-
-    for entry in &catalog.connectors {
-        for field in &entry.fields {
-            assert!(
-                !INJECTED_FIELDS.contains(&field.key.as_str()),
-                "{} offers the injected field {}",
-                entry.name,
-                field.key
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn zoom_brings_zoom_joined_which_has_no_entry_of_its_own() -> R {
     let catalog = load(true)?;
 
@@ -53,7 +29,13 @@ fn zoom_brings_zoom_joined_which_has_no_entry_of_its_own() -> R {
         .iter()
         .find(|entry| entry.name == "zoom")
         .ok_or("zoom has no entry")?;
-    assert_eq!(zoom.bundled_connectors, ["zoom-joined"]);
+    assert_eq!(
+        zoom.bundled_connectors
+            .iter()
+            .map(|bundled| (bundled.name.as_str(), bundled.title.as_str()))
+            .collect::<Vec<_>>(),
+        [("zoom-joined", "Zoom Joined Meetings")]
+    );
     assert!(!names(&catalog).contains(&"zoom-joined"));
     Ok(())
 }

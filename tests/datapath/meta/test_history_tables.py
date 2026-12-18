@@ -49,6 +49,7 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "cursor__ai_dev_usage",
         "github__identity_inputs",
         "github_directory__identity_inputs",
+        "gitlab__account_identity_inputs",
         "gitlab__identity_inputs",
         "hubspot__crm_accounts",
         "hubspot__crm_activities",

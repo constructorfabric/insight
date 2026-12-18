@@ -15,6 +15,11 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, ValidationError
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "src/ingestion/reconcile-connectors/python"))
+
+from compose_source_config import PLATFORM_FIELDS
+from git_proxy_injection import GIT_PROXY_FIELDS
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
@@ -22,8 +27,6 @@ CONNECTORS_DIR = Path("src/ingestion/connectors")
 CATALOG_PATH = Path("src/backend/services/connectors/connector-catalog.json")
 REGENERATE = "uv run --python 3.12 --with pydantic --with pyyaml python scripts/ci/connector_catalog.py"
 
-PLATFORM_FIELDS = frozenset({"insight_tenant_id", "insight_source_id"})
-GIT_PROXY_FIELDS = frozenset({"git_proxy_url", "git_proxy_token"})
 NETWORK_WORDS = frozenset({"url", "uri", "host", "hostname", "server", "endpoint"})
 CREDENTIAL_WORDS = frozenset(
     {
@@ -160,6 +163,7 @@ class Descriptor(_Input):
     settings: SettingsBlock = SettingsBlock()
     platform_config: PlatformConfig = PlatformConfig()
     egress_fields: dict[str, Network] = {}
+    credential_route_fields: tuple[str, ...] = ()
     operator_fields: tuple[str, ...] = ()
 
 
@@ -185,12 +189,19 @@ class CatalogField:
     format: str | None
     pattern: str | None
     network: Network | None
+    credential_route: bool
     minimum: int | None
     maximum: int | None
     min_length: int | None
     max_length: int | None
     min_items: int | None
     max_items: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class BundledConnector:
+    name: str
+    title: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -201,7 +212,7 @@ class CatalogEntry:
     readme: str | None
     schedule: tuple[str, ...]
     ui_supported: bool
-    bundled_connectors: tuple[str, ...]
+    bundled_connectors: tuple[BundledConnector, ...]
     fields: tuple[CatalogField, ...]
 
 
@@ -291,6 +302,12 @@ def check_connector(connector: Connector) -> None:
     if unknown:
         raise CatalogError(f"{descriptor.name}: egress_fields names {', '.join(unknown)}, which the form does not have")
 
+    unknown = sorted(set(descriptor.credential_route_fields) - set(form))
+    if unknown:
+        raise CatalogError(
+            f"{descriptor.name}: credential_route_fields names {', '.join(unknown)}, which the form does not have"
+        )
+
     absent = sorted(set(descriptor.secret.required_fields) - set(connector.spec.properties))
     if absent:
         raise CatalogError(
@@ -352,6 +369,7 @@ def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogFi
         format=field.format,
         pattern=field.pattern,
         network=connector.descriptor.egress_fields.get(key),
+        credential_route=key in connector.descriptor.credential_route_fields,
         minimum=field.minimum,
         maximum=field.maximum,
         min_length=field.min_length,
@@ -366,7 +384,7 @@ def _form_fields(connector: Connector) -> tuple[CatalogField, ...]:
     return tuple(sorted(fields, key=lambda field: (field.order is None, field.order or 0, field.key)))
 
 
-def catalog_entry(connector: Connector, bundled: Iterable[str]) -> CatalogEntry:
+def catalog_entry(connector: Connector, bundled: Iterable[BundledConnector]) -> CatalogEntry:
     descriptor = connector.descriptor
     ui_supported = unsupported_reason(connector) is None
     return CatalogEntry(
@@ -376,7 +394,7 @@ def catalog_entry(connector: Connector, bundled: Iterable[str]) -> CatalogEntry:
         readme=connector.readme,
         schedule=descriptor.schedule,
         ui_supported=ui_supported,
-        bundled_connectors=tuple(sorted(bundled)),
+        bundled_connectors=tuple(sorted(bundled, key=lambda connector: connector.name)),
         fields=_form_fields(connector) if ui_supported else (),
     )
 
@@ -441,10 +459,11 @@ def build_catalog(repo_root: Path) -> tuple[CatalogEntry, ...]:
         names = [connector.descriptor.name for connector in connectors]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         raise CatalogError(f"two descriptors name the connector {', '.join(duplicates)}")
-    bundles: dict[str, list[str]] = {}
+    bundles: dict[str, list[BundledConnector]] = {}
     for connector in connectors:
         if connector.descriptor.secret.from_connector:
-            bundles.setdefault(main_connector(connector, by_name), []).append(connector.descriptor.name)
+            bundled = BundledConnector(name=connector.descriptor.name, title=connector.descriptor.title)
+            bundles.setdefault(main_connector(connector, by_name), []).append(bundled)
 
     entries = (
         catalog_entry(connector, bundles.get(connector.descriptor.name, ()))

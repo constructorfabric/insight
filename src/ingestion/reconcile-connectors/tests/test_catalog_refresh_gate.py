@@ -12,27 +12,29 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
 
-from reconcile_inputs import sync_user
+from reconcile_inputs import PROVISION_ONLY, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "collaboration" / "zoom"
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 SOURCE_NAME = f"zoom-main-{TENANT}"
-SECRET_HASH = "c" * 64
+EMPTY_DATA_CFG_HASH = hashlib.sha256(b"{}").hexdigest()
 DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
 #: a tag write lands in the listing so the next tick reads it back.
-STUBS = """
+STUBS = (
+    """
 kubectl() {
   case "$*" in
     *' patch '*) printf 'RESUME %s\\n' "$*" >> "$CALLS" ;;
-    *) printf '{"stringData": {}}' ;;
+    *) printf '{"metadata": {"resourceVersion": "1"}, "data": {}}' ;;
   esac
 }
 valsec_check_secret()    { return 0; }
@@ -60,6 +62,8 @@ reconcile_refresh_catalog() {
 argo_apply_cronworkflow() { printf 'APPLY %s\\n' "$1" >> "$CALLS"; }
 argo_submit_sync_trigger() { printf 'SYNC_TRIGGER %s\\n' "$1" >> "$CALLS"; }
 """
+    + PROVISION_ONLY
+)
 
 
 def tick(
@@ -78,7 +82,7 @@ def tick(
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector zoom "{CONNECTOR_DIR}" {version} nocode "" "" \\
-      bronze_zoom main insight-zoom-main {SECRET_HASH} 0 0 "" ""
+      bronze_zoom main insight-zoom-main 0 0 "" ""
     """
     result = subprocess.run(
         ["bash", "-c", script],
@@ -97,7 +101,7 @@ def seed(tmp_path: Path, *tags: str) -> None:
         "sourceId": "src-1",
         "destinationId": DESTINATION,
         "name": f"{SOURCE_NAME}-conn",
-        "tags": [{"name": name} for name in ("insight", f"cfg-hash:{SECRET_HASH[:12]}", *tags)],
+        "tags": [{"name": name} for name in ("insight", f"cfg-hash:{EMPTY_DATA_CFG_HASH[:12]}", *tags)],
     }
     (tmp_path / "connections.json").write_text(json.dumps([connection]), encoding="utf-8")
 

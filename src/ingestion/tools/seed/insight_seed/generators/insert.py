@@ -13,6 +13,9 @@ import datetime as _dt
 import hashlib
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -144,6 +147,19 @@ RESET_TARGETS: tuple[tuple[str, str], ...] = (
 )
 
 
+_KEEP_EXISTING_ROWS: ContextVar[bool] = ContextVar("keep_existing_rows", default=False)
+
+
+@contextmanager
+def keep_existing_rows() -> Iterator[None]:
+    """Make `truncate` a no-op, so a second tenant's rows go in beside the first's."""
+    token = _KEEP_EXISTING_ROWS.set(True)
+    try:
+        yield
+    finally:
+        _KEEP_EXISTING_ROWS.reset(token)
+
+
 def truncate(
     client: clickhouse_connect.driver.client.Client,
     schema: str,
@@ -163,6 +179,8 @@ def truncate(
             "does not know about would let a seed run destroy data it never warned about "
             "— register it there (and in the same commit) instead."
         )
+    if _KEEP_EXISTING_ROWS.get():
+        return
     if _is_view(client, schema, table):
         LOG.debug("%s.%s is a view; nothing to truncate", schema, table)
         return

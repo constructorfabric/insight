@@ -21,7 +21,7 @@
 | Public stand URL | Same environment, as **variable** `TEST_STAND_BASE_URL` (not a secret) | Same, and it is public anyway |
 
 Keep administrator kubeconfigs out of CI.
-The CI credential has grants in the release and Airbyte namespaces and specific cluster grants.
+The CI credential has grants in the release, Airbyte and connector-secrets namespaces and specific cluster grants.
 
 Provisioning is three `make` targets in
 [`deploy/gitops/Makefile`](../../Makefile) —
@@ -55,6 +55,13 @@ CA, which invalidates every other certificate on the cluster at once.
    yq -r '.kubeContext' deploy/gitops/environments/test-stand/inventory.yaml
    ```
 3. Create the release namespace and the Airbyte namespace before you apply the manifest.
+   Create the `insight-connector-secrets` namespace with the ownership metadata of the `insight` release before you apply the manifest. The chart owns this namespace, and the CI deployer cannot create namespaces:
+
+   ```bash
+   kubectl create namespace insight-connector-secrets
+   kubectl label namespace insight-connector-secrets app.kubernetes.io/managed-by=Helm
+   kubectl annotate namespace insight-connector-secrets meta.helm.sh/release-name=insight meta.helm.sh/release-namespace=insight
+   ```
 4. `gh` authenticated with admin rights on the repository, for §4.
 
 ---
@@ -148,6 +155,8 @@ The cluster and Airbyte RBAC grants restrict `get`, `update`, `patch`, and `dele
 | Manage admission policies and bindings | Helm deploys the policy that restricts Workflow updates by the trigger account. |
 | Manage Roles and RoleBindings in Airbyte | Helm deploys the capacity, observer, and auth grants in Airbyte. |
 | Manage Leases in the release namespace | Helm deploys the Lease that serializes Airbyte submissions. |
+| All Secret verbs and Role management in `insight-connector-secrets` | Helm deploys the grants of the connectors service and reconcile on the connector Secrets. |
+| `get` and `patch` on the `insight-connector-secrets` namespace | The chart owns this namespace and updates its labels on each upgrade. |
 
 If you change the capacity namespace list, update the CI deployer RBAC for those namespaces before you deploy.
 
@@ -172,6 +181,8 @@ This risk is accepted for the test cluster.
 | `update networkpolicies.networking.k8s.io -n insight` | the chart renders the git-cli-proxy NetworkPolicy, and `helm upgrade` patches it on every run |
 | `create roles.rbac.authorization.k8s.io -n airbyte` and `create rolebindings.rbac.authorization.k8s.io -n airbyte` | Helm creates the Airbyte grants. |
 | `list pods -n airbyte` and `get secrets/airbyte-auth-secrets -n airbyte` | The Airbyte roles delegate these reads. |
+| `create roles.rbac.authorization.k8s.io -n insight-connector-secrets`, the same for `rolebindings`, and `delete secrets -n insight-connector-secrets` | Helm creates the grants on the connector Secrets. |
+| `patch namespaces/insight-connector-secrets -n insight-connector-secrets` | Helm updates the namespace that the chart owns. |
 | `list nodes` | The trigger and connectors roles delegate this read. |
 | `create clusterroles` and `create clusterrolebindings` | Helm creates the node-read grants. |
 | `create validatingadmissionpolicies` and `create validatingadmissionpolicybindings` | Helm creates the Workflow policy and binding. |
@@ -299,8 +310,8 @@ repository one, which is the only reason it is not the starting point.
 | Secret | Value | Notes |
 |---|---|---|
 | `TEST_STAND_KUBECONFIG` | **base64 of** the file from §2.2 | the only credential CI needs for the cluster |
-| `TEST_STAND_SEED_EMAIL` | an explicit dev-lead address for `seed-stand.sh --email`, e.g. `email_development_lead@company.nonpresent` | **normally unset** — the seeder reads that address back out of the realm the deploy just applied. Kept as a secret rather than a variable purely so it is masked in run logs. See §4.3 |
-| `TEST_STAND_PERSONA_PASSWORD` | the password every seeded persona signs in with — the value `INSIGHT_SEED_PERSONA_PASSWORD` carried when the stand's realm was generated (default: the committed `insight-dev` constant, only acceptable for stands unreachable from outside) | required for the smoke stage. The workflow exports it to pytest as `INSIGHT_STAND_PERSONA_PASSWORD` |
+| `TEST_STAND_SEED_EMAIL` | the dev-lead address of the roster, e.g. `email_development_lead@company.nonpresent` | **normally unset** — the deploy then uses the roster default. Kept as a secret rather than a variable purely so it is masked in run logs. See §4.3 |
+| `TEST_STAND_PERSONA_PASSWORD` | the password every seeded persona signs in with. Use a long random value | required for every run. The deploy writes it to `Secret/insight-seed-persona`, and the keycloakConfig Job puts it into the realm users. The suite gets it as `INSIGHT_STAND_PERSONA_PASSWORD` |
 | `TEST_STAND_OIDC_CLIENT_SECRET` | the confidential OIDC client secret | **normally unnecessary** — the deploy workflow reads the value out of the cluster instead. See §4.4 |
 
 The kubeconfig goes in **base64-encoded**, single-line. The workflow decodes it
@@ -320,9 +331,7 @@ base64 < ~/.kube/insight-test-stand-ci-deployer.kubeconfig | tr -d '\n' \
 gh secret set TEST_STAND_PERSONA_PASSWORD --env "$ENVIRONMENT" --repo "$REPO"
 
 # TEST_STAND_SEED_EMAIL is deliberately absent from this block. Leave it unset
-# and the seed stage reads the dev-lead address out of the realm the deploy
-# stage just applied, which is the only way the two can be guaranteed to agree.
-# §4.3 is when you would set it anyway, and what setting it means.
+# and the deploy uses the roster default. §4.3 says when to set it.
 
 gh secret list --env "$ENVIRONMENT" --repo "$REPO"
 ```
@@ -350,57 +359,22 @@ twenty minutes later.
 
 ### 4.3 When `TEST_STAND_SEED_EMAIL` is needed
 
-**On a stand whose realm was generated from this repository's roster module, it
-is not.** Leave it unset. `seed-stand.sh` reads the dev-lead address out of the
-realm the stand actually applied — the `<release>-keycloak-config-realms`
-ConfigMap, the user whose `id` is the roster's dev-lead UUID — and seeds that
-address. An explicit `--email` still wins where one is passed, so this remains
-an escape hatch rather than a capability that was taken away.
+**Normally it is not.** Leave it unset. The deploy then writes the roster
+default as the dev-lead address of the realm users.
 
-Why it stopped being part of the required set is worth a paragraph, because the
-failure it used to enable is one of the expensive ones. A stand's realm and its
-seeded `identity.persons` rows are two projections of **one** roster: the realm
-decides who can authenticate, the rows decide who a login resolves to. Every
-persona address except the dev-lead's is derived from the roster and passes
-through no input at all — which is precisely why the dev-lead is the only one
-that can drift, and it did drift, because the realm was generated at deploy time
-with one address while the seed was handed a different one out of this secret.
-The result is not an error anybody sees: some personas sign in, the dev-lead
-authenticates and resolves to nobody, every pod stays Ready and the release
-reports `deployed`. Discovery removes the second input, so there is one writer
-and nothing left for two copies to disagree about.
+Set it only to give the dev-lead persona a different address. The deploy
+stage gives it to `make deploy` as `LOCAL_LOGIN_DEV_EMAIL`, so the realm users
+carry it. The seed stage does not read the secret. `seed-stand.sh` reads the
+address back from `localLoginUsers` in the release values: the user whose `id`
+is the roster's dev-lead UUID.
 
-Note the mechanism, because "just blank the secret" is not it: an unset secret
-expands to an empty string, and `--email ""` is an argument error rather than a
-fallback. The workflow therefore **omits the flag entirely** when the secret is
-empty. Deleting the secret and passing it through anyway are not the same thing.
+Thus the realm and the seeded `identity.persons` rows get the address from one
+writer. They are two projections of **one** roster: the realm decides who can
+authenticate, and the rows decide who a login resolves to. If they disagree, a
+persona authenticates and resolves to nobody, and every pod stays Ready.
 
-Two shapes of stand still want the override, and they are the reason the secret
-was made optional rather than deleted:
-
-* **A realm provisioned some other way.** The realm ConfigMap is written by the
-  bring-up outside this repository, not by the Helm release — its name, its key
-  and its contents are not this repo's to guarantee. A stand that packs a broker
-  realm, or no roster realm at all, offers nothing to discover; there the seeder
-  has to be told, and this secret is how CI tells it. Discovery that finds
-  nothing falls back to demanding `--email` by name, so such a stand fails
-  loudly at the seed stage instead of seeding the wrong person.
-* **Deliberately seeding a persona other than the realm's dev-lead.** Rare, and
-  worth being explicit about the cost: the seeded roster and the realm then
-  describe different people, which is the drift above, reintroduced on purpose.
-  Expect the smoke gate's dev-lead login to fail, and say why in the change that
-  sets it.
-
-Setting it is not silent, but it is also not fatal. The seed stage annotates the
-run with a warning naming the secret (never its value — the redactor masks
-addresses either way), and where the seeder *can* read the realm it prints a
-multi-line warning giving both addresses and states that it is using yours,
-because an explicit flag wins. Nothing fails. Nothing downstream compares the
-two either: the seed Job's preflight asserts only that an address is set, and
-the sole detector is the smoke gate, which the workflow's `stages` input can
-legitimately skip. That is the whole argument for keeping this out of the
-required set — a required secret is a required opportunity to be wrong, and this
-one has no check under it, only a louder log.
+Do not pass `--email` to `seed-stand.sh` on this stand. An explicit `--email`
+wins over the discovered address, and `seed-stand.sh` prints a warning.
 
 Removing it from an environment that already carries it:
 
@@ -478,24 +452,18 @@ gh workflow run build-images.yml --repo "$REPO" --ref main
 
 Then do §8 (cleanup).
 
-The seed email has no rotation, because on a stand that discovers it there is no
-stored copy to rotate: the address moves when the realm is regenerated, and the
-next seed follows it. If the environment carries an explicit
-`TEST_STAND_SEED_EMAIL` (§4.3), changing it is `gh secret set` again with no
-cluster action — but changing it *alone* re-opens the drift, because the realm
-still names whoever it named. Move both, or delete the secret and let the realm
-be the one writer. The persona password is a third case, and it is worth being
-precise about why. On a stand whose realm is generated from the seed roster,
-the IdP's copy of that password is whatever the generator
-(`insight_seed.keycloak_realm`) was given in `INSIGHT_SEED_PERSONA_PASSWORD`,
-shared by every user it emits — and a constant documented for local stands when
-it was given nothing. So changing the GitHub secret alone changes nothing on the
-stand and breaks the gate on the next merge. Rotating means setting the
-generator's input, regenerating and re-applying the realm, and setting the
-secret — in that order, in one sitting. A realm generated without that input
-carries a value published in this repository, and the secret masks it in a
-public log rather than making it private; the stand environment's README
-("Known gaps") states what that costs.
+The seed email has no rotation. If the environment carries an explicit
+`TEST_STAND_SEED_EMAIL` (§4.3), change it with `gh secret set`, then run the
+deploy and the seed again. The deploy writes the new address to the realm
+users, and the seed reads it back.
+
+To rotate the persona password:
+
+1. Set `TEST_STAND_PERSONA_PASSWORD` with `gh secret set`.
+2. Run the deploy workflow. It writes `Secret/insight-seed-persona`, and the
+   keycloakConfig Job sets the new password on every realm user.
+
+The old password stays valid until step 2 completes.
 
 ---
 
@@ -602,14 +570,11 @@ widening this one.
 See §4.5.
 
 **The seed stage fails naming `--email`**
-Discovery found no dev-lead address in the realm, and no `--email` was supplied.
-Read it as a statement about the stand, not about the seeder: either the realm
-ConfigMap is absent, or it holds no user carrying the roster's dev-lead UUID
-(a broker realm does not), or `keycloakConfig` is disabled so nothing applies it.
-Confirm which before reaching for `TEST_STAND_SEED_EMAIL` — setting the secret
-makes the seed run, and on a stand whose realm genuinely lacks that person it
-makes it run into a roster the realm cannot authenticate. §4.3 has the two cases
-where setting it is the right answer.
+Discovery found no dev-lead address in the release values, and no `--email` was
+supplied. Read it as a statement about the stand: the release has no
+`localLoginUsers` with the roster's dev-lead UUID. The deploy writes them, so
+run the deploy stage first. Do not pass `--email` to work around it: the realm
+then has no user for that persona.
 
 ---
 
@@ -662,7 +627,7 @@ gitleaks detect --source <path-to-repo> --config <path-to-repo>/deploy/gitops/.g
 - `gh secret list --env "$ENVIRONMENT"` shows the kubeconfig and the persona
   password — and nothing else, unless you consciously set an explicit dev-lead
   address (§4.3) or the injected client secret of §4.4. A `TEST_STAND_SEED_EMAIL`
-  nobody meant to set is not inert: it silently outranks the realm.
+  nobody meant to set is not inert: it changes the dev-lead address of the realm.
 - `gh variable list --env "$ENVIRONMENT"` shows `TEST_STAND_BASE_URL`.
 - One full deploy run on `main` is green.
 - No kubeconfig, token or password exists anywhere in the repository work tree,

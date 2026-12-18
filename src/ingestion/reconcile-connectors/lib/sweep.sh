@@ -80,6 +80,17 @@ sweep_run() {
 }
 
 # ---------------------------------------------------------------------------
+# sweep_record_result <connector> <source_id> <secret_revision> <outcome>
+# Writes the result of a reconcile run for one instance of INSIGHT_TENANT_ID
+# (python/instance_result.py). The reason of a failed check is on stdin.
+# Returns non-zero when the ledger did not take the result.
+# ---------------------------------------------------------------------------
+sweep_record_result() {
+  python3 "${_SWEEP_PY_DIR}/instance_result.py" record --connector "$1" --source-id "$2" \
+    --tenant "${INSIGHT_TENANT_ID}" --revision "$3" --outcome "$4"
+}
+
+# ---------------------------------------------------------------------------
 # sweep__build_work <tick_id> <connections_json>
 # Emits the JSON the sweep reads on stdin:
 #   {"tick_id": "...",

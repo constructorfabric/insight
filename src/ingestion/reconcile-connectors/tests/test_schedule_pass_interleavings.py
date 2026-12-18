@@ -135,7 +135,7 @@ def test_each_pass_uses_its_read_and_cleanup_survives_schedule_changes(tmp_path:
             printf 'delete %s\n' "$4" >> '{calls}'
             if [[ '{second}' == deleted ]]; then rm -f '{state}'; fi
           elif [[ "$*" == *' -o json' ]]; then
-            printf '%s' '{{"stringData": {{}}}}'
+            printf '%s' '{{"metadata": {{"resourceVersion": "1"}}, "data": {{}}}}'
           elif [[ "$pass" == 1 || '{second}' == annotation ]]; then
             printf '0 1 * * *'
           fi

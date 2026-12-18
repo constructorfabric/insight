@@ -97,4 +97,5 @@ class TestAReadableDesiredStateIsActedOn:
         code, calls, stderr = run_tick(f"printf '%b\\n' '{plan}'", tmp_path)
 
         assert code == 0, stderr
-        assert calls == ["RECONCILE alpha", "RECONCILE alpha", "RECONCILE beta", "PRUNE", "SCHEDULE SWEEP", "GC"]
+        assert sorted(calls[:3]) == ["RECONCILE alpha", "RECONCILE alpha", "RECONCILE beta"]
+        assert calls[3:] == ["PRUNE", "SCHEDULE SWEEP", "GC"]

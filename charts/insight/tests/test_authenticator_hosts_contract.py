@@ -155,22 +155,21 @@ def test_csrf_origins_are_the_exact_tenant_origins() -> None:
     ]
 
 
-def test_an_install_with_tenants_needs_no_single_issuer() -> None:
-    unset = ["--set", "authenticator.oidc.issuerUrl=", "--set", "authenticator.oidc.redirectUri="]
+def test_the_authenticator_gets_no_single_issuer_beside_the_tenants() -> None:
+    env = _authenticator_env("--values", str(TWO_TENANTS))
 
-    with_tenants = _helm(PLATFORM_CONFIG, "--values", str(TWO_TENANTS), *unset)
-    without_tenants = _helm(PLATFORM_CONFIG, *unset)
-
-    assert with_tenants.returncode == 0, with_tenants.stderr
-    assert without_tenants.returncode != 0
-    assert "issuerUrl" in without_tenants.stderr
+    assert f"{ENV}idp__issuer_url" not in env
+    assert f"{ENV}redirect_uri" not in env
 
 
-def test_an_install_without_tenants_keeps_its_one_issuer() -> None:
-    assert _hosts_env() == {}
-    env = _authenticator_env()
-    assert env[f"{ENV}idp__issuer_url"] == "https://app.example.test/kc/realms/insight-broker"
-    assert env[f"{ENV}redirect_uri"] == "https://app.example.test/callback"
+def test_the_tenant_urls_take_the_scheme_of_the_keycloak_hostname() -> None:
+    http = ["--set", "keycloak.hostname=http://app.example.test/kc"]
+    hosts = _hosts(*http)
+    origins = _hosts_env("--values", str(TWO_TENANTS), *http)[f"{ENV}csrf_origins"].split()
+
+    assert hosts["tenant-a.insight.example"]["issuer_url"] == "http://tenant-a.insight.example/kc/realms/tenant-a"
+    assert hosts["tenant-a.insight.example"]["redirect_uri"] == "http://tenant-a.insight.example/auth/callback"
+    assert origins == ["http://tenant-a.insight.example", "http://tenant-b.insight.example"]
 
 
 @pytest.mark.parametrize(

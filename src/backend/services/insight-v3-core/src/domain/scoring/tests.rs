@@ -5,7 +5,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
-use super::calculate::{score, view_for};
+use super::calculate::{score as score_with_rules, view_for};
 use super::formula::{
     DELIVERY_PILLAR_ID, ENGAGEMENT_PILLAR_ID, IC_FORMULA_ID, MANAGER_FORMULA_ID, QUALITY_PILLAR_ID,
 };
@@ -18,8 +18,83 @@ use super::roles::{
 use super::scale::Scale;
 use super::{
     Band, Better, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, MetricEntry, MetricSource,
-    Pillar, default_formula, manager_formula, source_key,
+    NoValue, Pillar, default_formula, manager_formula, source_key,
 };
+
+fn score(
+    formula: &Formula,
+    now: &[InputPerson],
+    prior: &[InputPerson],
+    fresh: &HashSet<String>,
+) -> super::calculate::Report {
+    must_score(
+        formula,
+        now,
+        prior,
+        fresh,
+        &fill_rules(formula, NoValue::Zero),
+    )
+}
+
+fn must_score(
+    formula: &Formula,
+    now: &[InputPerson],
+    prior: &[InputPerson],
+    fresh: &HashSet<String>,
+    rules: &HashMap<String, NoValue>,
+) -> super::calculate::Report {
+    score_with_rules(formula, now, prior, fresh, rules)
+        .unwrap_or_else(|error| panic!("the rules are complete: {error}"))
+}
+
+fn fill_rules(formula: &Formula, rule: NoValue) -> HashMap<String, NoValue> {
+    let mut rules = HashMap::new();
+    for pillar in &formula.pillars {
+        for metric in &pillar.metrics {
+            rules.insert(metric.id.clone(), rule);
+        }
+    }
+    rules
+}
+
+fn rules_by_role(rules: &HashMap<String, NoValue>) -> HashMap<Uuid, HashMap<String, NoValue>> {
+    [IC_ROLE_ID, MANAGER_ROLE_ID]
+        .into_iter()
+        .map(|role| (role, rules.clone()))
+        .collect()
+}
+
+fn stated_by_role(roles: &[RoleInput]) -> HashMap<Uuid, HashMap<String, NoValue>> {
+    roles
+        .iter()
+        .filter_map(|role| {
+            let formula = role.formula.as_ref()?;
+            Some((
+                role.id,
+                super::calculate::stated_rules(std::iter::once(formula)),
+            ))
+        })
+        .collect()
+}
+
+fn default_rules(formula: &Formula) -> HashMap<String, NoValue> {
+    let mut rules = HashMap::new();
+    for pillar in &formula.pillars {
+        for metric in &pillar.metrics {
+            let from_key = match &metric.source {
+                MetricSource::Builtin { metric_key }
+                    if metric_key == "git.default_branch_merge_rate"
+                        || metric_key == "tasks.reopen_rate" =>
+                {
+                    NoValue::NotApplicable
+                }
+                MetricSource::Builtin { .. } | MetricSource::Personal { .. } => NoValue::Zero,
+            };
+            rules.insert(metric.id.clone(), metric.no_value.unwrap_or(from_key));
+        }
+    }
+    rules
+}
 
 const METRIC_A: &str = "00000000-0000-4000-8000-000000000101";
 const METRIC_B: &str = "00000000-0000-4000-8000-000000000102";
@@ -52,6 +127,7 @@ fn metric(id: &str, key: &str, better: Better, weight: u16) -> MetricEntry {
         unit: None,
         weight,
         better,
+        no_value: None,
         source: MetricSource::Builtin {
             metric_key: key.to_owned(),
         },
@@ -286,7 +362,7 @@ fn a_formula_with_uuid_ids_parses_and_the_default_ids_stay_stable() {
     assert_eq!(parsed, formula);
     assert_eq!(parsed.id, IC_FORMULA_ID.to_string());
     assert_eq!(manager_formula().id, MANAGER_FORMULA_ID.to_string());
-    assert_eq!(parsed.version, "2.0");
+    assert_eq!(parsed.version, "2.1");
     assert_eq!(parsed.pillars[0].id, DELIVERY_PILLAR_ID.to_string());
     assert_eq!(parsed.pillars[1].id, QUALITY_PILLAR_ID.to_string());
     assert_eq!(parsed.pillars[2].id, ENGAGEMENT_PILLAR_ID.to_string());
@@ -364,7 +440,21 @@ fn one_person_in_a_role_scores_100_on_a_value_and_0_with_none() {
     let empty = score(&formula, &[person("ada", &[])], &[], &HashSet::new());
     assert_eq!(score_of(&empty, "ada"), 0);
     assert!(empty.people[0].scored);
-    assert!(empty.people[0].pillars[0].metrics[0].raw.is_none());
+    assert!(!empty.people[0].no_data);
+    let metric = &empty.people[0].pillars[0].metrics[0];
+    assert_eq!(metric.raw, Some(0.0));
+    assert_eq!(metric.percentile.to_bits(), 0.0_f64.to_bits());
+
+    let absent = must_score(
+        &formula,
+        &[person("ada", &[])],
+        &[],
+        &HashSet::new(),
+        &fill_rules(&formula, NoValue::NotApplicable),
+    );
+    assert!(absent.people[0].no_data, "{absent:?}");
+    assert!(absent.people[0].score.is_none());
+    assert!(absent.people[0].pillars[0].metrics[0].raw.is_none());
 }
 
 #[test]
@@ -381,6 +471,7 @@ fn each_role_uses_only_its_own_people() {
         main_row("cam", Some(MANAGER_ROLE_ID)),
         additional_row("ada", MANAGER_ROLE_ID),
     ];
+    let resolved = rules_by_role(&fill_rules(&formula, NoValue::Zero));
     let reports = score_assigned_roles(
         &[
             (IC_ROLE_ID, Some(&formula)),
@@ -390,7 +481,9 @@ fn each_role_uses_only_its_own_people() {
         &HashMap::new(),
         &rows,
         &HashSet::new(),
-    );
+        &resolved,
+    )
+    .unwrap_or_else(|error| panic!("the rules are complete: {error}"));
 
     let ic = reports.iter().find(|item| item.role_id == IC_ROLE_ID);
     let manager = reports.iter().find(|item| item.role_id == MANAGER_ROLE_ID);
@@ -413,16 +506,39 @@ fn a_role_with_no_formula_has_no_report() {
     let formula = one_metric(Better::More);
     let people = vec![person("ada", &[(METRIC_A, 1.0)])];
     let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
+    let resolved = rules_by_role(&fill_rules(&formula, NoValue::Zero));
     let reports = score_assigned_roles(
         &[(IC_ROLE_ID, Some(&formula)), (MANAGER_ROLE_ID, None)],
         &for_roles(&people),
         &HashMap::new(),
         &rows,
         &HashSet::new(),
-    );
+        &resolved,
+    )
+    .unwrap_or_else(|error| panic!("the rules are complete: {error}"));
 
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].role_id, IC_ROLE_ID);
+}
+
+#[test]
+fn a_role_with_no_rule_map_refuses_the_run() {
+    use super::calculate::ScoreError;
+
+    let formula = one_metric(Better::More);
+    let people = vec![person("ada", &[(METRIC_A, 1.0)])];
+    let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
+    let Err(error) = score_assigned_roles(
+        &[(IC_ROLE_ID, Some(&formula))],
+        &for_roles(&people),
+        &HashMap::new(),
+        &rows,
+        &HashSet::new(),
+        &HashMap::new(),
+    ) else {
+        panic!("a role with no rule map refuses the run");
+    };
+    assert!(matches!(error, ScoreError::MissingRoleRules(_)));
 }
 
 #[test]
@@ -437,13 +553,16 @@ fn a_person_with_no_main_role_is_not_a_peer() {
         main_row("bea", None),
         additional_row("bea", IC_ROLE_ID),
     ];
+    let resolved = rules_by_role(&fill_rules(&formula, NoValue::Zero));
     let reports = score_assigned_roles(
         &[(IC_ROLE_ID, Some(&formula))],
         &for_roles(&people),
         &HashMap::new(),
         &rows,
         &HashSet::new(),
-    );
+        &resolved,
+    )
+    .unwrap_or_else(|error| panic!("the rules are complete: {error}"));
 
     let report = &reports[0].report;
     assert_eq!(report.people.len(), 1);
@@ -497,7 +616,7 @@ fn a_person_without_a_main_role_is_not_scored() {
 }
 
 #[test]
-fn a_live_role_without_a_report_lists_nobody() {
+fn a_live_role_without_a_report_is_not_scored() {
     let designer = Uuid::now_v7();
     let viewed = ic_reports();
     let live = HashSet::from([IC_ROLE_ID, designer]);
@@ -533,12 +652,26 @@ fn a_missing_metric_counts_as_percentile_0_at_full_weight() {
     let report = score(&two_metrics(), &now, &[], &HashSet::new());
 
     assert_eq!(score_of(&report, "ada"), 13, "{:?}", report.people[0]);
-    assert_eq!(score_of(&report, "bea"), 63);
+    assert_eq!(score_of(&report, "bea"), 75);
     let ada = &report.people[0].pillars[0].metrics;
-    assert!(ada[1].raw.is_none(), "{ada:?}");
+    assert_eq!(ada[1].raw, Some(0.0), "{ada:?}");
     assert_eq!(ada[1].percentile.to_bits(), 0.0_f64.to_bits());
     assert_eq!(ada[1].weight, 50);
+    assert_eq!(ada[1].share, Some(50.0));
     assert_eq!(report.people[0].pillars[0].points, 13);
+
+    let dropped = must_score(
+        &two_metrics(),
+        &now,
+        &[],
+        &HashSet::new(),
+        &fill_rules(&two_metrics(), NoValue::NotApplicable),
+    );
+    let ada = &dropped.people[0].pillars[0].metrics;
+    assert!(ada[1].raw.is_none(), "{ada:?}");
+    assert!(!ada[1].applicable);
+    assert!(ada[1].share.is_none());
+    assert_eq!(ada[0].share, Some(100.0));
 }
 
 #[test]
@@ -553,9 +686,24 @@ fn a_metric_nobody_has_stays_at_0_and_keeps_its_weight() {
     assert_eq!(score_of(&report, "bea"), 38);
     for person in &report.people {
         let missing = &person.pillars[0].metrics[1];
-        assert!(missing.raw.is_none(), "{person:?}");
-        assert!(missing.median.is_none(), "{person:?}");
+        assert_eq!(missing.raw, Some(0.0), "{person:?}");
+        assert_eq!(missing.median, Some(0.0), "{person:?}");
         assert_eq!(missing.weight, 50);
+        assert_eq!(missing.share, Some(50.0));
+    }
+
+    let dropped = must_score(
+        &two_metrics(),
+        &now,
+        &[],
+        &HashSet::new(),
+        &fill_rules(&two_metrics(), NoValue::NotApplicable),
+    );
+    for person in &dropped.people {
+        let missing = &person.pillars[0].metrics[1];
+        assert!(missing.raw.is_none(), "{person:?}");
+        assert!(missing.share.is_none(), "{person:?}");
+        assert_eq!(person.pillars[0].metrics[0].share, Some(100.0));
     }
 }
 
@@ -592,6 +740,23 @@ fn an_empty_pillar_scores_0_and_keeps_its_weight() {
         ada.pillars[0].points + ada.pillars[1].points,
         ada.score.unwrap_or(0)
     );
+
+    let dropped = must_score(
+        &formula,
+        &now,
+        &[],
+        &HashSet::new(),
+        &fill_rules(&formula, NoValue::NotApplicable),
+    );
+    let Some(ada) = dropped.people.iter().find(|person| person.id == "ada") else {
+        panic!("ada is scored");
+    };
+    assert!(!ada.pillars[1].applicable, "{ada:?}");
+    assert!(ada.pillars[1].share.is_none());
+    assert_eq!(ada.pillars[1].points, 0);
+    assert!(ada.pillars[1].band.is_none());
+    assert_eq!(ada.pillars[0].share, Some(100.0));
+    assert_eq!(ada.score, Some(25));
 }
 
 #[test]
@@ -604,40 +769,74 @@ fn a_person_with_no_values_scores_0_under_the_default_formula() {
         person("one", &[(&first, 5.0)]),
         person("two", &[(&first, 5.0), (&second, 5.0)]),
     ];
-    let report = score(&formula, &now, &[], &HashSet::new());
+    let report = must_score(
+        &formula,
+        &now,
+        &[],
+        &HashSet::new(),
+        &default_rules(&formula),
+    );
 
     assert_eq!(report.scored, 3);
-    assert_eq!(score_of(&report, "none"), 0);
-    assert!(score_of(&report, "one") > 0);
+    assert!(!report.people.iter().any(|person| person.no_data));
+    let none = report.people.iter().find(|person| person.id == "none");
+    let Some(none) = none else {
+        panic!("none is scored");
+    };
+    let stale = none
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.metrics)
+        .find(|metric| metric.label == "Stale in progress");
+    let Some(stale) = stale else {
+        panic!("stale is on the report: {none:?}");
+    };
+    assert_eq!(stale.raw, Some(0.0));
+    assert_eq!(stale.percentile.to_bits(), 50.0_f64.to_bits());
+    assert_eq!(none.score, Some(17), "{none:?}");
+    assert!(score_of(&report, "one") > 17);
     assert!(score_of(&report, "two") > 0);
-    assert!(report.people.iter().all(|person| person.scored));
 }
 
 #[test]
 fn a_missing_value_is_not_a_real_zero() {
     for better in [Better::More, Better::Less] {
+        let formula = one_metric(better);
         let now = vec![
             person("zero", &[(METRIC_A, 0.0)]),
             person("gap", &[]),
             person("high", &[(METRIC_A, 10.0)]),
         ];
-        let report = score(&one_metric(better), &now, &[], &HashSet::new());
-        let row = |id: &str| {
+        let same = score(&formula, &now, &[], &HashSet::new());
+        let find = |report: &super::calculate::Report, id: &str| {
             report
                 .people
                 .iter()
-                .find(|person| person.id == id)
+                .position(|person| person.id == id)
                 .unwrap_or_else(|| panic!("{id} for {better:?}"))
         };
-        let zero = row("zero");
-        let gap = row("gap");
-        assert_eq!(zero.pillars[0].metrics[0].raw, Some(0.0), "{better:?}");
-        assert!(gap.pillars[0].metrics[0].raw.is_none(), "{better:?}");
-        assert_ne!(
+        let zero = &same.people[find(&same, "zero")];
+        let gap = &same.people[find(&same, "gap")];
+        assert_eq!(gap.pillars[0].metrics[0].raw, Some(0.0), "{better:?}");
+        assert_eq!(
             zero.pillars[0].metrics[0].percentile.to_bits(),
             gap.pillars[0].metrics[0].percentile.to_bits(),
             "{better:?}"
         );
+
+        let distinct = must_score(
+            &formula,
+            &now,
+            &[],
+            &HashSet::new(),
+            &fill_rules(&formula, NoValue::NotApplicable),
+        );
+        let zero = &distinct.people[find(&distinct, "zero")];
+        let gap = &distinct.people[find(&distinct, "gap")];
+        assert_eq!(zero.pillars[0].metrics[0].raw, Some(0.0), "{better:?}");
+        assert!(gap.pillars[0].metrics[0].raw.is_none(), "{better:?}");
+        assert!(gap.pillars[0].metrics[0].share.is_none(), "{better:?}");
+        assert!(zero.pillars[0].metrics[0].applicable, "{better:?}");
         assert_ne!(zero.score, gap.score, "{better:?}");
     }
 }
@@ -649,7 +848,14 @@ fn the_median_ignores_people_with_no_value() {
         person("gap", &[]),
         person("cam", &[(METRIC_A, 5.0)]),
     ];
-    let report = score(&one_metric(Better::More), &now, &[], &HashSet::new());
+    let formula = one_metric(Better::More);
+    let report = must_score(
+        &formula,
+        &now,
+        &[],
+        &HashSet::new(),
+        &fill_rules(&formula, NoValue::NotApplicable),
+    );
     let gap = report.people.iter().find(|person| person.id == "gap");
     let Some(gap) = gap else {
         panic!("gap is scored");
@@ -871,29 +1077,57 @@ fn a_hidden_peer_hides_both_change_parts() {
 }
 
 #[test]
-fn a_hidden_value_does_not_set_the_visible_median() {
+fn a_viewer_sees_the_metric_median_of_the_whole_role() {
     let formula = one_metric(Better::More);
     let now = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
         person("hidden", &[(METRIC_A, 10.0)]),
-        person("ada", &[]),
+        person("other", &[(METRIC_A, 20.0)]),
         person("bea", &[]),
     ];
-    let report = score(&formula, &now, &[], &HashSet::new());
-    let stored = report
-        .people
-        .iter()
-        .find(|person| person.id == "ada")
-        .and_then(|person| person.pillars[0].metrics[0].median);
-    assert_eq!(stored.map(f64::to_bits), Some(10.0_f64.to_bits()));
+    let report = must_score(
+        &formula,
+        &now,
+        &[],
+        &HashSet::new(),
+        &fill_rules(&formula, NoValue::NotApplicable),
+    );
 
     let visible = ["ada".to_owned(), "bea".to_owned()].into_iter().collect();
     let viewed = view_for(&report, &visible);
-    let median = viewed
-        .people
-        .iter()
-        .find(|person| person.id == "ada")
-        .and_then(|person| person.pillars[0].metrics[0].median);
-    assert!(median.is_none(), "{median:?}");
+
+    for id in ["ada", "bea"] {
+        let median = viewed
+            .people
+            .iter()
+            .find(|person| person.id == id)
+            .and_then(|person| person.pillars[0].metrics[0].median);
+        assert_eq!(
+            median.map(f64::to_bits),
+            Some(10.0_f64.to_bits()),
+            "{id} sees {median:?}"
+        );
+    }
+}
+
+#[test]
+fn a_viewer_sees_the_score_median_and_count_of_the_whole_role() {
+    let formula = one_metric(Better::More);
+    let now = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 2.0)]),
+        person("hidden", &[(METRIC_A, 3.0)]),
+        person("other", &[(METRIC_A, 4.0)]),
+        person("last", &[(METRIC_A, 5.0)]),
+    ];
+    let report = score(&formula, &now, &[], &HashSet::new());
+
+    let visible = ["ada".to_owned(), "bea".to_owned()].into_iter().collect();
+    let viewed = view_for(&report, &visible);
+
+    assert_eq!(viewed.people.len(), 2, "{viewed:?}");
+    assert_eq!(viewed.scored, 5, "{viewed:?}");
+    assert_eq!(viewed.median, Some(50), "{viewed:?}");
 }
 
 #[test]
@@ -1347,6 +1581,7 @@ fn run_of(
         .filter_map(|role| role.formula.as_ref().map(|formula| (role.id, formula)))
         .collect();
     let by_role = assemble_by_role(&formulas, roster, values);
+    let resolved = stated_by_role(roles);
 
     let Ok(planned) = prepare_run(&RunBuild {
         from: day(2026, 6, 1),
@@ -1362,6 +1597,7 @@ fn run_of(
         existing,
         on: day(2026, 7, 1),
         run_published: false,
+        rules: &resolved,
     }) else {
         panic!("the rule is valid");
     };
@@ -1431,6 +1667,7 @@ fn run_with(
             name: person.name.clone(),
         })
         .collect();
+    let resolved = stated_by_role(&roles);
 
     let Ok(planned) = prepare_run(&RunBuild {
         from: day(2026, 6, 1),
@@ -1446,6 +1683,7 @@ fn run_with(
         existing,
         on: day(2026, 7, 1),
         run_published,
+        rules: &resolved,
     }) else {
         panic!("the rule is valid");
     };
@@ -1479,3 +1717,6 @@ fn additional_row(person: &str, role: Uuid) -> PersonRole {
         valid_to: None,
     }
 }
+
+#[path = "no_value_tests.rs"]
+mod no_value_tests;

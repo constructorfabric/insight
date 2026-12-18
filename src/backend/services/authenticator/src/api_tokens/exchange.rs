@@ -16,11 +16,16 @@ use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, X_GATEWAY_TENANT, build_response, cache_control_for};
 use crate::config::{AuthenticatorConfig, IdpConfig};
+use crate::host_binding::HostTenant;
 use crate::identity::PersonResolver;
 use crate::jwt::{GatewayClaims, KeyStore};
-use crate::mcp_oauth::{McpAccess, McpResource, mcp_access_claims, personal_token_resource};
+use crate::mcp_oauth::{
+    McpAccess, McpResource, mcp_access_claims, origin_for_host, personal_token_resource,
+};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+// INVARIANT: a revoked token stops working within this many seconds; the UI and the docs state the same delay.
+pub(crate) const GRANT_CACHE_MAX_AGE_SECS: u64 = 5;
 const SQL_API_ROLE: &str = "sql_api";
 const SUB_TYPE: &str = "api_token";
 
@@ -78,6 +83,8 @@ pub(crate) struct ExchangeEnv<'a> {
     pub(crate) resolver: &'a dyn PersonResolver,
     pub(crate) audit: &'a Emitter,
     pub(crate) correlation_id: &'a str,
+    pub(crate) request_host: &'a str,
+    pub(crate) host_tenant: HostTenant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +132,9 @@ pub(crate) async fn respond(
                     cache_control_for(
                         exchanged.exp,
                         seconds(now),
-                        env.cfg.authz_cache_max_age_seconds,
+                        env.cfg
+                            .authz_cache_max_age_seconds
+                            .min(GRANT_CACHE_MAX_AGE_SECS),
                     ),
                 ),
             ],
@@ -160,6 +169,17 @@ async fn exchange(
         now,
     )
     .await?;
+    if let Err(denial) = env.host_tenant.admits(&holder.tenant_id.to_string()) {
+        tracing::warn!(
+            target: "audit",
+            event = "api_token_denied_other_host",
+            reason = denial.reason(),
+            token_id = %holder.token_id,
+            tenant_id = %holder.tenant_id,
+            "API token refused: the request Host does not belong to the tenant of the token."
+        );
+        return Err(Refusal::Unauthenticated);
+    }
     if !holder.scopes.holds(asked.scope) {
         tracing::info!(
             token_id = %holder.token_id,
@@ -169,7 +189,7 @@ async fn exchange(
         return Err(Refusal::MissingScope);
     }
 
-    let claims = claims_for(env.cfg, &holder, asked.audience, seconds(now))?;
+    let claims = claims_for(env, &holder, asked.audience, seconds(now))?;
     let exp = claims.exp;
     let tenant_id = claims.tenant_id;
     let jwt = env.keystore.sign(&claims).map_err(|error| {
@@ -218,11 +238,12 @@ fn mcp_token_audit(
 }
 
 fn claims_for(
-    cfg: &AuthenticatorConfig,
+    env: &ExchangeEnv<'_>,
     holder: &TokenHolder,
     audience: Audience,
     iat: u64,
 ) -> Result<GatewayClaims, Refusal> {
+    let cfg = env.cfg;
     let expires_at = seconds(holder.expires_at);
     let Audience::Mcp(resource) = audience else {
         return Ok(GatewayClaims {
@@ -248,10 +269,13 @@ fn claims_for(
         );
         return Err(Refusal::Unavailable);
     }
-    let origin = cfg.mcp_oauth.public_url.trim_end_matches('/');
+    let issuer = cfg.mcp_oauth.public_url.trim_end_matches('/');
+    let Some(origin) = origin_for_host(&cfg.mcp_oauth.public_url, env.request_host) else {
+        return Err(Refusal::Unauthenticated);
+    };
     let person_id = holder.person_id.to_string();
     let sid = holder.token_id.to_string();
-    let url = resource.url(origin);
+    let url = resource.url(&origin);
     let scope = mcp_scope(resource, holder);
     let access = McpAccess {
         person_id: &person_id,
@@ -263,7 +287,7 @@ fn claims_for(
     };
     mcp_access_claims(
         &access,
-        origin,
+        issuer,
         cfg.mcp_oauth.access_token_ttl_seconds,
         iat,
         expires_at,

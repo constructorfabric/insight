@@ -10,6 +10,10 @@ Each provider stamps its upstream ID as `idp_sub` and its own alias as
 The browser flow has no password form, and each provider is reachable: a realm
 with one provider redirects to it, a realm with more shows their buttons on the
 login page of the insight theme.
+
+A realm with a local login (`attributes.insightLocalLogin`, test stands only)
+keeps the stock password form. Each of its users carries the realm tenant as
+the `tenant_id` attribute. A realm without it has no users.
 """
 
 import re
@@ -23,6 +27,11 @@ REDIRECTOR = "identity-provider-redirector"
 # INVARIANT: renders login.ftl, where the insight theme draws no form.
 PAGE = "auth-username-password-form"
 FIRST_SIGN_IN_STEPS = ("idp-create-user-if-unique", "idp-auto-link")
+LOCAL_LOGIN = "insightLocalLogin"
+
+
+def _has_local_login(realm: dict) -> bool:
+    return (realm.get("attributes") or {}).get(LOCAL_LOGIN) == "true"
 
 
 def _writes_tenant(mapper: dict) -> bool:
@@ -92,11 +101,24 @@ def realm_violations(realm: dict) -> list[str]:
         if (group.get("attributes") or {}).get(TENANT_ATTRIBUTE):
             problems.append(f"group '{group.get('name')}': carries a tenant_id attribute")
 
+    problems += _user_violations(realm, tenant)
     problems += _browser_flow_violations(realm, aliases)
     problems += _first_sign_in_violations(realm)
     for client in realm.get("clients") or []:
         if client.get("authenticationFlowBindingOverrides"):
             problems.append(f"client '{client.get('clientId')}': binds its own flow instead of the realm browser flow")
+    return problems
+
+
+def _user_violations(realm: dict, tenant: str | None) -> list[str]:
+    users = realm.get("users") or []
+    if users and not _has_local_login(realm):
+        return [f"realm lists {len(users)} users but has no local login"]
+    problems = []
+    for user in users:
+        pinned = (user.get("attributes") or {}).get(TENANT_ATTRIBUTE)
+        if tenant is not None and pinned != [tenant]:
+            problems.append(f"user '{user.get('username')}': tenant_id {pinned!r}, the realm tenant is {tenant!r}")
     return problems
 
 
@@ -135,8 +157,11 @@ def _browser_flow_violations(realm: dict, aliases: set[str]) -> list[str]:
         problems.append(f"browser flow {name!r}: each step must be ALTERNATIVE")
     if [s for s in steps if s not in (COOKIE, REDIRECTOR, PAGE)]:
         problems.append(f"browser flow {name!r}: steps {steps}, allowed are {COOKIE}, {REDIRECTOR}, {PAGE}")
-    if PAGE in steps and realm.get("loginTheme") != LOGIN_THEME:
+    local_login = _has_local_login(realm)
+    if PAGE in steps and not local_login and realm.get("loginTheme") != LOGIN_THEME:
         problems.append(f"browser flow {name!r}: {PAGE} without the {LOGIN_THEME} theme shows a password form")
+    if local_login and PAGE not in steps:
+        problems.append(f"browser flow {name!r}: the realm has a local login but no {PAGE}")
 
     for idp in realm.get("identityProviders") or []:
         if idp.get("hideOnLogin"):
@@ -154,6 +179,8 @@ def _browser_flow_violations(realm: dict, aliases: set[str]) -> list[str]:
             problems.append(f"browser flow {name!r}: redirects to {default!r}, not a provider of the realm")
         if len(aliases) > 1:
             problems.append(f"browser flow {name!r}: redirects to {default!r}, the other providers are not reachable")
+        if local_login:
+            problems.append(f"browser flow {name!r}: redirects to {default!r}, the password form is not reachable")
     if not defaults and PAGE not in steps:
         problems.append(f"browser flow {name!r}: no redirect and no login page, so no provider is reachable")
     return problems

@@ -183,12 +183,10 @@ cp environments/local/values.yaml.template environments/local/values.yaml
 # Edit:
 #   authenticator.oidc.defaultTenantId: <UUID>  # the install's tenant; external DBs: the seeded one
 #   keycloak.deploy: true                    # the identity broker; required
-#   authenticator.oidc.issuerUrl: <broker realm URL>
 #   <l2>.host / <l2>.port                    # only when <l2>.deploy=false
-# The `__INGRESS_LB_IP__` placeholders (authenticator.oidc.issuerUrl,
-# keycloak.hostname) are filled after bootstrap by
+# The `__INGRESS_LB_IP__` placeholder (authenticator.hostAliases) is filled after bootstrap by
 # `make resolve-local-ingress ENV=local` (also part of `make deploy ENV=local`).
-# If the Envoy data-plane Service has no LoadBalancer address, replace them
+# If the Envoy data-plane Service has no LoadBalancer address, replace it
 # by hand in environments/local/values.yaml with a reachable ingress address.
 
 # 3. Cleartext secret store (read by `make seal`, never committed).
@@ -477,19 +475,21 @@ authenticator refuses them. Register the provider in the broker realm instead:
   keeps the default: the bundled Keycloak realm at
   `http://<host-ip>:8085/kc/realms/insight`.
 
-> **redirect/issuer: local uses `localhost`, remote needs a real host.** On local
-> k8s `issuerUrl` is the ingress LB IP (e.g. `http://192.168.139.2/kc/realms/insight`)
-> because it must be reachable by the browser **and** the in-cluster authenticator
-> pod (`localhost` inside the pod is the pod). But `redirectUri` is
-> `http://localhost/auth/callback`: it's where the `__Host-sid` cookie is set, and
-> that cookie needs a *secure context* — `http://localhost` qualifies (OrbStack
-> binds the ingress to `localhost:80`), a plain-HTTP IP does not. This is
-> **single-machine only**: on a *remote* cluster (deploy over a kube-context) your
-> browser's `localhost` is your laptop, not the ingress, so it won't work. Remote /
-> shared envs give the ingress a real DNS host + TLS (cert-manager) and set **both**
-> `issuerUrl` and `redirectUri` to that `https://…` host — over HTTPS `__Host-`
-> cookies work on any hostname, so no `localhost` hack — as the `dev` / `virtuozzo`
-> overlays do. To poke a remote cluster quickly: `kubectl port-forward
+> **Local k8s uses the host `insight.localhost`.** The one tenant of
+> `environments/local/values.yaml.template` has the host `insight.localhost`,
+> and `keycloak.hostname` is `http://insight.localhost/kc`. Thus the issuer is
+> `http://insight.localhost/kc/realms/insight` and the callback is
+> `http://insight.localhost/auth/callback`. The `__Host-sid` cookie needs a
+> *secure context*. A browser treats `*.localhost` as one and resolves it to
+> the loopback address (OrbStack binds the ingress to `localhost:80`). The
+> authenticator pod resolves `insight.localhost` to the ingress LoadBalancer
+> IP through `authenticator.hostAliases`. The roster personas sign in with the realm password form:
+> `make deploy ENV=local` writes them (`make local-login-values`), and their
+> password is `INSIGHT_SEED_PERSONA_PASSWORD` (sandbox default `insight-dev`).
+> This is **single-machine only**: on a *remote* cluster, your browser's
+> `localhost` is your laptop, not the ingress. Remote and shared envs give each
+> tenant a real DNS host with TLS (cert-manager), as the `dev` / `virtuozzo`
+> overlays do. To examine a remote cluster quickly, run `kubectl port-forward
 > svc/insight-gateway 8080:80` and use `http://localhost:8080`.
 
 Keycloak is the issuer in every environment.
