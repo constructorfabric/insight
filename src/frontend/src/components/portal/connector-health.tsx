@@ -213,8 +213,7 @@ export function ConnectorHealthPane() {
                   if (entry && row.instance)
                     setDialog({ kind: "form", entry, instance: row.instance });
                 };
-                // WORKAROUND: the service does not say why a row fails, so a failing row without sync_now counts as a settings problem.
-                const fixable =
+                const editInsteadOfSync =
                   row.status?.state === "failing" &&
                   row.actions?.includes("sync_now") !== true &&
                   canEdit(row, entry);
@@ -298,7 +297,7 @@ export function ConnectorHealthPane() {
                       onClick={(event) => event.stopPropagation()}
                     >
                       <div className="flex items-center justify-end gap-1">
-                        {fixable ? (
+                        {editInsteadOfSync ? (
                           <Button
                             type="button"
                             size="sm"

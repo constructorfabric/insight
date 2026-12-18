@@ -96,7 +96,6 @@ export function useRemoveConnectorInstance() {
   return useMutation({
     mutationFn: deleteConnectorInstance,
     onSuccess: async (_, removed) => {
-      // INVARIANT: the health rows refresh first, so a removed connector never shows as a health-only row.
       await client.invalidateQueries({ queryKey: HEALTH_KEY });
       client.setQueryData<ConnectorInstance[]>(key, (list) =>
         list?.filter((row) => !sameInstance(row, removed))
