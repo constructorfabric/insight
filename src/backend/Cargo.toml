@@ -106,7 +106,7 @@ toolkit-auth = { package = "cf-gears-toolkit-auth", version = "=0.8.4" }
 toolkit-security = { package = "cf-gears-toolkit-security", version = "=0.12.1", features = ["jwt"] }
 toolkit-canonical-errors = { package = "cf-gears-toolkit-canonical-errors", version = "=0.10.0", features = ["axum", "sea-orm"] }
 toolkit-odata = { package = "cf-gears-toolkit-odata", version = "=0.10.2", features = ["with-utoipa"] }
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 sha2 = "0.11"
 
 authn-resolver-sdk = { package = "cf-gears-authn-resolver-sdk", version = "0.3.41" }
