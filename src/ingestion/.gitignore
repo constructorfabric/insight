@@ -1,6 +1,7 @@
 connections/*.yaml
 !connections/*.yaml.example
 
+# Generated schemas and catalogs (can be regenerated)
 connectors/**/schemas/
 # A CDK connector's schemas/ is not generated: the source package reads it at
 # discover time, so it has to ship with the code.

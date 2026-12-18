@@ -476,10 +476,12 @@ definitions:
   # issue back into the timeline's partition set, and its status history is lost
   # for good rather than late. This parent is the board-side way back in.
   #
-  # The server-side `items(query:)` filter is skipped — its index can disagree
-  # with the card's own `updatedAt`, and a card it drops would never be walked —
-  # so the whole board is read and the cut is made client-side on the field the
-  # record carries.
+  # Deliberately not the `project_items` stream. That one sweeps board
+  # membership in full, and re-walking every card's timeline every sync is the
+  # cost `incremental_dependency` exists to avoid. The server-side `items(query:)`
+  # filter is skipped too — its index can disagree with the card's own
+  # `updatedAt`, and a card it drops would never be walked — so the whole board
+  # is read and the cut is made client-side on the field the record carries.
   project_card_issues_parent: &project_card_issues_parent
     type: DeclarativeStream
     name: project_card_issues

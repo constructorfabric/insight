@@ -47,6 +47,8 @@ elif ! grep -q "snippets/security-headers\.conf" "$CONF"; then
 else
   # Insert immediately after the first `include …/security-headers.conf`
   # line (the one inside the server block, before any location blocks).
+  # awk touches only the first occurrence; a multi-line `sed -i` insert is not
+  # portable across busybox and GNU sed.
   awk '
     /snippets\/security-headers\.conf/ && !done {
       print

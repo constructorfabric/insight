@@ -72,6 +72,8 @@ if [[ ! -t 0 ]]; then
   exit 1
 fi
 
+# IO helpers — lifted verbatim from dev-compose.sh so behavior matches.
+
 # ask <prompt> <default> — print prompt, read one line, echo answer (or
 # default on empty input). Prompts go to stderr so the captured stdout
 # stays clean.

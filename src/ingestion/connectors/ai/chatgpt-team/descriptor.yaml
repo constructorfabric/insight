@@ -1,8 +1,9 @@
 name: chatgpt-team
 title: "ChatGPT Team"
 # Strict semver per ADR-0015.
-# An instance whose first run of the envelope stream fails has no table for
-# the gate to read, and its dbt step fails until that stream succeeds once.
+# If the first run of chatgpt_team_codex_user_daily_org fails, the completeness
+# gate in chatgpt_team__ai_dev_usage has no table to read, and the dbt step
+# fails until that stream succeeds once.
 version: "3.7.1"
 # Daily at 04:00 UTC — off-peak. The customer's proxy runs a single browser
 # instance, so we avoid scheduling chatgpt-team next to anything else that
