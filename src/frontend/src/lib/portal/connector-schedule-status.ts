@@ -2,13 +2,25 @@ import i18n from "@/i18n";
 
 import { Check, Clock, Minus } from "lucide-react";
 import type {
+  InstanceStatus,
   SchedulePendingReason,
   ScheduleStatus,
 } from "@/api/connector-health-client";
 
+export function awaitsCheck(
+  status: ScheduleStatus | null | undefined,
+  instance: InstanceStatus | null | undefined
+): boolean {
+  return (
+    status === "paused" &&
+    (instance?.state === "checking" || instance?.state === "failing")
+  );
+}
+
 export function scheduleStatusView(
   status: ScheduleStatus | null | undefined,
-  reason?: SchedulePendingReason | null
+  reason?: SchedulePendingReason | null,
+  instance?: InstanceStatus | null
 ) {
   const label =
     status === "pending"
@@ -20,7 +32,9 @@ export function scheduleStatusView(
         : status === "inherited"
           ? i18n.t("connectors.schedule.status.default")
           : status === "paused"
-            ? i18n.t("connectors.schedule.status.paused")
+            ? awaitsCheck(status, instance)
+              ? i18n.t("connectors.schedule.status.awaiting_check")
+              : i18n.t("connectors.schedule.status.paused")
             : status === undefined
               ? i18n.t("connectors.schedule.status.not_loaded")
               : i18n.t("connectors.schedule.status.unavailable");

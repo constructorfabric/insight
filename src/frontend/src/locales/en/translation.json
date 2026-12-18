@@ -1229,6 +1229,7 @@
         "applied": "Set by admin",
         "default": "Default",
         "paused": "Paused",
+        "awaiting_check": "Waiting for the check",
         "unavailable": "Can't read",
         "not_loaded": "Not loaded"
       },
@@ -1283,6 +1284,7 @@
       "not_loaded": "The schedule has not been loaded yet.",
       "details_loading": "{{label}}. Schedule details are loading.",
       "paused_detail": "The sync job is paused. No sync runs are scheduled.",
+      "awaiting_check_detail": "Syncs start after the connection check passes.",
       "request_author": "Saved by {{person}} {{time}}.",
       "live_unrecorded": "The live schedule has not been recorded yet.",
       "live_unreadable": "The live sync job cannot be read.",

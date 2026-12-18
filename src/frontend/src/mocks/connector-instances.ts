@@ -35,6 +35,7 @@ interface Stored {
   secrets: Record<string, string>;
   check: Check;
   provisioned: boolean;
+  unapplied: boolean;
   operatorPause: boolean;
   changedByOtherAdmin?: Record<string, JsonValue>;
 }
@@ -46,6 +47,7 @@ export interface MockConnection {
   cron: string;
   status: InstanceStatus;
   actions: ConnectorAction[];
+  unapplied: boolean;
 }
 
 type Violation = { field: string; description: string };
@@ -197,7 +199,11 @@ function seed(): Stored[] {
     updated_at: at,
     ...rest,
   });
-  const working = { check: { kind: "passed" }, provisioned: true } as const;
+  const working = {
+    check: { kind: "passed" },
+    provisioned: true,
+    unapplied: false,
+  } as const;
   return [
     {
       ...working,
@@ -305,6 +311,7 @@ export function createConnectorInstanceMocks(
     stored.check = refused
       ? { kind: "failed", reason: `${title} refused the credentials.` }
       : { kind: "passed" };
+    stored.unapplied = refused && stored.provisioned;
     if (!refused) stored.provisioned = true;
   }
 
@@ -316,7 +323,11 @@ export function createConnectorInstanceMocks(
     if (stored.operatorPause) return { state: "paused", cause: "operator" };
     if (adminPaused(connector, stored.instance.source_id))
       return { state: "paused", cause: "admin" };
-    const sync = lastSync(connector, stored.instance.source_id, createdAt(stored));
+    const sync = lastSync(
+      connector,
+      stored.instance.source_id,
+      createdAt(stored)
+    );
     if (sync === "failed") return { state: "failing", reason: SYNC_FAILED };
     return { state: "working" };
   }
@@ -358,6 +369,7 @@ export function createConnectorInstanceMocks(
           cron: entryOf(stored.instance.connector)?.schedule[0] ?? "0 3 * * *",
           status: statusOf(stored, connector),
           actions: actionsOf(stored, connector),
+          unapplied: stored.unapplied,
         })
       )
     );
@@ -380,10 +392,13 @@ export function createConnectorInstanceMocks(
       updated_at: now.toISOString(),
     };
     stored.check = { kind: "checking", dueAt: now.getTime() + CHECK_MS };
-    return HttpResponse.json(view(stored), {
-      status,
-      headers: { ETag: `"${stored.instance.revision}"` },
-    });
+    return HttpResponse.json(
+      { ...view(stored), actions: [] },
+      {
+        status,
+        headers: { ETag: `"${stored.instance.revision}"` },
+      }
+    );
   }
 
   function writable(request: Request, params: Record<string, unknown>) {
@@ -484,6 +499,7 @@ export function createConnectorInstanceMocks(
         secrets,
         check: { kind: "checking", dueAt: 0 },
         provisioned: false,
+        unapplied: false,
         operatorPause: false,
       };
       store.set(key(entry.name, sourceId), stored);

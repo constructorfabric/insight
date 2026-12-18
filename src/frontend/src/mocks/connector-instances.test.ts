@@ -284,6 +284,27 @@ describe("connector instance mocks", () => {
     });
   });
 
+  it("answer a change with no actions, and hold the sync job of a working instance whose change fails its check", async () => {
+    const corp = (await listConnectorInstances()).find(
+      (i) => i.display_name === "Example Corp"
+    );
+    if (!corp) throw new Error("no instance");
+
+    const changed = await patchConnectorInstance(corp, {
+      fields: { github_token: "bad-token" },
+    });
+    expect(changed.actions).toEqual([]);
+
+    mocks.finishChecks();
+    expect(
+      mocks.connections().find((c) => c.sourceId === corp.source_id)
+    ).toMatchObject({
+      status: { state: "failing", reason: "GitHub refused the credentials." },
+      actions: ["pause"],
+      unapplied: true,
+    });
+  });
+
   it("remove an instance", async () => {
     const [instance] = await listConnectorInstances();
     if (!instance) throw new Error("no instance");

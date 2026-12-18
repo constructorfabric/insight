@@ -23,7 +23,8 @@ export function ConnectorScheduleHeader({
   const person = useConnectorScheduleAuthor(schedule?.requested?.updated_by);
   const { label, Icon, variant, iconClass } = scheduleStatusView(
     paused ? "paused" : schedule?.status,
-    schedule?.pending_reason
+    schedule?.pending_reason,
+    schedule?.instance_status
   );
   return (
     <header className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">

@@ -5,7 +5,10 @@ import type {
 } from "@/api/connector-health-client";
 import { ConnectorScheduleTooltip } from "@/components/portal/connector-schedule-tooltip";
 import { scheduleTooltip } from "@/lib/portal/connector-schedule-tooltip";
-import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
+import {
+  awaitsCheck,
+  scheduleStatusView,
+} from "@/lib/portal/connector-schedule-status";
 import { useConnectorSchedule } from "@/queries/connector-health";
 import { useConnectorScheduleAuthor } from "@/queries/connector-schedule-author";
 
@@ -55,7 +58,11 @@ function RequestStatus({
     currentStatus != null
   )
     return null;
-  if (currentStatus === "paused" && row.status?.state === "paused") return null;
+  if (
+    currentStatus === "paused" &&
+    (row.status?.state === "paused" || awaitsCheck(currentStatus, row.status))
+  )
+    return null;
   const { label, Icon, tone, iconClass } = scheduleStatusView(
     currentStatus,
     schedule?.pending_reason

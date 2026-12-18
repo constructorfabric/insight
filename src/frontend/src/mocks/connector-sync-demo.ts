@@ -147,7 +147,8 @@ export function createConnectorSyncDemo(
   }
 
   function summaryRow(connection: MockConnection, now: number) {
-    const { connector, sourceId, cron, status, actions } = connection;
+    const { connector, sourceId, cron, status, actions, unapplied } =
+      connection;
     const history = historyOf(connection).map((run) => view(run, now));
     const manual = schedules.read(connector, sourceId).suspension.manual;
     return {
@@ -156,7 +157,7 @@ export function createConnectorSyncDemo(
       source_id: sourceId,
       configured: true,
       ...schedules.summary(connector, sourceId, {
-        suspended: manual,
+        suspended: manual || unapplied,
         crons: [cron],
         timezone: "UTC",
         origin: "descriptor",

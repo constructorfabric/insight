@@ -520,9 +520,17 @@ describe("adding and changing a connector", () => {
       }),
     ]);
     expect(toastsOf(toast, "success")).toEqual([]);
+    const created = await rowOf(/GitHub\s*Example Lab/);
+    expect(within(created).getByText("Checking")).toBeInTheDocument();
     expect(
-      within(await rowOf(/GitHub\s*Example Lab/)).getByText("Checking")
-    ).toBeInTheDocument();
+      within(created).queryByRole("button", { name: "Sync now" })
+    ).toBeNull();
+    expect(
+      within(await menuOf(user, /GitHub\s*Example Lab/))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent)
+    ).toEqual(["Edit", "Remove"]);
+    await user.keyboard("{Escape}");
 
     await settleChecks();
     await waitFor(async () =>
@@ -594,6 +602,40 @@ describe("adding and changing a connector", () => {
     await waitFor(async () =>
       expect(within(await rowOf(row)).getByText("Working")).toBeInTheDocument()
     );
+  });
+
+  it("shows a failed change as Failing, not Paused, and offers Pause, not Resume", async () => {
+    const user = fakeTimers();
+    renderPage();
+    const row = /GitHub\s*Example Corp/;
+    const form = await openForm(user, row, "GitHub · Example Corp");
+    await user.click(within(form).getByRole("button", { name: "Replace" }));
+    await user.type(within(form).getByLabelText(/GitHub Token/), "bad-token");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await settleChecks();
+
+    await waitFor(async () =>
+      expect(within(await rowOf(row)).getByText("Failing")).toBeInTheDocument()
+    );
+    await waitFor(async () =>
+      expect(
+        within(await rowOf(row)).getAllByRole("cell")[2]
+      ).toHaveTextContent(/^—$/)
+    );
+    expect(await rowOf(row)).not.toHaveTextContent("Paused");
+    expect((await rowOf(row)).querySelector('[title="Paused"]')).toBeNull();
+    expect(
+      within(await menuOf(user, row))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent)
+    ).toEqual(["Edit", "Pause schedule", "Remove"]);
+    await user.keyboard("{Escape}");
+
+    await user.click(await rowOf(row));
+    expect(await screen.findByText("Waiting for the check")).toBeVisible();
+    expect(
+      document.querySelector("[data-slot=connector-schedule-pane]")
+    ).not.toHaveTextContent(/Paused|Resume/);
   });
 
   it("offers Edit in place of Sync now on a row that fails and cannot sync", async () => {
@@ -715,9 +757,9 @@ describe("adding and changing a connector", () => {
     const name = within(form).getByLabelText(/^Name/);
     await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
     expect(name).toHaveAccessibleDescription(/^Enter/);
-    expect(within(form).getByLabelText(/GitHub Token/)).toHaveAccessibleDescription(
-      /Enter/
-    );
+    expect(
+      within(form).getByLabelText(/GitHub Token/)
+    ).toHaveAccessibleDescription(/Enter/);
   });
 
   it("says that a removal failed, not a save", async () => {
@@ -780,7 +822,10 @@ describe("adding and changing a connector", () => {
 
     for (const [control, sentence] of [
       [within(form).getByLabelText(/^Name/), "Enter a value for Name."],
-      [within(form).getByLabelText(/GitHub Token/), "Enter a value for GitHub Token."],
+      [
+        within(form).getByLabelText(/GitHub Token/),
+        "Enter a value for GitHub Token.",
+      ],
       [
         within(form).getByRole("group", { name: "Start Date" }),
         "Enter a value for Start Date.",

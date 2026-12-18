@@ -315,7 +315,9 @@ export function createConnectorScheduleMocks(
               observed_at: new Date().toISOString(),
             }
           : null;
-        if (live) state.suspension.manual = live.suspended;
+        if (live && !decide) state.suspension.manual = live.suspended;
+        if (state.status === "paused" && !live?.suspended)
+          state.status = "inherited";
         if (!scenario && live?.origin && live.origin !== "api")
           state.inherited = { crons: live.crons, origin: live.origin };
       }

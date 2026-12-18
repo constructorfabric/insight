@@ -6,7 +6,10 @@ import type {
   ScheduleRequestState,
 } from "@/api/connector-health-client";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
-import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
+import {
+  awaitsCheck,
+  scheduleStatusView,
+} from "@/lib/portal/connector-schedule-status";
 import {
   deploymentScheduleAvailability,
   inheritedScheduleSentence,
@@ -139,7 +142,14 @@ export function scheduleTooltip(
     : [];
   switch (schedule.status) {
     case "paused":
-      return { status: i18n.t("connectors.schedule.paused_detail"), rows: [] };
+      return {
+        status: i18n.t(
+          awaitsCheck(schedule.status, schedule.instance_status)
+            ? "connectors.schedule.awaiting_check_detail"
+            : "connectors.schedule.paused_detail"
+        ),
+        rows: [],
+      };
     case "inherited":
       return {
         status: inherited
