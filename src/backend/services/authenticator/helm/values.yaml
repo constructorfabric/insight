@@ -14,7 +14,7 @@ podAnnotations: {}
 hostAliases: []
 
 image:
-  repository: ghcr.io/hello1101n/insight-authenticator
+  repository: ghcr.io/constructorfabric/insight-authenticator
   tag: "" # MUST be set by the operator. No `:latest` default.
   pullPolicy: IfNotPresent
 

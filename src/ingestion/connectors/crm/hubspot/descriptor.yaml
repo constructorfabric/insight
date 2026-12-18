@@ -28,7 +28,7 @@ images:
     name: source-hubspot-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/hello1101n/source-hubspot-insight:2026.12.15.10.46-1ac040e"
+    image: "ghcr.io/constructorfabric/source-hubspot-insight:2026.12.15.10.46-1ac040e"
 dbt_select: "tag:hubspot+"
 connection:
   namespace: "bronze_hubspot"
