@@ -14,6 +14,10 @@ SECRETS_NAMESPACE = "example-connector-secrets"
 
 KUBECTL = r"""#!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == get && "$2" == namespace ]]; then
+  printf 'namespace/%s\n' "$3"
+  exit 0
+fi
 if [[ "$1" == -n && "$3" == get && "$4" == secret ]]; then
   listing="$SECRETS_DIR/$2.json"
   [[ -f "$listing" ]] || { printf 'Error from server (Forbidden): secrets in %s\n' "$2" >&2; exit 1; }
@@ -46,7 +50,7 @@ def connector_secret(name: str, token: str, tenant: str | None, schedule: str = 
     annotations = {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": "main"}
     if schedule:
         annotations["insight.cyberfabric.com/schedule"] = schedule
-    metadata: dict[str, object] = {"name": name, "annotations": annotations}
+    metadata: dict[str, object] = {"name": name, "annotations": annotations, "resourceVersion": "1"}
     if tenant is not None:
         metadata["labels"] = {TENANT_LABEL: tenant}
     return {"metadata": metadata, "data": {"jira_token": base64.b64encode(token.encode()).decode()}}

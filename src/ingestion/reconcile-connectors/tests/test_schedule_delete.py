@@ -206,6 +206,16 @@ def test_orphan_sweep_failures_reach_the_structured_log_with_the_instance(tmp_pa
     assert result.stderr == ""
 
 
+def test_an_empty_secret_listing_during_a_tenant_pass_deletes_no_schedule(
+    database: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database.fetchall.return_value = [("example", "main")]
+
+    assert sweeper.run(ENV, "") == 1
+    assert not database.execute.called
+    assert capsys.readouterr().err.strip() == sweeper.EMPTY_LISTING
+
+
 @pytest.mark.parametrize("release_failure", ["answer", "exception"])
 def test_release_failure_logs_and_preserves_the_completed_delete_answer(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], release_failure: str

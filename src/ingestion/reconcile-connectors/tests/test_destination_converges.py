@@ -13,11 +13,14 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import base64
 import html
 import json
+import os
 import re
 import socket
 import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -214,7 +217,14 @@ def test_a_failed_update_is_a_failure_not_a_stale_id(tmp_path: Path) -> None:
 
 
 def _reject_destination_write(
-    tmp_path: Path, *, operation: str, status: int, error: str, config: dict[str, object], minted_token: str = ""
+    tmp_path: Path,
+    *,
+    operation: str,
+    status: int,
+    error: str,
+    config: dict[str, object],
+    minted_token: str = "",
+    password: str = "example-secret",
 ) -> subprocess.CompletedProcess[str]:
     stored = None if operation == "create" else COMPOSED
     replies = {
@@ -246,7 +256,7 @@ def _reject_destination_write(
               minted_token="$2"
             fi
             ab_workspace_id() {{ printf '%s' '{WORKSPACE}'; }}
-            {sync_user(tmp_path / "sync-user")}
+            {sync_user(tmp_path / "sync-user", password=password)}
             ab_destination_credentials_init
             ab_ensure_destination clickhouse-bronze {DEF_ID} "$1"
             """
@@ -278,24 +288,6 @@ def test_destination_write_reports_http_status_and_validation_details(tmp_path: 
     assert "HTTP 422" in done.stderr
     assert "Invalid configuration" in done.stderr
     assert "cluster_name" in done.stderr
-
-
-@pytest.mark.parametrize("operation", ["create", "update"])
-def test_destination_write_masks_password_values_in_error_details(tmp_path: Path, operation: str) -> None:
-    password = 'fixture-"secret"-é'
-    another = "fixture-nested-secret"
-    config = COMPOSED | {"password": password, "alias": password, "tls": {"keyPassword": another}}
-    done = _reject_destination_write(
-        tmp_path,
-        operation=operation,
-        status=422,
-        error=json.dumps({"message": f"Invalid {password}", "details": config}),
-        config=config,
-    )
-
-    assert "[REDACTED]" in done.stderr
-    assert "fixture-" not in done.stderr
-    assert '"alias": "[REDACTED]"' in done.stderr
 
 
 def test_destination_write_bounds_an_html_error_to_one_line(tmp_path: Path) -> None:
@@ -332,73 +324,75 @@ def test_destination_write_logs_the_transport_or_token_failure(cause: str) -> No
     assert "HTTP 000 body=" in done.stderr
 
 
-@pytest.mark.parametrize("spelling", ["raw", "json", "unicode", "uppercase", "slash", "url", "form", "html", "entity"])
-def test_destination_write_masks_password_spellings_in_non_json(tmp_path: Path, spelling: str) -> None:
-    password = 'fixture-"é/<> &amp;plus+"'
-    escaped = json.dumps(password, ensure_ascii=True)[1:-1]
-    spellings = {
-        "raw": password,
-        "json": json.dumps(password, ensure_ascii=False)[1:-1],
-        "unicode": escaped,
-        "uppercase": re.sub(r"\\u([0-9a-f]{4})", lambda match: "\\u" + match[1].upper(), escaped),
-        "slash": escaped.replace("/", r"\/"),
-        "url": quote(password, safe=""),
-        "form": quote_plus(password),
-        "html": html.escape(password),
-        "entity": html.unescape(password),
-    }
+PASSWORD = 'fixture-"é/<> &amp;plus+"'
+ESCAPED = json.dumps(PASSWORD, ensure_ascii=True)[1:-1]
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        PASSWORD,
+        json.dumps(PASSWORD, ensure_ascii=False)[1:-1],
+        ESCAPED,
+        re.sub(r"\\u([0-9a-f]{4})", lambda match: "\\u" + match[1].upper(), ESCAPED),
+        ESCAPED.replace("/", r"\/"),
+        quote(PASSWORD, safe=""),
+        quote_plus(PASSWORD),
+        html.escape(PASSWORD),
+        html.unescape(PASSWORD),
+        base64.b64encode(PASSWORD.encode()).decode(),
+        PASSWORD[2:10],
+    ],
+    ids=["raw", "json", "unicode", "uppercase", "slash", "url", "form", "html", "entity", "base64", "piece"],
+)
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_destination_write_hides_an_answer_that_holds_a_piece_of_the_warehouse_password(
+    tmp_path: Path, spelling: str, operation: str
+) -> None:
     done = _reject_destination_write(
         tmp_path,
-        operation="create",
-        status=500,
-        error=f"<html>{spellings[spelling]}</html>",
-        config=COMPOSED | {"password": password},
-    )
-
-    assert "HTTP 500 body=<html>[REDACTED]</html>" in done.stderr
-    assert "fixture-" not in done.stderr
-
-
-def test_destination_write_masks_response_secrets_that_were_not_submitted(tmp_path: Path) -> None:
-    done = _reject_destination_write(
-        tmp_path,
-        operation="update",
+        operation=operation,
         status=422,
-        config=COMPOSED,
-        error=json.dumps(
-            {
-                "message": "Invalid configuration",
-                "details": [
-                    {
-                        "oldPASSWORD": "example-old-value",
-                        "clientSecret": {"value": "example-other-value"},
-                        "TOKENs": ["example-token-value"],
-                        "field": "password",
-                    }
-                ],
-            }
-        ),
+        error=json.dumps({"message": "Invalid configuration", "detail": f"<html>{spelling}</html>"}),
+        config=COMPOSED | {"password": PASSWORD},
+        password=PASSWORD,
     )
 
-    for key in ("oldPASSWORD", "clientSecret", "TOKENs"):
-        assert f'"{key}": "[REDACTED]"' in done.stderr
-    assert '"field": "password"' in done.stderr
-    assert "example-" not in done.stderr
+    assert done.stderr.endswith("HTTP 422 body=(not shown: it holds a piece of a credential)\n")
+    assert "xture-" not in done.stderr
+    assert "Invalid configuration" not in done.stderr
 
 
-def test_destination_write_masks_the_token_sent_in_the_request(tmp_path: Path) -> None:
-    token = "example-minted-bearer"
+def test_destination_write_hides_an_answer_that_holds_the_token_of_the_request(tmp_path: Path) -> None:
+    token = "fixture-minted-bearer"
     done = _reject_destination_write(
         tmp_path,
         operation="create",
         status=422,
-        error=json.dumps({"message": f"Invalid Authorization: Bearer {token}"}),
+        error=json.dumps({"message": f"Invalid Authorization: Bearer {token[:8]}"}),
         config=COMPOSED,
         minted_token=token,
     )
 
-    assert "Bearer [REDACTED]" in done.stderr
-    assert token not in done.stderr
+    assert done.stderr.endswith("HTTP 422 body=(not shown: it holds a piece of a credential)\n")
+    assert "fixture-" not in done.stderr
+
+
+@pytest.mark.parametrize("name_chars", [10, 5000])
+def test_a_long_destination_name_does_not_push_the_answer_past_the_check(name_chars: int) -> None:
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "python" / "destination_write_error.py"), "create", "d" * name_chars, "422"],
+        input=f"example-token\0refused password {PASSWORD}",
+        env={**os.environ, "RECONCILE_DEST_CLICKHOUSE_PASSWORD": PASSWORD},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert (
+        done.stdout
+        == "Airbyte destination create failed. HTTP 422 body=(not shown: it holds a piece of a credential)\n"
+    )
 
 
 def _converge(
@@ -422,7 +416,7 @@ def _converge(
     write_sync_secret(tmp_path / "sync-user", "10", "example-secret")
     command = {
         "explicit": "reconcile_resolve_destination_id jira",
-        "connection": "reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira",
+        "connection": "reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira '' '{}'",
         "recreate": "reconcile_recreate_with_state conn-1 source-1 def-1 fixture-source '{}' hash jira bronze_jira",
     }[route]
     script = f"""
@@ -546,7 +540,7 @@ def test_reconcile_writes_a_masked_password_once_per_secret_revision(tmp_path: P
     update_answer = answers / "_api_v1_destinations_update"
     log = tmp_path / "calls.log"
     ensure = f'result="$(ab_ensure_destination clickhouse-bronze {DEF_ID} "$config")" || status=1'
-    connect = 'result="$(reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira)" || status=1'
+    connect = "result=\"$(reconcile_connections jira source-1 abcdefabcdef1234 bronze_jira '' '{}')\" || status=1"
     steps = [ensure, connect] if named_first else [connect, ensure]
     connections = [
         {

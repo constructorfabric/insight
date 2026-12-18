@@ -24,6 +24,8 @@ spec:
   variables:
     - name: parameters
       expression: object.spec.arguments.parameters
+    - name: template
+      expression: 'object.spec.?workflowTemplateRef.orValue({})'
     - name: stopFields
       expression: '["shutdown", "suspend", "activeDeadlineSeconds"]'
     - name: stopAnnotations
@@ -34,7 +36,7 @@ spec:
       expression: 'object.metadata.?annotations.orValue({})'
   validations:
     - expression: >-
-        request.operation != 'CREATE' ||
+        request.operation != 'CREATE' || variables.template == {'name': 'reconcile-instance'} ||
         (object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments']) &&
          object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'} &&
          object.spec.serviceAccountName == {{ required "cluster.workflowServiceAccount is required" .Values.cluster.workflowServiceAccount | quote }} &&
@@ -43,7 +45,7 @@ spec:
          object.?status.orValue({}) == {})
       message: Connectors may create only the approved ingestion Workflow and service account, without spec or status overrides.
     - expression: >-
-        request.operation != 'CREATE' ||
+        request.operation != 'CREATE' || variables.template == {'name': 'reconcile-instance'} ||
         (size(variables.parameters) <= 10 && variables.parameters.all(p,
           p == {'name': p.name, 'value': p.value} &&
           variables.parameters.exists_one(candidate, candidate.name == p.name) &&
@@ -56,6 +58,19 @@ spec:
            p.name == 'identity_pod_patch' && p.value.matches(r'{{ printf `^(\{\}|\{"containers":\[\{"name":"main"%s\}\]\})$` $resources }}'))
         ))
       message: Connectors may supply only approved ingestion parameters and resource settings.
+    - expression: >-
+        request.operation != 'CREATE' || variables.template != {'name': 'reconcile-instance'} ||
+        (object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments']) &&
+         object.spec.serviceAccountName == {{ required "cluster.workflowServiceAccount is required" .Values.cluster.workflowServiceAccount | quote }} &&
+         object.spec.ttlStrategy == {'secondsAfterCompletion': 86400} &&
+         object.spec.arguments == {'parameters': variables.parameters} &&
+         object.?status.orValue({}) == {} &&
+         size(variables.parameters) == 3 && variables.parameters.all(p,
+          p == {'name': p.name, 'value': p.value} &&
+          variables.parameters.exists_one(candidate, candidate.name == p.name) &&
+          (p.name == 'tenant' ? p.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') :
+           p.name in ['connector', 'source_id'] && p.value.matches('^[a-z0-9][a-z0-9-]*$'))))
+      message: Connectors may create a reconcile run only for one instance, with the reconcile account and no overrides.
     - expression: >-
         request.operation != 'UPDATE' ||
         (object.spec.all(field, field in variables.stopFields || object.spec[?field] == oldObject.spec[?field]) &&

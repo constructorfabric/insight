@@ -30,6 +30,7 @@ from .schedule import AppliedSchedule
 
 SYNC_COMPLETED = "sync.completed"
 CONNECTOR_CONFIGURED = "connector.configured"
+CONNECTOR_CHECK_FAILED = "connector.check_failed"
 SWEEP_COMPLETED = "sweep.completed"
 
 #: ClickHouse reads `DateTime64(3, 'UTC')` from this shape.
@@ -373,6 +374,10 @@ def plan_snapshot(
         | (schedules or {}).get(instance, AppliedSchedule()).row_fields()
         for instance in sorted(set(instances))
     ]
+
+
+def plan_result(instance: Instance, event: str, revision: str, reason: str) -> dict[str, Any]:
+    return _bare_row(_ABSENT, event, instance) | {"secret_revision": revision, "reason": reason}
 
 
 def plan_seal(tick_id: str) -> dict[str, Any]:

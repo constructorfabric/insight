@@ -472,13 +472,15 @@ mod guards {
             "schedule_timezone",
             "schedule_origin",
             "schedule_suspended",
+            "secret_revision",
+            "reason",
         ] {
             assert!(
                 columns.iter().any(|c| c == expected),
                 "missing {expected}: {columns:?}"
             );
         }
-        assert_eq!(columns.len(), 17, "{columns:?}");
+        assert_eq!(columns.len(), 19, "{columns:?}");
     }
 
     #[test]

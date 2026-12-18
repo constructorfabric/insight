@@ -73,8 +73,8 @@ def write_sync_secret(directory: Path, version: str, password: str) -> None:
     )
 
 
-def sync_user(directory: Path, *current: str, username: str = "etl") -> str:
-    write_sync_secret(directory, "10", "example-secret")
+def sync_user(directory: Path, *current: str, username: str = "etl", password: str = "example-secret") -> str:
+    write_sync_secret(directory, "10", password)
     revision = json.dumps(["example-secret-uid", "10", "password", username], separators=(",", ":"))
     state = directory / "state.json"
     state.write_text(json.dumps({"data": dict.fromkeys(current, revision)}))
@@ -104,3 +104,16 @@ def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
     """The sync CronWorkflow name, an oracle that `test_object_names.py` pins to the shared vectors."""
     key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:20]
     return f"{connector}-{key}-sync"
+
+
+PROVISION_ONLY = """
+reconcile__check_needed() { return 1; }
+reconcile_lock_instance() { :; }
+reconcile_unlock_instance() { :; }
+_reconcile_end_instance() { cat >/dev/null; }
+argo_lift_unapplied_settings() { :; }
+"""
+
+SECRETS_STILL_GONE = """
+disc_load_instances() { :; }
+"""

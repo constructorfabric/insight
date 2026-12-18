@@ -169,13 +169,17 @@ rather than any recorded figure.
 
 ### 3.1 Domain Model
 
-One table holds three kinds of row, told apart by `event`.
+One table holds four kinds of row, told apart by `event` and `secret_revision`.
 
 | Event | Written when | Carries |
 |---|---|---|
 | `sync.completed` | the sweep sees a job in the mover's history | job identity, connector, outcome, timestamps, duration, reported records |
 | `connector.configured` | each tick, one row per configured connector instance | the instance identity, tick identity, applied schedules, timezone, schedule origin and suspension read from its live CronWorkflow |
 | `sweep.completed` | each tick, last | tick identity — the marker that seals the snapshot |
+| `connector.configured` or `connector.check_failed` with a `secret_revision` | each reconcile run that holds the instance lock and owes a result (management SPEC section 7.1) | the instance identity, the `resourceVersion` of the connector Secret that the run read, and for `connector.check_failed` the reason |
+
+A result row has an empty `tick_id`. The configured set of a tick is the
+`connector.configured` rows under its sealed tick id, so a result row never joins it.
 
 **Configured is what it means to the reconcile loop: a shipped descriptor that has a
 Kubernetes Secret on this install.** The two differ by most of the list — descriptors are
@@ -187,9 +191,11 @@ neither in nor out: the tick records nothing at all, because dropping it would s
 saying it is no longer configured and the read surface takes a sealed snapshot as
 authoritative.
 
-**What each event writes.** One table serving three row classes means every column needs a
+**What each event writes.** One table serving four row classes means every column needs a
 defined value on every one of them. A column left to the implementation's judgement is a
-column the reader and the writer will disagree about.
+column the reader and the writer will disagree about. A result row writes the columns of a
+`connector.configured` snapshot row with an empty `tick_id`, empty schedule columns, its
+`secret_revision` and its `reason`.
 
 | Column | `sync.completed` | `connector.configured` | `sweep.completed` |
 |---|---|---|---|
@@ -207,6 +213,8 @@ column the reader and the writer will disagree about.
 | `schedule_timezone` | empty | live CronWorkflow `spec.timezone`; empty if absent, unreadable or missing | empty |
 | `schedule_origin` | empty | live CronWorkflow annotation `insight.cyberfabric.com/schedule-origin` (`annotation`, `descriptor`, `default`); empty if absent, unreadable or missing | empty |
 | `schedule_suspended` | false | live CronWorkflow `spec.suspend`; false if absent, unreadable or missing | false |
+| `secret_revision` | empty | empty | empty |
+| `reason` | empty | empty | empty |
 
 Reconcile writes `spec.timezone: UTC` on every connector CronWorkflow, so the recorded
 cron expressions read in UTC. The sweep still reads the live value: a CronWorkflow
@@ -749,7 +757,7 @@ customer extracts, which must never carry service rows.
 | `connector` | `LowCardinality(String)` | hyphenated connector name; empty on the seal row |
 | `insight_tenant_id` | `LowCardinality(String)` | the instance's tenant; empty on the seal row, and on history no instance can be shown to own |
 | `source_id` | `LowCardinality(String)` | the instance's own id within that tenant; empty on the same rows |
-| `event` | `LowCardinality(String)` | `sync.completed` \| `connector.configured` \| `sweep.completed` |
+| `event` | `LowCardinality(String)` | `sync.completed` \| `connector.configured` \| `connector.check_failed` \| `sweep.completed` |
 | `status` | `LowCardinality(String)` | on a sync row, the mover's own word or `unknown`; empty elsewhere |
 | `started_at` | `Nullable(DateTime64(3, 'UTC'))` | when the mover says the sync began; NULL for a job it has not started |
 | `job_updated_at` | `Nullable(DateTime64(3, 'UTC'))` | the mover's last word about the job — its last update, or its start while it is still in flight. The axis the watermark moves along and the field the listing is ordered and filtered by; never NULL on a sync row |
@@ -759,6 +767,8 @@ customer extracts, which must never carry service rows.
 | `schedule_timezone` | `LowCardinality(String) DEFAULT ''` | on configured rows, the live CronWorkflow's `spec.timezone`; empty otherwise or when absent, unreadable or missing |
 | `schedule_origin` | `LowCardinality(String) DEFAULT ''` | on configured rows, the live CronWorkflow's `insight.cyberfabric.com/schedule-origin` annotation; empty otherwise or when absent, unreadable or missing |
 | `schedule_suspended` | `Bool DEFAULT false` | on configured rows, the live CronWorkflow's `spec.suspend`; false otherwise or when absent, unreadable or missing |
+| `secret_revision` | `String DEFAULT ''` | on a result row, the `resourceVersion` of the connector Secret that the run read; empty on every other row |
+| `reason` | `String DEFAULT ''` | on a `connector.check_failed` result row, why the check or the provisioning failed, without the value of a secret field of 4 or more characters; empty otherwise |
 
 `ENGINE = /*@@REPLICATED@@*/MergeTree` (`MergeTree` on a single node, `ReplicatedMergeTree` on a
 cluster), `PARTITION BY toYYYYMM(ts)`,
@@ -770,7 +780,7 @@ read locality rather than identity, and `connector` already narrows a per-instan
 handful of rows the aggregate then groups — while rewriting the key on an install that already
 holds months of history would buy that install nothing.
 
-`event` leads the sort key because every read filters on it first and the three row classes
+`event` leads the sort key because every read filters on it first and the row classes
 have nothing to say to each other:
 
 | Read | Narrowed by |
