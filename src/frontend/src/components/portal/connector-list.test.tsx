@@ -64,7 +64,7 @@ const rowOf = (name: RegExp) => screen.findByRole("row", { name });
 
 async function expectStatusCell(name: RegExp, state: string, detail: string) {
   const cell = within(await rowOf(name)).getAllByRole("cell")[3];
-  expect(cell).toHaveTextContent(new RegExp(`^${state}$`));
+  expect(cell.textContent).toBe(state);
   const trigger = within(cell)
     .getByText(state)
     .closest<HTMLElement>("[tabindex]")!;

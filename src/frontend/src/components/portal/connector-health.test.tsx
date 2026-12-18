@@ -1002,7 +1002,9 @@ describe("the pane prints what it was served", () => {
 
 describe("the pane dates itself", () => {
   it("reports when the mover was last read", () => {
-    mocks.summary.data = summary({ connectors: [{ connector: "alpha", configured: true, last_sync: null }] });
+    mocks.summary.data = summary({
+      connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+    });
     render(<ConnectorHealthPane />);
     expect(screen.getByText(/last checked 1 min ago/i)).toBeInTheDocument();
   });
@@ -1323,7 +1325,9 @@ describe("a row expands to its recent syncs", () => {
       "brings a connector opened by %s to the top of the screen",
       async (gesture) => {
         mocks.summary.data = summary({
-          connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+          connectors: [
+            { connector: "alpha", configured: true, last_sync: null },
+          ],
         });
         render(<ConnectorHealthPane />);
 
@@ -1696,8 +1700,9 @@ describe("connector workflow runs", () => {
       trigger.focus();
     });
     const tooltip = await screen.findByRole("tooltip");
-    const lines = Array.from(tooltip.querySelectorAll("span"), (line) =>
-      line.textContent
+    const lines = Array.from(
+      tooltip.querySelectorAll("span"),
+      (line) => line.textContent
     );
     await act(async () => {
       trigger.blur();
@@ -1751,7 +1756,11 @@ describe("connector workflow runs", () => {
   );
 
   it.each([
-    [false, null, "Load cancelled: not enough free resources. Waiting to send again."],
+    [
+      false,
+      null,
+      "Load cancelled: not enough free resources. Waiting to send again.",
+    ],
     [true, "20", "Load cancelled: not enough free resources. Sent again."],
     [true, null, "Load cancelled: not enough free resources."],
   ])(
@@ -2154,9 +2163,7 @@ describe("connector workflow runs", () => {
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         "Wait exceeded three hours"
       );
-      expect(trigger).toHaveAccessibleDescription(
-        "Wait exceeded three hours"
-      );
+      expect(trigger).toHaveAccessibleDescription("Wait exceeded three hours");
       await user.unhover(queued);
       await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
       expect(runSteps().getByText("Queued").closest("li")).toHaveTextContent(
@@ -2233,9 +2240,9 @@ describe("connector workflow runs", () => {
       const panel = document.getElementById(
         row.getAttribute("aria-controls")!
       )!;
-      expect(within(panel).getAllByText(new RegExp(reason))).not.toHaveLength(
-        0
-      );
+      expect(
+        within(panel).getAllByText((text) => text.includes(reason))
+      ).not.toHaveLength(0);
     }
   );
 
@@ -2244,9 +2251,9 @@ describe("connector workflow runs", () => {
     ["2026-01-02T08:05:59.000Z", "2 Jan, 08:05"],
   ])("dates a last sync started at %s as %s", async (started_at, text) => {
     await openRun({ ...run(1), status: "succeeded", started_at, stages: [] });
-    expect(
-      within(rowFor("example")).getAllByRole("cell")[4]
-    ).toHaveTextContent(new RegExp(`^Succeeded\\s*${text}$`));
+    expect(within(rowFor("example")).getAllByRole("cell")[4].textContent).toBe(
+      `Succeeded${text}`
+    );
   });
 
   it("shows the current step and its running state in text", async () => {
@@ -2519,7 +2526,9 @@ describe("connector workflow runs", () => {
         screen.queryByText("No successful sync yet")
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "15 Jan 2026 · 11:59:00 · Succeeded" })
+        screen.getByRole("button", {
+          name: "15 Jan 2026 · 11:59:00 · Succeeded",
+        })
       ).toHaveAttribute("aria-pressed", "true");
       const band = screen.getByRole("figure", {
         name: "Steps of the selected sync",
@@ -2542,7 +2551,11 @@ describe("connector workflow runs", () => {
   );
 
   it.each([
-    ["airbyte_launch_rejected", "The sync did not start. The next scheduled sync tries again. If this repeats, ask your operator.", "failed"],
+    [
+      "airbyte_launch_rejected",
+      "The sync did not start. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "failed",
+    ],
     [
       "airbyte_launch_unconfirmed",
       "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
@@ -2780,7 +2793,11 @@ describe("connector workflow runs", () => {
       )
     );
     expect(rows().getByText("Gold")).toBeVisible();
-    expect(screen.getByText("The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator."
+      )
+    ).toBeVisible();
     expect(rows().queryByText("Bronze")).not.toBeInTheDocument();
     const strip = within(
       screen.getByRole("figure", { name: "Steps of the selected sync" })
@@ -2821,7 +2838,9 @@ describe("connector workflow runs", () => {
     expect(marks.at(-2)).toHaveAccessibleName(
       "15 Jan 2026 · 11:58:00 · Failed"
     );
-    expect(marks.at(-1)).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Succeeded");
+    expect(marks.at(-1)).toHaveAccessibleName(
+      "15 Jan 2026 · 11:59:00 · Succeeded"
+    );
     const older = screen.getByRole("button", { name: "Older runs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();
