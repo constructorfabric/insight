@@ -26,7 +26,7 @@ def client_for(config: Mapping[str, object]) -> Client:
     try:
         return Client(Config.model_validate(config))
     except ValidationError as exc:
-        raise invalid(exc) from None
+        raise invalid(exc, Config.model_json_schema()) from None
 
 
 class Bronze(Stream):

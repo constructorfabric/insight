@@ -251,3 +251,39 @@ def test_large_search_reads_all_pages_and_checks_detail_keys(
     requests_mock.get(path + "?issues=100", json=wrong | {"issues": [{"key": "other"}]})
     with pytest.raises(ReadError, match="Incomplete issues details"):
         list(search(scope, "issues"))
+
+
+@pytest.mark.parametrize(
+    ("stream", "state", "fields", "error_type"),
+    [
+        (
+            0,
+            {"projects": {"private-project": {"scopes": {"private-branch": {"recent": {"private-id": 1}}}}}},
+            ("scopes", "recent"),
+            "string_type",
+        ),
+        (
+            0,
+            {"projects": {"private-project": {"failures": {"private-branch": {"count": "bad"}}}}},
+            ("failures", "count"),
+            "int_parsing",
+        ),
+        (
+            1,
+            {"failed_analysis": {"private-branch": {"analysis_id": "id", "count": -1}}},
+            ("count",),
+            "greater_than_equal",
+        ),
+        (1, {"last_analysis": {"private-branch": 1}}, (), "string_type"),
+    ],
+)
+def test_state_errors_keep_field_names_and_hide_map_keys(
+    client: Client, stream: int, state: Object, fields: tuple[str, ...], error_type: str
+) -> None:
+    with pytest.raises(ReadError) as error:
+        SonarQube().streams(client.config.model_dump())[stream].state = state
+    message = str(error.value)
+    assert "private-" not in message
+    assert error_type in message
+    for field in fields:
+        assert field in message

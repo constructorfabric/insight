@@ -17,6 +17,7 @@ from pydantic import (
     ValidationError,
     field_validator,
 )
+from pydantic.json_schema import JsonSchemaValue
 
 type Object = dict[str, JsonValue]
 type Params = dict[str, str | int]
@@ -46,16 +47,31 @@ class Unavailable(ReadError):
         super().__init__(f"SonarQube {path} returned HTTP {status}")
 
 
-def invalid(error: ValidationError) -> ReadError:
+def invalid(error: ValidationError, schema: JsonSchemaValue | None = None) -> ReadError:
     first = error.errors(include_input=False, include_context=False)[0]
-    return ReadError(f"Invalid SonarQube field {first['loc']}: {first['type']}")
+    node = schema or {}
+    definitions = node.get("$defs", {})
+    fields = []
+    for part in first["loc"]:
+        if "$ref" in node:
+            node = definitions[node["$ref"].split("/")[-1]]
+        if part in node.get("properties", {}):
+            fields.append(part)
+            node = node["properties"][part]
+        elif node.get("type") == "array":
+            node = node.get("items", {})
+        elif isinstance(node.get("additionalProperties"), dict):
+            node = node["additionalProperties"]
+        else:
+            break
+    return ReadError(f"Invalid SonarQube field {tuple(fields)}: {first['type']}")
 
 
 def parse[T](adapter: TypeAdapter[T], data: object) -> T:
     try:
         return adapter.validate_python(data)
     except ValidationError as exc:
-        raise invalid(exc) from None
+        raise invalid(exc, adapter.json_schema()) from None
 
 
 class Config(BaseModel, frozen=True):
