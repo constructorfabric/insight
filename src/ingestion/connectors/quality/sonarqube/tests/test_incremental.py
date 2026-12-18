@@ -110,7 +110,10 @@ def test_failed_project_keeps_its_cursor_and_later_project_checkpoints(
     assert any(r["project_key"] == "other" and r["record_type"] == "analysis" for r in records)
     states = [vars(m.state.stream.stream_state)["projects"] for m in messages if m.type == Type.STATE]
     assert set(states[0]) == {"sample"}
-    assert states[-1]["sample"]["failure"]["count"] == 1
+    failures = states[-1]["sample"]["failures"]
+    assert {k: v["count"] for k, v in failures.items()} == (
+        {"branches": 1} if path == "project_branches/list" else {"branch:main": 1, "pull:7": 1}
+    )
     assert "branch:main" not in states[-1]["sample"]["scopes"]
     assert [set(state["other"]["scopes"]) for state in states if "other" in state] == [
         set(),

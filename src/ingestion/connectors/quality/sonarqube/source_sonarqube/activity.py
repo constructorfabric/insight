@@ -1,9 +1,13 @@
+import json
+import logging
 from collections.abc import Generator
 from datetime import datetime
 
 from source_sonarqube.api import OBJECT, PAGE, Object, ReadError, Unavailable, key, parse, rows
 from source_sonarqube.cursors import OVERLAP, Project, digest, since, timestamp
 from source_sonarqube.records import Record, Scope
+
+LOGGER = logging.getLogger(__name__)
 
 
 def project_details(scope: Scope, previous: Project, limit: int) -> Generator[Record, None, Project]:
@@ -79,6 +83,8 @@ def task_history(
     if count != min(limit, paging.total):
         raise ReadError("Incomplete results for ce/activity")
     if paging.total > limit:
+        fields = {"project": scope.project, "limit": limit, "total": paging.total}
+        LOGGER.warning(json.dumps({"message": "The source truncated task history.", **fields}), extra=fields)
         yield scope.record("task_history", {"available": True, "truncated": True})
     elif previous.task_access != 200:
         yield scope.record("task_history", {"available": True})

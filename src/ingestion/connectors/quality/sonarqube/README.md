@@ -53,7 +53,10 @@ A 403 or 404 on an optional operation produces an access record. An invalid page
 The first issue read accepts page shifts. The next sync checks the overlap for changes.
 The task history record distinguishes an empty history from a denied request.
 The source saves state after each project, branch and pull request. A scope error preserves its previous cursor.
-After three consecutive syncs with a project error, the source skips that project for 24 hours.
+After three consecutive errors, only the affected scope pauses for four hours of server time.
+The pause is short because SonarQube keeps only one analysis per day after 24 hours by default.
+Each skip logs the project, scope and reason. A successful read or the end of the pause clears the count.
+If task history exceeds 10,000 results, the source logs the truncation and writes a task history record.
 
 ## Snapshot integrity
 

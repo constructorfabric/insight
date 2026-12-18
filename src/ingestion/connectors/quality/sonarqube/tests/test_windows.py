@@ -58,6 +58,9 @@ def test_all_metric_batches_stop_at_the_same_analysis(
         "m0",
         "m15",
     }
+    assert [json.loads(r["metadata"])["point"]["date"] for r in records if r["record_type"] == "metric_history"] == [
+        points[0]["date"]
+    ] * 2
     calls = [r.qs["to"] for r in requests_mock.request_history if r.path.endswith("search_history")]
     assert calls == [["2025-01-03t00:00:00+0000"]] * 2
     requests_mock.reset_mock()
@@ -78,7 +81,11 @@ def test_out_of_order_task_is_read_once(client: Client, api: dict[str, Object], 
 
 
 def test_task_limit_preserves_project_history(
-    client: Client, api: dict[str, Object], requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch
+    caplog: pytest.LogCaptureFixture,
+    client: Client,
+    api: dict[str, Object],
+    requests_mock: Mocker,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("source_sonarqube.projects.SEARCH_LIMIT", 2)
     tasks = api["ce/activity"]["tasks"]
@@ -87,6 +94,7 @@ def test_task_limit_preserves_project_history(
     assert any(r["record_type"] == "analysis" for r in records)
     assert any(r["record_type"] == "task_history" and json.loads(r["metadata"]).get("truncated") for r in records)
     assert len([r for r in requests_mock.request_history if r.path.endswith("ce/activity")]) == 1
+    assert len([r for r in caplog.records if "sample" in r.message and "truncated" in r.message]) == 1
 
 
 def test_first_issue_read_tolerates_shifted_pages(
@@ -103,7 +111,7 @@ def test_first_issue_read_tolerates_shifted_pages(
     assert "branch:main" in stream.state["projects"]["sample"]["scopes"]
 
 
-def test_failed_project_skips_until_server_day_passes(
+def test_failed_scopes_leave_project_details_active(
     client: Client, api: dict[str, Object], requests_mock: Mocker, caplog: pytest.LogCaptureFixture
 ) -> None:
     stream = ProjectData(client)
@@ -116,14 +124,14 @@ def test_failed_project_skips_until_server_day_passes(
     assert len(keys) == 6
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        assert not list(stream.read_records(MODE))
-    assert len([r for r in caplog.records if "sample" in r.message and "HTTP 400" in r.message]) == 1
+        assert "project_details" in {r["record_type"] for r in stream.read_records(MODE)}
+    assert len([r for r in caplog.records if "sample" in r.message and "HTTP 400" in r.message]) == 2
     requests_mock.get(
         URL + "components/search", json=api["components/search"], headers={"Date": "Sun, 05 Jan 2025 13:00:00 GMT"}
     )
     requests_mock.get(URL + "issues/changelog", json=api["issues/changelog"])
     assert any(r["record_type"] == "issue_history" for r in list(stream.read_records(MODE)))
-    assert not stream.state["projects"]["sample"].get("failure")
+    assert not stream.state["projects"]["sample"]["failures"]
 
 
 @pytest.mark.parametrize("path", ["components/show", "issues/changelog"])
@@ -195,3 +203,105 @@ def test_project_search_names_its_window(client: Client, requests_mock: Mocker) 
     requests_mock.get(URL + "components/search", json=page("components", [], 10001))
     with pytest.raises(ReadError, match="10,000"):
         project_list(client)
+
+
+def test_denied_search_retries_the_lower_analysis_floor(
+    client: Client, api: dict[str, Object], requests_mock: Mocker
+) -> None:
+    stream = ProjectData(client)
+    list(stream.read_records(MODE))
+    requests_mock.get(URL + "project_analyses/search", json=page("analyses", [{"key": "late", "date": LATE}]))
+    requests_mock.get(URL + "issues/search", status_code=403)
+    list(stream.read_records(MODE))
+    requests_mock.get(
+        URL + "issues/search", json=page("issues", [{"key": "late", "updateDate": LATE}]), headers={"Date": DATE}
+    )
+    assert [r["branch"] for r in stream.read_records(MODE) if r["record_type"] == "issue"] == ["main"]
+
+
+def test_denied_listing_preserves_scope_cursors(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
+    stream = ProjectData(client)
+    list(stream.read_records(MODE))
+    old = stream.state["projects"]["sample"]["scopes"]
+    for path in ("project_branches/list", "project_pull_requests/list"):
+        requests_mock.get(URL + path, status_code=403)
+    list(stream.read_records(MODE))
+    for name, cursor in old.items():
+        assert stream.state["projects"]["sample"]["scopes"][name] == cursor
+
+
+def test_finished_task_supersedes_the_queue_copy(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
+    task = api["ce/activity"]["tasks"][0]
+    requests_mock.get(URL + "ce/component", json={"queue": [task | {"status": "IN_PROGRESS"}]})
+    requests_mock.get(URL + "ce/activity", json=page("tasks", [task | {"status": "SUCCESS"}]))
+    tasks = [
+        json.loads(r["metadata"])["status"]
+        for r in ProjectData(client).read_records(MODE)
+        if r["record_type"] == "task"
+    ]
+    assert tasks == ["SUCCESS"]
+
+
+def test_duplicate_rules_do_not_advance_the_catalogue(
+    client: Client, api: dict[str, Object], requests_mock: Mocker
+) -> None:
+    requests_mock.get(URL + "rules/search", json=page("rules", [{"key": "same"}] * 2))
+    requests_mock.get(URL + "rules/search?activation=true", json=api["rules/active"])
+    stream = Catalogue(client)
+    with pytest.raises(ReadError, match="Incomplete results for rules/search"):
+        list(stream.read_records(MODE))
+    assert stream.state["last_read"] is None
+
+
+@pytest.mark.parametrize(
+    ("path", "scope", "healthy"),
+    [
+        ("components/show", "project", "branch"),
+        ("issues/search?branch=main", "branch:main", "pull_request"),
+        ("issues/search?pullRequest=7", "pull:7", "branch"),
+    ],
+)
+def test_pause_is_local_and_expires_after_four_hours(
+    client: Client,
+    api: dict[str, Object],
+    requests_mock: Mocker,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    scope: str,
+    healthy: str,
+) -> None:
+    stream = ProjectData(client)
+    bad = requests_mock.get(URL + path, status_code=400)
+    for _ in range(3):
+        list(stream.read_records(MODE))
+    for hour in ("12", "15"):
+        caplog.clear()
+        requests_mock.get(
+            URL + "components/search",
+            json=api["components/search"],
+            headers={"Date": f"Fri, 03 Jan 2025 {hour}:59:59 GMT"},
+        )
+        records = list(stream.read_records(MODE))
+        assert any(r["record_type"] == healthy for r in records)
+        assert bad.call_count == 3
+        assert (
+            len([r for r in caplog.records if scope in r.message and "sample" in r.message and "HTTP 400" in r.message])
+            == 1
+        )
+    requests_mock.get(
+        URL + "components/search", json=api["components/search"], headers={"Date": "Fri, 03 Jan 2025 16:00:00 GMT"}
+    )
+    list(stream.read_records(MODE))
+    assert bad.call_count == 4
+    assert stream.state["projects"]["sample"]["failures"][scope]["count"] == 1
+
+
+def test_success_breaks_a_scope_failure_streak(client: Client, api: dict[str, Object], requests_mock: Mocker) -> None:
+    stream = ProjectData(client)
+    path = URL + "components/show"
+    requests_mock.get(
+        path, [{"status_code": 400}, {"status_code": 400}, {"json": api["components/show"]}, {"status_code": 400}]
+    )
+    for _ in range(4):
+        list(stream.read_records(MODE))
+    assert stream.state["projects"]["sample"]["failures"]["project"]["count"] == 1

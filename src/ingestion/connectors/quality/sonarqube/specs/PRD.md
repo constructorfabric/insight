@@ -159,7 +159,7 @@ Each block uses `_ref` within that response, `from` for its first line and `size
 ### 11. Report processing
 
 Read `ce/component` for the queue and the latest task in `current`. Use these records for diagnostics only.
-Read up to 10,000 tasks from `ce/activity`. Record a truncated result if more tasks exist.
+Read up to 10,000 tasks from `ce/activity`. Log the truncation and write a record if more tasks exist.
 The API requires the project Administer permission. Record denied access if the account lacks this permission.
 
 Keep the task ID, type and status. Include the project and submitter when available.
@@ -216,8 +216,9 @@ A repeated read of a task must not count it twice when it moves from the queue t
   Set `minSubmittedAt` one hour before the latest task submission. Remove repeated task IDs in that interval.
 - **Catalogue.** Skip the catalogue for 24 hours after a complete read. Resume profile changes with `since`.
 - **Delivery.** Advance cursors only after record delivery. On a scope error, record the reason and keep its previous cursor. Continue with the other scopes.
-  Count one failure per project per sync. After three consecutive failures, skip the project for 24 hours of server time.
-  Log the project and reason once per skip. Clear the count after a successful sync or when the interval ends.
+  Count failures separately for project details, each branch, each pull request and each listing.
+  After three consecutive failures, pause only that scope for four hours of server time.
+  Log the project, scope and reason once per skip. Clear the count after a successful read or when the pause ends.
 - **Snapshots.** Read every page and file range before you mark a snapshot complete.
 - **Missed analysis.** If the API retains analysis B but only exposes lines for C, store B in history without a line snapshot.
 - **Concurrent analysis.** If C replaces B during a read, never combine their files or mark B complete.

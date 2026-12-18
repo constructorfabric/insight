@@ -57,12 +57,14 @@ class Job(TypedDict):
     last: bool
 
 
-def project_jobs(scope: Scope, item: Object) -> list[Job]:
+def project_jobs(scope: Scope, item: Object, paused: set[str]) -> list[Job]:
     jobs = [Job(project=scope.project, group="project", data=item, last=False)]
     for group, path, field in (
         ("branch", "project_branches/list", "branches"),
         ("pull", "project_pull_requests/list", "pullRequests"),
     ):
+        if field in paused:
+            continue
         try:
             values = rows(scope.client.get(path, project=scope.project), field)
         except Unauthorized:
@@ -73,7 +75,9 @@ def project_jobs(scope: Scope, item: Object) -> list[Job]:
             )
             values = []
         except ReadError as exc:
-            jobs.append(Job(project=scope.project, group="error", data={"reason": str(exc)}, last=False))
+            jobs.append(
+                Job(project=scope.project, group="error", data={"reason": str(exc), "listing": field}, last=False)
+            )
             continue
         if group == "branch" and not values:
             values = [{}]
@@ -86,7 +90,6 @@ class ProjectReader:
     def __init__(self, client: Client, state: Projects) -> None:
         self.client = client
         self.state = state
-        self.failed: set[str] = set()
         self.active: dict[str, set[str]] = {}
         self.retain: set[str] = set()
 
@@ -103,47 +106,62 @@ class ProjectReader:
         for item in items:
             pid = key(item)
             previous = self.state.get(pid, Project())
-            failure = previous.failure
-            if failure and failure.retry_at and self.now:
-                if self.now < failure.retry_at:
-                    LOGGER.warning(
-                        json.dumps(
-                            {"message": "The source skipped a project.", "project": pid, "reason": failure.reason}
-                        )
-                    )
-                    continue
-                self.state[pid] = previous.model_copy(update={"failure": None})
-            self.active[pid] = set()
-            yield from project_jobs(Scope(self.client, pid), item)
+            paused = set()
+            for name, failure in previous.failures.items():
+                if self.now and failure.retry_at and self.now < failure.retry_at:
+                    fields = {"project": pid, "scope": name, "reason": failure.reason}
+                    LOGGER.warning(json.dumps({"message": "The source skipped a scope.", **fields}), extra=fields)
+                    paused.add(name)
+
+            if paused.intersection({"branches", "pullRequests"}):
+                self.retain.add(pid)
+            self.active[pid] = {"project", *paused}
+            jobs = project_jobs(Scope(self.client, pid), item, paused)
+            unavailable = {key(job["data"], "listing") for job in jobs if job["group"] == "error"}
+            recovered = {"branches", "pullRequests"} - unavailable - paused
+            if recovered.intersection(previous.failures):
+                failures = {k: v for k, v in previous.failures.items() if k not in recovered}
+                self.state[pid] = previous.model_copy(update={"failures": failures})
+            yield from jobs
 
     def read(self, job: Job) -> Iterator[Record]:
         pid = job["project"]
         previous = self.state.get(pid, Project())
         scope = Scope(self.client, pid)
+        name = job["group"]
+        failures = previous.failures.copy()
+        updated = previous
         try:
-            if job["group"] == "branch" and job["data"]:
-                scope = replace(scope, branch=key(job["data"], "name"))
-            if job["group"] == "pull":
+            if name == "branch":
+                if job["data"]:
+                    scope = replace(scope, branch=key(job["data"], "name"))
+                name = "branch:" + scope.branch
+            elif name == "pull":
                 scope = replace(scope, pull_request=key(job["data"]))
-            updated = yield from self.process(scope, job, previous)
+                name = "pull:" + scope.pull_request
+            elif name == "error":
+                self.retain.add(pid)
+                name = key(job["data"], "listing")
+            self.active[pid].add(name)
+            failure = failures.get(name)
+            if not (failure and failure.retry_at and self.now and self.now < failure.retry_at):
+                if failure and failure.retry_at:
+                    del failures[name]
+                updated = yield from self.process(scope, job, previous)
+                failures.pop(name, None)
         except Unauthorized:
             raise
         except ReadError as exc:
-            prior = previous.failure.count if previous.failure else 0
-            count = min(3, prior + int(pid not in self.failed))
+            count = min(3, failures[name].count + 1) if name in failures else 1
             yield scope.incomplete(str(exc), attempt=f"{job['group']}-{count}")
-            if pid not in self.failed:
-                retry_at = self.now + timedelta(days=1) if self.now and count >= 3 else None
-                failure = Failure(count=count, reason=str(exc), retry_at=retry_at)
-                self.state[pid] = previous.model_copy(update={"failure": failure})
-                self.failed.add(pid)
-            return
-        if job["last"] and pid not in self.failed:
-            updated = updated.model_copy(update={"failure": None})
-            if pid not in self.retain:
-                scopes = {k: v for k, v in updated.scopes.items() if k in self.active[pid]}
-                updated = updated.model_copy(update={"scopes": scopes})
-        self.state[pid] = updated
+            retry_at = self.now + timedelta(hours=4) if self.now and count >= 3 else None
+            failures[name] = Failure(count=count, reason=str(exc), retry_at=retry_at)
+
+        if job["last"] and pid not in self.retain:
+            scopes = {k: v for k, v in updated.scopes.items() if k in self.active[pid]}
+            failures = {k: v for k, v in failures.items() if k in self.active[pid]}
+            updated = updated.model_copy(update={"scopes": scopes})
+        self.state[pid] = updated.model_copy(update={"failures": failures})
 
     def process(self, scope: Scope, job: Job, previous: Project) -> Generator[Record, None, Project]:
         group = job["group"]
@@ -173,7 +191,6 @@ class ProjectReader:
             date = timestamp(key(data, "analysisDate")) if data.get("analysisDate") else None
             earliest = date if date != old.pull_date else None
             cursor = yield from findings(scope, old, inventory=inventory, earliest=earliest, pull_date=date)
-        self.active[scope.project].add(name)
         return previous.model_copy(update={"scopes": previous.scopes | {name: cursor}})
 
 

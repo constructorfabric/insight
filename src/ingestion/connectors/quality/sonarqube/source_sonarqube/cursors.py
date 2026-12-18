@@ -63,7 +63,7 @@ class Project(BaseModel, frozen=True):
     scopes: dict[str, Cursor] = {}
     tasks: Boundary = Boundary()
     recent_tasks: dict[str, AwareDatetime] = {}
-    failure: Failure | None = None
+    failures: dict[str, Failure] = {}
     queue: str = ""
     task_access: int | None = None
 
