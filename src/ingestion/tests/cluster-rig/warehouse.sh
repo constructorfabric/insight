@@ -102,7 +102,8 @@ dbt_venv() {
   python="$(command -v python3.12 || command -v python3.11 || command -v python3)"
   "${python}" -m venv "${WORKDIR}/venv"
   "${WORKDIR}/venv/bin/pip" install --quiet \
-    "dbt-core==${DBT_CORE_VERSION}" "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" pyyaml pytest
+    "dbt-core==${DBT_CORE_VERSION}" "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" \
+    "PyMySQL==${PYMYSQL_VERSION}" pyyaml pytest
   VENV="${WORKDIR}/venv"
 }
 
