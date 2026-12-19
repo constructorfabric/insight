@@ -8,6 +8,7 @@ use super::seed::{
     AddressClaim, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_claim,
     casefold_email, group_claim, group_key,
 };
+use super::tenant_admin_seed::seeded_admin_person;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
@@ -144,6 +145,9 @@ pub fn build(
             Some(binding) => {
                 rates.bound += 1;
                 items.extend(unconfirmed_item(account, binding));
+            }
+            None if seeded_admin_person(&account.account, bindings).is_some() => {
+                rates.pending += 1;
             }
             None if !has_matchable_evidence(account) => {
                 rates.no_evidence += 1;
@@ -1350,5 +1354,52 @@ mod tests {
                 "wrong holder for: {case}"
             );
         }
+    }
+
+    fn seeded_admin(source_type: &str, id: &str) -> SourceAccountKey {
+        SourceAccountKey {
+            source_id: crate::domain::tenant_admin_seed::TENANT_ADMIN_SEED_SOURCE_ID,
+            ..account(source_type, id)
+        }
+    }
+
+    #[test]
+    fn an_account_of_a_seeded_admin_waits_for_the_seed_even_with_no_address() {
+        let bindings = HashMap::from([(seeded_admin("ms-entra", "oid-1"), seed_bound(7))]);
+
+        let review = build(&[observed("ms-entra", "oid-1", None)], &bindings);
+
+        assert!(review.items.is_empty(), "the seed links it; nothing to ask");
+        assert_eq!(review.rates.pending, 1);
+        assert_eq!(review.rates.no_evidence, 0);
+    }
+
+    #[test]
+    fn the_address_of_a_seeded_admin_account_claims_like_the_seed() {
+        let bindings = HashMap::from([
+            (seeded_admin("ms-entra", "oid-1"), seed_bound(7)),
+            (account("slack", "U1"), seed_bound(9)),
+        ]);
+
+        let review = build(
+            &[
+                observed("ms-entra", "oid-1", Some("admin@example.com")),
+                observed("slack", "U1", Some("admin@example.com")),
+                observed("github", "gh-1", Some("admin@example.com")),
+            ],
+            &bindings,
+        );
+
+        let contested: Vec<(&str, &[Uuid])> = review
+            .items
+            .iter()
+            .map(|i| (i.account.account_id.as_str(), i.candidates.as_slice()))
+            .collect();
+        assert_eq!(
+            contested,
+            vec![("gh-1", &[Uuid::from_u128(7), Uuid::from_u128(9)][..])],
+            "the seed finds the address contested, so the queue must too"
+        );
+        assert_eq!(review.items[0].kind, ItemKind::Contested);
     }
 }
