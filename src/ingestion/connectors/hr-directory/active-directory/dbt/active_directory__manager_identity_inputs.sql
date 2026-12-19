@@ -42,7 +42,7 @@ WITH history AS (
 -- and a NULL one would otherwise just fail to match and drop out silently.
 current_users AS (
     SELECT * REPLACE ({{ bronze_tenant() }} AS insight_tenant_id)
-    FROM {{ source('bronze_active_directory', 'users') }}
+    FROM {{ source('bronze_active_directory', 'users') }} FINAL
 ),
 
 manager_changes AS (
