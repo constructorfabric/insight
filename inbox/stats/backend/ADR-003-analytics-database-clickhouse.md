@@ -4,7 +4,6 @@
 **Date**: 2024-03-13  
 **Decision Makers**: Engineering Team  
 **Related PRD**: `docs/backend/PRD.md`  
-**Related ADR**: `ADR-001-backend-framework-django.md`
 
 ## Context
 
@@ -80,7 +79,6 @@ We will use **ClickHouse 21.0+** as the analytics database for storing and query
    - HTTP API for queries (no special drivers needed)
    - JSON/CSV/TabSeparated output formats
    - Parameterized queries for security
-   - Easy to proxy from Django backend
 
 8. **Real-World Validation**: Proven at scale:
    - Used by Cloudflare, Uber, eBay, Spotify
@@ -91,7 +89,7 @@ We will use **ClickHouse 21.0+** as the analytics database for storing and query
 ### Alternatives Considered
 
 #### PostgreSQL
-- **Pros**: Mature, ACID compliant, full SQL support, Django ORM compatible
+- **Pros**: Mature, ACID compliant, full SQL support
 - **Cons**: Row-based storage slow for analytics, poor compression, limited scalability for billions of rows
 - **Verdict**: Rejected due to poor analytical query performance at scale
 
@@ -133,7 +131,6 @@ We will use **ClickHouse 21.0+** as the analytics database for storing and query
 - **Scalability**: Handles growing dataset (millions → billions of rows)
 - **Cost Efficiency**: 5-10x compression reduces storage costs
 - **Query Flexibility**: Standard SQL with rich analytical functions
-- **Integration**: Simple HTTP API for Django backend proxy
 - **Time-Series**: Optimized for date-based queries and trends
 
 ### Negative
@@ -147,7 +144,6 @@ We will use **ClickHouse 21.0+** as the analytics database for storing and query
 
 - **Separate Database**: Analytics data separate from user data (good separation of concerns)
 - **ETL Pipeline**: Requires data ingestion pipeline (already exists)
-- **Backup Strategy**: Different from SQLite (requires ClickHouse-specific tools)
 
 ## Implementation Notes
 
@@ -174,66 +170,6 @@ CREATE TABLE commits (
 PARTITION BY toYYYYMM(commit_date)
 ORDER BY (organization, repository, commit_date, author)
 SETTINGS index_granularity = 8192;
-```
-
-### Django Integration
-
-```python
-# apps/data_proxy/clickhouse_client.py
-import requests
-from django.conf import settings
-
-class ClickHouseClient:
-    def __init__(self):
-        self.base_url = settings.CLICKHOUSE_URL
-        self.database = settings.CLICKHOUSE_DATABASE
-    
-    def query(self, sql, params=None):
-        """Execute parameterized query"""
-        url = f"{self.base_url}/"
-        
-        # Use parameterized queries for security
-        if params:
-            for key, value in params.items():
-                sql = sql.replace(f":{key}", self._escape(value))
-        
-        response = requests.post(
-            url,
-            params={'database': self.database},
-            data=sql,
-            headers={'Content-Type': 'text/plain'}
-        )
-        
-        if response.status_code != 200:
-            raise Exception(f"ClickHouse error: {response.text}")
-        
-        return response.json()
-    
-    def _escape(self, value):
-        """Escape value for SQL injection prevention"""
-        if isinstance(value, str):
-            return f"'{value.replace("'", "''")}'"
-        return str(value)
-
-# Usage in views
-client = ClickHouseClient()
-results = client.query("""
-    SELECT 
-        author,
-        count() as commit_count,
-        sum(lines_added + lines_deleted) as total_loc
-    FROM commits
-    WHERE commit_date >= :start_date
-      AND commit_date <= :end_date
-      AND organization = :org
-    GROUP BY author
-    ORDER BY commit_count DESC
-    LIMIT 100
-""", {
-    'start_date': '2024-01-01',
-    'end_date': '2024-12-31',
-    'org': 'Engineering'
-})
 ```
 
 ### Query Optimization Patterns
@@ -267,22 +203,6 @@ WHERE commit_date >= '2024-01-01'
 GROUP BY author;
 ```
 
-### Performance Monitoring
-
-```python
-# apps/monitoring/clickhouse_monitor.py
-def log_slow_query(query, duration_ms):
-    """Log queries exceeding threshold"""
-    if duration_ms > 1000:  # 1 second threshold
-        logger.warning(
-            f"Slow ClickHouse query: {duration_ms}ms",
-            extra={
-                'query': query,
-                'duration_ms': duration_ms,
-            }
-        )
-```
-
 ### Backup Strategy
 
 ```bash
@@ -304,7 +224,6 @@ clickhouse-backup delete old 7
 - **Performance**: Sub-second queries support <500ms API response requirement
 - **Scalability**: Handles millions of commits with room for billions
 - **Query Flexibility**: Standard SQL supports all analytical requirements
-- **Integration**: HTTP API enables simple Django proxy integration
 - **Cost**: Compression reduces storage costs by 5-10x
 
 ## Migration Considerations
@@ -321,4 +240,3 @@ ClickHouse is append-only optimized. For updates/deletes:
 - [ClickHouse HTTP Interface](https://clickhouse.com/docs/en/interfaces/http/)
 - [ClickHouse Best Practices](https://clickhouse.com/docs/en/operations/tips/)
 - Backend PRD: `docs/backend/PRD.md`
-- Related ADR: `ADR-001-backend-framework-django.md`
