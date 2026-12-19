@@ -52,6 +52,8 @@ updates:
       # 2026-10-28) also moves package.json engines and .nvmrc, so it is deliberate.
       - dependency-name: node
         versions: [">=25"]
+      # The stand Playwright pins move together by hand. Dependabot cannot see UI_TESTS_IMAGE.
+      - dependency-name: playwright/python
 
   - package-ecosystem: cargo
     directory: /src/backend
@@ -154,6 +156,9 @@ updates:
       stand-tests-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # The stand Playwright pins move together by hand with the ui-tests base image.
+      - dependency-name: playwright
 
   # Frontend package tree. Grouped so a week's worth of bumps arrives as one
   # reviewable change rather than one pull request per package.
