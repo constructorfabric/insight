@@ -12,10 +12,10 @@ RIG_TOPOLOGY=replicated BASE_SHA=<commit> src/ingestion/tests/cluster-rig/warm-u
 Needs Docker, `helm`, `jq`, `yq` (mikefarah's, 4.54.1 or later: the chart's
 Job is read with `if ... then ... else ... end`), `curl`, a `python3.12` and
 `cargo`; `warm-upgrade.sh` needs neither `helm` nor `cargo`.
-`RIG_DBT_VENV=<venv>` reuses a venv with the pinned dbt and pytest instead of
-building one; `RIG_SERVICES_BIN=<dir>` reuses built `identity-resolution` and
-`insight-v3-core` binaries instead of building them. `RIG_KEEP=1` leaves the
-containers up.
+`RIG_DBT_VENV=<venv>` reuses a venv with the pinned dbt, PyMySQL and pytest
+instead of building one; `RIG_SERVICES_BIN=<dir>` reuses built
+`identity-resolution` and `insight-v3-core` binaries instead of building them.
+`RIG_KEEP=1` leaves the containers up.
 
 The lane runs in the merge queue, not on the pull request: its `Cluster rig`
 check is required on `main`, every leg is skipped on a pull request, and a
