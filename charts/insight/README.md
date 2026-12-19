@@ -25,7 +25,7 @@ local `file://` subchart:
 | Gateway (edge)       | `src/backend/services/gateway/helm`                 | mandatory (no flag)          | on      |
 | Authenticator        | `src/backend/services/authenticator/helm`           | mandatory (no flag)          | on      |
 | Analytics            | `src/backend/services/analytics/helm`               | mandatory (no flag)          | on      |
-| Insight v3 Core      | `src/backend/services/insight-v3-core/helm`         | `global.insightV3Core.deploy` | off     |
+| Insight v3 Core      | `src/backend/services/insight-v3-core/helm`         | `global.insightV3Core.deploy` | on      |
 | Identity Resolution  | `src/backend/services/identity-resolution/helm`     | `identityResolution.deploy`  | on — the validator refuses `false` |
 | Keycloak (broker)    | `src/backend/services/keycloak/helm`                | `keycloak.deploy`            | off — the validator refuses `false`; set it with `keycloakConfig.enabled` |
 | Git CLI proxy        | `src/backend/services/git-cli-proxy/helm`           | `gitCliProxy.deploy`         | on      |
@@ -425,7 +425,7 @@ Before going to prod:
 
 - [ ] Decide on credentials strategy:
   - **Auto-gen (default):** `credentials.autoGenerate: true` — the umbrella creates `insight-db-creds` with random 24-char passwords on first install and reuses them via `lookup` on every upgrade.
-  - **BYO / Constructor Platform:** Create `insight-db-creds` before the first `helm install`. Add `clickhouse-password`, `clickhouse-sync-password`, `mariadb-password`, `mariadb-root-password`, and `redis-password`. A missing or empty key stops the install. Also add one password for each ClickHouse service user: `clickhouse-presentation-password`, `clickhouse-connectors-password`, `clickhouse-identity-password` and `clickhouse-reconcile-password`, plus `clickhouse-v3-password` and `clickhouse-v3-reader-password` when insight-v3-core is deployed. A missing key stops the install, because no service logs in as `clickhouse.username`.
+  - **BYO / Constructor Platform:** Create `insight-db-creds` before the first `helm install`. Add `clickhouse-password`, `clickhouse-sync-password`, `mariadb-password`, `mariadb-root-password`, and `redis-password`. A missing or empty key stops the install. Also add one password for each ClickHouse service user: `clickhouse-presentation-password`, `clickhouse-connectors-password`, `clickhouse-identity-password` and `clickhouse-reconcile-password`, plus `clickhouse-v3-password` and `clickhouse-v3-reader-password` unless `global.insightV3Core.deploy` is `false`. A missing key stops the install, because no service logs in as `clickhouse.username`.
     - Works regardless of `credentials.autoGenerate`: the chart auto-detects BYO via absence of the `app.kubernetes.io/managed-by=Helm` label on the existing Secret and skips its own Secret-template emission, so Helm never tries to take ownership of the customer-managed Secret. No manual labeling required.
     - **Dry run**. `helm install --dry-run=client` skips `lookup` and shows the chart creating `insight-db-creds`.
       Use `helm install --dry-run=server` to check whether Helm finds your Secret.
@@ -658,7 +658,7 @@ Key groups:
 - `global.*` — cluster-wide defaults (pull secrets, storage class, `observability.logs.{level,format}`, `observability.otlp.endpoint`)
 - `<dep>.host` / `<dep>.port` / `<dep>.passwordSecret` (Redpanda: `<dep>.brokers`) — external-infra wiring for ClickHouse, MariaDB, Redis, Redpanda
 - `gateway` / `authenticator` / `analytics` — **mandatory** app services (no deploy flag; the gateway is the single entrance and the product is one unit)
-- `global.insightV3Core.deploy` + `insightV3Core.*` — insight-v3-core, off by default; the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
+- `global.insightV3Core.deploy` + `insightV3Core.*` — insight-v3-core, on by default; the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
 - `authenticator.oidc.*` — OIDC upstream, login-resolution mode (`resolveBy: external_id | email`) and `defaultTenantId`, the install's tenant
 - `identityResolution.*` — identity-resolution service (must stay deployed; `rosterSourceType` for email-mode logins)
 - `keycloak.deploy` + `keycloakConfig.*` — the in-stack identity broker and its realms-as-code hook; `tenants` renders one realm per tenant, with its identity providers (`admins` feeds the `identity-resolution-seed-admins` hook Job, which grants each admin the `admin` role)
