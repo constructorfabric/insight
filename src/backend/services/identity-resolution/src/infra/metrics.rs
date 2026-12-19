@@ -97,6 +97,7 @@ pub(crate) fn record_seed_outcomes(summary: &SeedSummary) {
     let resolved = summary.reused_known
         + summary.linked_by_email
         + summary.linked_by_employee_id
+        + summary.linked_to_seeded_admin
         + summary.minted
         + summary.minted_from_roster;
     let ambiguous = summary.skipped_contested_email;
