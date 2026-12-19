@@ -37,7 +37,7 @@ CHILD_ENV = {
     **os.environ,
     "PYTHONIOENCODING": "utf-8",
     "INSIGHT_NAMESPACE": "insight",
-    "ARGO_SERVICE_ACCOUNT": "insight-reconcile",
+    "ARGO_SERVICE_ACCOUNT": "argo-workflow",
     "ARGO_INSTANCE_ID": "",
 }
 

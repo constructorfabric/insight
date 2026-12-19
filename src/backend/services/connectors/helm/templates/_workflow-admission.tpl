@@ -61,7 +61,7 @@ spec:
     - expression: >-
         request.operation != 'CREATE' || variables.template != {'name': 'reconcile-instance'} ||
         (object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments']) &&
-         object.spec.serviceAccountName == {{ required "cluster.workflowServiceAccount is required" .Values.cluster.workflowServiceAccount | quote }} &&
+         object.spec.serviceAccountName == {{ default (printf "%s-reconcile" .Release.Name) .Values.cluster.reconcileServiceAccount | quote }} &&
          object.spec.ttlStrategy == {'secondsAfterCompletion': 86400} &&
          object.spec.arguments == {'parameters': variables.parameters} &&
          object.?status.orValue({}) == {} &&

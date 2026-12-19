@@ -330,6 +330,8 @@ valueFrom:
 {{- join "," $namespaces -}}
 {{- end -}}
 
+{{- define "insight.workflowServiceAccount" -}}argo-workflow{{- end -}}
+
 {{- define "insight.airbyte.url" -}}
 {{- if .Values.airbyte.apiUrl -}}
 {{- .Values.airbyte.apiUrl -}}

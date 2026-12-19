@@ -11,7 +11,7 @@
     }
   },
   "workflowSpec": {
-    "serviceAccountName": "insight-reconcile",
+    "serviceAccountName": "argo-workflow",
     "workflowTemplateRef": {
       "name": "ingestion-pipeline"
     },

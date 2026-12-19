@@ -40,6 +40,7 @@ impl Gear for ConnectorsGear {
                 kube::Client::try_default().await?,
                 &config.namespace,
             )
+            .with_workflow_account(config.workflow_service_account()?)
         } else {
             crate::infra::cluster::Cluster::disabled()
         }

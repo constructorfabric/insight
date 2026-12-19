@@ -256,6 +256,31 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
     ]
 
 
+@pytest.mark.parametrize("umbrella", [False, True], ids=["standalone", "umbrella"])
+def test_a_manual_sync_runs_under_the_account_the_admission_policy_pins(
+    connectors_umbrella: Path, umbrella: bool
+) -> None:
+    chart = connectors_umbrella if umbrella else CONNECTORS_CHART
+    extra = ["-f", str(connectors_umbrella / "tests/values.yaml")] if umbrella else []
+    documents = connectors_documents(chart, *extra)
+    container = workload(documents, "Deployment")["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    (policy,) = (
+        doc
+        for doc in documents
+        if doc["kind"] == "ValidatingAdmissionPolicy"
+        and doc["metadata"]["name"] == "contract-test-connectors-workflows.default"
+    )
+    (pipeline,) = (
+        rule["expression"]
+        for rule in policy["spec"]["validations"]
+        if "object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'}" in rule["expression"]
+    )
+    (pinned,) = re.findall(r'object\.spec\.serviceAccountName == "([^"]+)"', pipeline)
+
+    assert env["APP__gears__connectors__config__workflow_service_account"] == pinned
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("tenant", ["", "example-tenant"])
 def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, tenant: str) -> None:

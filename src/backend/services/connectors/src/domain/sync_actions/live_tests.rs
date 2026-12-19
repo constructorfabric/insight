@@ -110,7 +110,13 @@ async fn cluster_of(
     let url = format!("http://{}", listener.local_addr()?);
     let task = tokio::spawn(async move { axum::serve(listener, server).await });
     let client = kube::Client::try_from(kube::Config::new(url.parse()?))?;
-    Ok((Cluster::new(client, "example"), url, task))
+    let account = crate::infra::cluster::ServiceAccount::parse("example-workflow")
+        .ok_or_else(|| anyhow::anyhow!("invalid account"))?;
+    Ok((
+        Cluster::new(client, "example").with_workflow_account(account),
+        url,
+        task,
+    ))
 }
 
 async fn list(State(runs): State<Workflows>) -> Json<Value> {

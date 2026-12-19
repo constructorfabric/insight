@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::connector_schedules::{self, Instance, Tenant, lock, workflow};
 use super::run_history::observer::{self, cancellation};
 use crate::api::AppState;
+use crate::infra::cluster::ServiceAccount;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PAGES: usize = 10;
@@ -112,7 +113,12 @@ async fn submit(
         return Err(Error::Active);
     }
 
-    let object = manual_workflow(&cron, instance, &name, &cron_name, &label)?;
+    let account = state
+        .cluster
+        .workflow_account
+        .as_ref()
+        .ok_or(Error::Unavailable)?;
+    let object = manual_workflow(&cron, account, instance, &name, &cron_name, &label)?;
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
     receipt_for(&created, instance, tenant)
@@ -160,6 +166,7 @@ async fn has_active_run(
 
 fn manual_workflow(
     cron: &DynamicObject,
+    account: &ServiceAccount,
     instance: &Instance,
     name: &str,
     cron_name: &str,
@@ -169,10 +176,6 @@ fn manual_workflow(
     if spec["workflowTemplateRef"] != json!({"name":"ingestion-pipeline"}) {
         return Err(Error::InvalidWorkflow);
     }
-    let account = spec["serviceAccountName"]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .ok_or(Error::InvalidWorkflow)?;
     let parameters = spec
         .pointer("/arguments/parameters")
         .and_then(Value::as_array)
@@ -220,7 +223,7 @@ fn manual_workflow(
         },
         "spec": {
             "workflowTemplateRef": spec["workflowTemplateRef"],
-            "serviceAccountName": account,
+            "serviceAccountName": account.as_str(),
             "ttlStrategy": {"secondsAfterCompletion": 86_400},
             "arguments": {"parameters": parameters}
         }
@@ -334,19 +337,46 @@ mod tests {
         }))
     }
 
+    fn account() -> anyhow::Result<ServiceAccount> {
+        ServiceAccount::parse("example-workflow").ok_or_else(|| anyhow::anyhow!("invalid account"))
+    }
+
+    #[test]
+    fn a_manual_run_takes_the_configured_account_not_the_one_its_schedule_still_names()
+    -> anyhow::Result<()> {
+        let instance = Instance::parse("example", "main")?;
+        let cron = cron("example-main-example-tenant-conn")?;
+        assert_eq!(
+            cron.data["spec"]["workflowSpec"]["serviceAccountName"],
+            "example-reconcile"
+        );
+
+        let run = manual_workflow(
+            &cron,
+            &account()?,
+            &instance,
+            "manual-example",
+            "example-main-sync",
+            "example-tenant",
+        )?;
+
+        assert_eq!(run.data["spec"]["serviceAccountName"], "example-workflow");
+        Ok(())
+    }
+
     #[test]
     fn manual_run_uses_the_same_connection_template_and_resources() -> anyhow::Result<()> {
         let instance = Instance::parse("example", "main")?;
         let cron = cron("example-main-example-tenant-conn")?;
         let run = manual_workflow(
             &cron,
+            &account()?,
             &instance,
             "manual-example",
             "example-main-sync",
             "example-tenant",
         )?;
         let spec = &run.data["spec"];
-        assert_eq!(spec["serviceAccountName"], "example-reconcile");
         assert_eq!(spec["workflowTemplateRef"]["name"], "ingestion-pipeline");
         let params = spec["arguments"]["parameters"]
             .as_array()
@@ -416,6 +446,7 @@ mod tests {
         let cron = cron("example-different-example-tenant-conn")?;
         let result = manual_workflow(
             &cron,
+            &account()?,
             &instance,
             "manual-example",
             "example-main-sync",
