@@ -497,6 +497,10 @@ class View8(StrEnum):
     not_ready = 'not_ready'
 
 
+class View9(StrEnum):
+    source_presence = 'source_presence'
+
+
 class Type3(StrEnum):
     person = 'person'
 
@@ -582,7 +586,7 @@ class MetricViewErrorCode(StrEnum):
     QUERY_FAILED = 'QUERY_FAILED'
 
 
-class View9(StrEnum):
+class View10(StrEnum):
     period = 'period'
 
 
@@ -590,10 +594,10 @@ class MetricViewRequest1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    view: View9
+    view: View10
 
 
-class View10(StrEnum):
+class View11(StrEnum):
     peer = 'peer'
 
 
@@ -602,10 +606,10 @@ class MetricViewRequest2(BaseModel):
         extra='forbid',
     )
     cohort_key: str | None = None
-    view: View10
+    view: View11
 
 
-class View11(StrEnum):
+class View12(StrEnum):
     timeseries = 'timeseries'
 
 
@@ -616,10 +620,10 @@ class MetricViewRequest3(BaseModel):
     bucket: Bucket | None = None
     dimensions: list[str] | None = None
     group_limit: MetricGroupLimitRequest | None = None
-    view: View11
+    view: View12
 
 
-class View12(StrEnum):
+class View13(StrEnum):
     breakdown = 'breakdown'
 
 
@@ -628,10 +632,10 @@ class MetricViewRequest4(BaseModel):
         extra='forbid',
     )
     dimensions: list[str]
-    view: View12
+    view: View13
 
 
-class View13(StrEnum):
+class View14(StrEnum):
     rollup = 'rollup'
 
 
@@ -641,10 +645,10 @@ class MetricViewRequest5(BaseModel):
     )
     dimensions: list[str]
     group_limit: MetricGroupLimitRequest | None = None
-    view: View13
+    view: View14
 
 
-class View14(StrEnum):
+class View15(StrEnum):
     histogram = 'histogram'
 
 
@@ -653,10 +657,10 @@ class MetricViewRequest6(BaseModel):
         extra='forbid',
     )
     dimensions: list[str] | None = None
-    view: View14
+    view: View15
 
 
-class View15(StrEnum):
+class View16(StrEnum):
     unattributed = 'unattributed'
 
 
@@ -669,11 +673,22 @@ class MetricViewRequest7(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    view: View15
+    view: View16
 
 
-class MetricViewRequest(RootModel[MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7]):
-    root: MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7
+class View17(StrEnum):
+    source_presence = 'source_presence'
+
+
+class MetricViewRequest8(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    view: View17
+
+
+class MetricViewRequest(RootModel[MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7 | MetricViewRequest8]):
+    root: MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7 | MetricViewRequest8
 
 
 class NotReadyReason(StrEnum):
@@ -870,6 +885,14 @@ class SnapshotSeries(BaseModel):
     )
     label: str
     points: list[float | None] = Field(..., description='Readings per bucket, oldest first; a gap is null.')
+
+
+class SourcePresenceValueDto(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    entity_id: str
+    present: bool
 
 
 class TelemetryRecord(BaseModel):
@@ -1215,6 +1238,14 @@ class MetricResultViewDto9(BaseModel):
     view: View8
 
 
+class MetricResultViewDto10(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    values: list[SourcePresenceValueDto]
+    view: View9
+
+
 class MetricResultsRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1451,8 +1482,8 @@ class MetricResultViewDto2(BaseModel):
     view: View1
 
 
-class MetricResultViewDto(RootModel[MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9]):
-    root: MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9
+class MetricResultViewDto(RootModel[MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9 | MetricResultViewDto10]):
+    root: MetricResultViewDto1 | MetricResultViewDto2 | MetricResultViewDto3 | MetricResultViewDto4 | MetricResultViewDto5 | MetricResultViewDto6 | MetricResultViewDto7 | MetricResultViewDto8 | MetricResultViewDto9 | MetricResultViewDto10
 
 
 class MetricDrilldownResponse(BaseModel):

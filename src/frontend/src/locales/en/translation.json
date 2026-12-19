@@ -1560,7 +1560,7 @@
       "score_box": "Score {{score}} of 100",
       "band_box": "Band: {{label}}, {{min}}–{{max}}",
       "clip_rule": "Values below P{{low}} count as P{{low}}. Values above P{{high}} count as P{{high}}.",
-      "count_rule": "A count with no data is 0. Where more is better, 0 gives no points.",
+      "count_rule": "A count with no data is 0. Where more is better, 0 gives no points. Where less is better and the source of the metric has no data for the person, the count is n/a.",
       "na_rule": "n/a gives no score. Its share goes to the other metrics of the pillar.",
       "no_points": "0 · no points",
       "no_share": "n/a · no share",

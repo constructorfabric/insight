@@ -7,10 +7,13 @@ use insight_external_sources::ExternalSourceRegistry;
 use super::batch::{
     BatchItem, PeriodWideRow, RankedDimension, RankedGroup, ResolvedGroupLimit, demux_period_rows,
 };
-use super::builder::{build_breakdown_view, build_period_view, build_timeseries_view};
+use super::builder::{
+    build_breakdown_view, build_period_view, build_source_presence_view, build_timeseries_view,
+};
 use super::compiler::{
-    BreakdownQueryRow, CompiledQuery, TimeseriesQueryRow, compile_breakdown_query,
-    compile_period_batch_query, compile_timeseries_query,
+    BreakdownQueryRow, CompiledQuery, SourcePresenceQueryRow, TimeseriesQueryRow,
+    compile_breakdown_query, compile_period_batch_query, compile_source_presence_query,
+    compile_timeseries_query,
 };
 use super::dto::MetricResultViewDto;
 use super::failure::ViewAbsence;
@@ -120,6 +123,44 @@ async fn fetch_rows<T: DeserializeOwned>(
         .filter(|line| !line.is_empty())
         .map(|line| serde_json::from_slice(line).map_err(Into::into))
         .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires live ClickHouse; set INTEGRATION_TESTS_CLICKHOUSE_URL to enable"]
+async fn a_row_of_another_measure_makes_the_source_present() -> anyhow::Result<()> {
+    let Some(ch) = client_or_skip() else {
+        return Ok(());
+    };
+    let mut def = nullable_date_metric();
+    let ComputationSpec::Sum { value } = &mut def.spec else {
+        panic!("fixture must be sum");
+    };
+    value.measure_key = "a_measure_with_no_rows".to_owned();
+    let without_rows = Uuid::from_u128(0xbeef);
+    let mut req = request();
+    req.entity = ValidatedEntitySelection::Person {
+        ids: vec![PERSON, without_rows],
+    };
+
+    let query = compile_source_presence_query(&def, &req);
+    let rows: Vec<SourcePresenceQueryRow> = fetch_rows(&ch, &req, &query).await?;
+
+    let MetricResultViewDto::SourcePresence { values } = build_source_presence_view(&req, &rows)
+    else {
+        panic!("expected a source presence view");
+    };
+    let answered: Vec<(String, bool)> = values
+        .into_iter()
+        .map(|value| (value.entity_id, value.present))
+        .collect();
+    assert_eq!(
+        answered,
+        vec![
+            (PERSON.to_string(), true),
+            (without_rows.to_string(), false)
+        ]
+    );
+    Ok(())
 }
 
 #[tokio::test]

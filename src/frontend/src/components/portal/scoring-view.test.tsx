@@ -626,6 +626,31 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Median —")).toBeInTheDocument();
   });
 
+  it("shows a less-is-better count with no source data as n/a with no share", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const sourceless = detail();
+    sourceless.person.pillars[0].metrics[0] = {
+      ...sourceless.person.pillars[0].metrics[0],
+      label: "Stale in progress",
+      unit: "tasks",
+      better: "less",
+      no_value: "zero",
+      raw: null,
+      percentile: 0,
+      applicable: false,
+      share: null,
+    };
+    mocks.detail = loaded(sourceless);
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const row = screen.getByTestId("scoring-metric-row");
+    expect(within(row).getByRole("button", { name: "n/a" })).toBeInTheDocument();
+    expect(within(row).queryByText("0")).not.toBeInTheDocument();
+    expect(screen.getByTestId("scoring-metric-weight")).toHaveTextContent("—");
+  });
+
   it("keeps a stored run's missing value as 0 with its weight share", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
@@ -850,7 +875,9 @@ describe("ScoringScreen", () => {
     expect(steps[2]).toHaveTextContent("Pillar points = pillar value × pillar weight. The score is the sum of the points.");
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
     expect(
-      screen.getByText("A count with no data is 0. Where more is better, 0 gives no points."),
+      screen.getByText(
+        "A count with no data is 0. Where more is better, 0 gives no points. Where less is better and the source of the metric has no data for the person, the count is n/a.",
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText("n/a gives no score. Its share goes to the other metrics of the pillar."),

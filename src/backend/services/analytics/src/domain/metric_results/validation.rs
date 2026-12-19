@@ -159,6 +159,7 @@ pub enum ValidatedMetricView {
         dimensions: Vec<String>,
     },
     Unattributed,
+    SourcePresence,
 }
 
 struct RequestShape {
@@ -282,6 +283,12 @@ fn reject_person_only_views(req: &MetricResultsRequest) -> Result<(), CanonicalE
                 return invalid(
                     "metrics.views",
                     "tenant metrics do not support unattributed views",
+                );
+            }
+            MetricViewRequest::SourcePresence => {
+                return invalid(
+                    "metrics.views",
+                    "tenant metrics do not support source presence views",
                 );
             }
             MetricViewRequest::Period
@@ -509,6 +516,7 @@ fn validate_view_with_context(
             })
         }
         MetricViewRequest::Unattributed => validate_unattributed_view(def),
+        MetricViewRequest::SourcePresence => Ok(ValidatedMetricView::SourcePresence),
     }
 }
 
@@ -758,7 +766,9 @@ fn validate_projected_view_limits(
     for (metric_index, metric) in req.metrics.iter().enumerate() {
         for (view_index, view) in metric.views.iter().enumerate() {
             let projected = match view {
-                ValidatedMetricView::Period | ValidatedMetricView::Peer { .. } => req.entity.len(),
+                ValidatedMetricView::Period
+                | ValidatedMetricView::Peer { .. }
+                | ValidatedMetricView::SourcePresence => req.entity.len(),
                 ValidatedMetricView::Unattributed => 1,
                 ValidatedMetricView::Timeseries {
                     bucket,
@@ -1493,12 +1503,21 @@ mod tests {
     }
 
     #[test]
-    fn shape_rejects_unattributed_for_the_tenant_entity() {
-        let mut req = shape_request(vec![], "2026-01-01", "2026-01-31", vec!["ai.x"]);
-        req.entity = MetricResultsEntity::Tenant {};
-        req.metrics[0].views = vec![MetricViewRequest::Unattributed];
+    fn shape_rejects_a_person_only_view_for_the_tenant_entity() {
+        for view in [
+            MetricViewRequest::Unattributed,
+            MetricViewRequest::SourcePresence,
+        ] {
+            let name = format!("{view:?}");
+            let mut req = shape_request(vec![], "2026-01-01", "2026-01-31", vec!["ai.x"]);
+            req.entity = MetricResultsEntity::Tenant {};
+            req.metrics[0].views = vec![view];
 
-        assert!(validate_request_shape(&req, Uuid::from_u128(1)).is_err());
+            assert!(
+                validate_request_shape(&req, Uuid::from_u128(1)).is_err(),
+                "should reject: {name}"
+            );
+        }
     }
 
     #[test]
