@@ -1,0 +1,94 @@
+# SonarQube Server
+
+The Airbyte source reads the [SonarQube Web API](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api).
+It writes to `bronze_sonarqube` in ClickHouse. The ingestion workflow then stages analyses, files and line hits.
+The [draft PRD](specs/PRD.md) describes the scope.
+
+## Configuration
+
+Use the [Secret template](../../../secrets/connectors/sonarqube.yaml.example).
+Set `sonarqube_url` to the server URL, including any base path. Use HTTPS. Local tests can use HTTP on 127.0.0.1.
+Set `sonarqube_token` to a user token with read access. Reconcile supplies `insight_tenant_id` and `insight_source_id`.
+Use a separate source ID for each server.
+
+To cap the request rate, add `max_requests_per_second: "5"` to the Secret's `stringData`.
+Use a positive whole number as a string. Omit the field to leave the rate uncapped.
+At 5 requests per second, the client waits at least 200 ms between request starts.
+All streams and retries in one sync share this limit. A slow response or retry delay counts toward the interval.
+Idle time does not accumulate extra requests. Separate sync processes have independent limits.
+
+Grant Browse access to the projects in scope. Line data needs See Source Code permission.
+Task history, branches and pull requests depend on the account and server edition.
+The connection check reads one page of projects. It does not certify access to all operations.
+
+The descriptor proposes an hourly schedule. The first image build on main supplies the image reference.
+Do not enable the schedule before you check the duration and size of a representative sync.
+
+## Tables
+
+The source uses three streams. Each stream has its own read pattern.
+Each row has a tenant, a source, a `unique_key`, a `record_type` and a JSON string in `metadata`.
+The key starts with `{insight_tenant_id}-{insight_source_id}-`. The tenant ID is a non-nil UUID in canonical lowercase form.
+An ordered JSON array follows the prefix. It keeps project, branch, pull request, analysis,
+record type, file, line and any additional record identifiers separate.
+The destination uses `append_dedup`. Read the tables with `FINAL` for one logical row per key.
+
+| Table | Contents | Read pattern |
+|---|---|---|
+| `project_data` | Projects, branches, PRs, analyses, gate results, historical metrics, issues, reviews, profiles and processing tasks | Read the available history and current state again on each sync. |
+| `file_snapshots` | Project and file measures, directory tree, line coverage, blame and duplicate groups | Save the last complete analysis ID, the failed analysis ID and its failure count per project and branch. |
+| `catalogue` | Metric definitions, rules, active settings, profiles and profile changes | Read the full catalogue, including the details of each rule. |
+
+A user's login, issue text, rule examples and comments can occur in metadata. Restrict access to Bronze.
+The source never requests raw files. It accepts only the specified coverage and revision fields from line responses.
+The default branch uses the SCM endpoint. Other branches use the author, date and revision from each branch-specific line.
+An empty SCM array also uses these fields. Missing values stay null in the blame array.
+
+The connector requests 15 metrics per batch. It reads DATA metrics individually per file through `measures/component`.
+For searches above 10,000 results it requests keys from `issues/list` or `hotspots/list` and reads details in batches.
+These internal endpoints depend on the server version. The connector checks the key sets and result counts.
+A 403 or 404 on an optional operation produces an access record. A count mismatch or an invalid page fails the read.
+The task history record distinguishes an empty history from a denied request.
+A failed detail request preserves the last good rule detail. A separate summary holds the current catalogue entry.
+
+## Snapshot integrity
+
+A snapshot belongs to one project, branch and analysis ID. The revision can repeat across analyses.
+The source buffers one snapshot in a temporary file. It checks the current analysis ID again before it emits any file rows.
+An ID change discards the buffer and emits an `incomplete` record. A retry reads the current analysis.
+If a data error occurs and the analysis stays current, the source emits one `incomplete` record.
+Its metadata contains the reason and the file key for a file error.
+The source retries the same analysis on the next sync until three consecutive reads fail.
+After the third failure, the source skips that analysis. Each new analysis starts a separate count.
+A complete read clears the failed ID and its count.
+The source saves state after each project and branch.
+HTTP 401 or exhausted retries stop the stream. Earlier checkpoints remain available.
+An inaccessible file operation emits `unavailable`. The connector can still read the current inventory without an analysis ID.
+A pull request without an analysis ID also has an inventory in `project_data`.
+Use only snapshots with a `complete` record and the matching number of rows for historical coverage.
+The `complete` marker excludes itself from its count. A missing marker means that no full snapshot is available.
+Check the latest extraction time of access records. A historical denial can remain after a successful read.
+
+The source retains previous complete snapshots. It does not delete records when a project disappears.
+Airbyte state skips unchanged complete snapshots. A reset cannot recover lines from an analysis that is no longer current.
+The connector reads 500 lines per range. It limits each response to 32 MiB, each file to two million lines and each buffer to 8 GiB.
+Each GET has a 5-second connection timeout and a 30-second read timeout. Transient errors have up to three attempts.
+
+## Local checks
+
+Run these commands in the connector directory. Keep the Airbyte configuration outside the checkout.
+
+```sh
+uv sync --locked --extra dev --python 3.12
+uv run --locked --extra dev python -m pytest --cov=source_sonarqube
+uv run --locked source-sonarqube spec
+uv run --locked source-sonarqube check --config "$CONFIG"
+uv run --locked source-sonarqube discover --config "$CONFIG"
+uv run --locked source-sonarqube read --config "$CONFIG" --catalog "$CATALOG"
+```
+
+With a local ClickHouse profile and both coverage streams loaded, run the models and checks from the [dbt directory](../../../dbt).
+
+```sh
+dbt build --select tag:sonarqube+
+```
