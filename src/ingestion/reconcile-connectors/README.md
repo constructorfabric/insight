@@ -112,9 +112,39 @@ each tenant pass then creates its own source again. A run with `--tenant`,
 `--connector` or `--source-id` does not migrate a definition. It logs a WARN and
 skips that connector.
 
+Before a run lists the Secrets, it reads the namespace object of
+`CONNECTOR_SECRETS_NAMESPACE`. The list of a namespace that does not exist
+answers with no Secret. A namespace that does not exist can also answer 403,
+because its Role went with it. So when the namespace is missing or not
+readable, the run logs one ERROR with the field `namespace` and changes
+nothing.
+
+A full run whose listing holds no connector Secret reads the Airbyte sources.
+When one of them belongs to a connector of this build, or the read fails, the
+run logs an ERROR with the fields `namespace` and `owned_sources`, removes
+nothing and exits with code 2. The field `owned_sources` holds the names of
+those sources, or `null` when the read failed. A run for one instance does not
+do this check, so it removes the instance after the delete of its last Secret.
+
+To remove such an instance on purpose, do one of these steps:
+
+- Run reconcile for that instance by hand:
+  `bash src/ingestion/reconcile-connectors/main.sh reconcile --tenant <tenant> --connector <connector> --source-id <source_id>`.
+- Delete its source in Airbyte.
+
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
-instance removes them.
+instance removes them. The one exception is an instance that the connectors API
+made. Its Secret carries the label
+`insight.cyberfabric.com/managed-by: connectors-api`, and reconcile copies this
+label to the sync CronWorkflow of the instance. A full run removes such an
+instance as the run for that instance does. So a full run removes what a failed
+run left after the delete of the last Secret of a tenant.
+
+Before a pass deletes the objects of an instance, it takes the instance lock and
+reads the Secrets again. When a Secret names the instance now, the pass keeps
+the instance. So a tick that read the Secrets before a run for one instance
+created its objects does not delete them.
 
 Sources and connections are named `{connector}-{source_id}-{tenant}` and
 `{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named
@@ -148,7 +178,8 @@ Reconcile does not support a change of the tenant of a Secret or of
 `INSIGHT_TENANT_ID`. It creates new objects for the new tenant and does not
 change the objects of the former tenant. The CronWorkflows of the former tenant
 continue to sync. Each reconcile run logs a WARN for every CronWorkflow of a
-tenant that the run does not reconcile.
+tenant that the run does not reconcile. An instance that the connectors API made
+is the exception: when no Secret names its tenant, a full run removes it.
 
 To change the tenant of an install:
 
@@ -158,6 +189,119 @@ To change the tenant of an install:
    deletes their connections and sync state.
 3. Set the new tenant and run reconcile. The new connections read all data again.
 4. The bronze rows of the former tenant stay. Delete them by hand if necessary.
+
+The run also logs a WARN for a CronWorkflow whose tenant label is not a UUID.
+Reconcile does not change that CronWorkflow.
+
+### The run for one instance
+
+After the connectors service writes a connector Secret, it submits the
+WorkflowTemplate `reconcile-instance` for that instance. The run reads the
+`resourceVersion` of the Secret, and then asks Airbyte to check the merged
+config. Airbyte checks a config only before the instance has a connection and
+when its config hash changed. The check stops after 5 minutes. The check runs
+before the instance lock, because it changes nothing.
+
+All tenants share one source definition for each connector and the ClickHouse
+destination. A run that finds no definition takes the lock
+`#definition/<connector>` and looks again before it creates one. A migration
+of a definition deletes and creates it under the same lock. The run resolves
+the destination under the lock `#destination/<name>`, and each call under this
+lock stops after 60 seconds. These locks use the lease of the instance lock,
+with a key that names no tenant. A run takes such a lock under no lock or under
+the instance lock, and takes no other lock while it holds it. When the lock of
+the destination is busy, the run ends without a result, as for a busy instance
+lock.
+
+Under the lock, the run reads the Secret again. When the `resourceVersion`
+changed, the run stops without a result. A run that does not get the lock in
+60 seconds also stops without a result. Otherwise the run writes one result
+row for the instance to `ingestion_history.sync_events`, with the
+`resourceVersion` in `secret_revision`:
+
+- `connector.configured` when the check passed and the provisioning succeeded.
+- `connector.check_failed` with the `reason` when the check or the provisioning
+  failed. After a failed check, the run changes nothing in Airbyte. The `reason`
+  is a fixed sentence or the message of the connector.
+
+  The `reason` is the message of the connector without a change, cut to 1000
+  characters. When the answer has `jobInfo.succeeded: false`, the message comes
+  from Airbyte and not from the connector, so the `reason` is "The connection
+  check failed." When the message holds a piece of a secret value, the `reason`
+  is the same sentence. A piece is 8 characters in a row of a secret
+  value, or all of a secret value of 4 to 7 characters. The run also looks for
+  a piece in the escaped, URL-quoted, HTML, hex and base64 forms of the
+  message, in any case and in the NFKC form. The run examines only the first
+  2000 characters of the message. Before the check, the run removes each NUL
+  character and the outer whitespace of the message, because the shell and the
+  ledger remove them. So the stored text is the checked text.
+
+  A plain value is the value of a field that the spec of the definition lists
+  without `airbyte_secret: true`. Each other config value is a secret value.
+  This includes each value inside a secret field, and each value of a field
+  whose name the spec does not list anywhere.
+
+  The run reads this spec from Airbyte before it composes the config, once for
+  each definition. This read stops after 30 seconds. When the read fails, the run logs an ERROR with
+  the `definition_id` and records no result. The next tick reads the spec
+  again. When the spec answer is unreadable, or the spec marks no field, each
+  config value is a secret value.
+
+  A Secret value is a string. When the spec gives a direct property the type
+  `integer`, `number` or `boolean`, and does not also allow `string`, the run
+  converts the value to that type. The check and the source in Airbyte get the
+  converted value. An empty value of such a property is an absent value, so the
+  config does not get its key. A `number` value has the JSON form, without a
+  leading zero, and is finite. When a value does not convert, the run records
+  `connector.check_failed` with a reason that names the field and not the
+  value, for example "The field page_size needs a whole number." The config
+  hash comes from the Secret data, so the conversion does not change it.
+
+  The log line of a failed write of the ClickHouse destination uses the same
+  rule. Its secret values are the ClickHouse password and the Airbyte token.
+
+When Airbyte answers the check call with a 4xx status, the run records a
+failed check with the reason "The connection check failed." It logs a WARN with
+the status in the field `http_status`.
+The statuses 401, 403, 408 and 429 are faults of the call, not of the settings.
+For these the run records no result, as for a 5xx status.
+
+When Airbyte gives no answer or another status than 200, the run writes no
+result. It logs an ERROR with the status in the field `http_status`. The
+revision label stays off the CronWorkflow, so the next tick checks the instance
+again.
+
+An instance syncs only on saved settings that reconcile applied. So before the
+run writes a `connector.check_failed` row, it suspends the sync schedule of the
+instance. This applies to a failed check, a failed provisioning and a refused
+Secret. The run suspends each sync CronWorkflow of the instance with the labels
+of its tenant and connector and its `insight_source_id` parameter, also one
+with an earlier name. When the suspension fails, the run writes no row, and the
+next tick tries again. The mark of this suspension is the column
+`settings_unapplied` of `connector_suspensions`, so a manual pause stays
+separate. A later run that needs no check, or whose check passes, clears the
+mark before it provisions the instance. The apply of the CronWorkflow then
+resumes it, unless another suspension holds it. Without the schedule database,
+the run does not suspend the CronWorkflow.
+
+After a `connector.configured` row, the run writes the `resourceVersion` to the
+label `insight.cyberfabric.com/secret-revision` of the sync CronWorkflow. A
+failure removes the label. A tick writes a result row only for an instance whose
+label differs from the `resourceVersion` of its Secret, or whose run failed. So
+the tick checks a failed config again every 15 minutes.
+
+A tick starts no new check after its checks took 270 seconds. The tick logs a
+WARN that names the instance whose check used up this budget. The walk of a tick
+starts at a different instance each quarter hour, and keeps the instances of one
+tenant together. So with N instances, each instance is the first in the walk at
+least once in N + 5 ticks of the default schedule. In the pass of a tenant, the
+instances with the `settings_unapplied` mark come last, in an order that
+changes each tick. So an instance without a result gets its check before a
+failed instance can use up the budget, and one slow failed instance does not
+hold back the other failed instances. When the read of the marks fails, the
+pass logs a WARN and keeps the order of the walk. The tenants keep the order of
+the walk, so a failed instance of an earlier tenant can still come before a new
+instance of a later tenant. A run for one instance always checks.
 
 ## The sync-history sweep
 
@@ -237,6 +381,8 @@ Configure `CONNECTOR_SCHEDULES_DB_HOST`, `CONNECTOR_SCHEDULES_DB_NAME`,
 `CONNECTOR_SCHEDULES_DB_USER` and `CONNECTOR_SCHEDULES_DB_PASSWORD` through the
 environment or each setting's `_FILE` variant. `CONNECTOR_SCHEDULES_DB_PORT`
 defaults to 3306. Credentials never enter process arguments or diagnostic messages.
+`RECONCILE_LOCK_TIMEOUT_SECS` makes the wait for a busy instance lock
+shorter than 60 seconds. The tests use it. Do not set it in a deployment.
 PyMySQL uses a five-second connection timeout, fifteen-second socket timeouts,
 a ten-second statement limit and a 10,000-row/four-MiB snapshot limit. Any bad
 row refuses the entire snapshot.
@@ -274,7 +420,9 @@ log. A lock timeout or database failure counts a failure; the next pass
 retries from the remaining rows. `--connector` limits this sweep to that connector;
 `--source-id`, `--no-gc` and dry runs delete no saved rows. An unreadable Secret
 plan stops the pass before any sweep; a failed sweep-time Secret read skips
-deletion and counts a failure. After successful cleanup, a returning
+deletion and counts a failure. A sweep-time listing without a Secret also skips
+deletion and counts a failure: the pass runs only when the listing of the tick
+held a Secret. After successful cleanup, a returning
 instance uses the deployment schedule and revision zero.
 
 Resource pruning and whole-connector removal proceed even when the schedule

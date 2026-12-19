@@ -19,7 +19,7 @@ from schedule_database import connect
 from test_connector_schedule_client import ENV, TENANT
 from test_cronworkflow_error_logging import run_caller
 from test_render_cronworkflow import _render
-from test_schedule_account import NEIGHBOUR, create_schedule_schema
+from test_schedule_account import LOCK_WAIT_ENV, LOCK_WAIT_SECS, NEIGHBOUR, create_schedule_schema
 
 
 @pytest.fixture(autouse=True)
@@ -65,16 +65,53 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     assert options["init_command"] == "SET SESSION max_statement_time=61"
     database.fetchone.assert_not_called()
     calls = database.execute.call_args_list
-    assert calls[1].args == (
+    assert calls[0].args == (
         "SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)",
         (f"{TENANT}/example/main", 60),
     )
     assert calls[2].args[1] == (TENANT.bytes, "example", "main")
     assert "WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s" in calls[2].args[0]
-    assert calls[-2].args == (
+    assert calls[-1].args == (
         "SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))",
         (f"{TENANT}/example/main",),
     )
+
+
+def test_an_apply_under_the_lease_of_its_run_waits_only_for_the_cutover(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.fetchall.side_effect = [[(42,)], [(1,)], [], [(1,)]]
+    applied = MagicMock()
+    monkeypatch.setattr(applier.suspension, "patch", lambda _job, _pause, _choice, manifest: applied(manifest))
+
+    applier.run({**ENV, "RECONCILE_INSTANCE_LOCK_SESSION": "42"}, "example", "main", _render("0 2 * * *").stdout)
+
+    applied.assert_called_once()
+    locks = [call.args for call in database.execute.call_args_list if "_LOCK(" in call.args[0]]
+    assert [args[0].split("(")[0] for args in locks] == [
+        "SELECT IS_USED_LOCK",
+        "SELECT GET_LOCK",
+        "SELECT RELEASE_LOCK",
+    ]
+    assert locks[1][1][0] == "#tenant-cutover"
+
+
+@pytest.mark.parametrize("env", [ENV, {**ENV, "RECONCILE_INSTANCE_LOCK_SESSION": "42"}], ids=["own-lock", "lease"])
+def test_every_apply_takes_the_instance_lock_before_the_cutover_lock(database: MagicMock, env: dict[str, str]) -> None:
+    executed: list[str] = []
+    database.execute.side_effect = lambda sql, args: executed.append(f"{sql.split('(')[0]} {args[0]}")
+
+    def answer() -> list[tuple[object, ...]]:
+        if executed[-1].startswith("SELECT IS_USED_LOCK"):
+            return [(42,)]
+        return [(1,)] if "_LOCK" in executed[-1] else []
+
+    database.fetchall.side_effect = answer
+
+    applier.run(env, "example", "main", _render("0 2 * * *").stdout)
+
+    taken = [line.split()[-1] for line in executed if "GET_LOCK" in line or "IS_USED_LOCK" in line]
+    assert taken == [f"{TENANT}/example/main", "#tenant-cutover"]
 
 
 def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -139,7 +176,7 @@ def test_release_failure_keeps_the_successful_apply_answer(
 @pytest.mark.parametrize("mode", ["locked", "changed", "clear", "unreachable"])
 def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: str) -> None:
     database_name = "schedule_test_" + secrets.token_hex(6)
-    env = {**os.environ, "CONNECTOR_SCHEDULES_DB_NAME": database_name}
+    env = {**os.environ, **LOCK_WAIT_ENV, "CONNECTOR_SCHEDULES_DB_NAME": database_name}
     output = tmp_path / "applied.yaml"
     binaries = tmp_path / "bin"
     binaries.mkdir()
@@ -170,7 +207,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
             assignments = "\n".join(
                 f"export {name}={shlex.quote(value)}"
                 for name, value in env.items()
-                if name.startswith("CONNECTOR_SCHEDULES_DB_")
+                if name.startswith("CONNECTOR_SCHEDULES_DB_") or name in LOCK_WAIT_ENV
             )
             overrides = f"""
             {assignments}
@@ -184,7 +221,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
             if mode == "locked":
                 started = time.monotonic()
                 result = run_caller("reconcile", tmp_path, overrides)
-                assert time.monotonic() - started >= 60
+                assert time.monotonic() - started >= LOCK_WAIT_SECS
                 assert result.returncode == 1, result.stdout + result.stderr
                 assert "schedule instance lock is busy" in result.stdout
                 assert not output.exists()
@@ -247,7 +284,7 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
         "    connection.__enter__.return_value = connection\n"
         "    cursor = connection.cursor.return_value.__enter__.return_value\n"
         f"    cursor.fetchall.side_effect = [[{(0,) if mode == 'locked' else (1,)!r}], [(1,)], [('example-connector', 'main', 8, {json.dumps(crons)!r}, None)], [(1,)], [(1,)]]\n"
-        "    cursor.fetchone.return_value = (0, 0, 0, '0')\n"
+        "    cursor.fetchone.return_value = (0, 0, 0, '0', 0)\n"
         "    def record(sql, parameters):\n"
         f"        with Path({str(journal)!r}).open('a') as out: out.write(sql + '\\n')\n"
         "    cursor.execute.side_effect = record\n"

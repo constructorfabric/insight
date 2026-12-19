@@ -10,7 +10,7 @@ replicaCount: 1
 podAnnotations: {}
 
 image:
-  repository: ghcr.io/hello1101n/insight-gateway
+  repository: ghcr.io/constructorfabric/insight-gateway
   tag: "" # MUST be set by the operator. No `:latest` default.
   pullPolicy: IfNotPresent
 

@@ -7,16 +7,17 @@ from collections.abc import Mapping
 
 from read_connector_schedules import ScheduleReadError
 from schedule_database import connect, install_tenant
-from schedule_lock import LOCK_TIMEOUT_SECS, instance_lock
+from schedule_lock import instance_lock, lock_timeout_secs
 
 
 def run(env: Mapping[str, str], connector: str, source_id: str) -> None:
     if not any(key.startswith("CONNECTOR_SCHEDULES_DB_") for key in env):
         return
     tenant = install_tenant(env)
+    timeout_secs = lock_timeout_secs(env)
     with (
-        connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection,
-        instance_lock(connection, tenant, connector, source_id),
+        connect(env, lock_timeout_secs=timeout_secs) as connection,
+        instance_lock(connection, tenant, connector, source_id, timeout_secs=timeout_secs),
         connection.cursor() as cursor,
     ):
         cursor.execute(

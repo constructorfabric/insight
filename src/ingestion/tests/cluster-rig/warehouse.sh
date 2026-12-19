@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by run.sh, warm-upgrade.sh and convert.sh: the rig's warehouse for
+# Sourced by run.sh and warm-upgrade.sh: the rig's warehouse for
 # one topology — its compose project, the env every creator reads for it, the
 # nodes a check reaches directly — and the venv the checks run in.
 #

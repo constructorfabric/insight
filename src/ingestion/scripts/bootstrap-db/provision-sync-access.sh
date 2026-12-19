@@ -121,4 +121,7 @@ if ch_cluster_mode; then
   for target in staging silver identity "$database"; do
     printf 'GRANT SYSTEM SYNC REPLICA ON `%s`.* TO `%s`' "$target" "$user" | _ch_http_query
   done
+  # INVARIANT: the pipeline identity-seed step logs in as this user, and its persons publish sizes
+  # the quorum insert from the replica count; without the grant the step fails with Code 497.
+  printf 'GRANT SELECT(database, table, active_replicas) ON system.replicas TO `%s`' "$user" | _ch_http_query
 fi

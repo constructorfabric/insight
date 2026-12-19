@@ -27,7 +27,7 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_PREFIX: ghcr.io/hello1101n
+  IMAGE_PREFIX: ghcr.io/constructorfabric
 
 jobs:
   package-chart:
@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -93,7 +93,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.3.2'
 
@@ -103,7 +103,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          chart="oci://ghcr.io/hello1101n/charts/insight"
+          chart="oci://ghcr.io/constructorfabric/charts/insight"
           version="$(gh api "repos/$GITHUB_REPOSITORY/contents/deploy/gitops/.insight-version?ref=main" \
             --jq '.content' | base64 --decode | tr -d '[:space:]')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Invalid published chart version recorded on main.'; exit 1; }
@@ -347,7 +347,7 @@ jobs:
     steps:
       - name: Mint chart-release App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -357,7 +357,7 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
         with:
           version: '4.3.2'
 
@@ -411,14 +411,13 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      # TEMPORARY: ghcr.io/hello1101n hosts Insight while GitHub blocks the constructorfabric org. Insight will move to another registry soon.
       - name: Helm push
         id: helm_push
         if: steps.queue.outputs.clear == 'true' && steps.current.outputs.matches == 'true'
         run: |
           set -euo pipefail
           OUT="$(helm push "dist/insight-${{ needs.package-chart.outputs.version }}.tgz" \
-            oci://ghcr.io/hello1101n/charts 2>&1)"
+            oci://ghcr.io/constructorfabric/charts 2>&1)"
           echo "$OUT"
           # helm push prints "Digest: sha256:..." — that digest is the chart's
           # OCI manifest identity, which the attestation below binds to.
@@ -433,7 +432,7 @@ jobs:
       # (~/.docker/config.json) — `helm registry login` above writes to helm's
       # own config, which the attest action cannot see. Without this login the
       # attest step dies with "No credentials found for registry ghcr.io".
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: steps.queue.outputs.clear == 'true' && steps.current.outputs.matches == 'true'
         with:
           registry: ${{ env.REGISTRY }}
@@ -442,13 +441,13 @@ jobs:
 
       # Keyless SLSA provenance for the umbrella chart OCI artifact — same
       # contract as the image attestations (see backend-analytics). Verify:
-      #   gh attestation verify oci://ghcr.io/hello1101n/charts/insight:<ver> \
+      #   gh attestation verify oci://ghcr.io/constructorfabric/charts/insight:<ver> \
       #     --repo constructorfabric/insight
       - name: Attest chart provenance
         if: steps.queue.outputs.clear == 'true' && steps.current.outputs.matches == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/hello1101n/charts/insight
+          subject-name: ghcr.io/constructorfabric/charts/insight
           subject-digest: ${{ steps.helm_push.outputs.digest }}
           push-to-registry: true
 
@@ -548,7 +547,7 @@ jobs:
       # packages: write — the App was deliberately not granted that scope.
       - name: Mint chart-release App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -562,7 +561,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.3.2'
 
@@ -726,14 +725,13 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      # TEMPORARY: ghcr.io/hello1101n hosts Insight while GitHub blocks the constructorfabric org. Insight will move to another registry soon.
       - name: Helm push
         id: helm_push
         if: steps.queue.outputs.clear == 'true'
         run: |
           set -euo pipefail
           OUT="$(helm push "dist/insight-${{ steps.umbrella.outputs.version }}.tgz" \
-            oci://ghcr.io/hello1101n/charts 2>&1)"
+            oci://ghcr.io/constructorfabric/charts 2>&1)"
           echo "$OUT"
           # helm push prints "Digest: sha256:..." — that digest is the chart's
           # OCI manifest identity, which the attestation below binds to.
@@ -748,7 +746,7 @@ jobs:
       # (~/.docker/config.json) — `helm registry login` above writes to helm's
       # own config, which the attest action cannot see. Without this login the
       # attest step dies with "No credentials found for registry ghcr.io".
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: steps.queue.outputs.clear == 'true'
         with:
           registry: ${{ env.REGISTRY }}
@@ -757,13 +755,13 @@ jobs:
 
       # Keyless SLSA provenance for the umbrella chart OCI artifact — same
       # contract as the image attestations (see backend-analytics). Verify:
-      #   gh attestation verify oci://ghcr.io/hello1101n/charts/insight:<ver> \
+      #   gh attestation verify oci://ghcr.io/constructorfabric/charts/insight:<ver> \
       #     --repo constructorfabric/insight
       - name: Attest chart provenance
         if: steps.queue.outputs.clear == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/hello1101n/charts/insight
+          subject-name: ghcr.io/constructorfabric/charts/insight
           subject-digest: ${{ steps.helm_push.outputs.digest }}
           push-to-registry: true
 

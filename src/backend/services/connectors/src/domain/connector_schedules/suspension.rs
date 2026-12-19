@@ -17,6 +17,7 @@ pub(super) struct Suspension {
     technical: bool,
     /// `tenants[].suspended` in the chart.
     tenant: bool,
+    settings_unapplied: bool,
 }
 
 impl Suspension {
@@ -38,7 +39,7 @@ impl Suspension {
     }
 
     pub(super) fn expected(&self) -> bool {
-        self.manual || self.legacy || self.technical || self.tenant
+        self.manual || self.legacy || self.technical || self.tenant || self.settings_unapplied
     }
 
     pub(super) fn take_legacy(&mut self, observed: &apply::Observation) {
@@ -80,7 +81,8 @@ pub(super) async fn read(
                  CAST(COALESCE(s.legacy_paused, FALSE) AS UNSIGNED) AS legacy,
                  CAST(COALESCE(p.phase = 'active' OR
                      (p.phase = 'catalog' AND NOT (s.catalog_generation <=> p.generation)), FALSE)
-                     AS UNSIGNED) AS technical
+                     AS UNSIGNED) AS technical,
+                 CAST(COALESCE(s.settings_unapplied, FALSE) AS UNSIGNED) AS settings_unapplied
              FROM (SELECT 1 AS id) AS scope
              LEFT JOIN connector_cutover_pause p ON p.id = scope.id
              LEFT JOIN connector_suspensions s
@@ -99,6 +101,7 @@ pub(super) async fn read(
         legacy: row.try_get::<u64>("", "legacy")? != 0,
         technical: row.try_get::<u64>("", "technical")? != 0,
         tenant: cluster.suspended_tenants.contains(&tenant.id()),
+        settings_unapplied: row.try_get::<u64>("", "settings_unapplied")? != 0,
     })
 }
 
@@ -150,5 +153,17 @@ mod tests {
             assert_eq!(suspension.expected(), tenant || technical);
             assert_eq!((state.tenant, state.technical), (tenant, technical));
         }
+    }
+
+    #[test]
+    fn unapplied_settings_pause_the_schedule_and_are_not_reported_as_a_manual_pause() {
+        let suspension = Suspension {
+            settings_unapplied: true,
+            ..Suspension::default()
+        };
+        let state = suspension.state(suspension.etag(), false);
+
+        assert!(suspension.expected());
+        assert!(!state.manual);
     }
 }

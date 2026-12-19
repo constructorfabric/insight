@@ -272,8 +272,8 @@ clickhouse:
   # scaling out cannot silently reintroduce round-robin DDL.
   #
   # A clustered stand is a different install: clusterMode + clusterName set,
-  # host at the cluster-wide Service, and an existing standalone install
-  # converted first (docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md).
+  # host at the cluster-wide Service, and the data of an existing standalone
+  # install copied by hand first (INSERT ... SELECT).
   host: chi-clickhouse-clickhouse-0-0.clickhouse.svc.cluster.local
   port: 8123
   database: insight

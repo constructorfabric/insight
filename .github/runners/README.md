@@ -47,7 +47,7 @@ before any step executes.
     legs (`insight-large`, or `ubuntu-latest` when routed to GitHub-hosted).
     Their Dockerfiles compile on the x64 build platform and cross-compile for
     arm64; QEMU runs only the runtime stages.
-  - toolbox, seed, ui-tests and the connector images stay on
+  - toolbox, seed and the connector images stay on
     `ubuntu-24.04-arm` under every event and with the kill switch on, because
     their whole build would run under QEMU on an x64 runner.
 - **`deploy-test-stand.yml`** uses `insight-large` for candidate validation

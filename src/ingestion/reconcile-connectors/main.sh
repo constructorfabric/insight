@@ -6,6 +6,11 @@
 # @cpt-flow:cpt-insightspec-flow-reconcile-dry-run:p2
 # ---------------------------------------------------------------------------
 
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 1) )); then
+  printf 'Reconcile needs bash 4.1 or later. This bash is %s.\n' "${BASH_VERSION}" >&2
+  exit 2
+fi
+
 set -euo pipefail
 
 SCRIPT_DIR="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )"
