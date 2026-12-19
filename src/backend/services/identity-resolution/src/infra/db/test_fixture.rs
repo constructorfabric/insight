@@ -54,6 +54,10 @@ impl Fixture {
         }
     }
 
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
     pub(crate) async fn seed_lock(&self) -> anyhow::Result<super::SeedLockGuard> {
         super::SeedLockGuard::acquire(&self.url, &self.service_ctx()?, 5)
             .await?

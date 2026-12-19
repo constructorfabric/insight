@@ -561,6 +561,10 @@ ends a binding or a role. The same external ID in another tenant is
 another person. The pure rules live in `src/domain/tenant_admin_seed.rs`.
 The seeded admin signs in through the IdP with no connector data,
 because the by-external-id lookup finds the seeded binding.
+When a connector later reads an account with the source type and the
+external ID of the admin, the persons seed links that account to the
+seeded person with the reason `tenant-admin-seed-link`. The login and
+the next run of the admin seed then resolve to the same person.
 
 ### 3.7 Database schemas & tables
 
