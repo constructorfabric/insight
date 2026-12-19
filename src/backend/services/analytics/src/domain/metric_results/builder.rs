@@ -459,6 +459,7 @@ pub fn build_metric_result(
         format: def.base.format,
         direction: def.base.direction,
         computation,
+        no_value: def.no_value(),
         views,
         drilldown: None,
         selection,
@@ -1345,6 +1346,46 @@ mod tests {
         assert_eq!(percentile_json["computation"], "percentile");
         assert_eq!(percentile_json["q"], 0.75);
         assert!(percentile_json.get("scale").is_none());
+    }
+
+    #[test]
+    fn the_answer_states_zero_for_a_count_and_not_applicable_for_a_rate_a_spread_or_a_shaped_value()
+    {
+        let stddev = MetricDefinition {
+            transform: None,
+            base: base(),
+            spec: ComputationSpec::Stddev {
+                value: input(MetricInputRole::Value, "pr_cycle_hours"),
+            },
+        };
+        let reversed = MetricDefinition {
+            transform: Some(ValueTransform {
+                multiplier: Some(-1.0),
+                offset: Some(100.0),
+                ..ValueTransform::default()
+            }),
+            ..sum_metric()
+        };
+        let identity = MetricDefinition {
+            transform: Some(ValueTransform::default()),
+            ..sum_metric()
+        };
+        let cases = [
+            (sum_metric(), "zero"),
+            (identity, "zero"),
+            (reversed, "not_applicable"),
+            (distinct_count_metric(), "zero"),
+            (ratio_metric(), "not_applicable"),
+            (median_metric(), "not_applicable"),
+            (percentile_metric(), "not_applicable"),
+            (stddev, "not_applicable"),
+        ];
+
+        for (metric, rule) in cases {
+            let result = build_metric_result(&metric, Vec::new(), selection("ai.metric"));
+            let json = serde_json::to_value(&result).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(json["no_value"], rule, "{json}");
+        }
     }
 
     #[test]

@@ -676,6 +676,11 @@ class MetricViewRequest(RootModel[MetricViewRequest1 | MetricViewRequest2 | Metr
     root: MetricViewRequest1 | MetricViewRequest2 | MetricViewRequest3 | MetricViewRequest4 | MetricViewRequest5 | MetricViewRequest6 | MetricViewRequest7
 
 
+class NoValue(StrEnum):
+    zero = 'zero'
+    not_applicable = 'not_applicable'
+
+
 class NotReadyReason(StrEnum):
     """
     The marker an empty answer carries when its emptiness is not a reading.
@@ -1477,6 +1482,7 @@ class MetricResultDto7(BaseModel):
     format: MetricFormat
     label: str
     metric_key: str
+    no_value: NoValue
     selection: MetricResultSelectionDto
     short_label: str | None = None
     unit: str | None = None

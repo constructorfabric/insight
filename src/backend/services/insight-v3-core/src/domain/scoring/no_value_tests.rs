@@ -560,26 +560,6 @@ fn scenario_31_a_hidden_peer_hides_both_change_parts() {
 }
 
 #[test]
-fn an_unknown_builtin_calculation_has_no_rule() {
-    assert_eq!(
-        super::super::calculate::no_value_from_builtin("sum"),
-        Some(NoValue::Zero)
-    );
-    assert_eq!(
-        super::super::calculate::no_value_from_builtin("distinct_count"),
-        Some(NoValue::Zero)
-    );
-    for kind in ["ratio", "median", "percentile", "stddev"] {
-        assert_eq!(
-            super::super::calculate::no_value_from_builtin(kind),
-            Some(NoValue::NotApplicable),
-            "{kind}"
-        );
-    }
-    assert!(super::super::calculate::no_value_from_builtin("maybe").is_none());
-}
-
-#[test]
 fn a_stored_formula_without_no_value_parses_and_an_unknown_value_is_refused() {
     let formula = super::super::default_formula();
     let Ok(value) = serde_json::to_value(&formula) else {
