@@ -314,6 +314,7 @@ GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP V
 GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
 REVOKE CREATE DATABASE ON dbt_test__audit.* FROM insight_sync;
 GRANT SELECT ON config.* TO insight_sync;
+GRANT SELECT ON ingestion_history.sync_events TO insight_sync;
 GRANT CREATE TABLE ON config.task_field_roles TO insight_sync;
 GRANT CREATE TABLE ON config.task_value_map TO insight_sync;
 GRANT CREATE TABLE ON config.field_value_map TO insight_sync;
@@ -323,6 +324,15 @@ GRANT CREATE TABLE ON config.ai_credit_pricing TO insight_sync;
 GRANT SELECT ON system.databases TO insight_sync;
 GRANT SELECT ON system.tables TO insight_sync;
 GRANT SELECT ON system.columns TO insight_sync;
+```
+
+Upgrade note (#477): an upgrade does not change the grants of an operator-managed sync user.
+Before you upgrade to a release with #477, run this statement for the sync user.
+On a cluster, run it on each replica, or once with a replicated user directory.
+Without this grant, the data-quality check `assert_ai_invoiced_seats_receive_a_price` stops with Code 497.
+
+```sql
+GRANT SELECT ON ingestion_history.sync_events TO insight_sync;
 ```
 
 On a cluster, apply the same account and grants on every replica.

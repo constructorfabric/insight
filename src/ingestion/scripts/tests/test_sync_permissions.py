@@ -25,6 +25,13 @@ CONFIG_TABLES = (
     "ai_credit_pricing",
 )
 TENANT = "00000000-0000-0000-0000-000000000001"
+SYNC_HISTORY_MIGRATION = SCRIPTS / "migrations/20260827000000_connector-sync-history.sql"
+
+
+def migration_statements(path: Path) -> list[str]:
+    code = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("--"))
+    code = code.replace("/*@@REPLICATED@@*/", "").replace("/*@@ON_CLUSTER@@*/", "")
+    return [statement for statement in code.split(";") if statement.strip()]
 
 
 def run(command: list[str], env: dict[str, str], *, data: str | None = None) -> str:
@@ -166,6 +173,7 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         "silver.class_crm_teams",
         "insight.bronze_insert_events",
         "dbt_test__audit.assert_changelog_items_not_double_encoded",
+        "ingestion_history.sync_events",
     ]
     for name in isolated:
         assert sql(f"EXISTS DATABASE {name}") == "0", f"Fixture database already exists: {name}"
@@ -175,6 +183,9 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
     try:
         for name in schemas:
             sql(f"CREATE DATABASE IF NOT EXISTS {name}")
+        sql("CREATE DATABASE IF NOT EXISTS ingestion_history")
+        for statement in migration_statements(SYNC_HISTORY_MIGRATION):
+            sql(statement)
         if provisioning == "chart":
             run(["bash", str(SCRIPTS / "bootstrap-db/provision-sync-access.sh")], env)
         else:
@@ -197,6 +208,12 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         assert sql("SELECT name FROM silver.class_crm_teams FINAL", sync=True) == "Example"
         assert sql("SELECT count() FROM insight.bronze_insert_events", sync=True) == "2"
         assert sql("SELECT count() FROM dbt_test__audit.assert_changelog_items_not_double_encoded", sync=True) == "0"
+        sync_history = (
+            "SELECT count() FROM ingestion_history.sync_events "
+            f"WHERE insight_tenant_id = '{TENANT}' AND source_id = 'example' AND event = 'sync.completed' "
+            "AND status = 'succeeded' AND job_updated_at IS NOT NULL"
+        )
+        assert sql(sync_history, sync=True) == "0", "should let dbt tests read the sync history"
 
         sql(
             f"CREATE VIEW identity.identity_inputs AS SELECT toUUID('{TENANT}') AS insight_tenant_id, "
