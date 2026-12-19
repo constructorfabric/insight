@@ -283,6 +283,16 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
         assert bool(roles) is enabled, kind
 
 
+def test_the_service_writes_connector_secrets_in_the_namespace_its_roles_grant() -> None:
+    documents = connectors_documents(CONNECTORS_CHART)
+    configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
+    config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
+    granted = {doc["metadata"]["namespace"] for doc in documents if doc["kind"] == "Role" and "namespace" in doc["metadata"]}
+
+    assert config["connector_secrets_namespace"] in granted
+    assert config["connector_secrets_namespace"].endswith("-connector-secrets")
+
+
 @pytest.mark.parametrize(("flags", "shown"), [((), False), (("--set", "showMockConnector=true"), True)])
 def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tuple[str, ...], shown: bool) -> None:
     documents = connectors_documents(CONNECTORS_CHART, *flags)
@@ -373,7 +383,7 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
 
     for path in source.rglob("*.rs"):
         relative = path.relative_to(source)
-        test_only = path == source / "infra/cluster_stub.rs"
+        test_only = path in (source / "infra/cluster_stub.rs", source / "test_support.rs")
         if (
             path.is_relative_to(schedules)
             or test_only

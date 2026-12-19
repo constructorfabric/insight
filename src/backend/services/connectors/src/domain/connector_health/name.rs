@@ -1,18 +1,7 @@
+use crate::domain::connector_schedules::is_slug;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectorName(String);
-
-const MAX_LEN: usize = 64;
-
-fn is_slug(raw: &str) -> bool {
-    if raw.is_empty() || raw.len() > MAX_LEN {
-        return false;
-    }
-    if raw.starts_with('-') || raw.ends_with('-') {
-        return false;
-    }
-    raw.chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
 
 impl ConnectorName {
     pub(crate) fn parse(raw: &str) -> Option<Self> {

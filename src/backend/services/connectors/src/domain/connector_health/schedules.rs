@@ -134,7 +134,8 @@ fn evaluate(
     namespace: &str,
     tenant: Tenant,
 ) -> Result<(HealthScheduleRequest, Option<AppliedSchedule>), Error> {
-    let instance = Instance::parse(connector, source)?;
+    let instance = Instance::parse(connector, source)
+        .map_err(crate::domain::connector_schedules::Error::from)?;
     let name = instance.workflow_name(tenant)?;
     let object = objects.get(name.as_str()).copied();
     if object

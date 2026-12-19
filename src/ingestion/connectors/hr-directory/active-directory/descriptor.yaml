@@ -35,5 +35,8 @@ secret:
     - ad_search_base
 egress_fields:
   ad_server_host: host
+credential_route_fields:
+  - ad_port
+  - ad_use_ssl
 operator_fields:
   - ad_ca_cert_path

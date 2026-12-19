@@ -31,3 +31,5 @@ secret:
   required_fields:
     - bamboohr_api_key
     - bamboohr_domain
+credential_route_fields:
+  - bamboohr_domain

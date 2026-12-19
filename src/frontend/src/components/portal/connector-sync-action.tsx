@@ -32,15 +32,14 @@ export function ConnectorSyncAction({
     mutation.isPending ||
     mutation.awaitingObservation ||
     activeRun?.status === "cancelling";
-  const reason = activeRun
-    ? null
-    : row.schedule?.suspended
-      ? t("connectors.actions.resume_to_start")
-      : !row.schedule
-        ? t("connectors.actions.unavailable")
-        : null;
+  const reason =
+    activeRun || row.actions?.includes("sync_now")
+      ? null
+      : row.status?.state === "paused"
+        ? t("connectors.actions.resume_to_start")
+        : t("connectors.actions.unavailable");
 
-  if (!row.source_id || (!row.configured && !activeRun)) return null;
+  if (!row.source_id || (!row.actions && !activeRun)) return null;
 
   const label = t(
     mutation.awaitingObservation
@@ -55,7 +54,7 @@ export function ConnectorSyncAction({
       ? activeRun?.sync_id !== approval.runId ||
         (activeRun.execution_started_at ?? activeRun.started_at) !==
           approval.executionStartedAt
-      : activeRun !== null || !row.configured || reason !== null;
+      : activeRun !== null || reason !== null;
 
   const button = (
     <Button

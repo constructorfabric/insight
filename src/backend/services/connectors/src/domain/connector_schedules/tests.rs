@@ -126,6 +126,46 @@ fn workflow_names_match_the_vectors_reconcile_shares() -> R {
     Ok(())
 }
 
+#[test]
+fn source_ids_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, serde::Deserialize)]
+    struct Vector {
+        case: String,
+        source_id: String,
+        valid: bool,
+    }
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/source-ids.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let parsed = Instance::parse("jira", &vector.source_id).is_ok();
+        assert_eq!(parsed, vector.valid, "{}", vector.case);
+    }
+    Ok(())
+}
+
+#[test]
+fn tenant_labels_match_the_vectors_reconcile_shares() -> R {
+    #[derive(Debug, serde::Deserialize)]
+    struct Vector {
+        case: String,
+        label: String,
+        tenant: Option<String>,
+    }
+    let vectors: Vec<Vector> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../ingestion/reconcile-connectors/testdata/tenant-labels.json"
+    )))?;
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let parsed = Tenant::parse_label(&vector.label).map(|tenant| tenant.to_string());
+        assert_eq!(parsed, vector.tenant, "{}", vector.case);
+    }
+    Ok(())
+}
+
 const TENANT: &str = "00000000-0000-0000-0000-000000000002";
 
 pub(super) fn object() -> Result<DynamicObject, serde_json::Error> {
@@ -329,26 +369,4 @@ fn a_sync_job_without_pod_patches_waits_for_reconcile_whatever_the_target() -> R
     let state = resource_state(None, &apply::observation(Some(&current))?)?;
     assert!(matches!(state.status, Some(ScheduleStatus::Inherited)));
     Ok(())
-}
-
-#[test]
-fn a_tenant_label_is_one_lowercase_hyphenated_uuid_that_is_not_nil() {
-    let parsed = Tenant::parse_label("10000000-0000-4000-8000-000000000001").map(Tenant::id);
-    assert_eq!(
-        parsed,
-        Some(uuid::Uuid::from_u128(
-            0x1000_0000_0000_4000_8000_0000_0000_0001
-        ))
-    );
-    for raw in [
-        "",
-        "acme",
-        "00000000-0000-0000-0000-000000000000",
-        "10000000-0000-4000-8000-00000000000A",
-        "10000000000040008000000000000001",
-        "{10000000-0000-4000-8000-000000000001}",
-        "quote'; DROP",
-    ] {
-        assert!(Tenant::parse_label(raw).is_none(), "should refuse {raw:?}");
-    }
 }

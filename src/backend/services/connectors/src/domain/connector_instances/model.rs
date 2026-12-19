@@ -1,0 +1,91 @@
+use serde::Serialize;
+
+use crate::domain::connector_schedules::{SLUG_MAX_CHARS, is_slug};
+
+const DISPLAY_NAME_MAX_CHARS: usize = 100;
+
+#[derive(Debug)]
+pub(crate) struct SourceId(String);
+
+impl SourceId {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        is_slug(raw).then(|| Self(raw.to_owned()))
+    }
+
+    pub(crate) fn derive(connector: &str, display_name: &DisplayName) -> Option<Self> {
+        let slug = display_name
+            .as_str()
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        let joined = if slug.is_empty() {
+            connector.to_owned()
+        } else {
+            format!("{connector}-{slug}")
+        };
+        let cut: String = joined.chars().take(SLUG_MAX_CHARS).collect();
+        Self::parse(cut.trim_end_matches('-'))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct DisplayName(String);
+
+impl DisplayName {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let valid = !trimmed.is_empty()
+            && trimmed.chars().count() <= DISPLAY_NAME_MAX_CHARS
+            && !trimmed.chars().any(char::is_control);
+        valid.then(|| Self(trimmed.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Revision(String);
+
+impl Revision {
+    pub(crate) fn new(resource_version: String) -> Self {
+        Self(resource_version)
+    }
+
+    pub(crate) fn from_if_match(raw: &str) -> Option<Self> {
+        let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+        let valid = !inner.is_empty() && inner.chars().all(|c| c.is_ascii_graphic() && c != '"');
+        valid.then(|| Self(inner.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn etag(&self) -> String {
+        format!("\"{}\"", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub(crate) enum ManagedBy {
+    #[serde(rename = "connectors-api")]
+    ConnectorsApi,
+    #[serde(rename = "operator")]
+    Operator,
+}
+
+impl ManagedBy {
+    pub(crate) const LABEL: &str = "insight.cyberfabric.com/managed-by";
+    pub(crate) const API_LABEL: &str = "connectors-api";
+}
+
+#[cfg(test)]
+mod tests;

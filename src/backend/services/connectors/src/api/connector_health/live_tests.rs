@@ -198,12 +198,15 @@ async fn harness(live: &Live, ctx: SecurityContext) -> Result<Harness, Box<dyn s
         identity,
         cluster: cluster.cluster.clone(),
         schedule_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     });
-    let app = crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
-        .layer(Extension(ctx))
-        .layer(Extension(state));
+    let app = crate::test_support::with_instance_status(
+        crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+            .layer(Extension(ctx))
+            .layer(Extension(state)),
+    )?;
     Ok(Harness {
         app,
         identity: identity_task,

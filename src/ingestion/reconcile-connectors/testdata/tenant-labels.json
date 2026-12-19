@@ -1,0 +1,92 @@
+[
+  {
+    "case": "the canonical form",
+    "label": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "uppercase",
+    "label": "0F6B3C2E-5D4A-4E7B-9C1D-2A3B4C5D6E7F",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "mixed case",
+    "label": "0f6B3c2E-5d4A-4e7B-9c1D-2a3B4c5D6e7F",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "no hyphens",
+    "label": "0f6b3c2e5d4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "hyphens in other places",
+    "label": "0f6b-3c2e5d4a--4e7b9c1d2a3b4c5d6e7f",
+    "tenant": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "a 0x prefix before 30 hex digits",
+    "label": "0x6b3c2e5d4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": "006b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "a 0X prefix and an underscore before 29 hex digits",
+    "label": "0X_b3c2e5d4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": "000b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "an underscore between two hex digits",
+    "label": "0f6b3c2e_d4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": "00f6b3c2-ed4a-4e7b-9c1d-2a3b4c5d6e7f"
+  },
+  {
+    "case": "two underscores in a row",
+    "label": "0f6b3c2e__4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": null
+  },
+  {
+    "case": "a 0x prefix that is not at the start",
+    "label": "0f6b3c2e0x4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": null
+  },
+  {
+    "case": "a dot",
+    "label": "0f6b3c2e.5d4a4e7b9c1d2a3b4c5d6e7f",
+    "tenant": null
+  },
+  {
+    "case": "a letter that is not a hex digit",
+    "label": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7g",
+    "tenant": null
+  },
+  {
+    "case": "31 hex digits",
+    "label": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7",
+    "tenant": null
+  },
+  {
+    "case": "33 hex digits",
+    "label": "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f0",
+    "tenant": null
+  },
+  {
+    "case": "the nil UUID",
+    "label": "00000000-0000-0000-0000-000000000000",
+    "tenant": null
+  },
+  {
+    "case": "the nil UUID with a 0x prefix",
+    "label": "0x000000000000000000000000000000",
+    "tenant": null
+  },
+  {
+    "case": "not a UUID",
+    "label": "default",
+    "tenant": null
+  },
+  {
+    "case": "empty",
+    "label": "",
+    "tenant": null
+  }
+]
