@@ -63,3 +63,5 @@ secret:
     - zoom_account_id
     - zoom_client_id
     - zoom_client_secret
+credential_route_fields:
+  - zoom_account_id

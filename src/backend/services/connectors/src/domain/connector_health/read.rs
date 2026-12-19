@@ -6,7 +6,8 @@ use insight_clickhouse::{MissingRelation, Scoped, ScopedQuery};
 use serde::Deserialize;
 
 use super::model::{
-    AppliedSchedule, ConnectorSummary, InstanceKey, LastSync, LedgerFacts, SyncStatus,
+    AppliedSchedule, ConnectorSummary, InstanceKey, LastSync, LedgerFacts, RunOutcome, RunResult,
+    SyncStatus,
 };
 use super::name::SourceId;
 
@@ -14,6 +15,7 @@ const TABLE: &str = "ingestion_history.sync_events";
 
 const SYNC_COMPLETED: &str = "sync.completed";
 const CONNECTOR_CONFIGURED: &str = "connector.configured";
+const CONNECTOR_CHECK_FAILED: &str = "connector.check_failed";
 const SWEEP_COMPLETED: &str = "sweep.completed";
 
 pub(crate) const HISTORY_WINDOW: u32 = 50;
@@ -101,11 +103,45 @@ static LAST_SYNC_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| {
+static LAST_FINISHED_SQL: LazyLock<String> = LazyLock::new(|| {
+    let finished = SyncStatus::FINISHED
+        .iter()
+        .map(|status| format!("'{}'", status.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {INSTANCE_COLUMNS}, argMax(status, ord) AS finished_status \
+         FROM (SELECT {INSTANCE_COLUMNS}, status, {order} AS ord \
+               FROM {TABLE} WHERE event = '{SYNC_COMPLETED}' AND status IN ({finished}) \
+                 AND has(?, (connector, source_id))) \
+         GROUP BY {INSTANCE_COLUMNS}",
+        order = *ROW_ORDER
+    )
+});
+
+static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| configured_set_sql(""));
+
+static CONFIGURED_INSTANCES_SQL: LazyLock<String> =
+    LazyLock::new(|| configured_set_sql(" AND has(?, (connector, source_id))"));
+
+fn configured_set_sql(scope: &str) -> String {
     format!(
         "SELECT DISTINCT {INSTANCE_COLUMNS}, schedules, schedule_timezone, schedule_origin, schedule_suspended \
          FROM {TABLE} \
-         WHERE event = '{CONNECTOR_CONFIGURED}' AND tick_id = ?"
+         WHERE event = '{CONNECTOR_CONFIGURED}' AND tick_id = ?{scope}"
+    )
+}
+
+static RUN_RESULTS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {INSTANCE_COLUMNS}, secret_revision, latest.1 AS result_event, \
+           latest.2 AS result_reason \
+         FROM (SELECT {INSTANCE_COLUMNS}, secret_revision, \
+                      argMax(tuple(event, reason), ts) AS latest \
+               FROM {TABLE} \
+               WHERE event IN ('{CONNECTOR_CONFIGURED}', '{CONNECTOR_CHECK_FAILED}') \
+                 AND has(?, secret_revision) \
+               GROUP BY {INSTANCE_COLUMNS}, secret_revision)"
     )
 });
 
@@ -192,6 +228,14 @@ struct HistoryRow {
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
+struct FinishedRow {
+    connector: String,
+    insight_tenant_id: String,
+    source_id: String,
+    finished_status: String,
+}
+
+#[derive(Debug, Deserialize, clickhouse::Row)]
 struct ConnectorRow {
     connector: String,
     insight_tenant_id: String,
@@ -200,6 +244,37 @@ struct ConnectorRow {
     schedule_timezone: String,
     schedule_origin: String,
     schedule_suspended: bool,
+}
+
+#[derive(Debug, Deserialize, clickhouse::Row)]
+struct RunResultRow {
+    connector: String,
+    insight_tenant_id: String,
+    source_id: String,
+    secret_revision: String,
+    result_event: String,
+    result_reason: String,
+}
+
+impl RunResultRow {
+    fn into_result(self) -> Option<RunResult> {
+        let outcome = match self.result_event.as_str() {
+            CONNECTOR_CONFIGURED => RunOutcome::Configured,
+            CONNECTOR_CHECK_FAILED => RunOutcome::CheckFailed {
+                reason: self.result_reason,
+            },
+            _ => return None,
+        };
+        Some(RunResult {
+            instance: InstanceKey {
+                connector: self.connector,
+                tenant_id: self.insight_tenant_id,
+                source_id: self.source_id,
+            },
+            revision: self.secret_revision,
+            outcome,
+        })
+    }
 }
 
 impl ConnectorRow {
@@ -264,6 +339,32 @@ pub(crate) async fn read_health(
     })
 }
 
+pub(crate) async fn read_configured(
+    tenant: Scoped<'_>,
+    instances: &[(&str, &str)],
+) -> Result<Vec<ConnectorSummary>, insight_clickhouse::Error> {
+    if instances.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sealed = match tenant
+        .unfiltered(&SEALED_TICK_SQL)
+        .fetch_optional::<SealedTickRow>()
+        .await
+    {
+        Ok(row) => row,
+        Err(error) if absent_ledger(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let query = sealed
+        .map(|tick| {
+            tenant
+                .query(&CONFIGURED_INSTANCES_SQL)
+                .map(|query| query.bind(tick.tick_id).bind(instances))
+        })
+        .transpose()?;
+    Ok(merge(Vec::new(), configured_set(query).await?))
+}
+
 async fn configured_set(
     query: Option<ScopedQuery>,
 ) -> Result<HashMap<InstanceKey, Option<AppliedSchedule>>, clickhouse::error::Error> {
@@ -272,6 +373,59 @@ async fn configured_set(
     };
     let rows = query.fetch_all::<ConnectorRow>().await?;
     Ok(rows.into_iter().map(ConnectorRow::into_entry).collect())
+}
+
+pub(crate) async fn read_results(
+    tenant: Scoped<'_>,
+    revisions: &[&str],
+) -> Result<Vec<RunResult>, insight_clickhouse::Error> {
+    if revisions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = match tenant
+        .query(&RUN_RESULTS_SQL)?
+        .bind(revisions)
+        .fetch_all::<RunResultRow>()
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if absent_ledger(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(RunResultRow::into_result)
+        .collect())
+}
+
+pub(crate) async fn read_finished(
+    tenant: Scoped<'_>,
+    instances: &[(&str, &str)],
+) -> Result<HashMap<InstanceKey, SyncStatus>, insight_clickhouse::Error> {
+    if instances.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = match tenant
+        .query(&LAST_FINISHED_SQL)?
+        .bind(instances)
+        .fetch_all::<FinishedRow>()
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) if absent_ledger(&error) => return Ok(HashMap::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let key = InstanceKey {
+                connector: row.connector,
+                tenant_id: row.insight_tenant_id,
+                source_id: row.source_id,
+            };
+            (key, SyncStatus::parse(&row.finished_status))
+        })
+        .collect())
 }
 
 pub(crate) async fn read_syncs(
@@ -422,12 +576,18 @@ mod guards {
         include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
     const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
-    fn statements() -> [(&'static str, &'static str); 6] {
+    fn statements() -> [(&'static str, &'static str); 9] {
         [
+            ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
+            ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
             ("SEALED_TICK_SQL", SEALED_TICK_SQL.as_str()),
             ("READ_INTERVAL_SQL", READ_INTERVAL_SQL.as_str()),
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
             ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
+            (
+                "CONFIGURED_INSTANCES_SQL",
+                CONFIGURED_INSTANCES_SQL.as_str(),
+            ),
             ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
             ("INSTANCE_HISTORY_SQL", INSTANCE_HISTORY_SQL.as_str()),
         ]
@@ -501,7 +661,13 @@ mod guards {
     fn every_read_of_tenant_rows_is_one_the_tenant_scope_can_bind() {
         for (name, sql) in [
             ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
+            ("LAST_FINISHED_SQL", LAST_FINISHED_SQL.as_str()),
+            ("RUN_RESULTS_SQL", RUN_RESULTS_SQL.as_str()),
             ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
+            (
+                "CONFIGURED_INSTANCES_SQL",
+                CONFIGURED_INSTANCES_SQL.as_str(),
+            ),
             ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
             ("INSTANCE_HISTORY_SQL", INSTANCE_HISTORY_SQL.as_str()),
         ] {
@@ -758,8 +924,10 @@ mod guards {
 
     #[test]
     fn the_configured_set_is_bounded_by_its_tick_not_by_a_limit() {
-        let sql = normalised(&CONFIGURED_SET_SQL);
-        assert!(sql.contains("tick_id = ?"), "{sql}");
-        assert!(!sql.contains("limit "), "{sql}");
+        for sql in [&*CONFIGURED_SET_SQL, &*CONFIGURED_INSTANCES_SQL] {
+            let sql = normalised(sql);
+            assert!(sql.contains("tick_id = ?"), "{sql}");
+            assert!(!sql.contains("limit "), "{sql}");
+        }
     }
 }

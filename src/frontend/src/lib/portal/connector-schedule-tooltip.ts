@@ -3,6 +3,7 @@ import i18n from "@/i18n";
 import type {
   ConnectorSchedule,
   InheritedSchedule,
+  InstanceStatus,
   ScheduleRequestState,
 } from "@/api/connector-health-client";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
@@ -107,7 +108,8 @@ function pendingTooltip(
 
 export function scheduleTooltip(
   schedule: ConnectorSchedule | ScheduleRequestState | undefined,
-  person = i18n.t("connectors.schedule.another_admin")
+  person = i18n.t("connectors.schedule.another_admin"),
+  instance?: InstanceStatus | null
 ): ScheduleTooltipContent {
   const notLoaded = i18n.t("connectors.schedule.not_loaded");
   if (!schedule) return { status: notLoaded, rows: [] };
@@ -139,7 +141,15 @@ export function scheduleTooltip(
     : [];
   switch (schedule.status) {
     case "paused":
-      return { status: i18n.t("connectors.schedule.paused_detail"), rows: [] };
+      if (!instance || instance.state === "paused")
+        return {
+          status: i18n.t("connectors.schedule.paused_detail"),
+          rows: [],
+        };
+      return {
+        status: instance.state === "failing" ? instance.reason : undefined,
+        rows: [],
+      };
     case "inherited":
       return {
         status: inherited

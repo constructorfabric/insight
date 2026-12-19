@@ -6,7 +6,11 @@ import type {
   ConnectorHealth,
   ScheduleRead,
 } from "@/api/connector-health-client";
-import { ConnectorsApiError, isScheduleBusy } from "@/api/connectors-client";
+import {
+  ConnectorsApiError,
+  isScheduleBusy,
+  refusalSentence,
+} from "@/api/connectors-client";
 import { Alert, Button, toast } from "@gears-frontx/ui-kit";
 import { ConnectorScheduleHeader } from "./connector-schedule-header";
 import { ConnectorScheduleStatus } from "./connector-schedule-status";
@@ -172,9 +176,14 @@ export function ConnectorSchedulePane({
   const override = isScheduleOverride(request);
   const differs = schedule?.status === "pending" || schedule?.status === null;
   const live = schedule ? schedule.live : row.schedule;
-  const suspended = schedule?.live?.suspended;
   const pauseState = schedule?.suspension;
-  const manualPaused = pauseState?.manual ?? suspended;
+  const paused = row.status?.state === "paused" ? row.status : null;
+  const listed = schedule?.actions;
+  const manualPaused = listed?.includes("resume")
+    ? true
+    : listed?.includes("pause")
+      ? false
+      : undefined;
   const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
   const suspensionObserved =
     !query.isError &&
@@ -221,6 +230,7 @@ export function ConnectorSchedulePane({
       {editing && schedule && query.data ? (
         <ConnectorScheduleEditor
           read={query.data}
+          status={row.status}
           save={save}
           reload={reload}
           onClose={close}
@@ -229,13 +239,13 @@ export function ConnectorSchedulePane({
         <div className="min-w-0 space-y-2 [overflow-wrap:anywhere] whitespace-normal">
           <ConnectorScheduleHeader
             schedule={schedule}
+            status={row.status}
             loading={query.isPending && !schedule && row.source_id != null}
           >
             {schedule && (
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {suspensionETag &&
                   manualPaused !== undefined &&
-                  suspended !== undefined &&
                   schedule.status !== null &&
                   !query.isError && (
                     <Button
@@ -277,29 +287,17 @@ export function ConnectorSchedulePane({
               </div>
             )}
           </ConnectorScheduleHeader>
-          {pauseState &&
-            (pauseState.manual ||
-              pauseState.technical ||
-              pauseState.legacy ||
-              pauseState.pending) && (
-              <div
-                className="space-y-1 text-sm text-muted-foreground"
-                aria-live="polite"
-              >
-                {pauseState.manual && (
-                  <p>{t("connectors.schedule.pause_manual")}</p>
-                )}
-                {pauseState.technical && (
-                  <p>{t("connectors.schedule.pause_cutover")}</p>
-                )}
-                {pauseState.legacy && (
-                  <p>{t("connectors.schedule.pause_legacy")}</p>
-                )}
-                {pauseState.pending && (
-                  <p>{t("connectors.schedule.pause_pending")}</p>
-                )}
-              </div>
-            )}
+          {(paused || pauseState?.pending) && (
+            <div
+              className="space-y-1 text-sm text-muted-foreground"
+              aria-live="polite"
+            >
+              {paused && <p>{t(`connectors.status.cause.${paused.cause}`)}</p>}
+              {pauseState?.pending && (
+                <p>{t("connectors.schedule.pause_pending")}</p>
+              )}
+            </div>
+          )}
           {override && (
             <p className="text-xs text-muted-foreground">
               {t("connectors.schedule.request_author", {
@@ -325,7 +323,7 @@ export function ConnectorSchedulePane({
             <ConnectorScheduleRuns
               crons={live.crons}
               timezone={live.timezone}
-              suspended={live.suspended}
+              suspended={live.suspended || paused !== null}
             />
           )}
           {schedule && (
@@ -346,13 +344,14 @@ export function ConnectorSchedulePane({
           )}
           {suspension.isError && !suspensionConfirmed && (
             <Alert role="alert" variant="destructive">
-              {t(
-                suspensionConflict
-                  ? "connectors.schedule.suspension_conflict"
-                  : isScheduleBusy(suspension.error)
-                    ? "connectors.schedule.suspension_busy"
-                    : "connectors.schedule.suspension_error"
-              )}
+              {(suspension.isRefused && refusalSentence(suspension.error)) ||
+                t(
+                  suspensionConflict
+                    ? "connectors.schedule.suspension_conflict"
+                    : isScheduleBusy(suspension.error)
+                      ? "connectors.schedule.suspension_busy"
+                      : "connectors.schedule.suspension_error"
+                )}
             </Alert>
           )}
           {query.isPending && row.source_id != null && (

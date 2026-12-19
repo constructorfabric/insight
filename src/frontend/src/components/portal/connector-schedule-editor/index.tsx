@@ -3,7 +3,10 @@ import i18n from "@/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ConnectorsApiError } from "@/api/connectors-client";
-import type { ScheduleRead } from "@/api/connector-health-client";
+import type {
+  InstanceStatus,
+  ScheduleRead,
+} from "@/api/connector-health-client";
 import { CronRows } from "./crons";
 import { MinuteField } from "./minute";
 import { TimeSelect } from "./time";
@@ -38,6 +41,7 @@ import {
 
 interface Props {
   read: ScheduleRead;
+  status?: InstanceStatus | null;
   save: (etag: string, crons: string[] | null) => Promise<ScheduleRead>;
   reload: () => Promise<ScheduleRead>;
   onClose: () => void;
@@ -62,6 +66,7 @@ function storedCrons(read: ScheduleRead): string[] {
 
 export function ConnectorScheduleEditor({
   read,
+  status,
   save,
   reload,
   onClose,
@@ -100,7 +105,9 @@ export function ConnectorScheduleEditor({
     choice.kind === "custom" ? validateScheduleCrons(crons) : [];
   const canBuild = crons.length > 0 && clientErrors.length === 0;
   const errors = [...clientErrors, ...fieldErrors];
-  const changed = JSON.stringify(crons) !== JSON.stringify(opened);
+  const changed =
+    JSON.stringify(choiceCrons(detectChoice(crons))) !==
+    JSON.stringify(choiceCrons(detectChoice(opened)));
   const alerts = errors.filter((violation) => {
     const index = rowIndex(violation);
     return choice.kind !== "custom" || index === null || index >= crons.length;
@@ -237,7 +244,7 @@ export function ConnectorScheduleEditor({
         }
       }}
     >
-      <ConnectorScheduleHeader schedule={current.schedule} />
+      <ConnectorScheduleHeader schedule={current.schedule} status={status} />
       {message && (
         <Alert role="alert" data-refusal tabIndex={-1} variant="destructive">
           {message}

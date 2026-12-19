@@ -1,18 +1,14 @@
-import {
-  Button,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@gears-frontx/ui-kit";
+import { Button } from "@gears-frontx/ui-kit";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
-  ConnectorHealth,
   ConnectorRun,
   ConnectorSyncAction as SyncAction,
 } from "@/api/connector-health-client";
+import { refusalSentence } from "@/api/connectors-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import type { ConnectorRow } from "@/lib/portal/connector-rows";
 import { isActiveRun } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
 import { useConnectorSyncAction } from "@/queries/connector-health";
@@ -21,7 +17,7 @@ export function ConnectorSyncAction({
   row,
   run,
 }: {
-  row: ConnectorHealth;
+  row: ConnectorRow;
   run?: ConnectorRun | null;
 }) {
   const { t } = useTranslation();
@@ -32,15 +28,9 @@ export function ConnectorSyncAction({
     mutation.isPending ||
     mutation.awaitingObservation ||
     activeRun?.status === "cancelling";
-  const reason = activeRun
-    ? null
-    : row.schedule?.suspended
-      ? t("connectors.actions.resume_to_start")
-      : !row.schedule
-        ? t("connectors.actions.unavailable")
-        : null;
+  const startable = row.actions?.includes("sync_now") === true;
 
-  if (!row.source_id || (!row.configured && !activeRun)) return null;
+  if (!row.source_id || (!activeRun && !startable)) return null;
 
   const label = t(
     mutation.awaitingObservation
@@ -55,7 +45,7 @@ export function ConnectorSyncAction({
       ? activeRun?.sync_id !== approval.runId ||
         (activeRun.execution_started_at ?? activeRun.started_at) !==
           approval.executionStartedAt
-      : activeRun !== null || !row.configured || reason !== null;
+      : activeRun !== null || !startable;
 
   const button = (
     <Button
@@ -64,7 +54,7 @@ export function ConnectorSyncAction({
       variant="outline"
       className={cn("w-24", activeRun && !waiting && "text-destructive")}
       aria-busy={waiting}
-      disabled={waiting || reason !== null}
+      disabled={waiting}
       onClick={() => {
         mutation.reset();
         setApproval(
@@ -85,18 +75,7 @@ export function ConnectorSyncAction({
 
   return (
     <>
-      {reason ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={<span tabIndex={0} className="inline-flex" />}
-          >
-            {button}
-          </TooltipTrigger>
-          <TooltipContent>{reason}</TooltipContent>
-        </Tooltip>
-      ) : (
-        button
-      )}
+      {button}
       <ConfirmDialog
         open={approval !== null}
         onOpenChange={(open) => {
@@ -111,10 +90,7 @@ export function ConnectorSyncAction({
           cancel
             ? "connectors.actions.cancel_description"
             : "connectors.actions.start_description",
-          {
-            connector: row.connector,
-            source: row.source_id,
-          }
+          { connector: row.title, name: row.name }
         )}
         confirmLabel={t(
           cancel ? "connectors.actions.cancel" : "connectors.actions.start"
@@ -124,11 +100,12 @@ export function ConnectorSyncAction({
         confirmDisabled={approvalStale || waiting}
         error={
           mutation.isError
-            ? t(
+            ? (refusalSentence(mutation.error) ??
+              t(
                 cancel
                   ? "connectors.actions.cancel_failed"
                   : "connectors.actions.start_failed"
-              )
+              ))
             : approvalStale
               ? t("connectors.actions.changed")
               : null

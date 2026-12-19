@@ -28,12 +28,14 @@ import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 import { instanceKey } from "@/lib/portal/connector-health";
 import { isActiveRun } from "@/lib/portal/connector-runs";
+import { HEALTH_KEY, INSTANCES_KEY } from "@/queries/connector-instances";
 
-const KEY = ["connector-health"] as const;
+const KEY = HEALTH_KEY;
 
 const RECHECK_MS = 60_000;
 const PENDING_POLL_MS = 30_000;
 const ACTIVE_RUN_POLL_MS = 3_000;
+const CHECKING_POLL_MS = 5_000;
 
 export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
   const { session } = useAuth();
@@ -100,6 +102,8 @@ export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
       const rows = query.state.data?.connectors;
       if (query.state.data?.sync_actions_available && rows?.some((row) => row.latest_run && isActiveRun(row.latest_run)))
         return ACTIVE_RUN_POLL_MS;
+      if (rows?.some((row) => row.status?.state === "checking"))
+        return CHECKING_POLL_MS;
       return rows?.some((row) => scheduleNeedsPolling(row.schedule_request?.last_observation?.status))
         ? PENDING_POLL_MS
         : RECHECK_MS;
@@ -197,12 +201,13 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
   const mutation = useMutation({
     mutationKey,
     mutationFn: async ({
-      etag,
+      etag: knownEtag,
       suspended,
     }: {
-      etag: string;
+      etag?: string;
       suspended: boolean;
     }) => {
+      const etag = knownEtag ?? (await suspensionEtag());
       const result = await putConnectorScheduleSuspension(
         instance,
         etag,
@@ -258,10 +263,24 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
         if (!read.schedule.live && !read.schedule.suspension?.pending)
           throw new Error("Live schedule unavailable");
       } finally {
-        await client.invalidateQueries({ queryKey: summaryKey, exact: true });
+        await Promise.all([
+          client.invalidateQueries({ queryKey: summaryKey, exact: true }),
+          client.invalidateQueries({ queryKey: INSTANCES_KEY }),
+        ]);
       }
     },
   });
+  async function suspensionEtag(): Promise<string> {
+    const read = await client.fetchQuery({
+      queryKey: scheduleKey,
+      queryFn: () => getConnectorSchedule(instance),
+      staleTime: 0,
+    });
+    const etag =
+      read.schedule.suspension?.etag ?? read.schedule.live?.suspension_etag;
+    if (!etag) throw new Error("The schedule serves no pause revision.");
+    return etag;
+  }
   return {
     ...mutation,
     isPending: pending > 0,

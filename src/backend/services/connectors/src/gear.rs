@@ -7,6 +7,7 @@ use toolkit::{Gear, GearCtx, RestApiCapability, RunnableCapability};
 
 use crate::config::{GearConfig, extract_gear_config};
 use crate::domain::connector_catalog::{self, ConnectorCatalog};
+use crate::infra::connector_secrets::KubernetesStore;
 use crate::{api, infra};
 
 #[derive(Debug, Default)]
@@ -14,6 +15,7 @@ use crate::{api, infra};
 pub(crate) struct ConnectorsGear {
     state: OnceLock<Arc<api::AppState>>,
     catalog: OnceLock<Arc<ConnectorCatalog>>,
+    store: OnceLock<api::Store>,
 }
 
 #[async_trait]
@@ -51,11 +53,18 @@ impl Gear for ConnectorsGear {
         cluster.airbyte_reader = config.airbyte_reader;
         cluster.suspended_tenants =
             std::sync::Arc::new(config.suspended_tenants.into_iter().collect());
+        let store: api::Store = match &cluster.client {
+            Some(client) if !config.connector_secrets_namespace.is_empty() => Some(Arc::new(
+                KubernetesStore::new(client.clone(), &config.connector_secrets_namespace),
+            )),
+            _ => None,
+        };
         let audit = insight_audit::Emitter::start(api::AUDIT_SERVICE, &config.audit)?;
         let state = api::AppState {
             audit,
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(4),
+            status_slots: tokio::sync::Semaphore::new(4),
             ingestion_read_slots: tokio::sync::Semaphore::new(api::MAX_CONCURRENT_READS),
             db,
             ch: insight_clickhouse::Client::new(ch_config),
@@ -66,6 +75,9 @@ impl Gear for ConnectorsGear {
             .map_err(|_| anyhow::anyhow!("connectors gear already initialized"))?;
         self.catalog
             .set(Arc::new(catalog))
+            .map_err(|_| anyhow::anyhow!("connectors gear already initialized"))?;
+        self.store
+            .set(store)
             .map_err(|_| anyhow::anyhow!("connectors gear already initialized"))?;
         tracing::info!("starting connectors gear");
         Ok(())
@@ -79,7 +91,9 @@ impl RestApiCapability for ConnectorsGear {
         router: axum::Router,
         openapi: &dyn OpenApiRegistry,
     ) -> anyhow::Result<axum::Router> {
-        let (Some(state), Some(catalog)) = (self.state.get(), self.catalog.get()) else {
+        let (Some(state), Some(catalog), Some(store)) =
+            (self.state.get(), self.catalog.get(), self.store.get())
+        else {
             anyhow::bail!("connectors gear not initialized");
         };
         Ok(api::register_routes(
@@ -87,6 +101,7 @@ impl RestApiCapability for ConnectorsGear {
             openapi,
             Arc::clone(state),
             Arc::clone(catalog),
+            store.clone(),
         ))
     }
 }

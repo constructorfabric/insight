@@ -1,15 +1,26 @@
-import { ChevronRight } from "lucide-react";
-import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
+import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
+import {
+  useId,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConnectorHealth } from "@/api/connector-health-client";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
-  Badge,
+  Alert,
+  AlertDescription,
   Button,
   Collapsible,
   CollapsibleContent,
+  Empty,
+  EmptyActions,
+  EmptyDescription,
+  EmptyHeader,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -22,88 +33,114 @@ import {
 } from "@gears-frontx/ui-kit";
 import { ConnectorSchedulePane } from "@/components/portal/connector-schedule-pane";
 import {
+  ConnectorDialogs,
+  type ConnectorDialog,
+} from "@/components/portal/connector-instances";
+import { ConnectorStatus } from "@/components/portal/connector-instances/connector-status";
+import { ConnectorRowMenu } from "@/components/portal/connector-instances/row-menu";
+import {
   describeRun,
   isActiveRun,
   projectRun,
-  runDuration,
 } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
 import { ConnectorSyncAction } from "./connector-sync-action";
-import { ConnectorTimestamp } from "./connector-timestamp";
-import { ConnectorRunState, RunningSyncIndicator } from "./connector-run-state";
-import { TONE_BADGE } from "./connector-health-tone";
+import { ConnectorLastSync } from "./connector-run-state";
 import { ConnectorScheduleRequestChip } from "@/components/portal/connector-schedule-request-chip";
 import {
   UNMEASURED,
-  describeConnector,
-  describeDuration,
   describeNextRun,
   describeRecording,
   describeSchedule,
-  formatRecords,
+  describeSync,
   instanceKey,
   panelIdFor,
 } from "@/lib/portal/connector-health";
-import { useConnectorHealth } from "@/queries/connector-health";
+import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
+import { useConnectorList } from "@/queries/connector-list";
 import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
-const BASE_COLUMNS = 7;
+const COLUMNS = 6;
 
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
-  const { data, isPending, isError, refetch } = useConnectorHealth();
+  const {
+    rows,
+    summary: data,
+    catalog,
+    isPending,
+    isError,
+    retry,
+  } = useConnectorList();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ConnectorDialog>({ kind: "closed" });
+
+  const entries = catalog.data ?? [];
+  const add = (
+    <Button
+      icon={<Plus />}
+      disabled={!catalog.isSuccess}
+      onClick={() => setDialog({ kind: "pick" })}
+    >
+      {t("connectors.manage.add")}
+    </Button>
+  );
+  const dialogs = (
+    <ConnectorDialogs dialog={dialog} catalog={entries} onChange={setDialog} />
+  );
 
   if (isPending)
     return (
-      <CenteredSpinner
-        data-testid="page-manage-connector-health"
-        className="min-h-[60vh]"
-      />
+      <PaneShell action={add} catalogFailed={catalog.isError}>
+        <CenteredSpinner className="min-h-[40vh]" />
+        {dialogs}
+      </PaneShell>
     );
-  if (isError || data === undefined) {
+  if (isError || data === undefined || rows === undefined) {
     return (
-      <div
-        data-testid="page-manage-connector-health"
-        className="mx-auto w-full max-w-md p-8"
-      >
-        <ComingSoon variant="card" state="error" onRetry={() => refetch()} />
-      </div>
+      <PaneShell action={add} catalogFailed={catalog.isError}>
+        <ComingSoon
+          variant="card"
+          state="error"
+          label={t("connectors.load_failed")}
+          onRetry={retry}
+        />
+        {dialogs}
+      </PaneShell>
     );
   }
 
   const syncActions = data.sync_actions_available === true;
-  const connectors = data.connectors;
+  const entryOf = (connector: string) =>
+    entries.find((entry) => entry.name === connector);
   const recording = describeRecording(data);
-  const polling = connectors.some(
+  const polling = rows.some(
     (row) => row.schedule_request?.last_observation?.status === "pending"
   );
 
   return (
-    <div
-      data-testid="page-manage-connector-health"
-      className="mx-auto flex w-full max-w-[121rem] min-w-0 flex-col gap-3 p-4 md:p-6"
+    <PaneShell
+      action={rows.length > 0 && add}
+      catalogFailed={catalog.isError}
+      status={
+        rows.length > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={cn(
+              "text-sm",
+              recording.state === "stopped" || recording.state === "unreadable"
+                ? "text-destructive"
+                : "text-muted-foreground"
+            )}
+          >
+            <p>{recording.label}</p>
+            {recording.detail !== "" && <p>{recording.detail}</p>}
+          </div>
+        )
+      }
     >
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">
-          {t("connectors.title")}
-        </h1>
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            "text-sm",
-            recording.state === "stopped" || recording.state === "unreadable"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
-        >
-          <p>{recording.label}</p>
-          {recording.detail !== "" && <p>{recording.detail}</p>}
-        </div>
-      </div>
-
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">
           {data.schedule_read_error}
@@ -114,45 +151,47 @@ export function ConnectorHealthPane() {
           {data.history_read_error}
         </p>
       )}
-      {connectors.length === 0 ? (
-        <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          {recording.state === "never_read"
-            ? t("connectors.empty_never_read")
-            : t("connectors.empty_recorded")}
-        </div>
+      {rows.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyDescription>{t("connectors.manage.empty")}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyActions>{add}</EmptyActions>
+        </Empty>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
-          <Table containerClassName="@container">
+          <Table
+            containerClassName="@container"
+            className="[--table-pinned-fill:var(--background)]"
+          >
             <TableHeader>
               <TableRow className={syncActions ? "[&>th]:px-3!" : undefined}>
                 <TableHead className="whitespace-normal">
                   {t("connectors.connector")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="w-full whitespace-normal">
                   {t("connectors.instance")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="min-w-20 whitespace-normal">
                   {t("connectors.next_sync")}
                 </TableHead>
-                <TableHead className="whitespace-normal">
+                <TableHead className="w-32 min-w-32 whitespace-normal">
                   {t("connectors.state")}
                 </TableHead>
                 <TableHead className="whitespace-normal">
-                  {t("connectors.last_sync_started")}
+                  {t("connectors.last_sync")}
                 </TableHead>
-                <TableHead className="text-right whitespace-normal">
-                  {t("connectors.duration")}
+                <TableHead
+                  pinned
+                  style={{ insetInlineEnd: 0 }}
+                  className="w-32 min-w-32 text-right"
+                >
+                  {t("connectors.actions.column")}
                 </TableHead>
-                <TableHead className="text-right whitespace-normal">
-                  {t("connectors.records_reported")}
-                </TableHead>
-                {syncActions && (
-                  <TableHead className="w-32 min-w-32 text-right">{t("connectors.actions.column")}</TableHead>
-                )}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {connectors.map((row) => {
+              {rows.map((row) => {
                 const run = row.latest_run && projectRun(row.latest_run);
                 const showRun =
                   run &&
@@ -162,8 +201,19 @@ export function ConnectorHealthPane() {
                     Date.parse(run.started_at) > Date.parse(data.checked_at));
                 const state = showRun
                   ? describeRun(run.status)
-                  : describeConnector(row);
-                const latest = run ?? row.last_sync;
+                  : row.last_sync
+                    ? describeSync(row.last_sync)
+                    : null;
+                const entry = entryOf(row.connector);
+                const edit = () => {
+                  if (entry && row.instance)
+                    setDialog({ kind: "form", entry, instance: row.instance });
+                };
+                const editInsteadOfSync =
+                  row.status?.state === "failing" &&
+                  row.actions?.includes("sync_now") !== true &&
+                  !(run && isActiveRun(run)) &&
+                  canEdit(row, entry);
                 const key = instanceKey(row);
                 const open = expanded === key;
                 const panelId = panelIdFor(row);
@@ -190,7 +240,7 @@ export function ConnectorHealthPane() {
                 return [
                   <TableRow
                     key={key}
-                    data-state-name={state.state}
+                    data-state-name={state?.state}
                     data-state={open ? "selected" : undefined}
                     aria-expanded={open}
                     aria-controls={panelId}
@@ -200,7 +250,7 @@ export function ConnectorHealthPane() {
                       syncActions && "[&>td]:px-3!"
                     )}
                   >
-                    <TableCell>
+                    <TableCell className="whitespace-normal @5xl:whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <ChevronRight
                           aria-hidden="true"
@@ -209,44 +259,59 @@ export function ConnectorHealthPane() {
                             open && "rotate-90"
                           )}
                         />
-                        {row.connector}
+                        {row.title}
                       </span>
                     </TableCell>
-                    <TableCell>{row.source_id || UNMEASURED}</TableCell>
+                    <NameCell row={row} />
                     <ScheduleCell row={row} />
-                    <TableCell>
-                      {showRun ? (
-                        <ConnectorRunState run={run} asOf={data.as_of} />
-                      ) : (
-                        <Badge
-                          variant={TONE_BADGE[state.tone]}
-                          data-tone={state.tone}
-                        >
-                          {state.state === "syncing" && (
-                            <RunningSyncIndicator />
-                          )}
-                          {state.label}
-                        </Badge>
-                      )}
+                    <TableCell className="whitespace-normal">
+                      <ConnectorStatus status={row.status} />
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      <ConnectorTimestamp value={latest?.started_at} />
+                      <ConnectorLastSync
+                        run={showRun ? run : null}
+                        sync={row.last_sync}
+                        startedAt={(run ?? row.last_sync)?.started_at}
+                        asOf={data.as_of}
+                      />
                     </TableCell>
-                    {run ? (
-                      <TableCell className="text-right tabular-nums">
-                        {runDuration(run, data.as_of)}
-                      </TableCell>
-                    ) : (
-                      <DurationCell sync={row.last_sync} asOf={data.as_of} />
-                    )}
-                    <TableCell className="text-right tabular-nums">
-                      {formatRecords(latest?.records_reported ?? null)}
+                    <TableCell
+                      pinned
+                      style={{ insetInlineEnd: 0 }}
+                      className="w-32 min-w-32 text-right"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        {editInsteadOfSync ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="w-24"
+                            onClick={edit}
+                          >
+                            {t("common.actions.edit")}
+                          </Button>
+                        ) : (
+                          syncActions && (
+                            <ConnectorSyncAction row={row} run={run} />
+                          )
+                        )}
+                        <ConnectorRowMenu
+                          row={row}
+                          entry={entry}
+                          onEdit={edit}
+                          onRemove={() => {
+                            if (row.instance)
+                              setDialog({
+                                kind: "remove",
+                                instance: row.instance,
+                                title: row.title,
+                              });
+                          }}
+                        />
+                      </div>
                     </TableCell>
-                    {syncActions && (
-                      <TableCell className="w-32 min-w-32 text-right" onClick={(event) => event.stopPropagation()}>
-                        <ConnectorSyncAction row={row} run={run} />
-                      </TableCell>
-                    )}
                   </TableRow>,
                   <Collapsible
                     key={`syncs-${key}`}
@@ -255,7 +320,7 @@ export function ConnectorHealthPane() {
                     className="hidden has-[[data-slot=connector-details]:not([hidden])]:table-row"
                   >
                     <TableCell
-                      colSpan={BASE_COLUMNS + Number(syncActions)}
+                      colSpan={COLUMNS}
                       id={panelId}
                       className="h-auto! border-b-0! py-0! whitespace-normal"
                     >
@@ -264,6 +329,14 @@ export function ConnectorHealthPane() {
                         inert={!open}
                         className="min-w-0 overflow-clip! [contain:inline-size] motion-safe:transition-[height,opacity] motion-safe:duration-350 motion-safe:ease-out motion-safe:data-[ending-style]:opacity-0 motion-safe:data-[starting-style]:opacity-0"
                       >
+                        {row.status?.state === "failing" && (
+                          <Alert variant="destructive" className="mt-3">
+                            <TriangleAlert />
+                            <AlertDescription>
+                              {row.status.reason}
+                            </AlertDescription>
+                          </Alert>
+                        )}
                         <ConnectorSyncHistory
                           instance={row}
                           asOf={data.as_of}
@@ -290,13 +363,84 @@ export function ConnectorHealthPane() {
           </Table>
         </div>
       )}
+      {dialogs}
+    </PaneShell>
+  );
+}
+
+function PaneShell({
+  status,
+  action,
+  catalogFailed,
+  children,
+}: {
+  status?: ReactNode;
+  action: ReactNode;
+  catalogFailed: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="page-manage-connector-health"
+      className="mx-auto flex w-full max-w-[121rem] min-w-0 flex-col gap-3 p-4 md:p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {t("connectors.title")}
+          </h1>
+          {status}
+        </div>
+        {action}
+      </div>
+      {catalogFailed && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("connectors.manage.catalog_failed")}
+        </p>
+      )}
+      {children}
     </div>
+  );
+}
+
+function NameCell({ row }: { row: ConnectorRow }) {
+  const { t } = useTranslation();
+  const note = row.includedWith
+    ? t("connectors.manage.included_with", { name: row.includedWith })
+    : row.instance?.read_only
+      ? t("connectors.manage.operator_managed")
+      : null;
+
+  return (
+    <TableCell className="max-w-0 min-w-24">
+      <div className="flex flex-col">
+        <span
+          className="line-clamp-2 break-words whitespace-normal"
+          title={row.name}
+        >
+          {row.name || UNMEASURED}
+        </span>
+        {note && (
+          <span
+            className="line-clamp-2 text-xs whitespace-normal text-muted-foreground"
+            title={
+              row.instance?.read_only
+                ? t("connectors.manage.operator_managed_detail")
+                : undefined
+            }
+          >
+            {note}
+          </span>
+        )}
+      </div>
+    </TableCell>
   );
 }
 
 function ScheduleCell({ row }: { row: ConnectorHealth }) {
   const request = row.schedule_request;
-  const schedule =
+  const planned =
     request?.last_observation?.status === "applied" && request.crons.length
       ? {
           crons: request.crons,
@@ -304,6 +448,8 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
           suspended: row.schedule?.suspended ?? false,
         }
       : row.schedule;
+  const schedule =
+    planned?.suspended || row.status?.state === "paused" ? null : planned;
   const tooltipId = useId();
   const nextRun =
     schedule == null ? null : describeNextRun(schedule, new Date());
@@ -351,18 +497,5 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
         <ConnectorScheduleRequestChip row={row} />
       </div>
     </TableCell>
-  );
-}
-
-function DurationCell({
-  sync,
-  asOf,
-}: {
-  sync: ConnectorHealth["last_sync"];
-  asOf: string;
-}) {
-  const duration = describeDuration(sync, asOf);
-  return (
-    <TableCell className="text-right tabular-nums">{duration.text}</TableCell>
   );
 }

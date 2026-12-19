@@ -165,13 +165,24 @@ request gets 401.
    The service includes the other Airbyte container requests when those sizes are known.
    If the node list is unreadable, the service logs it and applies the standard field validation.
 
+### 4.8 Connector instances
+
+1. A tenant admin lists, adds, changes and deletes the connector instances of the tenant.
+   An admin of another tenant cannot read or change them.
+2. A form offers only the fields of the connector in the catalog.
+   The service refuses a form with a problem and names each field with the problem.
+3. A response shows a secret field only as set or not set. It never shows the value.
+4. After a save, the instance shows Pending until reconcile applies it.
+   Then it shows Configured or Failing.
+5. A delete removes the Airbyte source, the connection and the sync job. The loaded data stays.
+6. The instances that an operator configured show as read-only.
+
 ## 5. Constraints
 
 1. Schedules are stored and applied in UTC, and every time on the page is shown in UTC.
 2. The service changes only the schedule, the timezone and its own marker on a sync job; it changes no
    other field.
-3. The service runs as one replica and uses the install's existing database credentials; it adds no
-   new secret.
+3. The service runs as one replica and uses the install's existing database credentials.
 4. The reconcile loop reads saved schedules through a read-only database account.
 5. Each change the service makes to a sync job is logged, and Kubernetes records the service as the
    writer.

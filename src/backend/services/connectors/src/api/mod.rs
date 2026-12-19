@@ -1,10 +1,12 @@
 mod connector_catalog;
 mod connector_health;
+mod connector_instances;
 mod connector_schedules;
 mod error;
 mod ingestion;
 mod sync_actions;
 
+pub(crate) use connector_instances::Store;
 pub(crate) use ingestion::MAX_CONCURRENT_READS;
 
 use std::sync::Arc;
@@ -19,6 +21,7 @@ use toolkit_security::SecurityContext;
 
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health as connector_health_domain;
+use crate::domain::connector_instances::dto::source_id_schema;
 use crate::infra::identity::IdentityClient;
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
@@ -31,6 +34,7 @@ pub(crate) struct AppState {
     pub(crate) identity: IdentityClient,
     pub(crate) cluster: crate::infra::cluster::Cluster,
     pub(crate) schedule_slots: tokio::sync::Semaphore,
+    pub(crate) status_slots: tokio::sync::Semaphore,
     pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
     pub(crate) audit: insight_audit::Emitter,
 }
@@ -84,10 +88,12 @@ pub(crate) fn register_routes(
     openapi: &dyn OpenApiRegistry,
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
+    store: Store,
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
         .layer(Extension(state))
         .layer(Extension(catalog))
+        .layer(Extension(store))
         .layer(axum::middleware::map_response(
             insight_http_retry_after::retry_after_header,
         ))
@@ -167,13 +173,14 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .register(router, openapi);
 
     router = connector_catalog::register(router, openapi);
+    router = connector_instances::register(router, openapi);
     sync_actions::register(connector_schedules::register(router, openapi), openapi)
 }
 
 pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
     let registry = OpenApiRegistryImpl::new();
     let _ = build_operations(Router::new(), &registry);
-    registry
+    let mut document = registry
         .build_openapi(&OpenApiInfo {
             title: "Connectors API".to_owned(),
             version: "1.0.0".to_owned(),
@@ -182,7 +189,28 @@ pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
             ),
             servers: Vec::new(),
         })
-        .map_err(|error| anyhow::anyhow!("failed to build connectors OpenAPI document: {error}"))
+        .map_err(|error| anyhow::anyhow!("failed to build connectors OpenAPI document: {error}"))?;
+    constrain_source_ids(&mut document);
+    Ok(document)
+}
+
+// WORKAROUND: a toolkit `ParamSpec` has no `pattern` and no `maxLength`.
+fn constrain_source_ids(document: &mut utoipa::openapi::OpenApi) {
+    let operations = document.paths.paths.values_mut().flat_map(|item| {
+        [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.patch,
+        ]
+        .into_iter()
+        .flatten()
+    });
+    let parameters = operations.flat_map(|operation| operation.parameters.iter_mut().flatten());
+    for parameter in parameters.filter(|parameter| parameter.name == "source_id") {
+        parameter.schema = Some(source_id_schema().into());
+    }
 }
 
 #[cfg(test)]

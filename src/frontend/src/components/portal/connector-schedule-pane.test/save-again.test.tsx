@@ -136,7 +136,7 @@ it.each([
     status: 503,
     detail:
       "The schedule was not changed: the cluster refused the change because the sync job is locked.",
-    summary: "Schedule not changed: the cluster refused the change.",
+    summary: "Schedule not changed: the platform refused the change.",
   },
 ])(
   "shows the editor summary and server reason for a $status retry failure",

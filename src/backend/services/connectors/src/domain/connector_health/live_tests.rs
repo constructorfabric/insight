@@ -5,10 +5,11 @@
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 
-use super::model::{LastSync, LedgerFacts, ScheduleOrigin, SyncStatus};
+use super::model::{InstanceKey, LastSync, LedgerFacts, ScheduleOrigin, SyncStatus};
 use super::name::SourceId;
-use super::read::{absent_ledger, read_health, read_syncs};
+use super::read::{absent_ledger, read_finished, read_health, read_syncs};
 
+mod results;
 mod schedules;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
@@ -293,6 +294,48 @@ async fn the_ledger_reads_answer_from_real_rows() {
 
     truncate(&ch).await;
     the_resolution_survives_every_way_it_used_to_be_wrong(&ch, &at).await;
+
+    truncate(&ch).await;
+    the_configured_read_of_one_instance_answers_only_that_instance(&ch, &at).await;
+}
+
+async fn the_configured_read_of_one_instance_answers_only_that_instance(
+    ch: &insight_clickhouse::Client,
+    at: &Stamps,
+) {
+    insert(
+        ch,
+        &[
+            seal("tick-3", &at.tick_3),
+            configured("alpha", "tick-3", &at.tick_3),
+            configured("alpha", "tick-3", &at.tick_3).of_instance("second"),
+            configured("bravo", "tick-3", &at.tick_3),
+            Row {
+                tenant_id: "00000000-0000-0000-0000-00000004438e",
+                ..configured("alpha", "tick-3", &at.tick_3)
+            },
+        ],
+    )
+    .await;
+
+    let scoped = ch.scoped(&caller()).expect("scope");
+    let rows = super::read::read_configured(scoped, &[("alpha", SOURCE)])
+        .await
+        .expect("read");
+
+    let read: Vec<(&str, &str, &str, bool)> = rows
+        .iter()
+        .map(|row| {
+            let instance = &row.instance;
+            (
+                instance.connector.as_str(),
+                instance.tenant_id.as_str(),
+                instance.source_id.as_str(),
+                row.configured,
+            )
+        })
+        .collect();
+    assert_eq!(read, [("alpha", TENANT, SOURCE, true)]);
 }
 
 async fn the_resolution_survives_every_way_it_used_to_be_wrong(
@@ -634,4 +677,93 @@ async fn a_missing_relation_is_recognised_by_its_real_error() {
         "the absent-relation classifier must recognise what ClickHouse \
          actually says, not what it was assumed to say: {error}"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a live ClickHouse"]
+async fn a_running_or_cancelled_sync_leaves_the_latest_finished_one_as_the_last_word() {
+    let Some(ch) = client_or_skip() else { return };
+    let _guard = crate::test_support::SYNC_EVENTS_LOCK.lock().await;
+    ch.system_query("CREATE DATABASE IF NOT EXISTS ingestion_history")
+        .execute()
+        .await
+        .expect("create sync history database");
+    apply_migration(&ch, MIGRATION).await;
+    truncate(&ch).await;
+    let now = Utc::now();
+    let (failed_at, newer, newest) = (ago(now, 30), ago(now, 20), ago(now, 10));
+    insert(
+        &ch,
+        &[
+            sync("101", "github", "failed", &failed_at),
+            sync("102", "github", "running", &newer),
+            sync("103", "github", "cancelled", &newest),
+            sync("201", "zoom", "succeeded", &failed_at),
+            sync("202", "zoom", "incomplete", &newer),
+            sync("301", "jira", "running", &newest),
+        ],
+    )
+    .await;
+
+    let instances = [("github", SOURCE), ("zoom", SOURCE), ("jira", SOURCE)];
+    let finished = read_finished(ch.scoped(&caller()).expect("scope"), &instances)
+        .await
+        .expect("read finished syncs");
+
+    let mut seen: Vec<(&str, SyncStatus)> = finished
+        .iter()
+        .map(|(key, status)| (key.connector.as_str(), *status))
+        .collect();
+    seen.sort_by_key(|(connector, _)| *connector);
+    assert_eq!(
+        seen,
+        [
+            ("github", SyncStatus::Failed),
+            ("zoom", SyncStatus::Incomplete)
+        ]
+    );
+    truncate(&ch).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a live ClickHouse"]
+async fn the_failed_sync_of_a_listed_instance_shows_behind_many_other_instances() {
+    let Some(ch) = client_or_skip() else { return };
+    let _guard = crate::test_support::SYNC_EVENTS_LOCK.lock().await;
+    ch.system_query("CREATE DATABASE IF NOT EXISTS ingestion_history")
+        .execute()
+        .await
+        .expect("create sync history database");
+    apply_migration(&ch, MIGRATION).await;
+    truncate(&ch).await;
+    let at = ago(Utc::now(), 10);
+    let others: Vec<String> = (0..600)
+        .map(|index| format!("example-{index:03}"))
+        .collect();
+    let mut rows: Vec<Row<'_>> = others
+        .iter()
+        .map(|connector| sync("1", connector, "succeeded", &at))
+        .collect();
+    rows.push(sync("2", "zzz-example", "failed", &at));
+    insert(&ch, &rows).await;
+
+    let finished = read_finished(
+        ch.scoped(&caller()).expect("scope"),
+        &[("zzz-example", SOURCE)],
+    )
+    .await
+    .expect("read finished syncs");
+
+    let key = InstanceKey {
+        connector: "zzz-example".to_owned(),
+        tenant_id: TENANT.to_owned(),
+        source_id: SOURCE.to_owned(),
+    };
+    let unlisted = InstanceKey {
+        connector: "example-000".to_owned(),
+        ..key.clone()
+    };
+    assert_eq!(finished.get(&key), Some(&SyncStatus::Failed));
+    assert_eq!(finished.get(&unlisted), None);
+    truncate(&ch).await;
 }

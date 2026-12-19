@@ -136,8 +136,8 @@ it("confirms an immediate application and previews three live runs in UTC", () =
   expect(first).toHaveTextContent("12:05");
   schedule.live!.suspended = true;
   view.rerender(pane());
-  expect(screen.getByText("Suspended")).toBeInTheDocument();
-  expect(screen.queryByText(/First sync.*12:05/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Next (UTC)")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Suspended/)).not.toBeInTheDocument();
 });
 
 it("shows a default badge and keeps the reset origin in its tooltip", async () => {

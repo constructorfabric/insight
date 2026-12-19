@@ -1,14 +1,10 @@
 import type { ConnectorRun } from "@/api/connector-health-client";
-import i18n from "@/i18n";
-
 import { summarizeRun, type RunTiming } from "./connector-run-timing";
 import {
   describeRun,
   isTerminalRunStatus,
   queueReason,
   stepFailure,
-  stepForStage,
-  stepLabel,
 } from "./connector-runs";
 
 export function describeRunState(
@@ -21,8 +17,6 @@ export function describeRunState(
     (stage) => !stage.finished_at && !isTerminalRunStatus(stage.status)
   );
   const failure = view.kind === "failed" ? stepFailure(run.stages) : undefined;
-  const failedStep = failure && stepForStage(failure.stage);
-  const currentStep = current && stepForStage(current.stage);
   const queue =
     view.kind === "queued"
       ? (timing ?? summarizeRun(run, asOf)).currentQueue
@@ -30,16 +24,8 @@ export function describeRunState(
   const fallbackReasons =
     current?.waits?.filter((wait) => !wait.ended_at).map(queueReason) ?? [];
 
-  let label = view.label;
-  if (failedStep)
-    label = i18n.t("connectors.runs.failed_step", {
-      step: stepLabel(failedStep),
-    });
-  if (view.kind === "running" && currentStep) label = stepLabel(currentStep);
-
   return {
     ...view,
-    label,
     tone: queue?.tone ?? view.tone,
     failure,
     queueReasons:

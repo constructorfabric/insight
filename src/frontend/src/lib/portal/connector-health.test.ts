@@ -1,15 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type {
-  ConnectorHealth,
-  SyncFact,
-  SyncStatus,
-} from "@/api/connector-health-client";
+import type { SyncFact, SyncStatus } from "@/api/connector-health-client";
 import {
   STALE_AFTER_INTERVALS,
   UNMEASURED,
   describeAge,
-  describeConnector,
   describeDuration,
   describeRecording,
   describeSchedule,
@@ -35,16 +30,16 @@ describe("the recorded schedule", () => {
       );
       expect(
         describeSchedule({ ...schedule, timezone: "UTC", suspended: true })
-      ).toBe("UTC · suspended");
+      ).toBe("UTC · paused");
       expect(
         describeSchedule({ ...schedule, timezone: null, suspended: true })
-      ).toBe("controller time · suspended");
+      ).toBe("controller time · paused");
     }
   );
 
   it.each([
-    ["Europe/Sofia", "annotation", "Europe/Sofia · suspended"],
-    [null, null, "controller time · suspended"],
+    ["Europe/Sofia", "annotation", "Europe/Sofia · paused"],
+    [null, null, "controller time · paused"],
   ] as const)(
     "shows suspension with timezone %s without origin %s",
     (timezone, origin, text) => {
@@ -87,15 +82,6 @@ function sync(over: Partial<SyncFact> = {}): SyncFact {
     started_at: "2026-01-15T09:00:00.000Z",
     duration_ms: 142_000,
     records_reported: 12_400,
-    ...over,
-  };
-}
-
-function row(over: Partial<ConnectorHealth> = {}): ConnectorHealth {
-  return {
-    connector: "example-tracker",
-    configured: true,
-    last_sync: sync(),
     ...over,
   };
 }
@@ -148,58 +134,20 @@ describe("which installation of a connector a row is", () => {
 });
 
 describe("what a row says", () => {
-  it.each<SyncStatus | null>([
-    "pending",
-    "running",
-    "incomplete",
-    "succeeded",
-    "failed",
-    "cancelled",
-    "unknown",
-    null,
-  ])(
-    "keeps the state word and tone independent of the schedule for %s",
-    (status) => {
-      const facts = row({
-        last_sync: status == null ? null : sync({ status }),
-      });
-      const verdict = describeConnector(facts);
-      for (const configured of [true, false]) {
-        const expected = configured
-          ? verdict
-          : describeConnector({ ...facts, configured });
-        for (const schedule of [
-          null,
-          { crons: ["0 10 * * *"], timezone: "UTC", suspended: false },
-          { crons: ["1 12 * * *"], timezone: "UTC", suspended: false },
-          { crons: ["0 0 1 1 *"], timezone: "UTC", suspended: false },
-          { crons: ["0 10 * * *"], timezone: "UTC", suspended: true },
-          { crons: ["unreadable"], timezone: null, suspended: false },
-        ]) {
-          expect(describeConnector({ ...facts, configured, schedule })).toEqual(
-            expected
-          );
-        }
-      }
-    }
-  );
-
   it("gives every recorded status its own word", () => {
     const words: Record<SyncStatus, string> = {
       pending: "queued",
       running: "syncing",
       incomplete: "sync incomplete",
-      succeeded: "Ready",
+      succeeded: "Succeeded",
       failed: "sync failed",
       cancelled: "sync cancelled",
       unknown: "state unknown",
     };
     for (const [status, label] of Object.entries(words)) {
-      expect(
-        describeConnector(
-          row({ last_sync: sync({ status: status as SyncStatus }) })
-        ).label
-      ).toBe(label);
+      expect(describeSync(sync({ status: status as SyncStatus })).label).toBe(
+        label
+      );
     }
   });
 
@@ -221,54 +169,29 @@ describe("what a row says", () => {
       "unknown",
     ];
     const labels = statuses.map(
-      (status) => describeConnector(row({ last_sync: sync({ status }) })).label
+      (status) => describeSync(sync({ status })).label
     );
-    for (const label of [...labels, "no longer configured", "never synced"]) {
+    for (const label of labels) {
       expect(label).not.toMatch(/deliver|healthy|fresh|up to date/i);
     }
   });
 
-  it("reads configuration before the sync outcome", () => {
-    const removed = describeConnector(
-      row({ configured: false, last_sync: sync({ status: "failed" }) })
-    );
-    expect(removed.state).toBe("no_longer_configured");
-    expect(removed.tone).not.toBe("failing");
-  });
-
-  it("separates never synced from no longer configured", () => {
-    expect(describeConnector(row({ last_sync: null })).state).toBe(
-      "never_synced"
-    );
-    expect(
-      describeConnector(row({ configured: false, last_sync: null })).state
-    ).toBe("no_longer_configured");
-  });
-
   it("gives an unreadable state its own tone, not the quiet one", () => {
-    const murky = describeConnector(
-      row({ last_sync: sync({ status: "unknown" }) })
-    );
+    const murky = describeSync(sync({ status: "unknown" }));
     expect(murky.tone).toBe("unknown");
     expect(murky.tone).not.toBe("ok");
     expect(murky.tone).not.toBe("idle");
   });
 
   it("keeps queued apart from syncing", () => {
-    const queued = describeConnector(
-      row({ last_sync: sync({ status: "pending" }) })
-    );
-    const running = describeConnector(
-      row({ last_sync: sync({ status: "running" }) })
-    );
+    const queued = describeSync(sync({ status: "pending" }));
+    const running = describeSync(sync({ status: "running" }));
     expect(queued.state).not.toBe(running.state);
     expect(queued.label).not.toBe(running.label);
   });
 
   it("reads a status this build has never heard of as unreadable", () => {
-    const view = describeConnector(
-      row({ last_sync: sync({ status: "materialising" as never }) })
-    );
+    const view = describeSync(sync({ status: "materialising" as never }));
     expect(view.state).toBe("state_unknown");
     expect(view.tone).toBe("unknown");
   });
@@ -359,11 +282,6 @@ describe("how long a sync has been going", () => {
 });
 
 describe("a contract-legal response with absent keys", () => {
-  it("a row with no last_sync key reads as never synced", () => {
-    const view = describeConnector({ connector: "a", configured: true });
-    expect(view.state).toBe("never_synced");
-  });
-
   it("absent measurements print as absence rather than throwing", () => {
     expect(formatRecords(undefined)).toBe(UNMEASURED);
     expect(formatDuration(undefined)).toBe(UNMEASURED);

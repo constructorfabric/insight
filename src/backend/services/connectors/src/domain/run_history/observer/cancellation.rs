@@ -355,6 +355,7 @@ mod tests {
             identity: IdentityClient::new("")?,
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(1),
+            status_slots: tokio::sync::Semaphore::new(4),
             ingestion_read_slots: tokio::sync::Semaphore::new(1),
             audit: insight_audit::Emitter::disabled("connectors"),
         };

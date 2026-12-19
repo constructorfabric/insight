@@ -83,15 +83,15 @@ it.each([
   ["the instance is busy; try again", "Schedule not changed. Try again."],
   [
     "the cluster refused the change: synthetic private server detail",
-    "Schedule not changed: the cluster refused the change.",
+    "Schedule not changed: the platform refused the change.",
   ],
   [
     "the cluster did not answer in time: synthetic timeout detail",
-    "Schedule not changed: the cluster did not answer in time.",
+    "Schedule not changed: the platform did not answer in time.",
   ],
   [
     "the cluster returned an error: synthetic server detail",
-    "Schedule not changed: the cluster returned an error.",
+    "Schedule not changed: the platform returned an error.",
   ],
 ])(
   "keeps a refused save concise with its full reason in Details: %s",

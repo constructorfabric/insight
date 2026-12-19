@@ -278,6 +278,25 @@ it("groups the UTC cron and short run chips in one tinted preview", async () => 
   expect(screen.queryByText(/Stored as/)).not.toBeInTheDocument();
 });
 
+it("opens a stepped cron on its hour preset with Save disabled", async () => {
+  mocks.query.data!.schedule.requested!.crons = ["0 */4 * * *"];
+  render(pane());
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(
+    within(screen.getByRole("combobox", { name: "Runs" })).getByText(
+      presetLabel("hours-4"),
+      { exact: true }
+    )
+  ).toBeInTheDocument();
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  await pickPreset("custom");
+  fireEvent.change(screen.getByRole("textbox", { name: "Cron expression 1" }), {
+    target: { value: "0 */4 * * *" },
+  });
+  expect(save).toBeDisabled();
+});
+
 it("preserves custom row whitespace on open so Save stays disabled", async () => {
   mocks.query.data!.schedule.requested!.crons = [" 0 6 * * * "];
   render(pane());

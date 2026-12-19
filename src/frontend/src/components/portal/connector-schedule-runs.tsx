@@ -21,12 +21,6 @@ export function ConnectorScheduleRuns({
   const { t } = useTranslation();
   const now = new Date();
   const runs = suspended ? [] : scheduleRuns(crons, timezone, now);
-  if (suspended)
-    return (
-      <span className="text-xs text-muted-foreground">
-        {t("connectors.suspended")}
-      </span>
-    );
   if (!runs.length) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
