@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from hr_tenants import SILVER, attribute_values, claims, directory_user, identity_values, people
-from two_tenants import OTHER_TENANT, TENANT, TENANTS, TenantLeak, Warehouse, assert_rows_or_leak
+from two_tenants import OTHER_TENANT, TENANT, TENANTS, Warehouse, assert_rows_or_leak
 
 USERS = "bronze_active_directory.users"
 BUILD = f"tag:active-directory {SILVER}"
@@ -134,21 +134,7 @@ def test_a_managers_new_email_reaches_only_the_reports_of_its_own_tenant(case: W
     assert [row["value"] for row in parents[TENANT]] == ["boss@example.com", "boss-renamed@example.com"], parents
 
 
-@pytest.mark.parametrize(
-    "full_refresh",
-    [
-        pytest.param(
-            False,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=TenantLeak,
-                reason="tenant leak #4486: identity_inputs_from_history keeps one watermark per table",
-            ),
-            id="incremental",
-        ),
-        pytest.param(True, id="full-refresh"),
-    ],
-)
+@pytest.mark.parametrize("full_refresh", [pytest.param(False, id="incremental"), pytest.param(True, id="full-refresh")])
 def test_identity_inputs_tracked_before_another_tenants_watermark_still_arrive(
     case: Warehouse, full_refresh: bool
 ) -> None:

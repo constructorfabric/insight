@@ -65,7 +65,8 @@
   connector contributes it uniformly without repeating boilerplate.
 
   Designed for incremental models: when is_incremental() is true, only
-  processes fields_history rows newer than the last _synced_at in the target.
+  processes fields_history rows newer than the last _synced_at of the same
+  tenant and source instance in the target.
 
   Args:
     fields_history_ref:     ref() to the fields_history model
@@ -121,7 +122,11 @@ WITH history AS (
     SELECT *
     FROM {{ fields_history_ref }}
     {% if is_incremental() %}
-    WHERE updated_at > (SELECT max(_synced_at) FROM {{ this }})
+    WHERE updated_at > {{ instance_incremental_watermark(
+        '_synced_at',
+        [tenant_uuid('insight_tenant_id'), "toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, ''))))"],
+        ['insight_tenant_id', 'insight_source_id']
+    ) }}
     {% endif %}
 ),
 

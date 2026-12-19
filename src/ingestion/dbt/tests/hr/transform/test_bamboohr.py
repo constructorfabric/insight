@@ -6,7 +6,7 @@ import json
 
 import pytest
 from hr_tenants import SILVER, attribute_values, claims, employee, identity_values, key, people
-from two_tenants import OTHER_TENANT, SOURCE, TENANT, TENANTS, TenantLeak, Warehouse, assert_rows_or_leak
+from two_tenants import OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse, assert_rows_or_leak
 
 PEOPLE = f"tag:bamboohr {SILVER} class_hr_working_hours"
 LEAVE = "bamboohr__hr_events class_hr_events"
@@ -231,21 +231,7 @@ def test_one_person_in_two_tenants_joins_the_org_cohort_of_each_tenant(case: War
     }, cohorts
 
 
-@pytest.mark.parametrize(
-    "full_refresh",
-    [
-        pytest.param(
-            False,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=TenantLeak,
-                reason="tenant leak #4486: identity_inputs_from_history keeps one watermark per table",
-            ),
-            id="incremental",
-        ),
-        pytest.param(True, id="full-refresh"),
-    ],
-)
+@pytest.mark.parametrize("full_refresh", [pytest.param(False, id="incremental"), pytest.param(True, id="full-refresh")])
 def test_identity_inputs_tracked_before_another_tenants_watermark_still_arrive(
     case: Warehouse, full_refresh: bool
 ) -> None:
