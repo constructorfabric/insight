@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, require_admin};
 use crate::domain::{
-    connector_schedules::{self, Instance, Tenant},
+    connector_schedules::{self, Instance, Tenant, validation::Violation},
     sync_actions::{self, CancelRequest, Error, Receipt},
 };
 
@@ -73,7 +73,7 @@ async fn start(
     Path((connector, source)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<Receipt>), CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let instance = Instance::parse(&connector, &source).map_err(schedule_error)?;
+    let instance = Instance::parse(&connector, &source).map_err(invalid_path)?;
     let id = headers
         .get(IDEMPOTENCY_KEY)
         .and_then(|value| value.to_str().ok())
@@ -102,7 +102,7 @@ async fn cancel(
     Json(request): Json<CancelRequest>,
 ) -> Result<(StatusCode, Json<Receipt>), CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let instance = Instance::parse(&connector, &source).map_err(schedule_error)?;
+    let instance = Instance::parse(&connector, &source).map_err(invalid_path)?;
     let id = Uuid::parse_str(&run).map_err(|_| invalid("run_id"))?;
     let tenant = require_hosted_tenant(&state, &ctx)?;
     let receipt = sync_actions::cancel(&state, tenant, &instance, id, request)
@@ -145,13 +145,10 @@ fn invalid(field: &str) -> CanonicalError {
         .create()
 }
 
-fn schedule_error(error: connector_schedules::Error) -> CanonicalError {
-    match error {
-        connector_schedules::Error::Invalid(problem) => ConnectorSyncError::invalid_argument()
-            .with_field_violation(&problem.field, problem.problem, "INVALID")
-            .create(),
-        other => domain_error(Error::Schedule(other)),
-    }
+fn invalid_path(problem: Violation) -> CanonicalError {
+    ConnectorSyncError::invalid_argument()
+        .with_field_violation(&problem.field, problem.problem, "INVALID")
+        .create()
 }
 
 fn domain_error(error: Error) -> CanonicalError {

@@ -163,6 +163,7 @@ class Descriptor(_Input):
     settings: SettingsBlock = SettingsBlock()
     platform_config: PlatformConfig = PlatformConfig()
     egress_fields: dict[str, Network] = {}
+    credential_route_fields: tuple[str, ...] = ()
     operator_fields: tuple[str, ...] = ()
 
 
@@ -188,6 +189,7 @@ class CatalogField:
     format: str | None
     pattern: str | None
     network: Network | None
+    credential_route: bool
     minimum: int | None
     maximum: int | None
     min_length: int | None
@@ -294,6 +296,12 @@ def check_connector(connector: Connector) -> None:
     if unknown:
         raise CatalogError(f"{descriptor.name}: egress_fields names {', '.join(unknown)}, which the form does not have")
 
+    unknown = sorted(set(descriptor.credential_route_fields) - set(form))
+    if unknown:
+        raise CatalogError(
+            f"{descriptor.name}: credential_route_fields names {', '.join(unknown)}, which the form does not have"
+        )
+
     absent = sorted(set(descriptor.secret.required_fields) - set(connector.spec.properties))
     if absent:
         raise CatalogError(
@@ -355,6 +363,7 @@ def _catalog_field(key: str, field: Property, connector: Connector) -> CatalogFi
         format=field.format,
         pattern=field.pattern,
         network=connector.descriptor.egress_fields.get(key),
+        credential_route=key in connector.descriptor.credential_route_fields,
         minimum=field.minimum,
         maximum=field.maximum,
         min_length=field.min_length,

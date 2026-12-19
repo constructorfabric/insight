@@ -122,7 +122,7 @@ The service reaches the store through one interface (`ConnectorStore`: list, get
 ```mermaid
 classDiagram
     class ConnectorSecret {
-        name = insight-c-TENANT-CONNECTOR-SOURCE_ID
+        name = insight-c-TENANT-SOURCE_ID
         namespace = NAMESPACE-connector-secrets
         label part-of: insight
         label tenant: TENANT_UUID
@@ -150,7 +150,10 @@ classDiagram
 ```
 
 - The tenant is in the name and in a label, so two tenants never collide.
+- The name holds the tenant and the `source_id`, not the connector. So Kubernetes refuses a second Secret of one tenant and `source_id` in one atomic create, and the API answers 409. A create never replaces or takes over a Secret that exists.
+- The service finds the Secret of an instance by its labels and annotations, not by its name. An operator Secret keeps its name.
 - `resourceVersion` of the Secret is the instance revision and the API `ETag`.
+- A change replaces the data and the keys that the service writes. It keeps the other labels and annotations, the owner references and the finalizers of the Secret.
 
 ### 5.3 Own namespace
 
@@ -171,7 +174,7 @@ A full tick can read a listing with no connector Secret while Airbyte holds a so
 
 One namespace holds the connector Secrets of all tenants. Reconcile does not take the tenant from `INSIGHT_TENANT_ID`. In each tick it:
 
-1. Lists all connector Secrets and groups them by the tenant label. It refuses a Secret with no tenant label. Exception: until step 4 of the migration (section 9), a legacy Secret in the app namespace takes the tenant from `INSIGHT_TENANT_ID`.
+1. Lists all connector Secrets and groups them by the tenant label. It refuses a Secret with no tenant label, or with a label that is not a UUID. It reads a UUID in another spelling, for example uppercase or without hyphens, as its lowercase hyphenated form. The API and reconcile apply one rule to the `source_id`. The API reads only the lowercase hyphenated form of the label (section 6). Exception: until step 4 of the migration (section 9), a legacy Secret in the app namespace takes the tenant from `INSIGHT_TENANT_ID`.
 2. Plans each tenant separately: desired instances of the tenant against the Airbyte sources whose `insight_tenant_id` is that tenant.
 3. Names the sync CronWorkflow with the rule of section 5.5.
 4. Prunes only inside the tenant: it deletes a source, a connection or a CronWorkflow only when its tenant label or `insight_tenant_id` is that tenant. A delete by name checks the tenant label first.
@@ -223,14 +226,22 @@ Rules:
 - A response shows a plain field with its value and a secret field only as `set: true` or `set: false`.
 - A secret value never appears in a response or in a log line. Logs carry field keys only.
 - `PATCH` is a merge patch. For a secret field: absent means keep, a string means replace, `null` means clear (optional fields only).
-- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the instances that admins add (else 409). A bundled instance uses the `source_id` of its main instance (section 4).
+- When a `PATCH` changes the value of a `network` field or a `credential_route` field, it must also send each secret field of the connector. Otherwise it answers 400, with one violation for each secret field that it did not send. So an admin cannot send a secret value that another person saved to an address that the admin chooses. A `PATCH` that sends such a field with its stored value needs no secret field.
+- `PATCH` starts from all the data of the stored Secret. It keeps each key that the patch does not name, also a key that is not a catalog field, for example a setting that an operator added. It keeps the stored bytes of such a key, also when they are not UTF-8 text. A secret field that the patch does not name counts as present when its stored value is not empty, also when the value is not UTF-8 text. A patch cannot set or clear a key that is not a catalog field.
+- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the connector Secrets of all connectors, also the Secrets of an operator (else 409). The API reads each connector Secret in the `connector-secrets` namespace whose tenant label is the tenant in its lowercase hyphenated form. The API does not see a Secret with another spelling of the label, so this check does not include it. For a Secret with the name that the API gives, the `source_id` check is atomic. For a Secret with another name, the API lists the Secrets and then creates the new one. A legacy Secret in the app namespace is outside this check until the migration moves it (section 9). A bundled instance uses the `source_id` of its main instance (section 4).
 - The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
-- A tenant has at most 20 instances in version 1. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
+- A tenant has at most 20 instances in version 1. The `source_id` check and the limit count only the connector Secrets of the tenant, not the rows of the ledger. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
+- A field of type `integer` or `boolean` has its JSON type in a request and in a response. A string for it is a violation. The Secret stores the value as text, for example `50` or `true`. Reconcile converts the stored text to the type of the connector spec.
+- An optional field can be absent. In a `PATCH`, `null` removes an optional field and is a violation for a required field.
+- A body with a key that the operation does not have answers 400. So a body cannot name a tenant or change the connector or the `source_id`.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
+- A `pattern` must match the whole value, as in the `pattern` attribute of an HTML input. The API adds the anchors, so the text of the pattern does not need them. The classes `\d`, `\w` and `\s` match the same characters as in the browser. So `\d` matches only the ASCII digits 0 to 9.
 - The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator splits a field key into whole words (snake case, kebab case and camel case). It fails when a word is `url`, `uri`, `host`, `hostname`, `server` or `endpoint`, or the field has `format: uri`, and the descriptor does not list the field. A bare subdomain such as `zendesk_subdomain` is not a network field: the vendor domain is fixed. Fields that reconcile injects are not in the catalog.
-- On write the API checks a `network` field by its text only, as git-cli-proxy does (`engine/url.rs`): `https` for a URL, no IP literal in a private, loopback or link-local range, no host without a dot, no cluster-internal suffix. The API does no DNS lookup.
-- This check only gives the admin an early error. It does not stop DNS rebinding: a public name can resolve to an internal address at sync time. The real control is the egress NetworkPolicy of #4388. A hosted tenant does not add connectors before #4388 is done.
+- The catalog marks with `credential_route: true` each other field that picks the host, the port, the transport security or the one account that a saved credential is used for. A field that selects data in that account, such as a list of organizations, has no mark. The descriptor lists these fields (`credential_route_fields`). Examples are `zendesk_subdomain`, `azure_tenant_id`, `claude_org_id`, `ad_port` and `ad_use_ssl`. With `ad_use_ssl` set to false, the saved bind password travels without TLS. The generator fails when the list names a key that is not a field of the form.
+- On write the API checks that a `network` field is well formed, by its text only. A URL must use `https`, have a host, and have no user name, password, space or control character. A host is a host name or an IP address, with no scheme, no port and no path. A host name has labels of ASCII letters, digits, hyphens and underscores between dots. A label is not empty and does not start or end with a hyphen. A host name or an IPv4 address must stay the same, apart from letter case, when a URL parser normalises it. So the API refuses a percent escape, an invisible character, a Unicode host name and an IPv4 address that is not in dotted decimal form. An IPv6 address must give the same address when the parser reads it, in any of its written forms. In a list field, the API checks each item.
+- The API accepts a private, loopback, link-local or internal address, and does no DNS lookup. The check does not limit where a connector connects. The egress NetworkPolicy of #4388 is the control. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.
+- An instance that an operator manages, or whose connector has `ui_supported: false` or no catalog entry, is read-only. A `PATCH` or `DELETE` of it answers 409, and its row has no revision.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 - When the write succeeds but the submit of the run fails, the answer is still a success, with the state Pending. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
 
@@ -398,7 +409,7 @@ sequenceDiagram
 
 Today an operator creates `insight-<connector>-<source_id>` in the app namespace, with no tenant label. Reconcile deletes the Airbyte source of an instance when it finds no Secret for it. So at each step, reconcile must find a Secret for every instance. Do the cutover in this order:
 
-1. Write a new Secret in `connector-secrets` for each legacy Secret: same connector, `source_id` and data, plus the tenant label.
+1. Write a new Secret in `connector-secrets` for each legacy Secret: same connector, `source_id` and data, plus the tenant label in its lowercase hyphenated form.
 2. Deploy reconcile that reads both namespaces. When both have a Secret for one (tenant, connector, `source_id`), reconcile uses the new Secret. A legacy Secret has no tenant label, so it takes the tenant from `INSIGHT_TENANT_ID`.
 3. Remove the sealed legacy Secrets from gitops. Then delete the SealedSecret objects and the legacy Secrets.
 4. Deploy reconcile that reads only `connector-secrets`. From this step every Secret needs a tenant label, and reconcile stops reading `INSIGHT_TENANT_ID`.
@@ -416,7 +427,7 @@ The same connector, `source_id` and tenant give the same config hash. The source
 | Tenant A reads or changes tenant B's connectors | Tenant from the token only; tenant in the Secret name and label; 404 for another tenant's instance; two-tenant tests |
 | A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; a check reason that holds a piece of a secret value is replaced by a fixed reason |
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
-| A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The text check on write only gives an early error |
+| A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The API accepts an internal address |
 | A non-admin manages connectors | Admin role checked on every route; the portal hides the actions |
 
 Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airbyte's Postgres, the same as today. The operator turns on etcd encryption at rest on a hosted cluster.

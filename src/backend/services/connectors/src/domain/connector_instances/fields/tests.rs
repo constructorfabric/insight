@@ -1,0 +1,509 @@
+use serde_json::{Map, Value, json};
+
+use super::{Fields, StoredData, whole_value};
+use crate::domain::connector_catalog::{CatalogEntry, load};
+
+type R = Result<(), Box<dyn std::error::Error>>;
+
+const TOKEN: &str = "example-secret-token";
+
+fn field(key: &str, kind: &str, required: bool, extra: Value) -> Value {
+    let mut field = json!({
+        "key": key, "title": null, "description": null, "type": kind, "items": null,
+        "required": required, "secret": false, "default": null, "order": null,
+        "format": null, "pattern": null, "network": null, "credential_route": false
+    });
+    if let (Some(field), Value::Object(extra)) = (field.as_object_mut(), extra) {
+        field.extend(extra);
+    }
+    field
+}
+
+fn entry() -> Result<CatalogEntry, serde_json::Error> {
+    serde_json::from_value(json!({
+        "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
+        "schedule": [], "ui_supported": true, "bundled_connectors": [],
+        "fields": [
+            field("example_token", "string", true, json!({"secret": true})),
+            field("example_spare_token", "string", false, json!({"secret": true})),
+            field("example_url", "string", true, json!({"network": "url"})),
+            field("example_organizations", "array", true,
+                  json!({"items": "string", "min_items": 1, "max_items": 3})),
+            field("example_project_ids", "array", false, json!({"items": "integer"})),
+            field("example_board_ids", "array", false,
+                  json!({"items": "integer", "max_items": 5_000})),
+            field("example_page_size", "integer", false, json!({"minimum": 1, "maximum": 300})),
+            field("example_use_tls", "boolean", false, json!({})),
+            field("example_start_date", "string", false, json!({"format": "date"})),
+            field("example_domain", "string", false,
+                  json!({"pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"})),
+            field("example_label", "string", false, json!({"min_length": 2, "max_length": 5})),
+            field("example_filter", "string", false, json!({})),
+            field("example_code", "string", false, json!({"pattern": "[0-9]{3}|x"})),
+            field("example_mirrors", "array", false,
+                  json!({"items": "string", "network": "url"})),
+        ]
+    }))
+}
+
+fn form(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+fn complete() -> Map<String, Value> {
+    form(json!({
+        "example_token": TOKEN,
+        "example_url": "https://tracker.example.com",
+        "example_organizations": ["example-org"],
+        "example_project_ids": [7, 12],
+        "example_page_size": 100,
+        "example_use_tls": true,
+        "example_start_date": "2026-01-15",
+        "example_domain": "example-domain",
+    }))
+}
+
+fn problems(raw: &Map<String, Value>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let entry = entry()?;
+    match Fields::validate(&entry, raw) {
+        Ok(_) => Ok(Vec::new()),
+        Err(violations) => Ok(violations.into_iter().map(|v| v.field).collect()),
+    }
+}
+
+#[test]
+fn a_valid_form_is_stored_in_the_string_encoding_reconcile_reads() -> R {
+    let entry = entry()?;
+
+    let data = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+
+    let expected = [
+        ("example_domain", "example-domain"),
+        ("example_organizations", r#"["example-org"]"#),
+        ("example_page_size", "100"),
+        ("example_project_ids", "[7,12]"),
+        ("example_start_date", "2026-01-15"),
+        ("example_token", TOKEN),
+        ("example_url", "https://tracker.example.com"),
+        ("example_use_tls", "true"),
+    ];
+    let actual: Vec<(&str, &str)> = data
+        .entries()
+        .iter()
+        .map(|(key, value)| (key.as_str(), std::str::from_utf8(value).unwrap_or_default()))
+        .collect();
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+#[test]
+fn only_the_fields_of_the_catalog_entry_are_accepted() -> R {
+    let mut raw = complete();
+    raw.insert(
+        "insight_tenant_id".to_owned(),
+        json!("0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"),
+    );
+    raw.insert("example_unknown".to_owned(), json!("x"));
+
+    assert_eq!(problems(&raw)?, ["example_unknown", "insight_tenant_id"]);
+    Ok(())
+}
+
+#[test]
+fn a_required_field_must_be_present_and_not_empty() -> R {
+    let mut raw = complete();
+    raw.remove("example_token");
+    raw.insert("example_url".to_owned(), json!(""));
+    raw.insert("example_organizations".to_owned(), json!([]));
+    let mut blank = complete();
+    blank.insert("example_token".to_owned(), json!(" \t\n "));
+
+    assert_eq!(
+        problems(&raw)?,
+        ["example_organizations", "example_token", "example_url"]
+    );
+    assert_eq!(problems(&blank)?, ["example_token"]);
+    Ok(())
+}
+
+#[test]
+fn each_field_must_have_its_declared_type() -> R {
+    let raw = form(json!({
+        "example_token": 5,
+        "example_url": "https://tracker.example.com",
+        "example_organizations": ["example-org", 1],
+        "example_project_ids": ["7"],
+        "example_page_size": "100",
+        "example_use_tls": "yes",
+        "example_start_date": 20_260_115,
+    }));
+
+    assert_eq!(
+        problems(&raw)?,
+        [
+            "example_organizations",
+            "example_page_size",
+            "example_project_ids",
+            "example_start_date",
+            "example_token",
+            "example_use_tls",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pattern_a_date_format_and_a_network_address_are_checked() -> R {
+    for (key, value) in [
+        ("example_domain", json!("-example")),
+        ("example_start_date", json!("2026-13-01")),
+        ("example_start_date", json!("15.01.2026")),
+        ("example_start_date", json!("2026-1-5")),
+        ("example_url", json!("http://tracker.example.com")),
+        ("example_url", json!("https://user@tracker.example.com")),
+        (
+            "example_mirrors",
+            json!(["https://mirror.example.com", "http://mirror.example.com"]),
+        ),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), value.clone());
+
+        assert_eq!(problems(&raw)?, [key], "{key}={value}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_empty_optional_field_is_left_out_of_the_secret() -> R {
+    let entry = entry()?;
+    let mut raw = complete();
+    raw.insert("example_domain".to_owned(), json!(""));
+    raw.insert("example_project_ids".to_owned(), json!([]));
+    raw.insert("example_page_size".to_owned(), Value::Null);
+
+    let data = Fields::validate(&entry, &raw)
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+
+    for key in ["example_domain", "example_project_ids", "example_page_size"] {
+        assert!(!data.entries().contains_key(key), "{key} is stored");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_problem_never_repeats_the_value_it_refuses() -> R {
+    let entry = entry()?;
+    let mut raw = complete();
+    raw.insert(
+        "example_url".to_owned(),
+        json!(format!("https://{TOKEN}@10.0.0.5")),
+    );
+    raw.insert("example_domain".to_owned(), json!(format!("-{TOKEN}")));
+    raw.insert("example_token".to_owned(), json!([TOKEN]));
+
+    let violations = Fields::validate(&entry, &raw)
+        .err()
+        .ok_or("the form must be refused")?;
+
+    assert_eq!(violations.len(), 3);
+    for violation in violations {
+        assert!(!violation.problem.contains(TOKEN), "{}", violation.problem);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stored_secret_shows_its_plain_fields_and_only_whether_each_secret_is_set() -> R {
+    let entry = entry()?;
+    let written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+    let stored = StoredData::new(written.entries().clone());
+
+    let plain = stored.plain_fields(&entry);
+    let secrets = stored.secret_fields(&entry);
+
+    assert_eq!(
+        Value::Object(plain.into_iter().collect()),
+        json!({
+            "example_domain": "example-domain",
+            "example_organizations": ["example-org"],
+            "example_page_size": 100,
+            "example_project_ids": [7, 12],
+            "example_start_date": "2026-01-15",
+            "example_url": "https://tracker.example.com",
+            "example_use_tls": true,
+        })
+    );
+    assert_eq!(
+        secrets.into_iter().collect::<Vec<_>>(),
+        [
+            ("example_spare_token".to_owned(), false),
+            ("example_token".to_owned(), true)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_merge_patch_keeps_absent_fields_replaces_given_ones_and_clears_nulls() -> R {
+    let entry = entry()?;
+    let written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+    let stored = StoredData::new(written.entries().clone());
+
+    let merged = stored.apply_merge_patch(
+        &entry,
+        &form(json!({"example_token": "example-new-token", "example_page_size": null})),
+    );
+    let data = Fields::validate(&entry, &merged)
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+
+    assert_eq!(data.entries()["example_token"], b"example-new-token");
+    assert_eq!(
+        data.entries()["example_url"],
+        b"https://tracker.example.com"
+    );
+    assert_eq!(data.entries()["example_project_ids"], b"[7,12]");
+    assert!(!data.entries().contains_key("example_page_size"));
+    Ok(())
+}
+
+#[test]
+fn a_patch_keeps_the_stored_bytes_of_each_field_it_does_not_name() -> R {
+    let entry = entry()?;
+    let mut written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode()
+        .entries()
+        .clone();
+    written.insert("example_organizations".into(), br#"["a", "b"]"#.to_vec());
+    let stored = StoredData::new(written);
+    let patched = |patch: Value| -> Result<_, Box<dyn std::error::Error>> {
+        let patch = form(patch);
+        let fields = stored
+            .validate_patch(&entry, &patch)
+            .map_err(|v| format!("{v:?}"))?;
+        Ok(fields.encode_over(&stored, &patch).entries().clone())
+    };
+
+    let untouched = patched(json!({}))?;
+    let named = patched(json!({"example_organizations": ["a", "b"]}))?;
+    let cleared = patched(json!({"example_page_size": null}))?;
+
+    assert_eq!(untouched["example_organizations"], br#"["a", "b"]"#);
+    assert_eq!(named["example_organizations"], br#"["a","b"]"#);
+    assert!(!cleared.contains_key("example_page_size"));
+    Ok(())
+}
+
+#[test]
+fn a_merge_patch_cannot_clear_a_required_secret_or_name_an_unknown_key() -> R {
+    let entry = entry()?;
+    let written = Fields::validate(&entry, &complete())
+        .map_err(|v| format!("{v:?}"))?
+        .encode();
+    let stored = StoredData::new(written.entries().clone());
+
+    let merged = stored.apply_merge_patch(&entry, &form(json!({"example_token": null})));
+    let unknown = stored.apply_merge_patch(&entry, &form(json!({"example_unknown": null})));
+
+    assert_eq!(problems(&merged)?, ["example_token"]);
+    assert_eq!(problems(&unknown)?, ["example_unknown"]);
+    Ok(())
+}
+
+#[test]
+fn a_pattern_must_match_the_whole_value_as_in_the_browser() -> R {
+    for (value, accepted) in [
+        ("123", true),
+        ("x", true),
+        ("a123", false),
+        ("1234", false),
+        ("123\n", false),
+        ("xx", false),
+    ] {
+        let mut raw = complete();
+        raw.insert("example_code".to_owned(), json!(value));
+
+        let expected: &[&str] = if accepted { &[] } else { &["example_code"] };
+        assert_eq!(problems(&raw)?, expected, "{value:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_digit_word_or_space_class_matches_what_the_browser_matches() -> R {
+    for (pattern, value, accepted) in [
+        (r"\d{4}-\d{2}-\d{2}", "2026-01-15", true),
+        (
+            r"\d{4}-\d{2}-\d{2}",
+            "\u{662}\u{660}\u{662}\u{666}-\u{660}\u{661}-\u{661}\u{665}",
+            false,
+        ),
+        (r"[\d.]+", "2026.01", true),
+        (r"[\d.]+", "\u{662}\u{660}", false),
+        (r"\D+", "\u{662}\u{660}", true),
+        (r"\w+", "example_1", true),
+        (r"\w+", "ex\u{e4}mple", false),
+        (r"\W", "\u{e4}", true),
+        (r"a\sb", "a\u{feff}b", true),
+        (r"a\sb", "a\u{85}b", false),
+        (r"a\Sb", "a\u{85}b", true),
+        (r"\\d", r"\d", true),
+    ] {
+        let entry: CatalogEntry = serde_json::from_value(json!({
+            "name": "example", "title": "Example", "area": "task-tracking", "readme": null,
+            "schedule": [], "ui_supported": true, "bundled_connectors": [],
+            "fields": [field("example_value", "string", true, json!({"pattern": pattern}))]
+        }))?;
+        let raw = form(json!({"example_value": value}));
+
+        let matched = Fields::validate(&entry, &raw).is_ok();
+        assert_eq!(matched, accepted, "{pattern} against {value:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn every_pattern_of_the_catalog_can_be_checked() -> R {
+    let catalog = load(true)?;
+    for entry in &catalog.connectors {
+        for field in &entry.fields {
+            if let Some(pattern) = &field.pattern {
+                whole_value(pattern).map_err(|e| format!("{}.{}: {e}", entry.name, field.key))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_text_field_refuses_text_that_reconcile_reads_as_a_list_or_an_object() -> R {
+    for (key, text) in [
+        ("example_filter", r#"["example-org"]"#),
+        ("example_filter", " {\"key\": 1}\n"),
+        ("example_token", "[]"),
+        ("example_token", r#"{"token": "example"}"#),
+        ("example_filter", "{example}"),
+        ("example_filter", "[NaN]"),
+        ("example_filter", "[Infinity]"),
+        ("example_filter", "[1e400]"),
+        ("example_filter", r#"["\ud800"]"#),
+        ("example_filter", r#"{"a": NaN}"#),
+        (
+            "example_token",
+            &format!("{}{}", "[".repeat(200), "]".repeat(200)),
+        ),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), json!(text));
+
+        assert_eq!(problems(&raw)?, [key], "{key}={text:?}");
+    }
+    for text in ["123", "true", "null", r#""quoted""#, "[example", "example]"] {
+        let mut raw = complete();
+        raw.insert("example_filter".to_owned(), json!(text));
+
+        assert_eq!(problems(&raw)?, Vec::<String>::new(), "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_must_stay_inside_the_limits_of_its_catalog_field() -> R {
+    for (key, value, accepted) in [
+        ("example_page_size", json!(1), true),
+        ("example_page_size", json!(300), true),
+        ("example_page_size", json!(0), false),
+        ("example_page_size", json!(301), false),
+        ("example_label", json!("ab"), true),
+        ("example_label", json!("ééééé"), true),
+        ("example_label", json!("a"), false),
+        ("example_label", json!("abcdef"), false),
+        ("example_organizations", json!(["a", "b", "c"]), true),
+        ("example_organizations", json!(["a", "b", "c", "d"]), false),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), value.clone());
+
+        let expected: &[&str] = if accepted { &[] } else { &[key] };
+        assert_eq!(problems(&raw)?, expected, "{key}={value}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_and_a_list_stay_inside_what_one_secret_can_store() -> R {
+    let long_text = "x".repeat(64 * 1024);
+    let long_two_byte_text = "é".repeat(32 * 1024);
+    let many_ids: Vec<u32> = (0..1_000).collect();
+    for (key, value, accepted) in [
+        ("example_filter", json!(long_text), true),
+        ("example_filter", json!(format!("{long_text}x")), false),
+        ("example_filter", json!(long_two_byte_text), true),
+        (
+            "example_filter",
+            json!(format!("{long_two_byte_text}é")),
+            false,
+        ),
+        ("example_token", json!(format!("{long_text}x")), false),
+        ("example_project_ids", json!(many_ids), true),
+        (
+            "example_project_ids",
+            json!([many_ids.clone(), vec![1_000]].concat()),
+            false,
+        ),
+        ("example_board_ids", json!(many_ids), true),
+        (
+            "example_board_ids",
+            json!([many_ids, vec![1_000]].concat()),
+            false,
+        ),
+    ] {
+        let mut raw = complete();
+        raw.insert(key.to_owned(), value);
+
+        let expected: &[&str] = if accepted { &[] } else { &[key] };
+        assert_eq!(problems(&raw)?, expected, "{key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_values_of_a_form_together_fit_in_one_secret() -> R {
+    let keys: Vec<String> = (0..17)
+        .map(|index| format!("example_part_{index:02}"))
+        .collect();
+    let mut entry = entry()?;
+    entry.fields = keys
+        .iter()
+        .map(|key| serde_json::from_value(field(key, "string", false, json!({}))))
+        .collect::<Result<_, _>>()?;
+    let value = json!("x".repeat(64 * 1024));
+    let form_of = |count: usize| -> Map<String, Value> {
+        keys.iter()
+            .take(count)
+            .map(|key| (key.clone(), value.clone()))
+            .collect()
+    };
+
+    let at_the_limit = Fields::validate(&entry, &form_of(16)).map(|_| ());
+    let over_the_limit = Fields::validate(&entry, &form_of(17))
+        .err()
+        .ok_or("17 values of 64 KiB must be refused")?;
+
+    assert!(at_the_limit.is_ok(), "{at_the_limit:?}");
+    let fields: Vec<&str> = over_the_limit.iter().map(|v| v.field.as_str()).collect();
+    assert_eq!(fields, ["fields"]);
+    Ok(())
+}

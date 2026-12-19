@@ -30,7 +30,8 @@ async fn get(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
+    let instance =
+        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
     let response = domain::get(&state.db, &state.ch, &state.cluster, tenant, &instance)
         .await
         .map_err(domain_error)?;
@@ -46,7 +47,8 @@ async fn put(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
+    let instance =
+        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
     let request = request.map_err(|_| {
         error::invalid(
             "body",
@@ -92,7 +94,8 @@ async fn patch(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
+    let instance =
+        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
     body::require_json(&headers)?;
     let Json(resources) = request.map_err(|error| error::invalid("body", error.body_text()))?;
     resources
@@ -133,7 +136,8 @@ async fn delete(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
+    let instance =
+        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
     let revision = if_match(&headers).map_err(domain_error)?;
     let response = domain::save(
         &state,
@@ -165,7 +169,8 @@ async fn put_suspension(
 ) -> Result<Response, ScheduleError> {
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
-    let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
+    let instance =
+        Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
     body::require_json(&headers)?;
     let Json(request) = request.map_err(|error| error::invalid("body", error.body_text()))?;
     let etag = suspension_if_match(&headers).map_err(domain_error)?;
