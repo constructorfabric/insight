@@ -19,7 +19,7 @@ requires-python = ">=3.12"
 # What the package IMPORTS. dbt is deliberately absent: no module here imports
 # it — the silver step shells out to the ingestion tree's own scripts, and dbt
 # is a requirement of THAT environment (the toolbox image installs it directly,
-# and the `silver` extra below covers a host run). Declaring it here made every
+# and the `silver` extra below covers a host run). Declaring it here makes every
 # install of this package resolve dbt-core, including the one a realm
 # generation needs.
 dependencies = [

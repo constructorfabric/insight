@@ -59,7 +59,6 @@ permissions:
 
 # Routing: .github/runners/README.md.
 jobs:
-  # routegen unit/golden tests + committed-config up-to-date assertion + nginx -t.
   config:
     name: routegen + nginx -t
     if: github.event_name != 'merge_group' || inputs.gateway_checks

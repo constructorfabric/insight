@@ -129,7 +129,6 @@ def test_a_seat_stops_and_resumes_asserting_its_identity(
         )
     )
 
-    # Active: the seat claims an address and a name.
     _sync(ch_seeder, dbt_runner, _seat(tenant, "2026-11-01T00:00:00Z", None))
 
     assert _current(ch_seeder, "email") == ("UPSERT", SEAT_EMAIL)

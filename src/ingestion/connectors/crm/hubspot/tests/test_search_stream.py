@@ -123,7 +123,6 @@ class TestGenerateRecords:
         client = wire(deals_stream, [search_page([rec(1), rec(2)])])
         out = list(deals_stream._generate_records(None, None, None))
         assert [r["id"] for r in out] == ["1", "2"]
-        # First sync: lower bound is the configured start_date.
         filters = client.calls[0]["json"]["filterGroups"][0]["filters"]
         assert filters[0]["value"] == "2024-01-01T00:00:00Z"
         assert filters[1]["value"] == deals_stream._init_sync.to_iso8601_string()
@@ -151,7 +150,6 @@ class TestGenerateRecords:
         out = list(deals_stream._generate_records(None, None, None))
         assert [r["id"] for r in out] == ["1", "2", "3"]
         restart = client.calls[1]["json"]
-        # Restart drops ``after`` and adds the keyset filter on the last id.
         assert "after" not in restart
         assert restart["filterGroups"][0]["filters"][2] == {
             "propertyName": "hs_object_id",
@@ -160,8 +158,6 @@ class TestGenerateRecords:
         }
 
     def test_cap_restart_without_last_id_stops(self, deals_stream, caplog):
-        # Last record on the capped page has no id — keyset filter would be
-        # invalid, so the stream stops instead of looping.
         wire(deals_stream, [search_page([{"updatedAt": "2024-06-01T00:00:00Z"}], next_after="10000")])
         with caplog.at_level(logging.WARNING, logger="airbyte"):
             out = list(deals_stream._generate_records(None, None, None))
@@ -188,8 +184,8 @@ class TestReadRecordsPipeline:
                         rec(2, updated="2024-06-01T00:00:00Z", amount="20"),
                     ]
                 ),
-                FakeResponse(assoc_payload),  # companies batch
-                FakeResponse(AssociationBatch().model_dump(mode="json", by_alias=True)),  # contacts batch
+                FakeResponse(assoc_payload),
+                FakeResponse(AssociationBatch().model_dump(mode="json", by_alias=True)),
             ],
         )
         out = list(deals_stream.read_records(sync_mode=None))
@@ -200,16 +196,12 @@ class TestReadRecordsPipeline:
         assert first["unique_key"] == f"{TENANT}-{SOURCE}-1"
         assert first["data_source"] == "hubspot"
         assert first["properties_amount"] == "10"
-        # property outside the allowlist gets no column — raw_data carries it
         assert "properties_my_custom" not in first
         assert json.loads(first["raw_data"])["properties"]["my_custom"] == "x"
         assert first["associations_companies"] == ["900", "901"]
         assert first["associations_contacts"] == []
-        # record 2 absent from the association response keeps empty arrays
         assert out[1]["associations_companies"] == []
-        # cursor advanced to the max updatedAt seen
         assert deals_stream.state == {"updatedAt": "2024-06-02T00:00:00Z"}
-        # 1 search + 2 association batches (companies, contacts)
         assert len(client.calls) == 3
         assert client.calls[1]["url"].endswith("/crm/v4/associations/deals/companies/batch/read")
         assert client.calls[2]["url"].endswith("/crm/v4/associations/deals/contacts/batch/read")
@@ -218,5 +210,5 @@ class TestReadRecordsPipeline:
         client = wire(companies_stream, [search_page([rec(1)])])
         out = list(companies_stream.read_records(sync_mode=None))
         assert len(out) == 1
-        assert len(client.calls) == 1  # search only
+        assert len(client.calls) == 1
         assert not any(k.startswith("associations_") for k in out[0])

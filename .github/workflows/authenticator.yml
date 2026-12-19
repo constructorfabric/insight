@@ -22,8 +22,7 @@ on:
       - "src/ingestion/tools/seed/insight_seed/profiles.py"
       - "src/ingestion/tools/seed/insight_seed/keycloak_realm.py"
       # A workspace-wide dependency bump can break the authenticator build
-      # without touching its sources (reqwest 0.12 -> 0.13 did, via
-      # openidconnect's pinned HTTP-client impls).
+      # without touching its sources.
       - "src/backend/Cargo.toml"
       - "src/backend/Cargo.lock"
       - "scripts/ci/api_coverage.py"
@@ -112,7 +111,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Pure-Python analysis of the ledger — no Docker, no Rust, no app boot.
   # `!cancelled()` so it still reports when the suite itself failed.
   authenticator-endpoint-coverage-gate:
     name: Authenticator endpoint coverage gate
@@ -121,8 +119,6 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 10
     steps:
-      # Checkout only for the gate script + the committed OpenAPI spec (the
-      # coverage universe — kept fresh by the authenticator's own drift test).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

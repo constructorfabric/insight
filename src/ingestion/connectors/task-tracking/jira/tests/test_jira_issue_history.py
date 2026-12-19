@@ -94,5 +94,4 @@ def test_tenant_source_stamping(http_mocker: HttpMocker) -> None:
     assert rec["jira_id"] == 20000
     assert rec["author_account_id"] == "acc-1"
     assert rec["created_at"] == "2026-06-15T10:00:00.000+0000"
-    # items[] rides along as JSON for the dbt changelog explode.
     assert rec["items"] == _ITEMS

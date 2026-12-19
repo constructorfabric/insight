@@ -3,7 +3,7 @@
 # order a fresh cluster converges to — used both for local dev and to
 # stand a throwaway warehouse up from the connectors and dbt.
 #
-# Order matters (this is the fix for #1831/#1763):
+# Order matters:
 #   1. Databases + access (create-databases.sh, the one creation site).
 #   2. Connectors -> bronze (ReplacingMergeTree via append_dedup).
 #   3. dbt run (all): staging + silver + dbt-owned gold.

@@ -79,7 +79,6 @@ pub(crate) fn audited_caller(
         .map_err(|error| anyhow::anyhow!("security context: {error:?}"))
 }
 
-/// Takes every audit record emitted so far.
 pub(crate) fn drain(
     audit: &mut tokio::sync::mpsc::Receiver<insight_audit::Record>,
 ) -> Vec<insight_audit::Record> {

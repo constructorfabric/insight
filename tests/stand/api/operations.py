@@ -126,7 +126,6 @@ def _v(method: str, suffix: str) -> Operation:
     return Operation(method=method, path=v3_path(suffix), service="v3")
 
 
-#: analytics — 20 operations.
 ANALYTICS_OPERATIONS: Final[tuple[Operation, ...]] = (
     _a("GET", "/v1/metric-definitions"),
     _a("POST", "/v1/metric-results"),
@@ -163,9 +162,8 @@ ANALYTICS_OPERATIONS: Final[tuple[Operation, ...]] = (
     _a("GET", "/v1/feedback"),
 )
 
-#: identity-resolution — 32 operations. `/health` and `/healthz` are the host
-#: router's, not the product API, and are deliberately absent: the real probes
-#: address the pod directly rather than passing the gateway.
+#: `/health` and `/healthz` are the host router's, not the product API. The
+#: probes address the pod directly.
 IDENTITY_OPERATIONS: Final[tuple[Operation, ...]] = (
     _i("POST", "/v1/profiles"),
     _i("POST", "/v1/profiles/batch"),
@@ -295,7 +293,6 @@ _ADMIN_GATED_SUFFIXES: Final[tuple[str, ...]] = (
 #: from the gateway JWT and requires an active `admin` row in `person_roles` —
 #: it never reads the `insight-admin` REALM role. The seed grants that row to
 #: exactly one persona, the admin operator; every other persona is refused.
-#: See out/endpoint-coverage-preconditions.md.
 ADMIN_GATED: Final[frozenset[str]] = frozenset(
     op.label
     for op in IDENTITY_OPERATIONS

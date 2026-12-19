@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Repo root: this file is <repo>/scripts/ci/components.py, so root is three up.
 ROOT = Path(__file__).parent.parent.parent.absolute()
 
 # Base branch for the diff-cover patch gate and the changed-component matrix.
@@ -226,8 +225,7 @@ COMPONENTS = [
     # feed `cargo llvm-cov` (that instruments the test binary, not a spawned
     # server). Only the pure-logic unit tests (cookie/jwt/cache-control/config)
     # would count, gating the crate far below the 80% line. Tests + lint still
-    # run and gate the pipeline. Re-enable coverage when in-process integration
-    # tests (axum router + a testcontainer Redis) land.
+    # run and gate the pipeline.
     {
         "name": "authenticator",
         "lang": "rust",
@@ -254,7 +252,6 @@ COMPONENTS = [
         "cover": False,
         "paths": ["src/backend/libs/authenticator-sdk"],
     },
-    # Python CDK connectors
     {
         "name": "hubspot",
         "lang": "python",
@@ -306,7 +303,7 @@ COMPONENTS = [
         "paths": ["src/ingestion/scripts"],
     },
     # Mock-server test rig for NOCODE connectors (feature-connector-mock-tests),
-    # split into two CI jobs for clean results (review ask): the harness's own
+    # split into two CI jobs: the harness's own
     # unit tests (meta/) and the per-connector mock suites. Both measure the
     # connector_tests package; the harness component owns its paths, so at the
     # gate both jobs' Cobertura reports merge into connector-tests-harness

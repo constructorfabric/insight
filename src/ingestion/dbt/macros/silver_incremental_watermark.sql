@@ -11,8 +11,7 @@
   `WHERE _version > (SELECT max(_version) FROM this)` therefore lets whichever
   producer commits first raise the boundary above another producer's rows, and
   those rows are then below it FOREVER: they never reach silver, and nothing
-  reports the loss. Per-instance scoping is the same fix already applied to the
-  crm classes and to class_person_attribute_claims.
+  reports the loss.
 
   `coalesce(max_version, 0)` is load-bearing: a source instance absent from the
   target has no watermark row, and comparing against NULL would drop every row

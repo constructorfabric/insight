@@ -110,7 +110,6 @@ class TestOwnersArchived:
         assert owners_archived_stream.cursor_field == "updatedAt"
 
     def test_first_sync_emits_owners_archived_before_start_date(self, owners_archived_stream):
-        # Archived owners carry no archivedAt; reps deactivated before start_date still own deals.
         wire(
             owners_archived_stream,
             [owners_page([owner(1, updated="2020-01-01T00:00:00Z"), owner(2, updated="2024-06-01T00:00:00Z")])],

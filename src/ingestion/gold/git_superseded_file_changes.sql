@@ -62,10 +62,9 @@ pull_request_links AS (
     FROM {{ ref('class_git_pull_requests_commits') }} FINAL
     GROUP BY insight_tenant_id, insight_source_id, project_key, repo_slug, data_source, pr_id
 ),
--- The requests that produced a result commit at all. Narrowed before the
--- resolution below, whose prefix test is a residual predicate: the join's only
--- equi key is the repository, so every row that reaches it is compared against
--- that repository's whole commit set.
+-- Narrowed before the resolution below, whose prefix test is a residual
+-- predicate: the join's only equi key is the repository, so every row that
+-- reaches it is compared against that repository's whole commit set.
 merged_requests AS (
     SELECT
         insight_tenant_id,

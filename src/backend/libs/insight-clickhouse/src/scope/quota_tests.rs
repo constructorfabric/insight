@@ -100,8 +100,6 @@ fn a_tenant_query_for_the_nil_tenant_is_refused() {
 
 const QUERIES_PER_INTERVAL: u32 = 2;
 
-/// One quota keyed by tenant: a tenant that spends its bucket is refused with
-/// 201, and the other tenant's reads on the same service user still run.
 #[tokio::test]
 async fn a_spent_tenant_bucket_refuses_that_tenant_only() -> R {
     let Some(admin) = live_client() else {

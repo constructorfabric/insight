@@ -131,7 +131,6 @@ WITH history AS (
 ),
 
 {% if identity_fields %}
--- Current-value event: identity field changed or was cleared.
 -- DISTINCT: one member appearing as several history entities at one instant
 -- (e.g. a GitHub member of two configured orgs) is one observation, not two
 -- rows sharing a unique_key.
@@ -184,7 +183,6 @@ upserts AS (
 ),
 {% endif %}
 
--- DELETE: account deactivation detected — emit DELETE for all identity fields
 account_deactivation_events AS (
     SELECT DISTINCT
         insight_tenant_id,
@@ -322,10 +320,6 @@ deletes AS (
 ),
 {% endif %}
 
--- UPSERT: canonical binding row (value_type='id', value=source_account_id) per
--- ADR-0002 — emitted by the macro on every activity so every connector
--- contributes it uniformly. (REC-IR-05: planned to move to per-connector
--- explicit declaration in a follow-up PR.)
 -- DISTINCT: several fields changing at one instant are several history rows
 -- but ONE binding observation — without it they share one unique_key and the
 -- staging model's uniqueness test fails.
@@ -354,7 +348,6 @@ id_upserts AS (
     WHERE entity_id IS NOT NULL AND entity_id != ''
 ),
 
--- DELETE: mirror id-binding row at deactivation.
 id_deletes AS (
     SELECT DISTINCT
         CAST(concat(

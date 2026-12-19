@@ -44,22 +44,16 @@ bronze:
     - $ref: ../templates/jira_task.yaml#/templates/field_issuetype
 
   config.field_value_defaults:
-    # Unmapped type ids are unclassified by decision, not by accident:
-    # `assert_task_field_value_defaults_exist` requires this row.
     - $ref: ../templates/jira_task.yaml#/templates/jira_issue_type_default_unknown
     - $ref: ../templates/jira_task.yaml#/templates/jira_resolution_default_unknown
 
   bronze_jira.jira_issue:
-    # alice: 1 open issue.
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10158", jira_id: "10158", unique_key: jira-test-STA-1, id_readable: STA1, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"alice-jira-acct","displayName":"Alice Alpha"}}' }
-    # bob: 2 open issues.
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10159", jira_id: "10159", unique_key: jira-test-STB-1, id_readable: STB1, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"bob-jira-acct","displayName":"Bob Beta"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10160", jira_id: "10160", unique_key: jira-test-STB-2, id_readable: STB2, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"bob-jira-acct","displayName":"Bob Beta"}}' }
-    # carol: 3 open issues.
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10161", jira_id: "10161", unique_key: jira-test-STC-1, id_readable: STC1, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"carol-jira-acct","displayName":"Carol Gamma"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10162", jira_id: "10162", unique_key: jira-test-STC-2, id_readable: STC2, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"carol-jira-acct","displayName":"Carol Gamma"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10163", jira_id: "10163", unique_key: jira-test-STC-3, id_readable: STC3, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"carol-jira-acct","displayName":"Carol Gamma"}}' }
-    # dave: 4 open issues.
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10164", jira_id: "10164", unique_key: jira-test-STD-1, id_readable: STD1, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"dave-jira-acct","displayName":"Dave Delta"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10165", jira_id: "10165", unique_key: jira-test-STD-2, id_readable: STD2, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"dave-jira-acct","displayName":"Dave Delta"}}' }
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue, id: "10166", jira_id: "10166", unique_key: jira-test-STD-3, id_readable: STD3, created: "2026-01-01T09:00:00", custom_fields_json: '{"status":{"id":"3","name":"In Progress"},"issuetype":{"id":"10001","name":"Task"},"assignee":{"accountId":"dave-jira-acct","displayName":"Dave Delta"}}' }

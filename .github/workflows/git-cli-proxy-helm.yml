@@ -1,7 +1,6 @@
 # Helm render-contract for the git-cli-proxy chart.
 #
-# This is the first chart in the repo with a PersistentVolumeClaim, and its
-# correctness rests on facts a diff does not show: one writer for a
+# Its correctness rests on facts a diff does not show: one writer for a
 # ReadWriteOnce volume, ingress closed until a namespace is allowed, and byte
 # budgets rendered as integers rather than the scientific notation Helm
 # produces for large YAML numbers. Pure `helm template` + assertions — no

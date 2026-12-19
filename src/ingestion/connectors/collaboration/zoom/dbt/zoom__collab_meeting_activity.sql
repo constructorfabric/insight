@@ -10,8 +10,6 @@
     tags=['zoom', 'zoom-joined', 'silver:class_collab_meeting_activity']
 ) }}
 
--- Zoom meeting activity aggregated per user per day.
---
 -- Grain: (tenant, source, person_key, date). Zoom reports an email only for a
 -- participant who joined signed in; a joiner without one carries nothing but the
 -- display name. Such a row is attributed through the account's user list when
@@ -22,18 +20,16 @@
 -- email-keyed row says 'email' and carries no account) that
 -- the analytics runtime resolves through `identity.account_assignment` once an
 -- operator binds the name to a person. Until then the row resolves to nobody.
--- If Zoom ever starts exposing a stable participant_id/user_id, switch to that.
 --
--- Meeting-session stitching (issue #258): the (tenant, source, uuid) →
+-- Meeting-session stitching: the (tenant, source, uuid) →
 -- logical_meeting_id mapping is computed in the upstream
--- `zoom__meeting_sessions` model (per CR on PR #284/#479, so this model
--- can stay `materialized='incremental'` per DESIGN.md §3.7). We join FINAL
+-- `zoom__meeting_sessions` model. We join FINAL
 -- to get the latest cluster assignment per uuid; `meetings_attended` then
 -- counts distinct logical meetings instead of distinct sessions,
 -- collapsing host-drop rejoins. See the header of zoom__meeting_sessions
 -- for threshold rationale and NULL-end_ts handling.
 --
--- Duration semantics (issue #263 — tradeoff):
+-- Duration semantics:
 --
 -- M365's getTeamsUserActivityUserDetail report exposes true minute-of-video
 -- and minute-of-screenshare per user per day. Zoom does NOT — no Dashboard /
@@ -54,13 +50,9 @@
 --
 -- We use those signals to gate the session's company time, so a participant who
 -- never turned on the camera contributes video_duration_seconds=0
--- (matching the Teams semantics directionally). We deliberately DO NOT
--- use the `has_video` / `has_screen_share` flags carried through
--- `zoom__meeting_sessions` — those are MEETING-level (any participant
--- ever turned on video) and would count the full session for every
--- attendee of a meeting where someone else had video.
+-- (matching the Teams semantics directionally).
 --
--- Known limitation that this fix does NOT eliminate: if a Zoom
+-- Known limitation: if a Zoom
 -- participant turned the camera on for one minute and then off for the
 -- remaining 59, their `camera` device name is still populated for the
 -- session and all of that session's company time is attributed to
@@ -68,11 +60,6 @@
 -- video / screen-share duration vs the true minute-of-X numbers M365
 -- produces. Cross-vendor aggregates that sum `video_duration_seconds`
 -- across Zoom and M365 are NOT directly comparable.
---
--- True minute-of-video parity would require the Zoom Dashboard QoS
--- endpoint (`/metrics/meetings/{id}/participants/qos`) — paid tier,
--- separate stream, new rate-limit budget. Tracked as a follow-up to
--- #263.
 
 {%- set participants = source('bronze_zoom', 'participants') %}
 {%- set meetings = source('bronze_zoom', 'meetings') %}
@@ -350,7 +337,6 @@ sessions_with_company AS (
         AND solo.insight_source_id = own.insight_source_id
         AND solo.meeting_uuid = own.meeting_uuid
         AND solo.attendee_hash = sipHash64(own.person_key)
-    -- A row with neither an email nor a display name is nobody's.
     WHERE (own.email IS NOT NULL AND own.email != '') OR own.name_key != ''
     GROUP BY
         own.insight_tenant_id,

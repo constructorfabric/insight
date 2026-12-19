@@ -382,7 +382,6 @@ mod tests {
                 StoreError::Git("boom".to_owned()).into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
-            // Permanent for this repository only, so the connector skips it.
             (
                 StoreError::Unrefreshable.into(),
                 StatusCode::UNPROCESSABLE_ENTITY,

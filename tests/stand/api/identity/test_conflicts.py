@@ -30,9 +30,7 @@ from .views import in_force
 #: identity's own role, in `person_roles` — NOT `insight_stand.ADMIN_ROLE`,
 #: which is the KEYCLOAK REALM role (`insight-admin`). They are different
 #: authorities and only this one admits a caller to the admin API
-#: (`test_admin.py` states that at length). Using the realm name here created a
-#: role rather than colliding with one, and the sibling test below then found
-#: and deleted the row this file had just made.
+#: (`test_admin.py` states that at length).
 IDENTITY_ADMIN_ROLE = "admin"
 
 #: The service answers 409 for the two "still in use" cases — the gears

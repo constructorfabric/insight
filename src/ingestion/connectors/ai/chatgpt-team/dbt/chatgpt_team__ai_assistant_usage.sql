@@ -1,23 +1,8 @@
--- Bronze → Silver: ChatGPT Team per-user per-day chat usage → class_ai_assistant_usage.
---
--- Source: bronze_chatgpt_team.chatgpt_team_chat_activity — daily per-user chat
--- counts pulled via the chatgpt-team-proxy from chatgpt.com's
--- /backend-api/accounts/{id}/analytics/user_list. One row per (email, date).
---
--- ChatGPT chat is a single surface → one staging row per (email, day) with
--- surface='chat', tool='chatgpt' (vendor discriminator; cf. 'claude').
---
 -- Column contract MUST match the other class_ai_assistant_usage sources
 -- (claude_enterprise) — union_by_tag does positional UNION ALL. Keep column
 -- order/names/types identical to claude_enterprise__ai_assistant_usage.
 --
--- Mapping notes:
---   message_count ← messages          — total messages that day.
---   conversation_count ← NULL         — user_list reports messages, not conversations.
---   The per-bucket message splits (gpt/tool/connector/project), credits_used and
---   seat_type are preserved in surface_metrics_json (the shared schema has no
---   dedicated columns for them). seat_type is resolved roster-first, falling
---   back to the tier the usage row restates.
+-- conversation_count ← NULL — user_list reports messages, not conversations.
 {{ config(
     materialized='incremental',
     incremental_strategy='append',
@@ -95,9 +80,6 @@ SELECT
     CAST(_airbyte_extracted_at AS Nullable(DateTime64(3)))          AS collected_at,
     toUnixTimestamp64Milli(_airbyte_extracted_at)                   AS _version
 FROM (
-    -- Bronze dedup: keep the latest extract per (email, date). Defensive depth —
-    -- is a no-op with bronze on ReplacingMergeTree (destination append_dedup), but guards
-    -- against duplicate raw rows from multiple sync attempts.
     SELECT *
     FROM {{ source('bronze_chatgpt_team', 'chatgpt_team_chat_activity') }}
     ORDER BY _airbyte_extracted_at DESC
@@ -122,7 +104,7 @@ WHERE email IS NOT NULL
   -- assert_ai_assistant_usage_rows_active fails on.
   AND coalesce(toUInt32OrNull(toString(messages)), 0) > 0
 {% if is_incremental() %}
-  -- INVARIANT: the read-time arm admits an older day a backfill re-reads (#4243);
+  -- INVARIANT: the read-time arm admits an older day a backfill re-reads;
   -- the day window keeps re-deriving recent days whose joined streams arrive late.
   AND (
       toDate(date) > {{ instance_incremental_watermark('day', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}

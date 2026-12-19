@@ -137,7 +137,7 @@ idp:
   extraCaCertSecretKey: ca-bundle.pem
   extraCaCertPath: /etc/ssl/authenticator-ca/ca-bundle.pem
 
-# TLS discovery front (NGINX_BFF R1). Downstream verifiers (analytics /
+# TLS discovery front. Downstream verifiers (analytics /
 # identity-resolution) run the oidc-authn-plugin, which resolves the JWKS via
 # OIDC discovery over HTTPS ONLY. When enabled, an `authn-tls` nginx sidecar
 # terminates TLS on `port` (cert issued by cert-manager from `issuerRef`) and

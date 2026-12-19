@@ -7,8 +7,6 @@
 # documented invocation works verbatim:
 #
 #   ./reconcile-connectors.sh [adopt | reconcile] [--dry-run] [--connector NAME] [--no-gc]
-#
-# All arguments pass straight through; `exec` propagates main.sh's exit code.
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 exec "${SCRIPT_DIR}/reconcile-connectors/main.sh" "$@"

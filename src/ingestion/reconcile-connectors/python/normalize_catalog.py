@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 # ---------------------------------------------------------------------------
-# normalize_catalog.py
-#
 # Read an Airbyte discover_schema response from stdin and emit a syncCatalog
 # JSON suitable for connections/create. Every stream is forced to
 # destinationSyncMode=append_dedup with primaryKey=[["unique_key"]]: the
@@ -25,9 +23,8 @@ def _field(stream: dict, *keys):
     # The /sources/discover_schema API response serialises AirbyteStream in
     # camelCase (supportedSyncModes, sourceDefinedCursor, defaultCursorField);
     # the protocol/stored catalog uses snake_case. Read camelCase first, fall
-    # back to snake_case so this is robust across Airbyte versions. Reading
-    # only snake_case (the original bug) silently made EVERY stream
-    # full_refresh because the camelCase keys never matched.
+    # back to snake_case. Reading only snake_case silently makes EVERY stream
+    # full_refresh because the camelCase keys never match.
     for k in keys:
         v = stream.get(k)
         if v is not None:

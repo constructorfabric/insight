@@ -1,14 +1,3 @@
-##
-## Insight — umbrella chart.
-##
-## Canonical unit of distribution for the platform.
-## Emits almost nothing on its own — it orchestrates subcharts.
-##
-## What is INCLUDED here:
-##   - Edge / auth: gateway (nginx+auth), authenticator, keycloak
-##   - Application: analytics, insight-v3-core, identity-resolution,
-##     frontend
-##
 ## What is NOT included (deployed separately):
 ##   - L2 infra (ClickHouse, MariaDB, Redis, Redpanda) — deployed as
 ##     separate releases in `insight-infra` via gitops `make system-*`.
@@ -18,7 +7,6 @@
 ##
 ## Release name convention: `insight`. Changing the name requires
 ## overriding the hardcoded DNS references in values (see values.yaml).
-##
 apiVersion: v2
 name: insight
 description: Insight — observability & analytics platform (umbrella chart)
@@ -35,38 +23,12 @@ sources:
 maintainers:
   - name: Constructorfabric
     url: https://github.com/constructorfabric
-# Dependencies — the heart of the umbrella.
-#
-# This chart bundles ONLY the first-party application services. The L2
-# infrastructure (ClickHouse, MariaDB, Redis, Redpanda) is deployed
-# separately in `insight-infra` via gitops `make system-*`; the umbrella
-# dials those out-of-chart hosts through `<dep>.host` wiring in values.yaml.
-#
-# Fields:
-#   name        — dependency chart name (must match the dependency's Chart.yaml name)
-#   version     — strict pin for first-party charts
-#   repository  — file:// for local app-service charts
-#   condition   — toggle in values (path to a boolean field)
-#   alias       — short key name in values.yaml (otherwise the full chart name is needed)
-#
-# When adding a new dependency, remember to:
-#   1. helm dependency update charts/insight
-#   2. add a matching block in values.yaml under the same key (or alias)
-#
 dependencies:
-  # ─── Application services ──────────────────────────────────────────────
-  # All aliases are camelCase so values.yaml stays clean.
-  # Service names inside the cluster stay kebab-case: `insight-gateway`.
-  #
-  # No `condition:` on app services: the umbrella is a single deployable
-  # unit and every app service is mandatory (Constructor Platform /
-  # SRE requirement). The gateway is the only entrance; the rest of the
-  # services are reachable only through it.
-  # nginx+auth edge (NGINX_BFF, EPIC #1583). The `gateway` (OpenResty) is the
-  # single entrance: auth_request -> authenticator, gateway-JWT injection, and
-  # fan-out to the app services + SPA. The `authenticator` runs OIDC login +
-  # Redis sessions + the cookie->ES256 gateway-JWT exchange (with an authn-tls
-  # sidecar so downstream verifiers resolve the JWKS over https).
+  # The `gateway` (OpenResty) is the single entrance: auth_request ->
+  # authenticator, gateway-JWT injection, and fan-out to the app services +
+  # SPA. The `authenticator` runs OIDC login + Redis sessions + the
+  # cookie->ES256 gateway-JWT exchange (with an authn-tls sidecar so
+  # downstream verifiers resolve the JWKS over https).
   - name: insight-gateway
     alias: gateway
     version: "0.1.0"
@@ -75,7 +37,6 @@ dependencies:
     alias: authenticator
     version: "0.1.0"
     repository: "file://../../src/backend/services/authenticator/helm"
-  # keycloak — the stack's identity broker (ADR-0003), MariaDB-backed.
   - name: insight-keycloak
     alias: keycloak
     version: "0.1.0"
@@ -85,7 +46,7 @@ dependencies:
     alias: analytics
     version: "0.3.0"
     repository: "file://../../src/backend/services/analytics/helm"
-  # The one app service with a flag, and off by default: an instance opts in.
+  # Off by default: an instance opts in.
   # The service reads the insight-v3-core-config Secret, which the chart renders
   # or the instance supplies. Global, so the same switch drops the gateway's two
   # v3 routes, /api/v3 and /mcp/v3 — a
@@ -96,9 +57,8 @@ dependencies:
     version: "0.1.0"
     repository: "file://../../src/backend/services/insight-v3-core/helm"
     condition: global.insightV3Core.deploy
-  # Identity Resolution — Rust identity service (epic #1602). Reads from the
-  # MariaDB `persons` table (per identity ADR-0002). Gated because it needs
-  # `persons` populated by the seed pipeline.
+  # Reads from the MariaDB `persons` table (per identity ADR-0002). Gated
+  # because it needs `persons` populated by the seed pipeline.
   - name: insight-identity-resolution
     alias: identityResolution
     version: "0.2.0"

@@ -32,7 +32,7 @@ SELECT
     -- the two PARSES coalesced rather than the two strings — an unparseable
     -- author date must fall through, not win and yield NULL. The fallback is
     -- load-bearing: committed_date is the stream's cursor and always present,
-    -- so without it a bad author date drops the commit from every metric. #3153
+    -- so without it a bad author date drops the commit from every metric.
     coalesce(
         parseDateTimeBestEffortOrNull(authored_date),
         parseDateTimeBestEffortOrNull(committed_date)

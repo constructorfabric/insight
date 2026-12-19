@@ -10,7 +10,7 @@
 
   Two instances of one connector share a table and sync on their own
   schedules. A boundary over the whole table lets one instance raise it above
-  the other's rows, which `append` then never revisits (#752).
+  the other's rows, which `append` then never revisits.
 
   An instance `this` does not hold yet gets the type's zero (the epoch), so its
   every row passes — no `count() = 0` guard is needed. `lookback` is applied

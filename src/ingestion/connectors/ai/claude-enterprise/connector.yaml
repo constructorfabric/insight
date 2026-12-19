@@ -69,10 +69,6 @@ definitions:
           stop_condition: "{{ response.get('next_page') is none or response.get('next_page') == '' }}"
 
 streams:
-  # ─────────────────────────────────────────────────────────────────────────
-  # Stream 1: claude_enterprise_summaries (incremental, 31-day step)
-  # GET /v1/organizations/analytics/summaries?starting_date&ending_date
-  # ─────────────────────────────────────────────────────────────────────────
   - type: DeclarativeStream
     name: claude_enterprise_summaries
     primary_key:
@@ -148,10 +144,6 @@ streams:
               - "null"
           date:
             type: string
-          # API-native time bounds — /summaries returns starting_at / ending_at
-          # for each day's record; we keep them for diagnostic parity with the
-          # API response. `date` (derived from stream_interval) is the canonical
-          # day field used downstream.
           starting_at:
             type:
               - string
@@ -239,7 +231,7 @@ streams:
           # API response records don't include a `date` field (only `starting_at`
           # / `ending_at`). Derive `date` from the cursor's stream_interval —
           # with P1D step this matches the `starting_date` request parameter
-          # exactly. Same pattern used in users/skills/connectors/chat_projects.
+          # exactly.
           - type: AddedFieldDefinition
             path:
               - date
@@ -251,10 +243,6 @@ streams:
               {{ config['insight_tenant_id'] }}-{{ config['insight_source_id']
               }}-{{ stream_interval['start_time'][:10] }}
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # Stream 2: claude_enterprise_users (incremental, 1-day step)
-  # GET /v1/organizations/analytics/users?date=YYYY-MM-DD
-  # ─────────────────────────────────────────────────────────────────────────
   - type: DeclarativeStream
     name: claude_enterprise_users
     primary_key:
@@ -630,10 +618,6 @@ streams:
               }}-{{ stream_interval['start_time'][:10] }}-{{
               (record.get('user') or {}).get('id') }}
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # Stream 3: claude_enterprise_chat_projects (incremental, 1-day step)
-  # GET /v1/organizations/analytics/apps/chat/projects?date=YYYY-MM-DD
-  # ─────────────────────────────────────────────────────────────────────────
   - type: DeclarativeStream
     name: claude_enterprise_chat_projects
     primary_key:
@@ -784,10 +768,6 @@ streams:
               {{ config['insight_tenant_id'] }}-{{ config['insight_source_id']
               }}-{{ stream_interval['start_time'][:10] }}-{{ record.get('project_id') }}
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # Stream 4: claude_enterprise_skills (incremental, 1-day step)
-  # GET /v1/organizations/analytics/skills?date=YYYY-MM-DD
-  # ─────────────────────────────────────────────────────────────────────────
   - type: DeclarativeStream
     name: claude_enterprise_skills
     primary_key:
@@ -958,10 +938,6 @@ streams:
               {{ config['insight_tenant_id'] }}-{{ config['insight_source_id']
               }}-{{ stream_interval['start_time'][:10] }}-{{ record.get('skill_name') }}
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # Stream 5: claude_enterprise_connectors (incremental, 1-day step)
-  # GET /v1/organizations/analytics/connectors?date=YYYY-MM-DD
-  # ─────────────────────────────────────────────────────────────────────────
   - type: DeclarativeStream
     name: claude_enterprise_connectors
     primary_key:
@@ -1134,8 +1110,7 @@ streams:
 
 # default_concurrency: 1 is intentional — the Enterprise Analytics API enforces
 # org-level rate limits (not documented numerically). Sequential stream processing
-# avoids rate-limit exhaustion during backfill. Consider bumping to 2-3 after
-# observing real API behavior in production.
+# avoids rate-limit exhaustion during backfill.
 concurrency_level:
   type: ConcurrencyLevel
   default_concurrency: 1

@@ -1,15 +1,8 @@
--- Bronze → Silver: ChatGPT Team per-user per-day Codex credits → class_ai_credit_usage.
---
--- Source: bronze_chatgpt_team.chatgpt_team_codex_user_daily, one row per
--- (email, date).
---
 -- INVARIANT: this model does NOT share chatgpt_team__ai_dev_usage's emission
 -- filter, and must not acquire one. That model admits a person-day on
 -- n_threads or lines_added because its contract derives active_day from a row
 -- existing; credits evidence spend, not activity, and the two person-days
--- disagree often enough to matter — measured against a workspace, credit-
--- bearing days that the activity filter refuses carry a low-single-digit
--- percentage of all credits. Routing money through that model would lose
+-- disagree often enough to matter. Routing money through that model would lose
 -- exactly those. Every row the vendor reports with credits above zero belongs
 -- here, whatever else the person did that day.
 --
@@ -92,7 +85,7 @@ WHERE email IS NOT NULL
   -- instance this relation has never held gets the epoch, so it reads
   -- everything; the lookback applies to real watermarks only, so that epoch
   -- cannot wrap below 1970 into the far future and drop every row.
-  -- INVARIANT: the read-time arm admits an older day a backfill re-reads (#4243).
+  -- INVARIANT: the read-time arm admits an older day a backfill re-reads.
   AND (
       toDate(bronze.date) > {{ instance_incremental_watermark('day', ['insight_tenant_id', 'bronze.insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}
       OR bronze._airbyte_extracted_at > {{ instance_incremental_watermark('collected_at', ['insight_tenant_id', 'bronze.insight_source_id'], ['insight_tenant_id', 'insight_source_id']) }}

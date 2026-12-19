@@ -1,31 +1,23 @@
-# Dependencies
 node_modules/
 .pnpm-store/
 
-# Build output
 dist
 dist-ssr
 
-# Storybook
 storybook-static
 
-# Env files
 .env
 .env.local
 .env.*.local
 *.local
 
-# Vite
 .vite/
 
-# TanStack Router (auto-generated)
 .tanstack/
 
-# Claude Code
 .claude/scheduled_tasks.lock
 .claude/launch.json
 
-# Logs
 logs
 *.log
 npm-debug.log*
@@ -34,7 +26,6 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# Caches
 .eslintcache
 coverage/
 
@@ -46,7 +37,6 @@ trivy-fs.sarif
 trivy-image.sarif
 trufflehog-findings.jsonl
 
-# Editor
 .vscode/*
 !.vscode/extensions.json
 .idea/
@@ -56,11 +46,9 @@ trufflehog-findings.jsonl
 *.sln
 *.sw?
 
-# OS
 .DS_Store
 **/.DS_Store
 
-# Python
 __pycache__/
 *.pyc
 

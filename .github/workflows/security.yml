@@ -53,7 +53,6 @@ on:
     # between a merge and the next morning.
     branches: [main]
   schedule:
-    # Nightly, 03:13 UTC.
     - cron: "13 3 * * *"
   workflow_dispatch:
 
@@ -87,7 +86,7 @@ jobs:
           trufflehog: "true"
 
       - name: TruffleHog scan (commits added by this PR)
-        # `pull_request.base.sha` lags main, so it pulls unrelated commits into range (#2025).
+        # `pull_request.base.sha` lags main, so it pulls unrelated commits into range.
         # The merge ref's first parent is the current base tip — that is the PR's own range.
         # `--since-commit` alone only prunes what the base can reach: with fetch-depth 0 the
         # checkout carries every branch, and commits on unmerged ones are scanned too, so an
@@ -521,8 +520,7 @@ jobs:
   # The git scan above only reaches commits that some ref still points at. Two classes of leak
   # sit outside it, and only the GitHub API can see them: objects orphaned by a force push or a
   # deleted branch, which remain fetchable by SHA, and secrets pasted into pull request or issue
-  # comments, where they arrive more often than in code. On this repository the API source reads
-  # ~8600 chunks against the git scan's ~6900, and takes about ten seconds.
+  # comments, where they arrive more often than in code.
   #
   # Off pull requests because it depends on API availability and rate limits, and a transient
   # outage should not colour a pull request at all.

@@ -4,7 +4,7 @@ name: E2E compose stand
 # images pinned to each component's chart appVersion, a real Keycloak login, and
 # gold data dbt actually built. Distinct from e2e-bronze-to-api.yml, which runs
 # the data-path suite on minimal stands of its own and carries the metric
-# coverage gate — that workflow is untouched by this one.
+# coverage gate.
 #
 # Nothing here builds unless the ref changed it: the stand is raised with
 # --pinned, so `test-stand up` pulls the frontend and the four backend services
@@ -26,8 +26,7 @@ name: E2E compose stand
 # The two lane names are stable required contexts. The workflow starts on every
 # pull request and merge group so those contexts exist there; lane checks are
 # skipped on those events, and a skipped required check counts as passed.
-# The stand runs only for nightly and manual dispatches. Wall-clock and flake
-# history are in .cf-studio/.plans/stage1-compose-e2e-suite/out/ci-wiring.md.
+# The stand runs only for nightly and manual dispatches.
 #
 # Every stand operation goes through ./dev-compose.sh test-stand — never the
 # bare up/down/seed a human developer uses. The pinned frontend, Keycloak auth
@@ -80,14 +79,10 @@ env:
 
 # Routing: .github/runners/README.md.
 jobs:
-  # Stages 2 (CI stand) and 3 (E2E stand) are meant to add a target to
-  # `resolve-target` below rather than copy this file.
-  # ─── changes ──────────────────────────────────────────────────────────────
   # What an `on: paths:` filter would have done, moved into a job because
   # events such as merge_group support no paths.
   #
-  # `src/backend/**` is in the list, and its absence was the reason making this
-  # required would have gated nothing that matters: the endpoint contracts this
+  # `src/backend/**` is in the list: the endpoint contracts this
   # suite asserts are implemented there, so a PR changing an analytics handler
   # has to run the stand or the gate is decorative.
   changes:
@@ -287,7 +282,6 @@ jobs:
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
           echo "target: $TARGET"
 
-  # ─── api-smoke ────────────────────────────────────────────────────────────
   # HTTP-only, so it runs from the repo with uv rather than in the browser
   # image. `--ignore` rather than a path argument: `test-stand test` always
   # passes `tests/stand` to pytest and forwards this on top, so naming a
@@ -312,7 +306,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -644,7 +638,6 @@ jobs:
           }
           report_lanes || true
 
-  # ─── stable lane checks ──────────────────────────────────────────────────
   # INVARIANT: These job names are stable branch-protection check identities.
   api-smoke:
     name: api-smoke
@@ -734,7 +727,6 @@ jobs:
           fi
           echo "UI journeys passed"
 
-  # ─── aggregate result ─────────────────────────────────────────────────────
   # Merge groups and explicit stand runs get one aggregate result in addition
   # to the stable lane contexts.
   #

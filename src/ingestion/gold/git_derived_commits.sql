@@ -39,7 +39,7 @@
 --   INVARIANT: the committer date ranks after the author date and before the
 --   hash. A rebase and a cherry-pick both PRESERVE the author date, so the
 --   copies this rule exists to rank tie on `first_seen_date` alone; without a
---   second real key the original would be chosen by comparing hashes. #3153
+--   second real key the original would be chosen by comparing hashes.
 --
 -- Merge commits themselves (two parents) never enter the evidence commit set,
 -- so they need no row here.
@@ -77,10 +77,9 @@ pull_request_links AS (
     FROM {{ ref('class_git_pull_requests_commits') }} FINAL
     GROUP BY insight_tenant_id, insight_source_id, project_key, repo_slug, data_source, pr_id
 ),
--- The requests that produced a result commit at all. Narrowed before the
--- resolution below, whose prefix test is a residual predicate: the join's only
--- equi key is the repository, so every row that reaches it is compared against
--- that repository's whole commit set.
+-- Narrowed before the resolution below, whose prefix test is a residual
+-- predicate: the join's only equi key is the repository, so every row that
+-- reaches it is compared against that repository's whole commit set.
 merged_requests AS (
     SELECT
         insight_tenant_id,
