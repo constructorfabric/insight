@@ -110,6 +110,9 @@ jobs:
             --image "insight-gateway:${policy}"
           docker tag insight-gateway:e2e-prebuilt insight-gateway:ci
 
+      - name: Test entrypoint real-IP CIDR splitting
+        run: sh src/backend/services/gateway/tests/test-entrypoint-real-ip.sh
+
       - name: Generate + nginx -t via the container's own startup path
         run: |
           # Exercise the real entrypoint (routegen -> nginx -t) against the
