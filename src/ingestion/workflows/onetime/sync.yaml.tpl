@@ -19,27 +19,17 @@ metadata:
     # the instanceID in the argo-workflows-workflow-controller ConfigMap.
     workflows.argoproj.io/controller-instanceid: argo-workflows-insight
 spec:
-  # Workflow steps need write access to argoproj.io/workflowtaskresults.
-  # The argo chart creates this ServiceAccount via workflow.serviceAccount.create=true;
-  # supplemental Role/Binding (provisioned with the Argo system release) grants the necessary verbs.
-  serviceAccountName: argo-workflow
-  entrypoint: run
-  templates:
-    - name: run
-      steps:
-        - - name: pipeline
-            templateRef:
-              name: ingestion-pipeline
-              template: pipeline
-            arguments:
-              parameters:
-                - name: connection_name
-                  value: "${CONNECTION_NAME}"
-                - name: insight_source_id
-                  value: "${SOURCE_ID}"
-                - name: data_source
-                  value: "${DATA_SOURCE}"
-                - name: dbt_select
-                  value: "${DBT_SELECT}"
-                - name: dbt_select_staging
-                  value: "${DBT_SELECT_STAGING}"
+  workflowTemplateRef:
+    name: ingestion-pipeline
+  arguments:
+    parameters:
+      - name: connection_name
+        value: "${CONNECTION_NAME}"
+      - name: insight_source_id
+        value: "${SOURCE_ID}"
+      - name: data_source
+        value: "${DATA_SOURCE}"
+      - name: dbt_select
+        value: "${DBT_SELECT}"
+      - name: dbt_select_staging
+        value: "${DBT_SELECT_STAGING}"

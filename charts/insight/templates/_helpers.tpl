@@ -2,6 +2,10 @@
 {{- default .Release.Name .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "insight.workflowServiceAccount" -}}
+{{- printf "%s-workflow" (include "insight.fullname" .) -}}
+{{- end -}}
+
 {{- define "insight.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 app.kubernetes.io/name: {{ .Chart.Name }}

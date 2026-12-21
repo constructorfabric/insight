@@ -13,9 +13,7 @@ needs an RBAC grant. In split installs the Airbyte namespace must already
 exist at install time; the deploy order (L2 systems before the umbrella)
 guarantees that.
 
-Grant is `get` on the auth Secret only. Binding the shared argo-workflow
-SA (the WorkflowTemplates' fallback for manual submissions) means any
-workflow under it can fetch this one Secret.
+Grant is `get` on the auth Secret only.
 */}}
 {{- if .Values.ingestion.templates.enabled }}
 {{- $airbyteNs := include "insight.airbyte.namespace" . }}
@@ -46,11 +44,6 @@ subjects:
   # ARGO_SERVICE_ACCOUNT = <release>-reconcile; see reconcile-cron.yaml).
   - kind: ServiceAccount
     name: {{ include "insight.fullname" . }}-reconcile
-    namespace: {{ .Release.Namespace }}
-  # Fallback SA of manually-submitted WorkflowTemplates
-  # (spec.serviceAccountName in airbyte-sync.yaml et al.).
-  - kind: ServiceAccount
-    name: argo-workflow
     namespace: {{ .Release.Namespace }}
   - kind: ServiceAccount
     name: {{ include "insight.fullname" . }}-airbyte-trigger
