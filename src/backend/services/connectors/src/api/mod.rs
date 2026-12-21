@@ -3,11 +3,9 @@ mod connector_health;
 mod connector_instances;
 mod connector_schedules;
 mod error;
-mod ingestion;
 mod sync_actions;
 
 pub(crate) use connector_instances::Store;
-pub(crate) use ingestion::MAX_CONCURRENT_READS;
 
 use std::sync::Arc;
 
@@ -36,7 +34,6 @@ pub(crate) struct AppState {
     pub(crate) schedule_slots: tokio::sync::Semaphore,
     pub(crate) status_slots: tokio::sync::Semaphore,
     pub(crate) schedule_db_timeout: std::time::Duration,
-    pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
     pub(crate) audit: insight_audit::Emitter,
 }
 
@@ -157,36 +154,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         )
         .standard_errors(openapi)
         .handler(connector_health::get_connector_syncs)
-        .register(router, openapi);
-
-    // Admin-gated inside the handler and read for the caller's tenant.
-    router = OperationBuilder::get("/v1/ingestion/intensity")
-        .operation_id("analytics_api.ingestion.intensity")
-        .summary("Bronze extraction intensity per bucket")
-        .authenticated()
-        .no_license_required()
-        .query_param_typed("grain", false, "Bucket width: 15m or 1s", "string")
-        .query_param_typed(
-            "scope",
-            false,
-            "Bronze database to scope to, e.g. bronze_bamboohr",
-            "string",
-        )
-        .query_param_typed(
-            "series",
-            false,
-            "What one band counts: connector, stream or total",
-            "string",
-        )
-        .query_param_typed("from", false, "Inclusive lower bound, RFC 3339", "string")
-        .query_param_typed("to", false, "Exclusive upper bound, RFC 3339", "string")
-        .json_response_with_schema::<ingestion::IngestionIntensityResponse>(
-            openapi,
-            StatusCode::OK,
-            "Extraction intensity buckets",
-        )
-        .standard_errors(openapi)
-        .handler(ingestion::get_ingestion_intensity)
         .register(router, openapi);
 
     router = connector_catalog::register(router, openapi);

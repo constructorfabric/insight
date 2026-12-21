@@ -441,6 +441,36 @@ def insert_snapshots(client: Client, tenant: str, size: int) -> None:
     client.insert("bronze_sonarqube.project_data", history, column_names=COLUMNS)
 
 
+def test_each_staging_grain_has_one_row_after_replay(client: Client, profile: Path) -> None:
+    tenant = str(uuid4())
+    seed(client, tenant)
+    insert_snapshots(client, tenant, 2)
+    build(profile, "--full-refresh")
+
+    analysis = "insight_tenant_id, insight_source_id, project_key, branch, analysis_id"
+    grains = {
+        "snapshots": analysis,
+        "analyses": analysis,
+        "files": f"{analysis}, file_key",
+        "line_coverage": f"{analysis}, file_key, line_number",
+    }
+    largest_groups = {}
+    for model, grain in grains.items():
+        largest_groups[model] = client.command(
+            f"""
+            SELECT max(rows_per_grain) FROM (
+                SELECT count() AS rows_per_grain
+                FROM staging.sonarqube__{model} FINAL
+                WHERE insight_tenant_id = {{tenant:String}}
+                GROUP BY {grain}
+            )
+            """,
+            parameters={"tenant": tenant},
+        )
+
+    assert largest_groups == dict.fromkeys(grains, 1)
+
+
 def test_batches_keep_interleaved_analyses_whole_and_drain_tied_timestamps(client: Client, profile: Path) -> None:
     tenant = str(uuid4())
     build(profile, "--full-refresh")
@@ -493,11 +523,12 @@ def test_lost_files_recover_or_stop_and_report_the_analysis(client: Client, prof
         ).result_rows == [("0", 2), ("1", 1)]
     assert client.query(
         """
-        SELECT attempts, count() FROM staging.sonarqube__attempts FINAL
-        WHERE startsWith(unique_key, {tenant:String}) GROUP BY attempts ORDER BY attempts
+        SELECT insight_source_id, attempts, count() FROM staging.sonarqube__attempts FINAL
+        WHERE insight_tenant_id = {tenant:String}
+        GROUP BY insight_source_id, attempts ORDER BY attempts
         """,
         parameters=params,
-    ).result_rows == [(1, 2), (3, 4)]
+    ).result_rows == [("demo", 1, 2), ("demo", 3, 4)]
     audit = "assert_sonarqube_complete_snapshot_counts"
     database = client.command("SELECT database FROM system.tables WHERE name={name:String}", parameters={"name": audit})
     assert client.query(

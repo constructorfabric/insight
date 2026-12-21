@@ -129,7 +129,6 @@ async fn an_older_handler_delayed_before_the_lock_cannot_overwrite_a_newer_save(
         schedule_slots: tokio::sync::Semaphore::new(4),
         status_slots: tokio::sync::Semaphore::new(4),
         schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     });
     let app = super::super::support::router(state, context("user", &[])?)?;

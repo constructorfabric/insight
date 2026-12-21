@@ -72,8 +72,11 @@
 
 {% macro sonarqube_start_attempt(kind) %}
     {% if is_incremental() %}
-        INSERT INTO {{ ref('sonarqube__attempts') }} (unique_key, snapshot_extracted_at, attempts, _version)
+        INSERT INTO {{ ref('sonarqube__attempts') }}
+            (insight_tenant_id, insight_source_id, unique_key, snapshot_extracted_at, attempts, _version)
         SELECT
+            insight_tenant_id,
+            insight_source_id,
             attempt_key,
             snapshot_extracted_at,
             attempt_count + 1,

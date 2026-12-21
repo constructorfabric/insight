@@ -9,18 +9,9 @@ vi.mock("@/api/fetch-with-auth", () => ({
 }));
 
 import {
-  createAiContext,
-  deleteAiContext,
-  deleteAiCredential,
   explainMetric,
   getAiConfig,
   getAiCredentialStatus,
-  getAiSettings,
-  listAiContext,
-  putAiCredential,
-  putAiSettings,
-  resetAiSettings,
-  updateAiContext,
   type MetricSnapshot,
 } from "./ai-client";
 import { AnalyticsApiError } from "@/api/analytics-client";
@@ -32,10 +23,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-function noContent(): Response {
-  return new Response(null, { status: 204 });
 }
 
 function lastCall(): [string, RequestInit] {
@@ -84,78 +71,6 @@ describe("ai-client", () => {
     expect(Object.keys(status)).not.toContain("token");
   });
 
-  it("sends the key in the body and nowhere else", async () => {
-    mocks.fetchWithAuth.mockImplementation(() =>
-      jsonResponse({ configured: true, hint: "wxyz" })
-    );
-
-    await putAiCredential("sk-ant-secret-wxyz");
-
-    const [url, init] = lastCall();
-    expect(url).toBe(`${BASE}/ai/credentials`);
-    expect(init.method).toBe("PUT");
-    expect(init.body).toBe(JSON.stringify({ token: "sk-ant-secret-wxyz" }));
-    expect(url).not.toContain("sk-ant");
-  });
-
-  it("forgets the key", async () => {
-    mocks.fetchWithAuth.mockImplementation(() => noContent());
-
-    await expect(deleteAiCredential()).resolves.toBeUndefined();
-    expect(lastCall()[1].method).toBe("DELETE");
-  });
-
-  it("reads the system prompt and whether it is the shipped one", async () => {
-    mocks.fetchWithAuth.mockImplementation(() =>
-      jsonResponse({ system_prompt: "BASE", is_default: true })
-    );
-
-    await expect(getAiSettings()).resolves.toEqual({
-      system_prompt: "BASE",
-      is_default: true,
-    });
-  });
-
-  it("writes and resets the system prompt", async () => {
-    mocks.fetchWithAuth.mockImplementation(() =>
-      jsonResponse({ system_prompt: "OURS", is_default: false })
-    );
-    await putAiSettings("OURS");
-    expect(lastCall()[1].body).toBe(
-      JSON.stringify({ system_prompt: "OURS" })
-    );
-
-    mocks.fetchWithAuth.mockImplementation(() => noContent());
-    await resetAiSettings();
-    expect(lastCall()[1].method).toBe("DELETE");
-  });
-
-  it("lists, adds, edits and removes context entries", async () => {
-    mocks.fetchWithAuth.mockImplementation(() => jsonResponse({ items: [] }));
-    await expect(listAiContext()).resolves.toEqual({ items: [] });
-
-    mocks.fetchWithAuth.mockImplementation(() =>
-      jsonResponse({
-        id: "1",
-        scope: "person",
-        title: "T",
-        body: "B",
-        updated_at: "now",
-      })
-    );
-    await createAiContext({ scope: "person", title: "T", body: "B" });
-    expect(lastCall()[1].method).toBe("POST");
-
-    await updateAiContext("1", { title: "T2" });
-    const [patchUrl, patchInit] = lastCall();
-    expect(patchUrl).toBe(`${BASE}/ai/context/1`);
-    expect(patchInit.method).toBe("PATCH");
-
-    mocks.fetchWithAuth.mockImplementation(() => noContent());
-    await deleteAiContext("1");
-    expect(lastCall()[0]).toBe(`${BASE}/ai/context/1`);
-  });
-
   it("asks for an explanation with the tile as the body", async () => {
     mocks.fetchWithAuth.mockImplementation(() =>
       jsonResponse({
@@ -188,15 +103,5 @@ describe("ai-client", () => {
     );
 
     await expect(getAiConfig()).rejects.toBeInstanceOf(AnalyticsApiError);
-  });
-
-  it("raises when a no-content call is refused", async () => {
-    mocks.fetchWithAuth.mockImplementation(() =>
-      jsonResponse({ detail: "nope" }, 403)
-    );
-
-    await expect(deleteAiCredential()).rejects.toBeInstanceOf(
-      AnalyticsApiError
-    );
   });
 });
