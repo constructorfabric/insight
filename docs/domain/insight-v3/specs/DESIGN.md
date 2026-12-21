@@ -53,7 +53,8 @@ Functional requirements and their IDs are in [PRD §5](./PRD.md#5-functional-req
 
 | ADR | Decision |
 |-----|----------|
-| `cpt-insightspec-v3-adr-separate-service` | A separate service rather than extending analytics |
+| `cpt-insightspec-v3-adr-separate-service` | Superseded by `cpt-insightspec-v3-adr-second-gear-in-analytics` |
+| `cpt-insightspec-v3-adr-second-gear-in-analytics` | `insight-v3-core` runs as a second gear in the analytics binary, under `/v3` |
 | `cpt-insightspec-v3-adr-frontend-left-untouched` | The existing frontend is left alone; the new pages sit beside it |
 | `cpt-insightspec-v3-adr-schema-driven-widgets` | Widgets are described by a schema, not written as code |
 | `cpt-insightspec-v3-adr-definitions-addressed-by-identity` | Definitions are keyed by a generated identity; names are labels ([sharing design](./sharing/DESIGN.md)) |
