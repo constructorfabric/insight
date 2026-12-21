@@ -527,7 +527,7 @@ struct Vector {
     tenant: String,
     connector: String,
     source_id: String,
-    fields: Map<String, Value>,
+    fields: Option<Map<String, Value>>,
     secret: Value,
 }
 
@@ -550,10 +550,13 @@ fn subset(expected: &Value, actual: &Value) -> bool {
 fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
     let catalog = load(false)?;
     for vector in vectors()? {
+        let Some(fields) = &vector.fields else {
+            continue;
+        };
         let entry = catalog
             .entry(&vector.connector)
             .ok_or(vector.case.clone())?;
-        let data = Fields::validate(entry, &vector.fields)
+        let data = Fields::validate(entry, fields)
             .map_err(|violations| format!("{}: {violations:?}", vector.case))?
             .encode();
         let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
@@ -589,6 +592,28 @@ fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
                 written["metadata"][part]
             );
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_service_lists_the_instance_of_each_shared_vector() -> R {
+    for vector in vectors()? {
+        let stub = InstanceStub::start().await?;
+        let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
+        stub.put_secret(vector.secret).await;
+
+        let listed = stub.store().list(tenant).await?;
+
+        assert_eq!(listed.len(), 1, "{}", vector.case);
+        assert!(
+            listed[0]
+                .instance
+                .matches(&vector.connector, &vector.source_id),
+            "{}: {:?}",
+            vector.case,
+            listed[0].instance
+        );
     }
     Ok(())
 }

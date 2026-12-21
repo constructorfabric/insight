@@ -5,7 +5,9 @@ service writes for it and the Airbyte config that reconcile makes from that
 Secret. The Rust test `the_service_writes_the_secrets_of_the_shared_vectors`
 proves that the form gives the Secret; this file proves that the Secret gives
 the Airbyte config, with reconcile's own readers. A change to either side fails
-one of the two tests.
+one of the two tests. A vector with no `fields` is a Secret that an operator
+wrote. The Rust test `the_service_lists_the_instance_of_each_shared_vector`
+proves that the service finds the same instance in each Secret as reconcile.
 """
 
 from __future__ import annotations

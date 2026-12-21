@@ -29,8 +29,8 @@ const DISPLAY_NAME: &str = "insight.cyberfabric.com/display-name";
 const CREATED_BY: &str = "insight.cyberfabric.com/created-by";
 const UPDATED_BY: &str = "insight.cyberfabric.com/updated-by";
 const UPDATED_AT: &str = "insight.cyberfabric.com/updated-at";
-// INVARIANT: reconcile reads a Secret with no source-id annotation as `main`
-// (`extract_secret_loop.DEFAULT_SOURCE_ID`).
+// INVARIANT: reconcile reads a Secret with no or an empty source-id annotation
+// as `main` (`extract_secret_loop.DEFAULT_SOURCE_ID`).
 const DEFAULT_SOURCE_ID: &str = "main";
 
 #[derive(Debug)]
@@ -109,7 +109,9 @@ fn stored(tenant: &str, secret: Secret) -> Option<Stored> {
     let annotations = metadata.annotations.unwrap_or_default();
     let source_id = annotations
         .get(SOURCE_ID)
-        .map_or(DEFAULT_SOURCE_ID, String::as_str);
+        .map(String::as_str)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(DEFAULT_SOURCE_ID);
     let Ok(instance) = Instance::parse(annotations.get(CONNECTOR)?, source_id) else {
         tracing::warn!(
             secret = metadata.name.as_deref().unwrap_or_default(),
