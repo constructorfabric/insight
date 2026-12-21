@@ -492,6 +492,18 @@ def test_an_example_in_a_network_field_passes_the_check_on_write() -> None:
     assert refused == [], "the portal refuses an address that is not https in a network field"
 
 
+def test_the_pattern_of_a_url_field_accepts_a_whole_https_url() -> None:
+    refused = [
+        f"{entry.name}.{form_field.key}: {form_field.pattern}"
+        for entry in catalog.build_catalog(REPO_ROOT)
+        for form_field in entry.fields
+        if form_field.network == "url" and form_field.pattern
+        if not re.fullmatch(form_field.pattern, "https://host.example.test/path")
+    ]
+
+    assert refused == [], "the API and the browser match a pattern against the whole value"
+
+
 @pytest.mark.parametrize(
     ("properties", "overrides", "missing"),
     [
