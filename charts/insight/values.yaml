@@ -616,6 +616,9 @@ keycloakConfig:
 # issued before it stays valid until it expires (5 and 10 minutes by
 # default). Set false or remove the key to resume; users sign in again.
 # See "Suspend a tenant" in deploy/gitops/README.md.
+# With more than one tenant, the chart refuses global.insightV3Core.deploy,
+# global.sqlApi.enabled and global.mcp.enabled: these features read the rows
+# of every tenant (#4378, #4379).
 # settings: overrides of install values for this tenant. A key that is not set
 # keeps the install value. Only the keys in the example are allowed; another
 # key fails the render. A tenant can turn AI assist on while the install keeps

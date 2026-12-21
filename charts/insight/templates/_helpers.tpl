@@ -345,6 +345,7 @@ Invoked from NOTES.txt so they fire on every install.
 */}}
 {{- define "insight.validate" -}}
   {{- include "insight.validateTenantRoutes" . -}}
+  {{- include "insight.validateSingleTenantFeatures" . -}}
   {{- /* GitOps + autoGenerate guard.
          Under ArgoCD/Flux, charts are rendered with `helm template` where
          Helm's `lookup` always returns nil. Combined with `autoGenerate=true`,
