@@ -523,11 +523,12 @@ def test_lost_files_recover_or_stop_and_report_the_analysis(client: Client, prof
         ).result_rows == [("0", 2), ("1", 1)]
     assert client.query(
         """
-        SELECT attempts, count() FROM staging.sonarqube__attempts FINAL
-        WHERE startsWith(unique_key, {tenant:String}) GROUP BY attempts ORDER BY attempts
+        SELECT insight_source_id, attempts, count() FROM staging.sonarqube__attempts FINAL
+        WHERE insight_tenant_id = {tenant:String}
+        GROUP BY insight_source_id, attempts ORDER BY attempts
         """,
         parameters=params,
-    ).result_rows == [(1, 2), (3, 4)]
+    ).result_rows == [("demo", 1, 2), ("demo", 3, 4)]
     audit = "assert_sonarqube_complete_snapshot_counts"
     database = client.command("SELECT database FROM system.tables WHERE name={name:String}", parameters={"name": audit})
     assert client.query(

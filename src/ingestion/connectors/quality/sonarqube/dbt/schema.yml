@@ -110,6 +110,12 @@ models:
   - name: sonarqube__attempts
     description: The file and coverage hooks record each attempt before the insert, even if the insert writes no rows.
     columns:
+      - name: insight_tenant_id
+        data_tests: [not_null, not_empty]
+        description: Canonical tenant UUID.
+      - name: insight_source_id
+        data_tests: [not_null, not_empty]
+        description: Connector instance within the tenant.
       - name: unique_key
         description: Snapshot key with the file or line suffix.
         data_tests: [not_null, not_empty]
