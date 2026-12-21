@@ -25,11 +25,16 @@ struct StubState {
     version: u64,
     workflows: Vec<Value>,
     cron_workflows: Vec<Value>,
+    submitted: Vec<Value>,
     refuse_workflows: bool,
     refused_lists: BTreeSet<&'static str>,
+    expire_workflows_on_delete: bool,
+    refuse_workflow_lists: Option<(u16, &'static str)>,
+    refuse_workflow_deletes: Option<(u16, &'static str)>,
     refuse_secret_writes: Option<(u16, &'static str)>,
     ignore_label_selector: bool,
     endless_pages: Option<Duration>,
+    put_after_next_list: Option<Value>,
     lists: Vec<ListCall>,
 }
 
@@ -81,6 +86,10 @@ impl InstanceStub {
                 &format!("{argo}/workflows"),
                 get(list_workflows).post(submit),
             )
+            .route(
+                &format!("{argo}/workflows/{{name}}"),
+                axum::routing::delete(delete_workflow),
+            )
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let config = kube::Config::new(format!("http://{}", listener.local_addr()?).parse()?);
@@ -108,15 +117,12 @@ impl InstanceStub {
         self.state.lock().await.secrets.values().cloned().collect()
     }
 
-    pub(crate) async fn put_secret(&self, mut secret: Value) {
-        let mut state = self.state.lock().await;
-        state.version += 1;
-        secret["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        let name = secret["metadata"]["name"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        state.secrets.insert(name, secret);
+    pub(crate) async fn put_secret(&self, secret: Value) {
+        put(&mut *self.state.lock().await, secret);
+    }
+
+    pub(crate) async fn put_secret_after_next_list(&self, secret: Value) {
+        self.state.lock().await.put_after_next_list = Some(secret);
     }
 
     pub(crate) async fn list_calls(&self) -> Vec<ListCall> {
@@ -127,12 +133,28 @@ impl InstanceStub {
         self.state.lock().await.workflows.clone()
     }
 
+    pub(crate) async fn submitted(&self) -> Vec<Value> {
+        self.state.lock().await.submitted.clone()
+    }
+
     pub(crate) async fn put_workflow(&self, workflow: Value) {
         self.state.lock().await.workflows.push(workflow);
     }
 
     pub(crate) async fn put_cron_workflow(&self, cron_workflow: Value) {
         self.state.lock().await.cron_workflows.push(cron_workflow);
+    }
+
+    pub(crate) async fn expire_workflows_on_delete(&self) {
+        self.state.lock().await.expire_workflows_on_delete = true;
+    }
+
+    pub(crate) async fn refuse_workflow_lists(&self, code: u16, reason: &'static str) {
+        self.state.lock().await.refuse_workflow_lists = Some((code, reason));
+    }
+
+    pub(crate) async fn refuse_workflow_deletes(&self, code: u16, reason: &'static str) {
+        self.state.lock().await.refuse_workflow_deletes = Some((code, reason));
     }
 
     pub(crate) async fn refuse_workflows(&self) {
@@ -154,6 +176,16 @@ impl InstanceStub {
     pub(crate) async fn serve_endless_empty_pages(&self, delay: Duration) {
         self.state.lock().await.endless_pages = Some(delay);
     }
+}
+
+fn put(state: &mut StubState, mut secret: Value) {
+    state.version += 1;
+    secret["metadata"]["resourceVersion"] = json!(state.version.to_string());
+    let name = secret["metadata"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    state.secrets.insert(name, secret);
 }
 
 fn status(code: u16, reason: &str) -> Response {
@@ -252,6 +284,9 @@ async fn list(
         fields: query.field_selector.clone(),
         served,
     });
+    if let Some(secret) = state.put_after_next_list.take() {
+        put(&mut state, secret);
+    }
     Json(json!({"apiVersion": "v1", "kind": "SecretList", "metadata": {}, "items": items}))
 }
 
@@ -356,6 +391,12 @@ async fn argo_page(
     if state.refused_lists.contains(resource) {
         return status(500, "InternalError");
     }
+    if let Some((code, reason)) = state
+        .refuse_workflow_lists
+        .filter(|_| resource == "workflows")
+    {
+        return status(code, reason);
+    }
     let selector = query.label_selector.clone().unwrap_or_default();
     let objects = if resource == "workflows" {
         &state.workflows
@@ -393,5 +434,28 @@ async fn submit(
     }
     workflow["metadata"]["uid"] = json!("example-workflow-uid");
     state.workflows.push(workflow.clone());
+    state.submitted.push(workflow.clone());
     (StatusCode::CREATED, Json(workflow)).into_response()
+}
+
+async fn delete_workflow(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Path(name): Path<String>,
+) -> Response {
+    let mut state = state.lock().await;
+    if let Some((code, reason)) = state.refuse_workflow_deletes {
+        return status(code, reason);
+    }
+    let Some(at) = state
+        .workflows
+        .iter()
+        .position(|workflow| workflow["metadata"]["name"] == name.as_str())
+    else {
+        return status(404, "NotFound");
+    };
+    let removed = state.workflows.remove(at);
+    if state.expire_workflows_on_delete {
+        return status(404, "NotFound");
+    }
+    Json(removed).into_response()
 }

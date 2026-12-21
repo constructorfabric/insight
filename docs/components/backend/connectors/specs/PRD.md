@@ -172,8 +172,8 @@ request gets 401.
 2. A form offers only the fields of the connector in the catalog.
    The service refuses a form with a problem and names each field with the problem.
 3. A response shows a secret field only as set or not set. It never shows the value.
-4. After a save, the instance shows Pending until reconcile applies it.
-   Then it shows Configured or Failing.
+4. After a save, the instance shows Checking until reconcile checks the saved settings.
+   Then it shows Working, Failing with a reason, or Paused.
 5. A delete removes the Airbyte source, the connection and the sync job. The loaded data stays.
 6. The instances that an operator configured show as read-only.
 

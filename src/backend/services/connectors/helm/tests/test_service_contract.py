@@ -241,7 +241,7 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
         {
             "apiGroups": ["argoproj.io"],
             "resources": ["workflows"],
-            "verbs": ["get", "list", "watch", "create", "patch"],
+            "verbs": ["get", "list", "watch", "create", "patch", "delete"],
         },
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
     ]

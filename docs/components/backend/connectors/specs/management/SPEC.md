@@ -296,16 +296,20 @@ What the admin sees:
 
 The run for one instance:
 
-- **Start.** After a write, the service submits a reconcile Workflow for the instance. The Workflow:
+- **Start.** After a write, the service submits a new reconcile Workflow for the instance. Then it deletes the older reconcile Workflows of the instance. The Workflow:
   - runs the WorkflowTemplate `reconcile-instance`, which runs `main.sh` with `--tenant`, `--connector` and `--source-id`. `main.sh` gets `--tenant`, because two tenants can have the same connector and `source_id`;
   - uses the service account of reconcile. The template and the CronWorkflow of the tick take the pod from one chart helper, so they have the same image, environment and account;
-  - has the name `reconcile-<key>-<request id>`, with `key` from section 5.5, and the tenant, connector and `source_id` in its labels;
+  - has the name `reconcile-<key>-<request id>`, with `key` from section 5.5. Its labels hold the component `connector-reconcile`, the tenant, the connector and the `source_id`;
   - is deleted 1 day after it ends (`ttlStrategy`), as a sync action Workflow is;
   - stops after 10 minutes. The template sets `activeDeadlineSeconds`, not the service.
 
-  Today the admission policy of the connectors service (`_workflow-admission.tpl`) allows only the `ingestion-pipeline` Workflow. It gets a second allowed shape: `workflowTemplateRef` `reconcile-instance`, the reconcile service account, the same `ttlStrategy`, and exactly three parameters: `tenant` (a UUID), `connector` and `source_id` (`^[a-z0-9][a-z0-9-]*$`, so that reconcile never reads a value as an option). The policy refuses every other shape, so the service can use the reconcile account only through this template.
+  Today the admission policy of the connectors service (`_workflow-admission.tpl`) allows only the `ingestion-pipeline` Workflow. It gets a second allowed shape: `workflowTemplateRef` `reconcile-instance`, the reconcile service account, the same `ttlStrategy`, and exactly three parameters: `tenant` (a UUID), `connector` and `source_id` (`^[a-z0-9][a-z0-9-]*$`, so that reconcile never reads a value as an option). The policy refuses every other shape, so the service can use the reconcile account only through this template. The service account also gets the `delete` right on Workflows. The policy allows a delete only of a Workflow that runs `reconcile-instance`, so the service cannot delete a sync Workflow or a tick Workflow.
 
-  The service limits the submits that run at the same time with the semaphore of the sync actions. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
+  The service finds the older runs by these labels and by the name prefix `reconcile-<key>-`. The request id is a UUIDv7, so the name of an older run sorts before the name of the new run. The service deletes only the runs with such a name. So two writes at the same time never delete the newer run. When a Workflow is deleted, Kubernetes also deletes its pod, so a run that checks an earlier revision stops.
+
+  A run that is already gone does not cause a warning. A failed delete, for example a 429 or a timeout, does not stop the write. The service logs a warning. The old run stops at its deadline, and its TTL deletes it. After a write completes, at most one run of the instance stays, except a run whose delete failed.
+
+  The service limits the submits that run at the same time with the semaphore of the sync actions. It waits up to 5 seconds for a free slot, as the schedules do, and keeps the slot until the delete of the older runs ends. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
 - **Lock.** The run and the tick take the instance lock that the schedules and the sync actions use today (`GET_LOCK` on tenant, connector and `source_id`, `schedule_lock.py`). Reconcile waits 60 seconds for it and the service waits 5 seconds, as today. The lock covers only the writes to Airbyte and to the cluster for the instance, which take seconds. The check runs before the lock, because it changes nothing. All tenants share one source definition for each connector and one ClickHouse destination. Before a run creates one of them, it takes the lock of that object (`GET_LOCK` on `#definition/<connector>` or `#destination/<name>`) and looks for the object again. So two runs at once do not both create it. A run takes an object lock under no lock or under the instance lock, and takes no other lock while it holds an object lock.
 - **Revision.** Reconcile reads the `resourceVersion` of the Secret before the check. Under the lock, it reads the Secret again. When the `resourceVersion` changed, reconcile stops without a result: the run of the later write, or the next tick, handles the new revision. Before reconcile deletes an object of an instance, it also reads the Secret again under the lock. So a tick that listed the Secrets before the create does not delete the new source.
 - **Busy lock.** When reconcile does not get the instance lock or the destination lock in 60 seconds, the run ends without a result. The row stays "Checking", and the next tick handles the instance.
@@ -454,6 +458,7 @@ The same connector, `source_id` and tenant give the same config hash. The source
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
 | A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The API accepts an internal address |
 | A non-admin manages connectors | Admin role checked on every route; the portal hides the actions |
+| The connectors service deletes a sync Workflow or a tick Workflow | The admission policy allows the service to delete only a Workflow that runs `reconcile-instance` |
 
 Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airbyte's Postgres, the same as today. The operator turns on etcd encryption at rest on a hosted cluster.
 

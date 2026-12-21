@@ -388,10 +388,11 @@ pub(crate) async fn update(
 
     let data = fields.encode_over(&stored.data, &patch.fields);
     if stored.data == data && display_name.as_str() == stored.display_name {
-        if stored.revision != *revision {
+        let current = get(caller, instance).await?;
+        if current.revision.as_deref() != Some(revision.as_str()) {
             return Err(Error::Stale);
         }
-        return Ok(Update::Unchanged(get(caller, instance).await?));
+        return Ok(Update::Unchanged(current));
     }
 
     let changed = store
