@@ -53,11 +53,28 @@ fn audit_instance(
     details: serde_json::Value,
 ) {
     let (connector, source_id) = instance;
+    let target = format!("{connector}/{source_id}");
+    let fields: Vec<&str> = details["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    tracing::info!(
+        target: "audit",
+        event = action.as_str(),
+        tenant_id = %ctx.subject_tenant_id(),
+        person_id = %ctx.subject_id(),
+        target_type = AUDIT_TARGET,
+        target_id = %target,
+        fields = ?fields,
+        "The service recorded an audit event for a connector instance."
+    );
     state.audit.emit_request(
         ctx,
         insight_log_context::correlation_id(headers),
         action,
-        insight_audit::Target::new(AUDIT_TARGET, format!("{connector}/{source_id}")),
+        insight_audit::Target::new(AUDIT_TARGET, target),
         details,
     );
 }

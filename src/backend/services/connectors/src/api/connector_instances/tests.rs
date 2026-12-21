@@ -1484,6 +1484,43 @@ async fn each_instance_write_emits_one_event_with_keys_and_no_secret_value() -> 
     Ok(())
 }
 
+#[test]
+fn a_create_logs_one_audit_line_with_the_field_keys_and_no_secret_value() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut failure = None;
+    let logs = insight_log_context::test_support::capture_output(|| {
+        let flow = async {
+            let harness = Harness::start(ADMIN_ROLE).await?;
+            let (status, _, body) = harness.create(TENANT_A, github(None)).await?;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        failure = runtime.block_on(flow).err().map(|error| error.to_string());
+    });
+
+    assert_eq!(failure, None);
+    let lines: Vec<Value> = logs
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|line: &Value| line["target"] == "audit")
+        .collect();
+    assert_eq!(lines.len(), 1, "{logs}");
+    let fields = &lines[0]["fields"];
+    assert_eq!(fields["event"], "connector_instance_created");
+    assert_eq!(fields["tenant_id"], TENANT_A.to_string());
+    assert_eq!(fields["person_id"], PERSON.to_string());
+    assert_eq!(fields["target_type"], "connector_instance");
+    assert_eq!(fields["target_id"], "github/github-example-org");
+    assert_eq!(
+        fields["fields"],
+        r#"["github_organizations", "github_start_date", "github_token"]"#
+    );
+    assert!(!logs.contains(TOKEN), "{logs}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_change_of_the_fields_alone_is_audited_as_not_renamed() -> R {
     let mut harness = Harness::start(ADMIN_ROLE).await?;
