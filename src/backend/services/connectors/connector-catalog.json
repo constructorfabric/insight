@@ -1314,7 +1314,7 @@
           "key": "sonarqube_url",
           "network": "url",
           "order": null,
-          "pattern": "^(https://|http://127[.]0[.]0[.]1(:[0-9]+)?(/|$))",
+          "pattern": "^(https://.+|http://127[.]0[.]0[.]1(:[0-9]+)?(/.*)?)$",
           "required": true,
           "secret": false,
           "title": "Server URL",
