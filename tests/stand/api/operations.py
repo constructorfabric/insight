@@ -64,6 +64,7 @@ _PARAMETERS: Final[dict[str, str]] = {
     SOME_METRIC_KEY: "{metric_key}",
     SOME_ACCOUNT_ID: "{account_id}",
     SOME_CONNECTOR: "{connector}",
+    SOME_SOURCE_ID: "{source_id}",
 }
 
 
@@ -212,30 +213,45 @@ AUTHENTICATOR_OPERATIONS: Final[tuple[Operation, ...]] = (
     _t("POST", f"/v1/api-tokens/{SOME_ID}/revoke"),
 )
 
-CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
-    Operation(method="GET", path=connectors_path(suffix), service="connectors")
-    for suffix in (
-        # Connector health. Both are `.authenticated()` at the edge with the
-        # operator gate inside the handler, so the refusal is invisible here and
-        # asserted in test_connector_health.py.
-        "/v1/connector-health",
-        f"/v1/connector-health/{SOME_CONNECTOR}/syncs",
-        # Connector catalog. The same admin gate as connector health, asserted in
-        # test_connector_catalog.py.
-        "/v1/connector-catalog",
+CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = (
+    tuple(
+        Operation(method="GET", path=connectors_path(suffix), service="connectors")
+        for suffix in (
+            # Connector health. Both are `.authenticated()` at the edge with the
+            # operator gate inside the handler, so the refusal is invisible here and
+            # asserted in test_connector_health.py.
+            "/v1/connector-health",
+            f"/v1/connector-health/{SOME_CONNECTOR}/syncs",
+            # Connector catalog. The same admin gate as connector health, asserted in
+            # test_connector_catalog.py.
+            "/v1/connector-catalog",
+        )
     )
-) + tuple(
-    Operation(
-        method,
-        connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule{suffix}"),
-        "connectors",
+    + tuple(
+        # Connector instances. The admin gate is inside the handler, asserted in
+        # test_connector_instances.py.
+        Operation(method, connectors_path(suffix), "connectors")
+        for method, suffix in (
+            ("GET", "/v1/connectors"),
+            ("POST", "/v1/connectors"),
+            ("GET", f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}"),
+            ("PATCH", f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}"),
+            ("DELETE", f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}"),
+        )
     )
-    for method, suffix in (
-        ("GET", ""),
-        ("PUT", ""),
-        ("PATCH", ""),
-        ("DELETE", ""),
-        ("PUT", "/suspension"),
+    + tuple(
+        Operation(
+            method,
+            connectors_path(f"/v1/connectors/{SOME_CONNECTOR}/{SOME_SOURCE_ID}/schedule{suffix}"),
+            "connectors",
+        )
+        for method, suffix in (
+            ("GET", ""),
+            ("PUT", ""),
+            ("PATCH", ""),
+            ("DELETE", ""),
+            ("PUT", "/suspension"),
+        )
     )
 )
 

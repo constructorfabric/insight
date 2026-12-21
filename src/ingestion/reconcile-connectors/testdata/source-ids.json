@@ -1,0 +1,77 @@
+[
+  {
+    "case": "the default id of an operator Secret",
+    "source_id": "main",
+    "valid": true
+  },
+  {
+    "case": "one digit",
+    "source_id": "7",
+    "valid": true
+  },
+  {
+    "case": "letters, digits and hyphens",
+    "source_id": "jira-eu-2",
+    "valid": true
+  },
+  {
+    "case": "63 characters, the limit of a label value",
+    "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "valid": true
+  },
+  {
+    "case": "64 characters",
+    "source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "valid": false
+  },
+  {
+    "case": "empty",
+    "source_id": "",
+    "valid": false
+  },
+  {
+    "case": "a hyphen at the start",
+    "source_id": "-main",
+    "valid": false
+  },
+  {
+    "case": "a hyphen at the end",
+    "source_id": "main-",
+    "valid": false
+  },
+  {
+    "case": "an uppercase letter",
+    "source_id": "Main",
+    "valid": false
+  },
+  {
+    "case": "an underscore",
+    "source_id": "jira_main",
+    "valid": false
+  },
+  {
+    "case": "a dot",
+    "source_id": "jira.main",
+    "valid": false
+  },
+  {
+    "case": "a slash",
+    "source_id": "jira/main",
+    "valid": false
+  },
+  {
+    "case": "a tab",
+    "source_id": "jira\tmain",
+    "valid": false
+  },
+  {
+    "case": "a line break at the end",
+    "source_id": "main\n",
+    "valid": false
+  },
+  {
+    "case": "a digit that is not ASCII",
+    "source_id": "jira-\u0661",
+    "valid": false
+  }
+]

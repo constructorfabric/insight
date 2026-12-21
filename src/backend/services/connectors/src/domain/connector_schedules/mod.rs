@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::infra::cluster::Cluster;
 use crate::infra::db::entities::connector_schedules::Model;
 use dto::{RequestedSchedule, ScheduleResponse};
-pub(crate) use instance::{Instance, Tenant};
+pub(crate) use instance::{Instance, SLUG_MAX_CHARS, SLUG_PATTERN, Tenant, is_slug};
 use resources::{ResourcePatch, ResourceState, Resources};
 use validation::Crons;
 

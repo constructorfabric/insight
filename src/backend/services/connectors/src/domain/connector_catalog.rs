@@ -37,6 +37,8 @@ pub(crate) struct CatalogField {
     pub format: Option<String>,
     pub pattern: Option<String>,
     pub network: Option<Network>,
+    /// True when the field picks the host, port, transport security or account that a saved credential is used for. A change to the field needs every secret field again in the same change.
+    pub credential_route: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minimum: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +74,18 @@ pub(crate) enum ItemType {
 pub(crate) enum Network {
     Url,
     Host,
+}
+
+impl ConnectorCatalog {
+    pub(crate) fn entry(&self, name: &str) -> Option<&CatalogEntry> {
+        self.connectors.iter().find(|entry| entry.name == name)
+    }
+
+    pub(crate) fn main_of(&self, bundled: &str) -> Option<&CatalogEntry> {
+        self.connectors
+            .iter()
+            .find(|entry| entry.bundled_connectors.iter().any(|name| name == bundled))
+    }
 }
 
 pub(crate) fn load(show_mock: bool) -> serde_json::Result<ConnectorCatalog> {
