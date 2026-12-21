@@ -57,7 +57,8 @@
         ifNull(c.actual, 0) AS actual_count,
         ifNull(a.attempts, 0) AS attempt_count
     FROM {{ ref('sonarqube__snapshots') }} AS s FINAL
-    LEFT JOIN counts AS c USING ({{ grain }}, snapshot_extracted_at)
+    LEFT JOIN counts AS c
+        USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id, snapshot_extracted_at)
     LEFT JOIN {{ ref('sonarqube__attempts') }} AS a FINAL
         ON a.unique_key = concat(s.unique_key, '-{{ kind }}')
         AND a.snapshot_extracted_at = s.snapshot_extracted_at

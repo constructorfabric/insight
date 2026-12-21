@@ -14,6 +14,7 @@ import pytest
 import yaml
 from clickhouse_connect.driver.client import Client
 
+DBT_EXECUTABLE = os.environ.get("DBT_EXECUTABLE") or str(Path(sys.executable).with_name("dbt"))
 DBT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(DBT / "tests"))
 
@@ -59,7 +60,7 @@ def client(profile: Path) -> Iterator[Client]:
 
 def build(profile: Path, *flags: str) -> None:
     subprocess.run(
-        [os.environ["DBT_EXECUTABLE"], "build", "--profiles-dir", str(profile), "--select", "tag:sonarqube", *flags],
+        [DBT_EXECUTABLE, "build", "--profiles-dir", str(profile), "--select", "tag:sonarqube", *flags],
         cwd=DBT,
         check=True,
         timeout=300,
@@ -350,7 +351,7 @@ def test_sync_grants_allow_index_creation_and_repeated_builds(client: Client, pr
         )
         for action in (["run", "--full-refresh"], ["run"], ["test"]):
             subprocess.run(
-                [os.environ["DBT_EXECUTABLE"], *action, "--profiles-dir", str(tmp_path), "--select", "tag:sonarqube"],
+                [DBT_EXECUTABLE, *action, "--profiles-dir", str(tmp_path), "--select", "tag:sonarqube"],
                 cwd=DBT,
                 check=True,
                 timeout=300,
@@ -452,7 +453,7 @@ def test_batches_keep_interleaved_analyses_whole_and_drain_tied_timestamps(clien
         )
 
     subprocess.run(
-        [os.environ["DBT_EXECUTABLE"], "run", "--profiles-dir", str(profile), "--select", "sonarqube__snapshots"],
+        [DBT_EXECUTABLE, "run", "--profiles-dir", str(profile), "--select", "sonarqube__snapshots"],
         cwd=DBT,
         check=True,
         timeout=300,
