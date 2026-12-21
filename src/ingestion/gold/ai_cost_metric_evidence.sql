@@ -169,8 +169,6 @@ month_seat_populations AS (
     FROM seat_month_source
     GROUP BY insight_tenant_id, source, period_month
 ),
--- How many populations the seat's own month holds, carried onto the seat.
---
 -- INVARIANT: one join per level. Two joins in one SELECT beside `seat.*`, where
 -- both joined relations carry a `insight_tenant_id` of their own, leave the unqualified
 -- name unresolvable and the model fails to build.
@@ -202,8 +200,6 @@ seat_month_offers AS (
         AND prices.source = scoped.source
         AND prices.period_month = scoped.period_month
 ),
--- The seat's state when its billing period began, carried onto the seat.
---
 -- INVARIANT: nullIf/coalesce rather than IS NULL — without join_use_nulls an
 -- unmatched LEFT JOIN yields '' and 0, and both readings must agree.
 seat_month_billed AS (
@@ -413,8 +409,7 @@ UNION ALL
 -- Codex on-demand credits, priced, feeding the SAME measures the Claude side
 -- feeds. Credits are what this vendor bills additional usage in; the money they
 -- become is additional spend, which is what daily_extra_usage_usd and
--- extra_usage_usd already mean. A parallel pair of credit measures would split
--- one economic quantity across two metric families.
+-- extra_usage_usd already mean.
 --
 -- INVARIANT: the two vendors derive these in OPPOSITE directions, and both are
 -- correct. Claude publishes a cumulative month-to-date amount, so the month is
@@ -427,12 +422,6 @@ UNION ALL
 -- metric_date: a day's row dated at the start of its month contributes to that
 -- month, and stays its own evidence row so the drilldown shows which days the
 -- total is made of.
---
--- A partial month is NOT suppressed. The ai_cost source declares
--- revision: billing_month, so a month still accumulating is already reported as
--- unsettled and a later backfill raising the sum is the ordinary case that rule
--- describes. Refusing to report a month because some of its days have not
--- arrived would replace a known-partial number with no number at all.
 SELECT
     assumeNotNull(insight_tenant_id)                    AS insight_tenant_id,
     'ai_cost'                                   AS source_key,
@@ -453,9 +442,6 @@ SELECT
     toNullable(toFloat64(credit_measure.2))     AS contribution,
     CAST(NULL AS Nullable(String))              AS subject_key,
     credit_dimensions                           AS dimensions,
-    -- Provenance of the estimate: the count, what one costs, in which currency,
-    -- the rate applied and what it produced. A reader can recompute the figure
-    -- from these and see which part moved when it changes.
     map(
         'credits', toString(credits),
         'credit_kind', credit_kind,
@@ -538,7 +524,6 @@ FROM (
     WHERE pick = 1
 ) AS priced_day
 ARRAY JOIN [
-    -- The day, exact as this vendor reports it.
     tuple('daily_extra_usage_usd', toFloat64(usd_cents) / 100,
           'seat_day', day),
     -- The same charge, dated at its month so the observations layer sums it.

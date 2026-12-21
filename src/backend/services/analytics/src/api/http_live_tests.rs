@@ -591,8 +591,7 @@ fn entity_field(rows: &Value, person: Uuid, field: &str) -> Value {
 #[ignore = "requires live MariaDB + ClickHouse (INTEGRATION_TESTS_MARIADB_URL / _CLICKHOUSE_URL)"]
 async fn another_tenants_identity_never_claims_this_tenants_observations() -> TestResult {
     // Both tenants know the same address and the same account, each as its own
-    // person, and each holds observations under them. Only the reading tenant's
-    // person may receive the reading tenant's observations.
+    // person, and each holds observations under them.
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
@@ -820,7 +819,6 @@ async fn drilldown_csv(app: &Router, entity: &Value) -> anyhow::Result<(StatusCo
     Ok((status, String::from_utf8(bytes.to_vec())?))
 }
 
-/// The `column` of every row on a page, in the order served.
 fn page_column(page: &Value, column: &str) -> Vec<Value> {
     page["rows"]
         .as_array()
@@ -864,8 +862,7 @@ async fn insert_shared_identity_evidence(
 #[ignore = "requires live MariaDB + ClickHouse (INTEGRATION_TESTS_MARIADB_URL / _CLICKHOUSE_URL)"]
 async fn another_tenants_identity_never_claims_this_tenants_drilldown_evidence() -> TestResult {
     // Both tenants know the same address and the same account, each as its own
-    // person, and each holds evidence under them. A drilldown lists only the
-    // reading tenant's records, and only for the reading tenant's person.
+    // person, and each holds evidence under them.
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };

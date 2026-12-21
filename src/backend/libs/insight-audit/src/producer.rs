@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::envelope::{Envelope, Event, MissingTenant, TenantId};
 
 pub const DEFAULT_TOPIC: &str = "insight.audit.events";
-pub const DEFAULT_RETENTION_MS: u64 = 86_400_000;
+pub const DEFAULT_RETENTION_MS: u64 = 604_800_000;
 pub const DEFAULT_REPLICATION_FACTOR: i32 = 1;
 
 const TOPIC_PARTITIONS: i32 = 1;
@@ -53,7 +53,6 @@ pub enum StartError {
     },
 }
 
-/// One message as the producer sends it.
 #[derive(Debug, Clone)]
 pub struct Record {
     pub key: String,
@@ -170,7 +169,6 @@ impl Emitter {
         })
     }
 
-    /// An emitter that sends nothing.
     #[must_use]
     pub fn disabled(service: &'static str) -> Self {
         Self {

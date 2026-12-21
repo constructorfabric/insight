@@ -65,7 +65,8 @@
   connector contributes it uniformly without repeating boilerplate.
 
   Designed for incremental models: when is_incremental() is true, only
-  processes fields_history rows newer than the last _synced_at in the target.
+  processes fields_history rows newer than the last _synced_at of the same
+  tenant and source instance in the target.
 
   Args:
     fields_history_ref:     ref() to the fields_history model
@@ -121,12 +122,15 @@ WITH history AS (
     SELECT *
     FROM {{ fields_history_ref }}
     {% if is_incremental() %}
-    WHERE updated_at > (SELECT max(_synced_at) FROM {{ this }})
+    WHERE updated_at > {{ instance_incremental_watermark(
+        '_synced_at',
+        [tenant_uuid('insight_tenant_id'), "toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, ''))))"],
+        ['insight_tenant_id', 'insight_source_id']
+    ) }}
     {% endif %}
 ),
 
 {% if identity_fields %}
--- Current-value event: identity field changed or was cleared.
 -- DISTINCT: one member appearing as several history entities at one instant
 -- (e.g. a GitHub member of two configured orgs) is one observation, not two
 -- rows sharing a unique_key.
@@ -179,7 +183,6 @@ upserts AS (
 ),
 {% endif %}
 
--- DELETE: account deactivation detected — emit DELETE for all identity fields
 account_deactivation_events AS (
     SELECT DISTINCT
         insight_tenant_id,
@@ -317,10 +320,6 @@ deletes AS (
 ),
 {% endif %}
 
--- UPSERT: canonical binding row (value_type='id', value=source_account_id) per
--- ADR-0002 — emitted by the macro on every activity so every connector
--- contributes it uniformly. (REC-IR-05: planned to move to per-connector
--- explicit declaration in a follow-up PR.)
 -- DISTINCT: several fields changing at one instant are several history rows
 -- but ONE binding observation — without it they share one unique_key and the
 -- staging model's uniqueness test fails.
@@ -349,7 +348,6 @@ id_upserts AS (
     WHERE entity_id IS NOT NULL AND entity_id != ''
 ),
 
--- DELETE: mirror id-binding row at deactivation.
 id_deletes AS (
     SELECT DISTINCT
         CAST(concat(

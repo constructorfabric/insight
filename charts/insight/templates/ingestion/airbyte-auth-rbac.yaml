@@ -1,5 +1,5 @@
 {{- /*
-Read access to Airbyte's auth Secret via the K8s API (issue #1885).
+Read access to Airbyte's auth Secret via the K8s API.
 
 The Airbyte chart creates `airbyte-auth-secrets` in its own namespace
 (`airbyte.namespace`; defaults to the app's). The reconcile loop and the
@@ -9,10 +9,8 @@ invites silent credential drift (Airbyte regenerates it on reinstall
 while a copy stays frozen).
 
 Rendered in BOTH modes: in a same-namespace install the API read still
-needs an RBAC grant (unlike the old secretKeyRef, which any pod in the
-namespace could use with no RBAC at all — the new model is strictly
-narrower). In split installs the Airbyte namespace must already exist at
-install time; the deploy order (L2 systems before the umbrella)
+needs an RBAC grant. In split installs the Airbyte namespace must already
+exist at install time; the deploy order (L2 systems before the umbrella)
 guarantees that.
 */}}
 {{- if .Values.ingestion.templates.enabled }}

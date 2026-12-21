@@ -48,7 +48,6 @@ impl Bearer {
         Self(sensitive(HeaderValue::from_static(token)))
     }
 
-    /// The value for the outbound `Authorization` header.
     #[must_use]
     pub fn header_value(&self) -> &HeaderValue {
         &self.0

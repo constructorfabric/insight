@@ -149,8 +149,6 @@ jobs:
   # earlier one failed, so every verdict lands on the same run.
   guards:
     name: Guards
-    # Inline rather than `needs: changes`: this job runs beside change detection
-    # today, and a dependency would serialise it for no gain.
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 15
     steps:
@@ -165,15 +163,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python test dependencies
-        run: python3 -m pip install --quiet pyyaml pytest "pydantic>=2,<3"
+        run: python3 -m pip install --quiet pyyaml pytest pytest-xdist "pydantic>=2,<3"
       - name: Install Node.js for the connector catalog pattern check
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: src/frontend/.nvmrc
           package-manager-cache: false
 
       # The jsonwebtoken crypto-provider invariant: >1 backend active makes
-      # verify() panic on every call (#1725, #1727). cargo tree only reads the
+      # verify() panic on every call. cargo tree only reads the
       # resolved graph — no compile.
       - name: Exactly one jsonwebtoken crypto provider
         if: ${{ !cancelled() }}
@@ -192,8 +190,7 @@ jobs:
       # Catches half-landed connectors on the PR instead of after the merge.
       # bump-descriptors runs only on the push to main, so a non-semver
       # descriptor.version passes the PR and then aborts that job post-merge,
-      # leaving images.<key>.image unpatched — which is how #2048 also took
-      # silver.class_people out of every bootstrap-db run.
+      # leaving images.<key>.image unpatched.
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
@@ -246,7 +243,7 @@ jobs:
           CONNECTOR_SCHEDULES_DB_NAME: mysql
         run: |
           set -euo pipefail
-          python3 -m pytest src/ingestion/reconcile-connectors/tests -q -rs | tee "$RUNNER_TEMP/schedule-grants-pytest.log"
+          python3 -m pytest src/ingestion/reconcile-connectors/tests -q -rs -n auto | tee "$RUNNER_TEMP/schedule-grants-pytest.log"
           if grep -E 'SKIPPED.*test_schedule_account[.]py' "$RUNNER_TEMP/schedule-grants-pytest.log"; then
             echo "Schedule account grant test must run in CI"
             exit 1
@@ -257,7 +254,7 @@ jobs:
         run: python3 -m pytest src/ingestion/tools/mock-source/tests src/ingestion/tools/mock-airbyte-api/tests -q
 
       # A table-wide max(_version) boundary lets one producer's newest row hide
-      # another producer's rows from a silver class for good (#2927).
+      # another producer's rows from a silver class for good.
       - name: Incremental boundaries are scoped per source
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/incremental_boundary.py
@@ -273,7 +270,7 @@ jobs:
           src/ingestion/scripts/tests/test_models_never_hash_the_tenant.py
           src/ingestion/scripts/tests/test_joins_always_match_the_tenant.py
 
-      # The per-service logging bar (#2488 AC-6): every Rust service is judged
+      # The per-service logging bar: every Rust service is judged
       # against shape / level / fields / leaks and one below the bar is reported,
       # not skipped.
       - name: Judge every service against the logging bar
@@ -307,7 +304,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
 
       - name: Install protoc + curl headers
         # INVARIANT: grpc-hub's generated code requires protoc; the authenticator's
@@ -339,7 +336,7 @@ jobs:
 
       # Runners without the shared caches (GitHub-hosted) keep the target cache.
       - if: ${{ steps.cache.outputs.mode == 'none' }}
-        uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           # Both possible workspaces declared; only the relevant one is used per
           # crate. Per-component cache key so jobs don't thrash a shared target.
@@ -365,7 +362,7 @@ jobs:
           if [ "${{ matrix.entry.all_features }}" = "true" ]; then feats="--all-features"; fi
           cargo clippy -p ${{ matrix.entry.package }} --all-targets $feats
 
-      - uses: taiki-e/install-action@682ce6c3c696a4cd5168a05f98e51aa02b877941 # v2
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
         if: ${{ matrix.entry.cover }}
         with:
           tool: cargo-llvm-cov
@@ -538,13 +535,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Per-connector cache key so parallel setup-uv jobs don't race to
           # reserve one shared key ("Unable to reserve cache …").
@@ -636,11 +633,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
 
       # Both actions default to the workspace root, which has no package.json or
       # lock file — hence the explicit component paths.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: ${{ matrix.entry.root }}/package.json
 
@@ -648,7 +645,7 @@ jobs:
       # workspace root, where the container's corepack shim answers with a newer
       # pnpm's store that the install never writes, and its post step then fails
       # the job. The store is cached below, located from the component instead.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ${{ matrix.entry.root }}/.nvmrc
           package-manager-cache: false

@@ -1,8 +1,4 @@
 {{/*
-==============================================================================
- Per-service MariaDB database provisioning (ADR-0006)
-==============================================================================
-
 Helm Hook Job that provisions each backend service's owned MariaDB
 database — CREATE DATABASE + GRANT — against whatever `mariadb.host`
 resolves to. MariaDB is external (out-of-chart L2 — layered L2, managed
@@ -31,7 +27,6 @@ When a future backend service adds its own DB requirement, append a
 gated block below following the identity pattern: read the service's
 `<svc>.databaseName` from values, CREATE + GRANT, leave a log line.
 The list lives HERE; do not mirror it elsewhere.
-==============================================================================
 */}}
 {{- $kcdb := .Values.keycloak.deploy }}
 apiVersion: batch/v1
@@ -54,9 +49,6 @@ spec:
         app.kubernetes.io/name: {{ include "insight.fullname" . }}-mariadb-init
         app.kubernetes.io/component: mariadb-init
     spec:
-      # Suppress the legacy `<SVC>_SERVICE_HOST/PORT/…` Docker-link env-vars
-      # kubelet auto-injects for every Service in the namespace at pod-start
-      # (see apiGateway deployment for the longer explanation).
       enableServiceLinks: false
       restartPolicy: Never
       securityContext:

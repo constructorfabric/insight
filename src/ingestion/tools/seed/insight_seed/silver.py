@@ -242,7 +242,6 @@ AI_CHAIN_SELECT = (
 # forever. `tag:jira+` is what a connector sync itself selects.
 TASK_CHAIN_SELECT = ("tag:jira+",)
 
-# The bronze-derived CRM chain.
 CRM_CHAIN_SELECT = (
     "hubspot__crm_users+",
     "hubspot__crm_deals+",
@@ -252,7 +251,6 @@ CRM_CHAIN_SELECT = (
     "hubspot__crm_tickets",
 )
 
-# The bronze-derived git chain.
 GIT_CHAIN_SELECT = (
     "github__account_emails+",
     "github__commits+",

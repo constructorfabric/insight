@@ -1,12 +1,12 @@
 # Airbyte runs a manifest on the declarative runtime it pins for its major. On
 # 6.x a substream's parent capped end_datetime at the clock, so the issue
-# substreams lost the +14h JQL ceiling of jira_issue_keys (#3653).
+# substreams lost the +14h JQL ceiling of jira_issue_keys.
 version: 7.0.4
 
 type: DeclarativeSource
 
 # INVARIANT: the check reads a stream whose endpoint refuses anonymous callers.
-# /project/search answers a refused sign-in with 200 and an empty list (#3746).
+# /project/search answers a refused sign-in with 200 and an empty list.
 check:
   type: CheckStream
   stream_names:
@@ -28,7 +28,7 @@ definitions:
         response_filters:
           # WORKAROUND: Jira serves a request whose sign-in it refused as an
           # anonymous one, often 200 with an empty body, and says so only in
-          # this header. Without the filter a sync collects nothing and succeeds (#3744).
+          # this header. Without the filter a sync collects nothing and succeeds.
           - type: HttpResponseFilter
             action: FAIL
             failure_type: config_error
@@ -52,9 +52,6 @@ definitions:
               - 400
               - 404
       request_parameters:
-        # Per-project JQL: the project scope comes from the
-        # jira_project_discovery partition router (see definitions), not from
-        # config — the manual jira_project_keys allowlist is gone.
         jql: >-
           project = "{{ stream_partition.project_key }}" AND updated >= "{{ stream_slice.start_time }}" AND updated <= "{{ stream_slice.end_time }}" ORDER BY updated ASC
         expand: names
@@ -74,8 +71,6 @@ definitions:
           type: OffsetIncrement
           page_size: 50
 
-  # ─── Project auto-discovery parent (supersedes the jira_project_keys
-  # allowlist; idea from PR #941/#616, reworked) ──────────────────────────
   # Inline-only parent for jira_issue and jira_issue_keys: enumerates every
   # project visible to the API token via /project/search and partitions the
   # issue scans per project (JQL `project = "<KEY>"`). Defined under
@@ -93,10 +88,9 @@ definitions:
   # bump the issue's `updated`, which bumps the project aggregate
   # transitively, so this one gate covers all issue substreams.
   #
-  # Residual risk (verified empirically): the client-side record filter
+  # Residual risk: the client-side record filter
   # compares strictly against the stored cursor — lookback_window does NOT
-  # widen the gate on resume (observed: 3/211 projects re-emitted, only those
-  # updated after the cursor). If the insight aggregate ever lags behind the
+  # widen the gate on resume. If the insight aggregate ever lags behind the
   # source of truth, that project's data is delayed until its next issue
   # update pushes the aggregate past the cursor. Accepted: the aggregate was
   # observed second-fresh on live Jira Cloud, and a periodic full refresh
@@ -179,7 +173,6 @@ definitions:
               - "null"
         additionalProperties: true
 
-  # ─── Census parent (specs/DELETION-AND-VISIBILITY.md) ──────────────────
   # Inline-only parent for jira_issue_census: lists every live project the
   # account can browse, with NO incremental gate. jira_project_discovery must
   # never drive the census — its insight.lastIssueUpdateTime gate skips idle
@@ -289,6 +282,9 @@ definitions:
               - "null"
         additionalProperties: true
 
+# INVARIANT: a field marked `required` in a stream schema still lands as a
+# Nullable bronze column: destination-clickhouse makes every column outside the
+# sort key nullable.
 streams:
   - type: DeclarativeStream
     name: jira_boards
@@ -638,7 +634,7 @@ streams:
         error_handler:
           $ref: "#/definitions/linked/HttpRequester/error_handler"
         # expand=lead: without it /project/search omits the lead object and
-        # the lead_account_id stamp below is always empty (bronze gap, #2419).
+        # the lead_account_id stamp below is always empty.
         request_parameters:
           expand: lead
         url: "{{ config['jira_instance_url'] }}/rest/api/3/project/search"
@@ -1042,15 +1038,13 @@ streams:
         - "%Y-%m-%d"
       datetime_format: "%Y-%m-%d %H:%M"
       cursor_granularity: PT1M
-      # Force a single global cursor instead of per-partition state. Since
-      # #1316 made this stream a substream of jira_project_discovery, the CDK
-      # kept per-partition cursor state keyed by project (211 partitions, under
-      # the 10k cap that auto-switches to global). That per-partition state did
-      # NOT persist (committed as `states: []`), so every sync re-pulled all
-      # projects from jira_start_date — ~2.5h, 2M+ records, Argo poll timed out
-      # before dbt. The global cursor is one max(updated) across all projects;
-      # it persists as `{"state":{"updated":...}}` (verified: resume read after
-      # a 5100-record first run pulled only 235). The issue substreams
+      # Force a single global cursor instead of per-partition state. As a
+      # substream of jira_project_discovery, the CDK kept per-partition cursor
+      # state keyed by project (under the 10k cap that auto-switches
+      # to global). That per-partition state did NOT persist (committed as
+      # `states: []`), so every sync re-pulled all projects from jira_start_date.
+      # The global cursor is one max(updated) across all projects;
+      # it persists as `{"state":{"updated":...}}`. The issue substreams
       # (history/comments/worklogs) already use a global cursor because their
       # per-issue partition count exceeds the 10k cap.
       global_substream_cursor: true
@@ -2746,7 +2740,6 @@ streams:
           - insight_source_id
         additionalProperties: true
 
-  # ─── Lightweight parent for issue substreams ──────────────────────────
   # SubstreamPartitionRouter parent for jira_issue_history, jira_comments and
   # jira_worklogs — it enumerates issue keys and deliberately requests a
   # minimal field set ("updated" for the cursor; id/key come back at the top
@@ -2819,15 +2812,13 @@ streams:
         - "%Y-%m-%d"
       datetime_format: "%Y-%m-%d %H:%M"
       cursor_granularity: PT1M
-      # Force a single global cursor instead of per-partition state. Since
-      # #1316 made this stream a substream of jira_project_discovery, the CDK
-      # kept per-partition cursor state keyed by project (211 partitions, under
-      # the 10k cap that auto-switches to global). That per-partition state did
-      # NOT persist (committed as `states: []`), so every sync re-pulled all
-      # projects from jira_start_date — ~2.5h, 2M+ records, Argo poll timed out
-      # before dbt. The global cursor is one max(updated) across all projects;
-      # it persists as `{"state":{"updated":...}}` (verified: resume read after
-      # a 5100-record first run pulled only 235). The issue substreams
+      # Force a single global cursor instead of per-partition state. As a
+      # substream of jira_project_discovery, the CDK kept per-partition cursor
+      # state keyed by project (under the 10k cap that auto-switches
+      # to global). That per-partition state did NOT persist (committed as
+      # `states: []`), so every sync re-pulled all projects from jira_start_date.
+      # The global cursor is one max(updated) across all projects;
+      # it persists as `{"state":{"updated":...}}`. The issue substreams
       # (history/comments/worklogs) already use a global cursor because their
       # per-issue partition count exceeds the 10k cap.
       global_substream_cursor: true
@@ -2932,7 +2923,6 @@ streams:
           - jira_id
         additionalProperties: true
 
-  # ─── Deletion & visibility censuses (specs/DELETION-AND-VISIBILITY.md) ──
   # Both streams are full-refresh: each sync re-observes the complete visible
   # surface. Bronze is ReplacingMergeTree(_airbyte_extracted_at), so each row's
   # extracted-at is the entity's last-seen timestamp; dbt classifies absences
@@ -3231,7 +3221,6 @@ streams:
           - jira_id
         additionalProperties: true
 
-  # ─── Worklog deletion tombstones (specs/DELETION-AND-VISIBILITY.md) ─────
   # /rest/api/3/worklog/deleted is the one Jira surface where deletions are
   # first-class: every deleted worklog id with its deletion timestamp. The
   # list is small and bounded (one row per ever-deleted worklog), so the
@@ -3342,7 +3331,6 @@ streams:
           - insight_source_id
         additionalProperties: true
 
-  # ─── Board configuration (specs/DATA-COMPLETENESS.md) ──────────────────
   # /board/{id}/configuration carries the board's estimation field (the
   # instance's actual Story Points custom-field id), the column-to-status
   # mapping and the board location. One request per board.
@@ -3691,11 +3679,7 @@ metadata:
 # self-deadlocks once a sync generates >= ~10k partitions (the futures
 # limit): the only worker thread runs generate_partitions and throttles on
 # "futures limit reached" (partition_enqueuer.py), while the partition-read
-# futures it is waiting on have no other worker to run them. Observed in
-# production on the full-window jira_issue_history fan-out (CPU-busy spin,
-# zero I/O, zero records for hours); confluence froze at exactly
-# "Records read: 10000" from the same deadlock. Verified: same run with
-# concurrency 4 emitted 4208 records in the first 75 seconds.
+# futures it is waiting on have no other worker to run them.
 concurrency_level:
   type: ConcurrencyLevel
   default_concurrency: 4

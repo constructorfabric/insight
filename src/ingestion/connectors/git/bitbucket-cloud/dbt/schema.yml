@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: bronze_bitbucket_cloud
-    # Source freshness (TAF #1322): the newest Airbyte row must be recent,
+    # Source freshness: the newest Airbyte row must be recent,
     # else the sync silently stopped and dashboards go stale with no error.
     freshness:
       warn_after: {count: 36, period: hour}
@@ -10,7 +10,6 @@ sources:
     loaded_at_field: _airbyte_extracted_at
     schema: bronze_bitbucket_cloud
     tables:
-      # Required streams inherit the source-level 72h freshness SLA above.
       - name: repositories
       - name: branches
       - name: commits

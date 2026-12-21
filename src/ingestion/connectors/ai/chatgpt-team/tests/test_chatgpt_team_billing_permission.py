@@ -24,8 +24,6 @@ _STREAM = "chatgpt_team_subscription_usage"
 _USAGE_URL = f"{PROXY_URL}/api/subscriptions/{ORG_ID}/usage"
 
 _NOW = "2026-08-19T11:30:00Z"
-# The manifest pins the billing window to a fixed [-30d, today]; it deliberately
-# does not read config['start_date'].
 _WINDOW = {"start_date": "2026-07-20", "end_date": "2026-08-19"}
 
 _ROLE_MESSAGE = "the workspace role is below account-admin"

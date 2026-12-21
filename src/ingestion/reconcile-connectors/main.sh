@@ -4,16 +4,6 @@
 # @cpt-flow:cpt-insightspec-flow-reconcile-run-reconcile-v2:p1
 # @cpt-flow:cpt-insightspec-flow-reconcile-run-adopt-v2:p1
 # @cpt-flow:cpt-insightspec-flow-reconcile-dry-run:p2
-#
-# Replaces the legacy fan of scripts (connect.sh, register.sh, cleanup.sh,
-# sync-state.sh, reset-connector.sh, update-connectors.sh,
-# update-connections.sh) with one CLI:
-#
-#   reconcile-connectors.sh [adopt|reconcile] [--dry-run]
-#                           [--tenant <id>] [--connector <name>] [--no-gc]
-#
-# Default subcommand is `reconcile`. `adopt` performs a one-shot
-# annotation pass on existing legacy resources (no creates / deletes).
 # ---------------------------------------------------------------------------
 
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 1) )); then
@@ -46,9 +36,6 @@ source "${SCRIPT_DIR}/lib/adopt.sh"
 # shellcheck source=lib/sweep.sh
 source "${SCRIPT_DIR}/lib/sweep.sh"
 
-# ---------------------------------------------------------------------------
-# usage — print CLI help and exit. Called for -h/--help and on bad args.
-# ---------------------------------------------------------------------------
 usage() {
   cat <<'EOF'
 Usage: reconcile-connectors.sh [adopt|reconcile] [OPTIONS]
@@ -84,11 +71,8 @@ Environment:
 EOF
 }
 
-# ---------------------------------------------------------------------------
-# resolve_tenant_id — resolve insight tenant id with env-wins policy.
 # @cpt-begin:cpt-insightspec-flow-reconcile-run-reconcile-v2:p1:inst-rr-resolve-tenant
 # (also covers inst-ad-resolve-tenant for the adopt flow)
-# ---------------------------------------------------------------------------
 resolve_tenant_id() {
   local val="${INSIGHT_TENANT_ID:-}" tenant
   if [[ -z "${val}" ]]; then
@@ -172,8 +156,6 @@ main() {
   fi
 
   # @cpt-begin:cpt-insightspec-flow-reconcile-run-reconcile-v2:p1:inst-rr-resolve-airbyte-env
-  # AIRBYTE_URL / AIRBYTE_TOKEN_FILE are honored by lib/airbyte.sh; nothing
-  # to do here besides asserting the URL is non-empty.
   : "${AIRBYTE_URL:?AIRBYTE_URL must be set (e.g. http://airbyte-server:8001)}"
   # ARGO_INSTANCE_ID is optional. When the cluster's Argo workflow controller
   # runs with `instanceID:` set, every Workflow / CronWorkflow must carry a
@@ -187,7 +169,6 @@ main() {
   # Preflight: probe Airbyte before touching any layer. Without this, a
   # dead port-forward / unreachable service cascades into a python
   # stacktrace per layer (every json.load on empty curl output crashes).
-  # One clean error here — and a non-zero exit — is much friendlier.
   local _health_code
   _health_code="$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' \
     "${AIRBYTE_URL%/}/api/v1/health" 2>/dev/null || true)"
@@ -205,8 +186,6 @@ main() {
   fi
   export INSIGHT_TENANT_ID="${tenant_id}"
 
-  # Lifecycle event (stdout JSON → Loki). Replaces the old stderr header;
-  # the same fields ride as structured keys so one LogQL filter finds them.
   log_event reconcile.started \
     "starting ${subcmd} (tenant=${tenant_id})" \
     "$(jq -cn \

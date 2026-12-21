@@ -32,7 +32,6 @@ global:
   database:
     type: internal
 
-# ─── Embedded subcharts ─────────────────────────────────────────────────
 # Both should be disabled in prod overlays — then global.database.type=external
 # and global.storage.type=s3 must point at external resources.
 postgresql:
@@ -40,7 +39,6 @@ postgresql:
 minio:
   enabled: true
 
-# ─── Keycloak disabled ──────────────────────────────────────────────────
 # Authentication to the Airbyte API is done via a server-signed JWT.
 # Real enterprise auth is handled at the Insight layer.
 keycloak:
@@ -80,7 +78,7 @@ temporal:
 cron:
   resources:
     # Airbyte's scheduler; 256Mi is too tight once it holds a Temporal
-    # worker pool (OOMKilled on Kind). Bumped to 512Mi.
+    # worker pool (OOMKilled on Kind).
     requests: { cpu: 50m,  memory: 256Mi }
     limits:   { cpu: 200m, memory: 512Mi }
 

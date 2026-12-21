@@ -8,14 +8,6 @@
     query_settings=metric_serving_query_settings(join_use_nulls=1)
 ) }}
 
--- How much of each connector instance's authored work arrived with its file
--- changes. The measuring device for diff collection, and it exists because the
--- size metrics no longer are one: a commit whose changes were never collected
--- used to be visible as a commit with no lines beside it — the discrepancy
--- that surfaced a connector collecting file changes for the default branch
--- only. The totals now report that commit's own size, which is the right
--- number to serve and the wrong place to keep a collection alarm.
---
 -- Measured on the CLASS relations, not the gold commit set, and grouped per
 -- insight_source_id: collection is a property of a connector instance, and by the time
 -- a commit reaches git_authored_commits the same hash from a fork and its
@@ -70,7 +62,7 @@ classified AS (
         -- INVARIANT: the COMMITTER date, unlike the metrics. This panel asks
         -- how completely collection is keeping up, and its window is real
         -- time — an old repository imported yesterday carries old author
-        -- dates (#3153) and would report as having no recent commits at all.
+        -- dates and would report as having no recent commits at all.
         toDate(coalesce(commits.committer_date, commits.date)) AS commit_date,
         multiIf(
             coalesce(commits.lines_added, 0) > 0 OR coalesce(commits.lines_removed, 0) > 0,

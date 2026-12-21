@@ -2,5 +2,5 @@ apiVersion: v2
 name: insight-authenticator
 description: Insight Authenticator — OIDC login, sessions, and the cookie-to-JWT exchange (BFF)
 version: 0.1.0
-appVersion: "2026.12.17.21.00-7928ce1"
+appVersion: "2026.12.19.14.13-40a3b29"
 type: application

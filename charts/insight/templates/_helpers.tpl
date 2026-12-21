@@ -1,16 +1,3 @@
-{{/*
-==============================================================================
- Umbrella helpers
-==============================================================================
-Central place for release/component names (DRY) and service-reference
-resolution. L2 infra (ClickHouse/MariaDB/Redis/Redpanda) is always
-external — deployed out-of-chart at L2 — so each dep's `host`/`brokers`
-field MUST be supplied; the helpers `required`-fail when it is empty.
-
-Every fail-fast check lives in `insight.validate` at the bottom.
-==============================================================================
-*/}}
-
 {{- define "insight.fullname" -}}
 {{- default .Release.Name .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
@@ -24,21 +11,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/part-of: insight
 {{- end -}}
 
-{{/*
-==============================================================================
- SERVICE RESOLUTION
-==============================================================================
-Contract per dep (all infra is external — out-of-chart L2):
-  - `<dep>.host` — required (the helper `required`-fails when empty).
-  - `<dep>.port` — required (has a value in values.yaml default).
-  - `<dep>.url`  — composed "<scheme>://<host>:<port>" via helpers below.
-  - `<dep>.fqdn` — the operator-supplied host verbatim.
-==============================================================================
-*/}}
-
-{{/* ---------- ClickHouse ---------- *
-     `host` resolution is fail-fast at the helper level (defense-in-depth):
-     CH is external (out-of-chart L2), so `.host` MUST be supplied; we
+{{/* CH is external (out-of-chart L2), so `.host` MUST be supplied; we
      `required`-fail right here so any consumer that resolves the host
      before the validator template renders still gets a readable error
      rather than an empty/stale value. */}}
@@ -50,7 +23,6 @@ Contract per dep (all infra is external — out-of-chart L2):
 {{- required "clickhouse.port is required" .Values.clickhouse.port -}}
 {{- end -}}
 
-{{/* External CH: the FQDN is the operator-supplied host verbatim. */}}
 {{- define "insight.clickhouse.fqdn" -}}
 {{ include "insight.clickhouse.host" . }}
 {{- end -}}
@@ -73,14 +45,11 @@ default
 {{- end -}}
 {{- end -}}
 
-{{/* Wire protocol (http|https) for the Bronze ClickHouse destination.
-     Defaults to plain HTTP (matching the http:// in insight.clickhouse.url
-     above); override clickhouse.protocol for a TLS CH. */}}
 {{- define "insight.clickhouse.protocol" -}}
 {{- default "http" .Values.clickhouse.protocol -}}
 {{- end -}}
 
-{{/* Topology of the target ClickHouse (epic #2010). One pair of values tells
+{{/* Topology of the target ClickHouse. One pair of values tells
      every creator in this release which DDL to emit: `clusterMode` turns on
      the `Replicated` database and `Replicated*` table engines, `clusterName`
      is the cluster the creators that carry an `ON CLUSTER <name>` clause name
@@ -159,8 +128,6 @@ true
   value: {{ include "insight.clickhouse.url" . | quote }}
 - name: CLICKHOUSE_DATABASE
   value: {{ include "insight.clickhouse.database" . | quote }}
-# Topology of the target ClickHouse (epic #2010) — what the DDL emitted here
-# must be shaped for. Defaults render "false" / "", which is standalone.
 - name: CLICKHOUSE_CLUSTER_MODE
   value: {{ include "insight.clickhouse.clusterMode" . | quote }}
 - name: CLICKHOUSE_CLUSTER_NAME
@@ -235,7 +202,7 @@ true
 - name: SQL_API_ENABLED
   value: {{ .Values.global.sqlApi.enabled | quote }}
 # Whether the custom assistant's ClickHouse reader is provisioned at all. Its
-# role holds SELECT on every table, so it follows the service (#3558).
+# role holds SELECT on every table, so it follows the service.
 - name: INSIGHT_V3_CORE_ENABLED
   value: {{ (((.Values.global).insightV3Core).deploy) | default false | quote }}
 # A failed upgrade rolls back to the old pods, so access of a disabled
@@ -254,7 +221,7 @@ true
 - name: CLICKHOUSE_V3_READER_USER
   value: {{ required "insightV3Core.clickhouseReaderUsername is required" .Values.insightV3Core.clickhouseReaderUsername | quote }}
 {{- end }}
-# Grant-less SELECT-only `grafana` user's password (#2888), shared
+# Grant-less SELECT-only `grafana` user's password, shared
 # with the Grafana datasource secret in insight-infra. Optional:
 # unset -> the script provisions the role only.
 - name: CLICKHOUSE_GRAFANA_PASSWORD
@@ -266,7 +233,6 @@ true
 {{- end -}}
 {{- end -}}
 
-{{/* ---------- MariaDB (external) ---------- */}}
 {{- define "insight.mariadb.host" -}}
 {{- required "mariadb.host is required" .Values.mariadb.host -}}
 {{- end -}}
@@ -279,7 +245,6 @@ true
 {{- required "mariadb.database is required" .Values.mariadb.database -}}
 {{- end -}}
 
-{{/* ---------- Redis (external) ---------- */}}
 {{- define "insight.redis.host" -}}
 {{- required "redis.host is required" .Values.redis.host -}}
 {{- end -}}
@@ -292,11 +257,9 @@ true
 redis://{{ include "insight.redis.host" . }}:{{ include "insight.redis.port" . }}
 {{- end -}}
 
-{{/* ---------- Redpanda (external) ----------
-     The external Redpanda cluster's bootstrap brokers, as a single
+{{/* The external Redpanda cluster's bootstrap brokers, as a single
      comma-separated host:port string (in-cluster clients use the
-     internal listener, conventionally :9093).
-*/}}
+     internal listener, conventionally :9093). */}}
 {{- define "insight.redpanda.brokers" -}}
 {{- required "redpanda.brokers is required" .Values.redpanda.brokers -}}
 {{- end -}}
@@ -312,11 +275,6 @@ valueFrom:
     key: {{ required "clickhouse.syncUser.passwordSecret.key is required" .Values.clickhouse.syncUser.passwordSecret.key | quote }}
 {{- end -}}
 
-{{/*
-==============================================================================
- AIRBYTE (separate release; airbyte.namespace="" = same namespace as the app)
-==============================================================================
-*/}}
 {{- define "insight.airbyte.namespace" -}}
 {{- default .Release.Namespace .Values.airbyte.namespace -}}
 {{- end -}}
@@ -341,12 +299,8 @@ http://{{ .Values.airbyte.releaseName }}-airbyte-server-svc.{{ include "insight.
 {{- end -}}
 
 {{/*
-==============================================================================
- TENANT
-==============================================================================
 insight.tenantId is the install's one tenant, a lowercase UUID read from
-authenticator.oidc.defaultTenantId only. Every consumer takes it from here, and
-a key that used to carry a copy of it fails the render instead of being ignored.
+authenticator.oidc.defaultTenantId only. Every consumer takes it from here.
 */}}
 {{- define "insight.tenantId" -}}
 {{- $removed := dict
@@ -381,12 +335,6 @@ run writes a finding for each of them, so each per-tenant alert can resolve.
 {{- $ids | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
-{{/*
-==============================================================================
- APP SERVICE HOSTS
-==============================================================================
-App services are mandatory umbrella components — no deploy flag.
-*/}}
 {{- define "insight.gateway.host"             -}}{{- printf "%s-gateway"              .Release.Name -}}{{- end -}}
 {{- define "insight.authenticator.host"       -}}{{- printf "%s-authenticator"        .Release.Name -}}{{- end -}}
 {{- define "insight.analytics.host"           -}}{{- printf "%s-analytics"            .Release.Name -}}{{- end -}}
@@ -394,12 +342,8 @@ App services are mandatory umbrella components — no deploy flag.
 {{- define "insight.frontend.host"            -}}{{- printf "%s-frontend"             .Release.Name -}}{{- end -}}
 
 {{/*
-==============================================================================
- VALIDATORS
-==============================================================================
 Fail-fast checks that run at helm template / install time.
 Invoked from NOTES.txt so they fire on every install.
-==============================================================================
 */}}
 {{- define "insight.validate" -}}
   {{- include "insight.validateTenantRoutes" . -}}
@@ -421,7 +365,6 @@ Invoked from NOTES.txt so they fire on every install.
     {{- fail "credentials.deploymentMode=gitops is incompatible with credentials.autoGenerate=true. ArgoCD renders via `helm template` where `lookup` returns nil — auto-gen would rotate every DB password on each sync. Set credentials.autoGenerate: false and pre-create `insight-db-creds` (ExternalSecrets / sealed-secrets / SOPS)." -}}
   {{- end -}}
 
-  {{- /* Auth is always on: each tenant realm in `tenants` is the only sign-in path. */ -}}
   {{- $auth := default dict .Values.authenticator -}}
   {{- $aoidc := default dict $auth.oidc -}}
   {{- $_ := include "insight.tenants" . -}}
@@ -434,11 +377,6 @@ Invoked from NOTES.txt so they fire on every install.
     {{- fail "authenticator.oidc.tenantClaim is removed: the broker realm always stamps the tenant_id claim, and the authenticator reads only that claim. Delete the key." -}}
   {{- end -}}
 
-  {{- /* The authenticator's login-bootstrap resolve
-         (GET /internal/persons/by-external-id / by-email-override) exists on
-         identity-resolution only (constructorfabric/insight#1960). Refuse to
-         render a config that would point it at a service that was never
-         deployed. */ -}}
   {{- if not (default dict .Values.identityResolution).deploy -}}
     {{- fail "identityResolution.deploy must be true — the authenticator's login-bootstrap resolve only exists on identity-resolution (constructorfabric/insight#1960)." -}}
   {{- end -}}
@@ -451,24 +389,11 @@ Invoked from NOTES.txt so they fire on every install.
     {{- if not (default dict .Values.identityResolution).rosterSourceType -}}
       {{- fail "authenticator.oidc.resolveBy=email requires identityResolution.rosterSourceType — the email lookup is confined to the roster, and identity refuses it with no roster declared rather than matching an address any source happened to state. Every sign-in would be denied." -}}
     {{- end -}}
-    {{- /* Minting needs the source-native id the roster observed, and an
-           address is not one: no login provisions in this mode. The gear
-           refuses the pair at boot; say so at render, where it is cheap. */ -}}
     {{- if $aoidc.provisionOnLogin -}}
       {{- fail "authenticator.oidc.provisionOnLogin cannot be used with resolveBy=email — minting needs the source-native id the roster observed, so no login provisions in this mode. Leave it false, or resolve by external_id." -}}
     {{- end -}}
   {{- end -}}
 
-  {{- /* External hosts (L2 infra is out-of-chart → consumer must supply
-         host/brokers): the helper templates `insight.<dep>.host` and
-         `insight.redpanda.brokers` already `required`-fail when empty, so
-         any template that resolves the host before this validator runs
-         gets a readable error. */ -}}
-
-  {{- /* Passwords live in Secrets — never inline. Validate that the
-         passwordSecret reference is present; the actual Secret may be
-         auto-generated by the umbrella (credentials.autoGenerate=true),
-         mirrored from a platform operator, or pre-created by the user. */ -}}
   {{- range $dep := list "clickhouse" "mariadb" "redis" -}}
     {{- $cfg := index $.Values $dep -}}
     {{- if not $cfg.passwordSecret.name -}}

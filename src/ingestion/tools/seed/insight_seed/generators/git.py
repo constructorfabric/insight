@@ -51,7 +51,7 @@ REPO_SLUG = "insight/insight"
 CHANGE_TYPES = ("added", "modified", "renamed", "deleted")
 
 # Deliberately hostile — and clearly synthetic — commit messages for the
-# drilldown-export escaping scenario (#1603 scenario 11). The gold evidence
+# drilldown-export escaping scenario. The gold evidence
 # model surfaces a commit's message as the drilldown "Title" cell, so these
 # cover every value class a spreadsheet consumer can mishandle: the four
 # formula-prefix bytes ('=', '+', '-', '@') and a value with an embedded tab

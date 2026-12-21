@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision presentation query-path access (#1963/#1964): the read-only
+# Provision presentation query-path access: the read-only
 # `presentation_ro` role (presentation-role.sql) + the grant-less `presentation`
 # user analytics connects as. Called by apply-ch-migrations.sh. Idempotent.
 # Guarded: skips (non-fatal) without access_management or without a user password.

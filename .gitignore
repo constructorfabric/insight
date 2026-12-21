@@ -7,7 +7,6 @@ up-orb.sh
 .env.compose.test-stand
 .env.compose.test-stand-*
 
-# docker-compose dev stack
 /deploy/compose/build/
 /deploy/compose/override.generated.yml
 /deploy/compose/keycloak/realm-insight.generated.json
@@ -19,7 +18,6 @@ up-orb.sh
 __pycache__/
 *.pyc
 .venv/
-# per-connector coverage venvs + pytest-cov artifacts (also created by CI)
 .venv-cov/
 .coverage
 *.egg-info/
@@ -49,19 +47,16 @@ access
 deploy/gitops/environments/local/**/__pycache__/
 deploy/gitops/environments/local/**/*.pyc
 
-# IDE
 .vs/
 .prs/
 .idea/
 
-# Claude Code local state
 .claude/worktrees/
 .claude/settings.json
 .claude/settings.local.json
 .claude/design_validate.json
 .claude/scheduled_tasks.lock
 
-# Cypilot plans (local working state)
 cypilot/.plans/
 
 # Codex App local config — hooks + agent shims installed per-developer
@@ -89,7 +84,6 @@ cypilot/.plans/.archive/
 /coverage/
 coverage-raw/
 .venv-cov/
-# Studio local working state
 .cf-studio/.plans/
 .cf-studio/.cache/
 

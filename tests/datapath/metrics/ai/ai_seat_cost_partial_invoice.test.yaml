@@ -36,5 +36,4 @@ bronze:
     - { $ref: ../templates/claude_team_invoice.yaml#/templates/december_invoice, insight_source_id: claude-team-invoices-a, unique_key: invoice-a, invoice_id: in_a, invoice_payment_intent: pi_a }
     - { $ref: ../templates/claude_team_invoice.yaml#/templates/december_line, insight_source_id: claude-team-invoices-a, invoice_id: in_a, unique_key: line-a, line_id: il_a, category: subscriptions, product_id: prod_A, product_name: "Example plan - Standard", description: "2 x Example plan - Standard", amount: 5000, quantity: 2, unit_amount: 2500, seat_unit_amount: 2500 }
 
-  # Nothing bound yet.
   config.ai_seat_tier_map: []

@@ -41,22 +41,18 @@ bronze:
     - {$ref: ../templates/git_activity.yaml#/templates/commit, unique_key: lc-inflight, repository: "https://github.com/acme/api.git", sha: lc-inflight, committed_date: "2026-10-01T10:00:00Z", author_name: erin, author_email: erin@example.com, committer_name: erin, committer_email: erin@example.com, additions: 9, deletions: 4, changed_files: 1, is_in_default_branch: false}
 
   bronze_github.file_changes:
-    # code
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-app, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: src/app.rs, status: modified, additions: 10, deletions: 2}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-renamed, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: src/new.rs, status: renamed, additions: 3, deletions: 1}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-removed, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: src/gone.rs, status: removed, additions: 0, deletions: 30}
     # test — folder wins over the .yaml extension
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-test, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: tests/app_test.rs, status: added, additions: 5, deletions: 1}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-fixture, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: tests/fixture.yaml, status: added, additions: 6, deletions: 0}
-    # docs
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-docs, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: docs/guide.md, status: modified, additions: 7, deletions: 3}
-    # config
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-config, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: config.yaml, status: added, additions: 4, deletions: 0}
     # vendored — wins over the test-looking name and over the lockfile
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-vendored, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: node_modules/pkg/x.test.js, status: added, additions: 100, deletions: 50}
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-lock, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: Cargo.lock, status: modified, additions: 20, deletions: 20}
     # binary: no line counts from the proxy
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-binary, repository: "https://github.com/acme/api.git", sha: lc-landed, filename: assets/logo.png, status: added, additions: null, deletions: null, is_binary: true}
-    # the in-flight commit's one file
     - {$ref: ../templates/git_activity.yaml#/templates/file_change, unique_key: lc-f-feature, repository: "https://github.com/acme/api.git", sha: lc-inflight, filename: src/feature.rs, status: modified, additions: 9, deletions: 4}
 
