@@ -979,11 +979,12 @@ async fn read_builtin(
     let mut rules = HashMap::new();
     let mut absent = Vec::new();
     let inclusive_to = inclusive_end(to)?;
-    for body in factor_requests(asked.keys, asked.presence, people, from, &inclusive_to) {
+    for request in factor_requests(asked.keys, asked.presence, people, from, &inclusive_to) {
+        let body = &request.body;
         let response = http
             .post(format!("{base}/v1/metric-results"))
             .header(axum::http::header::AUTHORIZATION, bearer.header_value())
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|error| {
@@ -1007,8 +1008,11 @@ async fn read_builtin(
         })?;
         let rows = builtin_rows(&answer, asked.scored).map_err(|failure| uncomputed(&failure))?;
         values.extend(rows);
-        absent.extend(no_source_rows(&answer, &body).map_err(|failure| uncomputed(&failure))?);
-        let asked = requested_keys(&body);
+        absent.extend(
+            no_source_rows(&answer, body, request.people)
+                .map_err(|failure| uncomputed(&failure))?,
+        );
+        let asked = requested_keys(body);
         rules.extend(computations_of(&answer, &asked).map_err(|failure| {
             tracing::error!(
                 metric_key = failure.metric_key,
@@ -1164,28 +1168,39 @@ fn preset_tables(
     (builtin, personal)
 }
 
-fn factor_requests(
+#[derive(Debug)]
+struct FactorRequest<'a> {
+    people: &'a [PersonId],
+    body: Value,
+}
+
+fn factor_requests<'a>(
     keys: &[String],
     presence: &HashSet<String>,
-    people: &[PersonId],
+    people: &'a [PersonId],
     from: &str,
     to: &str,
-) -> Vec<Value> {
-    let mut bodies = Vec::new();
+) -> Vec<FactorRequest<'a>> {
+    let mut requests = Vec::new();
     for batch in people.chunks(PEOPLE_BATCH) {
         let ids: Vec<String> = batch.iter().map(ToString::to_string).collect();
         for metrics in keys.chunks(METRICS_BATCH) {
-            bodies.push(json!({
+            let body = json!({
                 "entity": { "type": "person", "ids": ids },
                 "period": { "from": from, "to": to },
                 "metrics": metrics.iter().map(|key| json!({
                     "metric_key": key,
                     "views": factor_views(presence.contains(key)),
                 })).collect::<Vec<_>>(),
-            }));
+            });
+
+            requests.push(FactorRequest {
+                people: batch,
+                body,
+            });
         }
     }
-    bodies
+    requests
 }
 
 fn factor_views(presence: bool) -> Value {
@@ -1196,11 +1211,11 @@ fn factor_views(presence: bool) -> Value {
     }
 }
 
-fn no_source_rows(answer: &Value, body: &Value) -> Result<Vec<NoSourceRows>, ViewFailure> {
-    let people: Vec<&str> = body["entity"]["ids"]
-        .as_array()
-        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+fn no_source_rows(
+    answer: &Value,
+    body: &Value,
+    people: &[PersonId],
+) -> Result<Vec<NoSourceRows>, ViewFailure> {
     let metrics = answer
         .get("metrics")
         .and_then(Value::as_array)
@@ -1214,35 +1229,54 @@ fn no_source_rows(answer: &Value, body: &Value) -> Result<Vec<NoSourceRows>, Vie
             .filter_map(|metric| metric["views"].as_array())
             .flatten()
             .collect();
-        let without_rows =
-            people_without_rows(&views, &people).ok_or_else(|| missing_presence(key))?;
-        absent.extend(
-            without_rows
-                .into_iter()
-                .filter_map(PersonId::parse)
-                .map(|person| NoSourceRows {
-                    person: person.to_string(),
-                    key: format!("builtin:{key}"),
-                }),
-        );
+        let without_rows = people_without_rows(&views, people, key)?;
+
+        absent.extend(without_rows.into_iter().map(|person| NoSourceRows {
+            person: person.to_string(),
+            key: format!("builtin:{key}"),
+        }));
     }
     Ok(absent)
 }
 
-fn people_without_rows<'a>(views: &[&'a Value], people: &[&'a str]) -> Option<Vec<&'a str>> {
-    if let Some(presence) = views.iter().find(|view| view["view"] == SOURCE_PRESENCE) {
-        let rows = presence["values"].as_array()?;
-        return Some(
-            rows.iter()
-                .filter(|row| row["present"] == Value::Bool(false))
-                .filter_map(|row| row["entity_id"].as_str())
-                .collect(),
-        );
+#[derive(Debug, Deserialize)]
+struct PresenceRow {
+    entity_id: Uuid,
+    present: bool,
+}
+
+fn people_without_rows(
+    views: &[&Value],
+    people: &[PersonId],
+    key: &str,
+) -> Result<Vec<PersonId>, ViewFailure> {
+    let Some(presence) = views.iter().find(|view| view["view"] == SOURCE_PRESENCE) else {
+        if views.iter().any(|view| view["view"] == "not_ready") {
+            return Ok(people.to_vec());
+        }
+        return Err(missing_presence(key));
+    };
+    let rows = Vec::<PresenceRow>::deserialize(&presence["values"])
+        .map_err(|error| malformed_presence(key, &error))?;
+
+    let listed: HashSet<PersonId> = rows
+        .iter()
+        .map(|row| PersonId::new(row.entity_id))
+        .collect();
+    if people.iter().any(|person| !listed.contains(person)) {
+        return Err(incomplete_presence(key));
     }
-    if views.iter().any(|view| view["view"] == "not_ready") {
-        return Some(people.to_vec());
-    }
-    None
+
+    let with_rows: HashSet<PersonId> = rows
+        .iter()
+        .filter(|row| row.present)
+        .map(|row| PersonId::new(row.entity_id))
+        .collect();
+    Ok(people
+        .iter()
+        .copied()
+        .filter(|person| !with_rows.contains(person))
+        .collect())
 }
 
 fn presence_keys(body: &Value) -> Vec<&str> {
@@ -1265,6 +1299,22 @@ fn missing_presence(key: &str) -> ViewFailure {
         metric_key: key.to_owned(),
         code: "missing_source_presence".to_owned(),
         message: "the source presence view is missing".to_owned(),
+    }
+}
+
+fn malformed_presence(key: &str, error: &serde_json::Error) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "malformed_source_presence".to_owned(),
+        message: format!("the rows of the source presence view do not parse: {error}"),
+    }
+}
+
+fn incomplete_presence(key: &str) -> ViewFailure {
+    ViewFailure {
+        metric_key: key.to_owned(),
+        code: "incomplete_source_presence".to_owned(),
+        message: "the source presence view does not list each asked person".to_owned(),
     }
 }
 
@@ -3986,16 +4036,17 @@ mod tests {
             .map(|index| super::PersonId::new(Uuid::from_u128(index + 1)))
             .collect();
 
-        let bodies =
+        let requests =
             super::factor_requests(&keys, &HashSet::new(), &people, "2026-06-06", "2026-07-05");
 
-        assert_eq!(bodies.len(), 4);
+        assert_eq!(requests.len(), 4);
         let mut asked = Vec::new();
-        for body in &bodies {
-            let metrics = body["metrics"].as_array().map_or(0, Vec::len);
-            let ids = body["entity"]["ids"].as_array().map_or(0, Vec::len);
+        for request in &requests {
+            let metrics = request.body["metrics"].as_array().map_or(0, Vec::len);
+            let ids = request.body["entity"]["ids"].as_array().map_or(0, Vec::len);
             assert!((1..=50).contains(&metrics), "{metrics} metrics");
             assert!((1..=1000).contains(&ids), "{ids} people");
+            assert_eq!(request.people.len(), ids, "the typed people match the body");
             asked.push((metrics, ids));
         }
         assert_eq!(
@@ -4016,11 +4067,12 @@ mod tests {
             .collect();
         let people = [super::PersonId::new(Uuid::from_u128(1))];
 
-        let bodies = super::factor_requests(&keys, &presence, &people, "2026-06-06", "2026-07-05");
+        let requests =
+            super::factor_requests(&keys, &presence, &people, "2026-06-06", "2026-07-05");
 
-        let asked: HashSet<&str> = bodies
+        let asked: HashSet<&str> = requests
             .iter()
-            .flat_map(|body| super::presence_keys(body))
+            .flat_map(|request| super::presence_keys(&request.body))
             .collect();
         assert_eq!(
             asked,
@@ -4034,6 +4086,25 @@ mod tests {
             "metrics": [{
                 "metric_key": key,
                 "views": [{"view": "period"}, {"view": "source_presence"}]
+            }]
+        })
+    }
+
+    fn asked_people(people: &[&str]) -> Vec<PersonId> {
+        people
+            .iter()
+            .map(|id| PersonId::parse(id).unwrap_or_else(|| panic!("a person id: {id}")))
+            .collect()
+    }
+
+    fn presence_answer(key: &str, rows: &Value) -> Value {
+        serde_json::json!({
+            "metrics": [{
+                "metric_key": key,
+                "views": [
+                    {"view": "period", "values": []},
+                    {"view": "source_presence", "values": rows}
+                ]
             }]
         })
     }
@@ -4054,7 +4125,8 @@ mod tests {
             }]
         });
 
-        let absent = super::no_source_rows(&answer, &body).unwrap_or_default();
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_default();
 
         assert_eq!(
             absent,
@@ -4078,7 +4150,8 @@ mod tests {
             }]
         });
 
-        let absent = super::no_source_rows(&answer, &body).unwrap_or_default();
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_default();
 
         let people: Vec<&str> = absent.iter().map(|row| row.person.as_str()).collect();
         assert_eq!(people, vec![MANAGER, REPORT]);
@@ -4094,12 +4167,86 @@ mod tests {
             }]
         });
 
-        let Err(failure) = super::no_source_rows(&answer, &body) else {
+        let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER])) else {
             panic!("an answer without the presence view should refuse the read");
         };
 
         assert_eq!(failure.metric_key, "tasks.stale_in_progress");
         assert_eq!(failure.code, "missing_source_presence");
+    }
+
+    #[test]
+    fn a_presence_view_that_misses_an_asked_person_refuses_the_factor_read() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER, REPORT]);
+        let answer = presence_answer(
+            key,
+            &serde_json::json!([{"entity_id": MANAGER, "present": true}]),
+        );
+
+        let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+        else {
+            panic!("a view that misses an asked person should refuse the read");
+        };
+
+        assert_eq!(failure.metric_key, key);
+        assert_eq!(failure.code, "incomplete_source_presence");
+    }
+
+    #[test]
+    fn a_presence_row_that_does_not_parse_refuses_the_factor_read() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER]);
+        let cases = [
+            (
+                "present is not a boolean",
+                serde_json::json!([{"entity_id": MANAGER, "present": "false"}]),
+            ),
+            (
+                "present is missing",
+                serde_json::json!([{"entity_id": MANAGER}]),
+            ),
+            (
+                "entity_id is not a person id",
+                serde_json::json!([{"entity_id": "manager", "present": false}]),
+            ),
+            (
+                "values is not a list",
+                serde_json::json!({"entity_id": MANAGER, "present": false}),
+            ),
+        ];
+
+        for (case, rows) in cases {
+            let answer = presence_answer(key, &rows);
+
+            let Err(failure) = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER]))
+            else {
+                panic!("should refuse: {case}");
+            };
+
+            assert_eq!(failure.metric_key, key, "{case}");
+            assert_eq!(failure.code, "malformed_source_presence", "{case}");
+        }
+    }
+
+    #[test]
+    fn only_an_asked_person_with_no_present_row_reads_no_source_rows() {
+        let key = "tasks.stale_in_progress";
+        let body = presence_body(key, &[MANAGER, REPORT]);
+        let answer = presence_answer(
+            key,
+            &serde_json::json!([
+                {"entity_id": MANAGER, "present": true},
+                {"entity_id": REPORT, "present": false},
+                {"entity_id": STRANGER, "present": false}
+            ]),
+        );
+
+        let absent = super::no_source_rows(&answer, &body, &asked_people(&[MANAGER, REPORT]))
+            .unwrap_or_else(|failure| panic!("the view lists each asked person: {failure:?}"));
+
+        let people: Vec<&str> = absent.iter().map(|row| row.person.as_str()).collect();
+        assert_eq!(people, vec![REPORT]);
     }
 
     #[test]
