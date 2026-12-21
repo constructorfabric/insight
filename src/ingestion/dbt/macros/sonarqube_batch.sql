@@ -101,3 +101,89 @@
         {{ return(run_query(query).rows) }}
     {% endif %}
 {% endmacro %}
+
+{% macro sonarqube_ranges(silver=false) %}
+    {% set grain = 'insight_tenant_id, insight_source_id, project_key, branch, analysis_id, _version' %}
+    {% if silver %}
+        {% set grain = grain ~ ', _copied_at' %}
+    {% endif %}
+    {{ return('SELECT ' ~ grain ~ ', min(unique_key), max(unique_key), count() GROUP BY ' ~ grain) }}
+{% endmacro %}
+
+{% macro sonarqube_add_ranges() %}
+    {% set installed %}
+        SELECT 1 FROM system.tables
+        WHERE database = 'staging' AND name = '{{ this.identifier }}'
+            AND position(create_table_query, 'PROJECTION sq_ranges') > 0
+    {% endset %}
+    {% if is_incremental() and not run_query(installed).rows %}
+        {% do run_query("ALTER TABLE " ~ this ~ " MODIFY SETTING deduplicate_merge_projection_mode = 'rebuild'") %}
+        ALTER TABLE {{ this }}
+            ADD PROJECTION IF NOT EXISTS sq_ranges ({{ sonarqube_ranges() }}),
+            MATERIALIZE PROJECTION sq_ranges
+    {% endif %}
+{% endmacro %}
+
+{% macro sonarqube_silver_projections() %}
+    {{ return([
+        {'name': 'sq_ranges', 'query': sonarqube_ranges(true)},
+        {'name': 'sq_versions', 'query': 'SELECT insight_tenant_id, insight_source_id, project_key, branch, analysis_id, max(_version) '
+            ~ 'GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id'}
+    ]) }}
+{% endmacro %}
+
+{% macro sonarqube_inserts(relation, silver) %}
+    {% set grain = 'insight_tenant_id, insight_source_id, project_key, branch, analysis_id' %}
+    SELECT
+        {{ grain }},
+        max(version) AS _version,
+        argMax(size, (version, size)) AS row_count,
+        min(first_key) AS first_key,
+        max(last_key) AS last_key
+    FROM (
+        SELECT
+            {{ grain }},
+            _version AS version,
+            min(unique_key) AS first_key,
+            max(unique_key) AS last_key,
+            count() AS size
+        FROM {{ relation }}
+        GROUP BY {{ grain }}, _version{% if silver %}, _copied_at{% endif %}
+    )
+    GROUP BY {{ grain }}
+{% endmacro %}
+
+{% macro sonarqube_silver_batch(relation, silver=false) %}
+    {% set keys = ['insight_tenant_id', 'insight_source_id', 'project_key', 'branch', 'analysis_id'] %}
+    {% set query %}
+        WITH incoming AS (
+            {{ sonarqube_inserts(relation, silver) }}
+        ),
+
+        stored AS (
+            {{ sonarqube_inserts(this, true) }}
+        )
+
+        SELECT
+            {% for key in keys %}hex(candidate.{{ key }}), {% endfor %}
+            hex(candidate.first_key),
+            hex(candidate.last_key)
+        FROM incoming AS candidate
+        LEFT JOIN stored USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
+        {{ silver_incremental_watermark(keys, always_reread='candidate.row_count > ifNull(stored.row_count, 0)') }}
+        ORDER BY candidate._version, candidate.first_key
+        LIMIT {{ sonarqube_batch_size() }}
+    {% endset %}
+    {% set rows = run_query(query).rows %}
+    WHERE (
+        {% for row in rows %}
+        unique_key BETWEEN unhex('{{ row[5] }}') AND unhex('{{ row[6] }}')
+        {% if not loop.last %}OR{% endif %}
+        {% else %}
+        false
+        {% endfor %}
+    )
+    AND (insight_tenant_id, insight_source_id, project_key, branch, analysis_id) IN (
+        {{ sonarqube_keys(rows) }}
+    )
+{% endmacro %}
