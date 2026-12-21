@@ -152,7 +152,9 @@ def patch(job: dict, suspended: bool, choice: str, manifest: dict | None = None)
         payload["metadata"]["labels"] = rendered["labels"]
         annotations.update({DEPLOYMENT_RESOURCES: None, AIRBYTE_MANAGED: None})
         annotations.update(rendered["annotations"])
-        payload["spec"] = manifest["spec"] | {"suspend": suspended}
+        workflow = manifest["spec"]["workflowSpec"]
+        retired = {key: None for key in job["spec"]["workflowSpec"] if key not in workflow}
+        payload["spec"] = manifest["spec"] | {"suspend": suspended, "workflowSpec": workflow | retired}
     result = subprocess.run(
         [
             "kubectl",

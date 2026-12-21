@@ -133,8 +133,6 @@ templates:
         # workflows; controllers without instanceID accept them.
         - name: ARGO_INSTANCE_ID
           value: {{ default "" .Values.ingestion.reconcile.argoInstanceId | quote }}
-        - name: ARGO_SERVICE_ACCOUNT
-          value: {{ printf "%s-reconcile" (include "insight.fullname" .) | quote }}
         {{- if .Values.gitCliProxy.deploy }}
         # Injected into the source config of every connector whose
         # descriptor sets platform_config.git_proxy. The chart owns the

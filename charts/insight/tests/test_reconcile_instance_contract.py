@@ -88,8 +88,7 @@ def test_connectors_may_create_a_reconcile_run_only_in_its_approved_shape(chart:
         "request.operation != 'CREATE' || variables.template != {'name': 'reconcile-instance'} || ("
     )
     for clause in (
-        "object.spec.all(field, field in ['workflowTemplateRef', 'serviceAccountName', 'ttlStrategy', 'arguments'])",
-        'object.spec.serviceAccountName == "contract-reconcile"',
+        "object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments'])",
         "object.spec.ttlStrategy == {'secondsAfterCompletion': 86400}",
         "object.spec.arguments == {'parameters': variables.parameters}",
         "object.?status.orValue({}) == {}",

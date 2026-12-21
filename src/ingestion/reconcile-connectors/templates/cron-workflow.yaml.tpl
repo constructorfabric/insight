@@ -19,8 +19,6 @@
 #   ${ARGO_INSTANCE_ID}     — required: must match the Argo controller's
 #                              `instanceID:` config, otherwise the controller
 #                              ignores the workflow.
-#   ${ARGO_SERVICE_ACCOUNT} — SA the workflow pods run under (chart provides
-#                              {release}-reconcile)
 #
 # We submit `ingestion-pipeline` (not bare `airbyte-sync`) so the chained
 # DAG fires sync → dbt-run. Otherwise
@@ -53,7 +51,6 @@ spec:
     labels:
       insight.cyberfabric.com/sync-instance: ${CRON_NAME}
   workflowSpec:
-    serviceAccountName: ${ARGO_SERVICE_ACCOUNT}
     workflowTemplateRef:
       name: ingestion-pipeline
     arguments:

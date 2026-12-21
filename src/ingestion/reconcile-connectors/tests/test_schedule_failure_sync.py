@@ -36,7 +36,6 @@ def test_schedule_failure_preserves_the_sync_decision_and_counts_one_failed_inst
         {STUBS}
         unset -f reconcile_resolve_deployment_schedule reconcile_resolve_schedule
         source '{ROOT}/lib/connector-naming.sh'
-        export ARGO_SERVICE_ACCOUNT=example-reconcile
         log_init() {{ :; }}
         log_close() {{ :; }}
         log_run_summary() {{ printf '%s\t%s\n' "$1" "$2" > '{summary}'; }}

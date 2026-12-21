@@ -60,7 +60,6 @@ def test_callers_record_the_deployment_fallback_when_saved_schedules_win(
     source '{ROOT}/lib/connector-naming.sh'
     source '{ROOT}/lib/argo.sh'
     disc_instances_of() {{ printf 'main\texample-secret\thash\n'; }}
-    export ARGO_SERVICE_ACCOUNT=example-reconcile
     _CONNECTOR_SCHEDULES_STATUS=ok
     _CONNECTOR_SCHEDULES_RESULT={shlex.quote(json.dumps(snapshot))}
     kubectl() {{

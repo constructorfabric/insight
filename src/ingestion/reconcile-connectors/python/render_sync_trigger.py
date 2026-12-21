@@ -63,7 +63,6 @@ def main() -> int:
         "DBT_FULL_REFRESH": dbt_full_refresh,
         "INSIGHT_NAMESPACE": os.environ["INSIGHT_NAMESPACE"],
         "ARGO_INSTANCE_ID": os.environ.get("ARGO_INSTANCE_ID", ""),
-        "ARGO_SERVICE_ACCOUNT": os.environ["ARGO_SERVICE_ACCOUNT"],
     }
     with Path(args.tpl).open(encoding="utf-8") as f:
         tpl = f.read()
