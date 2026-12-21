@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -25,6 +26,7 @@ struct StubState {
     workflows: Vec<Value>,
     refuse_workflows: bool,
     ignore_label_selector: bool,
+    endless_pages: Option<Duration>,
     lists: Vec<ListCall>,
 }
 
@@ -123,6 +125,10 @@ impl InstanceStub {
     pub(crate) async fn ignore_label_selector(&self) {
         self.state.lock().await.ignore_label_selector = true;
     }
+
+    pub(crate) async fn serve_endless_empty_pages(&self, delay: Duration) {
+        self.state.lock().await.endless_pages = Some(delay);
+    }
 }
 
 fn status(code: u16, reason: &str) -> Response {
@@ -158,6 +164,18 @@ async fn list(
 ) -> Json<Value> {
     let mut state = state.lock().await;
     let selector = query.label_selector.unwrap_or_default();
+    if let Some(delay) = state.endless_pages {
+        state.lists.push(ListCall {
+            selector,
+            served: Vec::new(),
+        });
+        drop(state);
+        tokio::time::sleep(delay).await;
+        return Json(json!({
+            "apiVersion": "v1", "kind": "SecretList",
+            "metadata": {"continue": "example-next-page"}, "items": []
+        }));
+    }
     let every_label = state.ignore_label_selector;
     let name = query
         .field_selector

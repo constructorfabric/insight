@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use chrono::{TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::{MAX_SECRETS, secret};
+use super::{CALL_TIMEOUT, LIST_DEADLINE, MAX_PAGES, MAX_SECRETS, secret};
 use crate::domain::connector_catalog::load;
 use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Write};
 use crate::domain::connector_instances::{DisplayName, Fields, ManagedBy, SecretData};
@@ -400,6 +402,36 @@ async fn a_tenant_with_more_secrets_than_the_cap_is_refused_even_when_none_is_an
     }
 
     let listed = stub.store().list(owner).await;
+
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_of_endless_empty_pages_is_refused_at_the_page_limit() -> R {
+    let stub = InstanceStub::start().await?;
+    stub.serve_endless_empty_pages(Duration::ZERO).await;
+
+    let listed = tokio::time::timeout(LIST_DEADLINE, stub.store().list(tenant(1)?)).await?;
+
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
+    assert_eq!(stub.list_calls().await.len(), MAX_PAGES);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_of_slow_pages_is_refused_at_the_deadline() -> R {
+    let stub = InstanceStub::start().await?;
+    stub.serve_endless_empty_pages(CALL_TIMEOUT / 2).await;
+
+    let listed =
+        tokio::time::timeout(LIST_DEADLINE + CALL_TIMEOUT, stub.store().list(tenant(1)?)).await?;
 
     assert!(
         matches!(listed, Err(StoreError::Unavailable(_))),

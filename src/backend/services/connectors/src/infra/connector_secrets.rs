@@ -15,7 +15,9 @@ use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::run_history::observer::kubernetes_time;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+const LIST_DEADLINE: Duration = Duration::from_secs(10);
 const PAGE_SIZE: u32 = 100;
+const MAX_PAGES: usize = 20;
 const MAX_SECRETS: usize = 1_000;
 const FIELD_MANAGER: &str = "insight-connectors";
 
@@ -43,6 +45,34 @@ impl KubernetesStore {
         Self {
             api: Api::namespaced(client, namespace),
         }
+    }
+
+    async fn list_pages(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
+        let label = tenant.to_string();
+        let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
+        let mut instances = Vec::new();
+        let mut fetched = 0;
+        for _ in 0..MAX_PAGES {
+            let page = call(self.api.list(&params)).await?;
+            fetched += page.items.len();
+            if fetched > MAX_SECRETS {
+                return Err(StoreError::Unavailable(
+                    "the tenant has too many connector Secrets".into(),
+                ));
+            }
+            instances.extend(
+                page.items
+                    .into_iter()
+                    .filter_map(|secret| stored(&label, secret)),
+            );
+            let Some(token) = page.metadata.continue_.filter(|token| !token.is_empty()) else {
+                return Ok(instances);
+            };
+            params = params.continue_token(&token);
+        }
+        Err(StoreError::Unavailable(
+            "the connector Secret list has too many pages".into(),
+        ))
     }
 }
 
@@ -189,28 +219,9 @@ fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
-        let label = tenant.to_string();
-        let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
-        let mut instances = Vec::new();
-        let mut fetched = 0;
-        loop {
-            let page = call(self.api.list(&params)).await?;
-            fetched += page.items.len();
-            if fetched > MAX_SECRETS {
-                return Err(StoreError::Unavailable(
-                    "the tenant has too many connector Secrets".into(),
-                ));
-            }
-            instances.extend(
-                page.items
-                    .into_iter()
-                    .filter_map(|secret| stored(&label, secret)),
-            );
-            let Some(token) = page.metadata.continue_.filter(|token| !token.is_empty()) else {
-                return Ok(instances);
-            };
-            params = params.continue_token(&token);
-        }
+        tokio::time::timeout(LIST_DEADLINE, self.list_pages(tenant))
+            .await
+            .map_err(|elapsed| StoreError::Unavailable(elapsed.into()))?
     }
 
     async fn create(&self, write: &Write<'_>) -> Result<Stored, StoreError> {
