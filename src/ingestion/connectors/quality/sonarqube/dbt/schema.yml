@@ -108,7 +108,7 @@ models:
         description: Time of the analysis insert in microseconds since the epoch. A late marker can keep both extraction times unchanged.
 
   - name: sonarqube__attempts
-    description: The file and coverage hooks record each attempt before the insert, even if the insert writes no rows.
+    description: The staging and Silver hooks record each attempt before the insert, even if the insert writes no rows.
     columns:
       - name: insight_tenant_id
         data_tests: [not_null, not_empty]
@@ -117,10 +117,10 @@ models:
         data_tests: [not_null, not_empty]
         description: Connector instance within the tenant.
       - name: unique_key
-        description: Snapshot key with the file or line suffix.
+        description: Snapshot key with the file or line suffix, or the first input key with the Silver model suffix.
         data_tests: [not_null, not_empty]
       - name: snapshot_extracted_at
-        description: Extraction time of the complete snapshot for this attempt.
+        description: Snapshot extraction time for staging or input version time in milliseconds for Silver.
       - name: attempts
         description: Number of incremental attempts for this snapshot and model, up to three.
       - name: _version

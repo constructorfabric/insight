@@ -21,9 +21,12 @@ Also match the tenant and source columns exactly.
 
 ## Incremental builds
 
-The first build and a full refresh read all retained data.
-Each subsequent run copies up to 40 analyses per Silver model.
-A backlog can require several runs. The models keep the rows without a time limit.
+The first build and a full refresh read all retained data with `FINAL`.
+Each class requires exactly one tagged SonarQube staging model. The metrics read the corresponding classes.
+The models keep rows without a time limit. A tenant delete removes all Silver rows for that tenant.
+
+Each incremental run copies up to 8192 rows for analyses and project coverage.
+The file and line models copy up to 40 whole analyses each. A backlog can require several runs.
 
 Each model compares the latest input version with its own watermark for each analysis.
 The model also compares the row counts of individual inserts. It copies an analysis again after a short insert.
@@ -32,7 +35,13 @@ The staging insert time distinguishes these versions. The Silver insert time dis
 
 ClickHouse projections store the counts and key ranges for each insert.
 The first incremental run on existing staging tables builds these projections once.
-The models read the selected key ranges with `FINAL` and check all five parts of the analysis key.
+The file and line models read the selected key ranges with `FINAL` and check all five parts of the analysis key.
+The analysis and project models read the exact keys for the current attempt.
+
+Each model records its attempts in `sonarqube__attempts` before the insert.
+After three attempts the model skips that input version so later analyses can proceed.
+The post-sync check `assert_sonarqube_silver_copies` reports unresolved copies at this limit.
+Correct the cause and run a full refresh to retry them.
 
 ## Coverage rules
 

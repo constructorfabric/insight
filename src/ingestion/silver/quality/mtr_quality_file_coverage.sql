@@ -5,6 +5,7 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'deduplicate_merge_projection_mode': 'rebuild'},
+    pre_hook="{{ sonarqube_record_copy(ref('class_quality_files')) }}",
     projections=sonarqube_silver_projections(),
     query_settings=instance_query_settings({
         'max_threads': 2,
@@ -42,6 +43,4 @@ SELECT
     f._version,
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
 FROM {{ ref('class_quality_files') }} AS f FINAL
-{% if is_incremental() %}
-{{ sonarqube_silver_batch(ref('class_quality_files'), true) }}
-{% endif %}
+{{ sonarqube_silver_batch(ref('class_quality_files')) }}

@@ -5,6 +5,7 @@
     engine=insight_engine('ReplacingMergeTree', '_version'),
     order_by=['unique_key'],
     settings={'deduplicate_merge_projection_mode': 'rebuild'},
+    pre_hook="{{ sonarqube_record_copy(ref('sonarqube__line_coverage')) }}",
     projections=sonarqube_silver_projections(),
     query_settings=instance_query_settings({
         'max_threads': 2,
@@ -38,6 +39,4 @@ SELECT
     _version,
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
 FROM {{ feeder }} FINAL
-{% if is_incremental() %}
 {{ sonarqube_silver_batch(feeder) }}
-{% endif %}

@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from clickhouse_connect.driver.client import Client
-from two_tenants import OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse
+from dbt.cli.main import dbtRunner
+from two_tenants import DBT, OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 SELECTOR = "tag:sonarqube+"
@@ -320,3 +321,32 @@ def test_upgrade_materializes_each_staging_projection_in_a_separate_statement(ca
         ), table
     for model in MODELS:
         assert case.client.command(f"SELECT count() FROM silver.{model} FINAL") == 1, model
+
+
+def test_silver_reports_only_exhausted_copies_and_admits_later_analyses(case: Warehouse) -> None:
+    seed(case.client, TENANT, SOURCE, "stuck", files=[([1], None)])
+    case.build(SELECTOR)
+    target = "class_quality_line_coverage"
+    audit = "assert_sonarqube_silver_copies"
+
+    def findings() -> list[tuple[object, ...]]:
+        result = dbtRunner().invoke(
+            ["test", "--project-dir", str(DBT), "--profiles-dir", str(case.profile), "--select", audit, "--quiet"]
+        )
+        assert result.success, result.exception
+        return case.client.query(
+            f"SELECT insight_tenant_id, model_name, analysis_id, expected, actual FROM dbt_test__audit.{audit}"
+        ).result_rows
+
+    for attempt in range(3):
+        case.client.command(f"TRUNCATE TABLE silver.{target}")
+        if attempt == 1:
+            assert findings() == []
+        case.build(target)
+        assert case.client.command(f"SELECT count() FROM silver.{target} FINAL") == 1, attempt
+
+    case.client.command(f"TRUNCATE TABLE silver.{target}")
+    seed(case.client, TENANT, SOURCE, "later", files=[([2], None)], stamp=START + timedelta(days=1))
+    case.build(SELECTOR)
+    assert case.client.query(f"SELECT analysis_id FROM silver.{target} FINAL").result_rows == [("later",)]
+    assert findings() == [(TENANT, target, "stuck", 1, 0)]

@@ -152,34 +152,115 @@
     GROUP BY {{ grain }}
 {% endmacro %}
 
-{% macro sonarqube_silver_batch(relation, silver=false, single=false) %}
+{% macro sonarqube_one_row_per_analysis(target) %}
+    {{ return(target.identifier in ['class_quality_analyses', 'mtr_quality_project_coverage']) }}
+{% endmacro %}
+
+{% macro sonarqube_silver_pending(relation, target, exhausted=false) %}
     {% set keys = ['insight_tenant_id', 'insight_source_id', 'project_key', 'branch', 'analysis_id'] %}
-    {% set query %}
-        WITH incoming AS (
-            {{ sonarqube_inserts(relation, silver) }}
-        ),
+    WITH incoming AS (
+        {{ sonarqube_inserts(relation, relation.identifier.startswith('class_')) }}
+    ),
 
-        stored AS (
-            {{ sonarqube_inserts(this, true) }}
-        )
+    stored AS (
+        {{ sonarqube_inserts(target, true) }}
+    ),
 
+    pending AS (
         SELECT
-            {% if single %}
-            candidate.first_key
-            {% else %}
-            {% for key in keys %}hex(candidate.{{ key }}), {% endfor %}
-            hex(candidate.first_key),
-            hex(candidate.last_key)
-            {% endif %}
+            {% for key in keys %}candidate.{{ key }} AS {{ key }},
+            {% endfor %}
+            candidate.first_key AS first_key,
+            candidate.last_key AS last_key,
+            candidate._version AS input_version,
+            candidate.row_count AS expected,
+            ifNull(stored.row_count, 0) AS actual,
+            concat(candidate.first_key, '-{{ target.identifier }}') AS attempt_key,
+            fromUnixTimestamp64Milli(intDiv(candidate._version, 1000)) AS input_time
         FROM incoming AS candidate
         LEFT JOIN stored USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
+        {% if exhausted %}
+        WHERE candidate._version > ifNull(stored._version, 0) OR expected > actual
+        {% else %}
         {{ silver_incremental_watermark(keys, always_reread='candidate.row_count > ifNull(stored.row_count, 0)') }}
-        ORDER BY candidate._version, candidate.first_key
-        LIMIT {{ 8192 if single else sonarqube_batch_size() }}
-    {% endset %}
-    {% if single %}
-        {{ return('WHERE unique_key IN (' ~ query ~ ')') }}
+        {% endif %}
+    ),
+
+    attempts AS (
+        SELECT
+            insight_tenant_id,
+            unique_key,
+            argMax(snapshot_extracted_at, _version) AS input_time,
+            argMax(attempts, _version) AS attempt_count
+        FROM {{ ref('sonarqube__attempts') }}
+        WHERE endsWith(unique_key, '-{{ target.identifier }}')
+        GROUP BY insight_tenant_id, unique_key
+    )
+
+    SELECT
+        {% for key in keys %}pending.{{ key }} AS {{ key }},
+        {% endfor %}
+        first_key,
+        last_key,
+        expected,
+        actual,
+        pending.attempt_key AS attempt_key,
+        pending.input_time AS input_time,
+        ifNull(attempt_count, 0) AS tries
+    FROM pending
+    LEFT JOIN attempts ON pending.attempt_key = attempts.unique_key AND pending.input_time = attempts.input_time
+        AND pending.insight_tenant_id = attempts.insight_tenant_id
+    WHERE tries {% if exhausted %}>= 3{% else %}< 3{% endif %}
+    {% if not exhausted %}
+    ORDER BY input_version, first_key
+    LIMIT {{ 8192 if sonarqube_one_row_per_analysis(target) else sonarqube_batch_size() }}
     {% endif %}
+{% endmacro %}
+
+{% macro sonarqube_record_copy(relation) %}
+    {% if is_incremental() %}
+        INSERT INTO {{ ref('sonarqube__attempts') }}
+            (insight_tenant_id, insight_source_id, unique_key, snapshot_extracted_at, attempts, _version)
+        SELECT
+            insight_tenant_id,
+            insight_source_id,
+            attempt_key,
+            input_time,
+            tries + 1,
+            toUInt64({{ (run_started_at.timestamp() * 1000000) | int }})
+        FROM ({{ sonarqube_silver_pending(relation, this) }})
+    {% endif %}
+{% endmacro %}
+
+{% macro sonarqube_silver_batch(relation) %}
+    {% set attempts = ref('sonarqube__attempts') %}
+    {% if not is_incremental() %}
+        {{ return('') }}
+    {% endif %}
+    {% if sonarqube_one_row_per_analysis(this) %}
+        WHERE unique_key IN (
+            SELECT substring(unique_key, 1, length(unique_key) - length('-{{ this.identifier }}'))
+            FROM {{ attempts }}
+            WHERE _version = {{ (run_started_at.timestamp() * 1000000) | int }}
+                AND endsWith(unique_key, '-{{ this.identifier }}')
+        )
+    {% else %}
+        {{ sonarqube_silver_ranges(relation) }}
+    {% endif %}
+{% endmacro %}
+
+{% macro sonarqube_silver_ranges(relation) %}
+    {% set query %}
+        SELECT
+            hex(insight_tenant_id),
+            hex(insight_source_id),
+            hex(project_key),
+            hex(branch),
+            hex(analysis_id),
+            hex(first_key),
+            hex(last_key)
+        FROM ({{ sonarqube_silver_pending(relation, this) }})
+    {% endset %}
     {% set rows = run_query(query).rows %}
     WHERE (
         {% for row in rows %}
