@@ -50,7 +50,8 @@ The connector requests 15 metrics per batch. It reads DATA metrics individually 
 For searches above 10,000 results it requests keys from `issues/list` or `hotspots/list` and reads details in batches.
 These internal endpoints depend on the server version. The connector checks the key sets and result counts.
 A 403 or 404 on an optional operation produces an access record. An invalid page stops the affected read.
-The first issue read accepts page shifts. The next sync checks the overlap for changes.
+The first issue read starts with the oldest updates. If pages shift, the source makes up to three attempts.
+The source saves the first issue cursor only after the distinct issue count matches the search total.
 The task history record distinguishes an empty history from a denied request.
 The source saves state after each project, branch and pull request. A scope error preserves its previous cursor.
 After three consecutive errors, only the affected scope pauses for four hours of server time.

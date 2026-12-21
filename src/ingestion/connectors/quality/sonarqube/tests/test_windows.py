@@ -101,10 +101,14 @@ def test_first_issue_read_tolerates_shifted_pages(
     client: Client, api: dict[str, Object], requests_mock: Mocker
 ) -> None:
     item = api["issues/search"]["issues"][0]
-    for index in (1, 2):
-        requests_mock.get(
-            URL + f"issues/search?p={index}", json=page("issues", [item], 2, index, 1), headers={"Date": DATE}
-        )
+    requests_mock.get(
+        URL + "issues/search?p=1",
+        [
+            {"json": page("issues", [item], 2, 1, 1), "headers": {"Date": DATE}},
+            {"json": page("issues", [item]), "headers": {"Date": DATE}},
+        ],
+    )
+    requests_mock.get(URL + "issues/search?p=2", json=page("issues", [item], 2, 2, 1), headers={"Date": DATE})
     stream = ProjectData(client)
     records = list(stream.read_records(MODE))
     assert sum(r["record_type"] == "issue" for r in records) == 2

@@ -15,6 +15,7 @@ from source_sonarqube.api import (
     PAGE,
     Client,
     Object,
+    PageShift,
     Params,
     ReadError,
     Unauthorized,
@@ -269,6 +270,22 @@ def metric_history(
 
 
 def search(scope: Scope, group: str, floor: datetime | None = None, **filters: str) -> Iterator[Object]:
+    initial = group == "issues" and floor is None
+    delivered = set()
+    for attempt in range(3):
+        try:
+            for item in search_pages(scope, group, floor, filters):
+                identifier = key(item)
+                if identifier not in delivered:
+                    delivered.add(identifier)
+                    yield item
+            return
+        except PageShift:
+            if not initial or attempt == 2:
+                raise
+
+
+def search_pages(scope: Scope, group: str, floor: datetime | None, filters: dict[str, str]) -> Iterator[Object]:
     path = group + "/search"
     params: Params = {"project": scope.project, **scope.params}
     if group == "issues":
@@ -276,18 +293,17 @@ def search(scope: Scope, group: str, floor: datetime | None = None, **filters: s
             "components": scope.project,
             "additionalFields": "_all",
             "s": "UPDATE_DATE",
-            "asc": "false",
+            "asc": "true" if floor is None else "false",
             **scope.params,
         }
     seen: set[str] = set()
-    initial = group == "issues" and floor is None
-    for data in scope.client.pages(path, tolerate_shift=initial, **params, **filters):
+    for data in scope.client.pages(path, **params, **filters):
         page = parse(PAGE, data)
         total = page.paging.total if page.paging else page.total
         if total is None:
             raise ReadError("Missing search total")
         if total > SEARCH_LIMIT and (group != "issues" or not floor):
-            yield from large_search(scope, group, total, params, filters, initial)
+            yield from large_search(scope, group, total, params, filters)
             return
         for item in rows(data, group):
             if floor and group == "issues" and finding_time(item) < floor:
@@ -295,22 +311,19 @@ def search(scope: Scope, group: str, floor: datetime | None = None, **filters: s
             seen.add(key(item))
             yield item
         if len(seen) >= SEARCH_LIMIT and total > SEARCH_LIMIT:
-            yield from large_search(scope, group, total, params, filters, initial)
+            yield from large_search(scope, group, total, params, filters)
             return
-    if not initial and len(seen) != total:
-        raise ReadError(f"Incomplete results for {path}")
+    if len(seen) != total:
+        raise PageShift(f"Incomplete results for {path}")
 
 
-def large_search(
-    scope: Scope, group: str, total: int, params: Params, filters: dict[str, str], initial: bool
-) -> Iterator[Object]:
+def large_search(scope: Scope, group: str, total: int, params: Params, filters: dict[str, str]) -> Iterator[Object]:
     seen: set[str] = set()
     for index in range(1, (total + 99) // 100 + 1):
         page = scope.client.get(group + "/list", project=scope.project, **scope.params, **filters, p=index, ps=100)
         keys = [key(item) for item in rows(page, group)]
-        if not initial and (not keys or len(set(keys)) != len(keys) or seen.intersection(keys)):
-            raise ReadError(f"Unstable {group} index")
-        keys = list(dict.fromkeys(k for k in keys if k not in seen))
+        if not keys or len(set(keys)) != len(keys) or seen.intersection(keys):
+            raise PageShift(f"Unstable {group} index")
         seen.update(keys)
         for batch in batched(keys, 50):
             selected = scope.client.items(group + "/search", group, **params, **{group: ",".join(batch)})
@@ -318,8 +331,8 @@ def large_search(
             if {key(item) for item in details} != set(batch):
                 raise ReadError(f"Incomplete {group} details")
             yield from details
-    if not initial and len(seen) != total:
-        raise ReadError(f"Incomplete {group} index")
+    if len(seen) != total:
+        raise PageShift(f"Incomplete {group} index")
 
 
 def findings(
