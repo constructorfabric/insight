@@ -17,3 +17,5 @@ secret:
     - confluence_start_date
 egress_fields:
   confluence_instance_url: url
+credential_route_fields:
+  - confluence_email

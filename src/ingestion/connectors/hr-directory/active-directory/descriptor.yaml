@@ -26,5 +26,6 @@ egress_fields:
 credential_route_fields:
   - ad_port
   - ad_use_ssl
+  - ad_bind_dn
 operator_fields:
   - ad_ca_cert_path

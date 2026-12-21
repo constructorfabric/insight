@@ -13,3 +13,4 @@ secret:
     - azure_client_secret
 credential_route_fields:
   - azure_tenant_id
+  - azure_client_id

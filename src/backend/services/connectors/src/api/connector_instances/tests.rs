@@ -696,13 +696,13 @@ async fn a_change_keeps_a_catalog_value_that_is_not_text_until_it_names_the_key(
             Method::PATCH,
             url,
             &[("If-Match", "\"1\"")],
-            Some(json!({"fields": {"jira_email": "other@example.com"}})),
+            Some(json!({"fields": {"jira_start_date": "2026-02-01"}})),
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let data = &harness.stub.secrets().await[0]["data"];
     assert_eq!(data["jira_story_points_field_id"], binary);
-    assert_eq!(data["jira_email"], base64(b"other@example.com"));
+    assert_eq!(data["jira_start_date"], base64(b"2026-02-01"));
 
     let (status, _, body) = harness
         .call(
@@ -817,7 +817,11 @@ async fn a_changed_address_needs_the_secrets_again_in_the_same_change() -> R {
             json!({"jira_instance_url": "https://example.atlassian.net"}),
             vec![],
         ),
-        (json!({"jira_email": "other@example.com"}), vec![]),
+        (
+            json!({"jira_email": "other@example.com"}),
+            vec!["jira_api_token"],
+        ),
+        (json!({"jira_start_date": "2026-02-01"}), vec![]),
         (
             json!({"jira_instance_url": elsewhere, "jira_api_token": "example-jira-token-5c1d"}),
             vec![],
@@ -869,7 +873,7 @@ fn active_directory(fields: Value) -> Value {
 }
 
 #[tokio::test]
-async fn a_changed_port_or_tls_switch_needs_the_secrets_again_in_the_same_change() -> R {
+async fn a_changed_port_tls_switch_or_bind_account_needs_the_secrets_again() -> R {
     const PASSWORD: &str = "example-bind-password-8d2f";
     let harness = Harness::start(ADMIN_ROLE).await?;
     let typed = json!({"ad_port": 636, "ad_use_ssl": true});
@@ -881,6 +885,10 @@ async fn a_changed_port_or_tls_switch_needs_the_secrets_again_in_the_same_change
         (json!({"ad_use_ssl": false}), vec!["ad_bind_password"]),
         (json!({"ad_port": 389}), vec!["ad_bind_password"]),
         (json!({"ad_port": null}), vec!["ad_bind_password"]),
+        (
+            json!({"ad_bind_dn": "CN=other,DC=example,DC=com"}),
+            vec!["ad_bind_password"],
+        ),
         (json!({"ad_port": 636, "ad_use_ssl": true}), vec![]),
         (
             json!({"ad_use_ssl": false, "ad_bind_password": PASSWORD}),
@@ -949,11 +957,11 @@ async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as
             Method::PATCH,
             url,
             &[("If-Match", &revision)],
-            Some(json!({"fields": {"ad_bind_dn": null}})),
+            Some(json!({"fields": {"ad_search_base": null}})),
         )
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(violations(&body), ["ad_bind_dn"]);
+    assert_eq!(violations(&body), ["ad_search_base"]);
     let patch = json!({"fields": {
         "ad_port": 389,
         "ad_use_ssl": false,

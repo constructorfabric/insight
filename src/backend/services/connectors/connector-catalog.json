@@ -50,7 +50,7 @@
           "type": "boolean"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Service-account bind identity. Accepts a full DN ('CN=svc-insight,OU=Service,DC=corp,DC=example,DC=com') or a UPN ('svc-insight@corp.example.com'). Use a read-only account.",
           "format": null,
@@ -287,7 +287,7 @@
       "bundled_connectors": [],
       "fields": [
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Atlassian account email/username. Set it for personal API tokens (HTTP Basic username:token, both against the API and the clone the proxy performs). Leave empty for workspace, project and repository access tokens, which authenticate as Bearer.",
           "format": null,
@@ -668,7 +668,7 @@
       "bundled_connectors": [],
       "fields": [
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Email of the Atlassian account owning the API token. Used as the Basic-auth username.",
           "format": null,
@@ -744,7 +744,7 @@
           "type": "string"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Email address associated with the Atlassian API token.",
           "format": null,
@@ -956,7 +956,7 @@
           "type": "string"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Email for Jira API token authentication",
           "format": null,
@@ -1029,7 +1029,7 @@
       "bundled_connectors": [],
       "fields": [
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": null,
           "format": null,
@@ -1130,7 +1130,7 @@
       "bundled_connectors": [],
       "fields": [
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Application (client) ID of the Entra App Registration. The app must have Microsoft Graph 'User.Read.All' as an APPLICATION permission with admin consent granted.",
           "format": null,
@@ -1378,7 +1378,7 @@
           "type": "string"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Identifier of a confidential OAuth client created by an administrator, allowed the `read` scope.",
           "format": null,
@@ -1468,7 +1468,7 @@
           "type": "string"
         },
         {
-          "credential_route": false,
+          "credential_route": true,
           "default": null,
           "description": "Zoom Server-to-Server OAuth client ID.",
           "format": null,
