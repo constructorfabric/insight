@@ -611,12 +611,15 @@ comes from the session. An instance of another tenant answers 404. The full cont
   answers 415 to another media type. A merge patch cannot clear the display name or a required field.
 - **Revision.** The `ETag` is the quoted Secret `resourceVersion`. A change or a delete needs it in
   `If-Match`: 428 without it, 412 when it is stale.
-- **Reconcile run.** After a write, the service submits the Workflow
-  `reconcile-<key>-<request id>` of the `reconcile-instance` template under the sync action
-  semaphore. The Workflow has the label `app.kubernetes.io/component: connector-reconcile`,
-  because Argo does not label a Workflow by its template. A failed submit still answers success,
-  with the status `checking`, and the service logs a warning. The reconcile loop then applies the change at
-  its next tick.
+- **Reconcile run.** After a write, the service waits up to 5 seconds for a slot of the sync action
+  semaphore. Then it submits the Workflow `reconcile-<key>-<request id>` of the `reconcile-instance`
+  template. The Workflow has the label `app.kubernetes.io/component: connector-reconcile`, because
+  Argo does not label a Workflow by its template. Then the service deletes the runs of the instance
+  whose name sorts before the new name. A failed delete does not stop the write. The service logs a
+  warning, the old run stops at its deadline, and its TTL deletes it. After a write completes, at
+  most one run of the instance stays, except a run whose delete failed. A failed submit still
+  answers success, with the status `checking`, and the service logs a warning. The reconcile loop
+  then applies the change at its next tick.
 - **Status.** The pure function `connector_status::decide` is the entry point. It decides the
   status and the actions of each instance together. Its inputs are values: the check of the saved
   `resourceVersion`, the sync job, the pause causes, the latest finished sync of each part, the

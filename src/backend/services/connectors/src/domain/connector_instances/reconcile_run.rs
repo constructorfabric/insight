@@ -1,11 +1,12 @@
 use std::time::Duration;
 
-use kube::api::{DynamicObject, PostParams};
+use kube::Api;
+use kube::api::{DeleteParams, DynamicObject, ListParams, PostParams};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_schedules::{Instance, Tenant, slot};
 use crate::domain::run_history::observer;
 use crate::infra::cluster::{self, Cluster};
 
@@ -18,6 +19,7 @@ const COMPONENT: &str = "connector-reconcile";
 pub(super) const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
 pub(super) const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
 const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
+const MAX_OLDER_RUNS: u32 = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {
@@ -43,8 +45,8 @@ pub(crate) async fn start(
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<String, RunError> {
-    // INVARIANT: the permit lives until the submit ends; it caps concurrent submits.
-    let _slot = slots.try_acquire().map_err(|_| RunError::Busy)?;
+    // INVARIANT: the permit lives until the older runs are deleted; it caps concurrent submits.
+    let _slot = slot(slots).await.map_err(|_| RunError::Busy)?;
     let api = observer::workflow_api(cluster).ok_or(RunError::Disabled)?;
     if cluster.reconcile_workflow_name.is_empty() {
         return Err(RunError::NoAccount);
@@ -68,7 +70,58 @@ pub(crate) async fn start(
     let object = workflow(tenant, instance, account, controller.map(String::as_str))?;
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
-    Ok(created.metadata.name.unwrap_or_default())
+    let name = created.metadata.name.unwrap_or_default();
+
+    let deleted = tokio::time::timeout(
+        CALL_TIMEOUT,
+        delete_older_runs(&api, tenant, instance, &name),
+    )
+    .await
+    .unwrap_or_else(|elapsed| Err(elapsed.into()));
+    if let Err(error) = deleted {
+        tracing::warn!(
+            connector = instance.connector(),
+            source_id = instance.source_id(),
+            %error,
+            "Delete of the older reconcile runs of the connector instance did not complete. Each older run stops at its deadline, and its TTL deletes it."
+        );
+    }
+    Ok(name)
+}
+
+async fn delete_older_runs(
+    api: &Api<DynamicObject>,
+    tenant: Tenant,
+    instance: &Instance,
+    newest: &str,
+) -> Result<(), RunError> {
+    let selector = format!(
+        "{COMPONENT_LABEL}={COMPONENT},{TENANT_LABEL}={tenant},{CONNECTOR_LABEL}={},{SOURCE_ID_LABEL}={}",
+        instance.connector(),
+        instance.source_id()
+    );
+    let params = ListParams::default()
+        .labels(&selector)
+        .limit(MAX_OLDER_RUNS);
+    let runs = api.list_metadata(&params).await?;
+    let prefix = run_prefix(tenant, instance);
+    let names = runs
+        .items
+        .iter()
+        .filter_map(|run| run.metadata.name.as_deref())
+        .filter(|name| name.starts_with(&prefix) && *name < newest);
+    for name in names {
+        match api.delete(name, &DeleteParams::default()).await {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.code == 404 => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn run_prefix(tenant: Tenant, instance: &Instance) -> String {
+    format!("reconcile-{}-", instance.key(tenant))
 }
 
 pub(super) async fn instances_with_runs(
@@ -100,10 +153,6 @@ pub(super) async fn instances_with_runs(
                 .then_some(instance)
         })
         .collect())
-}
-
-fn run_prefix(tenant: Tenant, instance: &Instance) -> String {
-    format!("reconcile-{}-", instance.key(tenant))
 }
 
 fn workflow(

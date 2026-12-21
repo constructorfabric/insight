@@ -382,7 +382,7 @@ async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
         .await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(harness.stub.secrets().await.is_empty());
-    let runs: Vec<Value> = harness.stub.workflows().await;
+    let runs: Vec<Value> = harness.stub.submitted().await;
     assert_eq!(runs.len(), 3, "one reconcile run after each write");
     Ok(())
 }
@@ -575,7 +575,7 @@ async fn a_source_id_that_only_the_ledger_names_answers_409_and_takes_over_nothi
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.to_string().contains("SOURCE_ID_IN_USE"), "{body}");
     assert!(harness.stub.secrets().await.is_empty());
-    assert!(harness.stub.workflows().await.is_empty());
+    assert!(harness.stub.submitted().await.is_empty());
     let (other_source, _, body) = harness.create(TENANT_A, github(Some("other"))).await?;
     let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
     assert_eq!(other_source, StatusCode::CREATED, "{body}");
@@ -741,7 +741,7 @@ async fn an_instance_of_a_connector_the_portal_cannot_configure_refuses_a_change
     assert_eq!(patch, StatusCode::CONFLICT);
     assert_eq!(delete, StatusCode::CONFLICT);
     assert_eq!(harness.stub.secrets().await.len(), 1);
-    assert!(harness.stub.workflows().await.is_empty());
+    assert!(harness.stub.submitted().await.is_empty());
     Ok(())
 }
 
@@ -1220,7 +1220,7 @@ async fn a_form_with_problems_names_each_field_and_writes_nothing() -> R {
         .await?;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert!(harness.stub.secrets().await.is_empty());
-    assert!(harness.stub.workflows().await.is_empty());
+    assert!(harness.stub.submitted().await.is_empty());
     Ok(())
 }
 
@@ -1350,6 +1350,43 @@ async fn a_failed_run_submit_still_saves_the_instance_as_checking() -> R {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["status"], json!({"state": "checking"}));
     assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_delete_of_the_older_runs_still_submits_the_run_and_answers_checking() -> R {
+    for refused in ["list", "delete"] {
+        let harness = Harness::start(ADMIN_ROLE).await?;
+        let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+        let revision = etag(&headers)?;
+        let stub = &harness.stub;
+        match refused {
+            "list" => stub.refuse_workflow_lists(429, "TooManyRequests").await,
+            _ => stub.refuse_workflow_deletes(403, "Forbidden").await,
+        }
+
+        let (status, _, changed) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                "/v1/connectors/github/github-example-org",
+                &[("If-Match", &revision)],
+                Some(json!({"display_name": "Renamed"})),
+            )
+            .await?;
+
+        assert_eq!(status, StatusCode::OK, "refused {refused}: {changed}");
+        assert_eq!(
+            changed["status"],
+            json!({"state": "checking"}),
+            "refused {refused}"
+        );
+        assert_eq!(
+            stub.submitted().await.len(),
+            2,
+            "refused {refused}: the change still submits its run"
+        );
+    }
     Ok(())
 }
 
@@ -1758,7 +1795,7 @@ async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
             revision = etag(&headers)?;
         }
     }
-    assert_eq!(harness.stub.workflows().await.len(), 3);
+    assert_eq!(harness.stub.submitted().await.len(), 3);
     Ok(())
 }
 
@@ -1997,7 +2034,7 @@ async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
         "no Secret write"
     );
     assert_eq!(
-        harness.stub.workflows().await.len(),
+        harness.stub.submitted().await.len(),
         1,
         "only the run of the create"
     );
@@ -2020,7 +2057,7 @@ async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
         "a real change writes"
     );
     assert_eq!(
-        harness.stub.workflows().await.len(),
+        harness.stub.submitted().await.len(),
         2,
         "a real change starts a run"
     );
@@ -2029,6 +2066,29 @@ async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
         1,
         "a real change is audited"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_changes_nothing_answers_412_after_a_concurrent_write() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let mut renamed = harness.stub.secrets().await[0].clone();
+    renamed["metadata"]["annotations"]["insight.cyberfabric.com/display-name"] = json!("Renamed");
+    harness.stub.put_secret_after_next_list(renamed).await;
+
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            "/v1/connectors/github/github-example-org",
+            &[("If-Match", &revision)],
+            Some(json!({})),
+        )
+        .await?;
+
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
     Ok(())
 }
 
@@ -2058,8 +2118,13 @@ async fn the_run_after_each_write_selects_the_instance_by_the_tenant_of_the_call
         )
         .await?;
 
-    let runs = harness.stub.workflows().await;
+    let runs = harness.stub.submitted().await;
     assert_eq!(runs.len(), 4, "one run for each write");
+    assert_eq!(
+        harness.stub.workflows().await.len(),
+        2,
+        "a write replaces only the earlier run of its own instance"
+    );
     for run in &runs[1..] {
         let parameters = &run["spec"]["arguments"]["parameters"];
         assert_eq!(
