@@ -18,6 +18,8 @@ on:
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
       - src/ingestion/connectors/quality/sonarqube/**
+      - src/ingestion/dbt/macros/sonarqube_batch.sql
+      - src/ingestion/dbt/tests/quality/*.sql
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
