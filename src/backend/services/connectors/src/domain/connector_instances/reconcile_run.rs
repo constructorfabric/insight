@@ -1,11 +1,12 @@
 use std::time::Duration;
 
-use kube::api::{DynamicObject, PostParams};
+use kube::Api;
+use kube::api::{DeleteParams, DynamicObject, ListParams, PostParams};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_schedules::{Instance, Tenant, slot};
 use crate::domain::run_history::observer;
 use crate::infra::cluster::Cluster;
 
@@ -13,6 +14,12 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const TEMPLATE: &str = "reconcile-instance";
 const RETENTION_SECS: u64 = 86_400;
 const CONTROLLER: &str = "workflows.argoproj.io/controller-instanceid";
+const COMPONENT_LABEL: &str = "app.kubernetes.io/component";
+const COMPONENT: &str = "connector-reconcile";
+const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
+const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
+const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
+const MAX_EARLIER_RUNS: u32 = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {
@@ -39,7 +46,7 @@ pub(crate) async fn start(
     instance: &Instance,
 ) -> Result<String, RunError> {
     // INVARIANT: the permit lives until the submit ends; it caps concurrent submits.
-    let _slot = slots.try_acquire().map_err(|_| RunError::Busy)?;
+    let _slot = slot(slots).await.map_err(|_| RunError::Busy)?;
     let api = observer::workflow_api(cluster).ok_or(RunError::Disabled)?;
     if cluster.reconcile_workflow_name.is_empty() {
         return Err(RunError::NoAccount);
@@ -61,9 +68,44 @@ pub(crate) async fn start(
         .and_then(|labels| labels.get(CONTROLLER));
 
     let object = workflow(tenant, instance, account, controller.map(String::as_str))?;
+    tokio::time::timeout(CALL_TIMEOUT, delete_earlier_runs(&api, tenant, instance)).await??;
     let created =
         tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
     Ok(created.metadata.name.unwrap_or_default())
+}
+
+async fn delete_earlier_runs(
+    api: &Api<DynamicObject>,
+    tenant: Tenant,
+    instance: &Instance,
+) -> Result<(), kube::Error> {
+    let selector = format!(
+        "{COMPONENT_LABEL}={COMPONENT},{TENANT_LABEL}={tenant},{CONNECTOR_LABEL}={},{SOURCE_ID_LABEL}={}",
+        instance.connector(),
+        instance.source_id()
+    );
+    let params = ListParams::default()
+        .labels(&selector)
+        .limit(MAX_EARLIER_RUNS);
+    let runs = api.list_metadata(&params).await?;
+    let prefix = run_prefix(tenant, instance);
+    let names = runs
+        .items
+        .iter()
+        .filter_map(|run| run.metadata.name.as_deref())
+        .filter(|name| name.starts_with(&prefix));
+    for name in names {
+        match api.delete(name, &DeleteParams::default()).await {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.code == 404 => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn run_prefix(tenant: Tenant, instance: &Instance) -> String {
+    format!("reconcile-{}-", instance.key(tenant))
 }
 
 fn workflow(
@@ -73,14 +115,15 @@ fn workflow(
     controller: Option<&str>,
 ) -> Result<DynamicObject, serde_json::Error> {
     let name = format!(
-        "reconcile-{}-{}",
-        instance.key(tenant),
+        "{}{}",
+        run_prefix(tenant, instance),
         Uuid::now_v7().simple()
     );
     let mut labels = json!({
-        "insight.cyberfabric.com/tenant": tenant.to_string(),
-        "insight.cyberfabric.com/connector": instance.connector(),
-        "insight.cyberfabric.com/source-id": instance.source_id(),
+        COMPONENT_LABEL: COMPONENT,
+        TENANT_LABEL: tenant.to_string(),
+        CONNECTOR_LABEL: instance.connector(),
+        SOURCE_ID_LABEL: instance.source_id(),
     });
     if let Some(controller) = controller {
         labels[CONTROLLER] = json!(controller);

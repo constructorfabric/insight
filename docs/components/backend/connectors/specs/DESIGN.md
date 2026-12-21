@@ -610,10 +610,11 @@ comes from the session. An instance of another tenant answers 404. The full cont
   answers 415 to another media type. A merge patch cannot clear the display name or a required field.
 - **Revision.** The `ETag` is the quoted Secret `resourceVersion`. A change or a delete needs it in
   `If-Match`: 428 without it, 412 when it is stale.
-- **Reconcile run.** After a write, the service submits the Workflow
-  `reconcile-<key>-<request id>` of the `reconcile-instance` template under the sync action
-  semaphore. A failed submit still answers success, with state Pending, and the service logs a
-  warning. The reconcile loop then applies the change at its next tick.
+- **Reconcile run.** After a write, the service deletes the earlier reconcile Workflows of the
+  instance. Then it submits the Workflow `reconcile-<key>-<request id>` of the `reconcile-instance`
+  template. It waits up to 5 seconds for a slot of the sync action semaphore. A failed submit still
+  answers success, with state Pending, and the service logs a warning. The reconcile loop then
+  applies the change at its next tick.
 - **State.** An instance is Pending until health records it as configured. It is Failing when health
   says that its last sync failed, else Configured. The list also shows, read-only, the instances that
   health knows and that have no Secret.
