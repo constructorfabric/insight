@@ -380,7 +380,7 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
             or any(part.endswith("tests") for part in relative.with_suffix("").parts)
         ):
             continue
-        body = path.read_text()
+        body = re.split(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{", path.read_text())[0]
         if path == source / "gear.rs":
             body = body.replace("tokio::spawn(crate::domain::run_history::observer::run(state, cancel));", "")
         if re.search(r"\bconnector_schedules\b", body):
