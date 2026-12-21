@@ -391,13 +391,6 @@ impl StoreConfig {
         &self.database_url
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the MariaDB and ClickHouse migrations of #4596 and #4599 read it"
-        )
-    )]
     pub(crate) fn install_tenant(&self) -> Option<Uuid> {
         self.install_tenant
     }

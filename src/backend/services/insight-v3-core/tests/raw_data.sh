@@ -77,6 +77,7 @@ app_env=(
   "APP__gears__insight_v3_core__config__datasets_database=$datasets_database"
   "APP__gears__insight_v3_core__config__database_url=$database_url"
   "APP__gears__insight_v3_core__config__identity_url=$identity_url"
+  "APP__gears__insight_v3_core__config__tenant_id=${INTEGRATION_TESTS_TENANT_ID:-00000000-0000-4000-8000-000000000001}"
 )
 clickhouse_curl=(--fail --silent --show-error --connect-timeout 2 --max-time 10)
 

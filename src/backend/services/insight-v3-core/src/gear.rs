@@ -458,11 +458,7 @@ async fn migrate(config: crate::config::StoreConfig) -> anyhow::Result<()> {
     tracing::info!("datasets database migration complete");
 
     let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
-    crate::store::definitions::migration::name_the_first_migration(&db).await?;
-    <crate::store::definitions::migration::Migrator as sea_orm_migration::MigratorTrait>::up(
-        &db, None,
-    )
-    .await?;
+    crate::store::definitions::migration::migrate(&db, config.install_tenant()).await?;
     tracing::info!("definitions migration complete");
 
     Ok(())

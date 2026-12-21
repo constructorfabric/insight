@@ -10,7 +10,6 @@ use crate::domain::alerts::{Outcome, UnknownReason};
 
 type R = Result<(), Box<dyn Error>>;
 
-const URL_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
 const UNBOUNDED: u64 = u64::MAX;
 
 #[test]
@@ -212,24 +211,8 @@ mod memory {
     }
 }
 
-/// The tests share one database and run at once, and the ledger takes one
-/// writer, so the migrations are applied once per process.
-static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-
 async fn store() -> Option<MariaAlerts> {
-    let url = std::env::var(URL_VAR).ok().filter(|url| !url.is_empty())?;
-    let db = sea_orm::Database::connect(url)
-        .await
-        .unwrap_or_else(|error| panic!("{URL_VAR} must be reachable: {error}"));
-    MIGRATED
-        .get_or_init(|| async {
-            <crate::store::definitions::migration::Migrator as sea_orm_migration::MigratorTrait>::up(
-                &db, None,
-            )
-            .await
-            .unwrap_or_else(|error| panic!("the migrations must apply: {error}"));
-        })
-        .await;
+    let db = crate::live_mariadb::database_or_skip().await?;
 
     Some(MariaAlerts::new(db, 3))
 }

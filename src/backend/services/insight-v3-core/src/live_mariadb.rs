@@ -1,9 +1,11 @@
 use uuid::Uuid;
 
 use crate::store::definitions::MariaDefinitions;
-use crate::store::definitions::migration::{Migrator, name_the_first_migration};
+use crate::store::definitions::migration::migrate;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
+
+pub(crate) const INSTALL_TENANT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
 
 static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
@@ -16,8 +18,6 @@ async fn connect(url: &str) -> sea_orm::DatabaseConnection {
 }
 
 pub(crate) async fn store_or_skip() -> Option<MariaDefinitions> {
-    use sea_orm_migration::MigratorTrait as _;
-
     let url = std::env::var(URL_VAR).unwrap_or_default();
     if url.is_empty() {
         eprintln!("skipping: {URL_VAR} not set");
@@ -29,13 +29,12 @@ pub(crate) async fn store_or_skip() -> Option<MariaDefinitions> {
     MIGRATED
         .get_or_init(|| async {
             let db = connect(&url).await;
-            name_the_first_migration(&db)
-                .await
-                .unwrap_or_else(|error| panic!("the ledger must be readable: {error}"));
             for _ in 0..2 {
-                Migrator::up(&db, None).await.unwrap_or_else(|error| {
-                    panic!("the migrations must apply twice over: {error}")
-                });
+                migrate(&db, Some(INSTALL_TENANT))
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("the migrations must apply twice over: {error}")
+                    });
             }
         })
         .await;
