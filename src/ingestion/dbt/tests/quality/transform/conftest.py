@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+DBT_TESTS = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(DBT_TESTS))
 
-from two_tenants import Warehouse, open_warehouse
+from two_tenants import Warehouse, open_warehouse  # noqa: E402
 
 CONNECTORS = ("compass", "allure", "sonarqube")
 

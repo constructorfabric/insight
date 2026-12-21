@@ -1,0 +1,2 @@
+extend = "../../../../../../ruff.toml"
+lint.extend-select = ["E402"]
