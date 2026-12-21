@@ -7,10 +7,7 @@
 
 -- Identity-resolution match rate, measured over ACTIVITY (source rows), not
 -- over aliases: one row per tenant and source with how much of its recorded work resolves
--- to a canonical person. This is the measuring device for the "match rate is
--- reported" outcome of the identity epic and the prioritization signal for
--- resolution-quality work — a source with a low rate is where identity is
--- missing that source's emails or account bindings.
+-- to a canonical person.
 --
 -- Left-joins the same `person_map` the runtime joins, and stays a view, so the
 -- rate describes what a dashboard shows now rather than what a build stamped.

@@ -27,7 +27,6 @@ Warehouse = rig.Warehouse
 DBT_DIR = rig.DBT_DIR
 TIMEOUT_S = rig.TIMEOUT_S
 
-#: The canonical tenant a Bronze row must carry (bronze_tenant()).
 TENANT = "22222222-2222-4222-8222-222222222222"
 
 warehouse = rig.warehouse

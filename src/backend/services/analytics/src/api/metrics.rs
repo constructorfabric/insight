@@ -357,25 +357,7 @@ mod probe_live_tests {
     use uuid::Uuid;
 
     use super::probe_observation_sql;
-
-    const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
-
-    fn client_or_skip() -> Option<insight_clickhouse::Client> {
-        let url = std::env::var(URL_VAR).unwrap_or_default();
-        if url.is_empty() {
-            eprintln!("skipping: {URL_VAR} not set");
-            return None;
-        }
-        let mut config = insight_clickhouse::Config::new(url, "default");
-        if let (Ok(user), Ok(password)) = (
-            std::env::var("INTEGRATION_TESTS_CLICKHOUSE_USER"),
-            std::env::var("INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"),
-        ) && !user.is_empty()
-        {
-            config = config.with_auth(user, password);
-        }
-        Some(insight_clickhouse::Client::new(config))
-    }
+    use crate::live_clickhouse::client_or_skip;
 
     const PROBE_TENANT: Uuid = Uuid::from_u128(0x2337);
 

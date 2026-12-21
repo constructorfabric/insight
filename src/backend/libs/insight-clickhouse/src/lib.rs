@@ -233,16 +233,24 @@ impl Client {
             (true, false) => Err(Error::Topology(format!(
                 "clickhouse_cluster_mode is on, but database `{database}` has engine `{engine}`; \
                  every table created in it would reach one replica only.\n  \
-                 Turning the flag on does not convert it: convert the database first \
-                 (docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md, \
-                 convert-database-to-cluster.sh), then restart."
+                 Turning the flag on does not convert it. On the node that holds it: \
+                 RENAME DATABASE {database} TO standalone_{database}; \
+                 CREATE DATABASE {database} ON CLUSTER with the Replicated engine; \
+                 create each table with the Replicated engine; \
+                 INSERT ... SELECT (FINAL for a Replacing engine); \
+                 create the views in dependency order; \
+                 compare the row counts and drop standalone_{database}. Then restart."
             ))),
             (false, true) => Err(Error::Topology(format!(
                 "database `{database}` is Replicated, but clickhouse_cluster_mode is off; \
                  this service would emit standalone engines into it.\n  \
-                 Turn clickhouse.clusterMode back on (with clickhouse.clusterName), or convert \
-                 the database back to a plain one first \
-                 (docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md, \"Rollback\")."
+                 Turn clickhouse.clusterMode back on (with clickhouse.clusterName), or, on one node: \
+                 CREATE DATABASE standalone_{database} with the Atomic engine; \
+                 create each table with the plain engine; \
+                 INSERT ... SELECT (FINAL for a Replacing engine); \
+                 create the views in dependency order; \
+                 compare the row counts, DROP DATABASE {database} ON CLUSTER, \
+                 and RENAME DATABASE standalone_{database} TO {database}. Then restart."
             ))),
         }
     }

@@ -10,9 +10,9 @@ name: Warm upgrade
 # reading a newly added silver/staging column fails with UNKNOWN_IDENTIFIER
 # unless the change ships a guarded heal: the "Warehouse contract changes"
 # rule in AGENTS.md, enforced here instead of in the field.
-# Since #3561 nothing builds gold at deploy time, so the failure lands on the
+# Nothing builds gold at deploy time, so the failure lands on the
 # first connector sync after the upgrade — later, and on the pipeline rather
-# than on helm, which is why this lane matters more, not less.
+# than on helm.
 #
 # The simulation runs the base commit's own deploy first, lets its connectors
 # create their bronze through destination-clickhouse and plays its last sync
@@ -78,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
           # The sim replays the base commit's tree as the installed release,
           # so that commit's objects must be present.
           fetch-depth: 0

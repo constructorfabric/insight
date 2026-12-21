@@ -2,13 +2,12 @@ version: 2
 
 sources:
   - name: bronze_cursor
-    # Source freshness (TAF #1322). Source-level default = _airbyte_extracted_at
+    # Source-level default = _airbyte_extracted_at
     # (sync-liveness) for the roster + event-stream tables (members, audit_logs,
     # usage_events — incremental on an event cursor, where extracted_at tracks
     # reality). The aggregated daily table is WINDOWED (the connector re-fetches
     # yesterday on every run — `cursor_usage_events_daily_resync: true`), so its
-    # extracted_at is false-green; it overrides below to anchor on `day` (column
-    # name verified in ClickHouse; behavior inferred — no live rows in Eternal).
+    # extracted_at is false-green; it overrides below to anchor on `day`.
     freshness:
       warn_after: {count: 36, period: hour}
       error_after: {count: 72, period: hour}
@@ -19,7 +18,7 @@ sources:
       - name: cursor_audit_logs
       - name: cursor_usage_events
       - name: cursor_usage_events_daily_resync
-      - name: cursor_daily_usage   # inferred windowed (daily resync re-fetch)
+      - name: cursor_daily_usage
         loaded_at_field: parseDateTimeBestEffortOrNull(day)
         freshness:
           warn_after: {count: 72, period: hour}

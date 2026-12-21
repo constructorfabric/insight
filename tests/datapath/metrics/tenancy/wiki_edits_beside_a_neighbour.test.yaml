@@ -1,0 +1,18 @@
+spec_version: 1
+description: >
+  Metrics: wiki.edits and wiki.pages_edited with a second tenant in the same
+  warehouse.
+
+  This tenant: erin saves page-erin once on 2026-05-06, revision erin-1. The
+  neighbour (wiki/wiki_edits under another tenant) carries the same addresses,
+  the same wiki source, the same page and the same revision keys, with erin at
+  five hourly saves and four more people.
+
+  Erin has one edit session on one page, and is the only member of her
+  department here.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/erin
+  bronze_outline.wiki_page_versions:
+    - { $ref: ../templates/wiki_page_versions.yaml#/templates/revision, unique_key: erin-1, page_id: page-erin, revision_id: erin-1, author_id: erin, author_email: erin@example.com, created_at: "2026-05-06T08:00:00Z" }

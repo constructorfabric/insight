@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# argo.sh — Argo CronWorkflow + Workflow CRUD helpers.
-# Sourceable; NO top-level CLI.
-#
-# Public surface:
-#   argo_instance_key                    CONNECTOR TENANT SOURCE_ID
-#   argo_cron_workflow_name              CONNECTOR TENANT SOURCE_ID
-#   argo_assert_distinct_cron_names      CONNECTOR TENANT SOURCE_ID...
-#   argo_render_cronworkflow CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
-#                            INSIGHT_SOURCE_ID DBT_SELECT SCHEDULE_ORIGIN
-#   argo_apply_cronworkflow  CONNECTOR CONNECTION_NAME SCHEDULE TENANT \
-#                            INSIGHT_SOURCE_ID DBT_SELECT SCHEDULE_ORIGIN
-#   argo_delete_cronworkflow CONNECTOR TENANT SOURCE_ID
-#   argo_submit_sync_trigger CONNECTOR CONNECTION_NAME TENANT \
-#                            INSIGHT_SOURCE_ID DBT_SELECT [BUMP_KIND]
-#   argo_resolve_connection_id_by_name CONNECTION_NAME
-#
 # Depends on: lib/env.sh (env_load), lib/airbyte.sh (ab_workspace_id,
 # ab_list_connections), python/render_cronworkflow.py,
 # python/render_sync_trigger.py, python/filter_connection_by_name.py.
@@ -35,6 +19,9 @@ ARGO_TPL_DIR="$( cd "${ARGO_SCRIPT_DIR}/../templates" && pwd )"
 ARGO_CRON_NAME_MAX_CHARS=52
 ARGO_INSTANCE_KEY_CHARS=20
 ARGO_LEGACY_TENANT_CHARS=8
+ARGO_REVISION_LABEL="insight.cyberfabric.com/secret-revision"
+ARGO_MANAGED_BY_LABEL="insight.cyberfabric.com/managed-by"
+ARGO_MANAGED_BY_API="connectors-api"
 
 # INVARIANT: the connectors service computes the same key
 # (`connector_schedules/instance.rs`). Both copies read the vectors in
@@ -237,6 +224,32 @@ argo_cutover_generation() {
   fi
 }
 
+# argo_suspend_unapplied_settings <connector> <tenant> <source_id>
+# Marks settings_unapplied and suspends each sync CronWorkflow of the instance,
+# under its current name and every earlier name. Does nothing without the
+# schedule database.
+argo_suspend_unapplied_settings() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" settings-unapplied --namespace "${INSIGHT_NAMESPACE}" \
+    --tenant "$2" --connector "$1" --source-id "$3"
+}
+
+# argo_lift_unapplied_settings <connector> <tenant> <source_id>
+# Leaves the CronWorkflow suspended: the next apply resumes it. Does nothing
+# without the schedule database.
+argo_lift_unapplied_settings() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" settings-applied --connector "$1" --source-id "$3"
+}
+
+# argo_unapplied_instances
+# Prints `<connector>\t<source_id>` for each instance of INSIGHT_TENANT_ID
+# with the settings_unapplied mark. Prints nothing without the schedule database.
+argo_unapplied_instances() {
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  python3 "${ARGO_PY_DIR}/connector_suspension.py" unapplied
+}
+
 argo_apply_cronworkflow() {
   local schedule_origin="${7:?schedule origin must be supplied as argument 7 (api, annotation, descriptor or default)}"
   local connector="$1" connection_name="$2" schedule="$3" tenant="$4"
@@ -342,7 +355,7 @@ argo_warn_foreign_tenant_cronworkflows() {
   fi
   while IFS=$'\t' read -r name other; do
     [[ -n "${name}" && "${tenants}" != *" ${other} "* ]] || continue
-    INSIGHT_TENANT_ID="${other}" log_line WARN "CronWorkflow ${name} has tenant '${other}', and no connector Secret names this tenant. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
+    INSIGHT_TENANT_ID="${other}" log_line WARN "CronWorkflow ${name} has tenant '${other}', and no connector Secret names this tenant. It continues to sync. This run does not change it; see README \"Tenants\"."
   done <<<"${listed}"
 }
 
@@ -371,6 +384,45 @@ argo_delete_instance_cronworkflow() {
   _argo_delete_cronworkflow_named "$tenant" "$(_argo_legacy_name_instance_label "$connector" "$tenant" "$source_id")" || rc=1
   _argo_delete_cronworkflow_named "$tenant" "${name}" || rc=1
   return "$rc"
+}
+
+# argo_applied_revision <connector> <tenant> <source_id>
+# Prints the Secret revision that the sync CronWorkflow of the instance carries.
+# Returns 1 when the instance has no CronWorkflow of <tenant>, 2 when the read
+# failed.
+argo_applied_revision() {
+  local connector="$1" tenant="$2" source_id="$3" name listed
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 2
+  listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found -o json)" \
+    || return 2
+  [[ -n "${listed}" ]] || return 1
+  printf '%s' "${listed}" | jq -er --arg tenant "$tenant" --arg label "${ARGO_REVISION_LABEL}" \
+    '.metadata.labels // {} | select(.["insight.cyberfabric.com/tenant"] == $tenant) | .[$label] // ""' \
+    || return 1
+}
+
+# argo_label_revision <connector> <tenant> <source_id> [revision [managed_by]]
+# Writes <revision> to the secret-revision label of the sync CronWorkflow of the
+# instance, and <managed_by> to its managed-by label. Removes the secret-revision
+# label when <revision> is empty.
+argo_label_revision() {
+  local connector="$1" tenant="$2" source_id="$3" revision="${4:-}" managed_by="${5:-}" name
+  name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
+  if [[ -n "${revision}" ]]; then
+    kubectl -n "${INSIGHT_NAMESPACE}" label --overwrite cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}=${revision}" \
+      ${managed_by:+"${ARGO_MANAGED_BY_LABEL}=${managed_by}"}
+  else
+    kubectl -n "${INSIGHT_NAMESPACE}" label cronworkflow.argoproj.io/"${name}" "${ARGO_REVISION_LABEL}-"
+  fi
+}
+
+# argo_list_api_instances
+# Prints `<tenant> <connector> <source_id>`, tab-separated, for each sync
+# CronWorkflow that the connectors API made.
+argo_list_api_instances() {
+  kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
+    -l "app.kubernetes.io/component=connector-sync,${ARGO_MANAGED_BY_LABEL}=${ARGO_MANAGED_BY_API}" \
+    -o jsonpath='{range .items[*]}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\t"}{.metadata.labels.insight\.cyberfabric\.com/connector}{"\t"}{.metadata.labels.insight\.cyberfabric\.com/source-id}{"\n"}{end}'
 }
 
 # Only the shapes that name no instance — for a connector with no source left to

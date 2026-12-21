@@ -62,17 +62,10 @@
       either figure. A credit is a vendor-internal unit and the price arrives on a
       contract, not on an endpoint.
 
-      ONE CURRENT CONFIGURATION, deliberately — no validity intervals and no rate
-      history. The reference implementation this mirrors carries both numbers as
-      plain settings and multiplies at read time, and dating only the price would
-      not buy a reproducible USD history while the rate beside it stays undated.
-      An operator-maintained temporal model that still cannot reproduce the figure
-      it exists for is cost without the benefit.
-
-      The consequence is stated rather than hidden: changing either number
-      restates every USD figure already reported, and changing the price restates
-      the native billed amount too. The credits themselves never move — they are
-      the measurement, and these two are the assumption applied to it.
+      Changing either number restates every USD figure already reported, and
+      changing the price restates the native billed amount too. The credits
+      themselves never move — they are the measurement, and these two are the
+      assumption applied to it.
 
       Empty is the correct initial state. With no row, gold reports no money at
       all — never a zero, which would read as "this cost nothing".

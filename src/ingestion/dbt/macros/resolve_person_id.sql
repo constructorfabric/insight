@@ -1,5 +1,5 @@
 {#-
-  THE resolve point of the metrics identity rework: collapses the raw
+  THE resolve point: collapses the raw
   `identity.identity_persons` observation log (see create_identity_persons /
   the service's persons-sync) into the CURRENT `email -> person_id` map, for
   gold observation models to LEFT JOIN:
@@ -20,13 +20,12 @@
   resolves to nobody — recycling an address costs resolution, never a wrong
   attribution.
 
-  Why not latest-email-wins (rule v1): operator corrections are recorded as
-  bindings — `value_type='id'` rows — so a merge or a detach left the email
-  map untouched and never reached the metrics. Reading the map through
-  bindings is what makes a correction re-attribute activity on the next build.
-  It also makes a shared value fail safe: an email carried by accounts of two
-  different people has two claimants and resolves to NOBODY, instead of the
-  latest observation silently awarding it to one of them.
+  Operator corrections are recorded as bindings — `value_type='id'` rows.
+  Reading the map through bindings is what makes a correction re-attribute
+  activity on the next build. It also makes a shared value fail safe: an email
+  carried by accounts of two different people has two claimants and resolves
+  to NOBODY, instead of the latest observation silently awarding it to one of
+  them.
 
   Accounts the source has deactivated still claim: closure means the account
   is gone from the source, not that its history stops belonging to the person.
@@ -36,17 +35,8 @@
   Scoped per tenant: both stores carry the canonical tenant, the map emits
   it, and every consumer joins on it alongside the email.
 
-  This macro is deliberately the ONLY place resolution semantics live.
-  Future smarts — per-source maps ("this email as seen by git sources"),
-  tenant scoping, as_of resolution off `created_at` — change this body and
-  every consuming model picks it up on the next build. Consumers must not
+  This macro is the ONLY place resolution semantics live. Consumers must not
   re-derive person_id any other way.
-
-  NOT YET account-first: gold facts carry an email, never the account that
-  produced it (`entity_id` is an email everywhere — see the evidence models),
-  so there is nothing to key an account-first lookup on. Propagating source
-  account ids through silver is its own piece of work; until then this map is
-  how corrections reach gold.
 
   NORMALIZATION CONTRACT: `lower(trimBoth(...))` on BOTH sides, enforced in
   the join itself — resolved_person_id_join() applies the same expression to
@@ -196,12 +186,6 @@
        AND account_map.insight_source_id = toUUID(UUIDNumToString(sipHash128(coalesce({{ rel }}.account_source_id, ''))))
        AND account_map.account_id = lower(trimBoth({{ rel }}.account_id))
 {% endmacro %}
-
-{#-
-  Companions for the models that join the map directly (the evidence wrappers
-  and the cohort relation): the join and the resolved-check read identically
-  across consumers, so grep finds one shape.
--#}
 
 {% macro resolved_person_id_join(rel) %}
     LEFT JOIN ({{ resolve_person_id() }}) AS identity_map

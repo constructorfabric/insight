@@ -88,7 +88,7 @@ impl Instance {
     pub(crate) fn workflow_name(&self, tenant: Tenant) -> Result<String, Error> {
         let connector = self.connector.as_str();
         let digest = Sha256::digest(format!("{tenant}/{connector}/{}", self.source_id.as_str()));
-        let key = format!("{digest:x}");
+        let key = hex::encode(digest);
         let name = format!("{connector}-{}-sync", &key[..INSTANCE_KEY_HEX_CHARS]);
         if name.len() > WORKFLOW_NAME_MAX_CHARS {
             return Err(Error::WorkflowName);

@@ -1,9 +1,12 @@
 use uuid::Uuid;
 
+use crate::issuers::IssuerSelector;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostBindingDenial {
     OtherHost,
     OtherTenant,
+    UnknownHost,
 }
 
 impl HostBindingDenial {
@@ -11,6 +14,7 @@ impl HostBindingDenial {
         match self {
             Self::OtherHost => "callback_on_other_host",
             Self::OtherTenant => "tenant_mismatch",
+            Self::UnknownHost => "unknown_host",
         }
     }
 }
@@ -37,6 +41,43 @@ pub(crate) fn check_tenant(
         Some(host_tenant) if host_tenant != token_tenant => Err(HostBindingDenial::OtherTenant),
         Some(_) | None => Ok(()),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostTenant {
+    AnyTenant,
+    Tenant(Uuid),
+    UnknownHost,
+}
+
+impl HostTenant {
+    // SAFETY: a single-issuer config has no host map, so every host is the install tenant's.
+    pub(crate) fn of(issuers: &IssuerSelector, request_host: &str) -> Self {
+        match issuers.for_host(request_host) {
+            None => Self::UnknownHost,
+            Some(client) => client.host_tenant().map_or(Self::AnyTenant, Self::Tenant),
+        }
+    }
+
+    pub(crate) fn admits(self, tenant: &str) -> Result<(), HostBindingDenial> {
+        match self {
+            Self::AnyTenant => Ok(()),
+            Self::UnknownHost => Err(HostBindingDenial::UnknownHost),
+            Self::Tenant(host_tenant) => match Uuid::parse_str(tenant) {
+                Ok(tenant) => check_tenant(Some(host_tenant), tenant),
+                Err(_) => Err(HostBindingDenial::OtherTenant),
+            },
+        }
+    }
+}
+
+// SAFETY: a session or token serves only the host of its own tenant.
+pub(crate) fn check_request_host(
+    issuers: &IssuerSelector,
+    request_host: &str,
+    tenant: &str,
+) -> Result<(), HostBindingDenial> {
+    HostTenant::of(issuers, request_host).admits(tenant)
 }
 
 #[cfg(test)]
@@ -93,6 +134,47 @@ mod tests {
                 expected,
                 "case: {case}"
             );
+        }
+    }
+
+    #[test]
+    fn a_request_host_admits_only_its_own_tenant() {
+        let tenant_a = Uuid::from_u128(0xa);
+        let tenant_b = Uuid::from_u128(0xb);
+        let cases = [
+            (
+                "host of A, tenant A",
+                HostTenant::Tenant(tenant_a),
+                tenant_a.to_string(),
+                Ok(()),
+            ),
+            (
+                "host of A, tenant B",
+                HostTenant::Tenant(tenant_a),
+                tenant_b.to_string(),
+                Err(HostBindingDenial::OtherTenant),
+            ),
+            (
+                "host of A, tenant not a UUID",
+                HostTenant::Tenant(tenant_a),
+                "acme".to_owned(),
+                Err(HostBindingDenial::OtherTenant),
+            ),
+            (
+                "unknown host",
+                HostTenant::UnknownHost,
+                tenant_a.to_string(),
+                Err(HostBindingDenial::UnknownHost),
+            ),
+            (
+                "single-issuer config",
+                HostTenant::AnyTenant,
+                tenant_b.to_string(),
+                Ok(()),
+            ),
+        ];
+        for (case, host_tenant, tenant, expected) in cases {
+            assert_eq!(host_tenant.admits(&tenant), expected, "case: {case}");
         }
     }
 }

@@ -1,5 +1,3 @@
--- Bronze → Silver step 1: Confluence pages → class_wiki_pages
---
 -- One row per (tenant, source, page). Dedupe by taking the latest extraction
 -- per unique_key via QUALIFY row_number() (ReplacingMergeTree parts may not
 -- yet be merged at read time).
@@ -10,10 +8,6 @@
 -- provisioned for the tenant, the JOIN is skipped at compile-time and
 -- author_email / last_editor_email fall back to NULL — Silver Step 2
 -- (Identity Resolution) maps author_id → person_id directly.
---
--- Scaling note: materialized as view with LEFT JOINs to spaces and users.
--- Fine for MVP (thousands of pages). Promote to materialized='table' or
--- 'incremental' once wiki_pages crosses ~100K rows per tenant.
 {{ config(
     materialized='view',
     schema='staging',

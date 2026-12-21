@@ -265,7 +265,6 @@ def test_by_external_id_never_resolves_by_email(
     )
 
 
-# ── POST /internal/persons/provision ────────────────────────────────────────
 # The login bootstrap's write half: same gate and same response shape as the
 # resolve above, but it MINTS when the journal has no binding yet. It exists
 # because the nightly persons-seed groups accounts by e-mail and skips one

@@ -14,7 +14,6 @@
 #     but every entry point checks BASH_SOURCE so re-sourcing doesn't trip
 #     callers that already enabled strict mode.
 #   - JSON payloads are passed via heredocs to avoid shell-quoting bugs.
-#   - All functions use lowercase names with the `ab_` prefix.
 #   - Sensitive values (token, secret config) MUST NOT be echoed.
 #
 # Required env (set by callers — main.sh / lib/env.sh):
@@ -48,7 +47,6 @@ _AIRBYTE_LIB_DIR="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )"
 _AIRBYTE_PY_DIR="$( cd "${_AIRBYTE_LIB_DIR}/../python" && pwd )"
 source "${_AIRBYTE_LIB_DIR}/destination-credentials.sh"
 
-# ---------------------------------------------------------------------------
 # ab_get_token — print bearer token to stdout.
 #
 # Resolution chain (priority order):
@@ -59,12 +57,10 @@ source "${_AIRBYTE_LIB_DIR}/destination-credentials.sh"
 #      reconcile-rbac.yaml), POST to /api/v1/applications/token, parse
 #      access_token from JSON response, cache to file (mode 600).
 #
-# This is the single source of truth for "give me a valid Airbyte token".
 # The token returned by Airbyte's applications/token endpoint carries the
 # role/permission claims required for write operations on
 # connector_builder_projects/* (Airbyte 1.8.5+) — a self-minted JWT does
 # not. Sensitive values are never logged or echoed in error paths.
-# ---------------------------------------------------------------------------
 ab_get_token() {
   if [[ -n "${AIRBYTE_TOKEN:-}" ]]; then
     printf '%s' "${AIRBYTE_TOKEN}"
@@ -78,7 +74,6 @@ ab_get_token() {
   local id_key="${AIRBYTE_CLIENT_ID_KEY:-instance-admin-client-id}"  # RULE-DEFAULTS-OK: .data keys fixed by Airbyte Helm chart
   local secret_key="${AIRBYTE_CLIENT_SECRET_KEY:-instance-admin-client-secret}"  # RULE-DEFAULTS-OK: .data keys fixed by Airbyte Helm chart
 
-  # Cache hit — token still fresh enough.
   if [[ -r "$cache" ]]; then
     local mtime now age
     # GNU stat (Linux) uses -c %Y; BSD/macOS uses -f %m. Prefer GNU because
@@ -95,7 +90,6 @@ ab_get_token() {
     fi
   fi
 
-  # Cache miss — fetch a fresh OAuth2 client_credentials token.
   # RBAC: reconcile-rbac.yaml grants `secrets get/list/watch` on the namespace;
   # locally the user's kubeconfig provides the same.
   local secret_json client_id client_secret
@@ -126,7 +120,6 @@ ab_get_token() {
     return 1
   fi
 
-  # Atomic write: tmp file in same dir, then mv. Mode 600 throughout.
   # NOTE: a `trap RETURN` from a sourced library would clobber the
   # caller's RETURN trap and keep firing on every later function return.
   # Use explicit cleanup at every return path instead.
@@ -162,6 +155,7 @@ ab__curl() {
   local body="${3:-}"
   local write_out="${4:-}"
   local token="${5:-}"
+  local max_time_secs="${6:-}"
   if [[ -z "${token}" ]]; then
     token="$(ab__token_for_request)" || return 1
   fi
@@ -171,6 +165,7 @@ ab__curl() {
   else
     set -- --fail-with-body
   fi
+  [[ -z "${max_time_secs}" ]] || set -- "$@" --max-time "${max_time_secs}"
   if [[ -n "${body}" ]]; then
     printf '%s' "${body}" \
       | curl --silent --show-error "$@" \
@@ -191,7 +186,8 @@ ab__curl() {
 ab__destination_write() {
   local operation="$1" destination="$2" body="$3" token response="" status transfer=0
   if token="$(ab__token_for_request)"; then
-    response="$(ab__curl POST "/api/v1/destinations/${operation}" "${body}" $'\n%{http_code}' "${token}")" || transfer=$?
+    response="$(ab__curl POST "/api/v1/destinations/${operation}" "${body}" $'\n%{http_code}' "${token}" \
+      "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || transfer=$?
   fi
 
   status="${response##*$'\n'}"
@@ -205,18 +201,74 @@ ab__destination_write() {
     return 0
   fi
 
-  printf '%s\0%s\0%s' "${body}" "${token}" "${response}" \
+  printf '%s\0%s' "${token}" "${response}" \
     | python3 "${_AIRBYTE_PY_DIR}/destination_write_error.py" "${operation}" "${destination}" "${status}" >&2
   return 1
 }
 
-# ---------------------------------------------------------------------------
-# ab_workspace_id — return the single workspace id; assert exactly one.
-# ---------------------------------------------------------------------------
+# Prints the answer of POST /api/v1/source_definition_specifications/get. A run
+# reads the spec of a definition once and keeps it in its temporary directory.
+# Logs an ERROR and returns 1 when the read fails.
+AB_SPEC_TIMEOUT_SECS=30
+ab_source_definition_spec() {
+  local workspace_id="$1" definition_id="$2" spec cached=""
+  if [[ -n "${_AB_DESTINATION_WRITES:-}" && "${definition_id}" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    cached="${_AB_DESTINATION_WRITES}/spec.${definition_id}"
+    [[ ! -f "${cached}" ]] || { cat "${cached}"; return 0; }
+  fi
+  if spec="$(ab__curl POST /api/v1/source_definition_specifications/get \
+      "$(printf '{"sourceDefinitionId":"%s","workspaceId":"%s"}' "${definition_id}" "${workspace_id}")" \
+      "" "" "${AB_SPEC_TIMEOUT_SECS}")"; then
+    [[ -z "${cached}" ]] || printf '%s' "${spec}" > "${cached}" || rm -f "${cached}"
+    printf '%s' "${spec}"
+    return 0
+  fi
+  _log_json ERROR "" "The spec read of the source definition failed. The run records no result, and the next tick reads it again." \
+    "$(jq -cn --arg definition_id "${definition_id}" '{definition_id: $definition_id}')" >&2
+  return 1
+}
+
+# The call creates no source and answers when the check pod ends. Prints the
+# verdict of python/instance_result.py:
+# `passed`, or `failed<TAB><reason>`. A 4xx answer is a failed check with the
+# fixed reason. Returns 1 without a verdict when Airbyte gives no answer or
+# another status than 200.
+AB_CHECK_TIMEOUT_SECS=300
+ab_check_source() {
+  local workspace_id="$1" definition_id="$2" config_file="$3" spec_file="$4"
+  local body response status transfer=0 timed_out=() fields
+  body="$(python3 -c 'import json, sys
+print(json.dumps({"workspaceId": sys.argv[1], "sourceDefinitionId": sys.argv[2],
+                  "connectionConfiguration": json.load(open(sys.argv[3]))}))' \
+    "${workspace_id}" "${definition_id}" "${config_file}")" || return 1
+  response="$(ab__curl POST /api/v1/scheduler/sources/check_connection "${body}" \
+    $'\n%{http_code}' "" "${AB_CHECK_TIMEOUT_SECS}")" || transfer=$?
+  status="${response##*$'\n'}"
+  response="${response%$'\n'*}"
+  [[ "${status}" =~ ^[0-9]{3}$ ]] || status=0
+  # curl exits 28 when --max-time ends the call.
+  [[ "${transfer}" -ne 28 ]] || timed_out=(--timed-out)
+  fields="$(jq -cn --arg definition_id "${definition_id}" --argjson http_status "$((10#${status}))" \
+    '{definition_id: $definition_id, http_status: $http_status}')"
+  # SAFETY: 401, 403, 408 and 429 are faults of the call, not of the settings of the admin.
+  if [[ "${transfer}" -ne 28 && "${status}" == 4[0-9][0-9] && ! "${status}" =~ ^(401|403|408|429)$ ]]; then
+    _log_json WARN "" "Airbyte refused the connection check call. The run records a failed check." "${fields}" >&2
+    printf 'failed\tThe connection check failed.\n'
+    return 0
+  fi
+  if [[ "${transfer}" -ne 28 && "${status}" != 200 ]]; then
+    _log_json ERROR "" "The connection check call to Airbyte failed. The run records no result, and the next tick checks again." \
+      "${fields}" >&2
+    return 1
+  fi
+  printf '%s' "${response}" | python3 "${_AIRBYTE_PY_DIR}/instance_result.py" verdict \
+    "${timed_out[@]}" --config-file "${config_file}" --spec-file "${spec_file}"
+}
+
 ab_workspace_id() {
   local resp
   resp="$(ab__curl POST /api/v1/workspaces/list_by_organization_id \
-    '{"organizationId":"00000000-0000-0000-0000-000000000000"}')"
+    '{"organizationId":"00000000-0000-0000-0000-000000000000"}' "" "" "${1:-}")"
   printf '%s' "${resp}" | python3 -c '
 import sys, json
 ws = json.load(sys.stdin).get("workspaces", [])
@@ -227,10 +279,6 @@ print(ws[0]["workspaceId"])
 '
 }
 
-# ---------------------------------------------------------------------------
-# ab_list_definitions <workspace_id>
-# Returns JSON array of source_definitions for the workspace.
-# ---------------------------------------------------------------------------
 ab_list_definitions() {
   local workspace_id="$1"
   local body
@@ -239,15 +287,9 @@ ab_list_definitions() {
     | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d.get("sourceDefinitions",[])))'
 }
 
-# ---------------------------------------------------------------------------
-# ab_create_custom_cdk_definition <workspace_id> <connector_name> \
-#                                 <docker_repo> <image_tag>
-# Per ADR-0016 (supersedes ADR-0011): registers a pre-built CDK image as a
-# custom source_definition. docker_repo + image_tag come verbatim from
-# descriptor.images.cdk.image (split via split_docker_image_ref.py). Prints
-# the new sourceDefinitionId on stdout.
-# Returns 1 if the API responds without a sourceDefinitionId.
-# ---------------------------------------------------------------------------
+# docker_repo + image_tag come verbatim from descriptor.images.cdk.image
+# (split via split_docker_image_ref.py). Prints the new sourceDefinitionId
+# on stdout. Returns 1 if the API responds without a sourceDefinitionId.
 ab_create_custom_cdk_definition() {
   local workspace_id="$1"
   local connector_name="$2"
@@ -266,10 +308,6 @@ ab_create_custom_cdk_definition() {
   printf '%s' "${def_id}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_get_definition <definition_id>
-# Returns single source_definition JSON.
-# ---------------------------------------------------------------------------
 ab_get_definition() {
   local definition_id="$1"
   local body
@@ -277,11 +315,8 @@ ab_get_definition() {
   ab__curl POST /api/v1/source_definitions/get "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_list_projects <workspace_id>
 # Returns JSON array of all builder projects in the workspace.
 # Each entry: { builderProjectId, name, activeDeclarativeManifest{...} }
-# ---------------------------------------------------------------------------
 ab_builder_list_projects() {
   local workspace_id="$1"
   local body
@@ -290,10 +325,7 @@ ab_builder_list_projects() {
     | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d.get("projects",[])))'
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_find_by_name <workspace_id> <connector_name>
 # Prints builderProjectId of the project whose `name` matches; empty if none.
-# ---------------------------------------------------------------------------
 ab_builder_find_by_name() {
   local workspace_id="$1"
   local connector_name="$2"
@@ -306,13 +338,10 @@ for p in json.load(sys.stdin):
 ' "${connector_name}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_find_by_definition <workspace_id> <definition_id>
 # Prints builderProjectId of the project whose top-level `sourceDefinitionId`
 # matches; empty if none. (Airbyte's connector_builder_projects/list returns
 # sourceDefinitionId on the project record itself, not nested under
 # activeDeclarativeManifest.)
-# ---------------------------------------------------------------------------
 ab_builder_find_by_definition() {
   local workspace_id="$1"
   local definition_id="$2"
@@ -325,10 +354,6 @@ for p in json.load(sys.stdin):
 ' "${definition_id}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_delete_project <workspace_id> <builder_project_id>
-# POST /api/v1/connector_builder_projects/delete.
-# ---------------------------------------------------------------------------
 ab_builder_delete_project() {
   local workspace_id="$1"
   local builder_project_id="$2"
@@ -337,11 +362,7 @@ ab_builder_delete_project() {
   ab__curl POST /api/v1/connector_builder_projects/delete "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_create_with_manifest <workspace_id> <connector_name> <manifest_yaml_path>
-# POST /api/v1/connector_builder_projects/create with the manifest as a
-# parsed object. Prints the new builderProjectId. Manifest is loaded by
-# python/load_connector_manifest.py to convert YAML -> JSON object.
+# Prints the new builderProjectId.
 #
 # The manifest reaches python on STDIN, never as an argument: Linux caps a
 # single argument at MAX_ARG_STRLEN (131072 bytes, kernel-fixed and not
@@ -350,7 +371,6 @@ ab_builder_delete_project() {
 # and the API answers the empty POST with a 500 that names nothing. macOS has
 # no per-argument cap, so the same call succeeds locally and fails only in the
 # toolbox. A pipe has no such limit.
-# ---------------------------------------------------------------------------
 ab_builder_create_with_manifest() {
   local workspace_id="$1"
   local connector_name="$2"
@@ -376,13 +396,9 @@ print(json.dumps({
     | python3 -c 'import sys,json;print(json.load(sys.stdin).get("builderProjectId",""))'
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_publish <workspace_id> <builder_project_id> <connector_name> \
-#                    <description> <manifest_yaml_path>
 # POST /api/v1/connector_builder_projects/publish — creates / updates the
 # active source_definition for the project. Prints the resulting
 # sourceDefinitionId.
-# ---------------------------------------------------------------------------
 ab_builder_publish() {
   local workspace_id="$1"
   local builder_project_id="$2"
@@ -428,9 +444,6 @@ print(json.dumps({
     | python3 -c 'import sys,json;print(json.load(sys.stdin).get("sourceDefinitionId",""))'
 }
 
-# ---------------------------------------------------------------------------
-# ab_builder_update_active_manifest <workspace_id> <source_definition_id> \
-#                                   <description> <manifest_yaml_path>
 # POST /api/v1/declarative_source_definitions/create_manifest. Adds a new
 # manifest version (current+1) for the given source_definition and sets it
 # active. The endpoint /connector_builder_projects/update_active_manifest
@@ -439,7 +452,6 @@ print(json.dumps({
 # Caller passes the source_definition_id (NOT the builder_project_id);
 # function reads the highest existing manifest version to compute the
 # next integer.
-# ---------------------------------------------------------------------------
 ab_builder_update_active_manifest() {
   local workspace_id="$1"
   local source_definition_id="$2"
@@ -504,14 +516,11 @@ print(json.dumps({
   ab__curl POST /api/v1/declarative_source_definitions/create_manifest "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_get_definition_description <definition_id>
 # Returns the active declarativeManifest.description (used as semantic
 # version) of a nocode source_definition. Empty if non-declarative or no
 # manifests exist. Airbyte 1.7+: this lives on
 # declarative_source_definitions/list_manifests, not on
 # source_definitions/get (which has no manifest field).
-# ---------------------------------------------------------------------------
 ab_get_definition_description() {
   local definition_id="$1"
   local workspace_id
@@ -529,10 +538,6 @@ for v in data.get("manifestVersions", []):
 '
 }
 
-# ---------------------------------------------------------------------------
-# ab_delete_source_definition <definition_id>
-# POST /api/v1/source_definitions/delete — used during orphan-recovery.
-# ---------------------------------------------------------------------------
 ab_delete_source_definition() {
   local definition_id="$1"
   local body
@@ -540,10 +545,6 @@ ab_delete_source_definition() {
   ab__curl POST /api/v1/source_definitions/delete "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_set_definition_image_tag <definition_id> <tag>
-# For CDK connectors: update dockerImageTag on the source definition.
-# ---------------------------------------------------------------------------
 ab_set_definition_image_tag() {
   local definition_id="$1"
   local tag="$2"
@@ -564,10 +565,6 @@ print(json.dumps({
   ab__curl POST /api/v1/source_definitions/update "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_list_sources <workspace_id>
-# Returns JSON array of sources.
-# ---------------------------------------------------------------------------
 ab_list_sources() {
   local workspace_id="$1"
   local body
@@ -576,11 +573,6 @@ ab_list_sources() {
     | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d.get("sources",[])))'
 }
 
-# ---------------------------------------------------------------------------
-# ab_create_source <workspace_id> <definition_id> <name> <config_json>
-# POST /api/v1/sources/create. config_json is a JSON object string.
-# Returns the created source JSON.
-# ---------------------------------------------------------------------------
 ab_create_source() {
   local workspace_id="$1"
   local definition_id="$2"
@@ -599,10 +591,6 @@ print(json.dumps({
   ab__curl POST /api/v1/sources/create "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_update_source <source_id> <config_json> [name]
-# POST /api/v1/sources/update — preserves source-id, idempotent.
-# ---------------------------------------------------------------------------
 ab_update_source() {
   local source_id="$1"
   local config_json="$2"
@@ -621,9 +609,6 @@ print(json.dumps(payload))
   ab__curl POST /api/v1/sources/update "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_delete_source <source_id>
-# ---------------------------------------------------------------------------
 ab_delete_source() {
   local source_id="$1"
   local body
@@ -631,12 +616,8 @@ ab_delete_source() {
   ab__curl POST /api/v1/sources/delete "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_delete_connection <connection_id>
 # POST /api/v1/connections/delete — removes a single connection (leaves its
-# source/destination intact). Used to prune duplicate connections created by
-# overlapping reconcile executions racing the same source's bootstrap.
-# ---------------------------------------------------------------------------
+# source/destination intact).
 ab_delete_connection() {
   local connection_id="$1"
   local body
@@ -644,11 +625,8 @@ ab_delete_connection() {
   ab__curl POST /api/v1/connections/delete "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_rename_connection <connection_id> <name>
 # POST /api/v1/connections/update with the name alone — every other field,
 # the sync state included, stays as it is.
-# ---------------------------------------------------------------------------
 ab_rename_connection() {
   local connection_id="$1" name="$2"
   local body
@@ -657,10 +635,6 @@ ab_rename_connection() {
   ab__curl POST /api/v1/connections/update "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_list_connections <workspace_id>
-# Returns JSON array of connections in workspace.
-# ---------------------------------------------------------------------------
 ab_list_connections() {
   local workspace_id="$1"
   local body
@@ -669,8 +643,6 @@ ab_list_connections() {
     | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d.get("connections",[])))'
 }
 
-# ---------------------------------------------------------------------------
-# ab_discover_schema <source_id> [disable_cache]
 # POST /api/v1/sources/discover_schema — returns the discovered catalog as
 # JSON. Used by reconcile to bootstrap a connection's syncCatalog when one
 # does not exist yet. The returned object has a `catalog` key with the
@@ -684,7 +656,6 @@ ab_list_connections() {
 # the new fields never reach the connection's sync_catalog. Callers that run
 # after a definition/image change (reconcile's republish + refresh paths)
 # MUST pass "true" to force a fresh discover. See ADR-0016.
-# ---------------------------------------------------------------------------
 ab_discover_schema() {
   local source_id="$1"
   local disable_cache="${2:-false}"
@@ -693,12 +664,6 @@ ab_discover_schema() {
   ab__curl POST /api/v1/sources/discover_schema "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_get_connection <connection_id>
-# POST /api/v1/connections/get — returns the full connection object.
-# Used by ab_update_connection_sync_catalog to fetch the existing body so
-# only sync_catalog is overwritten.
-# ---------------------------------------------------------------------------
 ab_get_connection() {
   local connection_id="$1"
   local body
@@ -706,9 +671,6 @@ ab_get_connection() {
   ab__curl POST /api/v1/connections/get "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_update_connection_sync_catalog <connection_id> <sync_catalog_json> \
-#                                    [source_catalog_id]
 # POST /api/v1/connections/update with the existing connection body but the
 # new sync_catalog merged in. Per ADR-0015: called on every republish to
 # pick up new streams/fields the connector advertises. State (per-stream
@@ -721,8 +683,7 @@ ab_get_connection() {
 # compares the connection's sourceCatalogId against the latest discovered
 # catalog id — carrying the stale id forward leaves the banner stuck on
 # every republish even though the syncCatalog itself is fresh. Empty keeps
-# the existing value (pre-fix behaviour).
-# ---------------------------------------------------------------------------
+# the existing value.
 ab_update_connection_sync_catalog() {
   local connection_id="$1"
   local sync_catalog_json="$2"
@@ -754,14 +715,9 @@ print(json.dumps(payload))
   ab__curl POST /api/v1/connections/update "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_destination_definition_by_name <name>
 # Looks up a built-in destination_definition by name (e.g. "Clickhouse",
 # "Postgres"). Echoes "<definitionId><TAB><dockerImageTag>", or nothing +
-# non-zero exit if not found. Reconcile uses this once at install time to find
-# the Clickhouse connector definition before creating the Bronze destination,
-# and to hold the version Airbyte carries to a minimum.
-# ---------------------------------------------------------------------------
+# non-zero exit if not found.
 ab_destination_definition_by_name() {
   local target="$1"
   local workspace_id
@@ -771,13 +727,8 @@ ab_destination_definition_by_name() {
     | python3 "${_AIRBYTE_PY_DIR}/select_destination_definition.py" "${target}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_destination_version <destination_id>
 # Echoes the dockerImageTag of the definition an existing destination runs on;
-# non-zero when Airbyte cannot describe the destination. Reconcile applies the
-# version floor through this when RECONCILE_DESTINATION_ID names the
-# destination instead of reconcile creating it.
-# ---------------------------------------------------------------------------
+# non-zero when Airbyte cannot describe the destination.
 ab_destination_version() {
   local destination_id="$1"
   local definition_id
@@ -790,27 +741,27 @@ ab_destination_version() {
     | python3 -c 'import sys, json; print(json.load(sys.stdin)["dockerImageTag"])'
 }
 
-# ---------------------------------------------------------------------------
-# ab_ensure_destination <name> <definition_id> <config_json>
 # Converges the destination named <name> on <config_json> and echoes its
 # destinationId: created when absent, updated through destinations/update
 # when its stored connectionConfiguration differs. Airbyte lists a secret as
 # "**********". A dedicated sync account uses the Secret revision to detect drift.
 # Other masked values are skipped. One decision line goes to stderr per call.
-# ---------------------------------------------------------------------------
+# Each call has a time limit, because the caller holds the shared lock of the
+# destination.
+AB_DESTINATION_CALL_TIMEOUT_SECS=60
 ab_ensure_destination() {
   local name="$1"
   local definition_id="$2"
   local config_json="$3"
   local workspace_id
-  workspace_id="$(ab_workspace_id)" || return 1
+  workspace_id="$(ab_workspace_id "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || return 1
 
   local list_resp found
   list_resp="$(ab__curl POST /api/v1/destinations/list \
-    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")")" || return 1
+    "$(printf '{"workspaceId":"%s"}' "${workspace_id}")" "" "" "${AB_DESTINATION_CALL_TIMEOUT_SECS}")" || return 1
   # "<destinationId>\t<drifted keys>" for the named destination, or nothing.
   found="$(printf '%s\0%s' "$config_json" "$list_resp" \
-    | python3 "${_AIRBYTE_PY_DIR}/destination_credentials.py" drift "${name}")" || return $?
+    | python3 "${_AIRBYTE_PY_DIR}/destination_credentials.py" drift "${name}")" || return 1
 
   local body resp dest_id
   if [[ -n "${found}" ]]; then
@@ -904,20 +855,15 @@ ab_converge_destination_credentials() {
   ab_destination_update_once "${id}" "${update}" true
 }
 
-# ---------------------------------------------------------------------------
-# ab_resolve_tags <workspace_id> <names_json>
 # names_json: JSON array of strings, e.g. '["insight","cfg-hash:abc"]'.
 # Resolves each name to an existing Tag in the workspace; for any name
 # not found, creates a new Tag (color is fixed; reconcile owns these
 # tags). Echoes a JSON array of Tag objects on stdout, suitable for
 # `connections/create.tags` and the PATCH body for tag updates.
-# ---------------------------------------------------------------------------
 ab_resolve_tags() {
   local workspace_id="$1"
   local names_json="$2"
   [[ -n "${names_json}" && "${names_json}" != "null" ]] || names_json='[]'
-  # Iterate names in shell so we reuse ab__curl's auth/token plumbing instead
-  # of duplicating it in python (avoids AIRBYTE_TOKEN_FILE assumption).
   local existing
   existing="$(ab__curl POST /api/v1/tags/list \
               "$(printf '{"workspaceId":"%s"}' "${workspace_id}")")"
@@ -928,7 +874,6 @@ ab_resolve_tags() {
   local out_json='[]'
   while IFS= read -r tag_name; do
     [[ -n "${tag_name}" ]] || continue
-    # Try existing first.
     local existing_tag
     existing_tag="$(printf '%s' "${existing}" | python3 -c '
 import sys, json
@@ -962,10 +907,6 @@ print(json.dumps(arr))
   printf '%s' "${out_json}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_create_connection <workspace_id> <source_id> <destination_id> <name> \
-#                      <schedule_json> <tags_json> [sync_catalog_json] \
-#                      [namespace_format] [source_catalog_id]
 # POST /api/v1/connections/create — private v1 schema requires Tag objects
 # on `tags`. tags_json is a JSON array of Tag objects (with tagId, name,
 # workspaceId, color). Use ab_resolve_tags to turn a string array of tag
@@ -989,7 +930,6 @@ print(json.dumps(arr))
 # same append-only insert path, it merely creates the table as
 # ReplacingMergeTree ORDER BY the primary key, so bronze dedups at the
 # engine level without any promotion step.
-# ---------------------------------------------------------------------------
 ab_create_connection() {
   local workspace_id="$1"
   local source_id="$2"
@@ -1042,11 +982,8 @@ print(json.dumps(payload))
   ab__curl POST /api/v1/connections/create "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_patch_connection_tags <connection_id> <tags_json>
 # PATCH /api/public/v1/connections/{id} — updates only the tags field.
 # tags_json: JSON array of Tag objects (use ab_resolve_tags upstream).
-# ---------------------------------------------------------------------------
 ab_patch_connection_tags() {
   local connection_id="$1"
   local tags_json="$2"
@@ -1059,11 +996,8 @@ print(json.dumps({"tags": json.loads(sys.argv[1])}))
   ab__curl PATCH "/api/public/v1/connections/${connection_id}" "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_get_state <connection_id>
 # POST /api/v1/state/get — returns connection's stored state blob (legacy
 # private API; public API does not yet expose state endpoints).
-# ---------------------------------------------------------------------------
 ab_get_state() {
   local connection_id="$1"
   local body
@@ -1071,15 +1005,12 @@ ab_get_state() {
   ab__curl POST /api/v1/state/get "${body}"
 }
 
-# ---------------------------------------------------------------------------
-# ab_create_or_update_state <connection_id> <state_json>
 # POST /api/v1/state/create_or_update — restores a state blob.
 # state_json: the FULL state object as returned by ab_get_state. The
 # endpoint requires a top-level envelope `{connectionId, connectionState}`
 # — injecting connectionId *inside* the state object instead leaves the
 # wrapper missing and the API either rejects the body or silently
 # restores empty state, breaking cursor preservation across recreate.
-# ---------------------------------------------------------------------------
 ab_create_or_update_state() {
   local connection_id="$1"
   local state_json="$2"

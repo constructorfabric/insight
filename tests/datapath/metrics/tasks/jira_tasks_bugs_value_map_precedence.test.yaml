@@ -62,8 +62,6 @@ bronze:
     - { $ref: ../templates/jira_task.yaml#/templates/jira_issue_type, source_key: "10013", unique_key: jira-type-10013, target_value: bug, display_name: Future Custom, valid_from: "2099-01-01 00:00:00.000" }
 
   config.field_value_defaults:
-    # Unmapped type ids are unclassified by decision, not by accident:
-    # `assert_task_field_value_defaults_exist` requires this row.
     - $ref: ../templates/jira_task.yaml#/templates/jira_issue_type_default_unknown
     - $ref: ../templates/jira_task.yaml#/templates/jira_resolution_default_unknown
 

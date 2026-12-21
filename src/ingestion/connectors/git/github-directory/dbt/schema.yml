@@ -15,7 +15,6 @@ sources:
 
 models:
 
-  # Profile / identity trio (mirrors youtrack + bamboohr): snapshot → fields_history → identity_inputs.
   - name: github_directory__org_members_snapshot
     description: "SCD2 snapshot of the GitHub organization roster (appends a version on tracked-field change). Feeds the fields-history / identity-inputs chain."
     columns:

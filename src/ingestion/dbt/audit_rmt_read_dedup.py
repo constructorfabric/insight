@@ -54,7 +54,6 @@ def strip(s):
 # destination creates it that way (append_dedup, primary key unique_key),
 # so every source() read of a bronze_* relation needs read-time dedup.
 
-# --- map model name -> is its materialized table RMT? (default yes unless config says otherwise) ---
 ALL = sorted([*Path().glob("connectors/**/*.sql"), *Path().glob("silver/**/*.sql")])
 
 
@@ -62,7 +61,7 @@ def model_name(path):
     return path.stem
 
 
-non_rmt = set()  # models whose engine is NOT replacing, or delete+insert (no read dedup needed)
+non_rmt = set()
 for f in ALL:
     t = strip(f.read_text())
     eng = re.search(r"engine\s*=\s*['\"]([^'\"]+)['\"]", t)
@@ -121,17 +120,16 @@ for f in ALL:
             is_rmt = target.startswith("bronze")
         else:
             target = m.group(2)
-            is_rmt = target not in non_rmt  # every dbt model is RMT unless delete+insert/non-RMT
+            is_rmt = target not in non_rmt
         if not is_rmt:
             continue
         sub = encl(txt, m.start())
         deduped = bool(DEDUP.search(sub)) if sub is not None else bool(TRAIL.match(txt[m.end() : m.end() + 40]))
         (ok if deduped else gaps).append((f, target, kind))
 
-# --- classify each model's write strategy (for the gold-view layer check) ---
 # dedup-on-write (delete+insert) or full rebuild (table) => readers need no FINAL.
 # incremental + append + RMT => readers MUST use FINAL.
-strategy = {}  # model name -> 'safe' | 'needs_final'
+strategy = {}
 for f in ALL:
     t = strip(f.read_text())
     mat = re.search(r"materialized\s*=\s*['\"]([^'\"]+)['\"]", t)
@@ -142,9 +140,8 @@ for f in ALL:
     elif strat and strat.group(1) in ("delete+insert", "insert_overwrite"):
         strategy[name] = "safe"
     else:
-        strategy[name] = "needs_final"  # incremental + append (or default) => RMT, needs FINAL on read
+        strategy[name] = "needs_final"
 
-# --- gold layer: raw CREATE VIEW migrations reading silver/staging by name ---
 # NOTE: migrations are immutable history — a later migration may DROP+recreate a
 # view, so an older file can flag a read that no longer exists in the live view.
 # Treat hits as "verify against the latest migration that (re)defines this view".
@@ -158,7 +155,7 @@ for f in gold_files:
     for m in goldread.finditer(txt):
         tbl = m.group(1)
         if strategy.get(tbl) != "needs_final":
-            continue  # delete+insert/table/view producer, or not a dbt model (e.g. a gold view) => safe
+            continue
         sub = encl(txt, m.start())
         deduped = bool(DEDUP.search(sub)) if sub is not None else bool(TRAIL.match(txt[m.end() : m.end() + 40]))
         if not deduped:

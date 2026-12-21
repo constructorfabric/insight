@@ -395,9 +395,7 @@ export const NotApplicablePillar: ListStory = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole("button", { name: /Delivery/ })).toHaveTextContent(
-      "n/a · no metric gives a score",
-    );
+    await expect(canvas.getByRole("button", { name: /Delivery/ })).toHaveTextContent("n/a · 1 metric");
   },
 };
 

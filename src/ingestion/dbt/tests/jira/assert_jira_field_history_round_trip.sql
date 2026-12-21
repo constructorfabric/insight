@@ -11,8 +11,6 @@
     }
 ) }}
 
--- The oracle this pipeline has never had.
---
 -- SEVERITY: warn. This test reports a condition of the SOURCE, not a fault of
 -- the pipeline, and the condition cannot be repaired from here. A failing gate
 -- that can never be made to pass stops being a signal and starts being noise
@@ -27,11 +25,7 @@
 --
 -- This is what validates the separator and shape rules of
 -- FIELD-HISTORY-IN-DBT.md §3.3 against a deployment's own data, on every run,
--- rather than against the catalogue this repository was written from. Both
--- defects the design replaces would have failed it: a labels-type field whose
--- events were discarded never reaches its current value, and a bracketed-id
--- field whose id is parsed as the literal `[a, b]` lands on a value the
--- snapshot does not contain.
+-- rather than against the catalogue this repository was written from.
 --
 -- Deliberately NOT compared:
 --

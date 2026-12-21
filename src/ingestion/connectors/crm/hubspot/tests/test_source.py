@@ -53,7 +53,6 @@ class FakeHubspotApi:
     def probe_association_scope(self):
         return self.association_reason
 
-    # streams() constructs streams around this instance
     def property_names(self, object_type):
         return ()
 
@@ -66,7 +65,6 @@ class FakeHubspotApi:
 
 @pytest.fixture
 def source(monkeypatch) -> SourceHubspot:
-    # Reset class-level knobs so tests don't leak into each other.
     FakeHubspotApi.check_reason = None
     FakeHubspotApi.properties_error = None
     FakeHubspotApi.association_reason = None
@@ -108,8 +106,6 @@ class TestCheckConnection:
         assert (ok, reason) == (False, "no assoc scope")
 
     def test_owners_only_skips_crm_probes(self, source, monkeypatch):
-        # An owners-only stream list has no properties endpoint and no
-        # associations — neither probe may run.
         FakeHubspotApi.properties_error = AssertionError("must not be called")
         FakeHubspotApi.association_reason = "must not be returned"
         monkeypatch.setattr(source, "_resolve_stream_list", lambda config: ["owners"])
@@ -171,7 +167,6 @@ class TestStreams:
         assert isinstance(streams["deal_pipelines"], PipelinesStream)
         assert isinstance(streams["property_definitions"], PropertyDefinitionsStream)
         assert isinstance(streams["deals_property_history"], PropertyHistoryStream)
-        # All streams share the configured scope.
         assert streams["deals"]._tenant_id == "T"
         assert streams["deals"]._source_id == "S"
         assert streams["deals"]._start_date == pendulum.datetime(2024, 1, 1, tz="UTC")
@@ -180,7 +175,6 @@ class TestStreams:
         names = source._resolve_stream_list(CONFIG)
         assert names[: len(CURATED_STREAMS)] == list(CURATED_STREAMS)
         assert "contacts_archived" in names
-        # meetings has archived_supported=False → no archived sibling.
         assert "engagements_meetings_archived" not in names
 
     @pytest.mark.parametrize(

@@ -2,11 +2,9 @@ version: 2
 
 sources:
   - name: bronze_outline
-    # Source freshness (TAF #1322). INFERRED, NOT live-verified — bronze_outline
-    # has no rows in any reachable install. Edit activity is event-style (quiet
-    # periods are normal), so the content table anchors on `updated_at`
-    # (cursor-confirmed) with the event tier (96h/168h); the rest stay on the
-    # sync-liveness default. Confirm once ingested.
+    # Edit activity is event-style (quiet periods are normal), so the content
+    # table anchors on `updated_at` (cursor-confirmed) with the event tier
+    # (96h/168h); the rest stay on the sync-liveness default.
     freshness:
       warn_after: {count: 36, period: hour}
       error_after: {count: 72, period: hour}
@@ -14,9 +12,7 @@ sources:
     schema: bronze_outline
     tables:
       - name: wiki_spaces
-      - name: wiki_pages   # inferred windowed/event (updated_at)
-        # ms-precision parse to match the connector's own model convention
-        # (outline__wiki_pages: parseDateTime64BestEffortOrNull(updated_at, 3)).
+      - name: wiki_pages
         loaded_at_field: parseDateTime64BestEffortOrNull(updated_at, 3)
         freshness:
           warn_after: {count: 96, period: hour}

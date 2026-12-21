@@ -655,6 +655,7 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /All profiles/ })).not.toBeInTheDocument();
   });
 
   it("lists the people identity returned and opens one score", async () => {
@@ -935,9 +936,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent(
-      "100% · 1 of 1 metrics give a score",
-    );
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("100% · 1 metric");
   });
 
   it("centres each band name under its range on the bar", () => {
@@ -1421,7 +1420,7 @@ describe("ScoringScreen", () => {
 
     expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 0.43 share · Median 0.2 share100% of pillar$/);
     expect(
-      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
+      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people in the role."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/team median/)).not.toBeInTheDocument();
   });
@@ -1480,7 +1479,7 @@ describe("ScoringScreen", () => {
     expect(within(rows[1]!).getByTestId("scoring-metric-weight")).toHaveTextContent("45.5% of pillar (was 25%)");
     expect(within(rows[2]!).getByTestId("scoring-metric-weight")).toHaveTextContent("45.5% of pillar (was 25%)");
     expect(within(rows[3]!).getByTestId("scoring-metric-weight")).toHaveTextContent("9.1% of pillar (was 5%)");
-    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("3 of 4 metrics give a score");
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("· 4 metrics");
   });
 
   it("rounds a share of 83.3 and 16.7 and drops a trailing zero", async () => {
@@ -1553,7 +1552,7 @@ describe("ScoringScreen", () => {
     mocks.detail = loaded(profile);
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("n/a · no metric gives a score");
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("n/a · 1 metric");
     expect(within(screen.getByRole("button", { name: /Flow/ })).getByTestId("scoring-pillar-dot")).toHaveClass(
       "bg-muted",
     );
@@ -1642,7 +1641,7 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Manager · No data")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open the Manager role profile. No data" })).toBeInTheDocument();
     expect(screen.getByText("What the score is made of.")).toBeInTheDocument();
-    expect(screen.queryByText(/scored people you can see/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/scored people in the role/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("scoring-total")).not.toBeInTheDocument();
   });
 

@@ -5,10 +5,6 @@
     tags=['jira', 'staging', 'silver:class_task_projects']
 ) }}
 
--- View, not table: bronze `jira_projects` is MergeTree (full_refresh + overwrite),
--- so the current state of bronze is the current state of staging — no incremental
--- accumulation needed. Silver `class_task_projects` is RMT(_version), reads via FINAL.
-
 -- INVARIANT: the destination adds `lead_account_id` to bronze on the connector's
 -- next sync; a build before that must still succeed, so the lead waits for it.
 {%- set project_columns = adapter.get_columns_in_relation(source('bronze_jira', 'jira_projects')) if execute else [] %}
@@ -30,7 +26,7 @@ SELECT
     p.project_type                              AS project_type,
     p.style                                     AS project_style,
     -- `p.archived` is `Nullable(Bool)` in bronze. `toString(true) = 'true'`, which
-    -- `toUInt8OrNull` cannot parse — the old expression silently produced 100% NULL.
+    -- `toUInt8OrNull` cannot parse.
     CAST(p.archived AS Nullable(UInt8))         AS archived,
     now64(3)                                    AS collected_at,
     toUnixTimestamp64Milli(now64(3))            AS _version

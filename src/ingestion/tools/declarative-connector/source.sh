@@ -3,18 +3,10 @@ set -euo pipefail
 
 # RULE-DEFAULTS-OK: every default below is for the local Docker-based test harness; this file is not used in production deploy.
 
-# ---------------------------------------------------------------------------
 # Local declarative-connector runner
 #
 # Runs Airbyte declarative manifest connectors in Docker without the full
 # Airbyte platform. Useful for rapid manifest development and validation.
-#
-# Usage:
-#   ./source.sh validate        <class>/<connector>
-#   ./source.sh validate-strict <class>/<connector>
-#   ./source.sh check           <class>/<connector> <tenant>
-#   ./source.sh discover        <class>/<connector> <tenant>
-#   ./source.sh read            <class>/<connector> <tenant>
 #
 # validate vs validate-strict:
 #   - `validate` passes if the CDK loader accepts the manifest at runtime. It is
@@ -23,17 +15,10 @@ set -euo pipefail
 #   - `validate-strict` runs the manifest through the Airbyte Builder JSON-schema
 #     validator (no `$ref` resolution). Use this before attempting to open the
 #     manifest in the Builder UI. Emits per-path error messages.
-#
-# Example:
-#   $0 validate        collaboration/m365
-#   $0 validate-strict task-tracking/jira
-#   $0 check           collaboration/m365 example-tenant
-# ---------------------------------------------------------------------------
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONNECTORS_DIR="${SCRIPT_DIR}/../../connectors"
 
-# Load global overrides (image tags, etc.) if present
 GLOBAL_ENV_FILE="${SCRIPT_DIR}/.env.local"
 if [[ -f "${GLOBAL_ENV_FILE}" ]]; then
   set -a; source "${GLOBAL_ENV_FILE}"; set +a
@@ -76,7 +61,6 @@ Examples:
 EOF
 }
 
-# --- Argument parsing ---
 command="${1:-}"
 connector="${2:-}"
 
@@ -89,10 +73,8 @@ connector_dir="${CONNECTORS_DIR}/${connector}"
 manifest_path="${connector_dir}/connector.yaml"
 CONNECTIONS_DIR="${SCRIPT_DIR}/../../connections"
 
-# Extract connector short name (last path component)
 connector_name="$(basename "${connector}")"
 
-# --- Validate inputs ---
 if [[ ! -d "${connector_dir}" ]]; then
   echo "ERROR: Connector directory not found: ${connector_dir}" >&2
   echo "Available connectors:" >&2
@@ -106,14 +88,11 @@ if [[ ! -f "${manifest_path}" ]]; then
   exit 1
 fi
 
-# --- Load credentials from K8s Secret file + tenant yaml (skip for validate modes) ---
 if [[ "${command}" != "validate" && "${command}" != "validate-strict" ]]; then
   tenant="${3:-}"
   SECRETS_DIR="${SCRIPT_DIR}/../../secrets/connectors"
 
-  # Find tenant config (for tenant_id)
   if [[ -z "${tenant}" ]]; then
-    # Auto-detect: use first tenant yaml
     for f in "${CONNECTIONS_DIR}"/*.yaml; do
       [[ -f "$f" ]] || continue
       [[ "$(basename "$f")" == *.example ]] && continue
@@ -135,7 +114,6 @@ if [[ "${command}" != "validate" && "${command}" != "validate-strict" ]]; then
   fi
   tenant_id=$(yq -r '.tenant_id' "${tenant_file}")
 
-  # Build AIRBYTE_CONFIG JSON from K8s Secret file (secrets/connectors/<name>.yaml)
   secret_file="${SECRETS_DIR}/${connector_name}.yaml"
   if [[ ! -f "${secret_file}" ]]; then
     echo "ERROR: Secret file not found: ${secret_file}" >&2
@@ -173,7 +151,6 @@ print(json.dumps(data))
   fi
 fi
 
-# --- Build wrapper image if missing ---
 if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
   echo "Building connector image (${IMAGE})..." >&2
   build_args=(--build-arg "AIRBYTE_COMMAND=${COMMAND_NAME}")
@@ -188,7 +165,6 @@ if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
     "${SCRIPT_DIR}" >/dev/null
 fi
 
-# --- Execute command ---
 case "${command}" in
   validate)
     shift 2
@@ -220,10 +196,6 @@ case "${command}" in
 
   validate-strict)
     # Run the exact jsonschema check the Builder UI performs (no $ref resolution).
-    # Logic lives in validate_strict.py (per the no-inline-Python rule in
-    # .cf-studio/config/rules/code-conventions.md §"No inline scripts"); this case
-    # just mounts the script + the connector dir and invokes it inside the
-    # container which ships airbyte_cdk + pyyaml + jsonschema.
     docker run --rm \
       --entrypoint=/bin/sh \
       -v "${connector_dir}:/input:ro" \
@@ -233,7 +205,7 @@ case "${command}" in
 
   check|discover)
     shift 2
-    [[ -n "${tenant:-}" ]] && shift  # remove tenant arg
+    [[ -n "${tenant:-}" ]] && shift
     docker run --rm \
       -e "AIRBYTE_CONFIG=${AIRBYTE_CONFIG}" \
       -e "AIRBYTE_COMMAND=${COMMAND_NAME}" \
@@ -255,7 +227,6 @@ case "${command}" in
       exit 1
     fi
 
-    # Create empty state if missing (first run)
     if [[ ! -f "${state_path}" ]]; then
       echo '[]' > "${state_path}"
       echo "INFO: Created empty state file: ${state_path}" >&2

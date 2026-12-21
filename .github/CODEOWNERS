@@ -1,3 +1,2 @@
-# TEMPORARY: user list replaces the constructorfabric teams while hello1101n/insight hosts development.
-* @cyberantonz @mitasovr @ktursunov @aleksdotbar @hello1101n
-.github/CODEOWNERS @hello1101n
+.github/CODEOWNERS @constructorfabric/admins
+* @constructorfabric/insight-maintainers

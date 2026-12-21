@@ -1,0 +1,17 @@
+{{- if .Values.ingestion.templates.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: reconcile-instance
+  labels:
+    {{- include "insight.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reconcile-instance
+spec:
+  {{- include "insight.reconcileWorkflowSpec" (dict "root" . "args" (list "--tenant" "{{workflow.parameters.tenant}}" "--connector" "{{workflow.parameters.connector}}" "--source-id" "{{workflow.parameters.source_id}}")) | nindent 2 }}
+  activeDeadlineSeconds: 600
+  arguments:
+    parameters:
+      - name: tenant
+      - name: connector
+      - name: source_id
+{{- end }}

@@ -76,6 +76,7 @@ REBUILDABLE_APPEND_MODELS = frozenset(
         "outline__identity_inputs",
         "seed_identity_inputs_from_cursor",
         "slack__identity_inputs",
+        "youtrack__identity_inputs",
         "zoom__guest_identity_inputs",
         "zoom__identity_inputs",
         "zoom__meeting_sessions",

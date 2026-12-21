@@ -37,7 +37,6 @@ except ImportError:
             if not raw.strip() or raw.lstrip().startswith("#"): continue
             indent = len(raw) - len(raw.lstrip())
             line = raw.strip()
-            # pop stack to current indent
             while stack and stack[-1][0] > indent:
                 stack.pop(); list_target = None
             cur = stack[-1][1]
@@ -49,7 +48,6 @@ except ImportError:
                 k, _, v = line.partition(":")
                 k = k.strip(); v = v.strip()
                 if v == "":
-                    # nested object or list
                     cur[k] = {}
                     stack.append((indent + 2, cur[k]))
                     list_target = None

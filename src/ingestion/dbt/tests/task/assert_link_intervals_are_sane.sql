@@ -16,9 +16,7 @@
 -- Three shapes, and the second is why this test exists. ClickHouse answers an
 -- ASOF LEFT JOIN that matched nothing with the column TYPE'S DEFAULT rather
 -- than NULL, so a link that was never removed reads as removed at the epoch —
--- a date, which every range query believes. The same failure has already been
--- shipped twice in this repository under a different aggregate, so it is
--- guarded here rather than reasoned about.
+-- a date, which every range query believes.
 --
 --   1. `valid_to` at or before `valid_from` — the link ended before it began.
 --   2. `valid_to` at the epoch — the unmatched-join default leaking through.

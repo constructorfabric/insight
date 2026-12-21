@@ -330,6 +330,8 @@ Use a replicated user directory to apply them once.
 Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllReplicas`.
 Before dbt exchanges a rebuilt table into place, it syncs the replica. Without
 `SYSTEM SYNC REPLICA`, every dbt table model fails with Code 497 from its second build on.
+The identity-seed step of a sync reads the replica count from `system.replicas`.
+Without that grant, the step fails with Code 497.
 
 ```sql
 GRANT CLUSTER, REMOTE ON *.* TO insight_sync;
@@ -337,6 +339,7 @@ GRANT SYSTEM SYNC REPLICA ON staging.* TO insight_sync;
 GRANT SYSTEM SYNC REPLICA ON silver.* TO insight_sync;
 GRANT SYSTEM SYNC REPLICA ON identity.* TO insight_sync;
 GRANT SYSTEM SYNC REPLICA ON insight.* TO insight_sync;
+GRANT SELECT(database, table, active_replicas) ON system.replicas TO insight_sync;
 ```
 
 ### Provision the service users on an operator-managed ClickHouse server
@@ -391,12 +394,17 @@ If you install under a different name, override all cross-service URLs in your o
 The published artifact is the normal install path:
 
 ```bash
-helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
+helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
   --version <x.y.z> \
   --namespace insight --create-namespace \
   -f my-values.yaml \
   --wait --timeout 10m
 ```
+
+The chart creates the `<namespace>-connector-secrets` namespace for connector Secrets, for example `insight-connector-secrets`.
+`helm uninstall` keeps this namespace and the connector Secrets in it.
+To remove them, delete the namespace after the uninstall.
+If the namespace exists before the first install, Helm refuses to take it over until it carries the ownership label and annotations of the release.
 
 Omit `--version` for the latest published release. The full prerequisite list
 (Gateway API, OIDC IdP, external L2 systems, required Secrets) is in
@@ -433,7 +441,7 @@ Before going to prod:
 
 ## Cluster-scoped objects
 
-When ingestion templates are enabled, the chart renders these cluster-scoped objects.
+The chart renders these cluster-scoped objects. All rows except `Namespace` need ingestion templates.
 `<fullname>` is the release fullname, and `<namespace>` is the release namespace.
 
 | Kind | Name | Purpose |
@@ -443,6 +451,7 @@ When ingestion templates are enabled, the chart renders these cluster-scoped obj
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-connectors-workflows.<namespace>` | Limits the Workflow writes of the connectors account. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger.<namespace>` | Limits the Workflow writes of the Airbyte launch steps. |
 | `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger-lease.<namespace>` | Limits the Lease creates of the Airbyte trigger account to the capacity Lease. The capacity check must be enabled. |
+| `Namespace` | `<namespace>-connector-secrets` | Holds the connector Secrets. `helm uninstall` keeps it. When `clusterResources.create` is `false`, create this namespace before the install. |
 
 Set `clusterResources.create` to `false` when the deploy account cannot manage cluster-scoped objects.
 The chart then renders none of them. All namespaced objects stay the same.
@@ -578,7 +587,7 @@ refusal carries its own remedy:
 | access storage is replicated | `system.user_directories` | SQL-created roles and users are otherwise node-local, and authentication through the load balancer succeeds or fails by which replica answers. A warehouse that stores access locally takes no role from this release: create them on every replica yourself and set `clickhouse.provisionAccess: false`, which turns this guard into a note and skips every provisioning script |
 | an existing database carries the right engine | `system.databases` | the flag never converts a database that already stands; a standalone deploy is checked in the opposite direction, since it would emit standalone DDL into a `Replicated` database |
 | every `Replicated` database has joined every replica | `system.zookeeper` (`<database keeper path>/replicas`, against the host count of `clusterName` in `system.clusters`), `system.distributed_ddl_queue` | a replica that never ran the `CREATE DATABASE` answers empty; one whose `CREATE` is still queued because it was down is a note, not a refusal, and replays it on return |
-| every `bronze_*` MergeTree table is `Replicated*` | `system.tables` on every replica (`clusterAllReplicas`) | the destination creates with `IF NOT EXISTS`, so a bronze table from before the flip keeps its plain engine on the one replica that created it; the guard lists each such table with its replica and names the remedy (drop the bronze database `ON CLUSTER` and re-sync, or convert the tables in place along the [conversion runbook](../../docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md)). The Jira rebuild asserts the same of its source before copying it. This is the one probe that needs every replica up: the one that is down may hold the table. It runs on the peers as the deploy user, which needs `REMOTE ON *.*` and `SHOW` on every `bronze_*` table (a full-access admin has both) and the cluster's `<remote_servers>` entry to carry an interserver `<secret>` |
+| every `bronze_*` MergeTree table is `Replicated*` | `system.tables` on every replica (`clusterAllReplicas`) | the destination creates with `IF NOT EXISTS`, so a bronze table from before the flip keeps its plain engine on the one replica that created it; the guard lists each such table with its replica and names the remedy (drop the bronze database `ON CLUSTER` and re-sync, or copy the tables by hand with `INSERT ... SELECT`). The Jira rebuild asserts the same of its source before copying it. This is the one probe that needs every replica up: the one that is down may hold the table. It runs on the peers as the deploy user, which needs `REMOTE ON *.*` and `SHOW` on every `bronze_*` table (a full-access admin has both) and the cluster's `<remote_servers>` entry to carry an interserver `<secret>` |
 
 Bronze is the exception to "no `ON CLUSTER` anywhere else": `bronze_*` is an
 Atomic database the Airbyte destination creates, so nothing replays DDL issued
@@ -621,20 +630,17 @@ replica is back. The destination's bronze writes,
 `insight-v3-core`'s dataset records and analytics' usage events carry no
 quorum and keep landing. Three replicas tolerate one down.
 
-Flipping the values converts nothing that already stands: an existing
-standalone install moving to a cluster converts its databases and bronze
-tables to the replicated engines first, along the
-[conversion runbook](../../docs/operations/CLICKHOUSE-CLUSTER-CONVERSION.md)
-(`src/ingestion/scripts/convert-database-to-cluster.sh`, one database at a
-time, on the node that holds it), and the guards above refuse the deploy
-until it has — in both directions, so the way back is in the runbook too.
-[`cluster-mode.yml`](../../.github/workflows/cluster-mode.yml) runs four legs
+Flipping the values converts nothing that already stands. Insight does not
+convert an existing standalone install. To move one to a cluster, do it by
+hand: create the databases on the cluster, create the tables with the
+replicated engines, and copy the rows with `INSERT ... SELECT`. The guards
+above refuse the deploy until no database or bronze table of the other
+topology is left, in both directions.
+[`cluster-mode.yml`](../../.github/workflows/cluster-mode.yml) runs three legs
 in the merge queue (umbrella check "Cluster rig"): a standalone leg; a
 replicated leg that runs the full deploy hook, a connector's bronze and its
 dbt build twice on a two-replica warehouse and compares every node; a
-warm-upgrade leg that upgrades a warm installation on that warehouse; and a
-conversion leg that executes the runbook on a standalone install made on one
-of the replicas. The standalone and replicated legs also deploy what the
+warm-upgrade leg that upgrades a warm installation on that warehouse. The standalone and replicated legs also deploy what the
 warehouse must refuse: the flag the wrong way round, a plain bronze table from
 before the flip, a replica down. Its rig
 ([`src/ingestion/tests/cluster-rig`](../../src/ingestion/tests/cluster-rig/README.md))
@@ -692,6 +698,6 @@ deploy first ([upgrade floor](../../docs/operations/CLICKHOUSE-UPGRADE-FLOOR.md)
 Publishing is automated: the `publish-chart` job in
 [`.github/workflows/build-images.yml`](../../.github/workflows/build-images.yml)
 packages the umbrella and pushes it to
-`oci://ghcr.io/hello1101n/charts/insight` on every push to `main` and
+`oci://ghcr.io/constructorfabric/charts/insight` on every push to `main` and
 `release-*`, then commits the `version`/`appVersion` bump back to the branch.
 Do not push chart packages by hand.

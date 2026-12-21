@@ -135,8 +135,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(connector_health::get_connector_syncs)
         .register(router, openapi);
 
-    // Ingestion intensity (ops). Admin-gated inside the handler and read for the
-    // caller's tenant.
+    // Admin-gated inside the handler and read for the caller's tenant.
     router = OperationBuilder::get("/v1/ingestion/intensity")
         .operation_id("analytics_api.ingestion.intensity")
         .summary("Bronze extraction intensity per bucket")

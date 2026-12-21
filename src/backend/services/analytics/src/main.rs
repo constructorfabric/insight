@@ -3,6 +3,8 @@ mod config;
 mod domain;
 mod gear;
 mod infra;
+#[cfg(test)]
+mod live_clickhouse;
 mod mcp;
 mod migration;
 mod sql_explorer;

@@ -77,7 +77,7 @@ export function ScoringScreen({ person }: { person: string }) {
         error={detail.error}
         hideRank={ownProfile || detail.data?.has_reports === false}
         onOpenRole={(role) => changeSearch({ role })}
-        onBack={() => changeSearch({ focus: undefined })}
+        onBack={ownProfile ? undefined : () => changeSearch({ focus: undefined })}
       />
     );
   }
@@ -236,7 +236,7 @@ export function ScoreDetailView({
   detail: ScoreDetail | undefined;
   pending: boolean;
   error: unknown;
-  onBack: () => void;
+  onBack?: () => void;
   onOpenRole?: (role: string | undefined) => void;
   hideRank?: boolean;
 }) {
@@ -254,10 +254,6 @@ export function ScoreDetailView({
     });
   }
 
-  function back() {
-    onBack();
-  }
-
   if (pending) return <Status labelKey="scoring.loading" />;
   if (isDenied(error)) return <Status labelKey="scoring.cannot_see" />;
   if (error instanceof CustomApiError && error.status === 404) {
@@ -271,9 +267,11 @@ export function ScoreDetailView({
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-      <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
-        ← {t("scoring.all_scores")}
-      </button>
+      {onBack ? (
+        <button type="button" className="self-start text-sm text-muted-foreground" onClick={onBack}>
+          ← {t("scoring.all_scores")}
+        </button>
+      ) : null}
       <h1 className="text-xl font-semibold">
         {t("scoring.person_title", { name: subject.name })}
         {titleRole(detail) ? (
@@ -1002,18 +1000,9 @@ function pillarSummary(
   t: (key: string, values?: Record<string, unknown>) => string,
   pillar: ScorePillar,
 ): string {
-  const scoring = pillar.metrics.filter(givesScore).length;
-  if (pillarIsNa(pillar) || scoring === 0) return t("scoring.pillar_none");
-  const share = pillar.share ?? pillar.weight;
-  const shown = formatPercent(share);
-  const was =
-    shown === formatPercent(pillar.weight)
-      ? ""
-      : ` ${t("scoring.was_percent", { weight: formatPercent(pillar.weight) })}`;
-  return `${shown}%${was} · ${t("scoring.metrics_give_score", {
-    scoring,
-    total: pillar.metrics.length,
-  })}`;
+  const na = pillarIsNa(pillar) || !pillar.metrics.some(givesScore);
+  const share = na ? t("scoring.na") : pillarShareLabel(t, pillar);
+  return `${share} · ${t("scoring.metric_count", { count: pillar.metrics.length })}`;
 }
 
 function displayedShares(metrics: ScoreMetric[]): Map<string, number> {

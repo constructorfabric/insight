@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: bronze_github
-    # Source freshness (TAF #1322): the newest Airbyte row must be recent,
+    # Source freshness: the newest Airbyte row must be recent,
     # else the sync silently stopped and dashboards go stale with no error.
     freshness:
       warn_after: {count: 36, period: hour}

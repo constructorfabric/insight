@@ -148,7 +148,6 @@ def main(argv: list[str]) -> int:
         version = str(descriptor.get("version", ""))
         images = descriptor.get("images") or {}
 
-        # ── name shape ───────────────────────────────────────────────────────
         # INVARIANT: mirrors `ConnectorName::parse` exactly. See check 4 above.
         # Every rule it enforces is enforced here, or a descriptor passes CI and
         # then draws a page row whose drill-down answers 400 for ever.
