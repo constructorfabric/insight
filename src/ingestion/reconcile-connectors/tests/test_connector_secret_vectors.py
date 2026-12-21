@@ -25,6 +25,11 @@ PYTHON = ROOT / "python"
 VECTORS = json.loads((ROOT / "testdata" / "connector-secrets.json").read_text(encoding="utf-8"))
 
 
+# INVARIANT: compare this text, not the values. In Python, `1 == True` and `636 == 636.0`.
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
 def _run(script: str, payload: str, *args: str) -> str:
     result = subprocess.run(
         [sys.executable, str(PYTHON / script), *args],
@@ -64,4 +69,4 @@ def test_reconcile_gives_airbyte_the_config_of_the_shared_vector(vector: dict) -
         *spec,
     )
 
-    assert json.loads(config) == vector["airbyte_config"]
+    assert _canonical(json.loads(config)) == _canonical(vector["airbyte_config"])
