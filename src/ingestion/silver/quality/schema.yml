@@ -4,9 +4,9 @@ models:
   - name: class_quality_analyses
     description: One row per project analysis, including those without a usable snapshot.
     data_tests:
-      - unique_combination_of_columns:
+      - sonarqube_grain:
           arguments:
-            combination_of_columns: [unique_key, _copied_at]
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id]
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.
@@ -41,9 +41,9 @@ models:
   - name: class_quality_files
     description: One row per file in a complete snapshot, including files without measured lines.
     data_tests:
-      - unique_combination_of_columns:
+      - sonarqube_grain:
           arguments:
-            combination_of_columns: [unique_key, _copied_at]
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key]
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.
@@ -80,9 +80,9 @@ models:
   - name: class_quality_line_coverage
     description: One row per source line in a complete file snapshot.
     data_tests:
-      - unique_combination_of_columns:
+      - sonarqube_grain:
           arguments:
-            combination_of_columns: [unique_key, _copied_at]
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key, line_number]
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.
@@ -123,9 +123,9 @@ models:
   - name: mtr_quality_file_coverage
     description: SonarQube file measures for each complete analysis.
     data_tests:
-      - unique_combination_of_columns:
+      - sonarqube_grain:
           arguments:
-            combination_of_columns: [unique_key, _copied_at]
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id, file_key]
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.
@@ -170,9 +170,9 @@ models:
   - name: mtr_quality_project_coverage
     description: SonarQube project measures per analysis. Missing or incomplete snapshots keep null measures.
     data_tests:
-      - unique_combination_of_columns:
+      - sonarqube_grain:
           arguments:
-            combination_of_columns: [unique_key, _copied_at]
+            columns: [insight_tenant_id, insight_source_id, project_key, branch, analysis_id]
     columns:
       - name: insight_tenant_id
         description: Canonical tenant UUID.

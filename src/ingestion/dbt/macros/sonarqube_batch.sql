@@ -291,3 +291,11 @@
     {% endif %}
     {{ return(relation) }}
 {% endmacro %}
+
+{% test sonarqube_grain(model, columns) %}
+    SELECT
+        {{ columns | join(', ') }}
+    FROM {{ model }} FINAL
+    GROUP BY {{ columns | join(', ') }}
+    HAVING count() > 1
+{% endtest %}
