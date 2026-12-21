@@ -48,7 +48,10 @@ WITH analyses AS (
         AND h.project_key = s.project_key
         AND h.branch = s.branch
         AND h.analysis_id = s.analysis_id
-        AND h.snapshot_extracted_at < s._airbyte_extracted_at
+        AND (
+            h.snapshot_extracted_at < s._airbyte_extracted_at
+            OR (h.snapshot_status != 'complete' AND s.snapshot_status = 'complete')
+        )
     {% endif %}
 )
 

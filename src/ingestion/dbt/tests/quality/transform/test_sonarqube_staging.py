@@ -512,3 +512,41 @@ def test_lost_files_recover_or_stop_and_report_the_analysis(client: Client, prof
         ("p", "main", "2", "file", 0, 2),
         ("p", "main", "2", "line", 0, 2),
     ]
+
+
+@pytest.mark.parametrize("delay_ms", [0, 1000])
+def test_late_marker_reunites_previously_staged_data(client: Client, profile: Path, delay_ms: int) -> None:
+    tenant = str(uuid4())
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    scope = [tenant, "demo", "p", "main", "split"]
+    analysis = [start, *scope, tenant + "-analysis", "analysis", "", None, '{"date":"2026-01-01T00:00:00Z"}']
+    client.insert("bronze_sonarqube.project_data", [analysis], column_names=COLUMNS)
+    last = start + timedelta(seconds=1)
+    rows = [
+        [start, *scope, tenant + "-file", "component", "f", None, '{"qualifier":"FIL","path":"f"}'],
+        [last, *scope, tenant + "-line", "coverage", "f", 1, '{"lineHits":1}'],
+    ]
+    client.insert("bronze_sonarqube.file_snapshots", rows, column_names=COLUMNS)
+    build(profile, "--full-refresh")
+    params = {"tenant": tenant}
+    status = "SELECT snapshot_status, actual_records FROM staging.sonarqube__snapshots FINAL WHERE insight_tenant_id={tenant:String}"
+    assert client.query(status, parameters=params).result_rows == [("incomplete", 2)]
+    marker = [last + timedelta(milliseconds=delay_ms), *scope, tenant + "-done", "complete", "", None, '{"records":2}']
+    client.insert("bronze_sonarqube.file_snapshots", [marker], column_names=COLUMNS)
+    build(profile)
+    assert client.query(status, parameters=params).result_rows == [("complete", 2)]
+    assert (
+        client.command(
+            "SELECT snapshot_status FROM staging.sonarqube__analyses FINAL WHERE insight_tenant_id={tenant:String}",
+            parameters=params,
+        )
+        == "complete"
+    )
+    for model in ("files", "line_coverage"):
+        assert (
+            client.command(
+                f"SELECT count() FROM staging.sonarqube__{model} FINAL WHERE insight_tenant_id={{tenant:String}}",
+                parameters=params,
+            )
+            == 1
+        )

@@ -31,10 +31,11 @@
             ifNull(b.project_key, '') AS project_key,
             ifNull(b.branch, '') AS branch,
             b.analysis_id AS analysis_id,
+            countIf(b.record_type = 'complete') AS markers,
             min(b._airbyte_extracted_at) AS first_at,
             max(b._airbyte_extracted_at) AS last_at
         FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b
-        PREWHERE b._airbyte_extracted_at > (
+        PREWHERE b._airbyte_extracted_at >= (
             SELECT min(watermark)
             FROM (
                 SELECT max(batch_watermark) AS watermark
@@ -55,7 +56,7 @@
                 LIMIT 1
             )
         )
-        AND b._airbyte_extracted_at > {{ instance_incremental_watermark('batch_watermark', ['b.insight_tenant_id', 'b.insight_source_id']) }}
+        AND b._airbyte_extracted_at >= {{ instance_incremental_watermark('batch_watermark', ['b.insight_tenant_id', 'b.insight_source_id']) }}
         WHERE b.analysis_id != ''
         GROUP BY insight_tenant_id, insight_source_id, project_key, branch, analysis_id
     )
@@ -66,11 +67,18 @@
         hex(c.project_key),
         hex(c.branch),
         hex(c.analysis_id),
-        toUnixTimestamp64Milli(c.first_at),
+        toUnixTimestamp64Milli(multiIf(
+            s.snapshot_status = 'complete',
+            greatest(c.first_at, s._airbyte_extracted_at + toIntervalMillisecond(1)),
+            s.snapshot_status = 'incomplete' AND s.actual_records > 0,
+            least(s.first_file_at, c.first_at),
+            c.first_at
+        )),
         toUnixTimestamp64Milli(c.last_at)
     FROM changes AS c
     LEFT JOIN {{ this }} AS s FINAL USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
     WHERE c.last_at > ifNull(s._airbyte_extracted_at, toDateTime64(0, 3))
+        OR (c.last_at = s._airbyte_extracted_at AND c.markers > 0 AND s.expected_records IS NULL)
     ORDER BY c.first_at, c.insight_tenant_id, c.insight_source_id, c.project_key, c.branch, c.analysis_id
     LIMIT {{ sonarqube_batch_size() + 1 }}
 {% endset %}
