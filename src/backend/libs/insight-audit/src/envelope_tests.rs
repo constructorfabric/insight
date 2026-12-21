@@ -127,7 +127,7 @@ fn an_envelope_with_no_tenant_does_not_parse() -> R {
     Ok(())
 }
 
-const ACTIONS: [(Action, &str, Category); 40] = [
+const ACTIONS: [(Action, &str, Category); 36] = [
     (Action::Login, "login", Category::Auth),
     (Action::Logout, "logout", Category::Auth),
     (Action::SessionRefresh, "session_refresh", Category::Auth),
@@ -223,10 +223,6 @@ const ACTIONS: [(Action, &str, Category); 40] = [
         "connector_instance_deleted",
         Category::Admin,
     ),
-    (Action::MetricCreated, "metric_created", Category::Admin),
-    (Action::MetricReplaced, "metric_replaced", Category::Admin),
-    (Action::MetricsImported, "metrics_imported", Category::Admin),
-    (Action::MetricDeleted, "metric_deleted", Category::Admin),
     (
         Action::AiSettingsSaved,
         "ai_settings_saved",

@@ -109,10 +109,6 @@ pub enum Action {
     ConnectorInstanceCreated,
     ConnectorInstanceUpdated,
     ConnectorInstanceDeleted,
-    MetricCreated,
-    MetricReplaced,
-    MetricsImported,
-    MetricDeleted,
     AiSettingsSaved,
     AiSettingsDeleted,
     AiContextCreated,
@@ -155,10 +151,6 @@ impl Action {
             Self::ConnectorInstanceCreated => "connector_instance_created",
             Self::ConnectorInstanceUpdated => "connector_instance_updated",
             Self::ConnectorInstanceDeleted => "connector_instance_deleted",
-            Self::MetricCreated => "metric_created",
-            Self::MetricReplaced => "metric_replaced",
-            Self::MetricsImported => "metrics_imported",
-            Self::MetricDeleted => "metric_deleted",
             Self::AiSettingsSaved => "ai_settings_saved",
             Self::AiSettingsDeleted => "ai_settings_deleted",
             Self::AiContextCreated => "ai_context_created",
@@ -201,10 +193,6 @@ impl Action {
             | Self::ConnectorInstanceCreated
             | Self::ConnectorInstanceUpdated
             | Self::ConnectorInstanceDeleted
-            | Self::MetricCreated
-            | Self::MetricReplaced
-            | Self::MetricsImported
-            | Self::MetricDeleted
             | Self::AiSettingsSaved
             | Self::AiSettingsDeleted
             | Self::AiContextCreated
