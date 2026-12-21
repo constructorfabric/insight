@@ -25,7 +25,7 @@ use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
 };
 use crate::domain::connector_instances::store::ConnectorStore;
-use crate::domain::connector_instances::{self, Caller, Error, Revision};
+use crate::domain::connector_instances::{self, Caller, Error, Revision, Update};
 use crate::domain::connector_schedules::{Instance, Tenant};
 
 const LIST: &str = "/v1/connectors";
@@ -269,9 +269,13 @@ async fn update(
     let keys: Vec<String> = patch.fields.keys().cloned().collect();
     let renamed = patch.display_name.is_some();
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
-    let changed = connector_instances::update(&caller, &instance, &revision, patch)
+    let saved = connector_instances::update(&caller, &instance, &revision, patch)
         .await
         .map_err(domain_error)?;
+    let changed = match saved {
+        Update::Written(changed) => changed,
+        Update::Unchanged(current) => return Ok(tagged(StatusCode::OK, current)),
+    };
     audit_instance(
         &state,
         &ctx,

@@ -69,6 +69,12 @@ impl Conflict {
 }
 
 #[derive(Debug)]
+pub(crate) enum Update {
+    Written(ConnectorInstance),
+    Unchanged(ConnectorInstance),
+}
+
+#[derive(Debug)]
 pub(crate) struct Caller<'a> {
     pub(crate) tenant: Tenant,
     pub(crate) person: String,
@@ -152,7 +158,7 @@ pub(crate) async fn update(
     instance: &Instance,
     revision: &Revision,
     patch: PatchRequest,
-) -> Result<ConnectorInstance, Error> {
+) -> Result<Update, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     let (stored, entry) = editable(caller, store, instance).await?;
 
@@ -175,6 +181,14 @@ pub(crate) async fn update(
         return Err(Error::Invalid(violations));
     };
 
+    let data = fields.encode_over(&stored.data, &patch.fields);
+    if stored.data == data && display_name.as_str() == stored.display_name {
+        if stored.revision != *revision {
+            return Err(Error::Stale);
+        }
+        return Ok(Update::Unchanged(get(caller, instance).await?));
+    }
+
     let changed = store
         .update(
             &stored.name,
@@ -182,7 +196,7 @@ pub(crate) async fn update(
                 tenant: caller.tenant,
                 instance,
                 display_name,
-                data: &fields.encode_over(&stored.data, &patch.fields),
+                data: &data,
                 created_by: stored.created_by.as_deref().unwrap_or(&caller.person),
                 author: &caller.person,
                 at: Utc::now(),
@@ -191,7 +205,7 @@ pub(crate) async fn update(
         )
         .await?;
     submit_run(caller, instance).await;
-    Ok(rows::pending(caller.catalog, changed))
+    Ok(Update::Written(rows::pending(caller.catalog, changed)))
 }
 
 pub(crate) async fn delete(

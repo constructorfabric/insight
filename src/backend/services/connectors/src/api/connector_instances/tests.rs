@@ -1322,7 +1322,7 @@ async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
                 Method::PATCH,
                 url,
                 &[("If-Match", &revision), ("Content-Type", media)],
-                Some(json!({"display_name": "Renamed"})),
+                Some(json!({"display_name": format!("Renamed as {media}")})),
             )
             .await?;
         assert_eq!(status, expected, "{media}: {body}");
@@ -1486,6 +1486,72 @@ async fn a_change_of_the_fields_alone_is_audited_as_not_renamed() -> R {
     assert_eq!(
         events[0].details,
         json!({"revision": changed["revision"], "renamed": false, "fields": ["github_token"]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let url = "/v1/connectors/github/github-example-org";
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    drain(&mut harness.records);
+    let stored_before = harness.stub.secrets().await;
+
+    let sent_back =
+        json!({"display_name": created["display_name"], "fields": github(None)["fields"]});
+    for patch in [json!({}), sent_back] {
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{patch}: {body}");
+        assert_eq!(etag(&headers)?, revision, "{patch}");
+    }
+
+    assert_eq!(
+        harness.stub.secrets().await,
+        stored_before,
+        "no Secret write"
+    );
+    assert_eq!(
+        harness.stub.workflows().await.len(),
+        1,
+        "only the run of the create"
+    );
+    assert!(events(&mut harness.records)?.is_empty(), "no audit event");
+
+    let renamed = json!({"display_name": "Renamed"});
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &revision)],
+            Some(renamed),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_ne!(
+        harness.stub.secrets().await,
+        stored_before,
+        "a real change writes"
+    );
+    assert_eq!(
+        harness.stub.workflows().await.len(),
+        2,
+        "a real change starts a run"
+    );
+    assert_eq!(
+        events(&mut harness.records)?.len(),
+        1,
+        "a real change is audited"
     );
     Ok(())
 }
