@@ -4,7 +4,7 @@ use thiserror::Error;
 use super::datasets::{DatasetStoreError, Datasets};
 use super::definition::DefinitionId;
 use super::kinds::dataset::state::DatasetState;
-use crate::store::dataset_tables::{DatasetTableError, DatasetTables};
+use crate::store::dataset_tables::{DatasetTableError, DatasetTables, Tenant};
 
 #[derive(Debug)]
 pub(crate) struct DatasetIngest<'a> {
@@ -19,6 +19,7 @@ impl<'a> DatasetIngest<'a> {
 
     pub(crate) async fn receive(
         &self,
+        tenant: Tenant,
         name: &DefinitionId,
         raw_data: &Value,
     ) -> Result<(), IngestError> {
@@ -36,7 +37,11 @@ impl<'a> DatasetIngest<'a> {
 
         let body = serde_json::to_string(raw_data)?;
 
-        match self.tables.insert(&table, name.as_str(), &body).await {
+        match self
+            .tables
+            .insert(&table, tenant, name.as_str(), &body)
+            .await
+        {
             Err(DatasetTableError::Vanished) => Err(IngestError::NotReady),
             other => Ok(other?),
         }

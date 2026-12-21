@@ -7,7 +7,8 @@
 # log, counts it back, guards the published watermark and replaces the
 # partition of each tenant. insight-v3-core declares a
 # dataset into a table of its own, takes records into it from several callers
-# at once, pages them back and drops the table with the dataset.
+# at once, pages them back and drops the table with the dataset. Its migration
+# heals a dataset table from before tenants.
 #
 # Expects run.sh's RIG_DIR, WORKDIR, COMPOSE, RIG_PROXY, CLICKHOUSE_* and
 # check(). RIG_SERVICES_BIN names a directory holding both binaries; otherwise
@@ -29,6 +30,8 @@ RIG_SOURCE="a4d11000-0000-4000-8000-00000000c1a1"
 PERSONS=5
 DATASET_RECORDS=32
 DATASET_WRITERS=8
+LEGACY_RECORDS=12
+UNSTAMPED_RECORDS=5
 
 services_build() {
   if [[ -n "${RIG_SERVICES_BIN:-}" ]]; then
@@ -72,6 +75,7 @@ v3_core_env() {
     "APP__gears__insight_v3_core__config__clickhouse_cluster_mode=${CLICKHOUSE_CLUSTER_MODE}"
     "APP__gears__insight_v3_core__config__clickhouse_cluster_name=${CLICKHOUSE_CLUSTER_NAME}"
     "APP__gears__insight_v3_core__config__identity_url=http://127.0.0.1:${IDENTITY_STUB_PORT}"
+    "APP__gears__insight_v3_core__config__tenant_id=${RIG_TENANT}"
     "APP__gears__api_gateway__config__bind_addr=127.0.0.1:${V3_CORE_PORT}"
     "${SERVICES_BIN}/insight-v3-core" -c "${WORKDIR}/issuer/insight.yaml"
   )
@@ -225,12 +229,58 @@ dataset_dropped() {
   check absent --name "insight_datasets.${table}" || return 1
 }
 
+# A dataset table from before tenants: the migration rebuilds it with the
+# tenant column first in its sort key, every row on the install tenant, on
+# every node. Rows a writer of the old shape adds later carry the nil tenant;
+# the next migration restamps them and keeps each record once.
+dataset_heal() {
+  local table="ds_rig_legacy_$(printf '%032x' "$1")" engine=MergeTree log="${WORKDIR}/v3-core-heal-$1.log"
+  [[ "${CLICKHOUSE_CLUSTER_MODE}" == true ]] && engine=ReplicatedMergeTree
+  ch_on_node "${RIG_PROXY}" "CREATE TABLE insight_datasets.${table} \
+    (id UUID, table_name String, raw_data String, received_at DateTime64(3, 'UTC')) \
+    ENGINE = ${engine} ORDER BY (table_name, received_at, id)" > /dev/null || return 1
+  ch_on_node "${RIG_PROXY}" "INSERT INTO insight_datasets.${table} \
+    SELECT generateUUIDv4(number), 'rig_legacy', '{}', now64(3) FROM numbers(${LEGACY_RECORDS})" > /dev/null || return 1
+
+  v3_core_env
+  "${V3_CORE_ENV[@]}" migrate > "${log}" 2>&1 || { tail -n 30 "${log}" >&2; return 1; }
+  dataset_stamped "${table}" "${LEGACY_RECORDS}" || return 1
+
+  ch_on_node "${RIG_PROXY}" "INSERT INTO insight_datasets.${table} (id, table_name, raw_data, received_at) \
+    SELECT generateUUIDv4(number), 'rig_legacy', '{}', now64(3) FROM numbers(${UNSTAMPED_RECORDS})" > /dev/null || return 1
+  "${V3_CORE_ENV[@]}" migrate >> "${log}" 2>&1 || { tail -n 30 "${log}" >&2; return 1; }
+  dataset_stamped "${table}" "$((LEGACY_RECORDS + UNSTAMPED_RECORDS))" || return 1
+
+  ch_on_node "${RIG_PROXY}" "DROP TABLE insight_datasets.${table} SYNC" > /dev/null || return 1
+  echo "  ${table}: rebuilt with the tenant column, then restamped, on every node"
+}
+
+dataset_stamped() {
+  local table="$1" rows="$2" node found
+  local want="insight_tenant_id, table_name, received_at, id	${rows}	${rows}	${rows}"
+  for node in ${RIG_NODES//,/ }; do
+    if [[ "${CLICKHOUSE_CLUSTER_MODE}" == true ]]; then
+      ch_on_node "${node}" "SYSTEM SYNC REPLICA insight_datasets.${table}" > /dev/null || return 1
+    fi
+    found="$(ch_on_node "${node}" "SELECT \
+      (SELECT sorting_key FROM system.tables WHERE database = 'insight_datasets' AND name = '${table}'), \
+      count(), countIf(insight_tenant_id = toUUID('${RIG_TENANT}')), uniqExact(id) \
+      FROM insight_datasets.${table}")" || return 1
+    if [[ "${found}" != "${want}" ]]; then
+      echo "  ${node}: ${table} is '${found}', expected '${want}'" >&2
+      return 1
+    fi
+  done
+  check relation --name "insight_datasets.${table}" --rows "${rows}"
+}
+
 services_run() {
   local round="$1"
   local log="${WORKDIR}/v3-core-${round}.log"
   persons_sync "${round}"
+  # The heal migrates beside the running service, with the config it starts on.
   start_v3_core "${round}" || { stop_v3_core; return 1; }
-  if ! dataset_lifecycle "${round}"; then
+  if ! dataset_heal "${round}" || ! dataset_lifecycle "${round}"; then
     stop_v3_core
     grep -iE 'error|warn' "${log}" | tail -n 20 >&2
     return 1

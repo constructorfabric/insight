@@ -1,18 +1,29 @@
 use thiserror::Error;
+use uuid::Uuid;
+
+use crate::store::dataset_tables::{DatasetTables, HealError, Healed, Tenant};
 
 pub(crate) async fn migrate(
     client: &insight_clickhouse::Client,
     datasets_database: &str,
-) -> Result<(), MigrationError> {
+    install_tenant: Option<Uuid>,
+) -> Result<Healed, MigrationError> {
     client.assert_database_topology(datasets_database).await?;
 
-    Ok(())
+    let mut datasets = client.config().clone();
+    datasets.database = datasets_database.to_owned();
+    let tables = DatasetTables::new(insight_clickhouse::Client::new(datasets));
+
+    Ok(tables.heal(install_tenant.and_then(Tenant::new)).await?)
 }
 
 #[derive(Debug, Error)]
-#[error("the datasets database is not ready: {0}")]
-pub(crate) struct MigrationError(#[from] insight_clickhouse::Error);
-
+pub(crate) enum MigrationError {
+    #[error("the datasets database is not ready: {0}")]
+    Database(#[from] insight_clickhouse::Error),
+    #[error("the dataset tables could not be healed: {0}")]
+    Heal(#[from] HealError),
+}
 #[cfg(test)]
 mod tests {
     use clickhouse::test::{Mock, handlers};
@@ -26,13 +37,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_migration_creates_nothing_and_passes_a_database_of_the_right_engine() {
+    async fn a_database_of_the_right_engine_with_no_dataset_tables_needs_no_tenant() {
         let mock = Mock::new();
         mock.add(handlers::provide(vec![String::from("Atomic")]));
+        for _scratch_legacy_and_ingest_tables in 0..3 {
+            mock.add(handlers::provide(Vec::<String>::new()));
+        }
 
         migrate(
             &client(&mock, insight_clickhouse::Topology::Standalone),
             "insight_datasets",
+            None,
         )
         .await
         .unwrap_or_else(|error| panic!("migration must succeed: {error}"));
@@ -46,6 +61,7 @@ mod tests {
         let refused = migrate(
             &client(&mock, insight_clickhouse::Topology::Standalone),
             "insight_datasets",
+            None,
         )
         .await;
 
@@ -63,6 +79,7 @@ mod tests {
         let refused = migrate(
             &client(&mock, insight_clickhouse::Topology::Replicated),
             "insight_datasets",
+            None,
         )
         .await;
 

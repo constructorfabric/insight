@@ -200,9 +200,15 @@ WHERE database = currentDatabase() AND table = '$physical_table'
 ORDER BY position
 FORMAT TSVRaw")"
 expect_equal \
-  $'id\tUUID\ntable_name\tString\nraw_data\tString\nreceived_at\tDateTime64(3, \'UTC\')' \
+  $'insight_tenant_id\tUUID\nid\tUUID\ntable_name\tString\nraw_data\tString\nreceived_at\tDateTime64(3, \'UTC\')' \
   "$schema" \
   "the declared dataset's table"
+
+sorting_key="$(datasets_query "SELECT sorting_key FROM system.tables
+WHERE database = currentDatabase() AND name = '$physical_table'
+FORMAT TSVRaw")"
+expect_equal "insight_tenant_id, table_name, received_at, id" "$sorting_key" \
+  "the tenant column is first in the sort key"
 
 raw_values=(
   '{"nested":[1,true,null]}'
@@ -253,10 +259,11 @@ stored="$(datasets_query "SELECT
   countIf(raw_data = '{\"nested\":[1,true,null]}'),
   countIf(raw_data = '[1,2,3]'),
   countIf(raw_data = '\"scalar\"'),
-  countIf(raw_data = '42')
+  countIf(raw_data = '42'),
+  countIf(insight_tenant_id = toUUID('$tenant_id'))
 FROM $physical_table
 WHERE table_name = '$dataset_name'")"
-expect_equal $'4\t1\t1\t1\t1' "$stored" "the records the dataset holds"
+expect_equal $'4\t1\t1\t1\t1\t4' "$stored" "the records the dataset holds, each with the tenant of the token"
 
 preview="$(curl --fail --silent --connect-timeout 2 --max-time 10 \
   --header "authorization: $administrator_bearer" \

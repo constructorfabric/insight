@@ -2,7 +2,7 @@ use super::datasets::{self, Datasets};
 use super::definition::DefinitionId;
 use super::kinds::dataset::declaration::Declaration;
 use super::kinds::dataset::read::{Form, PAYLOAD_COLUMN, read};
-use crate::store::dataset_tables::{DatasetTableError, DatasetTables, Page, Record};
+use crate::store::dataset_tables::{DatasetTableError, DatasetTables, Page, Record, Tenant};
 
 pub(crate) const ARRIVED: &str = "received_at";
 
@@ -24,6 +24,7 @@ impl<'a> DatasetRecords<'a> {
 
     pub(crate) async fn page(
         &self,
+        tenant: Tenant,
         name: &DefinitionId,
         look: &Look,
     ) -> Result<Preview, PreviewError> {
@@ -41,8 +42,8 @@ impl<'a> DatasetRecords<'a> {
         };
 
         let looked = async {
-            let records = self.tables.page(&ready.table, page).await?;
-            let total = self.tables.count(&ready.table).await?;
+            let records = self.tables.page(&ready.table, tenant, page).await?;
+            let total = self.tables.count(&ready.table, tenant).await?;
             Ok::<_, DatasetTableError>(Preview {
                 records,
                 total,

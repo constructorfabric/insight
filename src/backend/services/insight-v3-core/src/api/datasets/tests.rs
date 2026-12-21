@@ -539,6 +539,26 @@ async fn a_dataset_page_shows_the_latest_records_as_they_arrived() {
 }
 
 #[tokio::test]
+async fn a_page_and_its_count_read_only_the_rows_of_the_callers_tenant() {
+    let harness = TestHarness::new();
+    harness.a_free_name();
+    harness.put("commits", declaration()).await;
+    let page = harness.mock.add(handlers::record_ddl());
+    let count = harness.mock.add(handlers::record_ddl());
+
+    let (looked, _) = harness.get("/v1/datasets/commits/records").await;
+
+    assert_eq!(looked, StatusCode::OK);
+    let tenant = crate::api::Authenticated::TEST_TENANT.to_string();
+    for read in [page.query().await, count.query().await] {
+        assert!(
+            read.contains(&format!("insight_tenant_id = '{tenant}'")),
+            "should name the caller's tenant: {read}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_page_is_ordered_by_a_declared_field_when_one_is_named() {
     let harness = TestHarness::new();
     harness.a_free_name();

@@ -25,6 +25,7 @@ pub struct TableSpec {
     sort_key: Vec<String>,
     partition_key: Option<String>,
     on_existing: OnExisting,
+    comment: Option<String>,
 }
 
 impl TableSpec {
@@ -50,6 +51,7 @@ impl TableSpec {
             sort_key: sort_key.iter().map(|column| (*column).to_owned()).collect(),
             partition_key: None,
             on_existing: OnExisting::Fail,
+            comment: None,
         }
     }
 
@@ -64,6 +66,14 @@ impl TableSpec {
     #[must_use]
     pub fn keep_existing(mut self) -> Self {
         self.on_existing = OnExisting::Keep;
+        self
+    }
+
+    /// The table's `COMMENT`, read back from `system.tables.comment`. An
+    /// `EXCHANGE` moves it with the table.
+    #[must_use]
+    pub fn comment(mut self, text: &str) -> Self {
+        self.comment = Some(text.to_owned());
         self
     }
 
@@ -91,6 +101,10 @@ impl TableSpec {
             let _ = write!(sql, " PARTITION BY {partition_key}");
         }
         let _ = write!(sql, " ORDER BY {}", self.sort_key_sql());
+        if let Some(text) = &self.comment {
+            let escaped = text.replace('\\', "\\\\").replace('\'', "\\'");
+            let _ = write!(sql, " COMMENT '{escaped}'");
+        }
 
         sql
     }
