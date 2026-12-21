@@ -110,6 +110,7 @@ dependencies = [
  "insight-migration",
  "insight-openapi",
  "insight-print-config",
+ "insight-v3-core",
  "jsonwebtoken",
  "opentelemetry 0.32.0",
  "p256",
