@@ -441,6 +441,36 @@ def insert_snapshots(client: Client, tenant: str, size: int) -> None:
     client.insert("bronze_sonarqube.project_data", history, column_names=COLUMNS)
 
 
+def test_each_staging_grain_has_one_row_after_replay(client: Client, profile: Path) -> None:
+    tenant = str(uuid4())
+    seed(client, tenant)
+    insert_snapshots(client, tenant, 2)
+    build(profile, "--full-refresh")
+
+    analysis = "insight_tenant_id, insight_source_id, project_key, branch, analysis_id"
+    grains = {
+        "snapshots": analysis,
+        "analyses": analysis,
+        "files": f"{analysis}, file_key",
+        "line_coverage": f"{analysis}, file_key, line_number",
+    }
+    largest_groups = {}
+    for model, grain in grains.items():
+        largest_groups[model] = client.command(
+            f"""
+            SELECT max(rows_per_grain) FROM (
+                SELECT count() AS rows_per_grain
+                FROM staging.sonarqube__{model} FINAL
+                WHERE insight_tenant_id = {{tenant:String}}
+                GROUP BY {grain}
+            )
+            """,
+            parameters={"tenant": tenant},
+        )
+
+    assert largest_groups == dict.fromkeys(grains, 1)
+
+
 def test_batches_keep_interleaved_analyses_whole_and_drain_tied_timestamps(client: Client, profile: Path) -> None:
     tenant = str(uuid4())
     build(profile, "--full-refresh")
