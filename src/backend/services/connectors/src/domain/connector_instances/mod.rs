@@ -99,6 +99,13 @@ impl From<StoreError> for Error {
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     let stored = store.list(caller.tenant).await?;
+    with_health(caller, stored).await
+}
+
+async fn with_health(
+    caller: &Caller<'_>,
+    stored: Vec<Stored>,
+) -> Result<Vec<ConnectorInstance>, Error> {
     let health = read_health(caller.ledger).await?;
     Ok(rows::rows(
         caller.catalog,
@@ -127,14 +134,17 @@ pub(crate) async fn create(
     let store = caller.store.ok_or(Error::Unavailable)?;
 
     let existing = store.list(caller.tenant).await?;
+    let at_limit = existing.len() >= INSTANCE_LIMIT;
+    let listed = with_health(caller, existing).await?;
     // INVARIANT: not atomic for a Secret of another name shape until every Secret has the API name shape.
-    if existing
+    // SAFETY: reconcile prefers this Secret to an operator Secret of the app namespace, which only the ledger shows.
+    if listed
         .iter()
-        .any(|stored| stored.instance.source_id() == form.instance.source_id())
+        .any(|row| row.source_id == form.instance.source_id())
     {
         return Err(Conflict::SourceIdInUse.into());
     }
-    if existing.len() >= INSTANCE_LIMIT {
+    if at_limit {
         return Err(Conflict::Limit.into());
     }
 

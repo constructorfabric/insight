@@ -408,46 +408,19 @@ async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() ->
 }
 
 #[tokio::test]
-async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it() -> R {
+async fn a_source_id_that_only_the_ledger_names_answers_409_and_takes_over_nothing() -> R {
     let harness = Harness::with_ledger(ADMIN_ROLE, Some(("github", "shared"))).await?;
-    harness
-        .stub
-        .put_secret(json!({
-            "apiVersion": "v1", "kind": "Secret",
-            "metadata": {
-                "name": format!("insight-c-{TENANT_A}-shared"),
-                "labels": {
-                    "app.kubernetes.io/part-of": "insight",
-                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
-                    "insight.cyberfabric.com/managed-by": "connectors-api"
-                },
-                "annotations": {
-                    "insight.cyberfabric.com/connector": "github",
-                    "insight.cyberfabric.com/source-id": "shared"
-                }
-            },
-            "data": {}
-        }))
-        .await;
-    let (deleted, _, _) = harness
-        .call(
-            TENANT_A,
-            Method::DELETE,
-            "/v1/connectors/github/shared",
-            &[("If-Match", "\"1\"")],
-            None,
-        )
-        .await?;
-    let (_, _, listed) = harness
-        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
-        .await?;
 
     let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
 
-    assert_eq!(deleted, StatusCode::NO_CONTENT);
-    assert_eq!(listed["instances"][0]["source_id"], "shared", "{listed}");
-    assert_eq!(listed["instances"][0]["managed_by"], "operator", "{listed}");
-    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("SOURCE_ID_IN_USE"), "{body}");
+    assert!(harness.stub.secrets().await.is_empty());
+    assert!(harness.stub.workflows().await.is_empty());
+    let (other_source, _, body) = harness.create(TENANT_A, github(Some("other"))).await?;
+    let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
+    assert_eq!(other_source, StatusCode::CREATED, "{body}");
+    assert_eq!(other_tenant, StatusCode::CREATED);
     Ok(())
 }
 
