@@ -11,7 +11,6 @@
     }
   },
   "workflowSpec": {
-    "serviceAccountName": "argo-workflow",
     "workflowTemplateRef": {
       "name": "ingestion-pipeline"
     },

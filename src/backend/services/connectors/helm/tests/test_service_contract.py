@@ -257,28 +257,26 @@ def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access
 
 
 @pytest.mark.parametrize("umbrella", [False, True], ids=["standalone", "umbrella"])
-def test_a_manual_sync_runs_under_the_account_the_admission_policy_pins(
+def test_a_workflow_the_service_creates_takes_its_account_from_its_template(
     connectors_umbrella: Path, umbrella: bool
 ) -> None:
     chart = connectors_umbrella if umbrella else CONNECTORS_CHART
     extra = ["-f", str(connectors_umbrella / "tests/values.yaml")] if umbrella else []
-    documents = connectors_documents(chart, *extra)
-    container = workload(documents, "Deployment")["spec"]["template"]["spec"]["containers"][0]
-    env = {item["name"]: item.get("value") for item in container["env"]}
     (policy,) = (
         doc
-        for doc in documents
+        for doc in connectors_documents(chart, *extra)
         if doc["kind"] == "ValidatingAdmissionPolicy"
         and doc["metadata"]["name"] == "contract-test-connectors-workflows.default"
     )
-    (pipeline,) = (
-        rule["expression"]
+    shapes = [
+        " ".join(rule["expression"].split())
         for rule in policy["spec"]["validations"]
-        if "object.spec.workflowTemplateRef == {'name': 'ingestion-pipeline'}" in rule["expression"]
-    )
-    (pinned,) = re.findall(r'object\.spec\.serviceAccountName == "([^"]+)"', pipeline)
+        if "object.spec.all(field, field in ['workflowTemplateRef'" in rule["expression"]
+    ]
 
-    assert env["APP__gears__connectors__config__workflow_service_account"] == pinned
+    assert len(shapes) == 2, "an ingestion run and a reconcile run"
+    for shape in shapes:
+        assert "object.spec.all(field, field in ['workflowTemplateRef', 'ttlStrategy', 'arguments'])" in shape
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -320,7 +318,7 @@ def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tu
 
 NON_CODE = re.compile(
     r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
-    re.S,
+    re.DOTALL,
 )
 
 

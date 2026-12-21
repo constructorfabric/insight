@@ -78,8 +78,6 @@ spec:
             {{- if .Values.cluster.enabled }}
             - name: APP__gears__connectors__config__tenant_id
               value: {{ required "tenantId is required" .Values.tenantId | quote }}
-            - name: APP__gears__connectors__config__workflow_service_account
-              value: {{ required "cluster.workflowServiceAccount is required" .Values.cluster.workflowServiceAccount | quote }}
             {{- end }}
             - name: APP__gears__connectors__config__reconcile_workflow_name
               value: {{ default (printf "%s-reconcile-loop" .Release.Name) .Values.cluster.reconcileWorkflow | quote }}

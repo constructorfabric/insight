@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -50,6 +51,12 @@ def test_every_insight_workflow_outside_reconcile_runs_under_the_workflow_accoun
         if key in RECONCILE_OBJECTS:
             continue
         assert workflow_spec(document).get("serviceAccountName") == WORKFLOW_ACCOUNT, f"{key} account"
+
+
+def test_the_release_names_no_hand_made_argo_workflow_account(documents: list[dict]) -> None:
+    rendered = yaml.safe_dump_all(documents)
+
+    assert re.search(r"\bargo-workflow\b", rendered) is None
 
 
 def test_workflow_account_may_only_report_task_results(documents: list[dict]) -> None:

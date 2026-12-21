@@ -177,7 +177,7 @@ def test_argo_passes_the_manifest_and_options_to_the_schedule_helper(
 ) -> None:
     script = f"""
     set -euo pipefail
-    export INSIGHT_NAMESPACE=example-namespace CONNECTOR_SCHEDULES_DB_NAME=example ARGO_SERVICE_ACCOUNT=example-account
+    export INSIGHT_NAMESPACE=example-namespace CONNECTOR_SCHEDULES_DB_NAME=example
     source "{ROOT}/lib/argo.sh"
     python3() {{
       if [[ "$1" == "${{ARGO_PY_DIR}}/apply_connector_schedule.py" ]]; then

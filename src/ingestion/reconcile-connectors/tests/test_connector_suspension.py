@@ -277,7 +277,7 @@ def test_unapplied_settings_suspend_each_cronworkflow_of_the_instance_under_any_
     assert sorted(patched) == ["example-earlier-name", "example-main"], "a schedule under an earlier name syncs too"
 
 
-def test_a_schedule_that_names_another_account_is_patched_to_the_rendered_account(
+def test_a_schedule_loses_the_workflow_fields_its_render_no_longer_has(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     live = {
@@ -287,7 +287,7 @@ def test_a_schedule_that_names_another_account_is_patched_to_the_rendered_accoun
             "uid": "1",
             "resourceVersion": "1",
         },
-        "spec": {"workflowSpec": {"serviceAccountName": "example-reconcile"}},
+        "spec": {"workflowSpec": {"serviceAccountName": "example-reconcile", "workflowTemplateRef": {"name": "example-template"}}},
     }
     manifest = yaml.safe_load(_render("0 2 * * *").stdout)
     calls: list[list[str]] = []
@@ -302,4 +302,4 @@ def test_a_schedule_that_names_another_account_is_patched_to_the_rendered_accoun
     (args,) = calls
     payload = json.loads(args[args.index("-p") + 1])
     assert args[args.index("--type") + 1] == "merge"
-    assert payload["spec"]["workflowSpec"]["serviceAccountName"] == "argo-workflow"
+    assert payload["spec"]["workflowSpec"] == manifest["spec"]["workflowSpec"] | {"serviceAccountName": None}

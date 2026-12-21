@@ -163,7 +163,6 @@ main() {
   # controller ignores it. When the controller has no instanceID, leave
   # ARGO_INSTANCE_ID empty and the label is omitted.
   export ARGO_INSTANCE_ID="${ARGO_INSTANCE_ID:-}"  # RULE-DEFAULTS-OK: optional gating label, empty == no filter
-  : "${ARGO_SERVICE_ACCOUNT:?ARGO_SERVICE_ACCOUNT must be set -- the K8s ServiceAccount that the sync Workflows of reconcile run under. It needs create and patch on workflowtaskresults. The standard chart sets argo-workflow.}"
   : "${CONNECTOR_SECRETS_NAMESPACE:?CONNECTOR_SECRETS_NAMESPACE must be set -- the namespace of the connector Secrets that the connectors service writes. Without it, reconcile deletes the instances of those Secrets. The standard chart sets NAMESPACE-connector-secrets, named after the app namespace.}"
 
   # Preflight: probe Airbyte before touching any layer. Without this, a

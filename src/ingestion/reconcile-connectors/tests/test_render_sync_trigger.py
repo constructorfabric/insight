@@ -35,7 +35,6 @@ def render() -> subprocess.CompletedProcess[str]:
         env={
             **os.environ,
             "INSIGHT_NAMESPACE": "insight",
-            "ARGO_SERVICE_ACCOUNT": "argo-workflow",
             "ARGO_INSTANCE_ID": "",
         },
         capture_output=True,
@@ -51,8 +50,10 @@ def test_sync_trigger_omits_retired_enrich_parameter() -> None:
     assert "jira_enrich_image" not in result.stdout
 
 
-def test_sync_trigger_runs_under_the_account_reconcile_is_given() -> None:
+def test_sync_trigger_takes_its_account_from_the_pipeline_template() -> None:
     result = render()
+    spec = yaml.safe_load(result.stdout)["spec"]
 
     assert result.returncode == 0, result.stderr
-    assert yaml.safe_load(result.stdout)["spec"]["serviceAccountName"] == "argo-workflow"
+    assert spec["workflowTemplateRef"] == {"name": "ingestion-pipeline"}
+    assert "serviceAccountName" not in spec

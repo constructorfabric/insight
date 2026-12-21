@@ -141,22 +141,15 @@ def test_every_reconcile_pod_reads_the_connector_secrets_namespace(umbrella: lis
 
 
 def sync_account(documents: list[dict]) -> str:
-    reconcilers = containers_running(documents, "reconcile-connectors/main.sh")
-    (account,) = {
-        item["value"]
-        for container in reconcilers
-        for item in container["env"]
-        if item["name"] == "ARGO_SERVICE_ACCOUNT"
-    }
-    return account
-
-
-def test_reconcile_runs_syncs_under_the_account_of_the_ingestion_templates(umbrella: list[dict]) -> None:
     (pipeline,) = (
-        doc for doc in umbrella if doc["kind"] == "WorkflowTemplate" and doc["metadata"]["name"] == "ingestion-pipeline"
+        doc
+        for doc in documents
+        if doc["kind"] == "WorkflowTemplate" and doc["metadata"]["name"] == "ingestion-pipeline"
     )
+    return pipeline["spec"]["serviceAccountName"]
 
-    assert sync_account(umbrella) == pipeline["spec"]["serviceAccountName"]
+
+def test_syncs_run_under_an_account_apart_from_reconcile(umbrella: list[dict]) -> None:
     assert sync_account(umbrella) != RECONCILE
 
 

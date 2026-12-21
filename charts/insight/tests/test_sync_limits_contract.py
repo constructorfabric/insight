@@ -684,13 +684,11 @@ def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     assert "workflows" in resources[policy]["spec"]["matchConstraints"]["resourceRules"][0]["resources"]
 
 
-def test_connectors_workflow_admission_pins_a_sync_to_the_account_reconcile_runs_syncs_under() -> None:
+def test_connectors_workflow_admission_leaves_the_account_to_the_template() -> None:
     resources = render()
     name = "contract-connectors-workflows.default"
     policy = resources["ValidatingAdmissionPolicy", name]["spec"]
     binding = resources["ValidatingAdmissionPolicyBinding", name]["spec"]
-    (tick,) = resources["CronWorkflow", "contract-reconcile-loop"]["spec"]["workflowSpec"]["templates"]
-    (account,) = (item["value"] for item in tick["container"]["env"] if item["name"] == "ARGO_SERVICE_ACCOUNT")
 
     assert binding == {"policyName": name, "validationActions": ["Deny"]}
     assert policy["failurePolicy"] == "Fail"
@@ -704,7 +702,7 @@ def test_connectors_workflow_admission_pins_a_sync_to_the_account_reconcile_runs
     ]
     assert 'request.namespace == "default"' in policy["matchConditions"][0]["expression"]
     assert '"system:serviceaccount:default:contract-connectors"' in policy["matchConditions"][0]["expression"]
-    assert f'object.spec.serviceAccountName == "{account}"' in policy["validations"][0]["expression"]
+    assert all("serviceAccountName" not in rule["expression"] for rule in policy["validations"])
 
 
 @pytest.mark.parametrize("key", ["managePlatformAccess", "airbyteSync.allowWorkflowPatchWithoutPolicy"])

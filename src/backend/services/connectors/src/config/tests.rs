@@ -170,34 +170,17 @@ fn cluster_configuration_requires_identity() {
         ("namespace", serde_json::json!("")),
         ("tenant_id", serde_json::json!("")),
         ("namespace", serde_json::json!("INVALID")),
-        ("workflow_service_account", serde_json::json!("")),
-        (
-            "workflow_service_account",
-            serde_json::json!("Example Workflow"),
-        ),
     ] {
-        let mut raw = cluster_config();
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
         raw[key] = value;
         assert!(
             crate::gear::check_config(&app(raw)).is_err(),
             "should reject {key}"
         );
     }
-}
-
-fn cluster_config() -> serde_json::Value {
-    let mut raw = valid_config();
-    raw["cluster"] = serde_json::json!({"enabled": true});
-    raw["namespace"] = serde_json::json!("example");
-    raw["tenant_id"] = serde_json::json!("tenant01");
-    raw["workflow_service_account"] = serde_json::json!("example-workflow");
-    raw
-}
-
-#[test]
-fn a_cluster_configuration_with_its_identity_and_workflow_account_is_accepted() -> R {
-    crate::gear::check_config(&app(cluster_config()))?;
-    Ok(())
 }
 
 #[test]
