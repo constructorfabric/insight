@@ -148,7 +148,7 @@ const filters = () => screen.queryByRole("group", { name: "View filters" });
 
 describe("PortalTopBar · zones that filter nothing", () => {
   it("drops the whole filter group on Manage", async () => {
-    portalRouter.go("/manage/assistant");
+    portalRouter.go("/manage/news");
     bar();
 
     await waitFor(() => expect(screen.queryByTestId("dims")).toBeNull());

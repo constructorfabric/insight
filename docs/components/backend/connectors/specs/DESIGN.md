@@ -29,7 +29,7 @@
 
 The ingestion team owns the `connectors` backend service.
 
-1. It provides connector health, sync history, and ingestion intensity.
+1. It provides connector health and sync history.
 2. It stores the schedule and resource settings of each connector instance.
    The service applies each edit to the instance's CronWorkflow and reads it back.
    Reconcile uses the saved settings each time it renders the CronWorkflow.
@@ -107,7 +107,7 @@ reconcile into Rust is Phase 2.
 | Gateway | route `/api/connectors` → `http://<release>-connectors:8088`, always rendered with the service |
 | Service | Gears host: REST API with apply on save and reset |
 | Service storage | MariaDB database `connectors`: schedule requests and the frozen view the legacy loop reads |
-| Warehouse | read-only, unchanged: `ingestion_history.sync_events` and `insight.bronze_insert_events` |
+| Warehouse | read-only, unchanged: `ingestion_history.sync_events` |
 | Cluster | connector CronWorkflows: read, and patch of the schedule fields only |
 | Legacy reconcile | reads saved schedules through the view; renders a `deployment-schedule` annotation |
 
@@ -164,14 +164,12 @@ flowchart LR
     portal[Portal] -->|/api/connectors/v1| gw[Gateway] --> api
     subgraph svc[connectors, one replica]
       api[HTTP API] --> health[Health and syncs read]
-      api --> intensity[Intensity read]
       api --> sched[Schedule store and applier]
     end
     api --> idn[Identity /v1/me]
     health --> ch[(ClickHouse)]
     health --> db
     health --> k8s
-    intensity --> ch
     sched --> ch
     sched --> db[(MariaDB connectors)]
     sched --> k8s[CronWorkflows]
@@ -183,7 +181,6 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | Health and syncs read | `domain/connector_health/` moved from analytics as is: ClickHouse ledger, attention order, caps |
-| Intensity read | `api/ingestion.rs`: `insight.bronze_insert_events` through `Client::scoped`, so the caller sees only the rows of its tenant. Every bronze row must carry a tenant, and the dbt `bronze_tenant` guard rejects a NULL one. A row with a NULL tenant counts for no tenant; 4-permit semaphore, per-query limits from `clickhouse_query` (the `insight-clickhouse` defaults are 30 s, 4 threads and 1.5 GiB) |
 | Schedule store and applier | validation, revisions and DTOs from the store branch; the save sequence of Section 3.4 |
 | Account hook | a chart hook that creates the scoped schedule account for the legacy loop and its Secret (Section 3.5) |
 
@@ -196,12 +193,10 @@ The service serves `/v1/*`; the gateway strips `/api/connectors`. Every route re
 |---|---|---|
 | GET | `/v1/connector-health` | `analytics_api.connector_health.summary` |
 | GET | `/v1/connector-health/{connector}/syncs` | `analytics_api.connector_health.syncs` |
-| GET | `/v1/ingestion/intensity` | `analytics_api.ingestion.intensity` |
 | GET, PUT, DELETE | `/v1/connectors/{connector}/{source_id}/schedule` | `connectors_api.schedules.get` / `.put` / `.delete` |
 
 **Moved routes.** Paths, parameters, bodies, status codes, caps, operation ids and problem
-namespaces (`gts.cf.insight.analytics_api.connector_health.v1~`,
-`gts.cf.insight.analytics_api.ingestion.v1~`) are exactly analytics' today. Two additions arrive with
+namespace (`gts.cf.insight.analytics_api.connector_health.v1~`) are exactly analytics' today. Two additions arrive with
 schedules: `schedule.origin` accepts `api`, and each `ConnectorHealth` row gains a nullable
 `schedule_request {revision, crons, last_observation: {status, observed_at}, read_error}` read from the service's
 own database. Each summary request lists the live CronWorkflows once, joins by verified instance
@@ -587,7 +582,7 @@ for existing volumes, in `dev-compose.sh`, the gateway route, `CONNECTORS_PORT`/
 `tests/stand/fixtures/connector-schedules.sql` (configured instances in `ingestion_history`) is
 loaded by `dev-compose.sh` so the routes have instances to address.
 
-**Stand tests.** `tests/stand/api/connectors/test_connector_health.py` and `test_ingestion.py`
+**Stand tests.** `tests/stand/api/connectors/test_connector_health.py`
 (moved from analytics, unchanged assertions); `test_schedules.py` (the store branch's, retargeted:
 403, each 400 class, 415, 428, 404, `GET` shape and `ETag`, `PUT`/`DELETE` → 503 with an unchanged row when the cluster is disabled;
 412 with the current `ETag`; successful cluster-backed writes preserve revision and tombstone rules);
@@ -617,7 +612,7 @@ Every new test is shown failing against a deliberately broken implementation fir
 | Unit (Rust) | validation (store branch, as is), revisions, status (every row of the table), CronWorkflow naming against cases taken from `argo.sh`, identity match, the patch body, tombstone restore from the annotation, live comparisons including manual edits |
 | Handler tests | the router over a loopback Kubernetes stub: applied; refused (403, 422, 500), second conflict and successfully fenced unchanged jobs → exact row/job rollback checks and 503; late patches racing both fence outcomes; accepted or unknown patches with unreadable confirmation → saved request and Unavailable; dropped handlers at every locked step → task finishes and releases lock; lost patch response → confirmed success; conflict retried; missing CronWorkflow → `pending`; annotation absent → Put applies and Reset refuses; two saves acquiring the lock in reverse order (the older never wins); live GET after a reverted schedule; summary lists once per request |
 | Live MariaDB | the migration whole; the store branch's revision, no-op, removal and storage suites; the view's columns; the lock across connections |
-| Live ClickHouse | the moved health and intensity suites; the membership read |
+| Live ClickHouse | the moved health suite; the membership read |
 | Bash / Python | the reconcile branch's `test_connector_schedule_runs.py` (precedence, failure isolation, dry-run origin), `test_connector_schedule_client.py`, `test_schedule_account.py` (live grant test: the account can read the view and delete schedules with identity-column reads only), `test_schedule_secret.py`, `test_schedule_pass_interleavings.py` minus the acknowledgement cases; new: the `deployment-schedule` annotation renders as valid YAML for every origin; a failed view read changes no CronWorkflow; orphan sweep across sibling and whole-connector removal, recreated rows, connector scope, source-id/no-gc/dry-run exclusions, lock timeout and database-failure retry without blocking resource removal |
 | Frontend | the editor, revision and author suites; badges, pending line, 30-second waiting polls, Paused without next runs, and Applied-only toast at the same or a newer revision; only the failed revision is muted on reload; a newer revision becoming Applied raises a toast; loading is neutral and refusal details expand on demand |
 | Stand | Section 4 |

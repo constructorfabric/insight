@@ -413,7 +413,6 @@ async fn record_missing_closes_absent_workflows_and_leaves_present_ones_open() -
         identity: crate::infra::identity::IdentityClient::new("http://127.0.0.1:1")?,
         schedule_slots: tokio::sync::Semaphore::new(4),
         schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     };
     let http = insight_http_client::client_builder()?.build()?;
