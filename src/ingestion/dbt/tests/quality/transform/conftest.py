@@ -8,9 +8,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from two_tenants import Warehouse, open_warehouse  # noqa: E402
+from two_tenants import Warehouse, open_warehouse
 
-CONNECTORS = ("compass", "allure")
+CONNECTORS = ("compass", "allure", "sonarqube")
 
 
 @pytest.fixture(scope="session")
