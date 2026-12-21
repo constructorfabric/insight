@@ -5,7 +5,6 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::Extension;
 use axum::extract::rejection::JsonRejection;
-use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt as _;
 use serde::Deserialize;
@@ -65,10 +64,10 @@ struct Checked {
 
 pub(super) async fn read_values(
     Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<ValuesRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
     let Json(request) = body.map_err(|error| PersonalMetricApiError::unreadable_body(&error))?;
     let checked = checked(request)?;
 
@@ -77,7 +76,7 @@ pub(super) async fn read_values(
         .asked(&checked.metrics)
         .await
         .map_err(PersonalMetricApiError::custom_error)?;
-    require_visible(&state, &headers, &checked.everyone, "person_ids").await?;
+    require_visible(&state, &auth, &checked.everyone, "person_ids").await?;
 
     let reads = values_of(&state, &personal, caller, &metrics, &checked.asked).await;
 

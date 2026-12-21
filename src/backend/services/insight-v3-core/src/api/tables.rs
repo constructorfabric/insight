@@ -10,7 +10,6 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::store::catalog::{CatalogError, TableSchema};
 
@@ -94,7 +93,8 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/tables")
         .operation_id("insight_v3_core.tables.list")
         .summary("List the warehouse tables a metric may read")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(ParamSpec::query("database").description("Only this database's tables"))
         .json_response(StatusCode::OK, "Every table, by database and name")
@@ -109,7 +109,8 @@ pub(crate) fn register_routes(
     let get = OperationBuilder::get("/v1/tables/{database}/{table}")
         .operation_id("insight_v3_core.tables.get")
         .summary("Read one warehouse table's columns and engine")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(path_param("database", "Database name"))
         .param(path_param("table", "Table name"))
@@ -132,10 +133,10 @@ fn path_param(name: &str, description: &str) -> ParamSpec {
 
 async fn list_tables(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     Query(filter): Query<Filter>,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &headers).await?;
+    admin_only(&state, &auth).await?;
 
     let wanted = filter.database.trim();
     let tables: Vec<TableEntry> = state
@@ -158,9 +159,9 @@ async fn list_tables(
 async fn get_table(
     Extension(state): Extension<Arc<AppState>>,
     Path((database, table)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    admin_only(&state, &headers).await?;
+    admin_only(&state, &auth).await?;
 
     let found = state
         .catalog()
@@ -215,9 +216,9 @@ fn catalog_error(error: CatalogError) -> CanonicalError {
 
 async fn admin_only(
     state: &AppState,
-    headers: &axum::http::HeaderMap,
+    auth: &crate::api::Authenticated,
 ) -> Result<crate::domain::access::PersonId, CanonicalError> {
-    crate::api::require_admin(state, headers, || {
+    crate::api::require_admin(state, auth, || {
         TableApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()

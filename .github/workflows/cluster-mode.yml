@@ -52,8 +52,8 @@ jobs:
   #   src/ingestion/            the deploy hook, its libraries and migrations,
   #                             the dbt project and every connector's models
   #   src/backend/libs/insight-clickhouse/   the services' DDL and consistency
-  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,Cargo.toml}
-  #                             the two services the rig runs from the tree
+  #   src/backend/services/{identity-resolution,insight-v3-core}/{src,config,tests,Cargo.toml}
+  #                             the two services the rig runs from the tree, and their stubs
   #   charts/insight/           the Job the rig renders the hook from
   #   deploy/compose/           the server config and MariaDB init the rig mounts
   #   .github/workflows/scripts/warm-upgrade-sim.sh   the warm leg
@@ -98,7 +98,7 @@ jobs:
           IGNORED_PATHS='^src/backend/services/[^/]+/helm/|\.md$'
           # `|| true`: a grep selecting nothing exits 1 — set -e fails the step.
           changes_to_test="$(printf '%s\n' "$changed" | grep -vE "$IGNORED_PATHS" || true)"
-          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
+          if echo "$changes_to_test" | grep -qE '^(src/ingestion/|src/backend/libs/insight-clickhouse/|src/backend/services/(identity-resolution|insight-v3-core)/(src|config|tests)/|src/backend/services/(identity-resolution|insight-v3-core)/Cargo\.toml$|src/backend/Cargo\.(toml|lock)$|charts/insight/|deploy/compose/|\.github/workflows/cluster-mode\.yml$|\.github/workflows/scripts/warm-upgrade-sim\.sh$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"

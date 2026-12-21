@@ -12,7 +12,6 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::owner_json;
 use super::errors::ApiErrors;
 use crate::domain::access::{FOLDER_NOT_EDITOR, FOLDER_NOT_OWNER, FolderAccess};
@@ -149,7 +148,8 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/folders")
         .operation_id("insight_v3_core.folders.list")
         .summary("List the folders the caller sees, each with their access and how many dashboards they see in it")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_response(
             StatusCode::OK,
@@ -166,7 +166,8 @@ pub(crate) fn register_routes(
     let create = OperationBuilder::post("/v1/folders")
         .operation_id("insight_v3_core.folders.create")
         .summary("Make a folder of the caller's own")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .json_request::<NameRequest>(openapi, "The folder's name")
         .json_response(StatusCode::CREATED, "The folder, with its id")
@@ -183,7 +184,8 @@ pub(crate) fn register_routes(
     let rename = OperationBuilder::patch("/v1/folders/{id}")
         .operation_id("insight_v3_core.folders.rename")
         .summary("Rename a folder the caller owns or edits, or an ownerless one")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param.clone())
         .json_request::<NameRequest>(openapi, "The folder's new name")
@@ -201,7 +203,8 @@ pub(crate) fn register_routes(
     let remove = OperationBuilder::delete("/v1/folders/{id}")
         .operation_id("insight_v3_core.folders.delete")
         .summary("Remove a folder the caller owns, or an ownerless one; its dashboards stay")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Folder removed")
@@ -229,7 +232,8 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
     let add = OperationBuilder::put("/v1/folders/{id}/dashboards/{dashboard_id}")
         .operation_id("insight_v3_core.folders.dashboards.put")
         .summary("Put a dashboard the caller sees in a folder they own or edit; it carries the folder's audience only where they own the dashboard or hold an editor grant on it")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(folder())
         .param(dashboard())
@@ -251,7 +255,8 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
     let remove = OperationBuilder::delete("/v1/folders/{id}/dashboards/{dashboard_id}")
         .operation_id("insight_v3_core.folders.dashboards.delete")
         .summary("Take a dashboard out of a folder the caller owns or edits; the dashboard stays")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(folder())
         .param(dashboard())
@@ -271,9 +276,9 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
 
 async fn list_folders(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let listed = state
         .folders()
@@ -286,10 +291,10 @@ async fn list_folders(
 
 async fn create_folder(
     Extension(state): Extension<Arc<AppState>>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<NameRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
     let Json(request) = body.map_err(|error| FolderApiError::unreadable_body(&error))?;
 
     let name = FolderName::parse(&request.name).map_err(folder_error)?;
@@ -309,10 +314,10 @@ async fn create_folder(
 async fn rename_folder(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Result<Json<NameRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
     let Json(request) = body.map_err(|error| FolderApiError::unreadable_body(&error))?;
 
     let id = folder_id(&id)?;
@@ -327,9 +332,9 @@ async fn rename_folder(
 async fn delete_folder(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let id = folder_id(&id)?;
     folders::delete(state.store(), caller, id)
@@ -347,9 +352,9 @@ fn dashboard_id(raw: &str) -> Result<DefinitionId, CanonicalError> {
 async fn add_entry(
     Extension(state): Extension<Arc<AppState>>,
     Path((id, dashboard)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let folder = folder_id(&id)?;
     let dashboard = dashboard_id(&dashboard)?;
@@ -363,9 +368,9 @@ async fn add_entry(
 async fn remove_entry(
     Extension(state): Extension<Arc<AppState>>,
     Path((id, dashboard)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::caller(&state, &headers, unidentified).await?;
+    let caller = crate::api::caller(&state, &auth, unidentified).await?;
 
     let folder = folder_id(&id)?;
     let dashboard = dashboard_id(&dashboard)?;

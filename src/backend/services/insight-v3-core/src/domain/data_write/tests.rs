@@ -14,7 +14,7 @@ fn only_a_personal_token_without_the_data_write_scope_may_not_write_data() {
 
     for (sub_type, scope, expected) in cases {
         assert_eq!(
-            may_write_data(sub_type, scope),
+            may_write_data(sub_type, scope.split_whitespace()),
             expected,
             "sub_type={sub_type} scope={scope:?}"
         );
