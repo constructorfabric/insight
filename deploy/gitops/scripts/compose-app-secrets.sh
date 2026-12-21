@@ -474,9 +474,9 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}" \
+    --from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}" \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
-    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
     --dry-run=client -o yaml \
     | kubectl annotate --local -f - helm.sh/resource-policy=keep -o yaml \
     | put_secret "$CORE_CONFIG_SECRET"

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use thiserror::Error;
+use uuid::Uuid;
 
 use insight_external_sources::{
     ExternalSourceConfig, ExternalSourceRegistry, ExternalSourceRegistryError,
@@ -374,6 +375,7 @@ pub(crate) struct StoreConfig {
     clickhouse: insight_clickhouse::Client,
     datasets_database: String,
     database_url: SecretString,
+    install_tenant: Option<Uuid>,
 }
 
 impl StoreConfig {
@@ -387,6 +389,17 @@ impl StoreConfig {
 
     pub(crate) fn database_url(&self) -> &SecretString {
         &self.database_url
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the MariaDB and ClickHouse migrations of #4596 and #4599 read it"
+        )
+    )]
+    pub(crate) fn install_tenant(&self) -> Option<Uuid> {
+        self.install_tenant
     }
 }
 
@@ -569,6 +582,7 @@ impl GearConfig {
         require_non_empty("clickhouse_database", &self.clickhouse_database)?;
         validate_datasets_database(&self.datasets_database, &self.clickhouse_database)?;
         require_non_empty("database_url", self.database_url.expose_secret())?;
+        let install_tenant = parse_install_tenant(&self.tenant_id)?;
         let topology = self.topology();
         let writer = Credentials::parse(
             self.clickhouse_user,
@@ -585,6 +599,7 @@ impl GearConfig {
             clickhouse: insight_clickhouse::Client::new(clickhouse),
             datasets_database: self.datasets_database,
             database_url: self.database_url,
+            install_tenant,
         })
     }
 
@@ -615,10 +630,11 @@ impl GearConfig {
             ConfigError::MissingQueryCredentials,
         )?;
         validate_mcp(&self.mcp)?;
+        let install_tenant = parse_install_tenant(&self.tenant_id)?;
         validate_service_credential(
             &self.service_token_endpoint,
             &self.service_private_key_path,
-            &self.tenant_id,
+            install_tenant,
         )?;
         let alerts = validate_alerts(self.alerts)?;
         let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
@@ -698,13 +714,23 @@ fn require_non_empty(field: &'static str, value: &str) -> Result<(), ConfigError
     Ok(())
 }
 
+fn parse_install_tenant(tenant_id: &str) -> Result<Option<Uuid>, ConfigError> {
+    if tenant_id.is_empty() {
+        return Ok(None);
+    }
+    match Uuid::parse_str(tenant_id) {
+        Ok(tenant) if !tenant.is_nil() => Ok(Some(tenant)),
+        Ok(_) | Err(_) => Err(ConfigError::InstallTenant),
+    }
+}
+
 fn validate_service_credential(
     endpoint: &str,
     key_path: &str,
-    tenant_id: &str,
+    install_tenant: Option<Uuid>,
 ) -> Result<(), ConfigError> {
-    let any = !endpoint.is_empty() || !key_path.is_empty() || !tenant_id.is_empty();
-    if any && (endpoint.is_empty() || key_path.is_empty() || tenant_id.is_empty()) {
+    let any = !endpoint.is_empty() || !key_path.is_empty();
+    if any && (endpoint.is_empty() || key_path.is_empty() || install_tenant.is_none()) {
         return Err(ConfigError::IncompleteServiceCredential);
     }
     Ok(())
@@ -896,9 +922,11 @@ pub(crate) enum ConfigError {
     )]
     MissingQueryCredentials,
     #[error(
-        "service_token_endpoint, service_private_key_path and tenant_id must all be set or all empty"
+        "service_token_endpoint and service_private_key_path must both be set or both empty, and tenant_id must be set with them"
     )]
     IncompleteServiceCredential,
+    #[error("gears.insight-v3-core.config.tenant_id must be empty or a UUID that is not nil")]
+    InstallTenant,
     #[error("gears.insight-v3-core.config.mcp.bind_addr is not a socket address")]
     McpBindAddr,
     #[error("gears.insight-v3-core.config.dataset_preview_rows must be 1 to {0}")]
