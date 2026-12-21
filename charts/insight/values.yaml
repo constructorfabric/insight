@@ -72,6 +72,10 @@ global:
     allowInsecurePrivateNetwork: false
   insightV3Core:
     deploy: false
+    # Where insight-v3-core runs when deploy is true. true: as a second gear
+    # in the analytics pod, configured by analytics.v3. false: in its own
+    # pod, configured by insightV3Core. The gateway follows this flag.
+    inAnalytics: false
   # The source systems that drilldown rows link to. analytics and
   # insight-v3-core both read this list. Each entry has an `id` (the
   # `insight_source_id` that the connector writes), a `provider` (github,
@@ -741,6 +745,30 @@ analytics:
   # `credentials.autoGenerate: true`; on the gitops path the config Secret
   # pre-exists and this ref stays an inert optional.
   migrateEnvSecret: "insight-analytics-migrate-env"
+  # insight-v3-core as a second gear in this pod, read when
+  # global.insightV3Core.deploy and global.insightV3Core.inAnalytics are true.
+  # The keys mean the same as under insightV3Core.
+  v3:
+    existingSecret: "insight-v3-core-config"
+    migrateEnvSecret: "insight-v3-core-migrate-env"
+    clickhouseLogin:
+      user: insight_v3
+      passwordSecret: insight-db-creds
+      passwordKey: clickhouse-v3-password
+    serviceKey:
+      secret: ""
+      key: "key.pem"
+    mcp:
+      allowInsecurePrivateNetwork: false
+    alerts:
+      enabled: false
+      redis:
+        host: ""
+        port: 6379
+        passwordSecret: insight-db-creds
+        passwordKey: redis-password
+      existingSecret: ""
+      destinations: {}
   # Gateway-JWT verification. The oidc-authn-plugin resolves the
   # authenticator's JWKS via OIDC discovery over https on `issuer` (the authn-tls
   # FQDN, rendered with `tpl`). It trusts the issuer's CA (ca.crt) from the

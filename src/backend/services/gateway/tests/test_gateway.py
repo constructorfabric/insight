@@ -276,8 +276,18 @@ def test_a_personal_token_opens_the_v3_api_as_a_gateway_jwt(client):
     assert status == 200, f"got {status}"
     echoed = json.loads(body)
     assert echoed["headers"]["authorization"] == f"Bearer stub-jwt-for.{token}"
-    assert echoed["path"].startswith("/v1/dashboards"), echoed["path"]
+    assert echoed["path"].startswith("/v3/v1/dashboards"), echoed["path"]
     assert _resources_asked(client, token) == [""]
+
+
+@pytest.mark.parametrize(
+    ("path", "upstream_path"),
+    [("/api/v3", "/v3"), ("/api/v3/", "/v3/"), ("/api/v3/v1/dashboards", "/v3/v1/dashboards")],
+)
+def test_the_v3_api_reaches_the_upstream_under_the_rewritten_prefix(client, path, upstream_path):
+    status, _, body = _v3(client, _token(20, "known-v3-api"), path=path)
+    assert status == 200, f"{path}: got {status}"
+    assert json.loads(body)["path"] == upstream_path, f"{path}: upstream got {json.loads(body)['path']}"
 
 
 def test_the_v3_api_without_a_personal_token_still_needs_a_session(client):

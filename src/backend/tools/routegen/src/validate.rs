@@ -98,6 +98,20 @@ pub fn validate(config: &RouteConfig) -> Result<(), ValidationErrors> {
             )),
         }
 
+        if let Some(prefix) = &route.rewrite_prefix {
+            if route.strip_prefix == Some(true) {
+                errors.push(format!(
+                    "route '{p}': set strip_prefix or rewrite_prefix, not both"
+                ));
+            }
+            if !is_path_segment(prefix) {
+                errors.push(format!(
+                    "route '{p}': rewrite_prefix '{prefix}' must be one path segment of \
+                     [A-Za-z0-9_-], such as /v3"
+                ));
+            }
+        }
+
         let resolved = route.resolve(&config.defaults);
         if resolved.timeout_ms == 0 && !resolved.websocket {
             errors.push(format!(
@@ -124,11 +138,20 @@ fn parse_upstream(raw: &str) -> Result<(), String> {
     }
     if url.path() != "/" && !url.path().is_empty() {
         return Err(format!(
-            "must not carry a path ('{}'); strip_prefix controls path rewriting",
+            "must not carry a path ('{}'); strip_prefix or rewrite_prefix controls path rewriting",
             url.path()
         ));
     }
     Ok(())
+}
+
+fn is_path_segment(prefix: &str) -> bool {
+    prefix.strip_prefix('/').is_some_and(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
 }
 
 fn is_reserved_header(name: &str) -> bool {
