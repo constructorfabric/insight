@@ -696,7 +696,7 @@ def test_connectors_workflow_admission_leaves_the_account_to_the_template() -> N
         {
             "apiGroups": ["argoproj.io"],
             "apiVersions": ["v1alpha1"],
-            "operations": ["CREATE", "UPDATE"],
+            "operations": ["CREATE", "UPDATE", "DELETE"],
             "resources": ["workflows"],
         }
     ]

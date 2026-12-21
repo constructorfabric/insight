@@ -14,7 +14,7 @@ spec:
     resourceRules:
       - apiGroups: [argoproj.io]
         apiVersions: [v1alpha1]
-        operations: [CREATE, UPDATE]
+        operations: [CREATE, UPDATE, DELETE]
         resources: [workflows]
   matchConditions:
     - name: connectors-service-account
@@ -82,6 +82,10 @@ spec:
          variables.before.all(key, key in variables.stopAnnotations || variables.before[?key] == variables.after[?key]) &&
          variables.after.all(key, key in variables.stopAnnotations || variables.before[?key] == variables.after[?key]))
       message: Connectors may update only Workflow suspension, termination and their stop markers.
+    - expression: >-
+        request.operation != 'DELETE' ||
+        oldObject.spec.?workflowTemplateRef.orValue({}) == {'name': 'reconcile-instance'}
+      message: Connectors may delete only reconcile runs.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -193,6 +193,36 @@ fn cluster_configuration_requires_identity() {
 }
 
 #[test]
+fn the_connector_secrets_namespace_is_a_cluster_identifier_or_empty() -> R {
+    for (namespace, accepted) in [
+        ("", true),
+        ("example-connector-secrets", true),
+        ("Example_Secrets", false),
+        ("example/secrets", false),
+    ] {
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
+        raw["connector_secrets_namespace"] = serde_json::json!(namespace);
+
+        let result = crate::gear::check_config(&app(raw));
+
+        match (result, accepted) {
+            (Ok(()), true) => {}
+            (Err(error), false) => assert!(
+                error
+                    .to_string()
+                    .contains("APP__gears__connectors__config__connector_secrets_namespace"),
+                "{error}"
+            ),
+            (result, _) => return Err(format!("{namespace:?}: {result:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn the_audit_section_of_the_chart_loads_and_an_absent_one_keeps_the_producer_off() -> R {
     let absent = extract_gear_config(&app(valid_config()))?;
     assert!(absent.audit.brokers.is_empty());

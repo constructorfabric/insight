@@ -105,6 +105,7 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
             audit,
         }),
         Arc::new(crate::domain::connector_catalog::load(false)?),
+        None,
     );
     let view_as_a = audited_caller(Uuid::parse_str(TENANT_A)?, PERSON_A, Some("admin-x"))?;
     let own_b = audited_caller(Uuid::parse_str(TENANT_B)?, PERSON_B, None)?;

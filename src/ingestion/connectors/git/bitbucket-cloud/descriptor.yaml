@@ -32,3 +32,5 @@ connection:
   namespace: bronze_bitbucket_cloud
 egress_fields:
   bitbucket_api_base_url: url
+credential_route_fields:
+  - bitbucket_username
