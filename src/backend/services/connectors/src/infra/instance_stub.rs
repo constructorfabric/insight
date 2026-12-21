@@ -24,7 +24,9 @@ struct StubState {
     secrets: BTreeMap<String, Value>,
     version: u64,
     workflows: Vec<Value>,
+    submitted: Vec<Value>,
     refuse_workflows: bool,
+    expire_workflows_on_delete: bool,
     refuse_secret_writes: Option<(u16, &'static str)>,
     ignore_label_selector: bool,
     endless_pages: Option<Duration>,
@@ -72,7 +74,14 @@ impl InstanceStub {
                 &format!("{argo}/cronworkflows/{{name}}"),
                 get(reconcile_loop),
             )
-            .route(&format!("{argo}/workflows"), axum::routing::post(submit))
+            .route(
+                &format!("{argo}/workflows"),
+                get(list_workflows).post(submit),
+            )
+            .route(
+                &format!("{argo}/workflows/{{name}}"),
+                axum::routing::delete(delete_workflow),
+            )
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let config = kube::Config::new(format!("http://{}", listener.local_addr()?).parse()?);
@@ -117,6 +126,18 @@ impl InstanceStub {
 
     pub(crate) async fn workflows(&self) -> Vec<Value> {
         self.state.lock().await.workflows.clone()
+    }
+
+    pub(crate) async fn submitted(&self) -> Vec<Value> {
+        self.state.lock().await.submitted.clone()
+    }
+
+    pub(crate) async fn put_workflow(&self, workflow: Value) {
+        self.state.lock().await.workflows.push(workflow);
+    }
+
+    pub(crate) async fn expire_workflows_on_delete(&self) {
+        self.state.lock().await.expire_workflows_on_delete = true;
     }
 
     pub(crate) async fn refuse_workflows(&self) {
@@ -288,5 +309,42 @@ async fn submit(
     }
     workflow["metadata"]["uid"] = json!("example-workflow-uid");
     state.workflows.push(workflow.clone());
+    state.submitted.push(workflow.clone());
     (StatusCode::CREATED, Json(workflow)).into_response()
+}
+
+async fn list_workflows(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Query(query): Query<ListQuery>,
+) -> Json<Value> {
+    let selector = query.label_selector.unwrap_or_default();
+    let state = state.lock().await;
+    let items: Vec<&Value> = state
+        .workflows
+        .iter()
+        .filter(|workflow| selected(workflow, &selector))
+        .collect();
+    let list = json!({
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "WorkflowList", "metadata": {}, "items": items
+    });
+    Json(list)
+}
+
+async fn delete_workflow(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Path(name): Path<String>,
+) -> Response {
+    let mut state = state.lock().await;
+    let Some(at) = state
+        .workflows
+        .iter()
+        .position(|workflow| workflow["metadata"]["name"] == name.as_str())
+    else {
+        return status(404, "NotFound");
+    };
+    let removed = state.workflows.remove(at);
+    if state.expire_workflows_on_delete {
+        return status(404, "NotFound");
+    }
+    Json(removed).into_response()
 }

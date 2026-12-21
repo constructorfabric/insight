@@ -697,7 +697,7 @@ def test_connectors_workflow_admission_uses_the_reconcile_account() -> None:
         {
             "apiGroups": ["argoproj.io"],
             "apiVersions": ["v1alpha1"],
-            "operations": ["CREATE", "UPDATE"],
+            "operations": ["CREATE", "UPDATE", "DELETE"],
             "resources": ["workflows"],
         }
     ]
