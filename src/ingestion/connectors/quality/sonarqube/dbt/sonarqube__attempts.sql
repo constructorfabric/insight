@@ -8,6 +8,8 @@
 ) }}
 
 SELECT
+    insight_tenant_id,
+    insight_source_id,
     unique_key,
     snapshot_extracted_at,
     toUInt8(0) AS attempts,

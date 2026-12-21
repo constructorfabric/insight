@@ -37,25 +37,6 @@ class FieldType(StrEnum):
     array = 'array'
 
 
-class Grain(StrEnum):
-    """
-    Bucket width. The set is closed and validated server-side: the view is a
-    `merge()` over every bronze database, so an operator-supplied interval
-    expression would be a direct route into that scan.
-    """
-    field_15m = '15m'
-    field_1s = '1s'
-
-
-class IngestionPoint(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    bucket: str = Field(..., description="Bucket start as `YYYY-MM-DD HH:MM:SS`, always UTC — the reader's own\nzone would re-cut buckets the server already decided.")
-    key: str = Field(..., description='Connector slug, stream name, or `all`, per the resolved `series`.')
-    rows: int = Field(..., ge=0)
-
-
 class InstanceState(StrEnum):
     pending = 'pending'
     configured = 'configured'
@@ -175,18 +156,6 @@ class SecretFieldState(BaseModel):
     set: bool = Field(..., description='Whether the Secret holds a value for the field. The value itself is never served.')
 
 
-class Series(StrEnum):
-    """
-    What one plotted band counts. `Total` exists because the full-period trend
-    plots a single line: grouping it by connector would multiply 400 days of
-    15-minute buckets by the connector count for a series the chart then sums
-    back down anyway.
-    """
-    connector = 'connector'
-    stream = 'stream'
-    total = 'total'
-
-
 class SuspensionRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -271,19 +240,6 @@ class ConnectorInstance(BaseModel):
     state: InstanceState
     updated_at: str | None = None
     updated_by: str | None = None
-
-
-class IngestionIntensityResponse(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    from_: str = Field(..., alias='from')
-    grain: Grain = Field(..., description='Echoed resolved, not as asked: the caller may have pinned neither bound.')
-    points: list[IngestionPoint]
-    scope: str | None = Field(None, description='The `source_database` the read was scoped to; absent when org-wide.')
-    series: Series
-    to: str
-    truncated: bool = Field(..., description='The group cap clipped the tail: the window is too wide for this grain\nand series to plot honestly. Never silently true — the UI says so.')
 
 
 class InheritedSchedule(BaseModel):

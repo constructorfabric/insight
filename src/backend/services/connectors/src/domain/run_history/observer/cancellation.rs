@@ -356,7 +356,6 @@ mod tests {
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(1),
             schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
-            ingestion_read_slots: tokio::sync::Semaphore::new(1),
             audit: insight_audit::Emitter::disabled("connectors"),
         };
         let api = super::super::workflow_api(&state.cluster).context("missing workflow API")?;

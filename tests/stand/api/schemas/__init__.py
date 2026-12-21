@@ -91,7 +91,6 @@ from .common import (
 from .connectors import (
     ConnectorCatalog,
     ConnectorHealthResponse,
-    IngestionIntensityResponse,
     SyncHistoryResponse,
 )
 from .identity import (
@@ -174,7 +173,6 @@ __all__: Sequence[str] = (
     "IdentityValue",
     "ImportCustomMetricsRequest",
     "ImportCustomMetricsResponse",
-    "IngestionIntensityResponse",
     "ListResponse",
     "MeResponse",
     "MetricDefinitionListResponse",

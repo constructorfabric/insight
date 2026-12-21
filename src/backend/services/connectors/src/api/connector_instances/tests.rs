@@ -86,7 +86,6 @@ impl Harness {
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
             schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
-            ingestion_read_slots: tokio::sync::Semaphore::new(4),
             audit,
         });
         let store: Store = Some(Arc::new(stub.store()));
