@@ -243,8 +243,8 @@ spec:
           # The credentials are read from the auth Secret via the K8s API,
           # not a secretKeyRef: the Secret lives in Airbyte's namespace,
           # which may differ from the app's, and secretKeyRef
-          # cannot cross namespaces. RBAC: airbyte-auth-rbac.yaml grants the
-          # workflow SA `get` on this one Secret.
+          # cannot cross namespaces. RBAC: airbyte-auth-rbac.yaml grants this
+          # step's account `get` on this one Secret.
           - name: AIRBYTE_AUTH_SECRET_NAME
             value: {{ required "airbyte.authSecret.name is required" .Values.airbyte.authSecret.name | quote }}
           - name: AIRBYTE_AUTH_SECRET_NAMESPACE
