@@ -44,7 +44,6 @@ def _bash(script: str, *args: str, **env: str) -> subprocess.CompletedProcess[st
         env={
             **{key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
             "INSIGHT_NAMESPACE": "example",
-            "ARGO_SERVICE_ACCOUNT": "example-reconcile",
             "ARGO_INSTANCE_ID": "",
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             **env,

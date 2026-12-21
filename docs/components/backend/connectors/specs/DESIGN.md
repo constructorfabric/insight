@@ -571,7 +571,8 @@ with the instance parameters and the same connection mutex as a scheduled run. T
 coalesce a scheduled run after a qualifying manual run succeeds.
 
 The `<release>-connectors` service account may create Workflows in its namespace only with the
-local `ingestion-pipeline` reference and the chart's expected Workflow service account. The
+local `ingestion-pipeline` reference and no service account. The Workflow then runs under the
+account of the template, `<release>-workflow`, as a scheduled run does. The
 ValidatingAdmissionPolicy limits arguments to the pipeline's instance selectors and resource
 settings. It rejects inline templates and other spec overrides. For existing Workflows, the policy
 limits this account's updates to suspension, termination, and the observer's stop annotations.

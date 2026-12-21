@@ -2,7 +2,6 @@ replicaCount: 1
 cluster:
   enabled: true
   clusterResources: true
-  workflowServiceAccount: argo-workflow
 infraFromUmbrella: false
 podAnnotations: {}
 image:

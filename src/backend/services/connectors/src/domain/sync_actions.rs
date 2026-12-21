@@ -184,10 +184,6 @@ fn manual_workflow(
     if spec["workflowTemplateRef"] != json!({"name":"ingestion-pipeline"}) {
         return Err(Error::InvalidWorkflow);
     }
-    let account = spec["serviceAccountName"]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .ok_or(Error::InvalidWorkflow)?;
     let parameters = spec
         .pointer("/arguments/parameters")
         .and_then(Value::as_array)
@@ -235,7 +231,6 @@ fn manual_workflow(
         },
         "spec": {
             "workflowTemplateRef": spec["workflowTemplateRef"],
-            "serviceAccountName": account,
             "ttlStrategy": {"secondsAfterCompletion": 86_400},
             "arguments": {"parameters": parameters}
         }
@@ -350,6 +345,29 @@ mod tests {
     }
 
     #[test]
+    fn a_manual_run_takes_its_account_from_the_pipeline_template() -> anyhow::Result<()> {
+        let instance = Instance::parse("example", "main")?;
+        let named = cron("example-main-example-tenant-conn")?;
+        let mut unnamed = named.clone();
+        unnamed.data["spec"]["workflowSpec"]
+            .as_object_mut()
+            .and_then(|spec| spec.remove("serviceAccountName"))
+            .ok_or_else(|| anyhow::anyhow!("the schedule names no account"))?;
+
+        for schedule in [&named, &unnamed] {
+            let run = manual_workflow(
+                schedule,
+                &instance,
+                "manual-example",
+                "example-main-sync",
+                "example-tenant",
+            )?;
+            assert_eq!(run.data["spec"].get("serviceAccountName"), None);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn manual_run_uses_the_same_connection_template_and_resources() -> anyhow::Result<()> {
         let instance = Instance::parse("example", "main")?;
         let cron = cron("example-main-example-tenant-conn")?;
@@ -361,7 +379,6 @@ mod tests {
             "example-tenant",
         )?;
         let spec = &run.data["spec"];
-        assert_eq!(spec["serviceAccountName"], "example-reconcile");
         assert_eq!(spec["workflowTemplateRef"]["name"], "ingestion-pipeline");
         let params = spec["arguments"]["parameters"]
             .as_array()

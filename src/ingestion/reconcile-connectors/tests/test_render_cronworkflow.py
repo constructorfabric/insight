@@ -37,7 +37,6 @@ CHILD_ENV = {
     **os.environ,
     "PYTHONIOENCODING": "utf-8",
     "INSIGHT_NAMESPACE": "insight",
-    "ARGO_SERVICE_ACCOUNT": "insight-reconcile",
     "ARGO_INSTANCE_ID": "",
 }
 
@@ -109,6 +108,14 @@ class TestRenderer:
 
         assert result.returncode == 0, result.stderr
         assert yaml.safe_load(result.stdout)["spec"] == json.loads(baseline.read_text())
+
+    def test_a_scheduled_sync_takes_its_account_from_the_pipeline_template(self) -> None:
+        result = _render("0 4 * * *")
+        workflow = yaml.safe_load(result.stdout)["spec"]["workflowSpec"]
+
+        assert result.returncode == 0, result.stderr
+        assert workflow["workflowTemplateRef"] == {"name": "ingestion-pipeline"}
+        assert "serviceAccountName" not in workflow
 
     def test_a_missing_origin_is_rejected(self) -> None:
         argv = _renderer_args("0 4 * * *", "descriptor")
