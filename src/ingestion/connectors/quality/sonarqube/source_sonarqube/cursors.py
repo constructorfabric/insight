@@ -39,7 +39,14 @@ class Boundary(BaseModel, frozen=True):
         return Boundary(date=date, ids=ids | {identifier})
 
 
+class DetailRetry(BaseModel, frozen=True):
+    count: int
+    retry_at: AwareDatetime | None = None
+
+
 class Cursor(BaseModel, frozen=True):
+    searched: AwareDatetime | None = None
+    pending_details: dict[str, DetailRetry] = {}
     started: AwareDatetime | None = None
     recent: dict[str, str] = {}
     analyses: Boundary = Boundary()
@@ -50,7 +57,8 @@ class Cursor(BaseModel, frozen=True):
 
     @property
     def floor(self) -> datetime | None:
-        return self.started - OVERLAP if self.started else None
+        start = self.searched or self.started
+        return start - OVERLAP if start else None
 
 
 class Failure(BaseModel, frozen=True):

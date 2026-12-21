@@ -26,7 +26,6 @@ from source_sonarqube.api import (
 )
 from source_sonarqube.catalogue import metric_catalog
 from source_sonarqube.cursors import (
-    OVERLAP,
     Boundary,
     Cursor,
     Failure,
@@ -37,6 +36,7 @@ from source_sonarqube.cursors import (
     since,
     timestamp,
 )
+from source_sonarqube.details import FindingDetails
 from source_sonarqube.records import Record, Scope
 
 SEARCH_LIMIT = 10_000
@@ -351,8 +351,7 @@ def findings(
     for date in (old.pending_floor, earliest):
         if date and floor:
             floor = min(floor, date)
-    recent = {}
-    seen = set()
+    details = FindingDetails(scope, old)
     available = True
     for group, field, values in (
         ("issues", "resolved", ("false", "true")),
@@ -364,42 +363,26 @@ def findings(
                     updated = finding_time(item)
                     if floor and updated < floor:
                         continue
-                    identity = group + ":" + key(item)
-                    fingerprint = digest(item)
-                    if client.server_date and updated >= client.server_date - OVERLAP:
-                        recent[identity] = fingerprint
-                    if identity in seen or old.recent.get(identity) == fingerprint:
-                        continue
-                    seen.add(identity)
-                    yield from finding_details(scope, group, item)
+                    yield from details.deliver(group, item)
             except Unavailable as exc:
                 available = False
                 yield scope.unavailable(exc, value)
-    if available and not client.server_date:
-        raise ReadError("Missing SonarQube server date")
+    if available:
+        if not client.server_date:
+            raise ReadError("Missing SonarQube server date")
+        yield from details.retry(client.server_date)
+    searched = client.server_date if available else old.searched
     return Cursor(
-        started=client.server_date if available else old.started,
-        recent=recent if available else old.recent,
+        started=client.server_date if available and not details.pending else old.started,
+        searched=searched if details.pending else None,
+        pending_details=details.pending,
+        recent=details.recent if available else old.recent,
         inventory=inventory,
         pull_date=pull_date,
         pending_floor=floor if not available and floor != old.floor else None,
         analyses=analyses or old.analyses,
         history=history,
     )
-
-
-def finding_details(scope: Scope, group: str, item: Object) -> Iterator[Record]:
-    identifier = key(item)
-    try:
-        if group == "issues":
-            yield scope.record("issue", item, identifier)
-            changes = scope.client.get("issues/changelog", issue=identifier)
-            yield scope.record("issue_history", {"issue": identifier, "changes": changes}, identifier)
-        else:
-            yield scope.record("hotspot", item, identifier)
-            yield scope.record("hotspot_review", scope.client.get("hotspots/show", hotspot=identifier), identifier)
-    except Unavailable as exc:
-        yield scope.unavailable(exc, identifier)
 
 
 def current_inventory(scope: Scope, metrics: list[str]) -> Iterator[Record]:

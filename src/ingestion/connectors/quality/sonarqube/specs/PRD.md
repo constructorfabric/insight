@@ -210,7 +210,9 @@ A repeated read of a task must not count it twice when it moves from the queue t
   For the first read, sort issues by update time in ascending order. Check the distinct key count against the total.
   If pages shift, make up to three attempts. Keep the previous cursor if the count still differs.
   For incremental reads, sort issues by update time in descending order. Stop before the first older issue. Check all hotspot update times.
-  Skip unchanged items in the overlap. Request changelogs and reviews only for new or changed items.
+  Skip unchanged items in the overlap only after delivery of the changelog or review.
+  For HTTP 403 or 404, keep the item key and the delivery cursor. Continue incremental searches from the last successful search.
+  Retry pending keys in groups of 50. After three denials, pause only that item for four hours of server time.
 - **History.** Resume analyses from the latest analysis date. Keep new IDs at the same time.
   Read metric history from the previous history cursor through the newest analysis date. Use that date for every batch and the next cursor.
   Skip metric history if the cursor covers the latest analysis.

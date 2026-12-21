@@ -52,6 +52,8 @@ These internal endpoints depend on the server version. The connector checks the 
 A 403 or 404 on an optional operation produces an access record. An invalid page stops the affected read.
 The first issue read starts with the oldest updates. If pages shift, the source makes up to three attempts.
 The source saves the first issue cursor only after the distinct issue count matches the search total.
+For a denied changelog or hotspot review, the source retries the item by key. Other searches stay incremental.
+After three denials, the source waits four hours before it retries that item.
 The task history record distinguishes an empty history from a denied request.
 The source saves state after each project, branch and pull request. A scope error preserves its previous cursor.
 After three consecutive errors, only the affected scope pauses for four hours of server time.
