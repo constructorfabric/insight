@@ -30,6 +30,7 @@ struct StubState {
     refuse_secret_writes: Option<(u16, &'static str)>,
     ignore_label_selector: bool,
     endless_pages: Option<Duration>,
+    put_after_next_list: Option<Value>,
     lists: Vec<ListCall>,
 }
 
@@ -109,15 +110,12 @@ impl InstanceStub {
         self.state.lock().await.secrets.values().cloned().collect()
     }
 
-    pub(crate) async fn put_secret(&self, mut secret: Value) {
-        let mut state = self.state.lock().await;
-        state.version += 1;
-        secret["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        let name = secret["metadata"]["name"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        state.secrets.insert(name, secret);
+    pub(crate) async fn put_secret(&self, secret: Value) {
+        put(&mut *self.state.lock().await, secret);
+    }
+
+    pub(crate) async fn put_secret_after_next_list(&self, secret: Value) {
+        self.state.lock().await.put_after_next_list = Some(secret);
     }
 
     pub(crate) async fn list_calls(&self) -> Vec<ListCall> {
@@ -155,6 +153,16 @@ impl InstanceStub {
     pub(crate) async fn serve_endless_empty_pages(&self, delay: Duration) {
         self.state.lock().await.endless_pages = Some(delay);
     }
+}
+
+fn put(state: &mut StubState, mut secret: Value) {
+    state.version += 1;
+    secret["metadata"]["resourceVersion"] = json!(state.version.to_string());
+    let name = secret["metadata"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    state.secrets.insert(name, secret);
 }
 
 fn status(code: u16, reason: &str) -> Response {
@@ -219,6 +227,9 @@ async fn list(
         .filter_map(|secret| secret["metadata"]["name"].as_str().map(str::to_owned))
         .collect();
     state.lists.push(ListCall { selector, served });
+    if let Some(secret) = state.put_after_next_list.take() {
+        put(&mut state, secret);
+    }
     Json(json!({"apiVersion": "v1", "kind": "SecretList", "metadata": {}, "items": items}))
 }
 

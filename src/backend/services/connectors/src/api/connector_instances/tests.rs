@@ -1625,6 +1625,29 @@ async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
 }
 
 #[tokio::test]
+async fn a_change_that_changes_nothing_answers_412_after_a_concurrent_write() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let mut renamed = harness.stub.secrets().await[0].clone();
+    renamed["metadata"]["annotations"]["insight.cyberfabric.com/display-name"] = json!("Renamed");
+    harness.stub.put_secret_after_next_list(renamed).await;
+
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            "/v1/connectors/github/github-example-org",
+            &[("If-Match", &revision)],
+            Some(json!({})),
+        )
+        .await?;
+
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_run_after_each_write_selects_the_instance_by_the_tenant_of_the_caller() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     harness.create(TENANT_A, github(None)).await?;
