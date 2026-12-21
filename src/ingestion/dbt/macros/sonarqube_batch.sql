@@ -118,9 +118,8 @@
     {% endset %}
     {% if is_incremental() and not run_query(installed).rows %}
         {% do run_query("ALTER TABLE " ~ this ~ " MODIFY SETTING deduplicate_merge_projection_mode = 'rebuild'") %}
-        ALTER TABLE {{ this }}
-            ADD PROJECTION IF NOT EXISTS sq_ranges ({{ sonarqube_ranges() }}),
-            MATERIALIZE PROJECTION sq_ranges
+        {% do run_query("ALTER TABLE " ~ this ~ " ADD PROJECTION IF NOT EXISTS sq_ranges (" ~ sonarqube_ranges() ~ ")") %}
+        ALTER TABLE {{ this }} MATERIALIZE PROJECTION sq_ranges
     {% endif %}
 {% endmacro %}
 

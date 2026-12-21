@@ -262,3 +262,36 @@ def test_silver_drains_tied_versions_in_batches_of_whole_analyses(case: Warehous
             ).result_rows
             rows = 2 if model == "class_quality_line_coverage" else 1
             assert actual == [(expected, expected * rows)], model
+
+
+def test_upgrade_materializes_each_staging_projection_in_a_separate_statement(case: Warehouse) -> None:
+    seed(case.client, TENANT, SOURCE, "prior", files=[([1], None)])
+    case.build("tag:sonarqube")
+    tables = ("sonarqube__analyses", "sonarqube__files", "sonarqube__line_coverage")
+    for table in tables:
+        case.client.command(f"ALTER TABLE staging.{table} DROP PROJECTION sq_ranges")
+    case.client.command("ALTER TABLE staging.sonarqube__analyses RESET SETTING deduplicate_merge_projection_mode")
+
+    start = case.client.command("SELECT toUnixTimestamp64Micro(now64(6))")
+    case.build(SELECTOR)
+    case.client.command("SYSTEM FLUSH LOGS")
+    changes = case.client.query(
+        """
+        SELECT query FROM system.query_log
+        WHERE type = 'QueryFinish' AND query_kind = 'Alter'
+          AND event_time_microseconds >= fromUnixTimestamp64Micro({start:Int64})
+          AND query LIKE '%PROJECTION%sq_ranges%'
+        """,
+        parameters={"start": start},
+    ).result_rows
+    for table in tables:
+        statements = [sql for (sql,) in changes if table in sql]
+        assert any("ADD PROJECTION" in sql and "MATERIALIZE" not in sql for sql in statements), table
+        assert any("MATERIALIZE PROJECTION" in sql for sql in statements), table
+        assert case.client.command(
+            "SELECT count() FROM system.projection_parts WHERE database='staging' AND table={table:String}"
+            " AND name='sq_ranges' AND active",
+            parameters={"table": table},
+        ), table
+    for model in MODELS:
+        assert case.client.command(f"SELECT count() FROM silver.{model} FINAL") == 1, model
