@@ -9,7 +9,7 @@ spec:
     metadata: {labels: {app: clickhouse}}
     spec:
       # INVARIANT: this id stays above 10000. The image accepts any uid.
-      securityContext: {runAsNonRoot: true, runAsUser: 10004, runAsGroup: 10004, fsGroup: 10004}
+      securityContext: {runAsNonRoot: true, runAsUser: 10004, runAsGroup: 10004, fsGroup: 10004, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: clickhouse
           image: clickhouse/clickhouse-server:25.3
