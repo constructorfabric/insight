@@ -4,8 +4,14 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - .github/workflows/scripts/start-clickhouse.sh
+      - .github/workflows/two-tenant-transform.yml
+      - src/ingestion/connectors/**/connector.yaml
+      - src/ingestion/connectors/**/dbt/**
+      - src/ingestion/connectors/**/descriptor.yaml
       - src/ingestion/connectors/ai/**
       - src/ingestion/connectors/collaboration/**
+      - src/ingestion/connectors/crm/hubspot/source_hubspot/**
       - src/ingestion/connectors/dev-portal/compass/**
       - src/ingestion/connectors/git/**
       - src/ingestion/connectors/hr-directory/**
@@ -22,24 +28,25 @@ on:
       - src/ingestion/dbt/tests/hr/transform/**
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
+      - src/ingestion/dbt/tests/warehouse/transform/**
       - src/ingestion/dbt/tests/wiki/transform/**
       - src/ingestion/gold/**
+      - src/ingestion/reconcile-connectors/python/compose_destination_config.py
       - src/ingestion/scripts/bootstrap-db/**
       - src/ingestion/scripts/dbt_profiles.py
-      - src/ingestion/silver/_shared/**
-      - src/ingestion/silver/ai/**
-      - src/ingestion/silver/collaboration/**
-      - src/ingestion/silver/git/**
-      - src/ingestion/silver/hr/**
-      - src/ingestion/silver/task-tracking/**
-      - src/ingestion/silver/wiki/**
-      - .github/workflows/scripts/start-clickhouse.sh
-      - .github/workflows/two-tenant-transform.yml
+      - src/ingestion/silver/**
+      - src/ingestion/tools/seed/insight_seed/**
   push:
     branches: [main]
     paths:
+      - .github/workflows/scripts/start-clickhouse.sh
+      - .github/workflows/two-tenant-transform.yml
+      - src/ingestion/connectors/**/connector.yaml
+      - src/ingestion/connectors/**/dbt/**
+      - src/ingestion/connectors/**/descriptor.yaml
       - src/ingestion/connectors/ai/**
       - src/ingestion/connectors/collaboration/**
+      - src/ingestion/connectors/crm/hubspot/source_hubspot/**
       - src/ingestion/connectors/dev-portal/compass/**
       - src/ingestion/connectors/git/**
       - src/ingestion/connectors/hr-directory/**
@@ -56,19 +63,14 @@ on:
       - src/ingestion/dbt/tests/hr/transform/**
       - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
+      - src/ingestion/dbt/tests/warehouse/transform/**
       - src/ingestion/dbt/tests/wiki/transform/**
       - src/ingestion/gold/**
+      - src/ingestion/reconcile-connectors/python/compose_destination_config.py
       - src/ingestion/scripts/bootstrap-db/**
       - src/ingestion/scripts/dbt_profiles.py
-      - src/ingestion/silver/_shared/**
-      - src/ingestion/silver/ai/**
-      - src/ingestion/silver/collaboration/**
-      - src/ingestion/silver/git/**
-      - src/ingestion/silver/hr/**
-      - src/ingestion/silver/task-tracking/**
-      - src/ingestion/silver/wiki/**
-      - .github/workflows/scripts/start-clickhouse.sh
-      - .github/workflows/two-tenant-transform.yml
+      - src/ingestion/silver/**
+      - src/ingestion/tools/seed/insight_seed/**
   workflow_dispatch:
 
 concurrency:
@@ -79,16 +81,107 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.suites.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            domains:
+              - '.github/workflows/scripts/start-clickhouse.sh'
+              - 'src/ingestion/connectors/ai/**'
+              - 'src/ingestion/connectors/collaboration/**'
+              - 'src/ingestion/connectors/dev-portal/compass/**'
+              - 'src/ingestion/connectors/git/**'
+              - 'src/ingestion/connectors/hr-directory/**'
+              - 'src/ingestion/connectors/quality/allure/**'
+              - 'src/ingestion/connectors/task-tracking/jira/connector.yaml'
+              - 'src/ingestion/connectors/wiki/**'
+              - 'src/ingestion/dbt/dbt_project.yml'
+              - 'src/ingestion/dbt/identity/**'
+              - 'src/ingestion/dbt/macros/**'
+              - 'src/ingestion/dbt/tests/ai/transform/**'
+              - 'src/ingestion/dbt/tests/bronze.py'
+              - 'src/ingestion/dbt/tests/collaboration/transform/**'
+              - 'src/ingestion/dbt/tests/git/transform/**'
+              - 'src/ingestion/dbt/tests/hr/transform/**'
+              - 'src/ingestion/dbt/tests/quality/transform/**'
+              - 'src/ingestion/dbt/tests/two_tenants.py'
+              - 'src/ingestion/dbt/tests/wiki/transform/**'
+              - 'src/ingestion/gold/**'
+              - 'src/ingestion/scripts/bootstrap-db/**'
+              - 'src/ingestion/scripts/dbt_profiles.py'
+              - 'src/ingestion/silver/_shared/**'
+              - 'src/ingestion/silver/ai/**'
+              - 'src/ingestion/silver/collaboration/**'
+              - 'src/ingestion/silver/git/**'
+              - 'src/ingestion/silver/hr/**'
+              - 'src/ingestion/silver/task-tracking/**'
+              - 'src/ingestion/silver/wiki/**'
+              - '.github/workflows/two-tenant-transform.yml'
+            warehouse:
+              - '.github/workflows/scripts/start-clickhouse.sh'
+              - 'src/ingestion/connectors/**/connector.yaml'
+              - 'src/ingestion/connectors/**/dbt/**'
+              - 'src/ingestion/connectors/**/descriptor.yaml'
+              - 'src/ingestion/connectors/ai/claude-team-invoices/source_claude_team_invoices/**'
+              - 'src/ingestion/connectors/collaboration/slack/source_slack/**'
+              - 'src/ingestion/connectors/crm/hubspot/source_hubspot/**'
+              - 'src/ingestion/connectors/hr-directory/active-directory/source_active_directory/**'
+              - 'src/ingestion/connectors/hr-directory/bamboohr/source_bamboohr/**'
+              - 'src/ingestion/dbt/dbt_project.yml'
+              - 'src/ingestion/dbt/identity/**'
+              - 'src/ingestion/dbt/macros/**'
+              - 'src/ingestion/dbt/tests/bronze.py'
+              - 'src/ingestion/dbt/tests/two_tenants.py'
+              - 'src/ingestion/dbt/tests/warehouse/transform/**'
+              - 'src/ingestion/gold/**'
+              - 'src/ingestion/reconcile-connectors/python/compose_destination_config.py'
+              - 'src/ingestion/scripts/bootstrap-db/**'
+              - 'src/ingestion/scripts/dbt_profiles.py'
+              - 'src/ingestion/silver/**'
+              - 'src/ingestion/tools/seed/insight_seed/**'
+              - '.github/workflows/two-tenant-transform.yml'
+
+      - name: Select the suites for the changed paths
+        id: suites
+        env:
+          ALL: ${{ github.event_name == 'workflow_dispatch' }}
+          DOMAINS: ${{ steps.filter.outputs.domains }}
+          WAREHOUSE: ${{ steps.filter.outputs.warehouse }}
+        run: |
+          set -euo pipefail
+          suites='[]'
+          if [[ "${ALL}" == true || "${DOMAINS}" == true ]]; then
+            suites="$(jq -c '. + (["ai", "collaboration", "git", "hr", "quality", "wiki"] | map({suite: ., "timeout-minutes": 30, "clickhouse-memory": ""}))' <<< "${suites}")"
+          fi
+          if [[ "${ALL}" == true || "${WAREHOUSE}" == true ]]; then
+            # The full project build needs more than the default 3g of ClickHouse memory on the large runners.
+            suites="$(jq -c '. + [{suite: "warehouse", "timeout-minutes": 45, "clickhouse-memory": "6g"}]' <<< "${suites}")"
+          fi
+          echo "matrix=${suites}" >> "$GITHUB_OUTPUT"
+
   transformations:
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]'
     name: transformations (${{ matrix.suite }})
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout-minutes }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [ai, collaboration, git, hr, quality, wiki]
+        include: ${{ fromJson(needs.changes.outputs.matrix) }}
     env:
       CLICKHOUSE_CONTAINER: two-tenant-transform-clickhouse
+      CLICKHOUSE_MEM_LIMIT: ${{ matrix.clickhouse-memory }}
       CLICKHOUSE_USER: insight
       CLICKHOUSE_PASSWORD: insight
       CLICKHOUSE_DATABASE: insight

@@ -2,6 +2,10 @@
 {{- default .Release.Name .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "insight.workflowServiceAccount" -}}
+{{- printf "%s-workflow" (include "insight.fullname" .) -}}
+{{- end -}}
+
 {{- define "insight.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 app.kubernetes.io/name: {{ .Chart.Name }}
@@ -288,8 +292,6 @@ valueFrom:
 {{- join "," $namespaces -}}
 {{- end -}}
 
-{{- define "insight.workflowServiceAccount" -}}argo-workflow{{- end -}}
-
 {{- define "insight.airbyte.url" -}}
 {{- if .Values.airbyte.apiUrl -}}
 {{- .Values.airbyte.apiUrl -}}
@@ -347,6 +349,7 @@ Invoked from NOTES.txt so they fire on every install.
 */}}
 {{- define "insight.validate" -}}
   {{- include "insight.validateTenantRoutes" . -}}
+  {{- include "insight.validateSingleTenantFeatures" . -}}
   {{- /* GitOps + autoGenerate guard.
          Under ArgoCD/Flux, charts are rendered with `helm template` where
          Helm's `lookup` always returns nil. Combined with `autoGenerate=true`,

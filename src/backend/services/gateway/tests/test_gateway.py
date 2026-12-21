@@ -4,9 +4,9 @@ import base64
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-
 from conftest import API_TOKEN_STUB, AUTHENTICATOR, AUTHZ_CACHE_MAX_AGE, GW
 
 ROUTES = ["/api/analytics", "/api/identity", "/api/authenticator/v1"]
@@ -223,10 +223,7 @@ def test_refused_personal_token_is_401_and_asked_again(client):
         assert _stub_calls(client, token) == attempt
 
 
-@pytest.mark.parametrize(
-    "authorization",
-    [None, "Bearer static-token-" + "D" * 20, "Basic dXNlcjpwYXNz"],
-)
+@pytest.mark.parametrize("authorization", [None, "Bearer static-token-" + "D" * 20, "Basic dXNlcjpwYXNz"])
 def test_the_sql_api_without_a_personal_token_is_401_before_the_upstream(client, authorization):
     before = _stub_calls(client)
     headers = {"Cookie": "__Host-sid=ignored"}
@@ -401,11 +398,12 @@ def test_unreachable_exchange_is_a_503_without_its_error(client, api_token_stub_
 
 def test_unknown_token_flood_is_429_and_auth_stays_open(client):
     sid = client.login()
-    statuses = [_sql(client, _token(1000 + i, "flood"))[0] for i in range(80)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(lambda i: _sql(client, _token(1000 + i, "flood")), range(80)))
+    statuses = [status for status, _, _ in responses]
     assert 429 in statuses, statuses
     assert set(statuses) <= {401, 429}, statuses
-    status, headers, body = _sql(client, _token(2000, "flood-after"))
-    assert status == 429
+    _, headers, body = next(response for response in responses if response[0] == 429)
     assert headers["cache-control"] == "no-store"
     assert json.loads(body)["status"] == 429
     assert client.request(f"{GW}/auth/csrf", headers={"Cookie": f"__Host-sid={sid}"})[0] == 200

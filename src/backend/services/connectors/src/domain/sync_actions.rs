@@ -416,6 +416,7 @@ mod tests {
             identity: crate::infra::identity::IdentityClient::new("")?,
             cluster: crate::infra::cluster::Cluster::disabled(),
             schedule_slots: tokio::sync::Semaphore::new(0),
+            schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
             ingestion_read_slots: tokio::sync::Semaphore::new(1),
             audit: insight_audit::Emitter::disabled("connectors"),
         };

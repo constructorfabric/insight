@@ -219,7 +219,8 @@ jobs:
           printf '%s' "$MARIADB_ROOT_PASSWORD" > "$RUNNER_TEMP/schedule-grants-root-password"
           docker run -d --name insight-schedule-maria \
             -e MARIADB_ROOT_PASSWORD \
-            -p 127.0.0.1:3306:3306 mariadb:11.4
+            -p 127.0.0.1:3306:3306 mariadb:11.4 \
+            --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
           for i in $(seq 1 60); do
             if docker exec insight-schedule-maria healthcheck.sh --connect --innodb_initialized 2>/dev/null; then
               echo "MariaDB ready"
@@ -362,7 +363,7 @@ jobs:
           if [ "${{ matrix.entry.all_features }}" = "true" ]; then feats="--all-features"; fi
           cargo clippy -p ${{ matrix.entry.package }} --all-targets $feats
 
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         if: ${{ matrix.entry.cover }}
         with:
           tool: cargo-llvm-cov
@@ -371,6 +372,7 @@ jobs:
       # against a real MariaDB. Gated on live_db so only those entries pay the
       # ~15s startup. live_ch entries additionally get a ClickHouse for the
       # CH-gated live tests (see cf/insight#1564).
+      # Test databases need no durability, so InnoDB skips the flush at commit.
       - name: Start MariaDB (${{ matrix.entry.name }})
         # live_db is a static per-component flag — only pay the container
         # startup when this run actually executes tests (with or without
@@ -382,7 +384,8 @@ jobs:
             -e MARIADB_DATABASE=${{ matrix.entry.live_db_name }} \
             -e MARIADB_USER=insight -e MARIADB_PASSWORD=insight \
             -e MARIADB_ROOT_PASSWORD=root \
-            -p 3306:3306 mariadb:11.4
+            -p 3306:3306 mariadb:11.4 \
+            --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
           docker run -d --name insight-redis -p 6379:6379 redis:7-alpine
           for i in $(seq 1 60); do
             if docker exec insight-maria healthcheck.sh --connect --innodb_initialized 2>/dev/null; then

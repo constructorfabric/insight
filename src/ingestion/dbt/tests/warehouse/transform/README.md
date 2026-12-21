@@ -18,7 +18,7 @@ The tests then assert:
 
 A comparison across builds leaves out the columns that the build clock stamps (`BUILD_CLOCK_COLUMNS` in `scenario.py` and `ACROSS_BUILDS_IGNORED` in `test_two_tenants.py`).
 
-The suite creates bronze for each connector in `scripts/bootstrap-db/connectors-config.yaml`, except the connectors in `WITHOUT_SILVER`. The real destination creates the bronze tables (`tests/bronze.py`). Put `docker`, mikefarah `yq` v4 and `jq` on `PATH`. CI runs the suite in `.github/workflows/two-tenant-warehouse.yml`.
+The suite creates bronze for each connector in `scripts/bootstrap-db/connectors-config.yaml`, except the connectors in `WITHOUT_SILVER`. The real destination creates the bronze tables (`tests/bronze.py`). Put `docker`, mikefarah `yq` v4 and `jq` on `PATH`. CI runs the suite as the `warehouse` entry of `.github/workflows/two-tenant-transform.yml`.
 
 ## Run the suite
 

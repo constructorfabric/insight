@@ -14,7 +14,7 @@ spec:
   securityContext:
     seccompProfile:
       type: RuntimeDefault
-  serviceAccountName: argo-workflow
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
   entrypoint: run
   templates:
     - name: run

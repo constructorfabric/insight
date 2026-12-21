@@ -28,6 +28,7 @@ use crate::domain::review_queue::{
 use crate::domain::seed::{
     Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims,
 };
+use crate::domain::tenant_admin_seed::with_seed_keys;
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo};
 use crate::infra::identity_evidence::{
     AccountEvidence, AfterAccount, CarrierRead, ClickHouseEvidenceReader, EvidenceSnapshot,
@@ -1117,9 +1118,10 @@ async fn address_holders(
     };
 
     let carrier_keys: Vec<SourceAccountKey> = carriers.iter().map(|c| c.account.clone()).collect();
-    let carrier_bindings = resolution_repo::current_bindings(&state.db, ctx, &carrier_keys)
-        .await
-        .map_err(|e| internal(&e, "failed to read the bindings of the address carriers"))?;
+    let carrier_bindings =
+        resolution_repo::current_bindings(&state.db, ctx, &with_seed_keys(&carrier_keys))
+            .await
+            .map_err(|e| internal(&e, "failed to read the bindings of the address carriers"))?;
     let claims = address_claims(
         carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
         &carrier_bindings,
