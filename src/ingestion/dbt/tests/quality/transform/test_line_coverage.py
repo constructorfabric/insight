@@ -7,6 +7,7 @@ from two_tenants import OTHER_TENANT, SOURCE, TENANT, TENANTS, Warehouse
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 SELECTOR = "tag:sonarqube+"
+SILVER = "tag:silver,tag:sonarqube+"
 MODELS = (
     "class_quality_analyses",
     "class_quality_files",
@@ -172,19 +173,42 @@ def test_complete_snapshots_preserve_source_measures_and_distinguish_zero_from_m
 
 
 def test_each_tenant_reads_its_own_coverage_with_the_same_source_and_analysis_ids(case: Warehouse) -> None:
+    seed(case.client, TENANT, SOURCE, "initial")
+    case.build(SELECTOR)
+    for i in range(39):
+        seed(case.client, OTHER_TENANT, SOURCE, f"before-{i}", files=[([1], None)])
+
     labels = {TENANT: 7, OTHER_TENANT: 3}
     for tenant, value in labels.items():
         measures = (value, 1, "50")
-        seed(case.client, tenant, SOURCE, "shared", measures, [([value], measures)], START + timedelta(days=value))
-        case.build(SELECTOR)
+        hits = [value, value] if tenant == TENANT else [value]
+        seed(case.client, tenant, SOURCE, "shared", measures, [(hits, measures)])
 
+    case.build("tag:sonarqube", full_refresh=True)
+    lines = "silver.class_quality_line_coverage"
+    assert case.client.command("SELECT uniqExact(_version) FROM staging.sonarqube__line_coverage") == 1
+    case.build(SILVER)
+    assert case.client.query(f"SELECT insight_tenant_id FROM {lines} FINAL WHERE analysis_id='shared'").result_rows == [
+        (OTHER_TENANT,)
+    ]
+
+    case.build(SILVER)
     for model in MODELS:
         field = "line_hits" if model == "class_quality_line_coverage" else "reported_lines_to_cover"
         actual = case.by_tenant(
-            f"SELECT insight_tenant_id, insight_source_id, {field} AS value FROM silver.{model} FINAL"
+            f"SELECT insight_tenant_id, insight_source_id, {field} AS value FROM silver.{model} FINAL "
+            "WHERE analysis_id='shared'"
         )
-        expected = {tenant: [{"insight_source_id": SOURCE, "value": labels[tenant]}] for tenant in TENANTS}
+        expected = {}
+        for tenant in TENANTS:
+            size = 2 if model == "class_quality_line_coverage" and tenant == TENANT else 1
+            expected[tenant] = [{"insight_source_id": SOURCE, "value": labels[tenant]}] * size
         assert actual == expected, model
+
+    last_copy = f"SELECT max(_copied_at) FROM {lines} WHERE analysis_id='shared'"
+    before = case.client.command(last_copy)
+    case.build(SILVER)
+    assert case.client.command(last_copy) == before
 
 
 def test_a_late_marker_at_the_same_time_completes_an_older_analysis(case: Warehouse) -> None:
@@ -255,13 +279,14 @@ def test_silver_drains_tied_versions_in_batches_of_whole_analyses(case: Warehous
     case.build("tag:sonarqube")
 
     for expected in (40, 41):
-        case.build("tag:silver,tag:sonarqube+")
+        case.build(SILVER)
         for model in MODELS:
             actual = case.client.query(
                 f"SELECT uniqExact(analysis_id), count() FROM silver.{model} FINAL WHERE analysis_id!='initial'"
             ).result_rows
             rows = 2 if model == "class_quality_line_coverage" else 1
-            assert actual == [(expected, expected * rows)], model
+            size = 41 if model in ("class_quality_analyses", "mtr_quality_project_coverage") else expected
+            assert actual == [(size, size * rows)], model
 
 
 def test_upgrade_materializes_each_staging_projection_in_a_separate_statement(case: Warehouse) -> None:

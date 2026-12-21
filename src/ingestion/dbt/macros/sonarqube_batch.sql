@@ -152,7 +152,7 @@
     GROUP BY {{ grain }}
 {% endmacro %}
 
-{% macro sonarqube_silver_batch(relation, silver=false) %}
+{% macro sonarqube_silver_batch(relation, silver=false, single=false) %}
     {% set keys = ['insight_tenant_id', 'insight_source_id', 'project_key', 'branch', 'analysis_id'] %}
     {% set query %}
         WITH incoming AS (
@@ -164,15 +164,22 @@
         )
 
         SELECT
+            {% if single %}
+            candidate.first_key
+            {% else %}
             {% for key in keys %}hex(candidate.{{ key }}), {% endfor %}
             hex(candidate.first_key),
             hex(candidate.last_key)
+            {% endif %}
         FROM incoming AS candidate
         LEFT JOIN stored USING (insight_tenant_id, insight_source_id, project_key, branch, analysis_id)
         {{ silver_incremental_watermark(keys, always_reread='candidate.row_count > ifNull(stored.row_count, 0)') }}
         ORDER BY candidate._version, candidate.first_key
-        LIMIT {{ sonarqube_batch_size() }}
+        LIMIT {{ 8192 if single else sonarqube_batch_size() }}
     {% endset %}
+    {% if single %}
+        {{ return('WHERE unique_key IN (' ~ query ~ ')') }}
+    {% endif %}
     {% set rows = run_query(query).rows %}
     WHERE (
         {% for row in rows %}

@@ -42,5 +42,5 @@ SELECT
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
 FROM {{ ref('class_quality_analyses') }} AS a FINAL
 {% if is_incremental() %}
-{{ sonarqube_silver_batch(ref('class_quality_analyses'), true) }}
+{{ sonarqube_silver_batch(ref('class_quality_analyses'), silver=true, single=true) }}
 {% endif %}

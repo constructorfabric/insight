@@ -36,5 +36,5 @@ SELECT
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
 FROM {{ feeder }} FINAL
 {% if is_incremental() %}
-{{ sonarqube_silver_batch(feeder) }}
+{{ sonarqube_silver_batch(feeder, single=true) }}
 {% endif %}
