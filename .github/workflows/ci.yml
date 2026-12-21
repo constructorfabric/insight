@@ -491,9 +491,31 @@ jobs:
                 -c "services/${{ matrix.entry.name }}/config/insight.yaml" migrate
           fi
           if [ "${{ matrix.entry.include_ignored }}" = "true" ]; then
-            for i in $(seq 1 20); do
-              echo "=== iteration $i"
-              cargo test -p ${{ matrix.entry.package }} $feats -- --include-ignored 2>&1 | grep -E "CI75|panicked at|FAILED|test result" || true
+            fresh_db() {
+              docker rm -f insight-maria >/dev/null
+              docker run -d --name insight-maria \
+                -e MARIADB_DATABASE=${{ matrix.entry.live_db_name }} \
+                -e MARIADB_USER=insight -e MARIADB_PASSWORD=insight \
+                -e MARIADB_ROOT_PASSWORD=root \
+                -p 3306:3306 mariadb:11.4 >/dev/null
+              until docker exec insight-maria healthcheck.sh --connect --innodb_initialized 2>/dev/null; do sleep 1; done
+              docker exec -i insight-maria mariadb -uroot -proot -e 'GRANT ALL PRIVILEGES ON `${{ matrix.entry.live_db_name }}\_%`.* TO '"'insight'@'%'"
+              env "APP__gears__${{ matrix.entry.name }}__config__database_url=$INTEGRATION_TESTS_MARIADB_URL" \
+                ${INTEGRATION_TESTS_CLICKHOUSE_URL:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_url=$INTEGRATION_TESTS_CLICKHOUSE_URL"} \
+                ${INTEGRATION_TESTS_CLICKHOUSE_USER:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_user=$INTEGRATION_TESTS_CLICKHOUSE_USER"} \
+                ${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_password=$INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"} \
+                cargo run -q -p ${{ matrix.entry.package }} $feats -- \
+                  -c "services/${{ matrix.entry.name }}/config/insight.yaml" migrate >/dev/null 2>&1
+            }
+            cargo test -p ${{ matrix.entry.package }} $feats --no-run -q
+            for variant in with-trigger without-trigger; do
+              skip=""
+              if [ "$variant" = without-trigger ]; then skip="--skip failed_restore_reports_saved_but_not_applied"; fi
+              for i in $(seq 1 10); do
+                fresh_db
+                echo "=== $variant iteration $i"
+                cargo test -q -p ${{ matrix.entry.package }} $feats -- --include-ignored $skip 2>&1 | grep -E "CI75|panicked at|FAILED|test result" || true
+              done
             done
           else
             cargo test -p ${{ matrix.entry.package }} $feats
