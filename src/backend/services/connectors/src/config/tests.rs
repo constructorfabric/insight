@@ -166,15 +166,24 @@ fn malformed_config_errors_never_echo_secrets() -> R {
 
 #[test]
 fn cluster_configuration_requires_identity() {
+    let identified = || {
+        let mut raw = valid_config();
+        raw["cluster"] = serde_json::json!({"enabled": true});
+        raw["namespace"] = serde_json::json!("example");
+        raw["tenant_id"] = serde_json::json!("tenant01");
+        raw
+    };
+    assert!(
+        crate::gear::check_config(&app(identified())).is_ok(),
+        "should accept a cluster with its identity"
+    );
+
     for (key, value) in [
         ("namespace", serde_json::json!("")),
         ("tenant_id", serde_json::json!("")),
         ("namespace", serde_json::json!("INVALID")),
     ] {
-        let mut raw = valid_config();
-        raw["cluster"] = serde_json::json!({"enabled": true});
-        raw["namespace"] = serde_json::json!("example");
-        raw["tenant_id"] = serde_json::json!("tenant01");
+        let mut raw = identified();
         raw[key] = value;
         assert!(
             crate::gear::check_config(&app(raw)).is_err(),

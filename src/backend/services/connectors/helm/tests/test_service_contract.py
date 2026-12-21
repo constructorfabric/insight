@@ -318,7 +318,7 @@ def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tu
 
 NON_CODE = re.compile(
     r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
-    re.DOTALL,
+    re.S,
 )
 
 
