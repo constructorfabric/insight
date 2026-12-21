@@ -100,7 +100,10 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .path_param("connector", "Connector name")
         .path_param("source_id", "Connector instance source id")
         .param(if_match())
-        .json_request::<PatchRequest>(openapi, "A JSON merge patch. A null field clears it")
+        .json_request::<PatchRequest>(
+            openapi,
+            "A JSON merge patch. A null value in `fields` clears an optional key. A null required key or a null `display_name` gets 400. A patch without `display_name` keeps the name.",
+        )
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::OK,
