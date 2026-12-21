@@ -110,9 +110,6 @@ def closes(rows: Rows) -> dict[str, list[dict[str, Any]]]:
     return grouped
 
 
-# ─── Determinism ─────────────────────────────────────────────────────────
-
-
 @pytest.mark.parametrize("table", _TABLES)
 def test_a_rerun_over_the_same_roster_and_window_reproduces_every_row(
     runs: tuple[Rows, Rows], table: str
@@ -120,9 +117,6 @@ def test_a_rerun_over_the_same_roster_and_window_reproduces_every_row(
     first, second = runs
     assert first[table], f"{table} was seeded empty"
     assert first[table] == second[table], f"rows moved between identical runs: {table}"
-
-
-# ─── Field-history row shape ─────────────────────────────────────────────
 
 
 def test_every_issue_snapshot_carries_an_issuetype_id(
@@ -189,9 +183,6 @@ def test_roughly_the_configured_share_of_old_enough_issues_is_closed(
     assert 0.45 <= share <= 0.65, f"close share {share:.3f} strays from the configured 0.55"
 
 
-# ─── Issue-type distribution ─────────────────────────────────────────────
-
-
 def _issue_types(issues: dict[str, dict[str, Any]]) -> dict[str, str]:
     return {issue_id: issue["fields"]["issuetype"]["id"] for issue_id, issue in issues.items()}
 
@@ -219,9 +210,6 @@ def test_closed_bugs_exist_so_bugs_fixed_is_non_zero(
     types = _issue_types(issues)
     closed_bugs = [i for i in closes if types[i] == _BUG_TYPE_ID]
     assert closed_bugs, "no closed bug in the whole window — bugs_fixed would read zero"
-
-
-# ─── Dimensions the journal joins ────────────────────────────────────────
 
 
 def test_the_issuetype_catalogue_declares_every_type_once(rows: Rows) -> None:

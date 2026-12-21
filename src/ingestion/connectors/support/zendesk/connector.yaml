@@ -1,6 +1,4 @@
-# Airbyte declarative source for Zendesk Support.
-# Design: docs/domain/support/specs/DESIGN.md §3. Bronze keeps each API object
-# whole in `payload_json`; staging parses it.
+# Bronze keeps each API object whole in `payload_json`; staging parses it.
 
 version: "7.0.4"
 type: DeclarativeSource
@@ -105,7 +103,6 @@ definitions:
         value: "{{ record | tojson }}"
         value_type: string
 
-  # Shared by every list stream that speaks Zendesk cursor pagination.
   cursor_paginator: &cursor_paginator
     type: DefaultPaginator
     pagination_strategy:

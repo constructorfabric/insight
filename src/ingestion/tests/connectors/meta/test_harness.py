@@ -25,8 +25,6 @@ def test_connector_dir_rejects_unknown_package() -> None:
 
 
 def test_get_source_rejects_config_missing_required_field() -> None:
-    # jira spec requires jira_instance_url etc. — a bare base config must fail
-    # at construction time, naming the field.
     with pytest.raises(ValueError, match="jira_instance_url"):
         get_source("task-tracking/jira", ConfigBuilder().build())
 
@@ -92,7 +90,6 @@ def test_terminal_summary_reports_coverage_table(monkeypatch, tmp_path) -> None:
     reporter = _Reporter()
     try:
         plugin.pytest_terminal_summary(reporter, 0, None)
-        # idempotence: a second registration (another conftest) emits nothing
         before = len(reporter.lines)
         plugin.pytest_terminal_summary(reporter, 0, None)
         assert len(reporter.lines) == before
@@ -112,7 +109,6 @@ def test_assert_records_conform_flags_type_violation_and_undeclared_field() -> N
     good = {"unique_key": "t-s-1", "insight_tenant_id": "t", "insight_source_id": "s", "key": "P1"}
     with pytest.raises(AssertionError, match="not declared"):
         assert_records_conform([dict(good, bogus_field=1)], "task-tracking/jira", "jira_projects")
-    # non-strict tolerates undeclared fields but still type-checks
     assert_records_conform([dict(good, bogus_field=1)], "task-tracking/jira", "jira_projects", strict=False)
     with pytest.raises(AssertionError, match="unique_key"):
         assert_records_conform([dict(good, unique_key=123)], "task-tracking/jira", "jira_projects")

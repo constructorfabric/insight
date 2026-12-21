@@ -47,8 +47,6 @@ _START_DATE_FALLBACK_YEARS = 2
 class SourceHubspot(AbstractSource):
     DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
-    # ------- Spec / check ---------------------------------------------------
-
     def spec(self, logger_: logging.Logger) -> ConnectorSpecification:
         spec_path = Path(__file__).parent / "spec.json"
         return ConnectorSpecification(**json.loads(spec_path.read_text()))
@@ -100,8 +98,6 @@ class SourceHubspot(AbstractSource):
                 return entry["object_type"]
         return None
 
-    # ------- Stream discovery ----------------------------------------------
-
     def streams(self, config: Mapping[str, Any]) -> list[Stream]:
         parsed = _parse_config(config)
         start_date = self._resolve_start_date(parsed.hubspot_start_date)
@@ -125,8 +121,6 @@ class SourceHubspot(AbstractSource):
         registry = STREAM_REGISTRY[stream_name]
         stream_class = _stream_class(registry["kind"], is_archived=bool(registry.get("is_archived")))
         return stream_class(**kwargs)
-
-    # ------- Config helpers ------------------------------------------------
 
     def _resolve_start_date(self, raw: str | None) -> pendulum.DateTime:
         if raw:

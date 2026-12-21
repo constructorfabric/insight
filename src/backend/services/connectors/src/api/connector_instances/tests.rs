@@ -107,6 +107,7 @@ impl Harness {
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
             status_slots: tokio::sync::Semaphore::new(4),
+            schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
             ingestion_read_slots: tokio::sync::Semaphore::new(4),
             audit,
         });
@@ -562,6 +563,28 @@ async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it(
 }
 
 #[tokio::test]
+async fn a_source_id_that_only_the_ledger_names_answers_409_and_takes_over_nothing() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.configured.lock().map_err(|_| "ledger")?.push([
+        "github".to_owned(),
+        TENANT_A.to_string(),
+        "shared".to_owned(),
+    ]);
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("SOURCE_ID_IN_USE"), "{body}");
+    assert!(harness.stub.secrets().await.is_empty());
+    assert!(harness.stub.workflows().await.is_empty());
+    let (other_source, _, body) = harness.create(TENANT_A, github(Some("other"))).await?;
+    let (other_tenant, _, _) = harness.create(TENANT_B, github(Some("shared"))).await?;
+    assert_eq!(other_source, StatusCode::CREATED, "{body}");
+    assert_eq!(other_tenant, StatusCode::CREATED);
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_creates_of_one_source_id_at_once_give_one_instance() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     let mut jira = github(Some("shared"));
@@ -834,13 +857,13 @@ async fn a_change_keeps_a_catalog_value_that_is_not_text_until_it_names_the_key(
             Method::PATCH,
             url,
             &[("If-Match", "\"1\"")],
-            Some(json!({"fields": {"jira_email": "other@example.com"}})),
+            Some(json!({"fields": {"jira_start_date": "2026-02-01"}})),
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let data = &harness.stub.secrets().await[0]["data"];
     assert_eq!(data["jira_story_points_field_id"], binary);
-    assert_eq!(data["jira_email"], base64(b"other@example.com"));
+    assert_eq!(data["jira_start_date"], base64(b"2026-02-01"));
 
     let (status, _, body) = harness
         .call(
@@ -955,7 +978,11 @@ async fn a_changed_address_needs_the_secrets_again_in_the_same_change() -> R {
             json!({"jira_instance_url": "https://example.atlassian.net"}),
             vec![],
         ),
-        (json!({"jira_email": "other@example.com"}), vec![]),
+        (
+            json!({"jira_email": "other@example.com"}),
+            vec!["jira_api_token"],
+        ),
+        (json!({"jira_start_date": "2026-02-01"}), vec![]),
         (
             json!({"jira_instance_url": elsewhere, "jira_api_token": "example-jira-token-5c1d"}),
             vec![],
@@ -1007,7 +1034,7 @@ fn active_directory(fields: Value) -> Value {
 }
 
 #[tokio::test]
-async fn a_changed_port_or_tls_switch_needs_the_secrets_again_in_the_same_change() -> R {
+async fn a_changed_port_tls_switch_or_bind_account_needs_the_secrets_again() -> R {
     const PASSWORD: &str = "example-bind-password-8d2f";
     let harness = Harness::start(ADMIN_ROLE).await?;
     let typed = json!({"ad_port": 636, "ad_use_ssl": true});
@@ -1019,6 +1046,10 @@ async fn a_changed_port_or_tls_switch_needs_the_secrets_again_in_the_same_change
         (json!({"ad_use_ssl": false}), vec!["ad_bind_password"]),
         (json!({"ad_port": 389}), vec!["ad_bind_password"]),
         (json!({"ad_port": null}), vec!["ad_bind_password"]),
+        (
+            json!({"ad_bind_dn": "CN=other,DC=example,DC=com"}),
+            vec!["ad_bind_password"],
+        ),
         (json!({"ad_port": 636, "ad_use_ssl": true}), vec![]),
         (
             json!({"ad_use_ssl": false, "ad_bind_password": PASSWORD}),
@@ -1087,11 +1118,11 @@ async fn a_number_or_a_boolean_is_sent_and_served_as_its_json_type_and_stored_as
             Method::PATCH,
             url,
             &[("If-Match", &revision)],
-            Some(json!({"fields": {"ad_bind_dn": null}})),
+            Some(json!({"fields": {"ad_search_base": null}})),
         )
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(violations(&body), ["ad_bind_dn"]);
+    assert_eq!(violations(&body), ["ad_search_base"]);
     let patch = json!({"fields": {
         "ad_port": 389,
         "ad_use_ssl": false,
@@ -1320,6 +1351,45 @@ async fn a_failed_run_submit_still_saves_the_instance_as_checking() -> R {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["status"], json!({"state": "checking"}));
     assert_eq!(harness.stub.secrets().await.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_write_that_kubernetes_refuses_answers_500_and_logs_its_status() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut answers = Vec::new();
+    let mut failure = None;
+    let logs = insight_log_context::test_support::capture_output(|| {
+        let flow = async {
+            let harness = Harness::start(ADMIN_ROLE).await?;
+            for (code, reason) in [(403, "Forbidden"), (422, "Invalid"), (500, "InternalError")] {
+                harness.stub.refuse_secret_writes(code, reason).await;
+                answers.push((code, harness.create(TENANT_A, github(None)).await?.0));
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        failure = runtime.block_on(flow).err().map(|error| error.to_string());
+    });
+
+    assert_eq!(failure, None);
+    assert_eq!(
+        answers,
+        [
+            (403, StatusCode::INTERNAL_SERVER_ERROR),
+            (422, StatusCode::INTERNAL_SERVER_ERROR),
+            (500, StatusCode::SERVICE_UNAVAILABLE),
+        ]
+    );
+    for (code, reason) in [(403, "Forbidden"), (422, "Invalid"), (500, "InternalError")] {
+        let logged = logs.lines().filter(|line| {
+            line.contains(&format!("\"code\":{code}"))
+                && line.contains(&format!("\"reason\":\"{reason}\""))
+        });
+        assert_eq!(logged.count(), 1, "should log {code} {reason} once: {logs}");
+    }
+    assert!(!logs.contains(TOKEN), "{logs}");
     Ok(())
 }
 
@@ -1681,7 +1751,7 @@ async fn a_change_is_accepted_only_as_a_json_merge_patch() -> R {
                 Method::PATCH,
                 url,
                 &[("If-Match", &revision), ("Content-Type", media)],
-                Some(json!({"display_name": "Renamed"})),
+                Some(json!({"display_name": format!("Renamed as {media}")})),
             )
             .await?;
         assert_eq!(status, expected, "{media}: {body}");
@@ -1823,6 +1893,43 @@ async fn each_instance_write_emits_one_event_with_keys_and_no_secret_value() -> 
     Ok(())
 }
 
+#[test]
+fn a_create_logs_one_audit_line_with_the_field_keys_and_no_secret_value() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut failure = None;
+    let logs = insight_log_context::test_support::capture_output(|| {
+        let flow = async {
+            let harness = Harness::start(ADMIN_ROLE).await?;
+            let (status, _, body) = harness.create(TENANT_A, github(None)).await?;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        failure = runtime.block_on(flow).err().map(|error| error.to_string());
+    });
+
+    assert_eq!(failure, None);
+    let lines: Vec<Value> = logs
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|line: &Value| line["target"] == "audit")
+        .collect();
+    assert_eq!(lines.len(), 1, "{logs}");
+    let fields = &lines[0]["fields"];
+    assert_eq!(fields["event"], "connector_instance_created");
+    assert_eq!(fields["tenant_id"], TENANT_A.to_string());
+    assert_eq!(fields["person_id"], PERSON.to_string());
+    assert_eq!(fields["target_type"], "connector_instance");
+    assert_eq!(fields["target_id"], "github/github-example-org");
+    assert_eq!(
+        fields["fields"],
+        r#"["github_organizations", "github_start_date", "github_token"]"#
+    );
+    assert!(!logs.contains(TOKEN), "{logs}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_change_of_the_fields_alone_is_audited_as_not_renamed() -> R {
     let mut harness = Harness::start(ADMIN_ROLE).await?;
@@ -1845,6 +1952,83 @@ async fn a_change_of_the_fields_alone_is_audited_as_not_renamed() -> R {
     assert_eq!(
         events[0].details,
         json!({"revision": changed["revision"], "renamed": false, "fields": ["github_token"]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
+    let mut harness = Harness::start(ADMIN_ROLE).await?;
+    let url = "/v1/connectors/github/github-example-org";
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    drain(&mut harness.records);
+    let stored_before = harness.stub.secrets().await;
+
+    let sent_back =
+        json!({"display_name": created["display_name"], "fields": github(None)["fields"]});
+    for patch in [json!({}), sent_back] {
+        let (status, headers, body) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                url,
+                &[("If-Match", &revision)],
+                Some(patch.clone()),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{patch}: {body}");
+        assert_eq!(etag(&headers)?, revision, "{patch}");
+    }
+
+    let (stale, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"999\"")],
+            Some(json!({})),
+        )
+        .await?;
+    assert_eq!(stale, StatusCode::PRECONDITION_FAILED, "{body}");
+
+    assert_eq!(
+        harness.stub.secrets().await,
+        stored_before,
+        "no Secret write"
+    );
+    assert_eq!(
+        harness.stub.workflows().await.len(),
+        1,
+        "only the run of the create"
+    );
+    assert!(events(&mut harness.records)?.is_empty(), "no audit event");
+
+    let renamed = json!({"display_name": "Renamed"});
+    let (status, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", &revision)],
+            Some(renamed),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_ne!(
+        harness.stub.secrets().await,
+        stored_before,
+        "a real change writes"
+    );
+    assert_eq!(
+        harness.stub.workflows().await.len(),
+        2,
+        "a real change starts a run"
+    );
+    assert_eq!(
+        events(&mut harness.records)?.len(),
+        1,
+        "a real change is audited"
     );
     Ok(())
 }

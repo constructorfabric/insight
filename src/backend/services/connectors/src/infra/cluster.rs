@@ -60,7 +60,7 @@ pub(crate) struct Cluster {
     call_timeout: Duration,
     pub(crate) namespace: String,
     pub(crate) reconcile_workflow_name: String,
-    /// Tenants with `tenants[].suspended` in the chart (#4390): their schedules stay paused.
+    /// Tenants with `tenants[].suspended` in the chart: their schedules stay paused.
     pub(crate) suspended_tenants: Arc<HashSet<uuid::Uuid>>,
 }
 

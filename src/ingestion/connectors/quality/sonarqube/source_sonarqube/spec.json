@@ -1,0 +1,22 @@
+{
+  "documentationUrl": "https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api",
+  "connectionSpecification": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "SonarQube Server",
+    "type": "object",
+    "required": ["insight_tenant_id", "insight_source_id", "sonarqube_url", "sonarqube_token"],
+    "properties": {
+      "insight_tenant_id": {"type": "string", "format": "uuid", "minLength": 1, "title": "Tenant ID"},
+      "insight_source_id": {"type": "string", "minLength": 1, "title": "Source ID"},
+      "sonarqube_url": {"type": "string", "pattern": "^(https://|http://127[.]0[.]0[.]1(:[0-9]+)?(/|$))", "title": "Server URL", "examples": ["https://sonar.example.test"]},
+      "sonarqube_token": {"type": "string", "minLength": 1, "airbyte_secret": true, "title": "Read token"},
+      "max_requests_per_second": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,8}$",
+        "title": "Maximum requests per second",
+        "description": "Space requests evenly across all streams and retries in one sync. Omit this field for no client-side limit.",
+        "examples": ["5"]
+      }
+    }
+  }
+}

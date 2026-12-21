@@ -1,4 +1,4 @@
-{{ config(materialized='view', schema='staging', tags=['youtrack', 'staging', 'silver:identity_inputs']) }}
+{{ config(materialized='incremental', incremental_strategy='append', schema='staging', tags=['youtrack', 'staging', 'silver:identity_inputs']) }}
 
 {{ identity_inputs_from_history(
     fields_history_ref=ref('youtrack__users_fields_history'), source_type='youtrack',

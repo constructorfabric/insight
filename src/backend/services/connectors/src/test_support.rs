@@ -7,6 +7,9 @@ use uuid::Uuid;
 
 use crate::domain::connector_schedules::resources::Resources;
 
+// INVARIANT: live tests share one MariaDB with the whole suite; a busy CI host can hold a statement past DB_TIMEOUT.
+pub(crate) const LIVE_DB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 static PROCESS_TOKEN: LazyLock<String> =
     LazyLock::new(|| Uuid::new_v4().simple().to_string()[..8].to_owned());
 static NEXT_CONNECTOR: AtomicU64 = AtomicU64::new(0);
@@ -83,7 +86,6 @@ pub(crate) fn audited_caller(
         .map_err(|error| anyhow::anyhow!("security context: {error:?}"))
 }
 
-/// Takes every audit record emitted so far.
 pub(crate) fn drain(
     audit: &mut tokio::sync::mpsc::Receiver<insight_audit::Record>,
 ) -> Vec<insight_audit::Record> {

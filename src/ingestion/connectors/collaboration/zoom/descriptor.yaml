@@ -1,57 +1,5 @@
 name: zoom
 title: "Zoom"
-# 1.2.1 (patch): republish the manifest carrying the Cloudflare-WAF skip filter
-# on the participants stream (#1933). The fix landed in connector.yaml without a
-# version bump, and reconcile publishes a new manifest only on descriptor-version
-# drift (current 1.2.0 == target 1.2.0 → noop), so Airbyte kept serving the
-# pre-fix manifest and every zoom sync kept dying on the blocked meeting UUID.
-# Patch bump per ADR-0015: republish + catalog re-discover, NO full-refresh
-# (bronze→silver semantics unchanged).
-# 1.3.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 2.0.0 (major): meeting time counts only while someone else was in the meeting,
-#   and a session with nobody else is not a meeting. MAJOR so reconcile runs the
-#   one-shot `dbt --full-refresh` that recomputes history already in staging/silver.
-# 3.0.0 (major): time in the waiting room no longer counts as meeting time,
-#   participants stop carrying device and network identifiers, and users are
-#   listed with inactive accounts so a deactivation reaches identity. MAJOR so
-#   reconcile republishes the manifest and runs the one-shot `dbt --full-refresh`
-#   that recomputes history without the waiting room.
-# 4.0.0 (major): a participant who joined without signing in is attributed through
-#   the account's user list when exactly one Zoom user carries the display name.
-#   MAJOR so reconcile runs the one-shot `dbt --full-refresh` that recomputes the
-#   history those joiners were dropped from.
-# 5.0.0 (major): a joiner no Zoom user is named after is kept as a `zoom-guest`
-#   account (person_key, account triple) for an operator to bind in the identity
-#   console; the meeting feeder and the class gain the three account columns.
-#   MAJOR so reconcile runs the one-shot `dbt --full-refresh` that writes the
-#   guest rows back into history.
-# 6.0.0 (major): the meeting feeder and the class name the meetings a day's
-#   count stands for, so a meeting joined from two of a person's addresses
-#   counts once. MAJOR so reconcile runs the one-shot `dbt --full-refresh` that
-#   fills the keys for history; a day without them keeps counting per address.
-# 6.0.1 (patch): the token login requester names Zoom's reason when Zoom rejects
-#   the credentials, instead of the CDK's generic 400 text (#3758). Patch bump
-#   per ADR-0015: republish only, NO full-refresh.
-# 6.0.2 (patch): full refresh rebuilds meeting sessions from all bronze; incremental runs keep the 90-day window.
-# 7.0.0 (major): the meeting feeder replaces rows by key (delete+insert). It
-#   builds every meeting extracted after the newest extract it already built,
-#   so a gap of more than 3 days heals (#4317). MAJOR so reconcile runs the
-#   one-shot `dbt --full-refresh` that writes the extract time into history.
-# 7.1.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
-# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog.
-# 7.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
-# 7.3.0: new `joined_meetings` stream with external meetings (#4426).
-# MINOR per ADR-0015: republish + catalog refresh, no full refresh.
-# 7.4.0: `joined_meetings` moves to the hourly `zoom-joined` connector. The
-#   access token is renewed after 50 minutes, before Zoom expires it.
-# MINOR per ADR-0015: republish + catalog refresh, no full refresh.
 version: "7.4.0"
 schedule: 0 3 * * *
 dbt_select: tag:zoom+
@@ -65,3 +13,4 @@ secret:
     - zoom_client_secret
 credential_route_fields:
   - zoom_account_id
+  - zoom_client_id

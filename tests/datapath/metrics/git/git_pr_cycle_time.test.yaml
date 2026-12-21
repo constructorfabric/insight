@@ -63,7 +63,7 @@ identity_accounts:
   # request reaches a person through the account alone. Bitbucket is NOT bound
   # here: it walks the real path — the connector states the account as a
   # workspace participant and the seed attaches it to the person its commit
-  # address names (#3423) — so this spec exercises that path instead of
+  # address names — so this spec exercises that path instead of
   # standing in for it.
   - {source_type: gitlab, source_id: gitlab-test, account_id: "731", person: bob@example.com}
 

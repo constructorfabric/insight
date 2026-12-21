@@ -315,9 +315,6 @@ def test_the_report_lists_relations_with_rows_and_totals_per_server() -> None:
     assert "5 rows deleted" in done and "Dry run" not in done
 
 
-# Guard: every relation the catalogue gives a tenant gets a delete.
-
-
 def _relation_for(entry: Entry) -> Table:
     database = entry.database.replace("*", "x")
     table = entry.table.replace("*", "x")

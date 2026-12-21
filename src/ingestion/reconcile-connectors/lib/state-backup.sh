@@ -21,7 +21,6 @@ state_backup__patch() {
     --type merge --patch-file /dev/stdin >/dev/null
 }
 
-# state_backup_get <source_name>
 # Prints the stored state, or nothing when no backup exists. Fails when the
 # Secret cannot be read: callers must not read that as "no backup".
 state_backup_get() {
@@ -54,7 +53,6 @@ print(json.dumps({"data": {sys.argv[1]: base64.b64encode(sys.stdin.buffer.read()
   [[ "${stored}" == "${state}" ]]
 }
 
-# state_backup_drop <source_name>
 state_backup_drop() {
   local key
   key="$(state_backup__key "$1")"

@@ -429,7 +429,7 @@ def test_the_form_requires_every_field_that_reconcile_requires_in_the_secret() -
     assert missing == [], "the API must refuse a create that reconcile would refuse"
 
 
-def test_the_catalog_marks_each_field_that_picks_where_a_saved_credential_goes() -> None:
+def test_the_catalog_marks_each_field_that_picks_where_or_as_whom_a_saved_credential_is_used() -> None:
     marked = sorted(
         f"{entry.name}.{form_field.key}"
         for entry in catalog.build_catalog(REPO_ROOT)
@@ -438,18 +438,27 @@ def test_the_catalog_marks_each_field_that_picks_where_a_saved_credential_goes()
     )
 
     assert marked == [
+        "active-directory.ad_bind_dn",
         "active-directory.ad_port",
         "active-directory.ad_use_ssl",
         "bamboohr.bamboohr_domain",
+        "bitbucket-cloud.bitbucket_username",
         "chatgpt-team.chatgpt_account_id",
         "chatgpt-team.chatgpt_org_id",
         "claude-team-invoices.claude_org_id",
         "claude-team.claude_org_id",
         "compass.atlassian_cloud_id",
+        "compass.atlassian_email",
+        "confluence.confluence_email",
+        "jira.jira_email",
+        "m365.azure_client_id",
         "m365.azure_tenant_id",
+        "ms-entra.azure_client_id",
         "ms-entra.azure_tenant_id",
+        "zendesk.zendesk_client_id",
         "zendesk.zendesk_subdomain",
         "zoom.zoom_account_id",
+        "zoom.zoom_client_id",
     ]
 
 

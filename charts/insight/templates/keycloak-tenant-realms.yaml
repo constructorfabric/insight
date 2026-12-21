@@ -1,5 +1,5 @@
 {{/*
-One keycloak-config-cli realm file per `tenants` entry (#4455).
+One keycloak-config-cli realm file per `tenants` entry.
 The keycloak-config Job imports these files only.
 */}}
 {{- if .Values.keycloakConfig.enabled }}

@@ -37,9 +37,16 @@ async fn get(
     let tenant = tenant(&ctx)?;
     let instance =
         Instance::parse(&connector, &source_id).map_err(|problem| domain_error(problem.into()))?;
-    let response = domain::get(&state.db, &state.ch, &state.cluster, tenant, &instance)
-        .await
-        .map_err(domain_error)?;
+    let response = domain::get(
+        &state.db,
+        state.schedule_db_timeout,
+        &state.ch,
+        &state.cluster,
+        tenant,
+        &instance,
+    )
+    .await
+    .map_err(domain_error)?;
     let response = with_status(
         &state,
         &catalog,

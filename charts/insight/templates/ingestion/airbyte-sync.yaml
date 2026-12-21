@@ -39,7 +39,7 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
-  # Loki labels every line of the pods with this tenant (#4392).
+  # Loki labels every line of the pods with this tenant.
   podMetadata:
     labels:
       insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
@@ -128,7 +128,7 @@ spec:
           - name: INSIGHT_NAMESPACE
             value: {{ .Release.Namespace | quote }}
           # The auth Secret lives in Airbyte's namespace, which may differ
-          # from the app's (issue #1885). lib/airbyte.sh reads it from
+          # from the app's. lib/airbyte.sh reads it from
           # there via the K8s API; RBAC comes from airbyte-auth-rbac.yaml.
           - name: AIRBYTE_AUTH_SECRET_NAME
             value: {{ required "airbyte.authSecret.name is required" .Values.airbyte.authSecret.name | quote }}
@@ -150,7 +150,7 @@ spec:
             value: {{ `"{{inputs.parameters.connection_name}}"` }}
           - name: CONNECTORS_DIR
             value: "/ingestion/connectors"
-          # The install tenant: every log line of the step names it (#4392).
+          # The install tenant: every log line of the step names it.
           - name: INSIGHT_TENANT_ID
             value: {{ include "insight.tenantId" . | quote }}
         source: |
@@ -246,7 +246,7 @@ spec:
           #
           # The credentials are read from the auth Secret via the K8s API,
           # not a secretKeyRef: the Secret lives in Airbyte's namespace,
-          # which may differ from the app's (issue #1885), and secretKeyRef
+          # which may differ from the app's, and secretKeyRef
           # cannot cross namespaces. RBAC: airbyte-auth-rbac.yaml grants the
           # workflow SA `get` on this one Secret.
           - name: AIRBYTE_AUTH_SECRET_NAME
@@ -273,13 +273,12 @@ spec:
             value: {{ `"{{inputs.parameters.connection_id}}"` }}
           - name: AIRBYTE_URL
             value: {{ `"{{inputs.parameters.airbyte_url}}"` }}
-          # Install-wide log level knob from the platform ConfigMap (#3191).
           - name: INSIGHT_LOG_LEVEL
             valueFrom:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: INSIGHT_LOG_LEVEL
-          # The install tenant: every log line of the step names it (#4392).
+          # The install tenant: every log line of the step names it.
           - name: INSIGHT_TENANT_ID
             value: {{ include "insight.tenantId" . | quote }}
 
@@ -362,13 +361,12 @@ spec:
             value: {{ default 30  .Values.ingestion.airbyteSync.pollIntervalSeconds | quote }}
           - name: STATUS_UNREADABLE_THRESHOLD_SECONDS
             value: {{ .Values.ingestion.airbyteSync.statusUnreadableThresholdSeconds | quote }}
-          # Install-wide log level knob from the platform ConfigMap (#3191).
           - name: INSIGHT_LOG_LEVEL
             valueFrom:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: INSIGHT_LOG_LEVEL
-          # The install tenant: every log line of the step names it (#4392).
+          # The install tenant: every log line of the step names it.
           - name: INSIGHT_TENANT_ID
             value: {{ include "insight.tenantId" . | quote }}
 {{- end }}

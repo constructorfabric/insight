@@ -148,13 +148,11 @@ def wire(stream: HubspotStream, responses: Iterable[Any]) -> FakeHttpClient:
 
 @pytest.fixture
 def deals_stream() -> CrmSearchStream:
-    # deals: associations = [companies, contacts]
     return make_stream(CrmSearchStream, "deals")
 
 
 @pytest.fixture
 def companies_stream() -> CrmSearchStream:
-    # companies: no associations — simplest search stream
     return make_stream(CrmSearchStream, "companies")
 
 
@@ -170,5 +168,4 @@ def owners_archived_stream() -> OwnersArchivedStream:
 
 @pytest.fixture
 def companies_archived_stream() -> CrmArchivedListStream:
-    # companies_archived: no associations — keeps batch_read tests focused
     return make_stream(CrmArchivedListStream, "companies_archived")

@@ -243,7 +243,7 @@ def test_the_peer_median_over_an_even_cohort_averages_both_middles(spec: SpecRun
     assert r.status == 200
 
     # p25/p75 follow ClickHouse quantilesExactIf element selection over the
-    # 6-member pool; confirmed against a live run.
+    # 6-member pool.
     r.row("git.pr_size", "period", entity_id=ALICE).equals(value=36)
     r.row("git.pr_size", "peer", entity_id=ALICE).equals(
         target_value=36, p25=24, median=35.5, p75=50, min=10, max=60, n=6

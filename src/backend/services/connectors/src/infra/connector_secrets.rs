@@ -15,7 +15,9 @@ use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::run_history::observer::kubernetes_time;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+const LIST_DEADLINE: Duration = Duration::from_secs(10);
 const PAGE_SIZE: u32 = 100;
+const MAX_PAGES: usize = 20;
 const MAX_SECRETS: usize = 1_000;
 const FIELD_MANAGER: &str = "insight-connectors";
 
@@ -28,8 +30,8 @@ const DISPLAY_NAME: &str = "insight.cyberfabric.com/display-name";
 const CREATED_BY: &str = "insight.cyberfabric.com/created-by";
 const UPDATED_BY: &str = "insight.cyberfabric.com/updated-by";
 const UPDATED_AT: &str = "insight.cyberfabric.com/updated-at";
-// INVARIANT: reconcile reads a Secret with no source-id annotation as `main`
-// (`extract_secret_loop.DEFAULT_SOURCE_ID`).
+// INVARIANT: reconcile reads a Secret with no or an empty source-id annotation
+// as `main` (`extract_secret_loop.DEFAULT_SOURCE_ID`).
 const DEFAULT_SOURCE_ID: &str = "main";
 
 #[derive(Debug)]
@@ -42,6 +44,34 @@ impl KubernetesStore {
         Self {
             api: Api::namespaced(client, namespace),
         }
+    }
+
+    async fn list_pages(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
+        let label = tenant.to_string();
+        let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
+        let mut instances = Vec::new();
+        let mut fetched = 0;
+        for _ in 0..MAX_PAGES {
+            let page = call(self.api.list(&params)).await?;
+            fetched += page.items.len();
+            if fetched > MAX_SECRETS {
+                return Err(StoreError::Refused(
+                    "the tenant has too many connector Secrets".into(),
+                ));
+            }
+            instances.extend(
+                page.items
+                    .into_iter()
+                    .filter_map(|secret| stored(&label, secret)),
+            );
+            let Some(token) = page.metadata.continue_.filter(|token| !token.is_empty()) else {
+                return Ok(instances);
+            };
+            params = params.continue_token(&token);
+        }
+        Err(StoreError::Unavailable(
+            "the connector Secret list has too many pages".into(),
+        ))
     }
 }
 
@@ -108,7 +138,9 @@ fn stored(tenant: &str, secret: Secret) -> Option<Stored> {
     let annotations = metadata.annotations.unwrap_or_default();
     let source_id = annotations
         .get(SOURCE_ID)
-        .map_or(DEFAULT_SOURCE_ID, String::as_str);
+        .map(String::as_str)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(DEFAULT_SOURCE_ID);
     let Ok(instance) = Instance::parse(annotations.get(CONNECTOR)?, source_id) else {
         tracing::warn!(
             secret = metadata.name.as_deref().unwrap_or_default(),
@@ -161,16 +193,34 @@ async fn call<T>(
 ) -> Result<T, StoreError> {
     match tokio::time::timeout(CALL_TIMEOUT, request).await {
         Err(elapsed) => Err(StoreError::Unavailable(elapsed.into())),
-        Ok(Err(kube::Error::Api(response))) if response.code == 404 => Err(StoreError::NotFound),
-        Ok(Err(kube::Error::Api(response))) if response.code == 409 => {
-            if response.reason == "AlreadyExists" {
-                Err(StoreError::NameInUse)
-            } else {
-                Err(StoreError::Stale)
-            }
-        }
-        Ok(Err(error)) => Err(StoreError::Unavailable(error.into())),
+        Ok(Err(error)) => Err(store_error(error)),
         Ok(Ok(value)) => Ok(value),
+    }
+}
+
+fn store_error(error: kube::Error) -> StoreError {
+    match error {
+        kube::Error::Api(status) => match status.code {
+            404 => StoreError::NotFound,
+            409 if status.reason == "AlreadyExists" => StoreError::NameInUse,
+            409 => StoreError::Stale,
+            code => {
+                tracing::warn!(
+                    code,
+                    reason = %status.reason,
+                    "Kubernetes refused a request for a connector Secret."
+                );
+                if code == 429 || (500..600).contains(&code) {
+                    StoreError::Unavailable(status)
+                } else {
+                    StoreError::Refused(status)
+                }
+            }
+        },
+        kube::Error::HyperError(_) | kube::Error::Service(_) => {
+            StoreError::Unavailable(error.into())
+        }
+        other => StoreError::Refused(other.into()),
     }
 }
 
@@ -205,28 +255,9 @@ impl KubernetesStore {
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
-        let label = tenant.to_string();
-        let mut params = connector_secrets(tenant).limit(PAGE_SIZE);
-        let mut instances = Vec::new();
-        let mut fetched = 0;
-        loop {
-            let page = call(self.api.list(&params)).await?;
-            fetched += page.items.len();
-            if fetched > MAX_SECRETS {
-                return Err(StoreError::Unavailable(
-                    "the tenant has too many connector Secrets".into(),
-                ));
-            }
-            instances.extend(
-                page.items
-                    .into_iter()
-                    .filter_map(|secret| stored(&label, secret)),
-            );
-            let Some(token) = page.metadata.continue_.filter(|token| !token.is_empty()) else {
-                return Ok(instances);
-            };
-            params = params.continue_token(&token);
-        }
+        tokio::time::timeout(LIST_DEADLINE, self.list_pages(tenant))
+            .await
+            .map_err(|elapsed| StoreError::Unavailable(elapsed.into()))?
     }
 
     async fn get(&self, tenant: Tenant, instance: &Instance) -> Result<Option<Stored>, StoreError> {

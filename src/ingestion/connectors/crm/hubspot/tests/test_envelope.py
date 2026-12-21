@@ -31,7 +31,6 @@ class TestEnvelope:
         assert out["insight_source_id"] == "S"
         assert out["unique_key"] == "T-S-1"
         assert out["data_source"] == "hubspot"
-        # collected_at is a UTC second-precision ISO timestamp.
         assert out["collected_at"].endswith("Z")
 
     def test_property_outside_allowlist_reaches_raw_data_only(self):
@@ -104,7 +103,7 @@ class TestReservedNameCollision:
         with caplog.at_level(logging.WARNING, logger="airbyte"):
             out1 = wrap({"id": "1", "insight_tenant_id": "EVIL"}, seen=seen)
             out2 = wrap({"id": "2", "insight_tenant_id": "EVIL"}, seen=seen)
-        assert out1["insight_tenant_id"] == "T"  # envelope value wins
+        assert out1["insight_tenant_id"] == "T"
         assert out2["insight_tenant_id"] == "T"
         assert caplog.text.count("collides with Insight envelope field") == 1
 
@@ -121,7 +120,6 @@ class TestUniqueKey:
             out = wrap({"properties": {"amount": "10"}})
         assert out["unique_key"].startswith("T-S-nohash:")
         assert "missing id" in caplog.text
-        # Same content → same hash (stable across calls).
         out2 = wrap({"properties": {"amount": "10"}})
         assert out2["unique_key"] == out["unique_key"]
 
@@ -189,10 +187,9 @@ class TestRawData:
     def test_truncates_values_not_the_blob(self):
         long = "y" * 5000
         out = wrap({"id": "1", "properties": {"amount": long}, "note": long})
-        raw = json.loads(out["raw_data"])  # must stay parseable
+        raw = json.loads(out["raw_data"])
         assert raw["properties"]["amount"].endswith("…[truncated]")
         assert raw["note"].endswith("…[truncated]")
-        # Two capped values plus the record scaffolding exceed the per-value cap.
         assert len(out["raw_data"].encode("utf-8")) > 2048
 
     def test_source_record_left_unmodified(self):
@@ -211,7 +208,7 @@ class TestInjectEnvelopeProperties:
     def test_adds_envelope_fields(self):
         schema = {"type": "object", "properties": {"id": {"type": "string"}}}
         out = inject_envelope_properties(schema)
-        assert out is schema  # mutates and returns the same mapping
+        assert out is schema
         for field in (
             "insight_tenant_id",
             "insight_source_id",

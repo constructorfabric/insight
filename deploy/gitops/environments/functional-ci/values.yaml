@@ -116,9 +116,8 @@ insightV3Core:
   existingSecret: insight-v3-core-config
 
 # The authenticator's login-bootstrap resolve (GET /internal/persons/
-# by-external-id / by-email-override) lives on identity-resolution
-# (constructorfabric/insight#1960), so it must be deployed here — the
-# authenticator talks to it unconditionally
+# by-external-id / by-email-override) lives on identity-resolution, so it
+# must be deployed here — the authenticator talks to it unconditionally
 # (deploy/gitops/scripts/compose-app-secrets.sh enforces this at apply time).
 identityResolution:
   deploy: true

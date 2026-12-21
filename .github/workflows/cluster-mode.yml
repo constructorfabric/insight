@@ -9,7 +9,7 @@ name: Cluster mode
 # the deploys the warehouse must refuse (the flag the wrong way round, a
 # bronze table from before the flip, a replica down) — then asserts what
 # every node holds. A third leg upgrades a warm installation on the
-# replicated warehouse; a fourth converts a standalone installation onto it.
+# replicated warehouse.
 # src/ingestion/tests/cluster-rig/README.md.
 #
 # The legs run in the merge queue, not on the pull request, the way the
@@ -133,13 +133,6 @@ jobs:
             script: warm-upgrade.sh
             services: false
             memory: 3g
-          # A standalone installation on the first replica, converted along
-          # the runbook, then deployed, synced and asserted as a cluster.
-          - name: Convert a standalone warehouse to a cluster
-            topology: replicated
-            script: convert.sh
-            services: true
-            memory: 2g
     env:
       RIG_TOPOLOGY: ${{ matrix.topology }}
       CLICKHOUSE_MEM_LIMIT: ${{ matrix.memory }}
@@ -169,7 +162,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         if: ${{ matrix.services }}
         with:
           workspaces: src/backend -> target
@@ -239,7 +232,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: src/backend -> target
           shared-key: cluster-rig

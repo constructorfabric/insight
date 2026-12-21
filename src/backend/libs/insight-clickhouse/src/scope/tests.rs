@@ -304,7 +304,7 @@ pub(super) async fn run(client: &Client, sql: &str) -> Result<(), Error> {
 }
 
 /// Two tenants' rows in a UUID-keyed table, a String-keyed table and a view
-/// over the first; each statement shape must return the caller's rows only.
+/// over the first.
 #[tokio::test]
 async fn a_scoped_read_sees_only_its_tenant_in_every_statement_shape() -> R {
     let Some(client) = live_client() else {

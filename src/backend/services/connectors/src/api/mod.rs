@@ -35,6 +35,7 @@ pub(crate) struct AppState {
     pub(crate) cluster: crate::infra::cluster::Cluster,
     pub(crate) schedule_slots: tokio::sync::Semaphore,
     pub(crate) status_slots: tokio::sync::Semaphore,
+    pub(crate) schedule_db_timeout: std::time::Duration,
     pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
     pub(crate) audit: insight_audit::Emitter,
 }
@@ -54,11 +55,28 @@ fn audit_instance(
     details: serde_json::Value,
 ) {
     let (connector, source_id) = instance;
+    let target = format!("{connector}/{source_id}");
+    let fields: Vec<&str> = details["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    tracing::info!(
+        target: "audit",
+        event = action.as_str(),
+        tenant_id = %ctx.subject_tenant_id(),
+        person_id = %ctx.subject_id(),
+        target_type = AUDIT_TARGET,
+        target_id = %target,
+        fields = ?fields,
+        "The service recorded an audit event for a connector instance."
+    );
     state.audit.emit_request(
         ctx,
         insight_log_context::correlation_id(headers),
         action,
-        insight_audit::Target::new(AUDIT_TARGET, format!("{connector}/{source_id}")),
+        insight_audit::Target::new(AUDIT_TARGET, target),
         details,
     );
 }
@@ -141,8 +159,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(connector_health::get_connector_syncs)
         .register(router, openapi);
 
-    // Ingestion intensity (ops). Admin-gated inside the handler and read for the
-    // caller's tenant.
+    // Admin-gated inside the handler and read for the caller's tenant.
     router = OperationBuilder::get("/v1/ingestion/intensity")
         .operation_id("analytics_api.ingestion.intensity")
         .summary("Bronze extraction intensity per bucket")

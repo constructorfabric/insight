@@ -74,7 +74,7 @@ refuse_standalone_flag() {
 }
 
 # A bronze table from before clusterMode was turned on: plain engine, on one
-# replica, which the destination's IF NOT EXISTS never converts (#3899). The
+# replica, which the destination's IF NOT EXISTS never converts. The
 # deploy hook must refuse it by name, whichever replica the proxy hands its
 # probe to; with the table gone it deploys again.
 refuse_plain_bronze_table() {

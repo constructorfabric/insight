@@ -130,7 +130,6 @@ SRC_COUNT="$(wc -l < "${WORKDIR}/old_sources.ndjson" | tr -d ' ')"
 printf 'migrating connector=%s old_def=%s sources=%s\n' \
   "${CONNECTOR_NAME}" "${OLD_DEF_ID}" "${SRC_COUNT}" >&2
 
-# Snapshot per-source connections + state.
 : > "${WORKDIR}/conn_states.ndjson"
 while IFS= read -r src_line; do
   [[ -n "${src_line}" ]] || continue
@@ -319,7 +318,6 @@ done
 ab_delete_source_definition "${OLD_DEF_ID}" >/dev/null
 printf 'deleted old orphan definition: %s\n' "${OLD_DEF_ID}" >&2
 
-# 8. Summary.
 printf 'migration done: connector=%s sources_migrated=%s connections_migrated=%s state_restored=%s\n' \
   "${CONNECTOR_NAME}" "${SRC_MIGRATED}" "${CONN_MIGRATED}" "${STATE_RESTORED}"
 printf 'next: run reconcile; it moves the definition from %s to %s (bump_kind=%s)\n' \

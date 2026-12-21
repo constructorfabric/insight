@@ -17,6 +17,10 @@ on:
       - src/ingestion/connectors/hr-directory/bamboohr/**
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
+      - src/ingestion/connectors/quality/sonarqube/**
+      - src/ingestion/dbt/macros/sonarqube_batch.sql
+      - src/ingestion/dbt/tests/quality/*.sql
+      - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/dbt/macros/attribute_claims.sql
@@ -49,6 +53,10 @@ on:
       - src/ingestion/connectors/hr-directory/bamboohr/**
       - src/ingestion/connectors/hr-directory/active-directory/**
       - src/ingestion/connectors/ai/chatgpt-team/**
+      - src/ingestion/connectors/quality/sonarqube/**
+      - src/ingestion/dbt/macros/sonarqube_batch.sql
+      - src/ingestion/dbt/tests/quality/*.sql
+      - src/ingestion/dbt/tests/quality/transform/**
       - src/ingestion/dbt/macros/bronze_tenant.sql
       - src/ingestion/dbt/macros/tenant_uuid.sql
       - src/ingestion/dbt/macros/attribute_claims.sql
@@ -97,7 +105,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -150,6 +158,15 @@ jobs:
         run: |
           set -euo pipefail
           "${VENV}/bin/pytest" -q --durations=10
+
+      - name: SonarQube staging tests
+        if: ${{ !cancelled() }}
+        working-directory: src/ingestion/dbt/tests/quality/transform
+        env:
+          DBT_EXECUTABLE: ${{ env.VENV }}/bin/dbt
+        run: |
+          set -euo pipefail
+          "${VENV}/bin/pytest" -q test_sonarqube_staging.py
 
       - name: Active Directory transformation tests
         if: ${{ !cancelled() }}

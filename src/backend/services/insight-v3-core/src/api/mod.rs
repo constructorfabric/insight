@@ -545,12 +545,13 @@ fn openapi_info() -> OpenApiInfo {
     }
 }
 
-pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
+/// State with no reachable store: enough to build the route table offline.
+pub(crate) fn offline_state() -> anyhow::Result<Arc<AppState>> {
     let offline = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
         "http://clickhouse.invalid",
         "insight",
     ));
-    let state = Arc::new(AppState::new(
+    Ok(Arc::new(AppState::new(
         MetricRunner::new(
             offline,
             crate::domain::query::metric_query::People::new("identity"),
@@ -569,14 +570,68 @@ pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
             "insight",
             "insight_datasets",
         ),
-    ));
+    )))
+}
 
+pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
+    let state = offline_state()?;
     let openapi = OpenApiRegistryImpl::new();
     let _ = register_routes(Router::new(), &openapi, state, IngestAdmission::new());
 
     openapi.build_openapi(&openapi_info()).map_err(|error| {
         anyhow::anyhow!("failed to build insight-v3-core OpenAPI document: {error}")
     })
+}
+
+/// Register the routes under `prefix` (empty = at the root). A host that runs this gear next to
+/// another one nests it, so v3 `/v1/metrics` does not collide with the host's own routes.
+pub(crate) fn register_routes_under(
+    prefix: &str,
+    router: Router,
+    openapi: &dyn OpenApiRegistry,
+    state: Arc<AppState>,
+    admission: IngestAdmission,
+) -> Router {
+    if prefix.is_empty() {
+        return register_routes(router, openapi, state, admission);
+    }
+    let prefixed = PrefixedRegistry {
+        inner: openapi,
+        prefix,
+    };
+    router.nest(
+        prefix,
+        register_routes(Router::new(), &prefixed, state, admission),
+    )
+}
+
+/// The gateway matches auth on the registered path, so the spec carries the prefix too.
+struct PrefixedRegistry<'a> {
+    inner: &'a dyn OpenApiRegistry,
+    prefix: &'a str,
+}
+
+impl OpenApiRegistry for PrefixedRegistry<'_> {
+    fn register_operation(&self, spec: &toolkit::api::operation_builder::OperationSpec) {
+        let mut spec = spec.clone();
+        spec.path = format!("{}{}", self.prefix, spec.path);
+        self.inner.register_operation(&spec);
+    }
+
+    fn ensure_schema_raw(
+        &self,
+        name: &str,
+        schemas: Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) -> String {
+        self.inner.ensure_schema_raw(name, schemas)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self.inner.as_any()
+    }
 }
 
 pub(crate) fn register_routes(
@@ -615,3 +670,5 @@ mod log_context_tests;
 mod log_leak_tests;
 #[cfg(test)]
 mod openapi_tests;
+#[cfg(test)]
+mod prefix_tests;

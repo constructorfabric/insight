@@ -52,6 +52,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     Store(StoreError),
     #[error(transparent)]
+    StoreRefused(StoreError),
+    #[error(transparent)]
     Ledger(#[from] insight_clickhouse::Error),
     #[error(transparent)]
     Pauses(#[from] connector_schedules::Error),
@@ -80,6 +82,12 @@ impl Conflict {
 }
 
 #[derive(Debug)]
+pub(crate) enum Update {
+    Written(ConnectorInstance),
+    Unchanged(ConnectorInstance),
+}
+
+#[derive(Debug)]
 pub(crate) struct Caller<'a> {
     pub(crate) tenant: Tenant,
     pub(crate) person: String,
@@ -99,14 +107,22 @@ impl From<StoreError> for Error {
             StoreError::Stale => Self::Stale,
             StoreError::NotFound => Self::NotFound,
             StoreError::Unavailable(_) => Self::Store(error),
+            StoreError::Refused(_) => Self::StoreRefused(error),
         }
     }
 }
 
 pub(crate) async fn list(caller: &Caller<'_>) -> Result<Vec<ConnectorInstance>, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
+    with_health(caller, store.list(caller.tenant).map_err(Error::from)).await
+}
+
+async fn with_health(
+    caller: &Caller<'_>,
+    stored: impl Future<Output = Result<Vec<Stored>, Error>>,
+) -> Result<Vec<ConnectorInstance>, Error> {
     let (signals, health) = tokio::try_join!(
-        tenant_signals(caller, Some(store)),
+        tenant_signals(caller, stored),
         read_health(caller.ledger).map_err(Error::from),
     )?;
     rows_of(caller, signals, &health.summaries, rows::rows).await
@@ -116,7 +132,13 @@ pub(crate) async fn statuses(
     caller: &Caller<'_>,
     health: &[ConnectorSummary],
 ) -> Result<Vec<InstanceStatus>, Error> {
-    let signals = tenant_signals(caller, caller.store).await?;
+    let stored = async {
+        match caller.store {
+            Some(store) => store.list(caller.tenant).await.map_err(Error::from),
+            None => Ok(Vec::new()),
+        }
+    };
+    let signals = tenant_signals(caller, stored).await?;
     rows_of(caller, signals, health, rows::statuses).await
 }
 
@@ -164,14 +186,8 @@ struct Signals {
 
 async fn tenant_signals(
     caller: &Caller<'_>,
-    store: Option<&dyn ConnectorStore>,
+    stored: impl Future<Output = Result<Vec<Stored>, Error>>,
 ) -> Result<Signals, Error> {
-    let stored = async {
-        match store {
-            Some(store) => store.list(caller.tenant).await.map_err(Error::from),
-            None => Ok(Vec::new()),
-        }
-    };
     let jobs = format!("{TENANT_LABEL}={}", caller.tenant);
     let (stored, runs, cron_workflows, pauses) = tokio::try_join!(
         stored,
@@ -313,14 +329,17 @@ pub(crate) async fn create(
     let store = caller.store.ok_or(Error::Unavailable)?;
 
     let existing = store.list(caller.tenant).await?;
+    let at_limit = existing.len() >= INSTANCE_LIMIT;
+    let listed = with_health(caller, async { Ok(existing) }).await?;
     // INVARIANT: not atomic for a Secret of another name shape until every Secret has the API name shape.
-    if existing
+    // SAFETY: reconcile prefers this Secret to an operator Secret of the app namespace, which only the ledger shows.
+    if listed
         .iter()
-        .any(|stored| stored.instance.source_id() == form.instance.source_id())
+        .any(|row| row.source_id == form.instance.source_id())
     {
         return Err(Conflict::SourceIdInUse.into());
     }
-    if existing.len() >= INSTANCE_LIMIT {
+    if at_limit {
         return Err(Conflict::Limit.into());
     }
 
@@ -344,7 +363,7 @@ pub(crate) async fn update(
     instance: &Instance,
     revision: &Revision,
     patch: PatchRequest,
-) -> Result<ConnectorInstance, Error> {
+) -> Result<Update, Error> {
     let store = caller.store.ok_or(Error::Unavailable)?;
     let (stored, entry) = editable(caller, store, instance).await?;
 
@@ -367,6 +386,14 @@ pub(crate) async fn update(
         return Err(Error::Invalid(violations));
     };
 
+    let data = fields.encode_over(&stored.data, &patch.fields);
+    if stored.data == data && display_name.as_str() == stored.display_name {
+        if stored.revision != *revision {
+            return Err(Error::Stale);
+        }
+        return Ok(Update::Unchanged(get(caller, instance).await?));
+    }
+
     let changed = store
         .update(
             &stored.name,
@@ -374,7 +401,7 @@ pub(crate) async fn update(
                 tenant: caller.tenant,
                 instance,
                 display_name,
-                data: &fields.encode_over(&stored.data, &patch.fields),
+                data: &data,
                 created_by: stored.created_by.as_deref().unwrap_or(&caller.person),
                 author: &caller.person,
                 at: Utc::now(),
@@ -383,7 +410,11 @@ pub(crate) async fn update(
         )
         .await?;
     submit_run(caller, instance).await;
-    Ok(rows::written(caller.catalog, changed, Utc::now()))
+    Ok(Update::Written(rows::written(
+        caller.catalog,
+        changed,
+        Utc::now(),
+    )))
 }
 
 pub(crate) async fn delete(

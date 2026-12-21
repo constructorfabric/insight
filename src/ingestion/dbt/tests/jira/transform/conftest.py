@@ -399,7 +399,6 @@ class Scenario:
             " WHERE insight_source_id = {src:String}"
             "   AND ({issue:String} = '' OR id_readable = {issue:String})"
             "   AND ({field:String} = '' OR field_id = {field:String})"
-            # The reading order: the class's one ordering key.
             " ORDER BY field_id, event_order",
             {"src": self.source, "issue": issue or "", "field": field or ""},
         )

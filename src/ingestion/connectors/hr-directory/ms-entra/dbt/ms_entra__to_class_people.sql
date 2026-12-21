@@ -1,5 +1,3 @@
--- Bronze → Silver step 1: MS Entra users → class_people
--- Full-refresh source. Maps directory records to the unified person registry.
 -- Current-state snapshot: exactly one row per user. `valid_from` records when
 -- the directory object was created; there is no version history here.
 -- Attribute history lives in ms_entra__users_snapshot /
@@ -31,15 +29,12 @@ SELECT
     displayName                                     AS display_name,
     givenName                                       AS first_name,
     surname                                         AS last_name,
-    -- Prefer `mail` as canonical address; fall back to UPN when mail unset
-    -- (common for guest/external users).
     coalesce(mail, userPrincipalName)               AS email,
     jobTitle                                        AS job_title,
     -- INVARIANT: the org cohort key; downstream `org_unit_id` (gold cohorts,
     -- the frontend) is this department NAME, not a UUID.
     department                                      AS department_name,
-    -- Manager relationships are not collected in v1 of the connector;
-    -- a future iteration will add `$expand=manager` to populate this.
+    -- Manager relationships are not collected in v1 of the connector.
     CAST(NULL AS Nullable(String))                  AS manager_person_id,
     -- NULL accountEnabled is genuinely unknown (never 'active' by default —
     -- defaulting to active silently inflates headcount).

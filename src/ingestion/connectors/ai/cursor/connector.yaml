@@ -60,7 +60,6 @@ definitions:
       field_name: pageSize
 
 streams:
-  # ── Stream 1: cursor_members (full refresh) ──
   - type: DeclarativeStream
     name: cursor_members
     primary_key:
@@ -114,7 +113,6 @@ streams:
           - path: [unique_key]
             value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ record['id'] }}"
 
-  # ── Stream 2: cursor_audit_logs (incremental, GET) ──
   - type: DeclarativeStream
     name: cursor_audit_logs
     primary_key:
@@ -193,7 +191,6 @@ streams:
         field_name: endTime
         inject_into: request_parameter
 
-  # ── Stream 3: cursor_usage_events (hourly incremental, POST) ──
   - type: DeclarativeStream
     name: cursor_usage_events
     primary_key:
@@ -289,7 +286,6 @@ streams:
         datetime: "{{ day_delta(-30, format='%Y-%m-%d') }}"
         datetime_format: "%Y-%m-%d"
 
-  # ── Stream 4: cursor_usage_events_daily_resync (daily, POST, fixed window) ──
   - type: DeclarativeStream
     name: cursor_usage_events_daily_resync
     primary_key:
@@ -389,7 +385,6 @@ streams:
         datetime: "{{ day_delta(0, format='%Y-%m-%dT12:08:04Z') }}"
         datetime_format: "%Y-%m-%dT%H:%M:%SZ"
 
-  # ── Stream 5: cursor_daily_usage (incremental, POST) ──
   - type: DeclarativeStream
     name: cursor_daily_usage
     primary_key:

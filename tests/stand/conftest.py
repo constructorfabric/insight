@@ -138,11 +138,6 @@ def _manifest() -> Manifest:
     return _MANIFEST
 
 
-# ---------------------------------------------------------------------------
-# Hooks
-# ---------------------------------------------------------------------------
-
-
 # `requires_seed` / `requires_ingestion` are declared in tests/pyproject.toml's
 # `[tool.pytest.ini_options] markers`, together with `--strict-markers` and the
 # `-ra` that keeps every skip reported with its reason. They are deliberately
@@ -417,11 +412,6 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(scope="session")
 def stand_manifest() -> Manifest:
     """The stand's self-description. Raises rather than defaulting."""
@@ -461,11 +451,6 @@ def api_client(stand_base_url: str) -> ApiClient:
     `session_for` below.
     """
     return ApiClient(base_url=stand_base_url)
-
-
-# ---------------------------------------------------------------------------
-# Person fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
