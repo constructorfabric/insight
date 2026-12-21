@@ -7048,7 +7048,7 @@
                 }
               }
             },
-            "description": "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null"
+            "description": "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null. `engine_version` is the version of the scoring logic that made the run. A run that does not store it answers null"
           },
           "400": {
             "content": {

@@ -160,7 +160,7 @@ pub(crate) fn register_routes(
         )
         .json_response(
             StatusCode::OK,
-            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null",
+            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null. `engine_version` is the version of the scoring logic that made the run. A run that does not store it answers null",
         )
         .error_400(openapi)
         .error_401(openapi)
@@ -1662,6 +1662,7 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": prepared.engine_version,
         "formula_version": report.formula_version,
         "show_ranks": ranks,
         "has_reports": has_reports,
@@ -1701,6 +1702,7 @@ fn no_report_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": view.prepared.engine_version,
         "formula_version": null,
         "show_ranks": false,
         "has_reports": view.has_reports,
@@ -1759,6 +1761,7 @@ fn detail_json(
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "engine_version": prepared.engine_version,
         "formula_version": header.map(|report| &report.formula_version),
         "show_ranks": show_ranks,
         "has_reports": view.has_reports,
@@ -4346,6 +4349,7 @@ mod tests {
     fn strip_score_fields(value: &mut Value) {
         match value {
             Value::Object(map) => {
+                map.remove("engine_version");
                 map.remove("no_data");
                 map.remove("applicable");
                 map.remove("share");
@@ -4485,6 +4489,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_stores_and_answers_the_engine_version_that_made_it() {
+        let engine_version = crate::domain::scoring::calculate::ENGINE_VERSION;
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let stored = latest_run(&state).await.document;
+        assert_eq!(stored["engine_version"], engine_version, "{stored}");
+        let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["engine_version"], engine_version, "{list}");
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["engine_version"], engine_version, "{detail}");
+    }
+
+    #[tokio::test]
     async fn a_stored_run_without_the_new_fields_still_reads() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
@@ -4516,6 +4540,7 @@ mod tests {
         .await;
 
         assert_eq!(status, StatusCode::OK, "{detail}");
+        assert!(detail["engine_version"].is_null(), "{detail}");
         assert_eq!(detail["person"]["no_data"], false, "{detail}");
         assert!(detail["person"]["score"].is_number(), "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -4527,6 +4552,7 @@ mod tests {
         let role = crate::domain::scoring::IC_ROLE_ID;
         let (status, list) = send(app, "GET", &format!("/v1/scoring?role={role}"), None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
+        assert!(list["engine_version"].is_null(), "{list}");
         let Some(people) = list["people"].as_array() else {
             panic!("the list has people: {list}");
         };

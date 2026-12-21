@@ -6,6 +6,8 @@ use thiserror::Error;
 use super::scale::{Scale, WINSOR_HIGH, WINSOR_LOW, floor_i32, round_i32};
 use super::{Better, Formula, InputPerson, MetricEntry, MetricSource, NoValue};
 
+pub(crate) const ENGINE_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum ScoreError {
     #[error("role {0} has no rule map")]

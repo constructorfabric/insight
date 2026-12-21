@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::super::calculate::{MetricScore, PersonReport, Report};
+use super::super::calculate::{ENGINE_VERSION, MetricScore, PersonReport, Report};
 use super::super::{Better, Formula, InputPerson, MetricEntry, MetricSource, NoValue};
 use super::{formula_of, must_score, pillar};
 
@@ -234,4 +234,29 @@ fn each_window_reads_its_own_source_rows() {
         .unwrap_or_else(|| panic!("the quality pillar is on {change:?}"));
     assert_eq!(quality.was, 0, "{change:?}");
     assert!(metric_of(late, STALE).applicable, "{late:?}");
+}
+
+#[test]
+fn a_change_of_these_scores_needs_a_new_engine_version() {
+    let report = run(&formula_with_stale(None), &cohort(), &[]);
+
+    let scores: Vec<(&str, Option<i32>)> = report
+        .people
+        .iter()
+        .map(|person| (person.id.as_str(), person.score))
+        .collect();
+
+    assert_eq!(
+        (ENGINE_VERSION, scores),
+        (
+            1,
+            vec![
+                ("busy", Some(60)),
+                ("slow", Some(35)),
+                ("tracked", Some(73)),
+                ("untracked", Some(0)),
+            ]
+        ),
+        "The scores of this cohort changed. Raise ENGINE_VERSION in the same change."
+    );
 }
