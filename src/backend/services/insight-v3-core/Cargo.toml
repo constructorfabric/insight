@@ -11,6 +11,9 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }

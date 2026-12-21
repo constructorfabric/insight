@@ -5,15 +5,34 @@ use secrecy::ExposeSecret as _;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
+static HOST: OnceLock<crate::config::Host> = OnceLock::new();
+
+/// Mark this process as a host that runs the gear beside its own. Call it before the config loads.
+pub fn run_as_second_gear() {
+    let _ = HOST.set(crate::config::Host::SecondGear);
+}
+
+fn host() -> crate::config::Host {
+    HOST.get()
+        .copied()
+        .unwrap_or(crate::config::Host::Standalone)
+}
+
 #[toolkit::gear(name = "insight-v3-core", capabilities = [rest])]
 pub struct InsightV3CoreGear {
-    runtime: OnceLock<RuntimeState>,
+    state: OnceLock<GearState>,
+}
+
+#[derive(Debug)]
+enum GearState {
+    Off,
+    Running(RuntimeState),
 }
 
 impl Default for InsightV3CoreGear {
     fn default() -> Self {
         Self {
-            runtime: OnceLock::new(),
+            state: OnceLock::new(),
         }
     }
 }
@@ -22,7 +41,7 @@ impl std::fmt::Debug for InsightV3CoreGear {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("InsightV3CoreGear")
-            .field("initialized", &self.runtime.get().is_some())
+            .field("state", &self.state.get())
             .finish()
     }
 }
@@ -31,6 +50,7 @@ impl std::fmt::Debug for InsightV3CoreGear {
 struct RuntimeState {
     app: Arc<crate::api::AppState>,
     admission: crate::api::admission::IngestAdmission,
+    route_prefix: String,
 }
 
 struct AlertChecks(Arc<crate::api::AppState>);
@@ -249,8 +269,9 @@ async fn start_alerts(
 #[async_trait]
 impl Gear for InsightV3CoreGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
-        let config: crate::config::GearConfig = ctx.config()?;
-        let config = config.validate()?;
+        let Some(config) = self.enabled_config(ctx)? else {
+            return Ok(());
+        };
         let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
         let db_for_alerts = db.clone();
         let db_for_scoring = db.clone();
@@ -333,9 +354,10 @@ impl Gear for InsightV3CoreGear {
         let runtime = RuntimeState {
             app: Arc::clone(&app),
             admission,
+            route_prefix: config.route_prefix().to_owned(),
         };
-        self.runtime
-            .set(runtime)
+        self.state
+            .set(GearState::Running(runtime))
             .map_err(|_| anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME))?;
 
         crate::mcp::start(
@@ -351,6 +373,32 @@ impl Gear for InsightV3CoreGear {
     }
 }
 
+impl InsightV3CoreGear {
+    fn enabled_config(
+        &self,
+        ctx: &GearCtx,
+    ) -> anyhow::Result<Option<crate::config::ValidatedConfig>> {
+        let section = match ctx.config::<serde_json::Value>() {
+            Ok(section) => Some(section),
+            Err(
+                toolkit::ConfigError::GearNotFound { .. }
+                | toolkit::ConfigError::MissingConfigSection { .. },
+            ) => None,
+            Err(error) => return Err(error.into()),
+        };
+        match crate::config::GearConfig::decide(section.as_ref(), host())? {
+            crate::config::Decision::On(config) => Ok(Some((*config).validate()?)),
+            crate::config::Decision::Off => {
+                tracing::info!("the insight-v3-core gear is off");
+                self.state.set(GearState::Off).map_err(|_| {
+                    anyhow::anyhow!("{} gear already initialized", Self::MODULE_NAME)
+                })?;
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl RestApiCapability for InsightV3CoreGear {
     fn register_rest(
         &self,
@@ -358,12 +406,17 @@ impl RestApiCapability for InsightV3CoreGear {
         router: axum::Router,
         openapi: &dyn OpenApiRegistry,
     ) -> anyhow::Result<axum::Router> {
-        let runtime = self
-            .runtime
+        let state = self
+            .state
             .get()
             .ok_or_else(|| anyhow::anyhow!("insight-v3-core gear not initialized"))?;
+        let runtime = match state {
+            GearState::Off => return Ok(router),
+            GearState::Running(runtime) => runtime,
+        };
 
-        Ok(crate::api::register_routes(
+        Ok(crate::api::register_routes_under(
+            &runtime.route_prefix,
             router,
             openapi,
             runtime.app.clone(),
@@ -372,9 +425,35 @@ impl RestApiCapability for InsightV3CoreGear {
     }
 }
 
-pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
-    let config = crate::config::ValidatedConfig::stores_from_app_config(app)?;
+/// Run the migrations of the gear; a gear that is off has none to run.
+///
+/// # Errors
+/// Returns an error when the config is invalid or a migration fails.
+pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
+    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app), host())? {
+        crate::config::Decision::On(config) => migrate((*config).validate_stores()?).await,
+        crate::config::Decision::Off => {
+            tracing::info!("the insight-v3-core gear is off. Its migrations did not run");
+            Ok(())
+        }
+    }
+}
 
+/// Validate the config of the gear; a gear that is off passes.
+///
+/// # Errors
+/// Returns an error when the config is invalid.
+pub fn check_config(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
+    match crate::config::GearConfig::decide(crate::config::GearConfig::section(app), host())? {
+        crate::config::Decision::On(config) => {
+            (*config).validate()?;
+            Ok(())
+        }
+        crate::config::Decision::Off => Ok(()),
+    }
+}
+
+async fn migrate(config: crate::config::StoreConfig) -> anyhow::Result<()> {
     crate::migration::migrate(config.clickhouse(), config.datasets_database()).await?;
     tracing::info!("datasets database migration complete");
 

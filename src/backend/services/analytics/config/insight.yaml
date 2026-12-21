@@ -91,3 +91,8 @@ gears:
       visibility_policy: "org_chart"
       metric_catalog:
         tenant_metrics_enabled: false
+
+  insight-v3-core:
+    config:
+      enabled: false
+      route_prefix: "/v3"
