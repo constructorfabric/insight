@@ -4,11 +4,6 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 #[resource_error("gts.cf.insight.analytics_api.connector_health.v1~")]
 pub struct ConnectorHealthError;
 
-/// Resource namespace for `/v1/ingestion*` (the admin ingestion-intensity read
-/// over the bronze ops view), scoped to the caller's tenant.
-#[resource_error("gts.cf.insight.analytics_api.ingestion.v1~")]
-pub struct IngestionError;
-
 pub(super) fn quota_refusal(
     operation: &str,
     error: &(dyn std::error::Error + 'static),

@@ -9,7 +9,7 @@ date: 2026-11-10
 
 An instance admin changes how often each connector instance syncs and checks the live schedule on the Connectors page.
 The admin uses the API to change the resource settings of each instance.
-The `connectors` service provides connector health, sync history, and ingestion intensity.
+The `connectors` service provides connector health and sync history.
 
 ## 2. Users
 
@@ -36,7 +36,7 @@ request gets 401.
 ### 4.1 The Connectors page and the connectors service
 
 1. The admin page that lists connector instances is called Connectors, in the menu and in its heading.
-2. The page, an instance's sync history and ingestion intensity read from the `connectors` service.
+2. The page and an instance's sync history read from the `connectors` service.
 3. The table keeps its columns and sort order.
 
 ### 4.2 Viewing a schedule

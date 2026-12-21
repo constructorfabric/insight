@@ -89,7 +89,6 @@ async fn pods_report_placement_and_previous_container_oom() -> Result<()> {
         schedule_slots: tokio::sync::Semaphore::new(1),
         status_slots: tokio::sync::Semaphore::new(4),
         schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
-        ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     };
     let mut bronze = StageSnapshot::new("bronze", 1, at(1));
