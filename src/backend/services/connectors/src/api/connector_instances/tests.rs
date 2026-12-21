@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use axum::routing::{get, post};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
 use axum::{Extension, Json, Router};
 use insight_audit::{Action, Category, Envelope, Outcome, Record};
 use serde_json::{Value, json};
@@ -14,6 +17,7 @@ use uuid::Uuid;
 use super::Store;
 use crate::api::AppState;
 use crate::domain::connector_catalog::{ConnectorCatalog, load};
+use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::infra::instance_stub::InstanceStub;
 use crate::test_support::{audited_caller, drain};
 
@@ -30,54 +34,71 @@ const PERSON: Uuid = Uuid::from_u128(0x5eed);
 const MERGE_PATCH: &str = "application/merge-patch+json";
 const ABSENT_LEDGER: &str =
     "Code: 60. DB::Exception: Table ingestion_history.sync_events does not exist. (UNKNOWN_TABLE)";
-// WORKAROUND: a `clickhouse` client with `test-util` sends a request for this host to loopback, in header-less `RowBinary`.
+// WORKAROUND: the host that `clickhouse::test::Mock` hands out. The client then speaks RowBinary
+// without a header, so the ledger stub can write the rows.
 const MOCKED_CLICKHOUSE: &str = "http://mocked.clickhouse.test";
 
-type ConfiguredInLedger = (&'static str, &'static str);
+type Configured = Arc<std::sync::Mutex<Vec<[String; 3]>>>;
+type Recorded = Arc<std::sync::Mutex<LedgerRows>>;
+
+#[derive(Debug, Default)]
+struct LedgerRows {
+    results: Vec<[String; 6]>,
+    finished: Vec<[String; 4]>,
+    queries: Vec<String>,
+}
 
 struct Harness {
     stub: InstanceStub,
+    configured: Configured,
+    recorded: Recorded,
     state: Arc<AppState>,
     catalog: Arc<ConnectorCatalog>,
     store: Store,
     records: Receiver<Record>,
     upstream: tokio::task::JoinHandle<()>,
+    ledger: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Harness {
     fn drop(&mut self) {
         self.upstream.abort();
+        self.ledger.abort();
     }
 }
 
 impl Harness {
     async fn start(role: &'static str) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::with_ledger(role, None).await
+        Self::with_pauses(role, Vec::new()).await
     }
 
-    async fn with_ledger(
+    async fn with_pauses(
         role: &'static str,
-        configured: Option<ConfiguredInLedger>,
+        pauses: Vec<PauseRow>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
-        let ledger_url = format!("{MOCKED_CLICKHOUSE}:{}", listener.local_addr()?.port());
-        let upstream = Router::new()
-            .route(
-                "/v1/me",
-                get(move || async move { Json(json!({"roles": [{"role_id": role}]})) }),
-            )
-            .route(
-                "/",
-                post(move |sql: String| async move { ledger(configured, &sql) }),
-            );
+        let upstream = Router::new().route(
+            "/v1/me",
+            get(move || async move { Json(json!({"roles": [{"role_id": role}]})) }),
+        );
         let upstream = tokio::spawn(async move {
             let _ = axum::serve(listener, upstream).await;
+        });
+        let configured = Configured::default();
+        let recorded = Recorded::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let ledger_url = format!("{MOCKED_CLICKHOUSE}:{}", listener.local_addr()?.port());
+        let ledger = Router::new()
+            .fallback(any(ledger))
+            .with_state((Arc::clone(&configured), Arc::clone(&recorded)));
+        let ledger = tokio::spawn(async move {
+            let _ = axum::serve(listener, ledger).await;
         });
         let stub = InstanceStub::start().await?;
         let (audit, records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
         let state = Arc::new(AppState {
-            db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
+            db: pause_reads(pauses),
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
                 &ledger_url,
                 "default",
@@ -85,17 +106,21 @@ impl Harness {
             identity: crate::infra::identity::IdentityClient::new(&url)?,
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
+            status_slots: tokio::sync::Semaphore::new(4),
             schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
             audit,
         });
         let store: Store = Some(Arc::new(stub.store()));
         Ok(Self {
             stub,
+            configured,
+            recorded,
             state,
             catalog: Arc::new(load(false)?),
             store,
             records,
             upstream,
+            ledger,
         })
     }
 
@@ -155,26 +180,107 @@ impl Harness {
     }
 }
 
-fn ledger(configured: Option<ConfiguredInLedger>, sql: &str) -> (StatusCode, Vec<u8>) {
-    let Some((connector, source_id)) = configured else {
-        return (StatusCode::NOT_FOUND, ABSENT_LEDGER.into());
-    };
-    let tenant = TENANT_A.to_string();
-    let mut row = Vec::new();
-    if sql.contains("connector.configured") {
-        for text in [connector, tenant.as_str(), source_id] {
-            row.push(u8::try_from(text.len()).unwrap_or(u8::MAX));
-            row.extend(text.as_bytes());
-        }
-        let (no_schedules, no_time_zone, no_origin, not_suspended) = (0, 0, 0, 0);
-        row.extend([no_schedules, no_time_zone, no_origin, not_suspended]);
-    } else if sql.contains("AS sealed_at") {
-        row.push(0);
-        row.extend(0_i64.to_le_bytes());
-    } else if sql.contains("AS gaps") {
-        row.extend([0; 16]);
+fn put_string(out: &mut Vec<u8>, value: &str) {
+    let mut length = value.len();
+    while length >= 0x80 {
+        out.push(u8::try_from(length & 0x7f).unwrap_or_default() | 0x80);
+        length >>= 7;
     }
-    (StatusCode::OK, row)
+    out.push(u8::try_from(length).unwrap_or_default());
+    out.extend_from_slice(value.as_bytes());
+}
+
+async fn ledger(
+    State((configured, recorded)): State<(Configured, Recorded)>,
+    uri: axum::http::Uri,
+    sql: Bytes,
+) -> Response {
+    let instances = configured
+        .lock()
+        .map(|instances| instances.clone())
+        .unwrap_or_default();
+    let sql = String::from_utf8_lossy(&sql).into_owned();
+    let scope = uri.query().unwrap_or_default();
+    let Ok(mut recorded) = recorded.lock() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    recorded.queries.push(sql.clone());
+    if instances.is_empty() {
+        return (StatusCode::NOT_FOUND, ABSENT_LEDGER).into_response();
+    }
+    let bound = |connector: &str, source_id: &str| {
+        !sql.contains("has(") || sql.contains(&format!("('{connector}','{source_id}')"))
+    };
+    let mut rows = Vec::new();
+    if sql.contains("AS sealed_at") {
+        put_string(&mut rows, "example-tick");
+        rows.extend_from_slice(&0_i64.to_le_bytes());
+    } else if sql.contains("AS interval_ms") {
+        rows.extend_from_slice(&[0; 16]);
+    } else if sql.contains("schedule_suspended") {
+        let shown = instances.iter().filter(|[connector, tenant, source_id]| {
+            scope.contains(tenant.as_str()) && bound(connector, source_id)
+        });
+        for instance in shown {
+            for column in instance {
+                put_string(&mut rows, column);
+            }
+            rows.push(0);
+            put_string(&mut rows, "");
+            put_string(&mut rows, "");
+            rows.push(0);
+        }
+    } else if sql.contains("result_event") {
+        let shown = recorded.results.iter().filter(|row| {
+            scope.contains(row[1].as_str()) && sql.contains(&format!("'{}'", row[3]))
+        });
+        for column in shown.flatten() {
+            put_string(&mut rows, column);
+        }
+    } else if sql.contains("finished_status") {
+        let shown = recorded
+            .finished
+            .iter()
+            .filter(|row| scope.contains(row[1].as_str()) && bound(&row[0], &row[2]));
+        for column in shown.flatten() {
+            put_string(&mut rows, column);
+        }
+    }
+    rows.into_response()
+}
+
+type PauseRow = BTreeMap<&'static str, sea_orm::Value>;
+
+// WORKAROUND: a mock database answers a fixed number of reads. Each instance list reads the pauses once.
+fn pause_reads(pauses: Vec<PauseRow>) -> sea_orm::DatabaseConnection {
+    const LISTS_PER_TEST: usize = 64;
+    sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql)
+        .append_query_results(std::iter::repeat_n(pauses, LISTS_PER_TEST))
+        .into_connection()
+}
+
+fn pause(source_id: Option<&str>, manual: bool, technical: bool) -> PauseRow {
+    pause_of(
+        source_id.map(|source_id| ("github", source_id)),
+        manual,
+        technical,
+    )
+}
+
+fn pause_of(instance: Option<(&str, &str)>, manual: bool, technical: bool) -> PauseRow {
+    BTreeMap::from([
+        (
+            "connector",
+            instance.map(|(connector, _)| connector.to_owned()).into(),
+        ),
+        (
+            "source_id",
+            instance.map(|(_, source_id)| source_id.to_owned()).into(),
+        ),
+        ("manual", u64::from(manual).into()),
+        ("legacy", 0_u64.into()),
+        ("technical", u64::from(technical).into()),
+    ])
 }
 
 fn github(source_id: Option<&str>) -> Value {
@@ -224,7 +330,7 @@ async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
     let (status, headers, created) = harness.create(TENANT_A, github(None)).await?;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["source_id"], "github-example-org");
-    assert_eq!(created["state"], "pending");
+    assert_eq!(created["status"], json!({"state": "checking"}));
     assert_eq!(created["secret_fields"]["github_token"]["set"], true);
     let first = etag(&headers)?;
     assert_eq!(
@@ -255,7 +361,7 @@ async fn an_admin_adds_changes_and_deletes_an_instance() -> R {
         .await?;
     assert_eq!(status, StatusCode::OK, "{changed}");
     assert_eq!(changed["display_name"], "Renamed");
-    assert_eq!(changed["state"], "pending");
+    assert_eq!(changed["status"], json!({"state": "checking"}));
     let second = etag(&headers)?;
     assert_ne!(second, first);
     let secrets = harness.stub.secrets().await;
@@ -408,8 +514,61 @@ async fn a_source_id_that_an_operator_secret_of_the_tenant_uses_answers_409() ->
 }
 
 #[tokio::test]
+async fn a_deleted_source_id_can_be_added_again_while_the_ledger_still_names_it() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.configured.lock().map_err(|_| "ledger")?.push([
+        "github".to_owned(),
+        TENANT_A.to_string(),
+        "shared".to_owned(),
+    ]);
+    harness
+        .stub
+        .put_secret(json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": format!("insight-c-{TENANT_A}-shared"),
+                "labels": {
+                    "app.kubernetes.io/part-of": "insight",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/managed-by": "connectors-api"
+                },
+                "annotations": {
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": "shared"
+                }
+            },
+            "data": {}
+        }))
+        .await;
+    let (deleted, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            "/v1/connectors/github/shared",
+            &[("If-Match", "\"1\"")],
+            None,
+        )
+        .await?;
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
+
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert_eq!(listed, json!({"instances": []}));
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_source_id_that_only_the_ledger_names_answers_409_and_takes_over_nothing() -> R {
-    let harness = Harness::with_ledger(ADMIN_ROLE, Some(("github", "shared"))).await?;
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness.configured.lock().map_err(|_| "ledger")?.push([
+        "github".to_owned(),
+        TENANT_A.to_string(),
+        "shared".to_owned(),
+    ]);
 
     let (status, _, body) = harness.create(TENANT_A, github(Some("shared"))).await?;
 
@@ -526,6 +685,7 @@ async fn an_operator_instance_is_listed_read_only_and_refuses_a_change() -> R {
     assert_eq!(patch, StatusCode::CONFLICT);
     assert_eq!(delete, StatusCode::CONFLICT);
     assert_eq!(harness.stub.secrets().await.len(), 1);
+    assert_eq!(harness.stub.workflows().await, Vec::<Value>::new());
     Ok(())
 }
 
@@ -1065,20 +1225,136 @@ async fn a_form_with_problems_names_each_field_and_writes_nothing() -> R {
 }
 
 #[tokio::test]
-async fn a_failed_run_submit_still_saves_the_instance_as_pending() -> R {
+async fn an_instance_whose_sync_cron_workflow_carries_its_revision_works_without_a_result() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
+    for (source_id, applied) in [("current", None), ("older", Some("0"))] {
+        let (status, _, created) = harness.create(TENANT_A, github(Some(source_id))).await?;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let revision = created["revision"].as_str().ok_or("revision")?;
+        let instance = Instance::parse("github", source_id)?;
+        harness
+            .stub
+            .put_cron_workflow(json!({
+                "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+                "metadata": {
+                    "name": instance.workflow_name(tenant)?,
+                    "labels": {
+                        "app.kubernetes.io/component": "connector-sync",
+                        "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                        "insight.cyberfabric.com/connector": "github",
+                        "insight.cyberfabric.com/source-id": source_id,
+                        "insight.cyberfabric.com/secret-revision": applied.unwrap_or(revision),
+                    }
+                },
+                "spec": {"schedules": ["0 5 * * *"]}
+            }))
+            .await;
+    }
+
+    let (status, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let state_of = |source_id: &str| {
+        listed["instances"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
+            .map(|row| row["status"]["state"].clone())
+    };
+    assert_eq!(state_of("current"), Some(json!("working")), "{listed}");
+    assert_eq!(state_of("older"), Some(json!("checking")), "{listed}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_instance_with_working_settings_shows_the_pause_the_admin_cannot_lift_first() -> R {
+    let pauses = vec![
+        pause(Some("paused"), true, false),
+        pause(Some("both"), true, true),
+        pause(None, false, false),
+    ];
+    let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+    let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
+    for source_id in ["paused", "both", "free"] {
+        let (_, _, created) = harness.create(TENANT_A, github(Some(source_id))).await?;
+        let revision = created["revision"].as_str().ok_or("revision")?;
+        harness
+            .stub
+            .put_cron_workflow(json!({
+                "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+                "metadata": {
+                    "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
+                    "labels": {
+                        "app.kubernetes.io/component": "connector-sync",
+                        "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                        "insight.cyberfabric.com/secret-revision": revision,
+                    }
+                },
+                "spec": {"schedules": ["0 5 * * *"]}
+            }))
+            .await;
+    }
+
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+
+    let status_of = |source_id: &str| {
+        listed["instances"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
+            .map(|row| row["status"].clone())
+    };
+    let actions_of = |source_id: &str| {
+        listed["instances"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["source_id"] == source_id))
+            .map(|row| row["actions"].clone())
+    };
+    for (source_id, status, actions) in [
+        (
+            "paused",
+            json!({"state": "paused", "cause": "admin"}),
+            json!(["resume"]),
+        ),
+        (
+            "both",
+            json!({"state": "paused", "cause": "upgrade"}),
+            json!(["resume"]),
+        ),
+        (
+            "free",
+            json!({"state": "working"}),
+            json!(["sync_now", "pause"]),
+        ),
+    ] {
+        assert_eq!(status_of(source_id), Some(status), "{source_id}: {listed}");
+        assert_eq!(
+            actions_of(source_id),
+            Some(actions),
+            "{source_id}: {listed}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_run_submit_still_saves_the_instance_as_checking() -> R {
     let harness = Harness::start(ADMIN_ROLE).await?;
     harness.stub.refuse_workflows().await;
 
     let (status, _, created) = harness.create(TENANT_A, github(None)).await?;
 
     assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["state"], "pending");
+    assert_eq!(created["status"], json!({"state": "checking"}));
     assert_eq!(harness.stub.secrets().await.len(), 1);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_failed_delete_of_the_older_runs_still_submits_the_run_and_answers_pending() -> R {
+async fn a_failed_delete_of_the_older_runs_still_submits_the_run_and_answers_checking() -> R {
     for refused in ["list", "delete"] {
         let harness = Harness::start(ADMIN_ROLE).await?;
         let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
@@ -1100,7 +1376,11 @@ async fn a_failed_delete_of_the_older_runs_still_submits_the_run_and_answers_pen
             .await?;
 
         assert_eq!(status, StatusCode::OK, "refused {refused}: {changed}");
-        assert_eq!(changed["state"], "pending", "refused {refused}");
+        assert_eq!(
+            changed["status"],
+            json!({"state": "checking"}),
+            "refused {refused}"
+        );
         assert_eq!(
             stub.submitted().await.len(),
             2,
@@ -1150,6 +1430,68 @@ fn a_write_that_kubernetes_refuses_answers_500_and_logs_its_status() -> R {
 }
 
 #[tokio::test]
+async fn an_instance_deleted_while_no_run_can_start_stays_deleted() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    let _busy = harness.state.schedule_slots.acquire_many(4).await?;
+    let tenant = Tenant::parse(TENANT_A).ok_or("tenant")?;
+    let (_, headers, created) = harness.create(TENANT_A, github(None)).await?;
+    let revision = etag(&headers)?;
+    let source_id = created["source_id"].as_str().ok_or("source_id")?;
+    harness
+        .stub
+        .put_cron_workflow(json!({
+            "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+            "metadata": {
+                "name": Instance::parse("github", source_id)?.workflow_name(tenant)?,
+                "labels": {
+                    "app.kubernetes.io/component": "connector-sync",
+                    "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                    "insight.cyberfabric.com/connector": "github",
+                    "insight.cyberfabric.com/source-id": source_id,
+                    "insight.cyberfabric.com/secret-revision": created["revision"],
+                    "insight.cyberfabric.com/managed-by": "connectors-api",
+                }
+            },
+            "spec": {"schedules": ["0 5 * * *"]}
+        }))
+        .await;
+    harness.configured.lock().map_err(|_| "ledger")?.push([
+        "github".to_owned(),
+        TENANT_A.to_string(),
+        source_id.to_owned(),
+    ]);
+    let url = format!("/v1/connectors/github/{source_id}");
+
+    let (deleted, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            &url,
+            &[("If-Match", &revision)],
+            None,
+        )
+        .await?;
+    let (_, _, listed) = harness
+        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+        .await?;
+    let (again, _, _) = harness
+        .call(
+            TENANT_A,
+            Method::DELETE,
+            &url,
+            &[("If-Match", &revision)],
+            None,
+        )
+        .await?;
+
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert!(harness.stub.workflows().await.is_empty());
+    assert_eq!(listed, json!({"instances": []}));
+    assert_eq!(again, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_caller_without_the_admin_role_reaches_no_instance_route() -> R {
     let harness = Harness::start(OTHER_ROLE).await?;
     let url = "/v1/connectors/github/github-example-org";
@@ -1195,6 +1537,76 @@ async fn without_a_secret_store_a_valid_form_answers_503_and_an_invalid_one_400(
     assert_eq!(valid, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(invalid, StatusCode::BAD_REQUEST);
     assert_eq!(listed, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[test]
+fn a_failed_or_over_limit_argo_list_still_lists_the_instances_and_warns() -> R {
+    let cases = [
+        ("cronworkflows", "CronWorkflow", "connector-sync", false),
+        ("workflows", "Workflow", "connector-reconcile", false),
+        ("cronworkflows", "CronWorkflow", "connector-sync", true),
+        ("workflows", "Workflow", "connector-reconcile", true),
+    ];
+    for (resource, list, component, over_limit) in cases {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let mut listed = None;
+        let mut failure = None;
+        let logs = insight_log_context::test_support::capture_output(|| {
+            let flow = async {
+                let harness = Harness::start(ADMIN_ROLE).await?;
+                harness.create(TENANT_A, github(None)).await?;
+                if over_limit {
+                    for object in 0..=1000 {
+                        let object = json!({"metadata": {
+                            "name": format!("example-{object}"),
+                            "labels": {
+                                "app.kubernetes.io/component": component,
+                                "insight.cyberfabric.com/tenant": TENANT_A.to_string(),
+                            }
+                        }});
+                        if resource == "workflows" {
+                            harness.stub.put_workflow(object).await;
+                        } else {
+                            harness.stub.put_cron_workflow(object).await;
+                        }
+                    }
+                } else {
+                    harness.stub.refuse_list(resource).await;
+                }
+                listed = Some(
+                    harness
+                        .call(TENANT_A, Method::GET, "/v1/connectors", &[], None)
+                        .await?,
+                );
+                Ok::<_, Box<dyn std::error::Error>>(())
+            };
+            failure = runtime.block_on(flow).err().map(|error| error.to_string());
+        });
+
+        let case = format!("{resource}, over limit: {over_limit}");
+        assert_eq!(failure, None, "{case}");
+        let (status, _, body) = listed.ok_or("no answer")?;
+        assert_eq!(status, StatusCode::OK, "{case}: {body}");
+        assert_eq!(
+            body["instances"][0]["source_id"], "github-example-org",
+            "{case}: {body}"
+        );
+        let warned = logs
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|line| {
+                line["level"] == "WARN"
+                    && line["fields"]["list"] == list
+                    && line["fields"]["tenant"] == TENANT_A.to_string()
+            });
+        assert!(
+            warned,
+            "{case}: one WARN must name the list and the tenant: {logs}"
+        );
+    }
     Ok(())
 }
 
@@ -1814,3 +2226,95 @@ async fn a_refused_instance_write_emits_no_event() -> R {
     assert_eq!(deleted, [Action::ConnectorInstanceDeleted]);
     Ok(())
 }
+
+fn zoom_secret(saved_at: chrono::DateTime<chrono::Utc>) -> Value {
+    json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {
+            "name": "insight-zoom-main",
+            "labels": {
+                "app.kubernetes.io/part-of": "insight",
+                "insight.cyberfabric.com/tenant": TENANT_A.to_string()
+            },
+            "annotations": {
+                "insight.cyberfabric.com/connector": "zoom",
+                "insight.cyberfabric.com/source-id": "main",
+                "insight.cyberfabric.com/updated-at": saved_at.to_rfc3339()
+            }
+        },
+        "data": {}
+    })
+}
+
+async fn health_statuses(
+    harness: &Harness,
+) -> Result<BTreeMap<String, Value>, Box<dyn std::error::Error>> {
+    if let Ok(mut configured) = harness.configured.lock() {
+        for connector in ["zoom", "zoom-joined"] {
+            configured.push([connector, &TENANT_A.to_string(), "main"].map(str::to_owned));
+        }
+    }
+    let (status, _, health) = harness
+        .call(TENANT_A, Method::GET, "/v1/connector-health", &[], None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{health}");
+    Ok(health["connectors"]
+        .as_array()
+        .ok_or("connectors")?
+        .iter()
+        .filter_map(|row| {
+            let connector = row["connector"].as_str()?.to_owned();
+            Some((connector, row["status"].clone()))
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn a_bundled_connector_shows_its_own_pause_and_not_the_pause_of_its_main() -> R {
+    let admin = json!({"state": "paused", "cause": "admin"});
+    let working = json!({"state": "working"});
+    for (paused, zoom, zoom_joined) in [
+        ("zoom-joined", &working, &admin),
+        ("zoom", &admin, &working),
+    ] {
+        let pauses = vec![
+            pause_of(Some((paused, "main")), true, false),
+            pause(None, false, false),
+        ];
+        let harness = Harness::with_pauses(ADMIN_ROLE, pauses).await?;
+
+        let shown = health_statuses(&harness).await?;
+
+        assert_eq!(
+            shown.get("zoom"),
+            Some(zoom),
+            "pause on {paused}: {shown:?}"
+        );
+        assert_eq!(
+            shown.get("zoom-joined"),
+            Some(zoom_joined),
+            "pause on {paused}: {shown:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bundled_connector_checks_while_the_check_of_its_main_waits() -> R {
+    let harness = Harness::start(ADMIN_ROLE).await?;
+    harness
+        .stub
+        .put_secret(zoom_secret(chrono::Utc::now()))
+        .await;
+
+    let shown = health_statuses(&harness).await?;
+
+    assert_eq!(
+        shown.get("zoom-joined"),
+        Some(&json!({"state": "checking"})),
+        "{shown:?}"
+    );
+    Ok(())
+}
+
+mod status;

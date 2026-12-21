@@ -105,11 +105,12 @@ pub(super) async fn harness_with_audit(
     let identity_task = tokio::spawn(async move {
         let _ = axum::serve(listener, identity_app).await;
     });
-    let mut state = state(db, ch_url, identity);
+    let ledger = crate::test_support::ledger_front(ch_url, &[]).await?;
+    let mut state = state(db, &ledger, identity);
     let shared = Arc::get_mut(&mut state).ok_or("shared state")?;
     shared.cluster = cluster;
     shared.audit = audit;
-    let app = router(Arc::clone(&state), ctx);
+    let app = router(Arc::clone(&state), ctx)?;
     Ok(Harness {
         app,
         identity: identity_task,
@@ -129,15 +130,36 @@ pub(super) fn state(
         identity,
         cluster: crate::infra::cluster::Cluster::disabled(),
         schedule_slots: tokio::sync::Semaphore::new(4),
+        status_slots: tokio::sync::Semaphore::new(4),
         schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
         audit: insight_audit::Emitter::disabled("connectors"),
     })
 }
 
-pub(super) fn router(state: Arc<AppState>, ctx: SecurityContext) -> Router {
-    crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
-        .layer(Extension(ctx))
-        .layer(Extension(state))
+pub(super) fn router(
+    state: Arc<AppState>,
+    ctx: SecurityContext,
+) -> Result<Router, serde_json::Error> {
+    crate::test_support::with_instance_status(
+        crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+            .layer(Extension(ctx))
+            .layer(Extension(state)),
+    )
+}
+
+pub(super) fn router_with_store(
+    state: Arc<AppState>,
+    ctx: SecurityContext,
+    store: crate::api::connector_instances::Store,
+) -> Result<Router, serde_json::Error> {
+    let catalog = crate::domain::connector_catalog::load(true)?;
+    Ok(
+        crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+            .layer(Extension(ctx))
+            .layer(Extension(state))
+            .layer(Extension(Arc::new(catalog)))
+            .layer(Extension(store)),
+    )
 }
 
 pub(super) fn context(

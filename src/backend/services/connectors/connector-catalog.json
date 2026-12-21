@@ -1508,7 +1508,10 @@
     {
       "area": "collaboration",
       "bundled_connectors": [
-        "zoom-joined"
+        {
+          "name": "zoom-joined",
+          "title": "Zoom Joined Meetings"
+        }
       ],
       "fields": [
         {

@@ -580,7 +580,9 @@ def test_a_bundled_connector_is_listed_by_its_main_connector_and_has_no_entry(tm
 
     entries = catalog.build_catalog(tmp_path)
 
-    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [("example", ("example-extra",))]
+    assert [(entry.name, entry.bundled_connectors) for entry in entries] == [
+        ("example", (catalog.BundledConnector(name="example-extra", title="Example"),))
+    ]
 
 
 @pytest.mark.parametrize(

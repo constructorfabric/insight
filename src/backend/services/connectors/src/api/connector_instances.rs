@@ -21,12 +21,14 @@ use utoipa::openapi::schema::Schema;
 use super::error::ConnectorInstanceError;
 use super::{ADMIN_ONLY, AppState, audit_instance, require_admin};
 use crate::domain::connector_catalog::ConnectorCatalog;
+use crate::domain::connector_health::ConnectorSummary;
 use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
 };
 use crate::domain::connector_instances::store::ConnectorStore;
-use crate::domain::connector_instances::{self, Caller, Error, Revision, Update};
+use crate::domain::connector_instances::{self, Caller, Error, InstanceStatus, Revision, Update};
 use crate::domain::connector_schedules::{Instance, Tenant};
+use crate::domain::connector_status::Decision;
 
 const LIST: &str = "/v1/connectors";
 const ONE: &str = "/v1/connectors/{connector}/{source_id}";
@@ -313,6 +315,48 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug)]
+pub(super) struct StatusUnread;
+
+pub(super) async fn instance_rows(
+    state: &AppState,
+    catalog: &ConnectorCatalog,
+    store: Option<&dyn ConnectorStore>,
+    ctx: &SecurityContext,
+    health: &[ConnectorSummary],
+) -> Result<Vec<InstanceStatus>, StatusUnread> {
+    let read = match caller(state, catalog, store, ctx) {
+        Ok(caller) => connector_instances::statuses(&caller, health)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(format!("{error:?}")),
+    };
+    unread(read)
+}
+
+pub(super) async fn instance_status(
+    state: &AppState,
+    catalog: &ConnectorCatalog,
+    store: Option<&dyn ConnectorStore>,
+    ctx: &SecurityContext,
+    instance: &Instance,
+) -> Result<Option<Decision>, StatusUnread> {
+    let read = match caller(state, catalog, store, ctx) {
+        Ok(caller) => connector_instances::status(&caller, instance)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(format!("{error:?}")),
+    };
+    unread(read)
+}
+
+fn unread<T>(read: Result<T, String>) -> Result<T, StatusUnread> {
+    read.map_err(|error| {
+        tracing::warn!(%error, "Connector instance status read did not complete. The answer has no status.");
+        StatusUnread
+    })
+}
+
 fn caller<'a>(
     state: &'a AppState,
     catalog: &'a ConnectorCatalog,
@@ -334,8 +378,10 @@ fn caller<'a>(
         store,
         catalog,
         ledger,
+        db: &state.db,
         cluster: &state.cluster,
         slots: &state.schedule_slots,
+        status_slots: &state.status_slots,
     })
 }
 
@@ -460,7 +506,7 @@ fn domain_error(error: Error) -> CanonicalError {
             .with_precondition_violation(IF_MATCH, error.to_string(), "STALE")
             .with_override(Http::status_code(412))
             .create(),
-        Error::Unavailable => CanonicalError::service_unavailable()
+        Error::Unavailable | Error::Busy => CanonicalError::service_unavailable()
             .with_detail(error.to_string())
             .create(),
         Error::Store(error) => {
@@ -479,6 +525,10 @@ fn domain_error(error: Error) -> CanonicalError {
                 return refusal;
             }
             tracing::error!(%error, "Connector health read for the instance list did not complete.");
+            unavailable()
+        }
+        Error::Pauses(error) => {
+            tracing::error!(%error, "Schedule pause read for the instance list did not complete.");
             unavailable()
         }
     }

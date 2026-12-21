@@ -591,9 +591,10 @@ comes from the session. An instance of another tenant answers 404. The full cont
 [management/SPEC.md](management/SPEC.md), sections 5 to 7.
 
 - **Store.** The `ConnectorStore` trait holds the instances. Its Kubernetes implementation writes the
-  Secret `insight-c-<tenant>-<source_id>` in `connector_secrets_namespace`. It finds the Secret of an
-  instance by its labels and annotations, not by its name. Without a cluster or a namespace, the
-  routes answer 503.
+  Secret `insight-c-<tenant>-<source_id>` in `connector_secrets_namespace`. To find the Secret of one
+  instance, it lists the Secrets of the tenant that have this name. When no Secret has this name, it
+  lists all Secrets of the tenant and finds the instance by its annotations. Without a cluster or a
+  namespace, the routes answer 503.
 - **Encoding.** The Secret data has the encoding that reconcile reads from operator Secrets: text as
   is, a number or a boolean as its text, and a list as JSON. Reconcile converts the stored text to
   the type of the connector spec. The vectors in
@@ -612,14 +613,84 @@ comes from the session. An instance of another tenant answers 404. The full cont
   `If-Match`: 428 without it, 412 when it is stale.
 - **Reconcile run.** After a write, the service waits up to 5 seconds for a slot of the sync action
   semaphore. Then it submits the Workflow `reconcile-<key>-<request id>` of the `reconcile-instance`
-  template. Then it deletes the runs of the instance whose name sorts before the new name. A failed
-  delete does not stop the write. The service logs a warning, the old run stops at its deadline, and
-  its TTL deletes it. After a write completes, at most one run of the instance stays, except a run
-  whose delete failed. A failed submit still answers success, with state Pending, and the service
-  logs a warning. The reconcile loop then applies the change at its next tick.
-- **State.** An instance is Pending until health records it as configured. It is Failing when health
-  says that its last sync failed, else Configured. The list also shows, read-only, the instances that
-  health knows and that have no Secret.
+  template. The Workflow has the label `app.kubernetes.io/component: connector-reconcile`, because
+  Argo does not label a Workflow by its template. Then the service deletes the runs of the instance
+  whose name sorts before the new name. A failed delete does not stop the write. The service logs a
+  warning, the old run stops at its deadline, and its TTL deletes it. After a write completes, at
+  most one run of the instance stays, except a run whose delete failed. A failed submit still
+  answers success, with the status `checking`, and the service logs a warning. The reconcile loop
+  then applies the change at its next tick.
+- **Status.** The pure function `connector_status::decide` is the entry point. It decides the
+  status and the actions of each instance together. Its inputs are values: the check of the saved
+  `resourceVersion`, the sync job, the pause causes, the latest finished sync of each part, the
+  time of the last save and the time of the request. The instance list and the health rows gather
+  these values once for the tenant and call the function for each row. The schedule answer, sync
+  now, the read, the change and the delete of one instance gather the same values only for that
+  instance and its bundled connectors, and call the same row code. For each bundled connector of a row, it calls
+  the function again with the check of the row, and with the sync job, the pauses and the latest
+  finished sync of the bundled connector. The health rows, the schedule answer and sync now read
+  these decisions. Thus no other code decides a status. The gate of sync now, `sync_gate`, accepts
+  only when the live sync CronWorkflow is not suspended and the actions hold `sync_now`. The gate
+  of resume, `resume_gate`, is the rule that adds `resume` to the actions. Resume calls it with the
+  pauses that it reads under the instance lock. Section 7.4 of the management spec gives the rules. A result for
+  an older `resourceVersion` never sets the status. The reason of a failed check is cut to 1000
+  characters.
+- **Pauses.** One query reads the pauses of the tenant from `connector_suspensions`,
+  `connector_cutover_pause` and the list of suspended tenants. For one instance, the query reads only
+  the rows of the instance and its bundled connectors. A suspended tenant or a legacy pause
+  gives the cause `operator`. A cutover gives `upgrade`. A manual pause gives `admin`. The mark
+  `settings_unapplied` gives no cause, so the check result decides the status, and resume stays
+  refused.
+- **Sync job.** Each connector key has its own sync CronWorkflow: the main connector and each
+  bundled connector. A key without a CronWorkflow has no `sync_now`, `pause` or `resume` in its
+  actions, because each of these gates needs the CronWorkflow. Its status does not change. A
+  CronWorkflow with `spec.suspend: true` and no recorded pause gives the cause `operator`.
+- **Finished syncs.** One query reads the latest `sync.completed` event with a finished status for
+  each instance that the answer lists, and for each bundled connector of it. The query has no row
+  limit. A running or a cancelled sync is not a finished sync.
+- **Applied revision.** When no result remains for the current `resourceVersion`, the service reads
+  the `insight.cyberfabric.com/secret-revision` label of the sync CronWorkflow of the instance. When
+  the label has the current `resourceVersion`, the check counts as passed. Reconcile writes this
+  label only after the check passed. Thus the status stays correct after the TTL of the ledger
+  deletes the result.
+- **Reason.** The service does not remove values from the stored reason. If the stored reason is
+  empty, the service shows "The connection check failed." Reconcile removes the config values of the
+  same `resourceVersion` from the reason before it stores it. Reconcile has the merged config, so it
+  knows more values than the Secret holds.
+- **Operator instances.** The list also shows, read-only, the instances that health knows and that
+  have no Secret. The same function decides their status, and their check counts as passed. The
+  list does not show such an instance when one of these signals shows
+  that the API made it:
+  - The sync CronWorkflow of the instance in the tenant of the caller has the label
+    `insight.cyberfabric.com/managed-by: connectors-api`. Reconcile copies this label from the
+    Secret. The label stays when the run submit after a delete fails.
+  - Argo still keeps a reconcile run that the service started for the instance. The service starts
+    runs only for the instances that it manages.
+
+  Either signal shows that the API deleted the Secret and that reconcile removes the instance.
+- **Reads.** The list reads two Argo lists. Both lists select the tenant label of the caller:
+  - the sync CronWorkflows, with their labels and `spec.suspend`;
+  - the names and labels of the reconcile runs, by the label
+    `app.kubernetes.io/component: connector-reconcile`.
+
+  The read of one instance also selects the label `insight.cyberfabric.com/connector`. For the
+  reconcile runs, it selects the main connector and the label `insight.cyberfabric.com/source-id`.
+  For the sync CronWorkflows, it selects the main and each bundled connector, and the name of the
+  CronWorkflow then identifies the instance. Its ClickHouse reads bind the connector and the source
+  id of these keys, and the check result binds the `resourceVersion` of the Secret.
+  The status reads have their own semaphore of 4 permits, apart from the schedule writes. The read
+  of one instance waits at most 5 s for a permit. Without a permit, the schedule answer has no
+  status and a sync now answers 503.
+
+  Each read gets one page of at most 1000 objects. When a read fails or has more objects, the service
+  logs a warning that names the list and the tenant. The list then shows its rows without the signals
+  of that read. Thus a row can show `checking`, or a deleted instance can show as an operator
+  instance, until the read succeeds again. Without the CronWorkflow list, each key counts as a key
+  without a CronWorkflow (`Job::Missing`). So each row shows its status with an empty `actions`
+  list, and a sync now answers 409. A failed Secret list, ClickHouse read or
+  pause read still answers 503. The health rows and the schedule answer then have no status, and
+  the service logs a warning. A sync now without a status answers 503. A resume reads only the
+  admin pause.
 
 ## 4. Compose Stand and CI
 

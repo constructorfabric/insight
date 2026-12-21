@@ -5,6 +5,7 @@ use crate::test_support::{audited_caller, drain};
 
 const TENANT_A: &str = "3a000000-0000-4000-8000-0000000000a1";
 const TENANT_B: &str = "3b000000-0000-4000-8000-0000000000b2";
+const CONFIGURED: [[&str; 3]; 2] = [["example", TENANT_A, "main"], ["example", TENANT_B, "main"]];
 const PERSON_A: Uuid = Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0a01);
 const PERSON_B: Uuid = Uuid::from_u128(0x3000_0000_0000_4000_8000_0000_0000_0b02);
 
@@ -88,6 +89,8 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
     let runs = Workflows::default();
     let (cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT_A, TENANT_B]).await?;
     let warehouse = Mock::new();
+    let _cutover = crate::test_support::CUTOVER_LOCK.read().await;
+    let ledger = crate::test_support::ledger_front(warehouse.url(), &CONFIGURED).await?;
     let (audit, mut records) = insight_audit::Emitter::recording(crate::api::AUDIT_SERVICE);
     let app = register_routes(
         Router::new(),
@@ -95,10 +98,10 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
         Arc::new(AppState {
             identity: IdentityClient::new(&url)?,
             ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                warehouse.url(),
-                "example",
+                &ledger, "example",
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
+            status_slots: tokio::sync::Semaphore::new(4),
             schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
             cluster,
             db: db.clone(),
@@ -159,15 +162,13 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
         None,
         RUN,
     )?;
-    let run_a = run_a.to_string();
-    let run_b = run_b.to_string();
     assert_event(
         &events[2],
         Action::SyncCancelled,
         TENANT_A,
         PERSON_A,
         Some("admin-x"),
-        &run_a,
+        &run_a.to_string(),
     )?;
     assert_event(
         &events[3],
@@ -175,13 +176,13 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
         TENANT_B,
         PERSON_B,
         None,
-        &run_b,
+        &run_b.to_string(),
     )?;
 
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
         "DELETE FROM ingestion_runs WHERE sync_id IN (?, ?)",
-        [run_a.into(), run_b.into()],
+        [run_a.to_string().into(), run_b.to_string().into()],
     ))
     .await?;
     server.abort();

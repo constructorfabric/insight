@@ -83,14 +83,8 @@ pub(crate) enum ManagedBy {
 }
 
 impl ManagedBy {
+    pub(crate) const LABEL: &str = "insight.cyberfabric.com/managed-by";
     pub(crate) const API_LABEL: &str = "connectors-api";
-}
-
-#[derive(Debug)]
-pub(crate) enum State {
-    Pending,
-    Configured,
-    Failing(super::reason::Reason),
 }
 
 #[cfg(test)]

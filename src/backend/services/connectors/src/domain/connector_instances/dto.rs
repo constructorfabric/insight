@@ -7,14 +7,7 @@ use utoipa::openapi::{Object, ObjectBuilder, Type};
 
 use super::model::ManagedBy;
 use crate::domain::connector_schedules::{SLUG_MAX_CHARS, SLUG_PATTERN};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum InstanceState {
-    Pending,
-    Configured,
-    Failing,
-}
+use crate::domain::connector_status::{Action, Status};
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct SecretFieldState {
@@ -37,9 +30,10 @@ pub(crate) struct ConnectorInstance {
     pub(crate) secret_fields: BTreeMap<String, SecretFieldState>,
     /// The bundled connectors that come with this instance.
     pub(crate) bundled: Vec<String>,
-    pub(crate) state: InstanceState,
-    /// Why the instance is failing. Never holds a secret value.
-    pub(crate) reason: Option<String>,
+    pub(crate) status: Status,
+    /// The actions that the service accepts now. Empty in the answer to a create or a change, and
+    /// when the instance list finds no sync `CronWorkflow` for the instance.
+    pub(crate) actions: Vec<Action>,
     pub(crate) created_by: Option<String>,
     pub(crate) created_at: Option<String>,
     pub(crate) updated_by: Option<String>,

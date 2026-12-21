@@ -24,7 +24,6 @@ const FIELD_MANAGER: &str = "insight-connectors";
 const PART_OF: &str = "app.kubernetes.io/part-of";
 const PART_OF_INSIGHT: &str = "insight";
 const TENANT: &str = "insight.cyberfabric.com/tenant";
-const MANAGED_BY: &str = "insight.cyberfabric.com/managed-by";
 const CONNECTOR: &str = "insight.cyberfabric.com/connector";
 const SOURCE_ID: &str = "insight.cyberfabric.com/source-id";
 const DISPLAY_NAME: &str = "insight.cyberfabric.com/display-name";
@@ -86,7 +85,7 @@ pub(crate) fn secret(write: &Write<'_>) -> Secret {
     let labels = BTreeMap::from([
         (PART_OF.to_owned(), PART_OF_INSIGHT.to_owned()),
         (TENANT.to_owned(), write.tenant.to_string()),
-        (MANAGED_BY.to_owned(), ManagedBy::API_LABEL.to_owned()),
+        (ManagedBy::LABEL.to_owned(), ManagedBy::API_LABEL.to_owned()),
     ]);
     let annotations = BTreeMap::from([
         (CONNECTOR.to_owned(), write.instance.connector().to_owned()),
@@ -149,7 +148,7 @@ fn stored(tenant: &str, secret: Secret) -> Option<Stored> {
         );
         return None;
     };
-    let managed_by = match labels.get(MANAGED_BY).map(String::as_str) {
+    let managed_by = match labels.get(ManagedBy::LABEL).map(String::as_str) {
         Some(ManagedBy::API_LABEL) => ManagedBy::ConnectorsApi,
         _ => ManagedBy::Operator,
     };
@@ -234,12 +233,47 @@ fn readable(tenant: Tenant, secret: Secret) -> Result<Stored, StoreError> {
         .ok_or_else(|| StoreError::Unavailable("the written connector Secret is unreadable".into()))
 }
 
+fn instance_of(stored: &Stored, instance: &Instance) -> bool {
+    stored
+        .instance
+        .matches(instance.connector(), instance.source_id())
+}
+
+impl KubernetesStore {
+    async fn named(&self, tenant: Tenant, name: &str) -> Result<Option<Secret>, StoreError> {
+        // INVARIANT: the Role grants list but not get on connector Secrets.
+        let named = connector_secrets(tenant).fields(&format!("metadata.name={name}"));
+        let label = tenant.to_string();
+        Ok(call(self.api.list(&named))
+            .await?
+            .items
+            .into_iter()
+            .find(|secret| of_tenant(&label, &secret.metadata)))
+    }
+}
+
 #[async_trait]
 impl ConnectorStore for KubernetesStore {
     async fn list(&self, tenant: Tenant) -> Result<Vec<Stored>, StoreError> {
         tokio::time::timeout(LIST_DEADLINE, self.list_pages(tenant))
             .await
             .map_err(|elapsed| StoreError::Unavailable(elapsed.into()))?
+    }
+
+    async fn get(&self, tenant: Tenant, instance: &Instance) -> Result<Option<Stored>, StoreError> {
+        let label = tenant.to_string();
+        let named = self.named(tenant, &secret_name(tenant, instance)).await?;
+        let found = named
+            .and_then(|secret| stored(&label, secret))
+            .filter(|stored| instance_of(stored, instance));
+        if found.is_some() {
+            return Ok(found);
+        }
+        // INVARIANT: an operator Secret of another name shape has no name to ask for.
+        let listed = self.list(tenant).await?;
+        Ok(listed
+            .into_iter()
+            .find(|stored| instance_of(stored, instance)))
     }
 
     async fn create(&self, write: &Write<'_>) -> Result<Stored, StoreError> {
@@ -253,14 +287,9 @@ impl ConnectorStore for KubernetesStore {
         write: &Write<'_>,
         revision: &Revision,
     ) -> Result<Stored, StoreError> {
-        // INVARIANT: the Role grants list but not get on connector Secrets.
-        let named = connector_secrets(write.tenant).fields(&format!("metadata.name={name}"));
-        let label = write.tenant.to_string();
-        let current = call(self.api.list(&named))
+        let current = self
+            .named(write.tenant, name)
             .await?
-            .items
-            .into_iter()
-            .find(|secret| of_tenant(&label, &secret.metadata))
             .ok_or(StoreError::NotFound)?;
         if current.metadata.resource_version.as_deref() != Some(revision.as_str()) {
             return Err(StoreError::Stale);

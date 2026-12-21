@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,8 +24,10 @@ struct StubState {
     secrets: BTreeMap<String, Value>,
     version: u64,
     workflows: Vec<Value>,
+    cron_workflows: Vec<Value>,
     submitted: Vec<Value>,
     refuse_workflows: bool,
+    refused_lists: BTreeSet<&'static str>,
     expire_workflows_on_delete: bool,
     refuse_workflow_lists: Option<(u16, &'static str)>,
     refuse_workflow_deletes: Option<(u16, &'static str)>,
@@ -38,7 +40,9 @@ struct StubState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ListCall {
+    pub(crate) resource: &'static str,
     pub(crate) selector: String,
+    pub(crate) fields: Option<String>,
     pub(crate) served: Vec<String>,
 }
 
@@ -73,6 +77,7 @@ impl InstanceStub {
                 &format!("{secrets}/{{name}}"),
                 axum::routing::put(replace).delete(delete),
             )
+            .route(&format!("{argo}/cronworkflows"), get(list_cron_workflows))
             .route(
                 &format!("{argo}/cronworkflows/{{name}}"),
                 get(reconcile_loop),
@@ -136,6 +141,10 @@ impl InstanceStub {
         self.state.lock().await.workflows.push(workflow);
     }
 
+    pub(crate) async fn put_cron_workflow(&self, cron_workflow: Value) {
+        self.state.lock().await.cron_workflows.push(cron_workflow);
+    }
+
     pub(crate) async fn expire_workflows_on_delete(&self) {
         self.state.lock().await.expire_workflows_on_delete = true;
     }
@@ -150,6 +159,10 @@ impl InstanceStub {
 
     pub(crate) async fn refuse_workflows(&self) {
         self.state.lock().await.refuse_workflows = true;
+    }
+
+    pub(crate) async fn refuse_list(&self, resource: &'static str) {
+        self.state.lock().await.refused_lists.insert(resource);
     }
 
     pub(crate) async fn refuse_secret_writes(&self, code: u16, reason: &'static str) {
@@ -188,18 +201,48 @@ fn status(code: u16, reason: &str) -> Response {
 struct ListQuery {
     #[serde(rename = "labelSelector")]
     label_selector: Option<String>,
+    limit: Option<usize>,
     #[serde(rename = "fieldSelector")]
     field_selector: Option<String>,
 }
 
-fn selected(secret: &Value, selector: &str) -> bool {
-    selector
-        .split(',')
-        .filter(|term| !term.is_empty())
-        .all(|term| match term.split_once('=') {
-            Some((key, value)) => secret["metadata"]["labels"][key] == value,
-            None => !secret["metadata"]["labels"][term].is_null(),
-        })
+fn selected(object: &Value, selector: &str) -> bool {
+    let labels = &object["metadata"]["labels"];
+    terms(selector).into_iter().all(|term| {
+        if let Some((key, values)) = term.split_once(" in (") {
+            let values = values.trim_end_matches(')').split(',');
+            return values.map(str::trim).any(|value| labels[key] == value);
+        }
+        match term.split_once('=') {
+            Some((key, value)) => labels[key] == value,
+            None => !labels[term].is_null(),
+        }
+    })
+}
+
+fn terms(selector: &str) -> Vec<&str> {
+    let mut terms = Vec::new();
+    let (mut start, mut depth) = (0, 0_i32);
+    for (at, character) in selector.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                terms.push(&selector[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    terms.push(&selector[start..]);
+    terms.into_iter().filter(|term| !term.is_empty()).collect()
+}
+
+fn names(items: &[Value]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| item["metadata"]["name"].as_str().map(str::to_owned))
+        .collect()
 }
 
 async fn list(
@@ -210,7 +253,9 @@ async fn list(
     let selector = query.label_selector.unwrap_or_default();
     if let Some(delay) = state.endless_pages {
         state.lists.push(ListCall {
+            resource: "secrets",
             selector,
+            fields: query.field_selector,
             served: Vec::new(),
         });
         drop(state);
@@ -232,11 +277,13 @@ async fn list(
         .filter(|secret| name.is_none_or(|name| secret["metadata"]["name"] == name))
         .cloned()
         .collect();
-    let served = items
-        .iter()
-        .filter_map(|secret| secret["metadata"]["name"].as_str().map(str::to_owned))
-        .collect();
-    state.lists.push(ListCall { selector, served });
+    let served = names(&items);
+    state.lists.push(ListCall {
+        resource: "secrets",
+        selector,
+        fields: query.field_selector.clone(),
+        served,
+    });
     if let Some(secret) = state.put_after_next_list.take() {
         put(&mut state, secret);
     }
@@ -320,6 +367,63 @@ async fn reconcile_loop(Path(name): Path<String>) -> Response {
     .into_response()
 }
 
+async fn list_cron_workflows(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    argo_page(&state, "cronworkflows", "CronWorkflowList", &query).await
+}
+
+async fn list_workflows(
+    State(state): State<Arc<Mutex<StubState>>>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    argo_page(&state, "workflows", "WorkflowList", &query).await
+}
+
+async fn argo_page(
+    state: &Mutex<StubState>,
+    resource: &'static str,
+    kind: &str,
+    query: &ListQuery,
+) -> Response {
+    let mut state = state.lock().await;
+    if state.refused_lists.contains(resource) {
+        return status(500, "InternalError");
+    }
+    if let Some((code, reason)) = state
+        .refuse_workflow_lists
+        .filter(|_| resource == "workflows")
+    {
+        return status(code, reason);
+    }
+    let selector = query.label_selector.clone().unwrap_or_default();
+    let objects = if resource == "workflows" {
+        &state.workflows
+    } else {
+        &state.cron_workflows
+    };
+    let mut items: Vec<Value> = objects
+        .iter()
+        .filter(|object| selected(object, &selector))
+        .cloned()
+        .collect();
+    let mut metadata = json!({});
+    if let Some(limit) = query.limit.filter(|limit| items.len() > *limit) {
+        items.truncate(limit);
+        metadata["continue"] = json!("example-continue");
+    }
+    let served = names(&items);
+    state.lists.push(ListCall {
+        resource,
+        selector,
+        fields: None,
+        served,
+    });
+    Json(json!({"apiVersion": "argoproj.io/v1alpha1", "kind": kind, "metadata": metadata, "items": items}))
+        .into_response()
+}
+
 async fn submit(
     State(state): State<Arc<Mutex<StubState>>>,
     Json(mut workflow): Json<Value>,
@@ -332,26 +436,6 @@ async fn submit(
     state.workflows.push(workflow.clone());
     state.submitted.push(workflow.clone());
     (StatusCode::CREATED, Json(workflow)).into_response()
-}
-
-async fn list_workflows(
-    State(state): State<Arc<Mutex<StubState>>>,
-    Query(query): Query<ListQuery>,
-) -> Response {
-    let selector = query.label_selector.unwrap_or_default();
-    let state = state.lock().await;
-    if let Some((code, reason)) = state.refuse_workflow_lists {
-        return status(code, reason);
-    }
-    let items: Vec<&Value> = state
-        .workflows
-        .iter()
-        .filter(|workflow| selected(workflow, &selector))
-        .collect();
-    let list = json!({
-        "apiVersion": "argoproj.io/v1alpha1", "kind": "WorkflowList", "metadata": {}, "items": items
-    });
-    Json(list).into_response()
 }
 
 async fn delete_workflow(

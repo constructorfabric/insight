@@ -416,7 +416,7 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
 
     for path in source.rglob("*.rs"):
         relative = path.relative_to(source)
-        test_only = path == source / "infra/cluster_stub.rs"
+        test_only = path in (source / "infra/cluster_stub.rs", source / "test_support.rs")
         if (
             path.is_relative_to(schedules)
             or test_only

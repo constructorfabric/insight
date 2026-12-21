@@ -154,6 +154,7 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
             identity: IdentityClient::new("")?,
             cluster: stub.cluster.clone(),
             schedule_slots: tokio::sync::Semaphore::new(4),
+            status_slots: tokio::sync::Semaphore::new(4),
             schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
             audit: insight_audit::Emitter::disabled("connectors"),
         });

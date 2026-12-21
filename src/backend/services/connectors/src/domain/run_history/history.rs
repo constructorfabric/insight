@@ -345,6 +345,8 @@ pub(crate) async fn enrich(
                 last_sync: None,
                 latest_run: None,
                 last_successful_run: None,
+                status: None,
+                actions: None,
             });
             output.connectors.len() - 1
         });

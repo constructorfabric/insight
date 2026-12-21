@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::domain::connector_schedules::{Instance, Tenant, slot};
 use crate::domain::run_history::observer;
-use crate::infra::cluster::Cluster;
+use crate::infra::cluster::{self, Cluster};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const TEMPLATE: &str = "reconcile-instance";
@@ -16,8 +16,8 @@ const RETENTION_SECS: u64 = 86_400;
 const CONTROLLER: &str = "workflows.argoproj.io/controller-instanceid";
 const COMPONENT_LABEL: &str = "app.kubernetes.io/component";
 const COMPONENT: &str = "connector-reconcile";
-const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
-const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
+pub(super) const TENANT_LABEL: &str = "insight.cyberfabric.com/tenant";
+pub(super) const CONNECTOR_LABEL: &str = "insight.cyberfabric.com/connector";
 const SOURCE_ID_LABEL: &str = "insight.cyberfabric.com/source-id";
 const MAX_OLDER_RUNS: u32 = 100;
 
@@ -122,6 +122,37 @@ async fn delete_older_runs(
 
 fn run_prefix(tenant: Tenant, instance: &Instance) -> String {
     format!("reconcile-{}-", instance.key(tenant))
+}
+
+pub(super) async fn instances_with_runs(
+    cluster: &Cluster,
+    tenant: Tenant,
+    of: Option<&Instance>,
+) -> Result<Vec<Instance>, RunError> {
+    let Some(api) = observer::workflow_api(cluster) else {
+        return Ok(Vec::new());
+    };
+    let tenant_runs = format!("{COMPONENT_LABEL}={COMPONENT},{TENANT_LABEL}={tenant}");
+    let selector = match of {
+        Some(instance) => format!(
+            "{tenant_runs},{CONNECTOR_LABEL}={},{SOURCE_ID_LABEL}={}",
+            instance.connector(),
+            instance.source_id()
+        ),
+        None => tenant_runs,
+    };
+    let runs = cluster::list_tenant_metadata(&api, &selector, CALL_TIMEOUT).await?;
+    Ok(runs
+        .iter()
+        .filter_map(|run| {
+            let labels = run.labels.as_ref()?;
+            let instance =
+                Instance::parse(labels.get(CONNECTOR_LABEL)?, labels.get(SOURCE_ID_LABEL)?).ok()?;
+            let name = run.name.as_deref()?;
+            name.starts_with(&run_prefix(tenant, &instance))
+                .then_some(instance)
+        })
+        .collect())
 }
 
 fn workflow(

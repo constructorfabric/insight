@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "Action": {
+        "enum": [
+          "sync_now",
+          "pause",
+          "resume"
+        ],
+        "type": "string"
+      },
       "AppliedSchedule": {
         "properties": {
           "crons": {
@@ -40,6 +48,21 @@
         ],
         "type": "object"
       },
+      "BundledConnector": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title"
+        ],
+        "type": "object"
+      },
       "CancelRequest": {
         "properties": {
           "execution_started_at": {
@@ -59,7 +82,7 @@
           },
           "bundled_connectors": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/BundledConnector"
             },
             "type": "array"
           },
@@ -244,6 +267,16 @@
       },
       "ConnectorHealth": {
         "properties": {
+          "actions": {
+            "description": "The actions that the service accepts now. Absent when the status is absent. Empty when the\nconnector has no sync `CronWorkflow`.",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "configured": {
             "description": "Present in the newest sealed snapshot of the set the controller manages.",
             "type": "boolean"
@@ -308,6 +341,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Status",
+                "description": "The status of the connector of this row. A bundled connector has a status of its own.\nAbsent when it cannot be read or the instance list does not list the instance."
+              }
             ]
           },
           "tenant_id": {
@@ -380,6 +424,13 @@
       },
       "ConnectorInstance": {
         "properties": {
+          "actions": {
+            "description": "The actions that the service accepts now. Empty in the answer to a create or a change, and\nwhen the instance list finds no sync `CronWorkflow` for the instance.",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": "array"
+          },
           "bundled": {
             "description": "The bundled connectors that come with this instance.",
             "items": {
@@ -420,13 +471,6 @@
             "description": "True for an instance that only an operator can change.",
             "type": "boolean"
           },
-          "reason": {
-            "description": "Why the instance is failing. Never holds a secret value.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "revision": {
             "description": "The Secret `resourceVersion`, also sent as the `ETag`. Absent for an operator instance.",
             "type": [
@@ -446,8 +490,8 @@
           "source_id": {
             "type": "string"
           },
-          "state": {
-            "$ref": "#/components/schemas/InstanceState"
+          "status": {
+            "$ref": "#/components/schemas/Status"
           },
           "updated_at": {
             "type": [
@@ -471,7 +515,8 @@
           "fields",
           "secret_fields",
           "bundled",
-          "state"
+          "status",
+          "actions"
         ],
         "type": "object"
       },
@@ -584,14 +629,6 @@
           "instances"
         ],
         "type": "object"
-      },
-      "InstanceState": {
-        "enum": [
-          "pending",
-          "configured",
-          "failing"
-        ],
-        "type": "string"
       },
       "ItemType": {
         "enum": [
@@ -711,6 +748,15 @@
           }
         },
         "type": "object"
+      },
+      "PauseCause": {
+        "description": "`admin`: an admin paused the schedule and can resume it. `operator`: the operator paused the\nschedule or suspended the tenant. `upgrade`: an upgrade paused the schedule, and the pause ends\nwithout an action.",
+        "enum": [
+          "operator",
+          "upgrade",
+          "admin"
+        ],
+        "type": "string"
       },
       "PendingReason": {
         "enum": [
@@ -1185,6 +1231,16 @@
       },
       "ScheduleResponse": {
         "properties": {
+          "actions": {
+            "description": "The actions that the service accepts now. Absent when the status cannot be read or the\ninstance list does not list the instance. Empty when the instance has no sync `CronWorkflow`.",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "connector": {
             "type": "string"
           },
@@ -1195,6 +1251,17 @@
               },
               {
                 "$ref": "#/components/schemas/InheritedSchedule"
+              }
+            ]
+          },
+          "instance_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Status",
+                "description": "The status of the instance, as the instance list shows it. Absent when it cannot be read\nor the instance list does not list the instance."
               }
             ]
           },
@@ -1309,6 +1376,76 @@
         ],
         "type": "object"
       },
+      "Status": {
+        "oneOf": [
+          {
+            "description": "No connection check result exists yet for the saved settings.",
+            "properties": {
+              "state": {
+                "enum": [
+                  "checking"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "state": {
+                "enum": [
+                  "working"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "description": "A plain sentence for the admin. Never holds a secret value.",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "failing"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "cause": {
+                "$ref": "#/components/schemas/PauseCause"
+              },
+              "state": {
+                "enum": [
+                  "paused"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause",
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "SuspensionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1322,33 +1459,20 @@
         "type": "object"
       },
       "SuspensionState": {
+        "description": "The pause that an admin controls. `instance_status` tells which pause holds.",
         "properties": {
           "etag": {
             "type": "string"
-          },
-          "legacy": {
-            "type": "boolean"
           },
           "manual": {
             "type": "boolean"
           },
           "pending": {
             "type": "boolean"
-          },
-          "technical": {
-            "description": "The platform pauses the schedule during a connector cutover.",
-            "type": "boolean"
-          },
-          "tenant": {
-            "description": "The tenant is suspended in the chart (`tenants[].suspended`).",
-            "type": "boolean"
           }
         },
         "required": [
           "manual",
-          "technical",
-          "tenant",
-          "legacy",
           "etag",
           "pending"
         ],
@@ -3281,7 +3405,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "The instance has no sync job yet, or a resume finds no pause that an admin started"
           },
           "412": {
             "content": {
@@ -3445,7 +3569,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "The actions of the instance do not hold sync_now, or a sync of the instance runs"
           },
           "429": {
             "content": {
