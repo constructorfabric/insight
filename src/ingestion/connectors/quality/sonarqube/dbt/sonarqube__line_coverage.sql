@@ -40,7 +40,13 @@ WITH batch AS (
     FROM {{ source('bronze_sonarqube', 'file_snapshots') }} AS b {% if not is_incremental() %}FINAL{% endif %}
     {% if is_incremental() %}
     PREWHERE {{ sonarqube_windows(batch_rows) }}
-        AND (lower(b.insight_tenant_id), b.insight_source_id, b.project_key, b.branch, b.analysis_id) IN (
+        AND (
+            {{ bronze_tenant('b.insight_tenant_id') }},
+            ifNull(b.insight_source_id, ''),
+            ifNull(b.project_key, ''),
+            ifNull(b.branch, ''),
+            b.analysis_id
+        ) IN (
             {{ sonarqube_keys(batch_rows) }}
         )
     {% endif %}

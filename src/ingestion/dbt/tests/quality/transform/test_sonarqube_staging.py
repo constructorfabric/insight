@@ -550,3 +550,36 @@ def test_late_marker_reunites_previously_staged_data(client: Client, profile: Pa
             )
             == 1
         )
+
+
+def test_invalid_batch_identities_reach_the_dbt_checks(client: Client, profile: Path) -> None:
+    build(profile, "--full-refresh")
+    stamp = datetime.now(UTC)
+    prefix = uuid4().hex
+    rows = []
+    for i, (tenant, source) in enumerate(((None, prefix), ("", prefix), (str(uuid4()), None), (str(uuid4()), ""))):
+        scope = [stamp, tenant, source, prefix, "main", str(i)]
+        rows.append([*scope, f"{prefix}-{i}", "complete", "", None, '{"records":0}'])
+    client.insert("bronze_sonarqube.file_snapshots", rows, column_names=COLUMNS)
+    args = [
+        "--profiles-dir",
+        str(profile),
+        "--select",
+        "sonarqube__snapshots",
+        "--vars",
+        "bronze_tenant_on_invalid: warn",
+    ]
+    subprocess.run([DBT_EXECUTABLE, "run", *args], cwd=DBT, check=True, timeout=300)
+    assert client.query(
+        """
+        SELECT analysis_id FROM staging.sonarqube__snapshots FINAL
+        WHERE project_key={prefix:String} AND (insight_tenant_id='' OR insight_source_id='') ORDER BY analysis_id
+        """,
+        parameters={"prefix": prefix},
+    ).result_rows == [("0",), ("1",), ("2",), ("3",)]
+    result = subprocess.run(
+        [DBT_EXECUTABLE, "test", *args], cwd=DBT, capture_output=True, text=True, check=False, timeout=300
+    )
+    for field in ("insight_tenant_id", "insight_source_id"):
+        assert f"FAIL 2 not_empty_sonarqube__snapshots_{field}" in result.stdout, result.stdout
+    assert result.returncode == 1
