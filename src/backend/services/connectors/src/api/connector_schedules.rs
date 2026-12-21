@@ -31,9 +31,16 @@ async fn get(
     require_admin(&state, &headers, admin_only).await?;
     let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
-    let response = domain::get(&state.db, &state.ch, &state.cluster, tenant, &instance)
-        .await
-        .map_err(domain_error)?;
+    let response = domain::get(
+        &state.db,
+        state.schedule_db_timeout,
+        &state.ch,
+        &state.cluster,
+        tenant,
+        &instance,
+    )
+    .await
+    .map_err(domain_error)?;
     Ok(reply(response))
 }
 
