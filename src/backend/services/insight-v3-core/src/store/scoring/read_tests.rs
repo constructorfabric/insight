@@ -163,7 +163,7 @@ async fn each_read_returns_only_the_rows_it_names_in_mariadb() {
 }
 
 #[tokio::test]
-async fn the_open_rows_have_an_index_that_starts_with_the_close_date() {
+async fn the_open_rows_have_an_index_that_starts_with_the_tenant_and_the_close_date() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
     let Some(db) = crate::live_mariadb::database_or_skip().await else {
@@ -173,9 +173,11 @@ async fn the_open_rows_have_an_index_that_starts_with_the_close_date() {
     let first_columns = db
         .query_all_raw(Statement::from_string(
             DbBackend::MySql,
-            "SELECT COLUMN_NAME AS first_column FROM information_schema.STATISTICS
+            "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS first_column
+             FROM information_schema.STATISTICS
              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scoring_person_role'
-               AND SEQ_IN_INDEX = 1"
+               AND SEQ_IN_INDEX <= 2
+             GROUP BY INDEX_NAME"
                 .to_owned(),
         ))
         .await
@@ -186,7 +188,9 @@ async fn the_open_rows_have_an_index_that_starts_with_the_close_date() {
         .unwrap_or_else(|error| panic!("an index names its first column: {error}"));
 
     assert!(
-        first_columns.iter().any(|column| column == "valid_to"),
+        first_columns
+            .iter()
+            .any(|columns| columns == "insight_tenant_id,valid_to"),
         "{first_columns:?}"
     );
 }

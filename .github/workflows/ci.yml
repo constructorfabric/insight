@@ -456,6 +456,8 @@ jobs:
           INTEGRATION_TESTS_CLICKHOUSE_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
           INTEGRATION_TESTS_CLICKHOUSE_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          # The insight-v3-core migrator stamps every row with the install tenant and refuses to run without one.
+          INTEGRATION_TESTS_TENANT_ID: ${{ matrix.entry.name == 'insight-v3-core' && '00000000-0000-4000-8000-000000000001' || '' }}
         run: |
           set -euo pipefail
           feats=""
@@ -474,6 +476,7 @@ jobs:
               ${INTEGRATION_TESTS_CLICKHOUSE_URL:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_url=$INTEGRATION_TESTS_CLICKHOUSE_URL"} \
               ${INTEGRATION_TESTS_CLICKHOUSE_USER:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_user=$INTEGRATION_TESTS_CLICKHOUSE_USER"} \
               ${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:+"APP__gears__${{ matrix.entry.name }}__config__clickhouse_password=$INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"} \
+              ${INTEGRATION_TESTS_TENANT_ID:+"APP__gears__${{ matrix.entry.name }}__config__tenant_id=$INTEGRATION_TESTS_TENANT_ID"} \
               cargo run -p ${{ matrix.entry.package }} $feats -- \
                 -c "services/${{ matrix.entry.name }}/config/insight.yaml" migrate
           fi
