@@ -15,9 +15,10 @@ use toolkit_security::SecurityContext;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use insight_identity::IdentityClient;
+
 use crate::api::AppState;
 use crate::config::{AiAssistConfig, GearConfig, KEY_BYTES};
-use crate::infra::identity::IdentityClient;
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
 const CALLER: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_00a1);

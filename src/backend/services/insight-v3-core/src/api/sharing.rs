@@ -74,7 +74,10 @@ impl Directory for ForwardedDirectory<'_> {
             .await
             .map_err(|error| match error {
                 IdentityError::Truncated => AdministratorsError::Truncated,
-                IdentityError::Transport(_) | IdentityError::Refused(_) => unavailable(&error),
+                IdentityError::Transport(_)
+                | IdentityError::Refused(_)
+                | IdentityError::TooLarge
+                | IdentityError::Malformed(_) => unavailable(&error),
             })
     }
 

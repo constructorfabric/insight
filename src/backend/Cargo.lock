@@ -106,6 +106,7 @@ dependencies = [
  "insight-http-client",
  "insight-http-metrics",
  "insight-http-retry-after",
+ "insight-identity",
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
@@ -2062,6 +2063,7 @@ dependencies = [
  "insight-http-client",
  "insight-http-metrics",
  "insight-http-retry-after",
+ "insight-identity",
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
@@ -3906,6 +3908,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "insight-identity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "authenticator-sdk",
+ "axum",
+ "insight-http-client",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "insight-log-context"
 version = "0.1.0"
 dependencies = [
@@ -3984,6 +4002,7 @@ dependencies = [
  "insight-external-sources",
  "insight-http-client",
  "insight-http-metrics",
+ "insight-identity",
  "insight-log-context",
  "insight-openapi",
  "jsonwebtoken",

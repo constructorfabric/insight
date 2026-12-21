@@ -6,6 +6,7 @@ members = [
     "libs/insight-http-client",
     "libs/insight-http-metrics",
     "libs/insight-http-retry-after",
+    "libs/insight-identity",
     "libs/insight-log-context",
     "libs/insight-migration",
     "libs/insight-openapi",
@@ -140,6 +141,7 @@ insight-external-sources = { path = "libs/insight-external-sources" }
 insight-http-metrics = { path = "libs/insight-http-metrics" }
 insight-http-retry-after = { path = "libs/insight-http-retry-after" }
 insight-http-client = { path = "libs/insight-http-client" }
+insight-identity = { path = "libs/insight-identity" }
 insight-audit = { path = "libs/insight-audit" }
 insight-log-context = { path = "libs/insight-log-context" }
 insight-migration = { path = "libs/insight-migration" }

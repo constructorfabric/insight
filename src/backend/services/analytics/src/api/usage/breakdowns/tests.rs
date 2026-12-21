@@ -1,8 +1,9 @@
+use insight_identity::Person;
+
 use super::super::super::roster_names::Roster;
 use super::super::search::PersonSearch;
 use super::super::sort::{ActionsSort, Order, PagesSort, PeopleSort};
 use super::*;
-use crate::infra::identity::RosterPerson;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -205,7 +206,7 @@ fn a_visitor_on_the_roster_is_served_the_name_people_shows() {
     let mut roster = Roster::new();
     roster.insert(
         ada,
-        RosterPerson {
+        Person {
             person_id: ada,
             display_name: Some("Ada Example".to_owned()),
             username: None,

@@ -3,6 +3,5 @@ pub(crate) mod cluster;
 pub(crate) mod cluster_stub;
 pub(crate) mod connector_secrets;
 pub(crate) mod db;
-pub(crate) mod identity;
 #[cfg(test)]
 pub(crate) mod instance_stub;

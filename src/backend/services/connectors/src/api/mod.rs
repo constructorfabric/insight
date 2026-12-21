@@ -20,7 +20,7 @@ use toolkit_security::SecurityContext;
 use crate::domain::connector_catalog::ConnectorCatalog;
 use crate::domain::connector_health as connector_health_domain;
 use crate::domain::connector_instances::dto::source_id_schema;
-use crate::infra::identity::IdentityClient;
+use insight_identity::IdentityClient;
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 pub(crate) const AUDIT_SERVICE: &str = "connectors";

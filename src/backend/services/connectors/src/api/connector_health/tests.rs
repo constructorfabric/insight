@@ -219,7 +219,7 @@ async fn saved_history_api(
     let state = Arc::new(AppState {
         db,
         cluster,
-        identity: crate::infra::identity::IdentityClient::new(&url)?,
+        identity: insight_identity::IdentityClient::new(&url)?,
         ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "default")),
         schedule_slots: tokio::sync::Semaphore::new(1),
         status_slots: tokio::sync::Semaphore::new(4),

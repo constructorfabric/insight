@@ -13,10 +13,11 @@ use uuid::Uuid;
 use toolkit::api::OpenApiRegistryImpl;
 use toolkit_security::SecurityContext;
 
+use insight_identity::{ADMIN_ROLE_ID, IdentityClient};
+
 use crate::api::AppState;
 use crate::config::GearConfig;
 use crate::domain::metric_definitions::test_fixture::DrilldownFixture;
-use crate::infra::identity::{ADMIN_ROLE_ID, IdentityClient};
 use crate::live_clickhouse::client_or_skip;
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
@@ -155,7 +156,7 @@ async fn spawn_identity_with_roles(
             "/v1/me",
             axum::routing::get(move || {
                 let roles = roles.clone();
-                async move { axum::Json(json!({"roles": roles})) }
+                async move { axum::Json(json!({"person_id": IDENTITY_ME, "roles": roles})) }
             }),
         );
 
@@ -1333,6 +1334,8 @@ async fn metric_drilldown_rejects_invalid_selection_without_clickhouse() -> Test
     Ok(())
 }
 
+const IDENTITY_ME: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0001);
+
 const SOME_OTHER_ROLE: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0009);
 
 pub(super) async fn spawn_identity_me(
@@ -1348,7 +1351,7 @@ pub(super) async fn spawn_identity_me(
         "/v1/me",
         axum::routing::get(move || {
             let roles = Arc::clone(&roles);
-            async move { axum::Json(json!({"roles": *roles})) }
+            async move { axum::Json(json!({"person_id": IDENTITY_ME, "roles": *roles})) }
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

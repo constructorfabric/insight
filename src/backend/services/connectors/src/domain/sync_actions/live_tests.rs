@@ -19,11 +19,10 @@ use toolkit::api::OpenApiRegistryImpl;
 use toolkit_security::SecurityContext;
 use tower::ServiceExt;
 
+use insight_identity::IdentityClient;
+
 use super::*;
-use crate::{
-    api::register_routes,
-    infra::{cluster::Cluster, identity::IdentityClient},
-};
+use crate::{api::register_routes, infra::cluster::Cluster};
 
 const TENANT: &str = "10000000-0000-4000-8000-000000000001";
 const RUN: &str = "20000000-0000-4000-8000-000000000001";

@@ -103,7 +103,7 @@ impl Harness {
                 &ledger_url,
                 "default",
             )),
-            identity: crate::infra::identity::IdentityClient::new(&url)?,
+            identity: insight_identity::IdentityClient::new(&url)?,
             cluster: stub.cluster(),
             schedule_slots: tokio::sync::Semaphore::new(4),
             status_slots: tokio::sync::Semaphore::new(4),
