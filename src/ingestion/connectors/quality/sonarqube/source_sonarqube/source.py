@@ -125,8 +125,8 @@ class Catalogue(Bronze, CheckpointMixin):
             raise ReadError("Missing SonarQube server date")
         if self._last and started < self._last + timedelta(days=1):
             return
-        yield from catalogue(self.client, self._last)
-        self._last = started
+        if (yield from catalogue(self.client, self._last)):
+            self._last = started
 
 
 class Partition(TypedDict):

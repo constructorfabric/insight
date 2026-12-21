@@ -39,7 +39,7 @@ The destination uses `append_dedup`. Read the tables with `FINAL` for one logica
 |---|---|---|
 | `project_data` | Projects, branches, PRs, analyses, gate results, historical metrics, issues, reviews, profiles and processing tasks | Save history cursors per project and scope. Check updated findings with a one-hour overlap. |
 | `file_snapshots` | Project and file measures, directory tree, line coverage, blame and duplicate groups | Save the last complete analysis ID, the failed analysis ID and its failure count per project and branch. |
-| `catalogue` | Metric definitions, rules, active settings, profiles and profile changes | Read rule details in search results every 24 hours. Resume profile changes from the previous read. |
+| `catalogue` | Metric definitions, rules, active settings, profiles and profile changes | Wait 24 hours after a complete read. Resume profile changes from the last complete read. |
 
 A user's login, issue text, rule examples and comments can occur in metadata. Restrict access to Bronze.
 The source never requests raw files. It accepts only the specified coverage and revision fields from line responses.

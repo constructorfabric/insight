@@ -137,9 +137,9 @@ Do not apply the current thresholds to earlier results.
 
 Read `qualityprofiles/search` and `qualityprofiles/changelog` for the available profiles and languages.
 Keep project associations, profile identifiers and the full available change history.
-Read the catalogue at most once every 24 hours. Use the server time at the start of the last complete read.
+Wait 24 hours after a complete catalogue read. Retry an incomplete read on the next sync.
 Request all fields in `f` from `rules/search` for rule details.
-Set `since` on `qualityprofiles/changelog` to the previous read time.
+Set `since` on `qualityprofiles/changelog` to the server time at the start of the last complete read.
 Request active rules with `qprofile`, `activation=true` and `f=actives`.
 Keep the active rules and parameter values per profile separately from the rule defaults.
 Include rules that no profile uses.

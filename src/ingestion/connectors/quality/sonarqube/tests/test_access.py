@@ -1,9 +1,11 @@
+from datetime import datetime
+
 import pytest
 from airbyte_cdk.models import SyncMode
 from conftest import URL
 from requests_mock import Mocker
 from source_sonarqube.api import Client, Object
-from source_sonarqube.source import ProjectData
+from source_sonarqube.source import Catalogue, ProjectData
 
 MODE = SyncMode.incremental
 LATER = "Sat, 04 Jan 2025 12:00:00 GMT"
@@ -66,3 +68,23 @@ def test_permanent_denial_pauses_only_that_detail_for_four_hours(
     )
     assert sum(r["record_type"] == "issue_history" for r in stream.read_records(MODE)) == 1
     assert any(r.qs.get("issues") == ["issue"] for r in requests_mock.request_history)
+
+
+@pytest.mark.parametrize("path", ["qualityprofiles/changelog", "rules/search?activation=true"])
+@pytest.mark.parametrize("status", [403, 404])
+def test_incomplete_profile_preserves_the_last_complete_changelog_boundary(
+    client: Client, api: dict[str, Object], requests_mock: Mocker, path: str, status: int
+) -> None:
+    stream = Catalogue(client)
+    list(stream.read_records(MODE))
+    previous = stream.state
+    requests_mock.get(URL + "metrics/search", json=api["metrics/search"], headers={"Date": LATER})
+    requests_mock.get(URL + path, status_code=status)
+    assert any(r["record_type"] == "unavailable" for r in list(stream.read_records(MODE)))
+    assert stream.state == previous
+    requests_mock.get(URL + path, json=api["rules/active" if path.startswith("rules") else path])
+    requests_mock.reset_mock()
+    assert any(r["record_type"] == "profile_change" for r in list(stream.read_records(MODE)))
+    request = next(r for r in requests_mock.request_history if r.path.endswith("qualityprofiles/changelog"))
+    assert request.qs["since"] == ["2025-01-03t12:00:00+0000"]
+    assert datetime.fromisoformat(stream.state["last_read"]).day == 4

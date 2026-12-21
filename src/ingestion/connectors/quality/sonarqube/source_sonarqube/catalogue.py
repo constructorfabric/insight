@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from datetime import datetime
 
 from pydantic import TypeAdapter
@@ -20,7 +20,8 @@ def metric_catalog(client: Client) -> list[Object]:
     return list(client.items("metrics/search", "metrics"))
 
 
-def catalogue(client: Client, previous: datetime | None = None) -> Iterator[Record]:
+def catalogue(client: Client, previous: datetime | None = None) -> Generator[Record, None, bool]:
+    complete = True
     root = Scope(client)
     for metric in metric_catalog(client):
         yield root.record("metric", metric, key(metric))
@@ -30,10 +31,12 @@ def catalogue(client: Client, previous: datetime | None = None) -> Iterator[Reco
         try:
             yield from profile_details(root, profile, previous)
         except Unavailable as exc:
+            complete = False
             yield root.unavailable(exc, pid)
     for page in rule_pages(client, f=RULE_FIELDS):
         for rule in rows(page, "rules"):
             yield root.record("rule", {"catalog": rule, "detail": {"rule": rule, "actives": []}}, key(rule))
+    return complete
 
 
 def profile_details(root: Scope, profile: Object, previous: datetime | None) -> Iterator[Record]:
