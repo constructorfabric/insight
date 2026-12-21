@@ -223,6 +223,7 @@ async fn saved_history_api(
         ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "default")),
         schedule_slots: tokio::sync::Semaphore::new(1),
         status_slots: tokio::sync::Semaphore::new(4),
+        schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
         audit: insight_audit::Emitter::disabled("connectors"),
     });

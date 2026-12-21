@@ -13,8 +13,7 @@
 {%- set members = adapter.get_relation(database=none, schema='bronze_slack', identifier='users') -%}
 
 -- Slack daily chat activity per user, sourced from admin.analytics.getFile?type=member.
--- Bronze row is already one per (user, date); we simply reshape to the shared
--- class_collab_chat_activity schema. The analytics endpoint reports
+-- Bronze row is already one per (user, date). The analytics endpoint reports
 -- `messages_posted_count` (every message the user sent) and
 -- `channel_messages_posted_count` (the channel slice) but does NOT break out
 -- DMs from MPIMs from channel-thread replies.
@@ -22,7 +21,7 @@
 -- direct_messages / group_chat_messages stay NULL — true DM/MPIM separation
 -- needs the message-stream content connector + `*:history` scopes.
 --
--- direct_and_group_messages (#266): the analytics endpoint's
+-- direct_and_group_messages: the analytics endpoint's
 -- `total - channel` residual is exactly "everything the user posted outside
 -- channels" = DMs + MPIMs (and counts as the natural Slack mirror of
 -- m365's `privateChatMessageCount` plus group chats — except Slack DOES
@@ -50,7 +49,6 @@ SELECT
     toDate(parseDateTimeBestEffortOrNull(u.date)) AS date,
     CAST(NULL AS Nullable(Int64)) AS direct_messages,
     CAST(NULL AS Nullable(Int64)) AS group_chat_messages,
-    -- #266: total - channel = DMs + MPIMs (everything posted outside channels).
     toNullable(toInt64(greatest(
         assumeNotNull(u.messages_posted_count) - assumeNotNull(u.channel_messages_posted_count),
         0

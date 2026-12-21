@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use chrono::{TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::{MAX_SECRETS, secret};
+use super::{CALL_TIMEOUT, LIST_DEADLINE, MAX_PAGES, MAX_SECRETS, secret};
 use crate::domain::connector_catalog::load;
 use crate::domain::connector_instances::store::{ConnectorStore, StoreError, Write};
 use crate::domain::connector_instances::{DisplayName, Fields, ManagedBy, SecretData};
@@ -401,6 +403,60 @@ async fn a_tenant_with_more_secrets_than_the_cap_is_refused_even_when_none_is_an
 
     let listed = stub.store().list(owner).await;
 
+    assert!(matches!(listed, Err(StoreError::Refused(_))), "{listed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_kubernetes_answer_that_can_pass_on_a_retry_counts_as_unavailable() -> R {
+    let owner = tenant(1)?;
+    let instance = Instance::parse("github", "example")?;
+    for (code, reason, retryable) in [
+        (403, "Forbidden", false),
+        (422, "Invalid", false),
+        (400, "BadRequest", false),
+        (500, "InternalError", true),
+        (502, "BadGateway", true),
+    ] {
+        let stub = InstanceStub::start().await?;
+        stub.refuse_secret_writes(code, reason).await;
+
+        let created = write(&stub.store(), owner, &instance, &github_data()?).await;
+
+        let unavailable = matches!(created, Err(StoreError::Unavailable(_)));
+        let refused = matches!(created, Err(StoreError::Refused(_)));
+        assert_eq!(
+            (unavailable, refused),
+            (retryable, !retryable),
+            "should map {code}: {created:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_of_endless_empty_pages_is_refused_at_the_page_limit() -> R {
+    let stub = InstanceStub::start().await?;
+    stub.serve_endless_empty_pages(Duration::ZERO).await;
+
+    let listed = tokio::time::timeout(LIST_DEADLINE, stub.store().list(tenant(1)?)).await?;
+
+    assert!(
+        matches!(listed, Err(StoreError::Unavailable(_))),
+        "{listed:?}"
+    );
+    assert_eq!(stub.list_calls().await.len(), MAX_PAGES);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_of_slow_pages_is_refused_at_the_deadline() -> R {
+    let stub = InstanceStub::start().await?;
+    stub.serve_endless_empty_pages(CALL_TIMEOUT / 2).await;
+
+    let listed =
+        tokio::time::timeout(LIST_DEADLINE + CALL_TIMEOUT, stub.store().list(tenant(1)?)).await?;
+
     assert!(
         matches!(listed, Err(StoreError::Unavailable(_))),
         "{listed:?}"
@@ -527,7 +583,7 @@ struct Vector {
     tenant: String,
     connector: String,
     source_id: String,
-    fields: Map<String, Value>,
+    fields: Option<Map<String, Value>>,
     secret: Value,
 }
 
@@ -550,10 +606,13 @@ fn subset(expected: &Value, actual: &Value) -> bool {
 fn the_service_writes_the_secrets_of_the_shared_vectors() -> R {
     let catalog = load(false)?;
     for vector in vectors()? {
+        let Some(fields) = &vector.fields else {
+            continue;
+        };
         let entry = catalog
             .entry(&vector.connector)
             .ok_or(vector.case.clone())?;
-        let data = Fields::validate(entry, &vector.fields)
+        let data = Fields::validate(entry, fields)
             .map_err(|violations| format!("{}: {violations:?}", vector.case))?
             .encode();
         let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
@@ -649,6 +708,28 @@ async fn a_get_asks_for_the_name_of_the_instance_in_its_tenant_before_it_lists_t
         assert!(
             calls.iter().all(|call| call.selector == tenant_selector),
             "{calls:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_service_lists_the_instance_of_each_shared_vector() -> R {
+    for vector in vectors()? {
+        let stub = InstanceStub::start().await?;
+        let tenant = Tenant::parse_label(&vector.tenant).ok_or("tenant")?;
+        stub.put_secret(vector.secret).await;
+
+        let listed = stub.store().list(tenant).await?;
+
+        assert_eq!(listed.len(), 1, "{}", vector.case);
+        assert!(
+            listed[0]
+                .instance
+                .matches(&vector.connector, &vector.source_id),
+            "{}: {:?}",
+            vector.case,
+            listed[0].instance
         );
     }
     Ok(())

@@ -167,8 +167,6 @@ def test_an_element_renamed_since_the_event_is_still_the_same_element(scenario: 
     assert scenario.round_trip_holds()
 
 
-# ── issue links: element-wise, but the two sides name the element differently ──
-
 LINKS = "issuelinks"
 LINKS_FIELD = field(LINKS, name="Linked Issues", schema_type="array", schema_items="issuelinks")
 

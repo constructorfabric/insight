@@ -77,16 +77,17 @@ render fails when a tenant host is not a hostname of `gateway.route` or
 
 ## Features that must stay off
 
-Keep these values off in an install with more than one tenant. The chart does
-not refuse them: you must check them yourself before each deploy.
+Keep these values off in an install with more than one tenant. The chart
+refuses the first three: the render fails and names the value. The chart does
+not refuse the last two: check them yourself before each deploy.
 
-| Value | Why |
-|---|---|
-| `global.sqlApi.enabled: false` | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
-| `global.mcp.enabled: false` | The MCP tools run raw SQL with no tenant filter (#4378). |
-| `global.insightV3Core.deploy: false` | insight-v3-core keeps no tenant on its rows (#4379). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
-| `authenticator.overrideEnabled: false` | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
-| `authenticator.tokenLoginEnabled: false` | Token sign-in is for stand smoke tests only. |
+| Value | Chart refuses | Why |
+|---|---|---|
+| `global.sqlApi.enabled: false` | Yes | The SQL explorer and the SQL API run raw SQL with no tenant filter. One tenant can read the rows of all tenants (#4378). |
+| `global.mcp.enabled: false` | Yes | The MCP tools run raw SQL with no tenant filter (#4378). This value also starts the MCP server of insight-v3-core. |
+| `global.insightV3Core.deploy: false` | Yes | insight-v3-core keeps no tenant on its rows (#4379). Its people queries can map a person of one tenant to a person of another tenant (#4485). |
+| `authenticator.overrideEnabled: false` | No | View-as (`/auth/login?__override=`) is for dev and demo stands only. |
+| `authenticator.tokenLoginEnabled: false` | No | Token sign-in is for stand smoke tests only. |
 
 ## Add a tenant
 
@@ -347,6 +348,12 @@ and there is no read API.
 - `audit.topicRetentionMs` and `audit.topicReplicationFactor` apply only when
   the first producer creates the topic. To change a topic that exists, use
   `rpk topic alter-config`.
+- Keep the events for 7 days or more: the topic is the only copy of the
+  events. The default retention is 7 days. A topic that an earlier release
+  created keeps 1 day. Set 7 days on it:
+  `rpk topic alter-config insight.audit.events --set retention.ms=604800000`.
+- On a cluster with three brokers or more, set
+  `audit.topicReplicationFactor` to 3 before the first deploy.
 - [`docs/components/backend/audit/AUDIT-EVENTS.md`](../components/backend/audit/AUDIT-EVENTS.md)
   lists the events and the fields.
 
@@ -384,13 +391,16 @@ ClickHouse and MariaDB tables hold the rows of all tenants.
   and in `INSIGHT_TENANT_ID`. This is also true for a sync of another tenant.
   So the Loki label `tenant_id` of these pods is the install tenant. Use the
   CronWorkflow labels or the Airbyte source name to find the tenant of a sync.
-- **No chart guard.** The chart does not refuse the features in
-  [Features that must stay off](#features-that-must-stay-off).
 - **One MCP issuer.** MCP OAuth works per tenant host, but the `iss` of an MCP
   token is the one issuer of the install.
 
 ## Upgrade notes
 
+- **Features that read every tenant (#4589).** After this upgrade, the render
+  of an install with more than one tenant fails when `global.sqlApi.enabled`,
+  `global.mcp.enabled` or `global.insightV3Core.deploy` is on. Turn these
+  values off before the upgrade. See
+  [Features that must stay off](#features-that-must-stay-off).
 - **Host check of sessions and tokens (#4424).** From umbrella 0.7.271, the
   authenticator refuses a session or an API token of one tenant on the host of
   another tenant. The gateway sends the Host to the authenticator for this
@@ -409,5 +419,5 @@ another tenant. Use them to examine an install or a release.
 |---|---|---|
 | [`tests/datapath/metrics/tenancy/`](../../tests/datapath/metrics/tenancy/) | Each gold metric family of a tenant beside a neighbour tenant with the same source, account and issue IDs | `tenancy` shard of [`e2e-bronze-to-api.yml`](../../.github/workflows/e2e-bronze-to-api.yml), in the release run |
 | [`tests/stand/api/tenancy/`](../../tests/stand/api/tenancy/) | API reads of a second tenant with twin persons on the compose stand | Compose stand, nightly or on dispatch ([`e2e-stand.yml`](../../.github/workflows/e2e-stand.yml)) |
-| [`two-tenant-transform.yml`](../../.github/workflows/two-tenant-transform.yml) | dbt models of the AI, collaboration and wiki connectors, with two tenants | Pull requests that change these connectors |
+| [`two-tenant-transform.yml`](../../.github/workflows/two-tenant-transform.yml) | dbt models of the AI, collaboration, wiki, git (GitLab, GitHub, Bitbucket Cloud, GitHub directory), HR (Active Directory, BambooHR, Entra) and quality (Compass, Allure) connectors, and the warehouse suite: silver unions, identity and gold, with two tenants | Pull requests that change these connectors, silver, identity or gold |
 | [`authenticator/tests/e2e_hostmap.rs`](../../src/backend/services/authenticator/tests/e2e_hostmap.rs) and the gateway e2e | Sign-in, sessions and API tokens of one tenant on the host of another tenant | [`authenticator.yml`](../../.github/workflows/authenticator.yml) and [`gateway.yml`](../../.github/workflows/gateway.yml) |

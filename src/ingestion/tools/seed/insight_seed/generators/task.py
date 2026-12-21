@@ -88,7 +88,7 @@ _RESOLUTION_DIM = {
 # Status dimension. The task_issue_state gold model resolves a status to a
 # lifecycle category by joining class_task_statuses on
 # (insight_source_id, status_id), and gold detects a closed task via
-# status_category = 'done' (never a localized name — see issue #1541). So
+# status_category = 'done' (never a localized name). So
 # status field-history events MUST carry a status_id (value_ids[1]) that
 # matches a class_task_statuses row, and that dimension must be seeded.
 # status_category values are the reconciled set: new / in_progress / done.
@@ -232,7 +232,6 @@ def plan_issues(
         spent_seconds = float(est_seconds * rng.uniform(0.5, 1.5))
         due_date = (created_day + _dt.timedelta(days=rng.randint(7, 30))).isoformat()
 
-        # ~55% of issues get closed before the anchor.
         close_status: str | None = None
         close_at: _dt.datetime | None = None
         if rng.random() < 0.55:
@@ -268,9 +267,7 @@ AIRBYTE_COLS = [
     "_airbyte_generation_id",
 ]
 
-#: One Jira instance serves the install, as a real one does. The previous
-#: generator gave every person their own `insight_source_id`; nothing read it
-#: and no connector works that way.
+#: One Jira instance serves the install, as a real one does.
 JIRA_SOURCE_ID = deterministic_uuid("task.source", "jira")
 
 #: Jira's own priority ids are numeric, and the stream types them so.
@@ -607,6 +604,7 @@ def seed_jira_issues(
         "insight_source_id",
         "collected_at",
         "jira_id",
+        "id_readable",
         "project_key",
     ]
     issue_rows: list[tuple[object, ...]] = []
@@ -661,7 +659,8 @@ def seed_jira_issues(
                 {
                     **shared,
                     "_airbyte_raw_id": deterministic_uuid("task.census.raw", plan.issue_id),
-                    "unique_key": f"{tenant_uuid}:{JIRA_SOURCE_ID}:census:{issue_id}",
+                    # INVARIANT: the connector's census key. Staging merges it with the issue row by key.
+                    "unique_key": f"{tenant_uuid}-{JIRA_SOURCE_ID}-{issue_id}",
                     "project_key": PROJECT_KEY,
                 },
             )

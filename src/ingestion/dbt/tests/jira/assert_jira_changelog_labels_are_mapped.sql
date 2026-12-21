@@ -13,7 +13,7 @@
 
 -- SEVERITY: warn. A new label is a change in how Jira writes its changelog,
 -- not a fault of this pipeline; it is reported so that history it carries is
--- not dropped unnoticed, as link and parent history once were.
+-- not dropped unnoticed.
 --
 -- One row per unmapped label, with the span of its items and one sample.
 

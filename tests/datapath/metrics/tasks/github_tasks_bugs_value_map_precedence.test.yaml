@@ -61,8 +61,6 @@ bronze:
     - { $ref: ../templates/github_task.yaml#/templates/github_issue_type, source_key: IT_incident, unique_key: gh-type-kind-incident, target_value: bug, display_name: Incident, valid_from: "2030-01-01 00:00:00.000" }
 
   config.field_value_defaults:
-    # Unmapped type ids are unclassified by decision, not by accident:
-    # `assert_task_field_value_defaults_exist` requires this row.
     - $ref: ../templates/github_task.yaml#/templates/github_issue_type_default_unknown
 
   bronze_github.issue_types:

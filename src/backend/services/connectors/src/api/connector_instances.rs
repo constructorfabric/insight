@@ -26,7 +26,7 @@ use crate::domain::connector_instances::dto::{
     ConnectorInstance, CreateRequest, InstanceList, PatchRequest,
 };
 use crate::domain::connector_instances::store::ConnectorStore;
-use crate::domain::connector_instances::{self, Caller, Error, InstanceStatus, Revision};
+use crate::domain::connector_instances::{self, Caller, Error, InstanceStatus, Revision, Update};
 use crate::domain::connector_schedules::{Instance, Tenant};
 use crate::domain::connector_status::Decision;
 
@@ -102,7 +102,10 @@ fn register_instance(mut router: Router, openapi: &dyn OpenApiRegistry) -> Route
         .path_param("connector", "Connector name")
         .path_param("source_id", "Connector instance source id")
         .param(if_match())
-        .json_request::<PatchRequest>(openapi, "A JSON merge patch. A null field clears it")
+        .json_request::<PatchRequest>(
+            openapi,
+            "A JSON merge patch. A null value in `fields` clears an optional key. A null required key or a null `display_name` gets 400. A patch without `display_name` keeps the name.",
+        )
         .json_response_with_schema::<ConnectorInstance>(
             openapi,
             StatusCode::OK,
@@ -268,9 +271,13 @@ async fn update(
     let keys: Vec<String> = patch.fields.keys().cloned().collect();
     let renamed = patch.display_name.is_some();
     let caller = caller(&state, &catalog, store.as_deref(), &ctx)?;
-    let changed = connector_instances::update(&caller, &instance, &revision, patch)
+    let saved = connector_instances::update(&caller, &instance, &revision, patch)
         .await
         .map_err(domain_error)?;
+    let changed = match saved {
+        Update::Written(changed) => changed,
+        Update::Unchanged(current) => return Ok(tagged(StatusCode::OK, current)),
+    };
     audit_instance(
         &state,
         &ctx,
@@ -505,6 +512,13 @@ fn domain_error(error: Error) -> CanonicalError {
         Error::Store(error) => {
             tracing::error!(%error, "Connector Secret store request did not complete.");
             unavailable()
+        }
+        Error::StoreRefused(error) => {
+            tracing::error!(%error, "Connector Secret store refused the request. The service does not retry it.");
+            CanonicalError::internal(
+                "The cluster refused the change. Ask an operator to examine the log of the connectors service.",
+            )
+            .create()
         }
         Error::Ledger(error) => {
             if let Some(refusal) = super::error::quota_refusal("connector instances", &error) {

@@ -288,9 +288,23 @@ impl AlertsConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Host {
+    Standalone,
+    SecondGear,
+}
+
+#[derive(Debug)]
+pub(crate) enum Decision {
+    Off,
+    On(Box<GearConfig>),
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub(crate) struct GearConfig {
+    pub(crate) enabled: bool,
+    pub(crate) route_prefix: String,
     pub(crate) clickhouse_url: String,
     pub(crate) clickhouse_database: String,
     pub(crate) identity_database: String,
@@ -323,6 +337,8 @@ pub(crate) struct GearConfig {
 impl Default for GearConfig {
     fn default() -> Self {
         Self {
+            enabled: true,
+            route_prefix: String::new(),
             clickhouse_url: String::new(),
             clickhouse_database: DEFAULT_CLICKHOUSE_DATABASE.to_owned(),
             identity_database: DEFAULT_IDENTITY_DATABASE.to_owned(),
@@ -383,6 +399,7 @@ pub(crate) struct ServiceCredential<'a> {
 
 #[derive(Debug)]
 pub(crate) struct ValidatedConfig {
+    route_prefix: String,
     clickhouse_url: String,
     clickhouse_database: String,
     identity_database: String,
@@ -410,17 +427,8 @@ pub(crate) struct ValidatedConfig {
 }
 
 impl ValidatedConfig {
-    pub(crate) fn stores_from_app_config(
-        app: &toolkit::bootstrap::AppConfig,
-    ) -> Result<StoreConfig, ConfigLoadError> {
-        let raw = app
-            .gears
-            .get("insight-v3-core")
-            .and_then(|gear| gear.get("config"))
-            .ok_or(ConfigLoadError::MissingSection)?;
-        let config = serde_json::from_value::<GearConfig>(raw.clone())?;
-
-        config.validate_stores().map_err(ConfigLoadError::Invalid)
+    pub(crate) fn route_prefix(&self) -> &str {
+        &self.route_prefix
     }
 
     pub(crate) fn clickhouse_query_client(&self) -> insight_clickhouse::Client {
@@ -522,6 +530,33 @@ impl ValidatedConfig {
 }
 
 impl GearConfig {
+    pub(crate) fn decide(
+        section: Option<&serde_json::Value>,
+        host: Host,
+    ) -> Result<Decision, ConfigLoadError> {
+        let Some(raw) = section else {
+            return match host {
+                Host::Standalone => Err(ConfigLoadError::MissingSection),
+                Host::SecondGear => Ok(Decision::Off),
+            };
+        };
+        let config = serde_json::from_value::<Self>(raw.clone())?;
+        if !config.enabled {
+            return Ok(Decision::Off);
+        }
+        if host == Host::SecondGear && config.route_prefix.is_empty() {
+            return Err(ConfigLoadError::Invalid(ConfigError::RoutePrefixRequired));
+        }
+
+        Ok(Decision::On(Box::new(config)))
+    }
+
+    pub(crate) fn section(app: &toolkit::bootstrap::AppConfig) -> Option<&serde_json::Value> {
+        app.gears
+            .get("insight-v3-core")
+            .and_then(|gear| gear.get("config"))
+    }
+
     fn topology(&self) -> insight_clickhouse::Topology {
         insight_clickhouse::Topology::new(
             self.clickhouse_cluster_mode,
@@ -554,6 +589,7 @@ impl GearConfig {
     }
 
     pub(crate) fn validate(self) -> Result<ValidatedConfig, ConfigError> {
+        validate_route_prefix(&self.route_prefix)?;
         require_non_empty("clickhouse_url", &self.clickhouse_url)?;
         require_non_empty("clickhouse_database", &self.clickhouse_database)?;
         require_non_empty("identity_database", &self.identity_database)?;
@@ -591,6 +627,7 @@ impl GearConfig {
             .map_err(ConfigError::ExternalSources)?;
 
         Ok(ValidatedConfig {
+            route_prefix: self.route_prefix,
             clickhouse_url: self.clickhouse_url,
             clickhouse_database: self.clickhouse_database,
             identity_database: self.identity_database,
@@ -629,6 +666,25 @@ fn validate_datasets_database(datasets: &str, warehouse: &str) -> Result<(), Con
     }
     if datasets == warehouse {
         return Err(ConfigError::DatasetsDatabaseIsTheWarehouse);
+    }
+
+    Ok(())
+}
+
+fn validate_route_prefix(prefix: &str) -> Result<(), ConfigError> {
+    let Some(segment) = prefix.strip_prefix('/') else {
+        return if prefix.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::RoutePrefix)
+        };
+    };
+    let is_segment = !segment.is_empty()
+        && segment.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        });
+    if !is_segment {
+        return Err(ConfigError::RoutePrefix);
     }
 
     Ok(())
@@ -823,6 +879,14 @@ impl Credentials {
 pub(crate) enum ConfigError {
     #[error("gears.insight-v3-core.config.{0} must not be empty")]
     Empty(&'static str),
+    #[error(
+        "gears.insight-v3-core.config.route_prefix must be empty or one path segment such as /v3"
+    )]
+    RoutePrefix,
+    #[error(
+        "gears.insight-v3-core.config.route_prefix must be set when the gear runs beside another gear"
+    )]
+    RoutePrefixRequired,
     #[error(
         "clickhouse_user and clickhouse_password are required. The service writes datasets only as this user"
     )]

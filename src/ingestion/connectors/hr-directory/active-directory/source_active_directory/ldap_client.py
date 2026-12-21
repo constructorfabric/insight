@@ -39,15 +39,14 @@ USER_ATTRIBUTES: list[str] = [
     "sn",  # surname
     "employeeID",
     "department",
-    "title",  # job title
+    "title",
     "userAccountControl",  # bitmask — ACCOUNTDISABLE (0x2) drives enabled/disabled
     "distinguishedName",
-    "manager",  # manager DN (resolved to person downstream, not in v1)
-    "whenCreated",  # Generalized-Time
-    "whenChanged",  # Generalized-Time
+    "manager",
+    "whenCreated",
+    "whenChanged",
 ]
 
-# ACCOUNTDISABLE flag in userAccountControl (Microsoft AD schema).
 _UAC_ACCOUNTDISABLE = 0x2
 
 

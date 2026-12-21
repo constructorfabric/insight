@@ -7,7 +7,6 @@
 -#}
 
 
-{#- The `value_id_type` of a text reference. -#}
 {% macro task_text_ref_type() %}'text_ref'{% endmacro %}
 
 

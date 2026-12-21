@@ -94,8 +94,6 @@ def test_field_absent_from_the_issue_context_produces_no_row(scenario: Scenario)
     assert _shape(scenario.journal(issue="TST-1")) == [(*CREATED_MARKER, [])]
 
 
-# ── the time-tracking estimates: zero is not a value ────────────────────────
-
 REMAINING = "timeestimate"
 REMAINING_FIELD = field(REMAINING, name="Remaining Estimate", schema_type="number")
 
@@ -139,8 +137,6 @@ def test_a_story_point_estimate_of_zero_is_still_a_value(scenario: Scenario) -> 
     assert scenario.states(STORY_POINTS) == [["0"]]
     assert scenario.round_trip_holds()
 
-
-# ── status: a transition out of an empty value ──────────────────────────────
 
 STATUS = "status"
 STATUS_FIELD = field(STATUS, name="Status", schema_type="status")

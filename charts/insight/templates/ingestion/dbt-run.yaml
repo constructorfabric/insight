@@ -7,7 +7,7 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
-  # Loki labels every line of the pods with this tenant (#4392).
+  # Loki labels every line of the pods with this tenant.
   podMetadata:
     labels:
       insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}
@@ -45,10 +45,6 @@ spec:
           # "false" runs incremental.
           - name: dbt_full_refresh
             default: "false"
-          # Operator-pinned values from umbrella chart. Submitter may override
-          # per-call but typically just submits and gets these defaults baked in
-          # at chart-render time. `insight.<dep>.host/port` helpers resolve the
-          # operator-supplied external L2 host/port.
           - name: toolbox_image
             default: {{ required "ingestion.toolboxImage is required when ingestion.templates.enabled=true" .Values.ingestion.toolboxImage | quote }}
           - name: clickhouse_host
@@ -57,11 +53,8 @@ spec:
             default: {{ include "insight.clickhouse.port" . | quote }}
           - name: clickhouse_user
             default: {{ include "insight.clickhouse.syncUser" . | quote }}
-      # 2h. Incremental dbt runs finish in seconds, but full-refresh
-      # (triggered manually or by a future major-bump dispatch per
-      # PR #456 / ADR-0015) can rebuild the entire staging+silver
-      # layer for a connector. 30m caps were observed killing the
-      # job on hubspot full-refresh.
+      # 2h. Incremental dbt runs finish in seconds, but full-refresh can
+      # rebuild the entire staging+silver layer for a connector.
       synchronization:
         mutexes:
           - name: {{ `"ch-{{inputs.parameters.lock_group}}"` }}
@@ -104,7 +97,7 @@ spec:
             value: {{ `"{{inputs.parameters.clickhouse_port}}"` }}
           - name: CLICKHOUSE_USER
             value: {{ include "insight.clickhouse.syncUser" . | quote }}
-          # Warehouse topology from the platform ConfigMap (epic #2010):
+          # Warehouse topology from the platform ConfigMap:
           # the profile's `cluster` key and the dbt project's cluster vars.
           - name: CLICKHOUSE_CLUSTER_MODE
             valueFrom:
@@ -116,13 +109,12 @@ spec:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: CLICKHOUSE_CLUSTER_NAME
-          # Install-wide log level knob from the platform ConfigMap (#3191).
           - name: INSIGHT_LOG_LEVEL
             valueFrom:
               configMapKeyRef:
                 name: {{ .Release.Name }}-platform
                 key: INSIGHT_LOG_LEVEL
-          # The install tenant: every log line of the step names it (#4392).
+          # The install tenant: every log line of the step names it.
           - name: INSIGHT_TENANT_ID
             value: {{ include "insight.tenantId" . | quote }}
         source: |

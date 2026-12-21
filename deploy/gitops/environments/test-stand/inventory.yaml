@@ -1,9 +1,6 @@
-##
-## environments/test-stand/inventory.yaml
-##
 ## The published test stand (insight-test.cfabric.org) — the cluster CI
-## upgrades to the umbrella chart it just published on merge to `main`
-## (constructorfabric/insight#2244), then seeds and smoke-tests.
+## upgrades to the umbrella chart it just published on merge to `main`,
+## then seeds and smoke-tests.
 ##
 ## ─────────────────────────────────────────────────────────────────────────
 ## THIS ENV MANAGES THE UMBRELLA AND NOTHING ELSE
@@ -44,8 +41,6 @@
 ## INFRA.md for what those layers must be, component by component.
 ##
 
-# ─── Cluster targeting ─────────────────────────────────────────────────
-#
 # This name is an ASSERTION, not a lookup: `make`'s `kube-ctx` target
 # refuses to run unless `kubectl config current-context` equals it. That
 # check is the only thing standing between a mistyped KUBECONFIG and an
@@ -78,7 +73,6 @@ kubeContext: insight-test-stand
 # reach by tab-completion or by copying a command meant for another env.
 protected: true
 
-# ─── Namespaces ────────────────────────────────────────────────────────
 namespaces:
   # The umbrella release namespace. The CI ServiceAccount also needs cluster grants for the deploy.
   services: insight
@@ -93,24 +87,13 @@ namespaces:
   # here, the port-forward times out in a few seconds, and the Makefile
   # appends `|| true` — so the deploy-log push is a no-op for this env by
   # construction. Nothing else on the deploy path reads it.
-  #
-  # It is spelled with the default value rather than something invented so
-  # that a reader diffing this file against another env sees "same as
-  # everywhere else, and unused here" instead of wondering what a novel
-  # namespace name means.
   infra: insight-infra
 
-# ─── L3 helm release ───────────────────────────────────────────────────
 # Must match the release already installed in `insight`. The chart hard-codes
 # `insight-`-prefixed in-cluster DNS in several places (the keycloakConfig
 # URL below among them), so this is not freely renameable.
 release: insight
 
-# ─── Deploy shape ──────────────────────────────────────────────────────
-#
-# What makes `make deploy ENV=test-stand` represent THIS stand rather than a
-# sandbox. Each key below existed as a reason not to use the official target;
-# declaring them is what lets CI and an operator run the same command.
 deploy:
   # NO `--rollback-on-failure`, and this is a property of a disposable stand rather than a
   # preference. `--rollback-on-failure` rolls a failed upgrade back to the previous
@@ -121,7 +104,7 @@ deploy:
   # Recovery here is the next merge, or wiping the stand and installing the
   # current chart onto it. Never a rollback, and never a downgrade: reinstalling
   # an older chart over a newer one leaves live objects in the old chart's shape
-  # that the next upgrade cannot patch, which has wedged this stand once already.
+  # that the next upgrade cannot patch.
   #
   # Consequence handled in the Makefile, not here: with atomic off, a FAILED
   # FIRST install leaves a release with no deployed revision, which helm then
@@ -130,8 +113,6 @@ deploy:
   atomic: false
   wait: legacy
 
-# ─── Where the OIDC client secret is read from at deploy time ──────────
-#
 # The values file leaves `authenticator.oidc.clientSecret` empty because this
 # repository is public. The deploy reads it out of the cluster instead, from
 # the Secret named here, and passes it to helm — so there is exactly ONE copy
@@ -147,8 +128,6 @@ oidcClientSecret:
   secret: insight-oidc
   key: client-secret
 
-# ─── L0 — cluster prereqs (drives `make bootstrap`) ────────────────────
-#
 # ALL FALSE. `make bootstrap ENV=test-stand` is a no-op that prints four
 # skip lines, and that is the intended behaviour — running any of these
 # against this stand would install a second, competing copy of something
@@ -168,8 +147,6 @@ bootstrap:
   certManager: false
   sealedSecrets: false
 
-# ─── L2 — shared infra (drives `make system`) ──────────────────────────
-#
 # ALL FALSE, for the same reason: every one of these is already running,
 # installed by the deployment repo, and in a different shape than
 # `make system-<svc>` would produce. `make system-clickhouse` would
@@ -199,8 +176,6 @@ system:
   alloyMetrics: false
   grafana: false
 
-# ─── Secrets (drives `make seal`) ──────────────────────────────────────
-#
 # NOTHING IS SEALED FOR THIS ENV, and nothing may become sealed without a
 # deliberate decision, because every Secret this release consumes already
 # exists in the cluster with generate-once semantics:

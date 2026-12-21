@@ -1,10 +1,3 @@
--- Bronze → Silver step 1: Claude Team per-user per-day CC usage → class_ai_dev_usage
---
--- Source: bronze_claude_team.claude_team_code_metrics — daily aggregate stream
--- pulled via the customer-deployed claude-team-proxy from the claude.ai
--- web API (/api/organizations/{org_id}/claude_code/metrics). One row per
--- (email, metric_date) — metrics already aggregated to daily grain by the API.
---
 -- Filters:
 --   any activity counter > 0      — the class contract admits a person-day row
 --                                   only for real activity
@@ -27,13 +20,10 @@
 --   Enterprise `code_lines_added`. Total keystrokes not available → NULL.
 --
 -- cost_cents: `total_cost` (decimal-as-string, e.g. "1.23") cast to cents.
---   Claude Team is the first per-user-per-day cost source in Silver; all
---   other sources expose cost at org/workspace grain only.
 --
 -- prs_with_cc_count / prs_total_count: Anthropic GitHub-app attribution.
 --   Populated only on tenants with the app connected; zero on orgs without it.
---   ⚠️ prs_total_count may be a period-aggregate (cumulative), not daily —
---   verify against a tenant with a connected GitHub app.
+--   ⚠️ prs_total_count may be a period-aggregate (cumulative), not daily.
 {{ config(
     materialized='incremental',
     incremental_strategy='append',
@@ -46,7 +36,7 @@
     tags=['claude-team', 'silver:class_ai_dev_usage']
 ) }}
 
--- Completeness gate (#3172). The per-user endpoint pages an offset window over
+-- Completeness gate. The per-user endpoint pages an offset window over
 -- sort_by=total_lines_accepted, and everyone with no accepted lines ties on it,
 -- so a person can sit past the page boundary in one request and before it in
 -- the next — returned by neither, while every request succeeds. A read that
@@ -141,7 +131,6 @@ admitted_reads AS (
 SELECT
     {{ bronze_tenant() }}                               AS insight_tenant_id,
     insight_source_id,
-    -- Unique key: tenant-source-email-day (mirrors claude_admin pattern)
     CAST(concat(
         insight_tenant_id, '-',
         coalesce(insight_source_id, ''), '-',
@@ -157,7 +146,7 @@ SELECT
     toUInt32(coalesce(total_sessions, 0))               AS session_count,
     toUInt32OrNull(toString(total_sessions))            AS conversation_count,
     toUInt32(coalesce(total_lines_accepted, 0))         AS lines_added,
-    -- NULL per NULL-policy (PR #553): Claude Team does not expose AI-removed
+    -- NULL: Claude Team does not expose AI-removed
     -- lines — structural absence, not zero.
     CAST(NULL AS Nullable(UInt32))                      AS lines_removed,
     -- Total keystrokes (AI + manual) not available from the web API.
@@ -178,13 +167,9 @@ SELECT
     -- pull_requests_count = Enterprise-specific (code_pull_request_count).
     -- Claude Team PR counts go into the dedicated prs_total_count column.
     CAST(NULL AS Nullable(UInt32))                      AS pull_requests_count,
-    -- New Silver columns for Claude Team PR attribution (PR #553):
     toUInt32OrNull(toString(prs_with_cc))               AS prs_with_cc_count,
     toUInt32OrNull(toString(total_prs))                 AS prs_total_count,
     CAST(NULL AS Nullable(String))                      AS tool_action_breakdown_json,
-    -- source='claude_team': connector identifier per the coverage matrix
-    -- (PR #553). Transport is Playwright-based but the discriminator follows
-    -- the connector name, not the transport.
     'claude_team'                                       AS source,
     data_source,
     CAST(_airbyte_extracted_at AS Nullable(DateTime64(3))) AS collected_at,

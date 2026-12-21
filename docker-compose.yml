@@ -1,36 +1,13 @@
-# Insight platform — local docker-compose dev stack.
-#
-# This is the default path for working on Insight on a developer laptop.
-# For the Kubernetes path (Airbyte / Argo Workflows, real cluster shape)
-# see CONTRIBUTING.md and deploy/gitops/.
-#
-# Quick start:
-#   cp .env.compose.example .env.compose
-#   ./dev-compose.sh up
-#
-# Everything is driven by .env.compose. Read .env.compose.example for the
-# full settings contract.
-#
-# Layout:
-#   * infra services  : mariadb, clickhouse, redis, redpanda
-#   * backend         : api-gateway, analytics, identity-resolution
-#   * frontend        : ONE of insight-front-{dev,built,ghcr}, selected by
-#                       FRONTEND_MODE (profile-gated)
-#   * builders        : build-rust, build-frontend
-#                       (profile=build — invoked by dev-compose.sh build)
-#
 # Auto-reload: every backend container runs the shared docker-entrypoint.sh
 # which honours ENABLE_AUTO_RELOAD=true to wrap the binary in `watchexec`.
 # When unset, runs the bare command (matching prod). NEVER set this in k8s.
 
 name: ${COMPOSE_PROJECT_NAME:-insight}
 
-# ─── Networks ─────────────────────────────────────────────────────────
 networks:
   insight:
     name: ${COMPOSE_PROJECT_NAME:-insight}
 
-# ─── Volumes (data + build artefacts) ─────────────────────────────────
 volumes:
   mariadb-data: {}
   clickhouse-data: {}
@@ -46,12 +23,10 @@ volumes:
   # bind-mount of source doesn't clobber it and Mac perf stays sane.
   frontend-node-modules: {}
 
-# ─── x-anchors (DRY shared blocks) ────────────────────────────────────
 x-restart-policy: &restart-policy
   # NO k8s-style auto-restart. Compose recreates on `up` but won't restart
-  # crashed processes on its own — keeping behaviour explicit per
-  # requirement #8. ENABLE_AUTO_RELOAD is the ONLY restart switch and it
-  # is gated by an explicit env var.
+  # crashed processes on its own. ENABLE_AUTO_RELOAD is the ONLY restart switch
+  # and it is gated by an explicit env var.
   restart: "no"
 
 x-backend-env: &backend-env
@@ -69,10 +44,7 @@ x-backend-common: &backend-common
   init: true
   networks: [insight]
 
-# ─── Services ─────────────────────────────────────────────────────────
 services:
-
-  # ── Infra ─────────────────────────────────────────────────────────────
 
   mariadb:
     !!merge <<: *restart-policy
@@ -132,7 +104,7 @@ services:
       - clickhouse-logs:/var/log/clickhouse-server
       - ./deploy/compose/clickhouse-init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
       # presentation_ro role + grant-less `presentation` user, so analytics can
-      # connect read-only on first `up` (#1964). Role file is the canonical one.
+      # connect read-only on first `up`. Role file is the canonical one.
       - ./src/ingestion/scripts/bootstrap-db/presentation-role.sql:/docker-entrypoint-initdb.d/01-presentation-role.sql:ro
       - ./deploy/compose/presentation-user.sql:/docker-entrypoint-initdb.d/02-presentation-user.sql:ro
       # insight_v3_ro's grants. 00-init.sql creates the role and its user; this
@@ -202,18 +174,9 @@ services:
       timeout: 5s
       retries: 30
 
-  # ── Backend services ──────────────────────────────────────────────────
-  #
-  # All use the EXISTING service Dockerfiles (modified to bundle
-  # docker-entrypoint.sh + watchexec). For ghcr mode, set
-  # ANALYTICS_IMAGE / IDENTITY_RESOLUTION_IMAGE to a registry
+  # For ghcr mode, set ANALYTICS_IMAGE / IDENTITY_RESOLUTION_IMAGE to a registry
   # ref in .env.compose — the dev-compose.sh up script generates an
   # override that drops `build:` and the bind-mount for affected services.
-
-  # (The legacy Rust api-gateway is gone — the nginx `gateway` below is the sole
-  # :8080 entry, doing full auth via the authenticator, NGINX_BFF #1583 step 09.)
-  # Auth runs via Keycloak (real login form + generated realm): full cookie/BFF
-  # auth, the authenticator does the OIDC flow.
 
   # analytics owns the `analytics` schema but the server never migrates it — it
   # validates that the schema carries its embedded migration set and refuses to
@@ -274,7 +237,7 @@ services:
       APP__gears__analytics__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/analytics"
       APP__gears__analytics__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
       APP__gears__analytics__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
-      # Read-only query-path identity (#1964): the grant-less `presentation` user
+      # Read-only query-path identity: the grant-less `presentation` user
       # (provisioned at CH init below), not the admin.
       APP__gears__analytics__config__clickhouse_user: "presentation"
       APP__gears__analytics__config__clickhouse_password: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
@@ -317,7 +280,6 @@ services:
       # Full-auth plugin config (issuer + CA) — bind-mounted over the committed
       # placeholder config so analytics verifies real gateway JWTs in dev.
       - ./deploy/compose/analytics-fullauth.yaml:/app/config/insight.yaml:ro
-      # Self-signed CA for the authn-tls discovery front.
       - ./deploy/compose/authn-tls-certs:/certs:ro
     command:
       - "/app/analytics" # <watched path>
@@ -329,8 +291,6 @@ services:
     ports:
       - "${ANALYTICS_PORT:-8081}:8081"
 
-  # ── Identity Resolution (Rust identity service, epic #1602) ────────────
-  #
   # Owns the MariaDB `identity` database (schema applied by the Rust
   # migrator). Internal port 8082; consumers call `identity-resolution:8082`.
   # One-shot schema migration (mirrors the k8s migrate initContainer):
@@ -420,7 +380,6 @@ services:
       # Full-auth plugin config (issuer + CA) — bind-mounted over the committed
       # placeholder config so the service verifies real gateway JWTs in dev.
       - ./deploy/compose/identity-resolution-fullauth.yaml:/app/config/insight.yaml:ro
-      # Self-signed CA for the authn-tls discovery front.
       - ./deploy/compose/authn-tls-certs:/certs:ro
     command:
       - "/app/identity-resolution" # <watched path>
@@ -431,8 +390,6 @@ services:
     ports:
       - "${IDENTITY_RESOLUTION_PORT:-8086}:8082"
 
-  # ── Insight v3 Core (raw-data ingest + definitions) ────────────────────
-  #
   # Owns the ClickHouse `raw_data` table plus the metrics/widgets/dashboards
   # definition tables. The server never migrates them itself — compose must
   # run `migrate` first, exactly like analytics/identity-resolution above.
@@ -612,18 +569,14 @@ services:
       - "/app/config/insight.yaml"
       - "migrate"
 
-  # ── Authenticator (OIDC login + sessions + cookie-to-JWT exchange) ─────
-  #
-  # The BFF / token-handler service (nginx+auth step 04). Runs the OIDC
-  # code+PKCE login against Keycloak, keeps opaque sessions in Redis, and mints
-  # the linked ES256 gateway JWT served at /internal/authz. signing_keys_path
-  # points at a bind-mounted dev key that dev-compose.sh generates on `up`
-  # (deploy/compose/authenticator-dev-keys, gitignored — never baked into an
-  # image); prod mounts a K8s Secret. Login requires the person to exist in
-  # Identity (seed the DB with
-  # ./dev-compose.sh seed identity — realm users resolve to seeded
-  # persons); an unknown person is denied (403). First-admin bootstrap / RBAC are
-  # out of scope (a separate universe-admin initiative).
+  # The BFF / token-handler service. Runs the OIDC code+PKCE login against
+  # Keycloak, keeps opaque sessions in Redis, and mints the linked ES256 gateway
+  # JWT served at /internal/authz. signing_keys_path points at a bind-mounted dev
+  # key that dev-compose.sh generates on `up` (deploy/compose/authenticator-dev-keys,
+  # gitignored — never baked into an image); prod mounts a K8s Secret. Login
+  # requires the person to exist in Identity (seed the DB with
+  # ./dev-compose.sh seed identity — realm users resolve to seeded persons); an
+  # unknown person is denied (403).
   authenticator:
     !!merge <<: *backend-common
     image: ${AUTHENTICATOR_IMAGE:-insight-authenticator:dev}
@@ -669,7 +622,7 @@ services:
       APP__gears__authenticator__config__mcp_oauth__allow_insecure_private_network: "true"
       # `POST /auth/token-login` for the UI smoke on a stand with no password form.
       APP__gears__authenticator__config__token_login_enabled: "${AUTHENTICATOR_TOKEN_LOGIN_ENABLED:-false}"
-      # Audit events to the platform topic (step 10.8). Delivery failures are
+      # Audit events to the platform topic. Delivery failures are
       # dropped + counted, so a stack without Redpanda still works.
       APP__gears__authenticator__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
     volumes:
@@ -684,7 +637,6 @@ services:
       # placeholder config so the `.authenticated()` admin surface verifies real
       # gateway JWTs in dev (the authenticator trusts its own tokens).
       - ./deploy/compose/authenticator-fullauth.yaml:/app/config/insight.yaml:ro
-      # Self-signed CA for the authn-tls discovery front.
       - ./deploy/compose/authn-tls-certs:/certs:ro
       # dev signing key (current.pem) + dev service-token pubkey, both generated
       # by dev-compose.sh into this gitignored dir and mounted at signing_keys_path.
@@ -700,12 +652,9 @@ services:
       - "${AUTHENTICATOR_PORT:-8083}:8083"
       - "${AUTHENTICATOR_TOKEN_PORT:-8093}:8093"
 
-  # ── Keycloak (dev/e2e realm-import IdP) ────────────────────────────────
-  #
   # Single container, embedded H2, imports the roster-generated realm at
   # deploy/compose/keycloak/realm-insight.generated.json (produced by
-  # insight_seed.keycloak_realm, gitignored). Gated behind
-  # --profile auth-keycloak.
+  # insight_seed.keycloak_realm, gitignored).
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.3
     container_name: ${COMPOSE_PROJECT_NAME:-insight}-keycloak
@@ -742,8 +691,6 @@ services:
     networks: [insight]
     profiles: ["auth-keycloak"]
 
-  # ── Gateway (OpenResty edge) ───────────────────────────────────────────
-  #
   # Compiles the mounted routes.yaml (same file the chart ships) into nginx.conf
   # at startup; deployment settings come from the environment below.
   #
@@ -766,7 +713,7 @@ services:
   # to the authenticator, JWT injection, routing to analytics/identity + the SPA.
   # `/` -> insight-front resolves lazily (nginx resolver), so the gateway starts
   # even when no frontend profile is up — the /auth + /api surfaces (drivable by
-  # curl) work regardless. (#1583 step 09 removes the legacy api-gateway.)
+  # curl) work regardless.
   gateway:
     !!merge <<: *backend-common
     image: ${GATEWAY_IMAGE:-insight-gateway:dev}
@@ -796,8 +743,6 @@ services:
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
 
-  # ── Frontend (one variant active per FRONTEND_MODE) ────────────────────
-  #
   # The dev-compose.sh up script translates FRONTEND_MODE=dev|built|ghcr
   # into the matching --profile flag.
 
@@ -884,8 +829,6 @@ services:
       # privileged port. The host side stays 3000 either way.
       - "${FRONTEND_PORT:-3000}:${FRONTEND_INTERNAL_PORT:-8080}"
 
-  # ── Builders (profile=build) ───────────────────────────────────────────
-  #
   # These run to completion and exit. Invoked by dev-compose.sh build, not
   # by `up`. They produce Linux artefacts on whatever host (Mac/Win/Linux)
   # so the runtime containers can bind-mount them.
@@ -943,8 +886,6 @@ services:
       - "-c"
       - "corepack enable && pnpm install --frozen-lockfile && pnpm build"
 
-  # ── Sample-data seeder (profile=seed) ──────────────────────────────────
-  #
   # Invoked via ./dev-compose.sh seed which passes positional args
   # (identity | silver | all) through to seed.py.
   seed-sample:
@@ -971,7 +912,6 @@ services:
       clickhouse: {condition: service_healthy, required: false}
       identity-resolution: {condition: service_started}
     environment:
-      # Identity / persons anchor
       DEV_USER_EMAIL: "${DEV_USER_EMAIL:-}"
       TENANT_DEFAULT_ID: "${TENANT_DEFAULT_ID:-00000000-df51-5b42-9538-d2b56b7ee953}"
       # INVARIANT: equals the source_type of the authenticator idp.local_login entries above.
@@ -1004,7 +944,7 @@ services:
       CLICKHOUSE_USER: "${CLICKHOUSE_USER:-insight}"
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-insight-local}"
       CLICKHOUSE_DATABASE: "${CLICKHOUSE_DATABASE:-insight}"
-      # Grant-less `presentation` user's password (#1964), provisioned on seed.
+      # Grant-less `presentation` user's password, provisioned on seed.
       CLICKHOUSE_PRESENTATION_PASSWORD: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
       CLICKHOUSE_CONNECTORS_PASSWORD: "${CLICKHOUSE_CONNECTORS_PASSWORD:-connectors-local}"
       CLICKHOUSE_V3_PASSWORD: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"

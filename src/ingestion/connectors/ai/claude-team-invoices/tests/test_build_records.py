@@ -96,7 +96,6 @@ def test_the_invoice_money_sits_on_the_invoice_row_alone() -> None:
     assert own["invoice_num_seats"] == 3
     assert [r["invoice_total_excluding_tax"] for r in lines] == [None, None]
     assert [r["invoice_num_seats"] for r in lines] == [None, None]
-    # What a line needs to place itself does ride along on it.
     assert all(r["invoice_created_ts"] == 1756771200 for r in [own, *lines])
 
 
@@ -322,7 +321,6 @@ def test_two_gaps_of_one_batch_stay_two_rows() -> None:
     def lines_fail(acct, token):
         raise RuntimeError("a hop answered badly")
 
-    # Distinct invoices carry distinct identities, which is what separates them.
     same_second = [
         invoice(url=_hosted("entONE")[0], payment_intent=None, total=3300),
         invoice(url=_hosted("entTWO")[0], payment_intent=None, total=4400),

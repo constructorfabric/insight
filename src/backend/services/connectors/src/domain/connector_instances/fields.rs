@@ -115,6 +115,12 @@ impl SecretData {
     }
 }
 
+impl PartialEq<SecretData> for StoredData {
+    fn eq(&self, other: &SecretData) -> bool {
+        self.0 == other.0
+    }
+}
+
 impl StoredData {
     pub(crate) fn new(data: BTreeMap<String, Vec<u8>>) -> Self {
         Self(data)

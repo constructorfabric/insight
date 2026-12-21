@@ -127,9 +127,9 @@ Before the first send, the producer tries to create the topic with one partition
 | Umbrella value | Default | Service config | Meaning |
 |---|---|---|---|
 | `redpanda.brokers` | (required) | `audit.brokers` | The Redpanda bootstrap servers. Each emitter gets the same value. |
-| `audit.topicRetentionMs` | `86400000` (1 day) | `audit.retention_ms` | `retention.ms` of a new topic. `0` keeps the cluster default. |
+| `audit.topicRetentionMs` | `604800000` (7 days) | `audit.retention_ms` | `retention.ms` of a new topic. `0` keeps the cluster default. |
 | `audit.topicReplicationFactor` | `1` | `audit.replication_factor` | The replication factor of a new topic. Must be 1 or more. |
 
-The one-day retention limits the disk use while no consumer reads the topic. Events older than that are lost.
+Until an audit store exists, the topic is the only copy of the events. Keep each event for 7 days or more. Events older than the retention are lost. The default replication factor is 1, because an install with one broker cannot make more copies. On a cluster with three brokers or more, set `audit.topicReplicationFactor` to 3.
 
 A change to these values does not alter a topic that exists. To change the retention of an existing topic, run `rpk topic alter-config insight.audit.events --set retention.ms=<ms>`. To change the replication factor of an existing topic, recreate the topic.

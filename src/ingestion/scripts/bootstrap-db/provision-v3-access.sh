@@ -3,7 +3,7 @@
 # (v3-role.sql) + the grant-less `insight_v3_reader` user that carries it.
 # Called by create-databases.sh, and only where insight-v3-core is deployed —
 # the role reads every table, so an installation without the assistant gets
-# neither (#3558). Idempotent.
+# neither. Idempotent.
 # Guarded: skips (non-fatal) without access_management or without a password.
 # Env: CLICKHOUSE_{URL,USER,PASSWORD} (admin), CLICKHOUSE_V3_READER_{USER,PASSWORD}.
 set -euo pipefail

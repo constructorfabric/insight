@@ -80,7 +80,6 @@ fi
 
 MAJOR="${BASH_REMATCH[1]}"
 MINOR="${BASH_REMATCH[2]}"
-# PATCH unused — strict-semver minor bump always resets it to 0.
 NEW_VERSION="${MAJOR}.$((MINOR + 1)).0"
 
 if [[ "${PRINT_ONLY}" == "false" ]]; then

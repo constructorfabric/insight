@@ -1,19 +1,5 @@
 name: cursor
 title: "Cursor"
-# 2.1.0: emits the new class-contract column seat_status, constant NULL — this
-#   source reports a per-day active flag, not a seat lifecycle state. MINOR per
-#   ADR-0015: a full refresh would reproduce the same NULLs.
-# 2.2.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 2.3.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
-# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog.
-# 2.4.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
 version: "2.4.0"
 schedule: 0 2 * * *
 dbt_select: tag:cursor+

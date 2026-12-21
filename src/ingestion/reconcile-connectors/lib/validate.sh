@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# valsec_* — connector secret validation (sourceable; NO top-level CLI)
 # NOTE: this file is sourced; no top-level `set -euo pipefail`.
 
 VALSEC_SCRIPT_DIR="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )"

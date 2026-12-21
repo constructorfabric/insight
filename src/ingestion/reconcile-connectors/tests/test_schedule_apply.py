@@ -19,7 +19,7 @@ from schedule_database import connect
 from test_connector_schedule_client import ENV, TENANT
 from test_cronworkflow_error_logging import run_caller
 from test_render_cronworkflow import _render
-from test_schedule_account import NEIGHBOUR, create_schedule_schema
+from test_schedule_account import LOCK_WAIT_ENV, LOCK_WAIT_SECS, NEIGHBOUR, create_schedule_schema
 
 
 @pytest.fixture(autouse=True)
@@ -176,7 +176,7 @@ def test_release_failure_keeps_the_successful_apply_answer(
 @pytest.mark.parametrize("mode", ["locked", "changed", "clear", "unreachable"])
 def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: str) -> None:
     database_name = "schedule_test_" + secrets.token_hex(6)
-    env = {**os.environ, "CONNECTOR_SCHEDULES_DB_NAME": database_name}
+    env = {**os.environ, **LOCK_WAIT_ENV, "CONNECTOR_SCHEDULES_DB_NAME": database_name}
     output = tmp_path / "applied.yaml"
     binaries = tmp_path / "bin"
     binaries.mkdir()
@@ -207,7 +207,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
             assignments = "\n".join(
                 f"export {name}={shlex.quote(value)}"
                 for name, value in env.items()
-                if name.startswith("CONNECTOR_SCHEDULES_DB_")
+                if name.startswith("CONNECTOR_SCHEDULES_DB_") or name in LOCK_WAIT_ENV
             )
             overrides = f"""
             {assignments}
@@ -221,7 +221,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
             if mode == "locked":
                 started = time.monotonic()
                 result = run_caller("reconcile", tmp_path, overrides)
-                assert time.monotonic() - started >= 60
+                assert time.monotonic() - started >= LOCK_WAIT_SECS
                 assert result.returncode == 1, result.stdout + result.stderr
                 assert "schedule instance lock is busy" in result.stdout
                 assert not output.exists()

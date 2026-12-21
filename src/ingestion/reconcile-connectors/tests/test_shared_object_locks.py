@@ -4,8 +4,10 @@ The tick and a run for one instance, or two runs for one instance each, can
 reach a find-then-create step together. Each run takes the lock of the object
 before it looks for it, so the second run finds what the first one created.
 
-The lease is a fake with the protocol of `schedule_lock.py hold`: a directory
-per lock key stands for `GET_LOCK`.
+The lease is a fake with the protocol of `schedule_lock.py hold`: a file per
+lock key, created with O_EXCL through a noclobber redirection, stands for
+`GET_LOCK`. Do not use `mkdir` for it. The uutils `mkdir` of Ubuntu 26.04 can
+exit 0 for two processes that create one directory at the same time.
 
 Run: pytest src/ingestion/reconcile-connectors/tests
 """
@@ -27,11 +29,11 @@ export CONNECTOR_SCHEDULES_DB_NAME=example
 python3() {
   if [[ "$1" == */schedule_lock.py && "$2" == hold ]]; then
     local lock="$LOCKS/$(printf '%s' "${*:3}" | tr ' /' '__')"
-    until mkdir "$lock" 2>/dev/null; do sleep 0.1; done
+    until (set -o noclobber; : >"$lock") 2>/dev/null; do sleep 0.1; done
     printf 'HOLD %s\\n' "${*:3}" >> "$CALLS"
     printf 'held 1\\n'
     cat >/dev/null
-    rmdir "$lock"
+    rm "$lock"
     return 0
   fi
   command python3 "$@"
@@ -61,7 +63,7 @@ run() {
     reconcile_migrate_definition_kind alpha def-old example.registry/source-alpha:1.0.0
     reconcile_find_custom_definition_id example-workspace alpha > "$1"
   else
-    sleep 0.3
+    for _ in {1..200}; do [[ "$(<"$STORE")" == "[]" ]] && break; sleep 0.05; done
     reconcile_definitions example-workspace alpha 1.0.0 cdk "$STORE" example.registry/source-alpha:1.0.0 > "$1"
   fi
 }

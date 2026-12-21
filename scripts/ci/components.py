@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Repo root: this file is <repo>/scripts/ci/components.py, so root is three up.
 ROOT = Path(__file__).parent.parent.parent.absolute()
 
 # Base branch for the diff-cover patch gate and the changed-component matrix.
@@ -111,10 +110,11 @@ COMPONENTS = [
         # their OWN components with their own coverage jobs — counting them here
         # would let this service's report drag their number down to whatever this
         # service happens to exercise. Scope the report to this service's code.
-        "cover_ignore_regex": "src/backend/libs/",
+        # insight-v3-core is linked as a second gear and reports in its own job.
+        "cover_ignore_regex": "src/backend/(libs|services/insight-v3-core)/",
         "paths": ["src/backend/services/analytics", "docs/components/backend/analytics/openapi.json"],
         "drift_test": True,
-        "triggered_by": ["insight-migration"],
+        "triggered_by": ["insight-migration", "insight-v3-core"],
     },
     # cover=False: readiness and real ClickHouse migration/insert behavior are
     # exercised by the live shell test below rather than llvm-cov. Formatting,
@@ -226,8 +226,7 @@ COMPONENTS = [
     # feed `cargo llvm-cov` (that instruments the test binary, not a spawned
     # server). Only the pure-logic unit tests (cookie/jwt/cache-control/config)
     # would count, gating the crate far below the 80% line. Tests + lint still
-    # run and gate the pipeline. Re-enable coverage when in-process integration
-    # tests (axum router + a testcontainer Redis) land.
+    # run and gate the pipeline.
     {
         "name": "authenticator",
         "lang": "rust",
@@ -254,7 +253,13 @@ COMPONENTS = [
         "cover": False,
         "paths": ["src/backend/libs/authenticator-sdk"],
     },
-    # Python CDK connectors
+    {
+        "name": "sonarqube",
+        "lang": "python",
+        "root": "src/ingestion/connectors/quality/sonarqube",
+        "cov_package": "source_sonarqube",
+        "paths": ["src/ingestion/connectors/quality/sonarqube"],
+    },
     {
         "name": "hubspot",
         "lang": "python",
@@ -306,7 +311,7 @@ COMPONENTS = [
         "paths": ["src/ingestion/scripts"],
     },
     # Mock-server test rig for NOCODE connectors (feature-connector-mock-tests),
-    # split into two CI jobs for clean results (review ask): the harness's own
+    # split into two CI jobs: the harness's own
     # unit tests (meta/) and the per-connector mock suites. Both measure the
     # connector_tests package; the harness component owns its paths, so at the
     # gate both jobs' Cobertura reports merge into connector-tests-harness
