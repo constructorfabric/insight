@@ -1077,6 +1077,39 @@ async fn a_failed_run_submit_still_saves_the_instance_as_pending() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_failed_delete_of_the_older_runs_still_submits_the_run_and_answers_pending() -> R {
+    for refused in ["list", "delete"] {
+        let harness = Harness::start(ADMIN_ROLE).await?;
+        let (_, headers, _) = harness.create(TENANT_A, github(None)).await?;
+        let revision = etag(&headers)?;
+        let stub = &harness.stub;
+        match refused {
+            "list" => stub.refuse_workflow_lists(429, "TooManyRequests").await,
+            _ => stub.refuse_workflow_deletes(403, "Forbidden").await,
+        }
+
+        let (status, _, changed) = harness
+            .call(
+                TENANT_A,
+                Method::PATCH,
+                "/v1/connectors/github/github-example-org",
+                &[("If-Match", &revision)],
+                Some(json!({"display_name": "Renamed"})),
+            )
+            .await?;
+
+        assert_eq!(status, StatusCode::OK, "refused {refused}: {changed}");
+        assert_eq!(changed["state"], "pending", "refused {refused}");
+        assert_eq!(
+            stub.submitted().await.len(),
+            2,
+            "refused {refused}: the change still submits its run"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn a_write_that_kubernetes_refuses_answers_500_and_logs_its_status() -> R {
     let runtime = tokio::runtime::Builder::new_current_thread()

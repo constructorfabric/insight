@@ -27,6 +27,8 @@ struct StubState {
     submitted: Vec<Value>,
     refuse_workflows: bool,
     expire_workflows_on_delete: bool,
+    refuse_workflow_lists: Option<(u16, &'static str)>,
+    refuse_workflow_deletes: Option<(u16, &'static str)>,
     refuse_secret_writes: Option<(u16, &'static str)>,
     ignore_label_selector: bool,
     endless_pages: Option<Duration>,
@@ -136,6 +138,14 @@ impl InstanceStub {
 
     pub(crate) async fn expire_workflows_on_delete(&self) {
         self.state.lock().await.expire_workflows_on_delete = true;
+    }
+
+    pub(crate) async fn refuse_workflow_lists(&self, code: u16, reason: &'static str) {
+        self.state.lock().await.refuse_workflow_lists = Some((code, reason));
+    }
+
+    pub(crate) async fn refuse_workflow_deletes(&self, code: u16, reason: &'static str) {
+        self.state.lock().await.refuse_workflow_deletes = Some((code, reason));
     }
 
     pub(crate) async fn refuse_workflows(&self) {
@@ -327,9 +337,12 @@ async fn submit(
 async fn list_workflows(
     State(state): State<Arc<Mutex<StubState>>>,
     Query(query): Query<ListQuery>,
-) -> Json<Value> {
+) -> Response {
     let selector = query.label_selector.unwrap_or_default();
     let state = state.lock().await;
+    if let Some((code, reason)) = state.refuse_workflow_lists {
+        return status(code, reason);
+    }
     let items: Vec<&Value> = state
         .workflows
         .iter()
@@ -338,7 +351,7 @@ async fn list_workflows(
     let list = json!({
         "apiVersion": "argoproj.io/v1alpha1", "kind": "WorkflowList", "metadata": {}, "items": items
     });
-    Json(list)
+    Json(list).into_response()
 }
 
 async fn delete_workflow(
@@ -346,6 +359,9 @@ async fn delete_workflow(
     Path(name): Path<String>,
 ) -> Response {
     let mut state = state.lock().await;
+    if let Some((code, reason)) = state.refuse_workflow_deletes {
+        return status(code, reason);
+    }
     let Some(at) = state
         .workflows
         .iter()

@@ -16,6 +16,7 @@ const KEY: &str = "9df6d4da4e9c9141d4f6";
 const EARLIER_RUN: &str = "reconcile-9df6d4da4e9c9141d4f6-0001";
 const OTHER_INSTANCE_RUN: &str = "reconcile-65ee9a4c1f7da8867754-0001";
 const OTHER_TENANT_RUN: &str = "reconcile-52092c0fe88e67cf1fe4-0001";
+const NEWER_RUN: &str = "reconcile-9df6d4da4e9c9141d4f6-ffffffffffffffffffffffffffffffff";
 
 #[tokio::test]
 async fn a_write_submits_the_reconcile_run_of_its_instance() -> R {
@@ -108,10 +109,14 @@ async fn a_write_deletes_the_earlier_runs_of_its_instance_and_no_other_workflow(
         run(EARLIER_RUN, TENANT, "main"),
         run(&format!("reconcile-{KEY}-0002"), TENANT, "main"),
     ];
+    let mut other_component = run(&format!("reconcile-{KEY}-0004"), TENANT, "main");
+    other_component["metadata"]["labels"]["app.kubernetes.io/component"] = json!("example-other");
     let kept = [
         run(OTHER_INSTANCE_RUN, TENANT, "second"),
         run(OTHER_TENANT_RUN, OTHER_TENANT, "main"),
         run("example-manual-0001", TENANT, "main"),
+        run(&format!("reconcile-{KEY}-0003"), OTHER_TENANT, "main"),
+        other_component,
         json!({
             "apiVersion": "argoproj.io/v1alpha1",
             "kind": "Workflow",
@@ -132,6 +137,20 @@ async fn a_write_deletes_the_earlier_runs_of_its_instance_and_no_other_workflow(
     let (submitted, remaining) = workflows.split_last().ok_or("no Workflow")?;
     assert_eq!(remaining, kept);
     assert_eq!(submitted["metadata"]["name"], name.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_keeps_a_run_of_its_instance_named_after_its_own_run() -> R {
+    let stub = InstanceStub::start().await?;
+    let tenant = Tenant::parse_label(TENANT).ok_or("tenant")?;
+    let instance = Instance::parse("jira", "main")?;
+    stub.put_workflow(run(EARLIER_RUN, TENANT, "main")).await;
+    stub.put_workflow(run(NEWER_RUN, TENANT, "main")).await;
+
+    let name = start(&stub.cluster(), &Semaphore::new(1), tenant, &instance).await?;
+
+    assert_eq!(names(&stub).await, vec![NEWER_RUN.to_owned(), name]);
     Ok(())
 }
 
