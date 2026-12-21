@@ -1572,6 +1572,17 @@ async fn a_change_that_changes_nothing_writes_runs_and_audits_nothing() -> R {
         assert_eq!(etag(&headers)?, revision, "{patch}");
     }
 
+    let (stale, _, body) = harness
+        .call(
+            TENANT_A,
+            Method::PATCH,
+            url,
+            &[("If-Match", "\"999\"")],
+            Some(json!({})),
+        )
+        .await?;
+    assert_eq!(stale, StatusCode::PRECONDITION_FAILED, "{body}");
+
     assert_eq!(
         harness.stub.secrets().await,
         stored_before,
