@@ -1275,6 +1275,7 @@
       "bundled_connectors": [],
       "fields": [
         {
+          "credential_route": false,
           "default": null,
           "description": "Space requests evenly across all streams and retries in one sync. Omit this field for no client-side limit.",
           "format": null,
@@ -1289,6 +1290,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
@@ -1304,6 +1306,7 @@
           "type": "string"
         },
         {
+          "credential_route": false,
           "default": null,
           "description": null,
           "format": null,
