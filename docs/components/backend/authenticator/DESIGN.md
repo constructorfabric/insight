@@ -489,7 +489,7 @@ Every auth-relevant action lands on the audit topic with the same envelope and c
 Publish login OK/fail, refresh, logout, revoke (single/all/admin), back-channel logout, `invalid_grant` kills, service-token issuance, bootstrap-admin creation.
 
 ##### Responsibility boundaries
-Does not run audit policy or long-term retention -- the Audit Service does. **Interim note (no consumer yet):** the Audit Service (`cpt-insightspec-component-be-audit-service`, drain -> ClickHouse) is not yet built, so nothing consumes `insight.audit.events`. To bound the undrained topic's disk growth the emitter creates it with a short `retention.ms` (`authenticator.audit.retention_ms`, default **1 day**) -- events are deliberately aged out after that window (accepted data loss for now; the structured `target: "audit"` logs, shipped to Loki, are the interim trail). Drop the short retention once the consumer lands.
+Does not run audit policy or long-term retention -- the Audit Service does. **Interim note (no consumer yet):** the Audit Service (`cpt-insightspec-component-be-audit-service`, drain -> ClickHouse) is not yet built, so nothing consumes `insight.audit.events`. The topic is the only copy of the events, so the emitter creates it with a `retention.ms` of 7 days (`authenticator.audit.retention_ms`). Events older than that are lost. The structured `target: "audit"` logs, shipped to Loki, are a second trail. Revisit the retention once the consumer lands.
 
 The emitter is the shared crate `insight-audit`. The envelope, the action names, the tenant rule and the producer behavior are in [Audit events](../audit/AUDIT-EVENTS.md). Publishing is non-blocking: a bounded queue drops an event when it is full and counts it in `insight_audit_dropped_total{service="authenticator"}`. Thus auth availability never depends on Redpanda. A sign-in refused for an unknown `Host` has no tenant, so it stays in the structured log only.
 
@@ -926,7 +926,7 @@ Step-10 additions (all defaulted; the config struct mirrors them 1:1):
 | `authenticator.rate_limit.callback_burst` / `callback_per_minute` | `5` / `10` | Per-state `/auth/callback` token bucket. |
 | `authenticator.audit.brokers` | `""` | Redpanda bootstrap servers for audit events; empty = disabled (structured log only). |
 | `authenticator.audit.topic` | `insight.audit.events` | The platform audit topic. |
-| `authenticator.audit.retention_ms` | `86400000` (1 day) | `retention.ms` the emitter sets when it creates the topic — a disk bound while no consumer drains it (accepted data loss; see the Audit Emitter note). `0` = leave the cluster default. Umbrella value: `audit.topicRetentionMs`. |
+| `authenticator.audit.retention_ms` | `604800000` (7 days) | `retention.ms` the emitter sets when it creates the topic. The topic is the only copy of the events while no consumer drains it (see the Audit Emitter note). `0` = leave the cluster default. Umbrella value: `audit.topicRetentionMs`. |
 | `authenticator.audit.replication_factor` | `1` | Replication factor the emitter sets when it creates the topic. Must be 1 or more. Umbrella value: `audit.topicReplicationFactor`. |
 | `authenticator.idp.hosts.<host>.display_name` / `.settings` | unset | The chart renders them from `tenants[].displayName` and `tenants[].settings.frontend`. `/auth/me` returns them for the tenant of the session as `tenant_display_name` and `tenant_settings`. A tenant that does not set them gets neither field. |
 

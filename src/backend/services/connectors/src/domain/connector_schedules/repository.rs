@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use chrono::{SubsecRound, Utc};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
@@ -10,10 +12,11 @@ use crate::infra::db::entities::connector_schedules::{ActiveModel, Column, Entit
 
 pub(super) async fn read(
     db: &DatabaseConnection,
+    timeout: Duration,
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<Option<Model>, Error> {
-    bounded(read_row(db, tenant, instance)).await
+    bounded(timeout, read_row(db, tenant, instance)).await
 }
 
 async fn read_row(
@@ -31,13 +34,18 @@ async fn read_row(
 
 pub(super) async fn write(
     db: &DatabaseConnection,
+    timeout: Duration,
     tenant: Tenant,
     instance: &Instance,
     expected: Revision,
     change: Change,
     caller: Uuid,
 ) -> Result<Option<Model>, Error> {
-    bounded(write_row(db, tenant, instance, expected, change, caller)).await
+    bounded(
+        timeout,
+        write_row(db, tenant, instance, expected, change, caller),
+    )
+    .await
 }
 
 async fn write_row(
@@ -48,7 +56,7 @@ async fn write_row(
     change: Change,
     caller: Uuid,
 ) -> Result<Option<Model>, Error> {
-    let current = read(db, tenant, instance).await?;
+    let current = read_row(db, tenant, instance).await?;
     let revision = current.as_ref().map_or(0, |row| row.revision);
     if expected.0 != revision {
         return Err(Error::Stale(revision));
@@ -129,11 +137,12 @@ async fn write_row(
 
 pub(super) async fn restore(
     db: &DatabaseConnection,
+    timeout: Duration,
     tenant: Tenant,
     instance: &Instance,
     previous: Option<Model>,
 ) -> Result<(), Error> {
-    bounded(restore_row(db, tenant, instance, previous)).await
+    bounded(timeout, restore_row(db, tenant, instance, previous)).await
 }
 
 async fn restore_row(
@@ -166,9 +175,10 @@ async fn restore_row(
 }
 
 async fn bounded<T>(
+    timeout: Duration,
     operation: impl std::future::Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
-    tokio::time::timeout(std::time::Duration::from_secs(2), operation)
+    tokio::time::timeout(timeout, operation)
         .await
         .map_err(|_| sea_orm::DbErr::Custom("schedule database operation timed out".to_owned()))?
 }
@@ -178,7 +188,7 @@ async fn stale(
     tenant: Tenant,
     instance: &Instance,
 ) -> Result<Error, Error> {
-    let current = read(db, tenant, instance).await?;
+    let current = read_row(db, tenant, instance).await?;
     Ok(Error::Stale(current.map_or(0, |row| row.revision)))
 }
 
@@ -191,7 +201,7 @@ mod tests {
         let started = tokio::time::Instant::now();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            bounded::<()>(std::future::pending()),
+            bounded::<()>(super::super::DB_TIMEOUT, std::future::pending()),
         )
         .await;
         assert!(matches!(result, Ok(Err(Error::Database(_)))));

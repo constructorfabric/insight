@@ -3,7 +3,7 @@
 
   The MergeTree engine a model is created with, rendered for the topology the
   install declares: the `Replicated*` family where the warehouse replicates,
-  the plain one on a single node (epic #2010).
+  the plain one on a single node.
 
   Every model, hook and stage routes its engine through here rather than
   spelling a literal, because the adapter copies `engine` into the DDL verbatim

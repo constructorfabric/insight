@@ -1,95 +1,6 @@
 name: bitbucket-cloud
 title: "Bitbucket Cloud"
-# Strict semver per ADR-0015. 4.0.0: dbt staging carries the pull request's
-#   author account id into the class-contract column author_account_id, the
-#   key person attribution resolves through. MAJOR for the same reason as
-#   github 5.0.0 — the id has been in Bronze all along, but staging never
-#   re-reads Bronze, so the column heals to '' on existing rows and only the
-#   one-shot scoped `dbt --full-refresh` a major bump dispatches
-#   re-materializes the history.
-# 5.0.0: dbt staging carries the per-commit patch id into the class-contract
-#   column patch_id, the commit-content identity that folds a rebase copy or a
-#   cherry-pick onto the commit that first authored the change. MAJOR for the
-#   same reason as github 6.0.0 — the patch id has been in Bronze all along,
-#   but staging never re-reads Bronze, so the column heals to NULL on existing
-#   rows and a NULL identity never folds.
-# 6.0.0: the class-contract column `date` now carries the AUTHOR date rather
-#   than the committer date, and `committer_date` joins it as its own column.
-#   A rebase, an amend and a cherry-pick rewrite the committer date and keep
-#   the author date, so a branch rebased before merging used to collapse every
-#   day of work on it onto the day of the last rewrite. MAJOR for the same
-#   reason as the patch id: staging is incremental on _airbyte_extracted_at and
-#   never re-reads Bronze, so already-materialized commits keep the committer
-#   date forever and the install would run in two regimes. Only the one-shot
-#   scoped `dbt --full-refresh` a major bump dispatches re-materializes them.
-#   Safe: both dates have been in Bronze all along, and the author date falls
-#   back to the committer date where a source left it empty. #3153
-# 7.0.0: the class-contract column `closed_on` now has a fallback for a
-#   merge the vendor recorded without a terminal activity entry. The merge
-#   commit the request names is what corroborates such a merge — without one
-#   collected the request still keeps no close time — and the time is then the
-#   request's own last update where nothing in its activity accounts for that
-#   update, the commit's own timestamp where something does, and nothing at
-#   all where neither candidate is at or after the creation. Bitbucket reports
-#   no close time of its own, and a merge reached by pushing a commit that
-#   carries the request's head produces no merge action to read one from — so
-#   those requests carried no close time and were dropped by every measure
-#   that dates by the close, while the rate measures, which read the state
-#   alone, kept counting them. MAJOR for the same reason as 6.0.0: staging is
-#   incremental on _airbyte_extracted_at and never re-reads Bronze, so
-#   already-materialized requests keep their empty close time forever and the
-#   install would run in two regimes. Only the one-shot scoped full refresh a
-#   major bump dispatches re-materializes them. Safe: the merge hash and the
-#   commits have been in Bronze all along, and a request the activity does
-#   date is untouched. #3051
-# 7.6.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 7.8.0: `branches` is incremental, so its repository listing is bounded by
-#   the cursor it persists and a sync reads heads only for repositories pushed
-#   to since the last one; its rows carry the repository's updated_on as the
-#   cursor. MINOR per ADR-0015: the catalog gains a cursor and bronze a
-#   column, so reconcile must republish the connection; stored rows keep
-#   their meaning.
-# 7.9.0: `commit_authors` reads the proxy's source-wide author change feed
-#   instead of each repository's author list, so its parent state is one
-#   change cursor rather than one entry per repository, and an author is
-#   resolved once rather than once per repository. Rows are keyed per author
-#   (`repo_full_name` names the sample's repository) and gain `changed_at`.
-#   MINOR per ADR-0015: staging reads only the account, the e-mail, the
-#   tenant and the source, so its grain does not change; earlier per-repository
-#   rows stay in bronze, deduplicated on their own key.
-# 7.10.0: the author change feed is bounded by the start date: an author whose
-#   newest commit predates it is not looked up at the vendor. MINOR per
-#   ADR-0015: the catalog is unchanged in shape and nothing stored changes
-#   meaning; republished so the request carries the bound.
-# 7.11.0: `pipelines` keeps the selector, the target type, a pull request's
-#   source branch, the paused stage and the rerun counter, and `deployments`
-#   keeps the environment's name and type and the state version, so both feed
-#   the CI classes. Both streams move their cursor from `created_on`. A rerun,
-#   a finished run and a manual deploy that runs late keep their `created_on`.
-#   After a newer row was synced, the old bound dropped their new state.
-#   `deployments` reads `last_update_time`. `pipelines` reads `changed_on`,
-#   the latest of its `created_on`, `run_creation_date` and `completed_on`.
-#   MINOR per ADR-0015: the catalog gains columns and cursors, so reconcile
-#   must republish the connection; saved state names the old cursor and is
-#   ignored, so a repository's pipelines and deployments are read from the
-#   start date again at its next visit. A row stored before this version has
-#   no selector or environment, and the CI classes leave it out until that
-#   read replaces it.
-# 7.12.0: every stream stamps its tenant as `insight_tenant_id`, not `tenant_id`.
-# MINOR per ADR-0015: reconcile republishes the manifest and refreshes the
-# catalog.
-# 7.13.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
-# 7.13.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
-#   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
-# 7.13.2: a 502 the git-cli-proxy marks `ORIGIN_UNREACHABLE` fails the sync with
-#   a message naming the likely causes; a bare 502 keeps the generic one.
-#   PATCH per ADR-0015: reconcile republishes the manifest.
+# Strict semver per ADR-0015.
 version: "7.13.2"
 # Every four hours, off the hours other connectors use: replication pods sharing
 # a slot with other connector syncs can be starved of workers, which surfaces as
@@ -97,7 +8,6 @@ version: "7.13.2"
 schedule: "0 1-23/4 * * *"
 workflow: sync
 
-# Silver routing via dbt tags on the staging models.
 # silver_targets prohibited per Connector Spec §4.10 — Silver is determined by
 # the dbt tags, and the pipeline's silver step hardcodes `tag:<slug>+`.
 dbt_select: "tag:bitbucket-cloud+"

@@ -45,16 +45,8 @@ from insight_stand import (
 
 from .schemas import CustomMetric, ListResponse
 
-#: A listing reduced to the two fields the sweep needs. Deliberately not the
-#: real per-resource models: this walks four listings across two services
-#: looking for one name or id, and importing five models to read two fields
-#: would couple the sweep to every schema change that does not concern it.
+#: A listing reduced to the two fields the sweep needs.
 _Named = ListResponse[dict[str, object]]
-
-# The naming and the connector instance now live in `insight_stand`, so the UI
-# journeys can file a correction under the same pair without importing across
-# suites. Re-exported here because every existing caller reads them from this
-# module, and because the issued-name registry must stay single.
 
 #: A well-formed v7 UUID nothing claims, for the unknown-id 404 cases.
 UNKNOWN_ID: Final[str] = "01900000-0000-7000-8000-000000000000"

@@ -49,7 +49,7 @@ class IdentityAccount:
 
 @dataclass(frozen=True)
 class TestYaml:
-    __test__ = False  # not a pytest test class despite the `Test` prefix
+    __test__ = False
     name: str
     path: Path
     # table fqn ("bronze_m365.email_activity") -> list of resolved+padded rows
@@ -57,7 +57,7 @@ class TestYaml:
     schemas: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Optional top-level `skip: <reason>` in the .test.yaml. When set, the runner
     # skips the test (pytest.skip) instead of executing it — used for metrics
-    # blocked on an external fix (e.g. git metrics until bitbucket-cloud #1877).
+    # blocked on an external fix.
     skip: str | None = None
     # Optional `identity_aliases: {canonical_email: [other, …]}`. Every listed
     # email binds to the CANONICAL email's person id, so a fixture can express

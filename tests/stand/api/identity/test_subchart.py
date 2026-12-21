@@ -168,10 +168,6 @@ def test_two_leads_of_different_teams_see_different_people(
     )
 
 
-# ---------------------------------------------------------------------------
-# The by-person route
-# ---------------------------------------------------------------------------
-
 SUBCHART_OF = identity_path("/v1/subchart")
 
 

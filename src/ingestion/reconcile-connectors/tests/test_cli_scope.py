@@ -10,6 +10,7 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,12 +28,36 @@ ENV = {
     "AIRBYTE_URL": "http://127.0.0.1:1",
     "ARGO_SERVICE_ACCOUNT": "insight-reconcile",
     "INSIGHT_NAMESPACE": "insight",
+    "CONNECTOR_SECRETS_NAMESPACE": "insight-connector-secrets",
     "CONNECTORS_DIR": str(ROOT.parent / "connectors"),
 }
 
 
-def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["bash", str(MAIN), *args], capture_output=True, text=True, check=False, env=ENV)
+BASH = shutil.which("bash") or "bash"
+
+
+def run(*args: str, bash: str = BASH) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([bash, str(MAIN), *args], capture_output=True, text=True, check=False, env=ENV)
+
+
+def bash_interpreters() -> list[str]:
+    found = {shutil.which("bash"), shutil.which("bash", path="/usr/bin:/bin")}
+    return sorted(path for path in found if path)
+
+
+@pytest.mark.parametrize("bash", bash_interpreters())
+def test_main_refuses_a_bash_older_than_4_1_and_runs_under_a_later_one(bash: str) -> None:
+    version = subprocess.run(
+        [bash, "-c", 'printf "%s %s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    supported = tuple(map(int, version.split())) >= (4, 1)
+
+    result = run("--help", bash=bash)
+
+    assert (result.returncode, "needs bash 4.1 or later" in result.stderr) == (0 if supported else 2, not supported)
 
 
 class TestTheScopeFlags:
@@ -118,7 +143,7 @@ class TestTheScopeFlags:
         script = f'source "{MAIN}"\nresolve_tenant_id'
 
         result = subprocess.run(
-            ["bash", "-c", script], capture_output=True, text=True, check=False, env={**ENV, "INSIGHT_TENANT_ID": value}
+            [BASH, "-c", script], capture_output=True, text=True, check=False, env={**ENV, "INSIGHT_TENANT_ID": value}
         )
 
         assert (result.returncode, result.stdout) == ((0, expected) if expected else (1, "")), f"should read {value!r}"
@@ -128,6 +153,7 @@ class TestTheScopeFlags:
         result = run("reconcile", "--tenant", tenant, "--connector", "jira", "--source-id", "main")
 
         assert result.returncode != 64, result.stderr
+        assert "must be set" not in result.stderr, result.stderr
 
     def test_a_scoped_run_gets_as_far_as_reaching_for_the_mover(self) -> None:
         """The pair is accepted, so the run fails where a run with no mover
@@ -136,3 +162,4 @@ class TestTheScopeFlags:
 
         assert result.returncode != 64, result.stderr
         assert "--source-id requires --connector" not in result.stderr
+        assert "must be set" not in result.stderr, result.stderr

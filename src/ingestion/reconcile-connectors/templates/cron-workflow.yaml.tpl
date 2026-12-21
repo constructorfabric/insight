@@ -44,8 +44,7 @@ metadata:
 spec:
   # `schedules:` (array) is the Argo Workflows >=3.5 schema. The legacy
   # singular `schedule:` is rejected by the new CRD with a strict-decoding
-  # `unknown field "spec.schedule"` error (same fix as the chart's
-  # reconcile-cron.yaml, PR #549).
+  # `unknown field "spec.schedule"` error.
   schedules: ${SCHEDULES}
   timezone: UTC
   concurrencyPolicy: Forbid

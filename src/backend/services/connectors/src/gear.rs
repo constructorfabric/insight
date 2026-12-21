@@ -56,6 +56,7 @@ impl Gear for ConnectorsGear {
             audit,
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(4),
+            schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
             db,
             ch: insight_clickhouse::Client::new(ch_config),
             identity: infra::identity::IdentityClient::new(&config.identity_url)?,

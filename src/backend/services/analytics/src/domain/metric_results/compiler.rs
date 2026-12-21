@@ -52,7 +52,6 @@ const EXCLUDED_PERSON_ID: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 /// `quantileExactInclusive` interpolates to the textbook definition and stays
 /// exact, so nothing is approximated by a sketch. A percentile keeps
 /// `quantileExact`: unlike the median it has no second definition to match.
-/// #3362
 const MEDIAN_AGGREGATE: &str = "quantileExactInclusiveIf";
 
 const MEDIAN_AGGREGATE_OR_NULL: &str = "quantileExactInclusiveIfOrNull";

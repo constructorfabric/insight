@@ -61,7 +61,7 @@ PROBE_USER = "pres_role_probe"
 PROBE_PASSWORD = "probe"
 
 # The persistent grant-less user provision-presentation-access.sh creates and
-# that analytics connects as (#1964).
+# that analytics connects as.
 PRES_USER = "presentation"
 PRES_PASSWORD = "pres';\\Test1964"
 
@@ -215,10 +215,6 @@ def test_sync_history_is_read_only(probe) -> None:
         ok, resp = probe(sql)
         assert not ok, f"{HISTORY_DB} must reject: {sql!r}"
         assert "ACCESS_DENIED" in resp, resp
-
-
-# ── #1964: the persistent grant-less `presentation` user, provisioned by the
-#    real provision-presentation-access.sh (not a throwaway probe) ──
 
 
 @pytest.fixture(scope="module")

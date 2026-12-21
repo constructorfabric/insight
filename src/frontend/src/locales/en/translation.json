@@ -1563,8 +1563,6 @@
     "no_data": "No data",
     "na": "n/a",
     "na_tooltip": "Nothing to measure in this period. This metric gives no score. Its share goes to the other metrics of the pillar.",
-    "metrics_give_score": "{{scoring}} of {{total}} metrics give a score",
-    "pillar_none": "n/a · no metric gives a score",
     "was_percent": "(was {{weight}}%)",
     "not_scored": "Not scored",
     "not_scored_why": "No main role, or this role has no formula.",

@@ -410,11 +410,20 @@ async fn refused_or_mismatched_resets_never_report_inherited_from_origin_alone()
                 ("revision", sea_orm::Value::from(None::<String>)),
                 ("legacy", sea_orm::Value::from(0_u64)),
                 ("technical", sea_orm::Value::from(0_u64)),
+                ("settings_unapplied", sea_orm::Value::from(0_u64)),
             ])]])
             .append_exec_results([MockExecResult::default()])
             .into_connection();
         assert!(matches!(
-            stored(&db, &stub.cluster, TENANT, &instance, false).await,
+            stored(
+                &db,
+                super::super::DB_TIMEOUT,
+                &stub.cluster,
+                TENANT,
+                &instance,
+                false
+            )
+            .await,
             Err(Error::NotChanged(_))
         ));
         assert_eq!(

@@ -1,7 +1,7 @@
 {{ metric_evidence_table() }}
 
 -- CI evidence is TENANT-grain: a pipeline run belongs to the organization,
--- not to a person (issue #2803, decision 5), so there is no identity join —
+-- not to a person, so there is no identity join —
 -- entity_id IS the tenant id, the shape the results compiler expects for
 -- entity_type='tenant' (`entity_id = insight_tenant_id`).
 --
@@ -108,7 +108,7 @@ deployment_rows AS (
         d.repo_full_name AS repo_full_name,
         d.deployment_id AS deployment_id,
         d.environment AS environment,
-        if(coalesce(o.state, '') = '', 'pending', o.state) AS outcome,
+        coalesce(nullIf(o.state, ''), 'pending') AS outcome,
         -- Non-production splits by the vendor's transient flag: 'preview' is
         -- an environment that exists to be torn down, 'static' one that
         -- persists (staging, QA).
@@ -121,7 +121,7 @@ deployment_rows AS (
             [
                 tuple('repository', d.repo_full_name, toNullable(d.repo_full_name)),
                 tuple('environment', d.environment, toNullable(d.environment)),
-                tuple('outcome', if(coalesce(o.state, '') = '', 'pending', o.state), toNullable(if(coalesce(o.state, '') = '', 'pending', o.state))),
+                tuple('outcome', outcome, toNullable(outcome)),
                 tuple(
                     'env_kind',
                     multiIf(d.is_production = 1, 'production', d.is_transient = 1, 'preview', 'static'),
@@ -173,7 +173,7 @@ SELECT
         'repository', repo_full_name,
         'pipeline', pipeline_key,
         'branch', branch,
-        'outcome', outcome,
+        'outcome', coalesce(outcome, ''),
         'attempt', toString(attempt)
     ) AS details
 FROM run_rows
@@ -241,7 +241,7 @@ SELECT
     -- INVARIANT: dated by the COMMITTER date, unlike every other git measure.
     -- This one is the commit side of a join-coverage figure whose other side —
     -- CI runs — is dated by when a run actually ran. Dating it by the author
-    -- date (#3153) would file a rebased commit on a day that had no runs.
+    -- date would file a rebased commit on a day that had no runs.
     assumeNotNull(toDate(commit_date)) AS metric_date,
     toNullable(toDateTime64(commit_date, 3)) AS observed_at,
     'commits_observed' AS measure_key,

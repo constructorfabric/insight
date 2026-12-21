@@ -5,7 +5,7 @@
    WORKAROUND: the reported hash is RESOLVED against the collected commit, not
    compared to it. Bitbucket Cloud answers `merge_commit.hash` with a
    12-character prefix where GitHub answers the full 40, so an equality join
-   matches no Bitbucket result at all. #3161
+   matches no Bitbucket result at all.
 
    Scoped to the request's own repository: a prefix is a weak key, and a commit
    in another repository that happens to share it is another author's work.

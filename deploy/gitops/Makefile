@@ -4,7 +4,7 @@
 #
 # This is a SAMPLE gitops layout intended to be copied into your own
 # private repo and adapted (cluster names, hostnames, image tags, secret
-# backend, CI). The umbrella chart it pulls (oci://ghcr.io/hello1101n/
+# backend, CI). The umbrella chart it pulls (oci://ghcr.io/constructorfabric/
 # charts/insight) is published from the public Insight repo per merge to
 # main, so this directory plus an actual cluster is enough to deploy.
 #
@@ -30,7 +30,7 @@
 #       password manager). Or use VALUE_FILE=… for one-off seals.
 #
 # This repo is settings-only. The umbrella chart is published per merge
-# to oci://ghcr.io/hello1101n/charts/insight; INSIGHT_VERSION pins one
+# to oci://ghcr.io/constructorfabric/charts/insight; INSIGHT_VERSION pins one
 # semver from .insight-version.
 
 # bash, not /bin/sh: `deploy-insight` needs `set -o pipefail` to read helm's
@@ -82,6 +82,7 @@ KUBE_CTX         ?= $(shell yq -r '.kubeContext // ""' $(INVENTORY) 2>/dev/null)
 NS_APP           ?= $(shell yq -r '.namespaces.services // "insight"'        $(INVENTORY) 2>/dev/null)
 NS_INFRA         ?= $(shell yq -r '.namespaces.infra    // "insight-infra"'  $(INVENTORY) 2>/dev/null)
 RELEASE          ?= $(shell yq -r '.release             // "insight"'        $(INVENTORY) 2>/dev/null)
+NS_CONNECTOR_SECRETS ?= $(NS_APP)-connector-secrets
 
 # Namespaces for the cross-service hostnames in system/*/values.yaml
 # (`loki.${NS_MONITORING}.svc.cluster.local` and friends), substituted by
@@ -93,10 +94,8 @@ RELEASE          ?= $(shell yq -r '.release             // "insight"'        $(I
 # override per invocation (env var / CLI) if the stack lives elsewhere.
 NS_MONITORING    ?= $(NS_INFRA)
 
-# Back-compat alias for older targets still referencing NAMESPACE.
 NAMESPACE        ?= $(NS_APP)
-CHART            ?= oci://ghcr.io/hello1101n/charts/insight
-# Local umbrella chart source (this repo's working tree) for validation
+CHART            ?= oci://ghcr.io/constructorfabric/charts/insight
 LOCAL_CHART      ?= ../../charts/insight
 INSIGHT_VERSION  ?= $(shell cat .insight-version 2>/dev/null)
 VALUES           ?= environments/$(ENV)/values.yaml
@@ -147,7 +146,6 @@ HELM_WAIT_FLAG     := $(if $(DEPLOY_WAIT),--wait=$(DEPLOY_WAIT),--wait)
 HELM_EXTRA_FLAGS   ?=
 HELM_UPGRADE_FLAGS ?=
 
-# ── L2 system services (shared infra in NS_INFRA) ──
 # Each service has chart-ref + version pinned here. Shared base values
 # live at system/<svc>/values.yaml; per-env overlays at
 # environments/$(ENV)/<svc>-values.yaml (added only when an env differs).
@@ -177,7 +175,7 @@ REDPANDA_CONSOLE_VERSION ?= 3.7.0
 # Airbyte 1.8+ merged the webapp service into server and stopped publishing
 # a separate webapp image — UI is served by the server service. Bumping below
 # 1.8 (or rolling back) requires re-adding the webapp subchart/routing that
-# system/airbyte/values.yaml removed; see issue #1910.
+# system/airbyte/values.yaml removed.
 AIRBYTE_RELEASE  ?= airbyte
 AIRBYTE_VERSION  ?= 1.9.2
 
@@ -255,7 +253,6 @@ SEALED_SECRETS_VERSION   ?= 2.17.4
 
 BOOTSTRAP_DIR := bootstrap/$(ENV)
 
-# Colour helpers (no-op if not a TTY)
 _TPUT := $(shell tput colors 2>/dev/null || echo 0)
 ifneq ($(_TPUT),0)
   C_RED   := $(shell tput setaf 1)
@@ -315,8 +312,6 @@ help:
 	@echo "  CHART=$(CHART)"
 	@echo "  INSIGHT_VERSION=$(INSIGHT_VERSION)"
 	@echo "  VALUES=$(VALUES)"
-
-# ─── Pre-flight checks ─────────────────────────────────────────────────
 
 .PHONY: doctor
 doctor:
@@ -443,8 +438,6 @@ show-gateway-realip: vpn-up kube-ctx values-present
 		KUBE_CTX=$(KUBE_CTX) python3 scripts/gateway-realip.py >/dev/null; \
 	fi
 
-# ─── Diff and deploy ───────────────────────────────────────────────────
-
 .PHONY: diff
 diff: sync-clean values-present chart-present vpn-up kube-ctx gateway-realip-args
 	@HELM_EXTRA_SET="$$(cat $(REALIP_ARGS))" \
@@ -511,9 +504,7 @@ resolve-local-ingress: values-present
 	mv "$$TMP" "$(VALUES)"; \
 	echo "Resolved __INGRESS_LB_IP__ in $(VALUES)."
 
-# Run the wizard only when inventory.yaml is missing. The wizard itself
-# enforces non-TTY rejection. If the file is present (re-run on the
-# same machine), skip silently.
+# The wizard itself enforces non-TTY rejection.
 .PHONY: local-wizard
 local-wizard:
 	@if [ -f $(INVENTORY) ]; then \
@@ -737,7 +728,6 @@ else \
 fi
 endef
 
-# ─── L2 system services ────────────────────────────────────────────────
 # Each target follows the same shape: helm repo (if applicable), helm
 # upgrade --install with shared base + optional per-env overlay, into
 # $(NS_INFRA). Idempotent. Per-service targets remain available for
@@ -944,11 +934,6 @@ system-grafana: vpn-up kube-ctx
 		$(call _system_values_args,grafana) $(HELM_UPGRADE_FLAGS) \
 		--wait --timeout 5m
 
-# Airbyte: helm-install the upstream chart, then run the post-install
-# setup wizard via the Airbyte API.
-#
-# AIRBYTE_SETUP_EMAIL and AIRBYTE_SETUP_ORG are required by the wizard;
-# unset them and the script will refuse with a clear error.
 .PHONY: system-airbyte
 system-airbyte: vpn-up kube-ctx
 	@# Preflight the setup-wizard env vars BEFORE the 15-minute helm install
@@ -1108,6 +1093,10 @@ verify-ci-credential: vpn-up kube-ctx
 	check yes "create RoleBindings in $(AIRBYTE_NAMESPACE)"                  create rolebindings.rbac.authorization.k8s.io -n $(AIRBYTE_NAMESPACE); \
 	check yes "list pods in $(AIRBYTE_NAMESPACE) (capacity and observation)" list pods -n $(AIRBYTE_NAMESPACE); \
 	check yes "read the Airbyte auth Secret" get secrets/airbyte-auth-secrets -n $(AIRBYTE_NAMESPACE); \
+	check yes "create Roles in $(NS_CONNECTOR_SECRETS)"                     create roles.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
+	check yes "create RoleBindings in $(NS_CONNECTOR_SECRETS)"              create rolebindings.rbac.authorization.k8s.io -n $(NS_CONNECTOR_SECRETS); \
+	check yes "delete Secrets in $(NS_CONNECTOR_SECRETS) (the connectors Role grants it)" delete secrets -n $(NS_CONNECTOR_SECRETS); \
+	check yes "patch the $(NS_CONNECTOR_SECRETS) namespace (Helm owns it)" patch namespaces/$(NS_CONNECTOR_SECRETS) -n $(NS_CONNECTOR_SECRETS); \
 	check yes "list nodes (capacity)"                                       list nodes; \
 	check yes "create ClusterRoles (node reads)"                             create clusterroles.rbac.authorization.k8s.io; \
 	check yes "create ClusterRoleBindings (node reads)"                      create clusterrolebindings.rbac.authorization.k8s.io; \
@@ -1150,8 +1139,6 @@ tag: sync-clean
 	git push origin "$$TAG"; \
 	echo "tagged: $$TAG"
 
-# ─── Sealed secrets ────────────────────────────────────────────────────
-#
 # Default flow: `make seal-secret ENV=local NAMESPACE=insight NAME=insight-db-creds`
 # fetches the cleartext Secret YAML by calling `scripts/secret-fetch.sh`
 # with the resource name `insight-$(ENV)-$(NAME)`, then pipes the output
@@ -1275,8 +1262,6 @@ fetch-cert: vpn-up kube-ctx
 	@kubeseal --fetch-cert --context $(KUBE_CTX) > $(PUB_CERT)
 	@echo "$(C_GRN)wrote$(C_RST) → $(PUB_CERT)"
 
-# ─── Cluster bootstrap ────────────────────────────────────────────────
-#
 # One-time install of cluster prerequisites (gateway controller,
 # cert-manager, sealed-secrets-controller) for an env. Idempotent: a
 # re-run is a no-op apart from helm-upgrade noise.

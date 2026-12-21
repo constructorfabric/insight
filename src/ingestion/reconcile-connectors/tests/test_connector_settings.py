@@ -12,13 +12,12 @@ from pathlib import Path
 
 import pytest
 from connector_settings import Instance, SettingsError, instance_settings
-from reconcile_inputs import sync_user
+from reconcile_inputs import PROVISION_ONLY, sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "crm" / "hubspot"
 TENANT = "example-tenant"
 SOURCE_NAME = f"hubspot-main-{TENANT}"
-SECRET_HASH = "d" * 64
 DESTINATION = "dest-1"
 HUBSPOT_MAIN = Instance("hubspot", "main", TENANT)
 FIELDS = frozenset({"hubspot_property_selection"})
@@ -94,17 +93,19 @@ class TestInstanceSettings:
             instance_settings(listing, HUBSPOT_MAIN, TENANT, FIELDS | {"insight_tenant_id"}, secret_keys)
 
 
-STUBS = """
+STUBS = (
+    """
 kubectl() {
   case "$*" in
     'apply -f -') cat > "$APPLIED_YAML" ;;
     *'get configmap'*) cat "$CONFIGMAPS" ;;
     *' get cronworkflow.argoproj.io/'*) ;;
-    *) printf '{"stringData": {"hubspot_access_token": "t"}}' ;;
+    *) printf '{"metadata": {"resourceVersion": "1"}, "data": {"hubspot_access_token": "dA=="}}' ;;
   esac
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf 'noop\\tnone\\tdef-1\\n'; }
+ab_source_definition_spec() { printf '{}'; }
 reconcile_classify_change() { printf 'noop'; }
 reconcile_catalog_tag()  { printf 'catalog:current'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 6 * * *'; }
@@ -124,6 +125,8 @@ json.dump(connections, open(path, "w"))
 PY
 }
 """
+    + PROVISION_ONLY
+)
 
 
 def tick(tmp_path: Path, items: list[dict]) -> tuple[int, list[str]]:
@@ -141,7 +144,7 @@ def tick(tmp_path: Path, items: list[dict]) -> tuple[int, list[str]]:
     {sync_user(tmp_path / "sync-user", DESTINATION)}
     ab_destination_credentials_init || exit 1
     _reconcile_one_connector hubspot "{CONNECTOR_DIR}" 3.10.0 cdk "" "" \\
-      bronze_hubspot main insight-hubspot-main {SECRET_HASH} 0 0 "" ""
+      bronze_hubspot main insight-hubspot-main 0 0 "" "" ws-1
     """
     result = subprocess.run(
         ["bash", "-c", script],

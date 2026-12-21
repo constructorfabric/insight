@@ -61,7 +61,7 @@ spec:
                 secretKeyRef:
                   name: {{ required "clickhouse.passwordSecret.name is required" .Values.clickhouse.passwordSecret.name | quote }}
                   key:  {{ required "clickhouse.passwordSecret.key is required"  .Values.clickhouse.passwordSecret.key  | quote }}
-            # Topology of the target ClickHouse (epic #2010): on a cluster the
+            # Topology of the target ClickHouse: on a cluster the
             # loader's anti-join reads and inserts carry the quorum session.
             - name: CLICKHOUSE_CLUSTER_MODE
               value: {{ include "insight.clickhouse.clusterMode" . | quote }}

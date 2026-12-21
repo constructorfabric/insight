@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# ---------------------------------------------------------------------------
-# lib/cdk-build.sh — Build a CDK connector Docker image and register/update
-# its Airbyte source definition.
-#
-# Replaces state.sh lookups with ab_* API calls.
-# Uses lib/log.sh for progress lines; quiet on no-op.
-#
 # As a library: source it and call cdk_build <connector_path> [--push]
 # As a script:  ./lib/cdk-build.sh <connector_path> [--push]
 #
@@ -15,11 +8,8 @@
 # Image reference:
 #   The full Docker image reference is read verbatim from
 #   descriptor.images.cdk.image per ADR-0016
-#   (e.g. `ghcr.io/hello1101n/source-foo-insight:v1.2.3` for push, or
+#   (e.g. `ghcr.io/constructorfabric/source-foo-insight:v1.2.3` for push, or
 #   `source-foo-insight:dev` for local-only). No registry derivation.
-#
-# Function naming: cdk_*
-# ---------------------------------------------------------------------------
 
 # NOTE: when sourced, do NOT enable `set -euo pipefail` (leaks into caller's
 # shell). Strict mode is enabled below in the self-run entry-point guard.
@@ -34,11 +24,7 @@ source "${_CDK_LIB_DIR}/log.sh"
 # shellcheck source=./airbyte.sh
 source "${_CDK_LIB_DIR}/airbyte.sh"
 
-# ---------------------------------------------------------------------------
-# cdk_find_definition_id <workspace_id> <connector_name>
-# Searches the workspace's source definitions for one whose name matches
-# <connector_name>. Prints the sourceDefinitionId; empty string if not found.
-# ---------------------------------------------------------------------------
+# Prints the sourceDefinitionId; empty string if not found.
 cdk_find_definition_id() {
   local workspace_id="$1"
   local connector_name="$2"
@@ -52,11 +38,6 @@ for d in json.load(sys.stdin):
 ' "${connector_name}"
 }
 
-# ---------------------------------------------------------------------------
-# cdk_create_definition <workspace_id> <connector_name> <docker_repo> <image_tag>
-# POSTs to /api/v1/source_definitions/create_custom via ab__curl.
-# Prints the new sourceDefinitionId on stdout.
-# ---------------------------------------------------------------------------
 cdk_create_definition() {
   local workspace_id="$1"
   local connector_name="$2"
@@ -75,11 +56,6 @@ cdk_create_definition() {
   printf '%s' "${def_id}"
 }
 
-# ---------------------------------------------------------------------------
-# cdk_register_definition <connector_name> <docker_repo> <image_tag>
-# Idempotent: updates the image tag on an existing definition or creates a
-# new custom definition. Prints the final sourceDefinitionId.
-# ---------------------------------------------------------------------------
 cdk_register_definition() {
   local connector_name="$1"
   local docker_repo="$2"
@@ -100,11 +76,6 @@ cdk_register_definition() {
   printf '%s' "${def_id}"
 }
 
-# ---------------------------------------------------------------------------
-# cdk_build <connector_path> [--push]
-# Full CDK build: Docker build → push/Kind-load → Airbyte definition register.
-# connector_path is relative to the project root (e.g. git/gitlab).
-# ---------------------------------------------------------------------------
 cdk_build() {
   local connector="${1:?cdk_build requires connector_path (e.g. git/gitlab)}"
   local push=0
@@ -172,9 +143,6 @@ cdk_build() {
   printf '\n  Next: run reconcile-connectors to wire the source and connection.\n'
 }
 
-# ---------------------------------------------------------------------------
-# Self-run entry point — preserves original CLI surface.
-# ---------------------------------------------------------------------------
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   set -euo pipefail
   # Resolve the ingestion root (connectors/ lives there): lib/ is two levels

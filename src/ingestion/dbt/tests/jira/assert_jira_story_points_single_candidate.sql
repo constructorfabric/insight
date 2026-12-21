@@ -11,10 +11,10 @@
     }
 ) }}
 
--- The generic field snapshot replaced a CTE that coalesced over story-points
--- candidate fields per issue (specs/DATA-COMPLETENESS.md). Dropping it is only
+-- The generic field snapshot does not coalesce over story-points candidate
+-- fields per issue (specs/DATA-COMPLETENESS.md). That is only
 -- safe while no issue holds a value in more than one candidate: a project's
--- style decides which field it uses, so coalescing had nothing to merge.
+-- style decides which field it uses.
 --
 -- If this ever fails, an issue carries two story-point values and the snapshot
 -- now emits both — a consumer reading by role would see two rows where it

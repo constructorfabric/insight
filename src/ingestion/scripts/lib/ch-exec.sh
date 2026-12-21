@@ -3,9 +3,8 @@
 # applies DDL against the EXTERNAL ClickHouse over its HTTP interface.
 #
 # ClickHouse is always external (both clusters install the L2 infra as
-# separate releases via `make deploy` — the umbrella stopped bundling CH in
-# #1428), so there is no in-cluster pod to `kubectl exec` into. HTTP is the
-# only path.
+# separate releases via `make deploy`), so there is no in-cluster pod to
+# `kubectl exec` into. HTTP is the only path.
 #
 # Sourced by apply-ch-migrations.sh, lib/ch-topology.sh and the bootstrap-db
 # access-provisioning scripts.
@@ -33,7 +32,6 @@
 #                            settings below; unset or false -> the request is
 #                            exactly the standalone one.
 
-# Idempotent source guard.
 [[ -n "${__CH_EXEC_SH:-}" ]] && return 0
 __CH_EXEC_SH=1
 
@@ -55,8 +53,7 @@ ch_cluster_mode() {
 # it returns, and ch-topology.sh's completeness guard reports the lag until then.
 CH_DDL_TASK_TIMEOUT_S=60
 # Transport ceiling per request in cluster mode; only a hung connection reaches
-# it, a statement that moves rows is allowed the rest. A caller that copies
-# whole tables (convert-database-to-cluster.sh) raises it before sourcing.
+# it, a statement that moves rows is allowed the rest.
 CH_HTTP_MAX_TIME_S="${CH_HTTP_MAX_TIME_S:-900}"
 
 # The session a clustered deploy runs under, as URL parameters so no `.sql`

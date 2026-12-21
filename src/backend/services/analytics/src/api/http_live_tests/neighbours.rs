@@ -88,7 +88,6 @@ async fn another_tenants_admin_lists_none_of_this_tenants_feedback() -> R {
 }
 
 async fn a_person_product_metric_key(db: &DatabaseConnection) -> R<String> {
-    crate::domain::metric_definitions::reconcile_builtin_definitions(db).await?;
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),

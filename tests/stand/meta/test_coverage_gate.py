@@ -20,7 +20,6 @@ from typing import Any
 import pytest
 from insight_stand import coverage
 
-# Two catalogued operations, standing in for the real catalogue.
 METRICS = coverage.Operation(method="GET", path="/api/analytics/v1/metrics")
 SUBCHART = coverage.Operation(method="GET", path="/api/identity/v1/subchart")
 CATALOGUE = [METRICS, SUBCHART]

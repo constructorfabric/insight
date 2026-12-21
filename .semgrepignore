@@ -4,10 +4,8 @@
 #   - per-finding:  inline `// nosemgrep: <rule-id>` / `# nosemgrep: <rule-id>` + issue link
 #   - per-rule:     `--exclude-rule` in .github/workflows/security.yml (e.g. the TruffleHog boundary)
 
-# --- Rust build output ---
 target/
 
-# --- Python build/dep/caches ---
 .venv/
 venv/
 __pycache__/
@@ -17,7 +15,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# --- Node / frontend build & deps ---
 node_modules/
 .pnpm-store/
 dist/
@@ -32,5 +29,4 @@ src/frontend/vendor/
 # --- Generated vendor code (MSW writes this file, `msw.workerDirectory`) ---
 src/frontend/public/mockServiceWorker.js
 
-# --- VCS / editor noise ---
 .git/

@@ -69,8 +69,9 @@ image below runs its bundled tests directly against a deployed stand. See
 
 ## Running from the published image
 
-`ghcr.io/hello1101n/insight-ui-tests:<tag>` includes the suite, its
-locked Python dependencies and browsers for `linux/amd64` and `linux/arm64`.
+`ghcr.io/constructorfabric/insight-ui-tests:<tag>` includes the suite, its
+locked Python dependencies and browsers for `linux/amd64` only. On an arm64 host,
+add `--platform linux/amd64` to run it under emulation.
 Use the build tag reported by the image workflow, or `latest` for the most
 recent image published from main. No checkout or Python installation is needed.
 
@@ -81,13 +82,13 @@ password. Save the seed manifest as `stand-manifest.json` (see below), then run:
 ```bash
 mkdir -p test-results
 chmod a+rwx test-results
-docker run --rm --init --ipc=host \
+docker run --rm --init --ipc=host --platform linux/amd64 \
   -e INSIGHT_STAND_BASE_URL \
   -e INSIGHT_STAND_PERSONA_PASSWORD \
   -e INSIGHT_STAND_ARTIFACT_DIR=/results \
   -v "$PWD/stand-manifest.json:/stand/manifest.json:ro" \
   -v "$PWD/test-results:/results" \
-  ghcr.io/hello1101n/insight-ui-tests:<tag> \
+  ghcr.io/constructorfabric/insight-ui-tests:<tag> \
   /tests/stand -m stand_smoke --stand-manifest /stand/manifest.json \
   --junitxml=/results/junit.xml \
   --tracing retain-on-failure --screenshot only-on-failure \
@@ -346,13 +347,19 @@ it":
   every response and gates the ledger against the committed OpenAPI document, so a
   route that gains a status code no test exercises is reported. `api/operations.py`
   remains the catalogue of the surface and is kept honest by hand.
-- **Cross-tenant refusal.** Covered on compose, and only there: the second
-  tenant's caller is a fixture the seed writes when
-  `SEED_CROSS_TENANT_FIXTURE` is on, which `docker-compose.yml` sets. A cluster
-  stand has one tenant (`tenants[]` of the chart), so the second-tenant persona
-  has no realm to sign in to, and `seed-stand.sh` refuses `--cross-tenant`. The
-  seed's manifest then omits `other_tenant_lead`, so tests that declare
-  `requires_seed("other_tenant_lead")` skip rather than fail.
+- **Cross-tenant isolation.** Covered on compose, and only there. The seed
+  writes the second tenant when `SEED_CROSS_TENANT_FIXTURE` is on, which
+  `docker-compose.yml` sets. The second tenant holds:
+  - `other_tenant_lead`, a caller with no role that the product must refuse;
+  - twins of the demo leads and of one IC per team, with the same emails and
+    connector sources, but their own person IDs and activity;
+  - `other_tenant_reader`, the lead above every twin.
+
+  `api/tenancy/` asserts that each tenant resolves, sees and counts only its
+  own persons. A cluster stand has one tenant (`tenants[]` of the chart), so
+  the second-tenant personas have no realm to sign in to, and `seed-stand.sh`
+  refuses `--cross-tenant`. The manifest then omits these fixtures, and the
+  tests that declare them skip.
 - **JWT verification** — an expired token, a wrong audience, an untrusted
   issuer, a signature from a key the JWKS never published. Minting tokens is
   ruled out here by design (see `../lib/insight_stand/session.py`): this suite

@@ -47,6 +47,8 @@ mod roster_email_live_tests;
 #[cfg(test)]
 mod roster_live_tests;
 #[cfg(test)]
+mod seeded_admin_sync_live_tests;
+#[cfg(test)]
 mod tenant_admin_seed_live_tests;
 #[cfg(test)]
 mod tenant_guard_live_tests;

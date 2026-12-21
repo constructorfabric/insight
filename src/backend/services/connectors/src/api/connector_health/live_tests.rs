@@ -198,6 +198,7 @@ async fn harness(live: &Live, ctx: SecurityContext) -> Result<Harness, Box<dyn s
         identity,
         cluster: cluster.cluster.clone(),
         schedule_slots: tokio::sync::Semaphore::new(4),
+        schedule_db_timeout: crate::test_support::LIVE_DB_TIMEOUT,
         audit: insight_audit::Emitter::disabled("connectors"),
     });
     let app = crate::api::build_operations(Router::new(), &OpenApiRegistryImpl::new())

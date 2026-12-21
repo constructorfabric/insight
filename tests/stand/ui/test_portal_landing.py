@@ -19,7 +19,6 @@ from .pages.keycloak_login_page import KeycloakLoginPage
 from .pages.login_page import LoginPage
 from .pages.portal_shell import PortalShell
 
-# Quality vector of this module's tests.
 pytestmark = pytest.mark.reliability
 
 

@@ -9,8 +9,6 @@
 # the reconcile engine drives Airbyte toward. Sourced — never executed
 # directly. All values are streamed as TSV on stdout so callers can pipe
 # through `while IFS=$'\t' read ...`.
-#
-# Function naming: `disc_*` prefix; lowercase.
 # ---------------------------------------------------------------------------
 
 # NOTE: this file is sourced; no top-level `set -euo pipefail` (leaks into
@@ -19,13 +17,10 @@
 : "${INSIGHT_NAMESPACE:?INSIGHT_NAMESPACE must be set, e.g. insight}"
 : "${CONNECTORS_DIR:?CONNECTORS_DIR must be set, typically src/ingestion/connectors}"
 
-# Resolve project layout relative to this file.
 _DISC_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${INGESTION_DIR:=$(cd "${_DISC_LIB_DIR}/../.." && pwd)}"  # RULE-DEFAULTS-OK: derived path, not a config input
 : "${SECRET_LABEL_SELECTOR:=app.kubernetes.io/part-of=insight}"  # RULE-DEFAULTS-OK: project-fixed label selector, not operator-tunable
 
-# ---------------------------------------------------------------------------
-# disc_load_descriptors
 # Walks ${CONNECTORS_DIR}/*/*/descriptor.yaml and emits TSV per descriptor:
 #   name<TAB>connector_dir<TAB>version<TAB>type<TAB>cdk_image<TAB>dbt_select<TAB>namespace
 #     (type = nocode|cdk; cdk_image is the full Docker reference sourced from
@@ -39,7 +34,6 @@ _DISC_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # This is the single bash-side reader of descriptor.yaml — every other lib /
 # python helper consumes values via this TSV rather than re-reading the file.
 # Skips files missing `name` or `version`; logs a WARN to stderr per skip.
-# ---------------------------------------------------------------------------
 disc_load_descriptors() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-descriptor
   local desc
@@ -80,19 +74,21 @@ PY
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-descriptor
 }
 
-# ---------------------------------------------------------------------------
-# disc_load_secrets [namespace]
 # `kubectl get secret -n NS -l SECRET_LABEL_SELECTOR -o json` and emits TSV:
-#   connector_label<TAB>source_id<TAB>secret_name<TAB>cfg_hash<TAB>tenant
+#   connector_label<TAB>source_id<TAB>secret<TAB>cfg_hash<TAB>tenant
 # Secrets without the `insight.cyberfabric.com/connector` annotation are
 # skipped with a WARN to stderr (Decision #8: bad/unlabelled → WARN+skip).
 # The tenant is the `insight.cyberfabric.com/tenant` label. A Secret without
 # it takes the install tenant only in the app namespace (INSIGHT_NAMESPACE).
 # Elsewhere, and for a bad label, the row has an empty cfg_hash and tenant, and
 # stderr gets a WARN.
+# When CONNECTOR_SECRETS_NAMESPACE is set, the Secrets of that namespace are
+# read too. Their `secret` column is `<namespace>/<name>` (see disc_get_secret),
+# and each of them replaces the app-namespace Secret of the same tenant,
+# connector and source id. A failed listing of either namespace fails this
+# function.
 # A connector whose descriptor sets `secret.from_connector` gets one row per
 # Secret of that connector (see disc_secret_borrowers).
-# ---------------------------------------------------------------------------
 disc_load_secrets() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-list-secrets
   local namespace="${1:-${INSIGHT_NAMESPACE}}"
@@ -101,6 +97,15 @@ disc_load_secrets() {
         -l "${SECRET_LABEL_SELECTOR}" -o json 2>/dev/null)"; then
     printf 'disc_load_secrets: kubectl get secret failed in ns %s\n' "${namespace}" >&2
     return 1
+  fi
+  local secrets_namespace="${CONNECTOR_SECRETS_NAMESPACE:-}" preferred=() preferred_json=""
+  if [[ -n "${secrets_namespace}" && "${secrets_namespace}" != "${namespace}" ]]; then
+    if ! preferred_json="$(kubectl -n "${secrets_namespace}" get secret \
+          -l "${SECRET_LABEL_SELECTOR}" -o json 2>/dev/null)"; then
+      printf 'disc_load_secrets: kubectl get secret failed in ns %s\n' "${secrets_namespace}" >&2
+      return 1
+    fi
+    preferred=(--preferred "${secrets_namespace}")
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-list-secrets
   # @cpt-begin:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
@@ -113,8 +118,24 @@ disc_load_secrets() {
     legacy_tenant=(--legacy-tenant "${install_tenant}")
   fi
   # shellcheck disable=SC2086 # one CONNECTOR=OWNER word per borrower
-  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" "${legacy_tenant[@]}" ${borrowers}
+  printf '%s' "${json}" | python3 "${_DISC_LIB_DIR}/../python/extract_secret_loop.py" \
+    "${legacy_tenant[@]}" "${preferred[@]}" ${borrowers} 3<<<"${preferred_json}"
   # @cpt-end:cpt-insightspec-algo-reconcile-discover-secrets-v2:p1:inst-ds-loop
+}
+
+# ---------------------------------------------------------------------------
+# disc_get_secret <secret> [kubectl get args...]
+# `kubectl get secret` for one `secret` column of disc_load_secrets:
+# `<namespace>/<name>`, or a bare name in INSIGHT_NAMESPACE.
+# ---------------------------------------------------------------------------
+disc_get_secret() {
+  local secret="$1" namespace="${INSIGHT_NAMESPACE}"
+  shift
+  if [[ "${secret}" == */* ]]; then
+    namespace="${secret%%/*}"
+    secret="${secret#*/}"
+  fi
+  kubectl -n "${namespace}" get secret "${secret}" "$@"
 }
 
 # ---------------------------------------------------------------------------
@@ -123,7 +144,6 @@ disc_load_secrets() {
 # CONNECTOR has no Secret of its own and runs on OWNER's credentials, one
 # instance per OWNER instance. It lets one API account feed connections with
 # different schedules (zoom-joined runs on the zoom Secret).
-# ---------------------------------------------------------------------------
 disc_secret_borrowers() {
   python3 - "${CONNECTORS_DIR}" <<'PY'
 import sys
@@ -143,7 +163,6 @@ for path in sorted(Path(sys.argv[1]).glob("*/*/descriptor.yaml")):
 PY
 }
 
-# disc_secret_owner <connector>
 # The connector whose Secrets carry <connector>'s credentials: its
 # `secret.from_connector`, or itself.
 disc_secret_owner() {
@@ -154,8 +173,6 @@ disc_secret_owner() {
   printf '%s' "${connector}"
 }
 
-# ---------------------------------------------------------------------------
-# disc_load_instances [namespace]
 # The desired state as one relation: every descriptor this build ships, joined
 # with every instance of it this install configures, once for each tenant.
 # Emits TSV
@@ -170,7 +187,6 @@ disc_secret_owner() {
 # connector's sources — so the two must not be confusable. Callers MUST treat a
 # non-zero return as "learned nothing this tick", never as an empty desired
 # state.
-# ---------------------------------------------------------------------------
 disc_load_instances() {
   local namespace="${1:-${INSIGHT_NAMESPACE}}"
   local descriptors_file secrets_file rc=0
@@ -192,15 +208,12 @@ disc_load_instances() {
   return "${rc}"
 }
 
-# ---------------------------------------------------------------------------
-# disc_instances_of <connector> [namespace]
 # Every instance of ONE connector for INSIGHT_TENANT_ID: TSV
 # `source_id  secret_name  cfg_hash`, one line each, empty when it has none.
 #
 # INVARIANT: returns non-zero when the Secrets could not be read, and callers
 # MUST tell that from an empty list. "This connector has no instance" and "the
 # API did not answer" look identical downstream and mean opposite things.
-# ---------------------------------------------------------------------------
 disc_instances_of() {
   local connector="$1"
   local namespace="${2:-${INSIGHT_NAMESPACE}}"
@@ -211,13 +224,10 @@ disc_instances_of() {
         '$1 == connector && $5 == tenant { print $2 "\t" $3 "\t" $4 }'
 }
 
-# ---------------------------------------------------------------------------
-# disc_compute_cfg_hash <secret_name> [namespace]
 # Fetches the named secret's `.data` map and prints the canonical sha256
 # hex hash. Hash policy: keys sorted lexicographically, base64 values
 # verbatim, no whitespace (matches disc_load_secrets inline form so that
 # a per-secret recompute is byte-identical to the bulk form).
-# ---------------------------------------------------------------------------
 disc_compute_cfg_hash() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-compute-cfg-hash:p1:inst-cch-decode
   local secret_name="$1"
@@ -240,8 +250,6 @@ disc_compute_cfg_hash() {
   # @cpt-end:cpt-insightspec-algo-reconcile-compute-cfg-hash:p1:inst-cch-canonical
 }
 
-# ---------------------------------------------------------------------------
-# disc_match_descriptor_to_secret <connector_name> [namespace]
 # Echoes the K8s Secret name whose annotation
 # `insight.cyberfabric.com/connector` == <connector_name>, or == its
 # `secret.from_connector` owner.
@@ -250,7 +258,6 @@ disc_compute_cfg_hash() {
 #   1  no Secret matches (genuine "missing"; safe for cascade-delete).
 #   2  kubectl/API failure (transient). Caller MUST NOT treat as
 #      "missing" — destructive cascade-delete callers gate on this.
-# ---------------------------------------------------------------------------
 disc_match_descriptor_to_secret() {
   local connector_name="$1"
   local namespace="${2:-${INSIGHT_NAMESPACE}}"
@@ -282,12 +289,9 @@ sys.exit(1)
   printf '%s' "${match}"
 }
 
-# ---------------------------------------------------------------------------
-# disc_required_fields_for_connector <connector_name>
 # Reads `secret.required_fields` from the connector's descriptor.yaml via
 # python/parse_descriptor.py. Prints one field name per line on stdout.
 # Exit: 0 found, 1 not found (field absent in descriptor).
-# ---------------------------------------------------------------------------
 disc_required_fields_for_connector() {
   local connector="$1"
   # Resolve descriptor by glob — connectors live under an area directory
@@ -303,11 +307,8 @@ disc_required_fields_for_connector() {
     --field secret.required_fields
 }
 
-# ---------------------------------------------------------------------------
-# disc_skip_unlabelled <secret_name> [namespace]
 # Returns 0 if the named secret carries the `connector` annotation;
 # 1 otherwise. Caller WARNs and skips per Decision #8.
-# ---------------------------------------------------------------------------
 disc_skip_unlabelled() {
   local secret_name="$1"
   local namespace="${2:-${INSIGHT_NAMESPACE}}"

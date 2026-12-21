@@ -1,19 +1,6 @@
 name: claude-team-invoices
 title: "Claude Team Invoices"
-# 0.14.0: connections carry destinationSyncMode append_dedup with
-#   primaryKey unique_key, so the Airbyte destination owns the bronze table
-#   shape and the RMT promotion step is gone (#2877). MINOR per ADR-0015:
-#   reconcile must republish this connector so the connection catalog is
-#   refreshed; nothing already stored changes meaning.
-# 1.0.0: no schema change of its own. MAJOR so reconcile dispatches the
-#   one-shot scoped `dbt --full-refresh`: staging writes period_start_ts into
-#   invoice_metrics_json, and lines staged before that never return from the
-#   vendor once paid, so only a rebuild from Bronze gives them the key gold
-#   prices a seat's billed tier by.
-# 1.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
-# MINOR per ADR-0015: reconcile republishes the connector and refreshes the
-# catalog.
-version: "1.6.0"
+version: "1.8.0"
 type: cdk
 schedule: "0 4 * * *" # daily at 04:00 UTC — invoices are monthly; a daily pass keeps a new one within a day
 workflow: sync
@@ -25,7 +12,7 @@ images:
     name: source-claude-team-invoices-insight
     dockerfile: ./Dockerfile
     context: .
-    image: "ghcr.io/hello1101n/source-claude-team-invoices-insight:2026.12.15.10.46-1ac040e"
+    image: "ghcr.io/constructorfabric/source-claude-team-invoices-insight:2026.12.19.14.13-40a3b29"
 dbt_select: "tag:claude-team-invoices+"
 connection:
   # Its own namespace, though it is the same vendor through the same proxy: dbt

@@ -23,6 +23,7 @@ pub(super) fn state(url: &str) -> anyhow::Result<AppState> {
         identity: IdentityClient::new(url)?,
         cluster: crate::infra::cluster::Cluster::disabled(),
         schedule_slots: tokio::sync::Semaphore::new(4),
+        schedule_db_timeout: crate::domain::connector_schedules::DB_TIMEOUT,
         audit: insight_audit::Emitter::disabled("connectors"),
     })
 }

@@ -59,7 +59,7 @@ def test_peer_quantiles_disclosed(spec: SpecRun) -> None:
     assert r.status == 200
 
     # p25/p75 follow ClickHouse quantilesExactIf element selection over the
-    # 5-member pool; confirmed against a live run.
+    # 5-member pool.
     r.row("tasks.bugs_fixed", "period", entity_id=ERIN).equals(value=5)
     r.row("tasks.bugs_fixed", "peer", entity_id=ERIN).equals(
         target_value=5, p25=2, median=3, p75=4, min=1, max=5, n=5

@@ -27,11 +27,6 @@
 -- Jira itself defines, and the reason structure cannot decide belongs in the
 -- spec next to the rule. Reaching for it because a classifier branch fails the
 -- test is how the ban erodes.
---
--- Adding to this list is a decision, not a fix. Every entry has to be a name
--- Jira itself defines, and the reason structure cannot decide belongs in the
--- spec next to the rule. Reaching for it because a classifier branch fails the
--- test is how the ban erodes.
 
 WITH masked AS (
     SELECT

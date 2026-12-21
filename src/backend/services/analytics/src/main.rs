@@ -8,6 +8,8 @@ mod live_clickhouse;
 mod mcp;
 mod migration;
 mod sql_explorer;
+#[cfg(test)]
+mod v3_gear_tests;
 
 // System gears — linked via inventory for the REST host + auth pipeline.
 use api_gateway as _;
@@ -71,6 +73,7 @@ enum Commands {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    insight_v3_core::run_as_second_gear();
 
     let mut config = AppConfig::load_or_default(cli.config.as_ref())?;
     config.apply_cli_overrides(cli.verbose);
@@ -94,9 +97,13 @@ async fn main() -> Result<()> {
         }
         Commands::Migrate => {
             init_subcommand_logging();
-            gear::run_migrate(&config).await
+            gear::run_migrate(&config).await?;
+            insight_v3_core::run_migrate(&config).await
         }
-        Commands::Check => gear::check_config(&config),
+        Commands::Check => {
+            gear::check_config(&config)?;
+            insight_v3_core::check_config(&config)
+        }
         Commands::Openapi => print_openapi(),
         Commands::Passports => {
             print_passports();

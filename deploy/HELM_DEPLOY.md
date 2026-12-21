@@ -27,7 +27,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
   - [secrets/insight-keycloak-admin.yaml](#secretsinsight-keycloak-adminyaml)
   - [secrets/insight-keycloak-config.yaml](#secretsinsight-keycloak-configyaml)
   - [The tenant realm](#the-tenant-realm)
-- [Step 3 — Create the namespace and apply the secrets](#step-3--create-the-namespace-and-apply-the-secrets)
+- [Step 3 — Create the namespaces and apply the secrets](#step-3--create-the-namespaces-and-apply-the-secrets)
 - [Step 4 — Install with Helm](#step-4--install-with-helm)
 - [Step 5 — Verify the install](#step-5--verify-the-install)
   - [Where the logs go](#where-the-logs-go)
@@ -43,7 +43,7 @@ This runbook shows a platform or DevOps engineer how to install the Insight busi
 
 ## Overview
 
-Insight reads engineering and collaboration data from your tools (Jira, Slack, GitHub, and so on), pipelines it through ClickHouse, and serves metrics to a dashboard behind an OIDC (OpenID Connect, the login protocol) login. It installs as five first-party services in one Helm "umbrella" chart — bundled sub-charts, so a single `helm install` deploys everything — published at `oci://ghcr.io/hello1101n/charts/insight`. The five are:
+Insight reads engineering and collaboration data from your tools (Jira, Slack, GitHub, and so on), pipelines it through ClickHouse, and serves metrics to a dashboard behind an OIDC (OpenID Connect, the login protocol) login. It installs as five first-party services in one Helm "umbrella" chart — bundled sub-charts, so a single `helm install` deploys everything — published at `oci://ghcr.io/constructorfabric/charts/insight`. The five are:
 
 - **Gateway** (`insight-gateway`, alias `gateway`) — the OpenResty edge. It owns the chart's only public route (a Gateway API `HTTPRoute`) and is the single entrance to the cluster: it routes `/*` to the Frontend and `/api/*` to Analytics/Identity, performing a cached cookie-to-JWT exchange against the Authenticator's `/internal/authz` endpoint (a per-pod Lua cosocket lookup, not nginx's `auth_request`) and injecting the resulting gateway JWT into upstream requests.
 - **Authenticator** (`insight-authenticator`, alias `authenticator`) — a separate pod that performs the OIDC login with the Keycloak broker, keeps Redis-backed sessions, and mints the ES256 gateway JWT the Gateway injects downstream.
@@ -53,13 +53,15 @@ Insight reads engineering and collaboration data from your tools (Jira, Slack, G
 
 The chart also bundles **Keycloak** (`keycloak`), the identity broker. It is the only sign-in path. The authenticator signs in only through Keycloak, and Keycloak federates your identity provider (Entra ID, Okta, GitHub, and so on). The `keycloakConfig` hook Job applies one Keycloak realm for each tenant in `tenants`. The chart renders each realm from your values. Each identity provider of a realm pins the tenant of that realm as the `tenant_id` claim. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`.
 
+This guide installs Insight with one tenant. To serve more than one tenant from one install, install with this guide first, then read [the tenant runbook](../docs/operations/MULTI-TENANT-INSTALL.md).
+
 You supply one values file, secret files, and optionally one Secret per connector (see [deploy/CONNECTORS.md](./CONNECTORS.md)) — no GitOps repo, CI or auto-reconciliation. The data infrastructure is your side of the contract; see [Prerequisites](#running-external-infrastructure).
 
 ## Prerequisites
 
 ### Cluster and CLI tools
 
-- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install.
+- A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install. The chart creates `<namespace>-connector-secrets` itself (Step 3).
 - Helm 4 to pull and install the OCI chart.
 - `kubectl`, plus `openssl`, `uuidgen` (or `python3`) and `base64` for the commands in Steps 0–3.
 
@@ -119,7 +121,7 @@ Generate the tenant ID, then read the rest off the cluster. Each dependency may 
 
 ### Generate the tenant ID
 
-A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Write the same UUID as the `tenantId` of the tenant in `tenants`. Each identity provider of the tenant realm stamps it as the `tenant_id` claim. The tenant never comes from the upstream provider. The authenticator refuses a token that has no `tenant_id` claim, or a claim that is not a UUID.
+A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the install tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Write the same UUID as the `tenantId` of the tenant in `tenants`. Each identity provider of the tenant realm stamps it as the `tenant_id` claim. The tenant never comes from the upstream provider. The authenticator refuses a token that has no `tenant_id` claim, or a claim that is not a UUID.
 
 ```sh
 uuidgen | tr '[:upper:]' '[:lower:]'    # no uuidgen? python3 -c 'import uuid; print(uuid.uuid4())'
@@ -344,7 +346,7 @@ frontend:                            # the web UI (dashboard)
 To start from the chart's full defaults instead of typing the skeleton:
 
 ```sh
-helm show values oci://ghcr.io/hello1101n/charts/insight > values/umbrella.yaml
+helm show values oci://ghcr.io/constructorfabric/charts/insight > values/umbrella.yaml
 ```
 
 Fill each placeholder:
@@ -492,7 +494,7 @@ A key that the tenant does not set keeps the install value. A tenant list replac
 
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 
-## Step 3 — Create the namespace and apply the secrets
+## Step 3 — Create the namespaces and apply the secrets
 
 ```sh
 kubectl create namespace insight
@@ -504,6 +506,8 @@ kubectl -n insight get secret insight-db-creds insight-authenticator-signing-key
 
 Check for six keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
 
+The chart creates the `insight-connector-secrets` namespace for the connector Secrets that the connectors service writes. Its name is the release namespace followed by `-connector-secrets`. `helm uninstall` keeps this namespace, so the connector Secrets survive a reinstall.
+
 Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconcile loop and the airbyte-sync workflows read it from Airbyte's namespace at run time — that is what `airbyte.namespace` in Step 1 is for, and the chart renders a Role/RoleBinding there granting `get` on that one Secret. A copy would freeze credentials Airbyte regenerates on reinstall.
 
 ## Step 4 — Install with Helm
@@ -511,13 +515,14 @@ Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconci
 Install the umbrella chart against your values file:
 
 ```sh
-helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
+helm upgrade --install insight oci://ghcr.io/constructorfabric/charts/insight \
   -n insight -f values/umbrella.yaml --wait=legacy --timeout 15m
 ```
 
 - Add `--version <x.y.z>` to pin a chart release; omit it for the latest published one.
 - `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.232 first, then this release.
+- Before an upgrade that changes the Keycloak minor version, back up the Keycloak database: see [Keycloak upgrade](../docs/operations/KEYCLOAK-UPGRADE.md).
 - `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install
@@ -576,7 +581,7 @@ No token, session credential or personal data is reachable from a log line: valu
 
 ## Step 6 — Configure connectors (optional)
 
-Configure connectors after the app is up. Each connector is a single Kubernetes Secret; the `insight-reconcile-loop` CronWorkflow discovers it and provisions the Airbyte source automatically, so there is nothing else to run.
+Configure connectors after the app is up. Each connector is a single Kubernetes Secret; the `insight-reconcile-loop` CronWorkflow discovers it and provisions the Airbyte source automatically, so there is nothing else to run. The label `insight.cyberfabric.com/tenant` of the Secret names its tenant; a Secret without it in the `insight` namespace belongs to the install tenant.
 
 See [deploy/CONNECTORS.md](./CONNECTORS.md) for the connector list and a copy-paste Secret for each.
 
@@ -631,9 +636,7 @@ Other notable (non-placeholder) settings in this file:
   during the login itself. It widens who may **enter**, not who **exists** —
   identity mints only for an account a connector has already observed, refuses
   one the source has closed, refuses one an operator excluded as not-a-person,
-  and writes only under the tenant its own journal is keyed by — so
-  `authenticator.oidc.defaultTenantId` is required, and the chart refuses to
-  render without it. The minted person carries
+  and writes only under the tenant of the sign-in. The minted person carries
   the source-native id alone until the next seed run attaches the roster's name
   and org placement to it.
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.

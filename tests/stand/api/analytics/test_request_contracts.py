@@ -26,7 +26,6 @@ from insight_stand.api import JsonValue
 
 from .. import scratch
 
-# Quality vector of this module's tests.
 pytestmark = pytest.mark.reliability
 
 #: Every route that reads a body. Ids are well-formed-but-unknown on purpose:
@@ -69,14 +68,7 @@ def test_a_body_with_the_wrong_media_type_is_415(api: ApiClient, method: str, su
 
 #: Well-formed JSON that is not the request type. Every body route answers
 #: Axum's own 422 with a plain-text envelope rather than the canonical 400 its
-#: spec declares — the extractor's default, never chosen. That is #1670, now
-#: uniform: the `CanonicalJson` extractor went with the catalog and admin
-#: surfaces that used it, so closing the bug means reintroducing one here
-#: rather than pointing these routes at an extractor that already exists.
-#:
-#: Asserted as it BEHAVES, with the intended contract named — a strict xfail
-#: would say the same thing, but this way the suite keeps telling you what a
-#: caller actually receives today.
+#: spec declares — the extractor's default, never chosen. That is #1670.
 LEGACY_422 = 422
 
 OFF_SCHEMA_ROUTES: tuple[tuple[str, str, int], ...] = (

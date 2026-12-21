@@ -24,12 +24,9 @@
 -- Fields are classified by `jira__task_field_kind` and read by the
 -- `jira_norm_value` macros; see
 -- `connectors/task-tracking/jira/specs/FIELD-HISTORY-IN-DBT.md` §3-§4. Nothing
--- here names a field id: the previous shape of this model enumerated ~10 generic
--- fields by hand, which is why every custom field was missing from the modelled
--- current state and — through `reconstruct_initial` — from the history as well.
+-- here names a field id.
 --
--- MEMORY. This model reads a JSON column that is gigabytes wide, and earlier
--- shapes of it exhausted the server twice (#1425, #1817). Two rules hold it in
+-- MEMORY. This model reads a JSON column that is gigabytes wide. Two rules hold it in
 -- place:
 --   1. dedup resolves to a raw-id per issue FIRST, in an aggregation that
 --      carries only that String — never the JSON. Selecting the JSON into an
@@ -39,10 +36,8 @@
 --      row per issue instead of one per bronze emission.
 -- The dedup is an `IN` filter, not a join back on the raw id: ClickHouse
 -- always builds the set from the subquery, while the planner may swap the
--- sides of a join and hash the JSON (#4370). `query_plan_join_swap_table` is
+-- sides of a join and hash the JSON. `query_plan_join_swap_table` is
 -- off for the same reason: `classified` joins the unpivoted JSON stream.
--- A single `argMax` over a wide tuple (the previous shape) also works, but only
--- because the tuple is small; it cannot be extended to all fields.
 --
 -- The two-pass form has a second benefit: every column is read from ONE chosen
 -- bronze row. Independent per-column `argMax` calls can each resolve to a

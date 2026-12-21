@@ -2,11 +2,7 @@
 
 from collections.abc import Mapping
 
-# ------- API -----------------------------------------------------------------
-
 BASE_URL = "https://api.hubapi.com"
-
-# ------- Search endpoint caps ------------------------------------------------
 
 # HubSpot Search returns HTTP 400 once `after >= SEARCH_AFTER_HARD_CAP`.
 # Hit this, switch to keyset pagination within the same time slice.
@@ -27,14 +23,10 @@ BATCH_READ_LIMIT = 100
 # request bodies small enough that a 429 retry doesn't replay a big payload.
 ASSOCIATIONS_BATCH_SIZE = 100
 
-# ------- Cloudflare oddity ---------------------------------------------------
-
 # HubSpot fronts the API via Cloudflare; an invalid token format (e.g. wrong
 # prefix) bubbles up as a 530, not a proper 401. Map it to a config error with
 # a token-format hint.
 CLOUDFLARE_ORIGIN_DNS_ERROR = 530
-
-# ------- Curated stream registry ---------------------------------------------
 
 # ``object_type`` is the path segment used with /crm/v3/objects/{object_type}
 # and /crm/v3/objects/{object_type}/search. ``primary_key`` is always "id".
@@ -262,8 +254,6 @@ STREAM_REGISTRY: Mapping[str, Mapping] = {
 # appended at runtime by ``source._resolve_stream_list``.
 CURATED_STREAMS = [*_LIVE_STREAM_REGISTRY.keys(), *_AUX_STREAM_REGISTRY.keys()]
 
-# Object types whose property definitions the ``property_definitions`` stream
-# lists — every CRM object a live stream syncs.
 PROPERTY_DEFINITION_OBJECT_TYPES = tuple(
     entry["object_type"] for entry in _LIVE_STREAM_REGISTRY.values() if entry["kind"] == "crm_object"
 )
@@ -275,7 +265,6 @@ HISTORY_BATCH_READ_LIMIT = 50
 # sent without one is stamped with its ``createdAt``, else this instant.
 MISSING_CURSOR_TIMESTAMP = "1970-01-01T00:00:00Z"
 
-# Stream-name suffix used by the source to derive archived siblings.
 ARCHIVED_STREAM_SUFFIX = _ARCHIVED_STREAM_SUFFIX
 
 # Properties the dbt models read from ``raw_data`` that have no bronze column.

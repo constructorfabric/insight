@@ -48,8 +48,6 @@ models:
           - accepted_values:
               values: ['UPSERT']
 
-  # --- Resolution projections (views over the identity journal) ---
-
   - name: account_assignment
     description: >
       Current binding of every source account to a canonical person: one row

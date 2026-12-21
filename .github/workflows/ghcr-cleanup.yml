@@ -5,7 +5,7 @@ name: GHCR cleanup
 #   • trunk tags (`YYYY.MM.DD.HH.MM-sha7`, suffix-less) — deleted after 4
 #     weeks on a daily schedule, keeping the 15 newest per package as a
 #     backstop. `latest` and the branch-suffixed tags never match the glob.
-#   • branch tags (`…-sha7.<sanitized-branch>`, #1994) — swept nightly:
+#   • branch tags (`…-sha7.<sanitized-branch>`) — swept nightly:
 #     versions all of whose tags point at branches that no longer exist are
 #     deleted. `release-*` suffixes are exempt: their images are kept
 #     forever (customer-release pins).
@@ -29,7 +29,7 @@ permissions:
 
 env:
   SERVICE_IMAGES: "insight-analytics insight-authenticator insight-frontend insight-gateway insight-git-cli-proxy insight-identity-resolution insight-connectors insight-seed insight-toolbox"
-  CONNECTOR_IMAGES: "source-active-directory-insight source-bamboohr-insight source-claude-team-invoices-insight source-hubspot-insight source-slack-insight"
+  CONNECTOR_IMAGES: "source-active-directory-insight source-bamboohr-insight source-claude-team-invoices-insight source-hubspot-insight source-slack-insight source-sonarqube-insight"
 
 # Routing: .github/runners/README.md.
 jobs:

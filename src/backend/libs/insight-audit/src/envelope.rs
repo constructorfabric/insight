@@ -235,7 +235,6 @@ pub enum SubjectType {
     Anonymous,
 }
 
-/// Who did the action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
     #[serde(rename = "type")]

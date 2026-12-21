@@ -27,31 +27,33 @@ person produces and at what volume.
 
 from __future__ import annotations
 
+import datetime as _dt
 import os
+import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from . import config
 
-# ─── Fixed UUIDs ────────────────────────────────────────────────────────
 # The dev lead's UUID matches the value the original dev-compose.sh seed
 # inserts, so re-runs across both scripts converge on the same row.
 # Default tenant for the demo organisation. Mirrors TENANT_DEFAULT_ID in
 # docker-compose.yml and `keycloak_realm`.
 TENANT_DEFAULT = "00000000-df51-5b42-9538-d2b56b7ee953"
 
-# A SECOND tenant, holding exactly one person and nothing else.
+# A SECOND tenant: two callers and the twins of some demo persons.
 #
-# Cross-tenant refusal is the one authorization property a single-tenant stand
-# cannot show at all: with one tenant there is no caller who should be refused,
-# so a service that ignored `tenant_id` entirely would pass every test. One
-# person is all it takes — the assertion is that they are refused, which needs
-# no data of their own.
+# The caller (`OTHER_TENANT_PERSON_UUID`) signs in and must be refused. It has no
+# team, no org-chart edge and no activity. The reader
+# (`OTHER_TENANT_READER_UUID`) is the lead above every twin.
 #
-# Deliberately NOT part of the organisation: no org-chart edge, no team, and no
-# activity, so they cannot appear in another persona's subtree or move a metric.
-# The same reasoning as the admin operator, one tenant over.
+# A twin carries the email of a demo person and the same connector sources, but
+# its own person ID and its own activity. Gold and the API must keep the two
+# tenants apart although every source ID, address and vendor ID is shared.
 TENANT_OTHER = "11111111-1111-4111-8111-111111111111"
 OTHER_TENANT_PERSON_UUID = "dddddddd-0000-0000-0000-000000000001"
+# Top of the second tenant's org chart, so it sees every twin. Twins do not sign in.
+OTHER_TENANT_READER_UUID = "dddddddd-0000-0000-0000-000000000002"
 
 DEV_LEAD_UUID = "00000000-0000-0000-0000-000000000010"
 
@@ -89,9 +91,6 @@ _TEAM_INDEX: dict[str, int] = {"development": 1, "sales": 2, "hr": 3, "support":
 def _ic_uuid(team_id: int, n: int) -> str:
     """Build the IC UUID for the n-th IC on the given team."""
     return f"bbbbbbbb-0000-0000-0000-0000000{team_id}000{n}"
-
-
-# ─── Person model ────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -185,9 +184,6 @@ def _name_at(index: int) -> tuple[str, str]:
     )
 
 
-# ─── Team profile ────────────────────────────────────────────────────────
-
-
 @dataclass(frozen=True)
 class TeamProfile:
     name: str
@@ -201,7 +197,7 @@ TEAM_PROFILES: dict[str, TeamProfile] = {
     "development": TeamProfile(
         name="development",
         weights={
-            "github": 1.5,  # heavy
+            "github": 1.5,
             "jira": 0.8,
             "slack": 0.8,
             "m365": 0.6,
@@ -388,7 +384,7 @@ def build_seeded_roster(dev_user_email: str, headcount: int) -> list[Person]:
 
 
 def build_other_tenant_roster() -> list[Person]:
-    """The second tenant's entire population: one lead, alone.
+    """The second tenant's sign-in personas: the refused caller and the twins' reader.
 
     Returned as its own roster rather than appended to `build_roster` so the
     demo organisation is untouched — the names in that list are assigned by
@@ -406,8 +402,77 @@ def build_other_tenant_roster() -> list[Person]:
             parent_uuid=None,
             first_name="Vera",
             last_name="Kovac",
-        )
+        ),
+        Person(
+            uuid=OTHER_TENANT_READER_UUID,
+            email=build_email("email_other_tenant_reader"),
+            team=None,
+            role="lead",
+            parent_uuid=None,
+            first_name="Ivo",
+            last_name="Marek",
+        ),
     ]
+
+
+# INVARIANT: after every other observation of a twin's email, in either tenant.
+# Both tenants' source observations share one dbt-run timestamp, so a code path
+# that picks "the latest person for an email" across tenants picks the twin on
+# every run (#4485) instead of on a tie.
+TWIN_EMAIL_OBSERVED_AT = _dt.datetime(2099, 1, 1, tzinfo=_dt.UTC)
+
+
+def twin_uuid(person_uuid: str) -> str:
+    """The person ID of a demo person's twin in `TENANT_OTHER`."""
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, f"tenant-twin:{person_uuid}"))
+
+
+def twinned_persons(roster: Sequence[Person]) -> list[Person]:
+    """The demo persons that get a twin: each team lead and the first IC of each team."""
+    first_ic: dict[str, Person] = {}
+    for person in roster:
+        if person.role == "ic" and person.team is not None:
+            first_ic.setdefault(person.team, person)
+    return [p for p in roster if p.role == "lead"] + list(first_ic.values())
+
+
+def build_twin_roster(roster: Sequence[Person]) -> list[Person]:
+    """The twins in `TENANT_OTHER` of `twinned_persons(roster)`.
+
+    INVARIANT: a twin keeps the email, team and role of its original. Only the
+    person ID differs, and that ID seeds the generators, so the twin's activity
+    differs too.
+    """
+    twinned = twinned_persons(roster)
+    twinned_ids = {p.uuid for p in twinned}
+    return [
+        replace(
+            person,
+            uuid=twin_uuid(person.uuid),
+            parent_uuid=twin_uuid(person.parent_uuid)
+            if person.parent_uuid in twinned_ids
+            else OTHER_TENANT_READER_UUID,
+        )
+        for person in twinned
+    ]
+
+
+def seeded_tenants(env: Mapping[str, str]) -> tuple[str, ...]:
+    """Every tenant a seed run writes rows for: the stand tenant, then `TENANT_OTHER` if on."""
+    tenant = config.parse_tenant_id(env)
+    if config.cross_tenant_fixture_enabled(env):
+        return (tenant, TENANT_OTHER)
+    return (tenant,)
+
+
+def build_other_tenant_org(roster: Sequence[Person]) -> list[Person]:
+    """The second tenant's organisation: the reader on top, then the twins.
+
+    INVARIANT: the persons-seed builds the org chart from the BambooHR supervisor
+    chain, so the reader must be an employee for the twins to report to it.
+    """
+    reader = next(p for p in build_other_tenant_roster() if p.uuid == OTHER_TENANT_READER_UUID)
+    return [reader, *build_twin_roster(roster)]
 
 
 def get_dev_user_email() -> str:

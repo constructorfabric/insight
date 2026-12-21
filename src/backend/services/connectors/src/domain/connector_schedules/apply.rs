@@ -173,12 +173,13 @@ pub(super) async fn require_reset_target(
 
 pub(super) async fn stored(
     db: &DatabaseConnection,
+    timeout: std::time::Duration,
     cluster: &Cluster,
     tenant: Tenant,
     instance: &Instance,
     resources_only: bool,
 ) -> Result<ScheduleResponse, Error> {
-    let row = repository::read(db, tenant, instance).await?;
+    let row = repository::read(db, timeout, tenant, instance).await?;
     let mut suspension = super::suspension::read(db, cluster, tenant, instance).await?;
     let revision = row.as_ref().map_or(0, |r| r.revision);
     let requested = row

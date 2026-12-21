@@ -13,8 +13,6 @@
 # (actual state). All mutations are idempotent. Recreate is rare and
 # preserves stream cursors via state export/import (Decision #5).
 # Sourced — never executed standalone.
-#
-# Function naming: `reconcile_*`; lowercase.
 # ---------------------------------------------------------------------------
 
 # NOTE: this file is sourced; no top-level `set -euo pipefail`.
@@ -45,21 +43,18 @@ source "${_RECONCILE_LIB_DIR}/validate.sh"
 # shellcheck source=./state-backup.sh
 source "${_RECONCILE_LIB_DIR}/state-backup.sh"
 
-# Counters reset per reconcile_run.
 _RECONCILE_CHANGED=0
 _RECONCILE_NOOP=0
 _RECONCILE_FAILED=0
 _RECONCILE_SKIPPED=0
+_RECONCILE_CHECK_SECS=0
 
 # Connectors this tick refuses to touch, as `|name|` entries. Set by
 # _reconcile_mark_colliding_connectors before the plan is walked.
 _RECONCILE_REFUSED=""
 
-# ---------------------------------------------------------------------------
-# reconcile__log <level> <connector> <message>
 # Single-line structured log to stderr (level is INFO|WARN|ERROR|CHANGE).
 # Never includes secret values.
-# ---------------------------------------------------------------------------
 reconcile__log() {
   local level="$1" connector="$2" message="$3"
   printf '%-7s %s: %s\n' \
@@ -82,12 +77,6 @@ reconcile_converge_destination_credentials() {
   }
 }
 
-# reconcile_compute_{connection_name,schedule,tenant} have moved to
-# lib/connector-naming.sh so adopt.sh can call them without depending on
-# the order in which reconcile.sh and adopt.sh source each other.
-
-# ---------------------------------------------------------------------------
-# reconcile_resolve_destination_id <log_subject>
 # Resolves (or creates) the Airbyte destination Bronze sink owned by
 # reconcile. Strategy:
 #   1. If RECONCILE_DESTINATION_ID env is set (legacy / explicit override),
@@ -100,7 +89,6 @@ reconcile_converge_destination_credentials() {
 # minimum: it is reconcile's catalogues the destination runs either way.
 # Caches the resolved id in _RECONCILE_DESTINATION_ID for the run.
 # Echoes the destinationId on stdout; returns non-zero on failure.
-# ---------------------------------------------------------------------------
 reconcile_resolve_destination_id() {
   local subject="$1"
   if [[ -n "${_RECONCILE_DESTINATION_ID:-}" ]]; then
@@ -144,17 +132,23 @@ reconcile_resolve_destination_id() {
     # connectionConfiguration for airbyte/destination-clickhouse 2.x — the shape
     # and the topology keys both live in python/compose_destination_config.py.
     # RECONCILE_DEST_CLICKHOUSE_CLUSTER_MODE / _CLUSTER_NAME are optional and
-    # default to a standalone install (epic #2010).
+    # default to a standalone install.
     local config_json
     if ! config_json="$(python3 "${_RECONCILE_PY_DIR}/compose_destination_config.py")"; then
       reconcile__log ERROR "${subject}" "could not compose the Bronze destination configuration"
       return 1
     fi
 
-    dest_id="$(ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || {
+    local ensure_rc=0
+    dest_id="$(reconcile_with_object_lock "destination/${dest_name}" \
+      ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || ensure_rc=$?
+    if [[ "${ensure_rc}" -eq 3 ]]; then
+      reconcile__log INFO "${subject}" "The lock of destination ${dest_name} is busy. The next tick reconciles it."
+      return 3
+    elif [[ "${ensure_rc}" -ne 0 ]]; then
       reconcile__log ERROR "${subject}" "ab_ensure_destination failed for ${dest_name}"
       return 1
-    }
+    fi
     if [[ -z "${dest_id}" ]]; then
       reconcile__log ERROR "${subject}" "ab_ensure_destination returned empty id for ${dest_name}"
       return 1
@@ -166,8 +160,6 @@ reconcile_resolve_destination_id() {
   printf '%s' "${dest_id}"
 }
 
-# ---------------------------------------------------------------------------
-# _reconcile_definitions_file <workspace_id>
 # The definition listing on disk — the authority both removal paths read
 # ownership from. Echoes the path; non-zero when it could not be established,
 # leaving no file behind.
@@ -181,7 +173,6 @@ reconcile_resolve_destination_id() {
 # all: Airbyte reports its bundled definitions on every healthy call, and an
 # error body that happens to be valid JSON without a `sourceDefinitions` key
 # renders as `[]` and exits 0. Nothing else tells that apart from a real answer.
-# ---------------------------------------------------------------------------
 _reconcile_definitions_file() {
   local workspace_id="$1" path listed
   path="$(mktemp -t insight-definitions.XXXXXX)" || return 1
@@ -196,12 +187,9 @@ _reconcile_definitions_file() {
   return 1
 }
 
-# ---------------------------------------------------------------------------
-# _reconcile_connector_sources <connector> <tenant>
 # TSV `airbyte_source_id  instance_source_id` for each source of <connector> in
 # <tenant> (python/select_connector_sources.py). Non-zero, with an ERROR in the
 # log, when the Airbyte listings do not tell which sources are its.
-# ---------------------------------------------------------------------------
 _reconcile_connector_sources() {
   local connector="$1" tenant="$2"
   local workspace_id sources_json
@@ -231,11 +219,6 @@ _reconcile_connector_sources() {
   rm -f "${known_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_cascade_delete <connector_name>
-# Deletes all Airbyte connections + sources + definition (if orphaned) and
-# the per-connector Argo CronWorkflow. Called when the Secret is missing.
-# ---------------------------------------------------------------------------
 # @cpt-begin:cpt-insightspec-algo-reconcile-cascade-delete-cronworkflow:p1
 reconcile_cascade_delete() {
   local connector="$1"
@@ -257,7 +240,6 @@ reconcile_cascade_delete() {
   # the instance it belongs to. The instance's own id is read back out of the
   # source's name rather than from a Secret: there is no Secret — that is why
   # this path is running at all. Airbyte deletes the connections of a source.
-  # RECONCILE_DRY_RUN guard at top of reconcile_cascade_delete short-circuits.
   local selected
   selected="$(_reconcile_connector_sources "${connector}" "${tenant}")" || return 1
 
@@ -268,6 +250,9 @@ reconcile_cascade_delete() {
   # the instance into it — deleting an id that is really an instance label.
   while IFS=$'\037' read -r airbyte_source_id instance; do
     [[ -n "${airbyte_source_id}" ]] || continue
+    if [[ -n "${instance}" ]] && ! _reconcile_lock_if_removed "${connector}" "${instance}"; then
+      continue
+    fi
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     removed_sources=$((removed_sources + 1))
     # A source whose name carries no instance names no instance schedule
@@ -280,6 +265,7 @@ reconcile_cascade_delete() {
     # kubectl --ignore-not-found prints "… deleted" only when the object
     # existed, so non-empty output = a CronWorkflow was actually removed.
     cron_out+="$(argo_delete_cronworkflow "${connector}" "${tenant}" "${instance}" 2>/dev/null || true)"
+    reconcile_unlock_instance
   done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
 
   # A connector with no source left to read an instance out of still has the
@@ -307,11 +293,8 @@ reconcile_cascade_delete() {
 }
 # @cpt-end:cpt-insightspec-algo-reconcile-cascade-delete-cronworkflow:p1
 
-# ---------------------------------------------------------------------------
-# reconcile__json_field <field>
 # Prints a non-empty top-level field of the JSON object on stdin. Fails when
 # the input is not JSON or the field is empty, so a failed create is an error.
-# ---------------------------------------------------------------------------
 reconcile__json_field() {
   python3 -c '
 import json, sys
@@ -321,13 +304,10 @@ sys.exit(0 if value else 1)
 ' "$1"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_classify_change <current_cfg_json> <target_cfg_json>
 # Heuristic: any change in fields that re-tenant the source (host, db,
 # schema, account, workspace, organization, repository, stream slice) is
 # breaking. Credential rotations / interval tweaks are non-breaking.
 # Echoes "breaking" or "non-breaking".
-# ---------------------------------------------------------------------------
 reconcile_classify_change() {
   local current_json="$1" target_json="$2"
   python3 "${_RECONCILE_PY_DIR}/classify_change.py" \
@@ -341,14 +321,10 @@ reconcile_classify_change() {
 # which a definition is migrated rather than left alone.
 _RECONCILE_MANIFEST_REPO="airbyte/source-declarative-manifest"
 
-# ---------------------------------------------------------------------------
-# reconcile_find_custom_definition_id <workspace_id> <connector_name>
-#
 # The id of the Insight-managed (custom, per ADR-0009) source definition holding
 # this connector's name, or empty. Emits nothing but the id, so it is safe to
 # read with a command substitution — unlike anything that logs, since log_line
 # writes its JSON to stdout.
-# ---------------------------------------------------------------------------
 reconcile_find_custom_definition_id() {
   local workspace_id="$1" connector_name="$2"
   ab_list_definitions "${workspace_id}" | python3 -c '
@@ -360,13 +336,10 @@ for d in json.load(sys.stdin):
 ' "${connector_name}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_is_mirror_move <current_repo> <desired_repo>
 # True when the desired repository is the current one rewritten through
 # RECONCILE_IMAGE_MIRRORS: the same image, now pulled through the install's
 # mirror. That repository change is migrated; any other one is left to an
 # operator.
-# ---------------------------------------------------------------------------
 reconcile_is_mirror_move() {
   [[ "$(python3 "${_RECONCILE_PY_DIR}/mirror_image_ref.py" "$1")" == "$2" ]]
 }
@@ -430,9 +403,6 @@ reconcile_migrate_definitions() {
   done <<<"${candidates}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_migrate_definition_kind <connector_name> <old_definition_id> <cdk_image>
-#
 # Move a connector from a manifest-backed definition to a CDK-image-backed one,
 # or from a CDK image to the same image under the install's registry mirror.
 # Airbyte's source_definitions/update carries only dockerImageTag, so a
@@ -453,12 +423,10 @@ reconcile_migrate_definitions() {
 # stays in the Secret until a connection holds it.
 #
 # Emits the new definition id on stdout.
-# ---------------------------------------------------------------------------
 reconcile_migrate_definition_kind() {
   local connector_name="$1" old_definition_id="$2" cdk_image="$3"
   local workspace_id sources_json bound_sources
 
-  # Dry run per dod-reconcile-dry-run-non-destructive.
   if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
     reconcile__log CHANGE "${connector_name}" \
       "would migrate definition ${old_definition_id} to ${cdk_image}"
@@ -534,6 +502,14 @@ for s in json.load(sys.stdin):
     reconcile__log CHANGE "${connector_name}" "deleted builder project ${builder_id}"
   fi
 
+  # INVARIANT: a run that finds no definition creates one under this lock, so
+  # it must not find the gap between the delete and the create.
+  reconcile_with_object_lock "definition/${connector_name}" \
+    _reconcile_replace_definition "${workspace_id}" "${connector_name}" "${old_definition_id}" "${cdk_image}"
+}
+
+_reconcile_replace_definition() {
+  local workspace_id="$1" connector_name="$2" old_definition_id="$3" cdk_image="$4"
   # RECONCILE_DRY_RUN guarded at top of reconcile_migrate_definition_kind.
   if ! ab_delete_source_definition "${old_definition_id}" >/dev/null; then
     reconcile__log ERROR "${connector_name}" \
@@ -557,10 +533,9 @@ for s in json.load(sys.stdin):
     "migrated to cdk definition ${new_def_id} (${docker_repo}:${docker_tag}); source and connection are rebuilt by the later stages"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_definitions <connector_name> <target_version> <type> <connector_dir> [<cdk_image>]
-# diff-definition-version algorithm. Idempotent.
-#
+# A run that finds no definition looks again under the lock of
+# `definition/<connector_name>`, so two runs at once do not both create it.
+
 # Per ADR-0015: target_version is strict semver MAJOR.MINOR.PATCH.
 # Validation is delegated to python/classify_bump.py — non-semver target
 # fails fast with exit 2 here (operator typo); legacy non-semver values on
@@ -583,9 +558,10 @@ for s in json.load(sys.stdin):
 #   action     ∈ {republish, noop, migrate}; `migrate` is a definition that
 #              only reconcile_migrate_definitions can move
 #   bump_kind  ∈ {none, patch, minor, major, migration}
-# ---------------------------------------------------------------------------
+# Returns 1 when an Airbyte call failed, 2 when this release cannot publish the
+# connector: its version is not semver or its connector.yaml is missing.
 reconcile_definitions() {
-  local connector_name="$1" target_version="$2" type="$3" connector_dir="${4:-}" cdk_image="${5:-}"
+  local workspace_id="$1" connector_name="$2" target_version="$3" type="$4" connector_dir="${5:-}" cdk_image="${6:-}"
   local definition_id current_value action manifest_path bump_kind
   local rc=0
 
@@ -594,9 +570,6 @@ reconcile_definitions() {
   # CONNECTORS_DIR or the path doubles up.
   manifest_path="${connector_dir}/connector.yaml"
 
-  # Type=cdk requires cdk_image (full Docker reference). When absent,
-  # WARN+skip — image not yet published. See FEATURE DoD
-  # cpt-insightspec-dod-reconcile-cdk-image-required.
   if [[ "${type}" == "cdk" && -z "${cdk_image}" ]]; then
     reconcile__log WARN "${connector_name}" \
       "connector is cdk type but no image set in descriptor — skipping until image is published"
@@ -613,9 +586,11 @@ reconcile_definitions() {
   bump_kind="none"
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-definition-version:p1:inst-ddv-if-none
-  local workspace_id
-  workspace_id="$(ab_workspace_id)"
   definition_id="$(reconcile_find_custom_definition_id "${workspace_id}" "${connector_name}")"
+  if [[ -z "${definition_id}" && "${RECONCILE_DRY_RUN:-0}" -eq 0 && -z "${_RECONCILE_DEFINITION_LOCKED:-}" ]]; then
+    _RECONCILE_DEFINITION_LOCKED=1 reconcile_with_object_lock "definition/${connector_name}" reconcile_definitions "$@"
+    return
+  fi
 
   if [[ -z "${definition_id}" ]]; then
     if [[ "${type}" == "nocode" ]]; then
@@ -716,7 +691,7 @@ reconcile_definitions() {
             "${target_version}" "${current_value}" 2>/dev/null)"; then
         reconcile__log ERROR "${connector_name}" \
           "classify_bump rejected target '${target_version}' (must be strict semver per ADR-0015)"
-        return 1
+        return 2
       fi
       if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
         reconcile__log CHANGE "${connector_name}" \
@@ -725,7 +700,7 @@ reconcile_definitions() {
         if [[ ! -f "${manifest_path}" ]]; then
           reconcile__log ERROR "${connector_name}" \
             "version drift but no connector.yaml at ${manifest_path}"
-          return 1
+          return 2
         fi
         local builder_id
         builder_id="$(ab_builder_find_by_definition "${workspace_id}" "${definition_id}")"
@@ -751,7 +726,6 @@ reconcile_definitions() {
       fi
     fi
   else
-    # type=cdk
     local def_json
     if ! def_json="$(ab_get_definition "${definition_id}")"; then
       reconcile__log ERROR "${connector_name}" "failed to read current connector definition from Airbyte"
@@ -767,9 +741,8 @@ reconcile_definitions() {
     if [[ "${current_repo}" != "${desc_repo}" ]] && ! reconcile_definition_moves "${current_repo}" "${desc_repo}"; then
       # Two CDK image repositories differing is a registry move or a descriptor
       # typo, not a change of connector kind, and tearing a live source down for
-      # either would be out of all proportion. Unchanged from before: WARN and
-      # leave it to an operator. The one move recognised is the install turning
-      # on a mirror for the image's registry, migrated by
+      # either would be out of all proportion. The one move recognised is the
+      # install turning on a mirror for the image's registry, migrated by
       # reconcile_migrate_definitions: the old reference is one the cluster may
       # not pull, so leaving it means a source that never runs.
       reconcile__log WARN "${connector_name}" \
@@ -815,12 +788,8 @@ reconcile_definitions() {
   # @cpt-end:cpt-insightspec-algo-reconcile-diff-definition-version:p1:inst-ddv-return-noop
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_sources <connector_name> <target_cfg_json> <secret_cfg_hash> \
-#                   <definition_id> <expected_source_name>
-# diff-source-config algorithm. Returns TSV "action\tsource_id" on stdout.
+# Returns TSV "action\tsource_id" on stdout.
 # Action one of: create | update | recreate | noop.
-# ---------------------------------------------------------------------------
 reconcile_sources() {
   local connector_name="$1" target_cfg_json="$2" secret_cfg_hash="$3"
   local definition_id="$4" expected_source_name="$5"
@@ -884,10 +853,13 @@ for s in listed:
         reconcile__log CHANGE "${connector_name}" \
           "would recreate source ${source_id} (config change is breaking — state preserved across recreate)"
       else
-        local recreate_result new_src_id
-        if ! recreate_result="$(reconcile_recreate_with_state "" "${source_id}" "${definition_id}" \
+        local recreate_result new_src_id recreate_rc=0
+        recreate_result="$(reconcile_recreate_with_state "" "${source_id}" "${definition_id}" \
               "${expected_source_name}" "${target_cfg_json}" "${secret_cfg_hash}" \
-              "${connector_name}" "${namespace_format}")"; then
+              "${connector_name}" "${namespace_format}")" || recreate_rc=$?
+        if [[ "${recreate_rc}" -eq 3 ]]; then
+          return 3
+        elif [[ "${recreate_rc}" -ne 0 ]]; then
           reconcile__log ERROR "${connector_name}" \
             "reconcile_recreate_with_state failed for source ${source_id}"
           return 1
@@ -932,17 +904,12 @@ for s in listed:
   printf '%s\t%s\n' "${action}" "${source_id}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_connection_has_state <connection_id>
-# True when Airbyte holds a sync state for the connection.
-# ---------------------------------------------------------------------------
 reconcile_connection_has_state() {
   local state_json
   state_json="$(ab_get_state "$1")" || return 2
   reconcile_state_is_set "${state_json}"
 }
 
-# reconcile_state_is_set <state_json>  — false for Airbyte's `not_set` state.
 reconcile_state_is_set() {
   printf '%s' "$1" | python3 -c '
 import json, sys
@@ -950,13 +917,10 @@ sys.exit(0 if json.load(sys.stdin).get("stateType", "not_set") != "not_set" else
 '
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_restore_state_backup <connector_name> <source_name> <connection_id>
 # Moves the state that a definition migration backed up for this source onto
 # its connection, then drops the backup. A connection with a state of its own
 # synced after the migration, so its state is newer and the backup is dropped.
 # Any error fails the tick and keeps the backup for the next pass.
-# ---------------------------------------------------------------------------
 reconcile_restore_state_backup() {
   local connector_name="$1" source_name="$2" connection_id="$3"
   local backup has_state=0
@@ -993,16 +957,16 @@ reconcile_restore_state_backup() {
   fi
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_connections <connector_name> <source_id> <secret_cfg_hash>
-# diff-connection-tags algorithm. PATCHes connection tags so the set
-# contains `insight` and a single `cfg-hash:<hash>` entry. Idempotent.
+# PATCHes connection tags so the set contains `insight` and a single
+# `cfg-hash:<hash>` entry. Idempotent.
 # Tag-only changes do NOT set data_changed (per ADR-0008).
-# ---------------------------------------------------------------------------
+# On cfg-hash drift it first updates the source with <source_cfg_json>.
 reconcile_connections() {
   local connector_name="$1" source_id="$2" secret_cfg_hash="$3"
   local namespace_format="${4:?reconcile_connections: namespace_format (arg 4) required — from descriptor.connection.namespace, no fallback}"
   local source_name="${5:-}"
+  local source_cfg_json="${6:?reconcile_connections: source_cfg_json (arg 6) required — the merged config of the source}"
+  local rotated=0
   local workspace_id connections_json filtered
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-connection-tags:p2:inst-dct-find-tag
@@ -1031,9 +995,7 @@ reconcile_connections() {
       return 0
     fi
     local destination_id
-    if ! destination_id="$(reconcile_resolve_destination_id "${connector_name}")"; then
-      return 1
-    fi
+    destination_id="$(reconcile_resolve_destination_id "${connector_name}")" || return
     local discover_json sync_catalog source_catalog_id
     # disable_cache=true: bootstrap discover for a source whose definition may
     # have just been (re)created at a new image. Avoid a stale cached catalog.
@@ -1166,9 +1128,24 @@ print("\n".join(sorted(i for i in ids if i)))')"
       "${existing_tags_json}" "${secret_cfg_hash}")"
     if [[ "${desired_action}" == "patch_tags" ]]; then
       if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+        reconcile__log CHANGE "${connector_name}" "would rotate source ${source_id} credentials (cfg-hash drift)"
         reconcile__log CHANGE "${connector_name}" \
           "would tag connection ${connection_id} as managed by Insight (cfg-hash ${secret_cfg_hash})"
       else
+        # WORKAROUND: Airbyte masks a secret on read, so classify_change cannot
+        # see a rotated one. The cfg-hash tag is the rotation signal.
+        # INVARIANT: ab_update_source runs only when the tags of the connection
+        # drift. Each update retires the previous secret version, and a sync
+        # that still reads it fails.
+        if [[ "${rotated}" -eq 0 ]]; then
+          if ! ab_update_source "${source_id}" "${source_cfg_json}" "${source_name}" >/dev/null; then
+            reconcile__log ERROR "${connector_name}" \
+              "ab_update_source failed during rotation for ${source_id}. The cfg-hash tag stays as it is."
+            return 1
+          fi
+          reconcile__log INFO "${connector_name}" "rotated source ${source_id} credentials (cfg-hash drift)"
+          rotated=1
+        fi
         adopt_tag_connection "${connection_id}" "${secret_cfg_hash}" "${existing_tags_json}"
         reconcile__log CHANGE "${connector_name}" \
           "connection ${connection_id} tags updated"
@@ -1187,12 +1164,8 @@ print("\n".join(sorted(i for i in ids if i)))')"
   done <<<"${filtered}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_converge_connection_name <connector_name> <connection_id>
-#                                    <current_name> <expected_name>
 # The schedule finds its connection by name, so a connection with another
 # name is renamed in place. Its id and sync state stay.
-# ---------------------------------------------------------------------------
 reconcile_converge_connection_name() {
   local connector_name="$1" connection_id="$2" current_name="$3" expected_name="$4"
   [[ "${current_name}" != "${expected_name}" ]] || return 0
@@ -1208,13 +1181,10 @@ reconcile_converge_connection_name() {
   _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_catalog_tag <type> <version> <cdk_image>
 # The connection tag that says its sync_catalog was discovered from this
 # definition: `catalog:` + 12 hex of what reconcile_definitions compares
 # (the version for nocode, the image for cdk). Airbyte caps a tag at 30
 # characters. A connection without it has a catalog of unknown age.
-# ---------------------------------------------------------------------------
 reconcile_catalog_tag() {
   local key="$1|$2"
   [[ "$1" == "cdk" ]] && key="$1|$3"
@@ -1223,7 +1193,6 @@ reconcile_catalog_tag() {
 print("catalog:" + hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "${key}"
 }
 
-# reconcile__catalog_tag_of <tags_json> — the `catalog:` tag among them, or "".
 reconcile__catalog_tag_of() {
   python3 -c 'import json, sys
 for t in json.loads(sys.argv[1] or "[]"):
@@ -1233,12 +1202,9 @@ for t in json.loads(sys.argv[1] or "[]"):
         break' "$1"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_record_catalog <connector_name> <connection_id> <catalog_tag>
 # Replaces the connection's `catalog:` tag with <catalog_tag>, keeping every
 # other tag. Written last, once the catalog is refreshed and the schedule
 # released, so a pass cut off before then is redone by the next one.
-# ---------------------------------------------------------------------------
 reconcile_record_catalog() {
   local connector_name="$1" connection_id="$2" catalog_tag="$3"
   local conn_json names_json tags_json
@@ -1258,8 +1224,6 @@ print(json.dumps(names + [sys.argv[1]]))' "${catalog_tag}" <<<"${conn_json}")" \
   fi
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_refresh_catalog <connector_name> <source_id> <connection_id>
 # Per ADR-0015 / cpt-insightspec-algo-reconcile-refresh-catalog-on-republish:
 # called whenever the definition was republished, or the connection's
 # catalog tag does not name the current definition, and a connection already
@@ -1270,7 +1234,6 @@ print(json.dumps(names + [sys.argv[1]]))' "${catalog_tag}" <<<"${conn_json}")" \
 # catalog shape.
 # Returns 0 on success or noop (dry-run / connection_id empty), 1 on
 # discover or update failure.
-# ---------------------------------------------------------------------------
 reconcile_refresh_catalog() {
   local connector_name="$1" source_id="$2" connection_id="$3"
   if [[ -z "${connection_id}" ]]; then
@@ -1320,17 +1283,12 @@ reconcile_refresh_catalog() {
   return 0
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_recreate_with_state <connection_id> <source_id> <definition_id> \
-#                               <source_name> <target_cfg_json> <cfg_hash> \
-#                               <connector_name>
 # Decision #5: state_export → delete → create_source → create_connection
 # → state_import. If <connection_id> empty, the function looks up the
 # connection bound to <source_id> first. <connector_name> is the
 # descriptor slug (e.g. `bitbucket-cloud`) and drives the connection's
 # bronze_<connector> namespace; passed explicitly because parsing it
 # out of source_name breaks for slugs containing `-`.
-# ---------------------------------------------------------------------------
 reconcile_recreate_with_state() {
   local connection_id="$1" source_id="$2" definition_id="$3"
   local source_name="$4" target_cfg_json="$5" cfg_hash="$6"
@@ -1348,7 +1306,6 @@ reconcile_recreate_with_state() {
     return 0
   fi
 
-  # If caller didn't supply, find the (single) connection for this source.
   if [[ -z "${connection_id}" ]]; then
     if ! connection_id="$(ab_list_connections "${workspace_id}" \
           | python3 "${_RECONCILE_PY_DIR}/select_connection_by_source.py" "${source_id}")"; then
@@ -1380,9 +1337,7 @@ reconcile_recreate_with_state() {
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
 
   local destination_id
-  if ! destination_id="$(reconcile_resolve_destination_id "${connector_name}")"; then
-    return 1
-  fi
+  destination_id="$(reconcile_resolve_destination_id "${connector_name}")" || return
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
@@ -1446,13 +1401,9 @@ reconcile_recreate_with_state() {
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-return
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_gc_orphans
 # Delete connections + sources tagged `insight` whose connector descriptor
 # no longer exists on disk. Skipped entirely when --no-gc was passed by
-# the caller (reconcile_run sets RECONCILE_NO_GC=1 in that case). DoD:
-# cpt-insightspec-dod-reconcile-gc-protected-by-no-gc-flag
-# ---------------------------------------------------------------------------
+# the caller (reconcile_run sets RECONCILE_NO_GC=1 in that case).
 reconcile_gc_orphans() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-gc-orphans:p2:inst-gc-conn-loop
   if [[ "${RECONCILE_NO_GC:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
@@ -1510,13 +1461,10 @@ reconcile_gc_orphans() {
   # @cpt-end:cpt-insightspec-algo-reconcile-gc-orphans:p2:inst-gc-src-loop
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_instance_settings <name> <connector_dir> <source_id> <secret_data_json>
 # Prints the fields of the instance's settings ConfigMap as a JSON object, or
 # `{}` when the descriptor declares no settings.fields or no ConfigMap names
 # the instance in the tenant INSIGHT_TENANT_ID. Returns 1 when the ConfigMap is
 # unreadable or unusable.
-# ---------------------------------------------------------------------------
 reconcile_instance_settings() {
   local name="$1" connector_dir="$2" source_id="$3" secret_data_json="$4"
   local fields listing secret_keys
@@ -1540,46 +1488,27 @@ reconcile_instance_settings() {
       --install-tenant "${RECONCILE_INSTALL_TENANT_ID:-${INSIGHT_TENANT_ID}}" \
       --fields "${fields}" --secret-keys "${secret_keys}"; then
     reconcile__log ERROR "${name}" "settings ConfigMap of source ${source_id} is unusable — the source stays as it is"
-    return 1
+    return 2
   fi
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_dry_run [args...]
-# Read-only diff: sets RECONCILE_DRY_RUN=1 and delegates to reconcile_run.
-# ---------------------------------------------------------------------------
 reconcile_dry_run() {
   RECONCILE_DRY_RUN=1 reconcile_run "$@"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_run [opt_dry_run [opt_no_sync_trigger [opt_no_gc [opt_connector \
-#               [opt_source_id [opt_tenant]]]]]]
-# Top-level orchestrator. Runs one pass for each tenant of the connector
-# Secrets (_reconcile_tenant). Each pass iterates descriptors, validates secrets, calls
-# layered reconcilers (definition, source, connection), applies Argo
-# CronWorkflow (idempotent), submits sync-trigger on data-affecting changes,
-# then runs optional GC. Returns 0 on success, 2 if any layer logged ERROR.
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# _reconcile_one_connector <name> <connector_dir> <version> <type> <cdk_image> \
-#                          <dbt_select> <namespace> <source_id> \
-#                          <secret_name> <cfg_hash> <opt_dry_run> \
-#                          <opt_no_sync_trigger> <opt_connector> <opt_source_id>
 # One INSTANCE of one connector — a descriptor and the Secret that configures
 # it. Extracted from the main loop so a single instance's failure can't kill the
-# whole reconcile run. We deliberately do NOT enable `set -e` here — failures
-# bubble up through explicit `if ! ...; then` branches and are reported via
-# return codes.
+# whole reconcile run. We do NOT enable `set -e` here — failures bubble up
+# through explicit `if ! ...; then` branches and are reported via return codes.
 #
 # An empty <secret_name> is a descriptor no Secret names: not installed here.
 # Returns 0 on success, non-zero on any per-layer failure.
-# ---------------------------------------------------------------------------
 _reconcile_one_connector() {
   local name="$1" connector_dir="$2" version="$3" type="$4" cdk_image="$5" dbt_select="$6"
-  local ns_format="$7" source_id_label="$8" secret_name="$9" cfg_hash="${10}"
-  local opt_dry_run="${11}" opt_no_sync_trigger="${12}" opt_connector="${13}" opt_source_id="${14}"
-  set +e  # explicit per-call error handling below
+  local ns_format="$7" source_id_label="$8" secret_name="$9"
+  local opt_dry_run="${10}" opt_no_sync_trigger="${11}" opt_connector="${12}" opt_source_id="${13}"
+  local workspace_id="${14}"
+  set +e
 
   if [[ -n "${opt_connector}" && "${name}" != "${opt_connector}" ]]; then
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
@@ -1615,26 +1544,49 @@ _reconcile_one_connector() {
     return 0
   fi
 
-  # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
-  local missing_field=""
-  if ! missing_field="$(valsec_check_secret "${name}" "${INSIGHT_NAMESPACE}" "${connector_dir}" "${secret_name}" 2>/dev/null)"; then
-    log_line WARN "${name}/${source_id_label}: required field \"${missing_field:-unknown}\" missing in Secret — skipping"
-    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+  local secret_json secret_revision="" cfg_hash="" secret_data_json="" managed_by=""
+  if ! secret_json="$(disc_get_secret "${secret_name}" --ignore-not-found -o json 2>/dev/null)"; then
+    reconcile__log ERROR "${name}" "The read of the Secret of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+  if [[ -z "${secret_json}" ]]; then
+    reconcile__log INFO "${name}" "The Secret of instance ${source_id_label} is gone. Nothing changed."
     return 0
   fi
+  secret_revision="$(jq -r '.metadata.resourceVersion // ""' <<<"${secret_json}" 2>/dev/null)"
+  managed_by="$(jq -r --arg label "${ARGO_MANAGED_BY_LABEL}" '.metadata.labels[$label] // ""' <<<"${secret_json}" 2>/dev/null)"
+  cfg_hash="$(jq -c '.data // {}' <<<"${secret_json}" 2>/dev/null | python3 "${_RECONCILE_PY_DIR}/compute_cfg_hash.py")"
+  secret_data_json="$(python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py" <<<"${secret_json}")"
+  if [[ -z "${secret_revision}" || -z "${cfg_hash}" || -z "${secret_data_json}" ]]; then
+    reconcile__log ERROR "${name}" "The Secret of instance ${source_id_label} has no revision or no readable data. Nothing changed."
+    return 1
+  fi
 
-  local secret_data_json
-  secret_data_json="$(kubectl -n "${INSIGHT_NAMESPACE}" get secret "${secret_name}" \
-    -o json 2>/dev/null \
-    | python3 "${_RECONCILE_PY_DIR}/extract_secret_data.py")"
+  local instance=("${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" "${opt_source_id}")
+  local cannot_build="Insight cannot prepare the settings of this connector. Ask your operator."
+
+  # Invalid Secret -> WARN + skip (per ADR-0007 / KEY DECISION #7).
+  local missing_field="" valid=0
+  missing_field="$(valsec_check_secret "${connector_dir}" "${secret_data_json}" 2>/dev/null)" || valid=$?
+  if [[ "${valid}" -eq 2 ]]; then
+    log_line WARN "${name}/${source_id_label}: required field \"${missing_field:-unknown}\" missing in Secret — skipping"
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "The required field ${missing_field:-unknown} has no value."
+    return
+  elif [[ "${valid}" -ne 0 ]]; then
+    reconcile__log ERROR "${name}" "The validation of the Secret of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
 
   local data_changed=0
   local rc=0
 
-  # Layer 1 — definition
-  local def_result def_id def_action def_bump_kind
-  if ! def_result="$(reconcile_definitions "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")"; then
+  local def_result def_id def_action def_bump_kind def_rc=0
+  def_result="$(reconcile_definitions "${workspace_id}" "${name}" "${version}" "${type}" "${connector_dir}" "${cdk_image}")" \
+    || def_rc=$?
+  if [[ "${def_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile connector definition"
+    [[ "${def_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "This version of Insight cannot run this connector. Ask your operator."
     return 1
   fi
   # TSV `action\tbump_kind\tdef_id` per ADR-0015. `awk -F'\t'` (not `cut`)
@@ -1648,16 +1600,17 @@ _reconcile_one_connector() {
   if [[ -z "${def_id}" ]]; then
     reconcile__log WARN "${name}" "definition not ready — skipping source and connection setup"
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    return 0
+    _reconcile_refuse_instance "${instance[@]}" "The connector is not ready yet. Insight tries again automatically."
+    return
   fi
   if [[ "${def_action}" == "migrate" ]]; then
     reconcile__log WARN "${name}" "The definition needs a migration to ${cdk_image}. The next full tick migrates it. This run skips ${name}."
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-    return 0
+    _reconcile_refuse_instance "${instance[@]}" "The connector is being updated. Insight tries again automatically."
+    return
   fi
   [[ "${def_action}" == "republish" ]] && data_changed=1
 
-  # Layer 2 — source
   local tenant_id="${INSIGHT_TENANT_ID:-}"
   local expected_source_name="${name}-${source_id_label}-${tenant_id}"
 
@@ -1675,18 +1628,23 @@ _reconcile_one_connector() {
     if [[ -z "${GIT_PROXY_URL:-}" || -z "${GIT_PROXY_TOKEN:-}" ]]; then
       reconcile__log WARN "${name}" "descriptor sets platform_config.git_proxy but GIT_PROXY_URL/GIT_PROXY_TOKEN are absent from this environment — skipping connector (deploy the proxy with gitCliProxy.deploy=true, which publishes both into this CronJob)."
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
-      return 0
+      _reconcile_refuse_instance "${instance[@]}" "This connector needs a setting that your operator has not configured. Ask your operator."
+      return
     fi
     if ! injected_json="$(python3 "${_RECONCILE_PY_DIR}/git_proxy_injection.py" "${tenant_id}" "${source_id_label}")"; then
       reconcile__log ERROR "${name}" "cannot mint the git-cli-proxy token for this source"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
       return 1
     fi
   fi
 
-  local settings_json
-  if ! settings_json="$(reconcile_instance_settings "${name}" "${connector_dir}" "${source_id_label}" "${secret_data_json}")"; then
+  local settings_json settings_rc=0
+  settings_json="$(reconcile_instance_settings "${name}" "${connector_dir}" "${source_id_label}" "${secret_data_json}")" \
+    || settings_rc=$?
+  if [[ "${settings_rc}" -ne 0 ]]; then
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    [[ "${settings_rc}" -ne 2 ]] || _reconcile_refuse_instance "${instance[@]}" "The settings of this connector are not valid."
     return 1
   fi
   # INVARIANT: a settings value can exceed the size of one exec argument, so
@@ -1695,6 +1653,7 @@ _reconcile_one_connector() {
       <(printf '%s' "${injected_json}") <(printf '%s' "${settings_json}"))" || [[ -z "${injected_json}" ]]; then
     reconcile__log ERROR "${name}" "cannot merge the settings into the injected platform fields — the source stays as it is"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
     return 1
   fi
 
@@ -1703,17 +1662,31 @@ _reconcile_one_connector() {
         || [[ -z "${cfg_hash}" ]]; then
       reconcile__log ERROR "${name}" "cannot fold the injected platform fields into the cfg-hash"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
       return 1
     fi
   fi
 
-  local source_cfg_json
-  if ! source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
+  local spec_json=""
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    spec_json="$(ab_source_definition_spec "${workspace_id}" "${def_id}")" || return 1
+  fi
+
+  local source_cfg_json compose_rc=0
+  source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
       --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
-      --injected-file <(printf '%s' "${injected_json}") <<<"${secret_data_json}")" \
-      || [[ -z "${source_cfg_json}" ]]; then
+      --injected-file <(printf '%s' "${injected_json}") --spec-file <(printf '%s' "${spec_json}") \
+      <<<"${secret_data_json}")" || compose_rc=$?
+  if [[ "${compose_rc}" -eq 3 ]]; then
+    reconcile__log WARN "${name}" "A value in the Secret of instance ${source_id_label} does not have the type of the spec."
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${source_cfg_json}"
+    return
+  fi
+  if [[ "${compose_rc}" -ne 0 || -z "${source_cfg_json}" ]]; then
     reconcile__log ERROR "${name}" "cannot compose the source config — the source stays as it is"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
     return 1
   fi
 
@@ -1724,12 +1697,103 @@ _reconcile_one_connector() {
   if [[ -z "${ns_format}" ]]; then
     reconcile__log WARN "${name}" "descriptor connection.namespace is missing/empty — skipping connector (no bronze_<slug> fallback). Set connection.namespace in ${connector_dir}/descriptor.yaml."
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    _reconcile_refuse_instance "${instance[@]}" "${cannot_build}"
     return 1
   fi
 
-  local src_result src_id src_action
-  if ! src_result="$(reconcile_sources "${name}" "${source_cfg_json}" "${cfg_hash}" \
-                "${def_id}" "${expected_source_name}" "${ns_format}")"; then
+  : "${opt_dry_run}"
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    _reconcile_provision_instance "${name}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" "${ns_format}" \
+    "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
+    "${data_changed}" "${opt_no_sync_trigger}" "${expected_source_name}" "${source_cfg_json}"
+    return
+  fi
+
+  local check=passed needed=0
+  reconcile__check_needed "${expected_source_name}" "${cfg_hash}" || needed=$?
+  if [[ "${needed}" -eq 2 ]]; then
+    reconcile__log ERROR "${name}" "The Airbyte read before the check of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+  if [[ "${needed}" -eq 0 ]]; then
+    if [[ -z "${opt_source_id}" ]] && (( _RECONCILE_CHECK_SECS >= RECONCILE_TICK_CHECK_BUDGET_SECS )); then
+      reconcile__log INFO "${name}" "The check budget of this tick is used up. The next tick checks instance ${source_id_label}."
+      _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+      return 0
+    fi
+    local started="${SECONDS}"
+    check="$(reconcile_check_instance "${workspace_id}" "${def_id}" "${source_cfg_json}" "${spec_json}")" || return 1
+    _RECONCILE_CHECK_SECS=$(( _RECONCILE_CHECK_SECS + SECONDS - started ))
+    if [[ -z "${opt_source_id}" ]] && (( _RECONCILE_CHECK_SECS >= RECONCILE_TICK_CHECK_BUDGET_SECS )); then
+      reconcile__log WARN "${name}" "The check of instance ${source_id_label} used up the check budget of this tick. The next tick does the later checks."
+    fi
+  fi
+
+  local held=0
+  _reconcile_lock_revision "${name}" "${source_id_label}" "${secret_name}" "${secret_revision}" || held=$?
+  case "${held}" in
+    0) ;;
+    3) return 0 ;;
+    *) return 1 ;;
+  esac
+
+  if [[ "${check}" != passed ]]; then
+    reconcile__check_needed "${expected_source_name}" "${cfg_hash}" || needed=$?
+  fi
+  if [[ "${needed}" -eq 2 ]]; then
+    reconcile_unlock_instance
+    reconcile__log ERROR "${name}" "The Airbyte read after the check of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+  if [[ "${check}" != passed && "${needed}" -eq 0 ]]; then
+    printf '%s' "${check#failed$'\t'}" \
+      | _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" check_failed "${opt_source_id}"
+    reconcile_unlock_instance
+    reconcile__log WARN "${name}" "The connection check of instance ${source_id_label} failed."
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    return 0
+  fi
+  if ! argo_lift_unapplied_settings "${name}" "${tenant_id}" "${source_id_label}" >/dev/null; then
+    reconcile_unlock_instance
+    reconcile__log ERROR "${name}" "The removal of the settings_unapplied mark of instance ${source_id_label} failed. Nothing changed."
+    return 1
+  fi
+
+  local outcome=configured
+  _reconcile_provision_instance "${name}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" "${ns_format}" \
+    "${source_id_label}" "${secret_name}" "${cfg_hash}" "${def_id}" "${def_action}" "${def_bump_kind}" \
+    "${data_changed}" "${opt_no_sync_trigger}" "${expected_source_name}" "${source_cfg_json}" || rc=$?
+  if [[ "${rc}" -eq 3 ]]; then
+    reconcile_unlock_instance
+    return 0
+  fi
+  [[ "${rc}" -eq 0 ]] || outcome=provisioning_failed
+  _reconcile_end_instance "${name}" "${source_id_label}" "${secret_revision}" "${outcome}" "${opt_source_id}" "${managed_by}" </dev/null
+  reconcile_unlock_instance
+  return "${rc}"
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_provision_instance <name> <version> <type> <cdk_image> \
+#     <dbt_select> <namespace> <source_id> <secret_name> <cfg_hash> \
+#     <definition_id> <definition_action> <bump_kind> <data_changed> \
+#     <opt_no_sync_trigger> <source_name> <source_cfg_json>
+# The writes for one instance: source, connection, catalog, sync CronWorkflow
+# and the first sync. Returns non-zero when one of them failed.
+# ---------------------------------------------------------------------------
+_reconcile_provision_instance() {
+  local name="$1" version="$2" type="$3" cdk_image="$4" dbt_select="$5" ns_format="$6"
+  local source_id_label="$7" secret_name="$8" cfg_hash="$9" def_id="${10}" def_action="${11}"
+  local def_bump_kind="${12}" data_changed="${13}" opt_no_sync_trigger="${14}"
+  local expected_source_name="${15}" source_cfg_json="${16}"
+  local rc=0
+
+  local src_result src_id src_action src_rc=0
+  src_result="$(reconcile_sources "${name}" "${source_cfg_json}" "${cfg_hash}" \
+                "${def_id}" "${expected_source_name}" "${ns_format}")" || src_rc=$?
+  if [[ "${src_rc}" -eq 3 ]]; then
+    return 3
+  elif [[ "${src_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile source"
     return 1
   fi
@@ -1743,19 +1807,21 @@ _reconcile_one_connector() {
     reconcile__log WARN "${name}" "source not yet created (will be on real run) — skipping connection setup"
     return 0
   fi
-  # Source create/update/recreate is data-affecting per ADR-0008.
   [[ "${src_action}" != "noop" ]] && data_changed=1
 
-  # Layer 3 — connection tags. Two outcomes are data-affecting and trigger
-  # a sync afterwards:
+  # Two outcomes are data-affecting and trigger a sync afterwards:
   #   1. `created` — first-time bootstrap of the connection.
   #   2. `patch_tags` — cfg-hash drift detected: the K8s Secret or an
   #      injected platform field rotated. Per ADR-0008 the layer is
   #      "tag-only" in the sense that we do not recreate the connection, but
   #      a credential rotation is still a genuine reason to re-sync (the new
   #      credentials may scope to a different account / dataset).
-  local conn_result conn_action conn_id
-  if ! conn_result="$(reconcile_connections "${name}" "${src_id}" "${cfg_hash}" "${ns_format}" "${expected_source_name}")"; then
+  local conn_result conn_action conn_id conn_rc=0
+  conn_result="$(reconcile_connections "${name}" "${src_id}" "${cfg_hash}" "${ns_format}" "${expected_source_name}" \
+                        "${source_cfg_json}")" || conn_rc=$?
+  if [[ "${conn_rc}" -eq 3 ]]; then
+    return 3
+  elif [[ "${conn_rc}" -ne 0 ]]; then
     log_line ERROR "${name}: failed to reconcile connection"
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 1
@@ -1767,23 +1833,6 @@ _reconcile_one_connector() {
       data_changed=1
       ;;
     patch_tags)
-      # classify_change cannot see a rotated secret (Airbyte masks it on
-      # read), so the cfg-hash tag is the rotation signal; push the config
-      # now so the sync we are about to trigger uses fresh credentials.
-      # INVARIANT: ab_update_source only on cfg-hash drift — every update
-      # retires the previous secret version, and a sync still hydrating it
-      # fails.
-      if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
-        reconcile__log CHANGE "${name}" "would rotate source ${src_id} credentials (cfg-hash drift)"
-      elif ab_update_source "${src_id}" "${source_cfg_json}" \
-            "${expected_source_name}" >/dev/null; then
-        reconcile__log INFO "${name}" \
-          "rotated source ${src_id} credentials (cfg-hash drift)"
-      else
-        reconcile__log ERROR "${name}" \
-          "ab_update_source failed during rotation for ${src_id}"
-        rc=1
-      fi
       data_changed=1
       ;;
   esac
@@ -1819,7 +1868,6 @@ _reconcile_one_connector() {
     fi
   fi
 
-  # CronWorkflow apply (idempotent — kubectl apply no-op when YAML unchanged).
   local conn_name schedule tenant schedule_details schedule_origin
   conn_name="$(reconcile_compute_connection_name "${name}" "${source_id_label}")"
   tenant="$(reconcile_compute_tenant "${name}")" || return 1
@@ -1887,18 +1935,216 @@ _reconcile_one_connector() {
       fi
     fi
   fi
-  # silence unused-arg shellcheck warning
-  : "${opt_dry_run}"
   return "${rc}"
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_prune_removed_instances <plan_tsv> [opt_connector] [opt_source_id]
+# reconcile_check_instance <workspace_id> <definition_id> <source_cfg_json> <spec_json>
+# Asks Airbyte to check the config. Prints `passed`, or `failed<TAB><reason>`.
+# Returns non-zero when Airbyte gave no verdict.
+# ---------------------------------------------------------------------------
+RECONCILE_TICK_CHECK_BUDGET_SECS=270
+reconcile_check_instance() {
+  local workspace_id="$1" definition_id="$2" config="$3" spec="$4" config_file verdict rc=0
+  config_file="$(mktemp -t insight-check.XXXXXX)" || return 1
+  printf '%s' "${config}" > "${config_file}"
+  verdict="$(ab_check_source "${workspace_id}" "${definition_id}" "${config_file}" <(printf '%s' "${spec}"))" || rc=$?
+  rm -f "${config_file}"
+  [[ "${rc}" -eq 0 ]] || return 1
+  [[ "${verdict}" == passed || "${verdict}" == failed$'\t'* ]] || verdict=$'failed\tThe connection check failed.'
+  printf '%s\n' "${verdict}"
+}
+
+# reconcile__check_needed <source_name> <cfg_hash>
+# Returns 0 when the source has no connection or its cfg-hash tag differs,
+# 1 when the connection holds this config, 2 when a read or the comparison failed.
+reconcile__check_needed() {
+  local source_name="$1" cfg_hash="$2" workspace_id sources source_id connections connection drift
+  workspace_id="$(ab_workspace_id)" || return 2
+  sources="$(ab_list_sources "${workspace_id}")" || return 2
+  source_id="$(jq -r --arg name "${source_name}" 'first(.[] | select(.name == $name) | .sourceId) // ""' \
+    <<<"${sources}")" || return 2
+  [[ -n "${source_id}" ]] || return 0
+  connections="$(ab_list_connections "${workspace_id}")" || return 2
+  connection="$(python3 "${_RECONCILE_PY_DIR}/select_connections_by_source.py" "${source_id}" \
+    <<<"${connections}")" || return 2
+  [[ -n "${connection}" ]] || return 0
+  drift="$(python3 "${_RECONCILE_PY_DIR}/tag_drift_check.py" \
+    "$(jq -c '.tags // []' <<<"${connection%%$'\n'*}")" "${cfg_hash}")" || return 2
+  case "${drift}" in
+    patch_tags) return 0 ;;
+    noop) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_lock_instance <connector> <source_id>
+# Takes the instance lock of INSIGHT_TENANT_ID that the schedules and the sync
+# actions use (python/schedule_lock.py hold). A child process holds it until
+# reconcile_unlock_instance closes its stdin. Returns 0 when the run holds it or
+# no schedule database is configured, 3 when it stayed busy for 60 s, 1 on an
+# error.
+# ---------------------------------------------------------------------------
+RECONCILE_LOCK_REPLY_SECS=90
+reconcile_lock_instance() {
+  _reconcile_lock --connector "$1" --source-id "$2" || return
+  [[ -z "${_RECONCILE_LOCK_SESSION:-}" ]] || export RECONCILE_INSTANCE_LOCK_SESSION="${_RECONCILE_LOCK_SESSION}"
+}
+
+# reconcile_with_object_lock <object> <command> [args...]
+# Runs <command> under the lock of <object>, which every tenant shares, for
+# example `definition/<connector>`. Returns 3 when the lock stayed busy, 1 when
+# it failed, else the status of <command>. The body runs in a subshell, so the
+# lease does not replace a held instance lock.
+# INVARIANT: lock order. A run takes an object lock only under no lock or under
+# the instance lock, and takes no other lock while it holds an object lock.
+reconcile_with_object_lock() (
+  local object="$1" rc=0
+  shift
+  _reconcile_lock --object "${object}" || return
+  "$@" || rc=$?
+  reconcile_unlock_instance
+  return "${rc}"
+)
+
+_reconcile_lock() {
+  _RECONCILE_LOCK_SESSION=""
+  [[ -n "${CONNECTOR_SCHEDULES_DB_NAME+x}${CONNECTOR_SCHEDULES_DB_NAME_FILE+x}" ]] || return 0
+  local fifos reply_fd reply=""
+  fifos="$(mktemp -d -t insight-lock.XXXXXX)" || return 1
+  if ! mkfifo "${fifos}/in" "${fifos}/out"; then
+    rm -rf "${fifos}"
+    return 1
+  fi
+  python3 "${_RECONCILE_PY_DIR}/schedule_lock.py" hold "$@" <"${fifos}/in" >"${fifos}/out" &
+  _RECONCILE_LOCK_PID=$!
+  # INVARIANT: open "in" first, as the child does. A FIFO open waits until the
+  # other end opens, so another order blocks both processes.
+  exec {_RECONCILE_LOCK_FD}>"${fifos}/in" {reply_fd}<"${fifos}/out"
+  rm -rf "${fifos}"
+
+  IFS= read -r -t "${RECONCILE_LOCK_REPLY_SECS}" reply <&"${reply_fd}" || true
+  exec {reply_fd}<&-
+  if [[ "${reply}" == "held "* ]]; then
+    _RECONCILE_LOCK_SESSION="${reply#held }"
+    return 0
+  fi
+  if [[ -z "${reply}" ]]; then
+    kill "${_RECONCILE_LOCK_PID}" 2>/dev/null || true
+  fi
+  reconcile_unlock_instance
+  [[ "${reply}" != busy ]] || return 3
+  return 1
+}
+
+reconcile_unlock_instance() {
+  unset RECONCILE_INSTANCE_LOCK_SESSION
+  [[ -n "${_RECONCILE_LOCK_PID:-}" ]] || return 0
+  exec {_RECONCILE_LOCK_FD}>&-
+  wait "${_RECONCILE_LOCK_PID}" 2>/dev/null || true
+  unset _RECONCILE_LOCK_PID _RECONCILE_LOCK_FD
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_lock_revision <connector> <source_id> <secret> <revision>
+# Takes the instance lock and reads the Secret again. Returns 0 with the lock
+# held when the Secret still has <revision>. Else the lock is free: returns 3
+# when the lock was busy or the Secret changed, 1 when the lock failed.
+# ---------------------------------------------------------------------------
+_reconcile_lock_revision() {
+  local connector="$1" source_id="$2" secret="$3" revision="$4" lock_rc=0 revision_now
+  reconcile_lock_instance "${connector}" "${source_id}" || lock_rc=$?
+  if [[ "${lock_rc}" -eq 3 ]]; then
+    reconcile__log INFO "${connector}" "The lock of instance ${source_id} is busy. The next tick reconciles it."
+    return 3
+  elif [[ "${lock_rc}" -ne 0 ]]; then
+    reconcile__log ERROR "${connector}" "The lock of instance ${source_id} failed. Nothing changed."
+    return 1
+  fi
+
+  revision_now="$(disc_get_secret "${secret}" --ignore-not-found -o json 2>/dev/null \
+    | jq -r '.metadata.resourceVersion // ""' 2>/dev/null)"
+  if [[ "${revision_now}" != "${revision}" ]]; then
+    reconcile_unlock_instance
+    reconcile__log INFO "${connector}" "The Secret of instance ${source_id} changed during the run. The run of the later write or the next tick reconciles it."
+    return 3
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_refuse_instance <connector> <source_id> <secret> <revision> <opt_source_id> <reason>
+# Ends a run that stops before the check, with the outcome `refused` of
+# _reconcile_end_instance and <reason>. Returns 1 when the lock failed.
+# ---------------------------------------------------------------------------
+_reconcile_refuse_instance() {
+  local connector="$1" source_id="$2" secret="$3" revision="$4" opt_source_id="$5" reason="$6" held=0
+  [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]] || return 0  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+  _reconcile_lock_revision "${connector}" "${source_id}" "${secret}" "${revision}" || held=$?
+  case "${held}" in
+    0) ;;
+    3) return 0 ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "${reason}" | _reconcile_end_instance "${connector}" "${source_id}" "${revision}" refused "${opt_source_id}"
+  reconcile_unlock_instance
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_end_instance <connector> <source_id> <secret_revision> <outcome> <opt_source_id> [managed_by]
+# Records the result of a run that holds the instance lock, when the instance
+# owes one: in a run for one instance always, in a tick when its sync
+# CronWorkflow does not carry <secret_revision> or the run failed. <outcome>
+# `refused` is a run that stopped before the check, and a tick owes no result
+# for it while the CronWorkflow carries <secret_revision>. It is recorded as
+# check_failed. Each failure suspends the sync schedule before its result. The
+# reason of a failure is on stdin. A configured instance gets the managed-by
+# label of its Secret with the revision.
+# ---------------------------------------------------------------------------
+_reconcile_end_instance() {
+  local connector="$1" source_id="$2" revision="$3" outcome="$4" opt_source_id="$5" managed_by="${6:-}"
+  local tenant="${INSIGHT_TENANT_ID:-}" reason applied present=0 carried=0 owed=1
+  reason="$(cat)"
+  applied="$(argo_applied_revision "${connector}" "${tenant}" "${source_id}")" || present=$?
+  [[ "${present}" -ne 0 || "${applied}" != "${revision}" ]] || carried=1
+  [[ "${outcome}" != configured || "${present}" -ne 1 ]] || outcome=provisioning_failed
+  if [[ -z "${opt_source_id}" && "${carried}" -eq 1 ]]; then
+    case "${outcome}" in
+      refused) return 0 ;;
+      configured) owed=0 ;;
+    esac
+  fi
+  [[ "${outcome}" != refused ]] || outcome=check_failed
+
+  if [[ "${outcome}" != configured && "${present}" -eq 2 ]]; then
+    reconcile__log ERROR "${connector}" "The read of the sync CronWorkflow of instance ${source_id} failed. The next tick records the result."
+    return 0
+  fi
+  if [[ "${outcome}" != configured ]] \
+      && ! argo_suspend_unapplied_settings "${connector}" "${tenant}" "${source_id}" >/dev/null; then
+    reconcile__log ERROR "${connector}" "The suspension of the sync CronWorkflow of instance ${source_id} failed. The next tick records the result."
+    return 0
+  fi
+  if [[ "${outcome}" != configured && "${carried}" -eq 1 ]] \
+      && ! argo_label_revision "${connector}" "${tenant}" "${source_id}" >/dev/null; then
+    reconcile__log ERROR "${connector}" "The removal of the secret-revision label of instance ${source_id} failed. The next tick records the result."
+    return 0
+  fi
+
+  if [[ "${owed}" -eq 1 ]] && ! printf '%s' "${reason}" | sweep_record_result "${connector}" "${source_id}" "${revision}" "${outcome}"; then
+    reconcile__log WARN "${connector}" "The result of instance ${source_id} is not in the ledger. The next tick records it."
+    return 0
+  fi
+  if [[ "${outcome}" == configured ]] && [[ "${carried}" -eq 0 || -n "${managed_by}" ]]; then
+    argo_label_revision "${connector}" "${tenant}" "${source_id}" "${revision}" "${managed_by}" >/dev/null \
+      || reconcile__log ERROR "${connector}" "The secret-revision label of instance ${source_id} was not written."
+  fi
+}
+
 # One connector configured twice loses one Secret: that instance's source and
 # schedule go, and its sibling keeps running. Neither of the existing removal
 # paths covers it — the cascade fires only when a connector has NO Secret, and
 # the orphan GC only when the connector itself is unknown.
-# ---------------------------------------------------------------------------
 reconcile_prune_removed_instances() {
   local plan_tsv="$1" opt_connector="${2:-}" opt_source_id="${3:-}"
 
@@ -1950,22 +2196,21 @@ reconcile_prune_removed_instances() {
         "would remove instance ${instance}: no Secret names it and its siblings are still configured"
       continue
     fi
+    _reconcile_lock_if_removed "${connector}" "${instance}" || continue
     ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1 || true
     argo_delete_instance_cronworkflow "${connector}" "${tenant}" "${instance}" >/dev/null 2>&1 || true
+    reconcile_unlock_instance
     reconcile__log CHANGE "${connector}" \
       "removed instance ${instance}: no Secret names it and its siblings are still configured"
     _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
   done < <(printf '%s\n' "${removed}" | tr '\t' '\037')
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_remove_instance <plan_tsv> <connector> <source_id>
 # The run for one instance after the API deleted its Secret (spec 7.2). When no
 # Secret of the tenant names the instance, deletes its sources, with their
 # connections, and its sync CronWorkflow. The instance <source_id> of each
 # connector that runs on the Secret of <connector> goes with it (spec 4).
 # Nothing else.
-# ---------------------------------------------------------------------------
 reconcile_remove_instance() {
   local plan_tsv="$1" connector="$2" source_id="$3"
   local borrowers pair
@@ -2006,6 +2251,16 @@ _reconcile_remove_one_instance() {
     return 0
   fi
 
+  _reconcile_lock_if_removed "${connector}" "${source_id}" || return 0
+  local rc=0
+  _reconcile_delete_instance "${connector}" "${source_id}" || rc=$?
+  reconcile_unlock_instance
+  return "${rc}"
+}
+
+_reconcile_delete_instance() {
+  local connector="$1" source_id="$2"
+  local subject="${connector}/${source_id}"
   local tenant selected
   tenant="$(reconcile_compute_tenant "${connector}")" || return 1
   if ! selected="$(_reconcile_connector_sources "${connector}" "${tenant}")"; then
@@ -2043,6 +2298,33 @@ _reconcile_remove_one_instance() {
   fi
 }
 
+# _reconcile_lock_if_removed <connector> <source_id>
+# Takes the instance lock and reads the Secrets again. Returns 0 with the lock
+# held when no Secret names the instance of INSIGHT_TENANT_ID. Else returns 1
+# with the lock free, and the instance stays.
+_reconcile_lock_if_removed() {
+  local connector="$1" source_id="$2" plan lock_rc=0
+  reconcile_lock_instance "${connector}" "${source_id}" || lock_rc=$?
+  if [[ "${lock_rc}" -ne 0 ]]; then
+    reconcile__log WARN "${connector}/${source_id}" "kept: the lock of the instance is busy or failed. The next tick removes it."
+    [[ "${lock_rc}" -eq 3 ]] || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
+  if ! plan="$(disc_load_instances)"; then
+    reconcile_unlock_instance
+    reconcile__log ERROR "${connector}/${source_id}" "kept: the read of the connector Secrets under the lock failed."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
+  if printf '%s\n' "${plan}" | awk -F'\t' -v connector="${connector}" -v source_id="${source_id}" \
+      -v tenant="${INSIGHT_TENANT_ID:-}" \
+      '$1 == connector && ($8 "") == source_id && $9 != "" && $11 == tenant { found = 1 } END { exit !found }'; then
+    reconcile_unlock_instance
+    reconcile__log INFO "${connector}/${source_id}" "kept: a Secret names the instance now."
+    return 1
+  fi
+}
+
 reconcile_sweep_orphan_schedules() {
   local opt_connector="${1:-}" opt_source_id="${2:-}"
   if [[ "${RECONCILE_NO_GC:-0}" -eq 1 || "${RECONCILE_DRY_RUN:-0}" -eq 1 || -n "${opt_source_id}" ]]; then
@@ -2073,8 +2355,6 @@ reconcile_sweep_orphan_schedules() {
   _RECONCILE_FAILED=$((_RECONCILE_FAILED + failures))
 }
 
-# ---------------------------------------------------------------------------
-# _reconcile_mark_colliding_connectors <plan_tsv>
 # Connectors whose instances do not render distinct CronWorkflow names, refused
 # before any of them is applied.
 #
@@ -2083,10 +2363,6 @@ reconcile_sweep_orphan_schedules() {
 # succeed and the later one would replace the earlier one's schedule under the
 # same object — the connector reading as scheduled while one instance silently
 # stopped syncing.
-#
-# Membership is carried as `|name|` in a string rather than an array so the read
-# loop below stays free of one more thing to keep in step.
-# ---------------------------------------------------------------------------
 _reconcile_mark_colliding_connectors() {
   local plan_tsv="$1"
   _RECONCILE_REFUSED=""
@@ -2132,6 +2408,7 @@ reconcile_run() {
   _RECONCILE_NOOP=0
   _RECONCILE_FAILED=0
   _RECONCILE_SKIPPED=0
+  _RECONCILE_CHECK_SECS=0
 
   log_init
   if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then
@@ -2148,8 +2425,22 @@ reconcile_run() {
   # plan", so a plan that is short because the API blinked would delete live
   # sources.
   local plan_tsv
+  if ! _reconcile_secrets_namespace_readable; then
+    log_run_summary "${_RECONCILE_CHANGED}" 1
+    log_close
+    ab_destination_credentials_close
+    return 2
+  fi
   if ! plan_tsv="$(disc_load_instances)"; then
     log_line ERROR "cannot read the connector Secrets; reconciling nothing this tick"
+    log_run_summary "${_RECONCILE_CHANGED}" 1
+    log_close
+    ab_destination_credentials_close
+    return 2
+  fi
+  if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]] \
+      && ! printf '%s\n' "${plan_tsv}" | awk -F'\t' '$9 != "" { found = 1 } END { exit !found }' \
+      && ! _reconcile_no_owned_sources "${plan_tsv}" "$(ab_workspace_id)"; then
     log_run_summary "${_RECONCILE_CHANGED}" 1
     log_close
     ab_destination_credentials_close
@@ -2195,15 +2486,24 @@ reconcile_run() {
     reconcile_migrate_definitions "${plan_tsv}" "${held_tenants}"
   fi
 
+  local walk_tsv
+  walk_tsv="$(printf '%s\n' "${plan_tsv}" | python3 "${_RECONCILE_PY_DIR}/walk_order.py" "$(date +%s)")" \
+    || walk_tsv="${plan_tsv}"
+  local -a walk_tenants
+  mapfile -t walk_tenants < <({ printf '%s\n' "${walk_tsv}" | cut -f11; printf '%s\n' "${tenants[@]}"; } \
+    | awk 'NF && !seen[$0]++')
   local tenant
-  for tenant in "${tenants[@]}"; do
+  for tenant in "${walk_tenants[@]}"; do
     [[ -z "${opt_tenant}" || "${tenant}" == "${opt_tenant}" ]] || continue
     [[ "${held_tenants}" != *" ${tenant} "* ]] || continue
     _reconcile_isolated_tenant "${tenant}" \
-      "$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v tenant="${tenant}" '$11 == tenant' | cut -f1-10)" \
+      "$(printf '%s\n' "${walk_tsv}" | awk -F'\t' -v tenant="${tenant}" '$11 == tenant' | cut -f1-10)" \
       "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"
   done
 
+  if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
+    _reconcile_remove_api_instances_without_secrets "${plan_tsv}" "${opt_dry_run}" "${opt_no_sync_trigger}" "${tenants[@]}"
+  fi
   argo_warn_foreign_tenant_cronworkflows "${tenants[@]}"
 
   # Layer 5 — record what the mover says about every sync. Deliberately last
@@ -2218,9 +2518,68 @@ reconcile_run() {
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
 }
 
-# ---------------------------------------------------------------------------
-# _reconcile_isolated_tenant <tenant> <plan_tsv> <opt_dry_run> \
-#                            <opt_no_sync_trigger> <opt_connector> <opt_source_id>
+# SAFETY: a list of the Secrets of a namespace that does not exist answers with
+# no Secret, so a run stops before it lists them in such a namespace. A missing
+# namespace can answer 403, because its Role went with it.
+_reconcile_secrets_namespace_readable() {
+  local namespace="${CONNECTOR_SECRETS_NAMESPACE:-}"
+  [[ -n "${namespace}" && "${namespace}" != "${INSIGHT_NAMESPACE}" ]] || return 0
+  kubectl get namespace "${namespace}" -o name >/dev/null 2>&1 && return 0
+  _log_json ERROR "" "The connector Secrets namespace is missing or not readable. This run changes nothing." \
+    "$(jq -cn --arg namespace "${namespace}" '{namespace: $namespace}')"
+  return 1
+}
+
+# _reconcile_no_owned_sources <plan_tsv> <workspace_id>
+# SAFETY: a plan with no Secret while Airbyte can hold a source of its
+# connectors is a misconfiguration, not the removal of every instance.
+_reconcile_no_owned_sources() {
+  local plan_tsv="$1" workspace_id="$2" namespace="${CONNECTOR_SECRETS_NAMESPACE:-${INSIGHT_NAMESPACE}}"
+  local sources_json plan_file definitions_file owned="" fields
+
+  if [[ -n "${workspace_id}" ]] && sources_json="$(ab_list_sources "${workspace_id}")" \
+      && plan_file="$(mktemp -t insight-plan.XXXXXX)"; then
+    printf '%s\n' "${plan_tsv}" > "${plan_file}"
+    if [[ "${sources_json}" == "[]" ]]; then
+      owned="[]"
+    elif definitions_file="$(_reconcile_definitions_file "${workspace_id}")"; then
+      owned="$(printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/owned_sources.py" "${plan_file}" "${definitions_file}")" || owned=""
+      rm -f "${definitions_file}"
+    fi
+    rm -f "${plan_file}"
+  fi
+  [[ "${owned}" != "[]" ]] || return 0
+
+  fields="$(jq -cn --arg namespace "${namespace}" --arg sources "${owned}" \
+    '{namespace: $namespace, owned_sources: ($sources | fromjson? // null)}')"
+  _log_json ERROR "" "The listing of the connector Secrets holds no Secret, but Airbyte can hold sources of its connectors. This tick removes nothing." "${fields}"
+  return 1
+}
+
+# _reconcile_remove_api_instances_without_secrets <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> <tenant>...
+# Removes each instance that the connectors API made and whose tenant is not in
+# <tenant>..., as the run for that instance after the delete of its Secret.
+# Other objects of such a tenant stay.
+_reconcile_remove_api_instances_without_secrets() {
+  local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
+  shift 3
+  local secret_tenants=" $* " listed tenant connector source_id without_instances
+  if ! listed="$(argo_list_api_instances 2>/dev/null)"; then
+    log_line WARN "The listing of the CronWorkflows of the connectors API failed. This run removes no instance of a tenant without a Secret."
+    return 0
+  fi
+  without_instances="$(printf '%s\n' "${plan_tsv}" \
+    | awk -F'\t' -v OFS='\t' '$1 != "" && !seen[$1]++ { print $1, $2, $3, $4, $5, $6, $7, "", "", "" }')"
+
+  while IFS=$'\t' read -r tenant connector source_id; do
+    [[ -n "${connector}" && -n "${source_id}" && "${secret_tenants}" != *" ${tenant} "* ]] || continue
+    [[ "${tenant}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
+    _reconcile_isolated_tenant "${tenant}" "${without_instances}" \
+      "${opt_dry_run}" "${opt_no_sync_trigger}" "${connector}" "${source_id}"
+  done <<<"${listed}"
+}
+
 # Runs _reconcile_tenant in a subshell with INSIGHT_TENANT_ID set to <tenant>
 # and RECONCILE_INSTALL_TENANT_ID set to the install tenant, and adds its counts
 # to this tick.
@@ -2228,7 +2587,6 @@ reconcile_run() {
 # INVARIANT: an abort in one tenant stops only that tenant, and no global of one
 # tenant reaches the next. The subshell keeps the errexit of the caller: a
 # subshell in an `if` or `||` context ignores `set -e`.
-# ---------------------------------------------------------------------------
 _reconcile_isolated_tenant() {
   local tenant="$1"
   shift
@@ -2243,19 +2601,20 @@ _reconcile_isolated_tenant() {
   set +e
   (
     [[ -z "${errexit}" ]] || set -e
-    trap 'printf "%s %s %s %s\n" "${_RECONCILE_CHANGED}" "${_RECONCILE_NOOP}" "${_RECONCILE_FAILED}" "${_RECONCILE_SKIPPED}" > "${counts}"' EXIT
+    trap 'printf "%s %s %s %s %s\n" "${_RECONCILE_CHANGED}" "${_RECONCILE_NOOP}" "${_RECONCILE_FAILED}" "${_RECONCILE_SKIPPED}" "${_RECONCILE_CHECK_SECS}" > "${counts}"' EXIT
     export RECONCILE_INSTALL_TENANT_ID="${INSIGHT_TENANT_ID:-}" INSIGHT_TENANT_ID="${tenant}"
     _reconcile_tenant "$@"
   )
   rc=$?
   [[ -z "${errexit}" ]] || set -e
 
-  local changed noop failed skipped
-  if read -r changed noop failed skipped < "${counts}"; then
+  local changed noop failed skipped check_secs
+  if read -r changed noop failed skipped check_secs < "${counts}"; then
     _RECONCILE_CHANGED="${changed}"
     _RECONCILE_NOOP="${noop}"
     _RECONCILE_FAILED="${failed}"
     _RECONCILE_SKIPPED="${skipped}"
+    _RECONCILE_CHECK_SECS="${check_secs}"
   fi
   rm -f "${counts}"
   if (( rc != 0 )); then
@@ -2264,18 +2623,39 @@ _reconcile_isolated_tenant() {
   fi
 }
 
-# ---------------------------------------------------------------------------
-# _reconcile_tenant <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> \
-#                   <opt_connector> <opt_source_id>
+# _reconcile_retry_unapplied_last <plan_tsv>
+# Puts the instances with the settings_unapplied mark last, in an order that
+# changes each tick, so that they cannot use up the check budget of a new one.
+_reconcile_retry_unapplied_last() {
+  local plan_tsv="$1" unapplied ordered
+  if ! unapplied="$(argo_unapplied_instances)"; then
+    log_line WARN "The read of the settings_unapplied marks failed. This tenant pass checks in the order of the walk."
+    printf '%s' "${plan_tsv}"
+    return 0
+  fi
+  if ! ordered="$(printf '%s\n' "${plan_tsv}" \
+        | python3 "${_RECONCILE_PY_DIR}/walk_order.py" "$(date +%s)" --retry-last <(printf '%s\n' "${unapplied}"))"; then
+    log_line WARN "The order of the retries failed. This tenant pass checks in the order of the walk."
+    printf '%s' "${plan_tsv}"
+    return 0
+  fi
+  printf '%s' "${ordered}"
+}
+
 # One tenant: INSIGHT_TENANT_ID. <plan_tsv> holds only the rows of this tenant,
 # without the tenant column.
-# ---------------------------------------------------------------------------
 _reconcile_tenant() {
   local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
-  local opt_connector="$4" opt_source_id="$5"
+  local opt_connector="$4" opt_source_id="$5" workspace_id
 
+  if ! workspace_id="$(ab_workspace_id)"; then
+    log_line ERROR "The read of the Airbyte workspace failed. This tenant pass changes nothing."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
   connector_schedules_read
   connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  [[ -n "${opt_source_id}" ]] || plan_tsv="$(_reconcile_retry_unapplied_last "${plan_tsv}")"
 
   _reconcile_mark_colliding_connectors "${plan_tsv}"
 
@@ -2289,17 +2669,17 @@ _reconcile_tenant() {
   # coalescing) so empty fields are preserved. Process substitution (not a pipe)
   # keeps the loop in the current shell so _RECONCILE_* counters persist.
   local name connector_dir version type cdk_image dbt_select ns_format
-  local source_id secret_name cfg_hash
+  local source_id secret_name
   while IFS=$'\037' read -r name connector_dir version type cdk_image dbt_select \
-        ns_format source_id secret_name cfg_hash; do
+        ns_format source_id secret_name _; do
     [[ -n "${name}" ]] || continue
     if [[ "${_RECONCILE_REFUSED}" == *"|${name}|"* ]]; then
       _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
       continue
     fi
     if ! _reconcile_one_connector "${name}" "${connector_dir}" "${version}" "${type}" "${cdk_image}" "${dbt_select}" \
-         "${ns_format}" "${source_id}" "${secret_name}" "${cfg_hash}" \
-         "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"; then
+         "${ns_format}" "${source_id}" "${secret_name}" \
+         "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}" "${workspace_id}"; then
       log_line ERROR "${name}: reconcile failed (continuing with next)"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     fi
@@ -2307,7 +2687,6 @@ _reconcile_tenant() {
   # shellcheck disable=SC2034
   : "${connector_dir:=}"  # silence unused-variable warning when no descriptors
 
-  # Layer 4a — instances whose Secret is gone while their siblings' remain.
   if [[ -n "${opt_source_id}" ]]; then
     reconcile_remove_instance "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
     return 0
@@ -2315,6 +2694,5 @@ _reconcile_tenant() {
   reconcile_prune_removed_instances "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
   reconcile_sweep_orphan_schedules "${opt_connector}" "${opt_source_id}"
 
-  # Layer 4b — GC (skipped when --no-gc).
   reconcile_gc_orphans
 }

@@ -5,6 +5,8 @@ use super::*;
 
 fn valid_config() -> GearConfig {
     GearConfig {
+        enabled: true,
+        route_prefix: String::new(),
         dataset_preview_rows: 50,
         dataset_lease_secs: 60,
         clickhouse_url: "http://clickhouse.example.test:8123".to_owned(),
@@ -1134,4 +1136,72 @@ fn a_disabled_nightly_job_keeps_a_redis_it_can_remove_its_schedule_from() {
         .unwrap_or_else(|error| panic!("the client should read the URL: {error}"));
 
     assert_eq!(info.redis_settings().password(), Some("apart"));
+}
+
+fn decide(section: Option<&serde_json::Value>, host: Host) -> Result<Decision, ConfigLoadError> {
+    GearConfig::decide(section, host)
+}
+
+#[test]
+fn the_section_decides_on_off_or_error_per_host() {
+    let cases = [
+        (Host::Standalone, None, "error"),
+        (Host::SecondGear, None, "off"),
+        (Host::Standalone, Some(json!({ "enabled": false })), "off"),
+        (Host::SecondGear, Some(json!({ "enabled": false })), "off"),
+        (Host::Standalone, Some(json!({})), "on"),
+        (
+            Host::SecondGear,
+            Some(json!({ "route_prefix": "/v3" })),
+            "on",
+        ),
+        (Host::SecondGear, Some(json!({})), "error"),
+        (
+            Host::SecondGear,
+            Some(json!({ "route_prefix": "" })),
+            "error",
+        ),
+    ];
+
+    for (host, section, expected) in cases {
+        let outcome = match decide(section.as_ref(), host) {
+            Ok(Decision::On(_)) => "on",
+            Ok(Decision::Off) => "off",
+            Err(_) => "error",
+        };
+        assert_eq!(outcome, expected, "{host:?} with {section:?}");
+    }
+}
+
+#[test]
+fn a_second_gear_without_a_prefix_is_refused_by_name() {
+    let refused = decide(Some(&json!({})), Host::SecondGear);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ConfigLoadError::Invalid(ConfigError::RoutePrefixRequired))
+        ),
+        "got {refused:?}"
+    );
+}
+
+#[test]
+fn the_route_prefix_is_empty_or_one_path_segment() {
+    for good in ["", "/v3", "/insight_v3", "/v-3"] {
+        let mut config = valid_config();
+        config.route_prefix = good.to_owned();
+        let validated = config
+            .validate()
+            .unwrap_or_else(|error| panic!("{good:?} should be accepted: {error}"));
+        assert_eq!(validated.route_prefix(), good);
+    }
+    for bad in ["/", "v3", "/v3/", "/v3/api", "/v 3", "/{id}"] {
+        let mut config = valid_config();
+        config.route_prefix = bad.to_owned();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::RoutePrefix)),
+            "{bad:?} should be refused"
+        );
+    }
 }

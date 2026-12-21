@@ -11,10 +11,6 @@
 -- it defines no contract and it must never become a source of active_day.
 -- chatgpt_team__ai_dev_usage keeps deciding admission on its own activity
 -- counters; nothing here changes what that model emits.
---
--- A view, not a table: it answers a question asked while investigating, it has
--- no consumer that needs it materialised, and a divergence worth alerting on
--- would be a test over this view rather than stored rows.
 {{ config(
     materialized='view',
     schema='staging',

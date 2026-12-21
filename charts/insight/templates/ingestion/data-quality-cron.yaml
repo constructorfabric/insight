@@ -25,7 +25,7 @@ spec:
   successfulJobsHistoryLimit: {{ default 3 .Values.ingestion.dataQuality.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit:     {{ default 3 .Values.ingestion.dataQuality.failedJobsHistoryLimit }}
   workflowSpec:
-    # Loki labels every line of the pods with this tenant (#4392).
+    # Loki labels every line of the pods with this tenant.
     podMetadata:
       labels:
         insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}

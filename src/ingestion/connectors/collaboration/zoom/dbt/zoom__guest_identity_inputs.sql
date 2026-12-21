@@ -5,9 +5,6 @@
     tags=['zoom', 'zoom-joined', 'silver', 'silver:identity_inputs']
 ) }}
 
--- Guest accounts for the identity console, unioned into silver.identity_inputs
--- via the `silver:identity_inputs` tag.
---
 -- A Zoom participant who joined without signing in carries only the display
 -- name typed into the client. When no Zoom user of the account is named after
 -- it, `zoom__collab_meeting_activity` keeps the sessions under a `zoom-guest`

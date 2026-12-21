@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ---------------------------------------------------------------------------
 # Generate configured_catalog.json with all streams enabled.
 #
 # Runs discover via source.sh, then creates a configured catalog with all
@@ -10,7 +9,6 @@ set -euo pipefail
 # Usage:
 #   ./tools/declarative-connector/generate-catalog.sh m365 [tenant]
 #   ./tools/declarative-connector/generate-catalog.sh collaboration/m365 example-tenant
-# ---------------------------------------------------------------------------
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INGESTION_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -25,7 +23,6 @@ if [[ -z "${connector_input}" ]]; then
   exit 1
 fi
 
-# --- Resolve connector directory ---
 if [[ "${connector_input}" == */* ]]; then
   connector_path="${connector_input}"
   connector_dir="${CONNECTORS_DIR}/${connector_path}"
@@ -40,7 +37,6 @@ fi
 
 echo "Discovering streams for ${connector_path}..." >&2
 
-# --- Run discover ---
 args=("${TOOLS_DIR}/source.sh" discover "${connector_path}")
 [[ -n "${tenant}" ]] && args+=("${tenant}")
 
@@ -50,7 +46,6 @@ discover_output=$("${args[@]}" 2>/dev/null) || {
   exit 1
 }
 
-# --- Generate configured catalog ---
 catalog_path="${connector_dir}/configured_catalog.json"
 
 echo "${discover_output}" | python3 -c "
