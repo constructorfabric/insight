@@ -17,7 +17,7 @@
     tags=['silver']
 ) }}
 
-{% set feeder = ref('sonarqube__line_coverage') %}
+{% set feeder = sonarqube_feeder(ref('sonarqube__line_coverage')) %}
 
 SELECT
     insight_tenant_id,
@@ -37,11 +37,7 @@ SELECT
     scm_revision,
     _version,
     toUInt64(toUnixTimestamp64Micro(now64(6))) AS _copied_at
-{% if is_incremental() %}
 FROM {{ feeder }} FINAL
+{% if is_incremental() %}
 {{ sonarqube_silver_batch(feeder) }}
-{% else %}
-FROM (
-    {{ union_by_tag('silver:class_quality_line_coverage') }}
-) AS candidates
 {% endif %}

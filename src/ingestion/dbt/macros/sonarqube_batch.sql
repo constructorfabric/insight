@@ -186,3 +186,20 @@
         {{ sonarqube_keys(rows) }}
     )
 {% endmacro %}
+
+{% macro sonarqube_feeder(relation) %}
+    {% if execute %}
+        {% set tag = 'silver:' ~ model.name %}
+        {% set producers = [] %}
+        {% for node in graph.nodes.values() if node.resource_type == 'model' and tag in node.tags %}
+            {% do producers.append(node.unique_id) %}
+        {% endfor %}
+        {% if producers != ['model.ingestion.' ~ relation.identifier] %}
+            {{ exceptions.raise_compiler_error(tag ~ ' requires exactly one feeder, ' ~ relation.identifier ~ '. Found ' ~ producers | join(', ')) }}
+        {% endif %}
+        {% if load_relation(relation) is none %}
+            {{ exceptions.raise_compiler_error(model.name ~ ' requires ' ~ relation ~ '. Build the SonarQube staging models or exclude unbuildable models.') }}
+        {% endif %}
+    {% endif %}
+    {{ return(relation) }}
+{% endmacro %}
