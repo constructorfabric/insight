@@ -293,12 +293,45 @@ def test_the_mock_connector_is_offered_only_when_the_values_turn_it_on(flags: tu
     assert config["show_mock_connector"] is shown
 
 
+NON_CODE = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
+    re.S,
+)
+
+
+def without_test_modules(source: str) -> str:
+    masked = NON_CODE.sub(lambda match: " " * len(match[0]), source)
+    kept = []
+    start = 0
+    for module in re.finditer(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{", masked):
+        if module.start() < start:
+            continue
+        depth = 1
+        for brace in re.finditer(r"[{}]", masked[module.end() :]):
+            depth += 1 if brace[0] == "{" else -1
+            if depth == 0:
+                kept.append(source[start : module.start()])
+                start = module.end() + brace.end()
+                break
+    kept.append(source[start:])
+    return "".join(kept)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("fn run() { work(); }\n#[cfg(test)]\nmod tests { fn t() { spawn(x); } }", "fn run() { work(); }\n"),
+        ('#[cfg(test)]\nmod tests { const C: &str = "}"; fn t() { spawn(x); } }\nfn after() {}', "\nfn after() {}"),
+        ("#[cfg(test)]\nfn helper() { spawn(x); }", "#[cfg(test)]\nfn helper() { spawn(x); }"),
+        ("mod tests { fn t() { spawn(x); } }", "mod tests { fn t() { spawn(x); } }"),
+    ],
+)
+def test_contract_ignores_only_inline_test_modules(source: str, expected: str) -> None:
+    assert without_test_modules(source) == expected, f"should strip only #[cfg(test)] mod: {source!r}"
+
+
 def has_sleep_loop(source: str) -> bool:
-    non_code = re.compile(
-        r"""//[^\n]*|/\*.*?\*/|r(?P<hashes>#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'""",
-        re.S,
-    )
-    code = non_code.sub(" ", source)
+    code = NON_CODE.sub(" ", source)
     sleep_names = ["sleep", "sleep_until", *re.findall(r"\bsleep(?:_until)?\s+as\s+(\w+)", code)]
     sleep_call = re.compile(rf"\b(?:{'|'.join(sleep_names)})\s*\(")
     repetition = re.compile(
@@ -380,7 +413,7 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
             or any(part.endswith("tests") for part in relative.with_suffix("").parts)
         ):
             continue
-        body = re.split(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{", path.read_text())[0]
+        body = without_test_modules(path.read_text())
         if path == source / "gear.rs":
             body = body.replace("tokio::spawn(crate::domain::run_history::observer::run(state, cancel));", "")
         if re.search(r"\bconnector_schedules\b", body):
