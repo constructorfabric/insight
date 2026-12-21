@@ -141,6 +141,7 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
 }
 
 pub(super) fn unavailable(error: &dyn std::fmt::Display) -> CanonicalError {
+    eprintln!("CI75 unavailable: {error}");
     tracing::error!(error = %error, "connector schedule operation failed");
     CanonicalError::service_unavailable()
         .with_detail("failed to read or write connector schedules")

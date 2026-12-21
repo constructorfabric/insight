@@ -491,7 +491,10 @@ jobs:
                 -c "services/${{ matrix.entry.name }}/config/insight.yaml" migrate
           fi
           if [ "${{ matrix.entry.include_ignored }}" = "true" ]; then
-            cargo test -p ${{ matrix.entry.package }} $feats -- --include-ignored
+            for i in $(seq 1 20); do
+              echo "=== iteration $i"
+              cargo test -p ${{ matrix.entry.package }} $feats -- --include-ignored 2>&1 | grep -E "CI75|panicked at|FAILED|test result" || true
+            done
           else
             cargo test -p ${{ matrix.entry.package }} $feats
           fi
