@@ -1271,6 +1271,62 @@
       "ui_supported": false
     },
     {
+      "area": "quality",
+      "bundled_connectors": [],
+      "fields": [
+        {
+          "default": null,
+          "description": "Space requests evenly across all streams and retries in one sync. Omit this field for no client-side limit.",
+          "format": null,
+          "items": null,
+          "key": "max_requests_per_second",
+          "network": null,
+          "order": null,
+          "pattern": "^[1-9][0-9]{0,8}$",
+          "required": false,
+          "secret": false,
+          "title": "Maximum requests per second",
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": null,
+          "format": null,
+          "items": null,
+          "key": "sonarqube_token",
+          "min_length": 1,
+          "network": null,
+          "order": null,
+          "pattern": null,
+          "required": true,
+          "secret": true,
+          "title": "Read token",
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": null,
+          "format": null,
+          "items": null,
+          "key": "sonarqube_url",
+          "network": "url",
+          "order": null,
+          "pattern": "^(https://|http://127[.]0[.]0[.]1(:[0-9]+)?(/|$))",
+          "required": true,
+          "secret": false,
+          "title": "Server URL",
+          "type": "string"
+        }
+      ],
+      "name": "sonarqube",
+      "readme": "src/ingestion/connectors/quality/sonarqube/README.md",
+      "schedule": [
+        "0 * * * *"
+      ],
+      "title": "SonarQube Server",
+      "ui_supported": true
+    },
+    {
       "area": "task-tracking",
       "bundled_connectors": [],
       "fields": [

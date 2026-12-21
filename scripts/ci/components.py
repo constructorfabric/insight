@@ -253,6 +253,13 @@ COMPONENTS = [
         "paths": ["src/backend/libs/authenticator-sdk"],
     },
     {
+        "name": "sonarqube",
+        "lang": "python",
+        "root": "src/ingestion/connectors/quality/sonarqube",
+        "cov_package": "source_sonarqube",
+        "paths": ["src/ingestion/connectors/quality/sonarqube"],
+    },
+    {
         "name": "hubspot",
         "lang": "python",
         "root": "src/ingestion/connectors/crm/hubspot",
