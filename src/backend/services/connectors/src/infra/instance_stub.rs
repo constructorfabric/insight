@@ -25,6 +25,7 @@ struct StubState {
     version: u64,
     workflows: Vec<Value>,
     refuse_workflows: bool,
+    refuse_secret_writes: Option<(u16, &'static str)>,
     ignore_label_selector: bool,
     endless_pages: Option<Duration>,
     lists: Vec<ListCall>,
@@ -122,6 +123,10 @@ impl InstanceStub {
         self.state.lock().await.refuse_workflows = true;
     }
 
+    pub(crate) async fn refuse_secret_writes(&self, code: u16, reason: &'static str) {
+        self.state.lock().await.refuse_secret_writes = Some((code, reason));
+    }
+
     pub(crate) async fn ignore_label_selector(&self) {
         self.state.lock().await.ignore_label_selector = true;
     }
@@ -201,6 +206,9 @@ async fn create(
     Json(mut secret): Json<Value>,
 ) -> Response {
     let mut state = state.lock().await;
+    if let Some((code, reason)) = state.refuse_secret_writes {
+        return status(code, reason);
+    }
     let name = secret["metadata"]["name"]
         .as_str()
         .unwrap_or_default()

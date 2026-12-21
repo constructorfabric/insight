@@ -403,10 +403,34 @@ async fn a_tenant_with_more_secrets_than_the_cap_is_refused_even_when_none_is_an
 
     let listed = stub.store().list(owner).await;
 
-    assert!(
-        matches!(listed, Err(StoreError::Unavailable(_))),
-        "{listed:?}"
-    );
+    assert!(matches!(listed, Err(StoreError::Refused(_))), "{listed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_kubernetes_answer_that_can_pass_on_a_retry_counts_as_unavailable() -> R {
+    let owner = tenant(1)?;
+    let instance = Instance::parse("github", "example")?;
+    for (code, reason, retryable) in [
+        (403, "Forbidden", false),
+        (422, "Invalid", false),
+        (400, "BadRequest", false),
+        (500, "InternalError", true),
+        (502, "BadGateway", true),
+    ] {
+        let stub = InstanceStub::start().await?;
+        stub.refuse_secret_writes(code, reason).await;
+
+        let created = write(&stub.store(), owner, &instance, &github_data()?).await;
+
+        let unavailable = matches!(created, Err(StoreError::Unavailable(_)));
+        let refused = matches!(created, Err(StoreError::Refused(_)));
+        assert_eq!(
+            (unavailable, refused),
+            (retryable, !retryable),
+            "should map {code}: {created:?}"
+        );
+    }
     Ok(())
 }
 

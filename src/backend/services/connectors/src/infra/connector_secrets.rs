@@ -56,7 +56,7 @@ impl KubernetesStore {
             let page = call(self.api.list(&params)).await?;
             fetched += page.items.len();
             if fetched > MAX_SECRETS {
-                return Err(StoreError::Unavailable(
+                return Err(StoreError::Refused(
                     "the tenant has too many connector Secrets".into(),
                 ));
             }
@@ -194,16 +194,34 @@ async fn call<T>(
 ) -> Result<T, StoreError> {
     match tokio::time::timeout(CALL_TIMEOUT, request).await {
         Err(elapsed) => Err(StoreError::Unavailable(elapsed.into())),
-        Ok(Err(kube::Error::Api(response))) if response.code == 404 => Err(StoreError::NotFound),
-        Ok(Err(kube::Error::Api(response))) if response.code == 409 => {
-            if response.reason == "AlreadyExists" {
-                Err(StoreError::NameInUse)
-            } else {
-                Err(StoreError::Stale)
-            }
-        }
-        Ok(Err(error)) => Err(StoreError::Unavailable(error.into())),
+        Ok(Err(error)) => Err(store_error(error)),
         Ok(Ok(value)) => Ok(value),
+    }
+}
+
+fn store_error(error: kube::Error) -> StoreError {
+    match error {
+        kube::Error::Api(status) => match status.code {
+            404 => StoreError::NotFound,
+            409 if status.reason == "AlreadyExists" => StoreError::NameInUse,
+            409 => StoreError::Stale,
+            code => {
+                tracing::warn!(
+                    code,
+                    reason = %status.reason,
+                    "Kubernetes refused a request for a connector Secret."
+                );
+                if code == 429 || (500..600).contains(&code) {
+                    StoreError::Unavailable(status)
+                } else {
+                    StoreError::Refused(status)
+                }
+            }
+        },
+        kube::Error::HyperError(_) | kube::Error::Service(_) => {
+            StoreError::Unavailable(error.into())
+        }
+        other => StoreError::Refused(other.into()),
     }
 }
 

@@ -467,6 +467,13 @@ fn domain_error(error: Error) -> CanonicalError {
             tracing::error!(%error, "Connector Secret store request did not complete.");
             unavailable()
         }
+        Error::StoreRefused(error) => {
+            tracing::error!(%error, "Connector Secret store refused the request. The service does not retry it.");
+            CanonicalError::internal(
+                "The cluster refused the change. Ask an operator to examine the log of the connectors service.",
+            )
+            .create()
+        }
         Error::Ledger(error) => {
             if let Some(refusal) = super::error::quota_refusal("connector instances", &error) {
                 return refusal;

@@ -1069,6 +1069,45 @@ async fn a_failed_run_submit_still_saves_the_instance_as_pending() -> R {
     Ok(())
 }
 
+#[test]
+fn a_write_that_kubernetes_refuses_answers_500_and_logs_its_status() -> R {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut answers = Vec::new();
+    let mut failure = None;
+    let logs = insight_log_context::test_support::capture_output(|| {
+        let flow = async {
+            let harness = Harness::start(ADMIN_ROLE).await?;
+            for (code, reason) in [(403, "Forbidden"), (422, "Invalid"), (500, "InternalError")] {
+                harness.stub.refuse_secret_writes(code, reason).await;
+                answers.push((code, harness.create(TENANT_A, github(None)).await?.0));
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        failure = runtime.block_on(flow).err().map(|error| error.to_string());
+    });
+
+    assert_eq!(failure, None);
+    assert_eq!(
+        answers,
+        [
+            (403, StatusCode::INTERNAL_SERVER_ERROR),
+            (422, StatusCode::INTERNAL_SERVER_ERROR),
+            (500, StatusCode::SERVICE_UNAVAILABLE),
+        ]
+    );
+    for (code, reason) in [(403, "Forbidden"), (422, "Invalid"), (500, "InternalError")] {
+        let logged = logs.lines().filter(|line| {
+            line.contains(&format!("\"code\":{code}"))
+                && line.contains(&format!("\"reason\":\"{reason}\""))
+        });
+        assert_eq!(logged.count(), 1, "should log {code} {reason} once: {logs}");
+    }
+    assert!(!logs.contains(TOKEN), "{logs}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_caller_without_the_admin_role_reaches_no_instance_route() -> R {
     let harness = Harness::start(OTHER_ROLE).await?;

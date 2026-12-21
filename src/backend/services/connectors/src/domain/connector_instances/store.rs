@@ -15,6 +15,8 @@ pub(crate) enum StoreError {
     NotFound,
     #[error("the connector Secret store did not answer")]
     Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("the connector Secret store refused the request")]
+    Refused(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
 #[derive(Debug)]

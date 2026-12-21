@@ -43,6 +43,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     Store(StoreError),
     #[error(transparent)]
+    StoreRefused(StoreError),
+    #[error(transparent)]
     Ledger(#[from] insight_clickhouse::Error),
 }
 
@@ -92,6 +94,7 @@ impl From<StoreError> for Error {
             StoreError::Stale => Self::Stale,
             StoreError::NotFound => Self::NotFound,
             StoreError::Unavailable(_) => Self::Store(error),
+            StoreError::Refused(_) => Self::StoreRefused(error),
         }
     }
 }
