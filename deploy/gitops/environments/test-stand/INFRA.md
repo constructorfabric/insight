@@ -22,7 +22,6 @@ helm list -A                                   # against the inventory table bel
 kubectl get sc                                 # cinder, must be the default; cinder-ext4 beside it
 kubectl get clusterissuer                      # insight-selfsigned + insight-ca, both Ready
 kubectl -n mariadb get user insight -o jsonpath='{.spec.maxUserConnections}{"\n"}'   # 100
-kubectl -n insight get sa argo-workflow
 kubectl -n airbyte get role insight-airbyte-auth-reader
 ```
 
@@ -197,11 +196,6 @@ rebuilding from the rendered release alone will miss all of it.
 - **No realm ConfigMap.** The chart renders the realm of the one tenant in
   `tenants`. `make deploy` writes its users (§12). The seed reads the dev-lead
   address back from them. See [One roster, two projections](#one-roster-two-projections).
-- **`argo-workflow` SA + Role + RoleBinding in `insight`**, applied by `kubectl`
-  **outside** the release (so `helm uninstall` can't strip it from queued
-  workflows). The Role needs `create`/`patch` on `workflowtaskresults` — Argo
-  3.4+ has each step report through the pod's own SA, and without it steps die
-  `forbidden` before the user container starts.
 - **Gateway + two-step ClusterIssuer chain**, as manifests: `Gateway/insight`
   (annotation `cert-manager.io/cluster-issuer: insight-ca`, HTTP→HTTPS 301
   redirect) and `insight-selfsigned` → `Certificate/insight-ca` (in the
@@ -282,7 +276,7 @@ takes over.
     `singleNamespace: false` and the `instanceID` match (§4).
 11. **Run the not-a-helm-install bootstrap** — compose `insight-db-creds`
     (no Helm label), the ES256 key, keycloak-admin + OIDC secrets,
-    `insight-keycloak-config`, apply the `argo-workflow` SA. The realm needs
+    `insight-keycloak-config`. The realm needs
     no step here: the chart renders it from `tenants`. Remove any maintenance route (§16).
     Give `insight-db-creds` every key that
     [*Secrets created outside the release*](#bootstrap-steps-that-are-not-a-helm-install)

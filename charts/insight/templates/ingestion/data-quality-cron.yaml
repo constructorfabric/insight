@@ -32,7 +32,7 @@ spec:
     securityContext:
       seccompProfile:
         type: RuntimeDefault
-    serviceAccountName: argo-workflow
+    serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
     entrypoint: run
     activeDeadlineSeconds: 1800
     ttlStrategy:

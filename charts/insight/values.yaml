@@ -164,15 +164,6 @@ airbyte:
 # propagated to the source-definition / enrich WorkflowTemplate / ingestion-
 # pipeline submission via reconcile reading them on every run.
 ingestion:
-  # PREREQUISITE: when `templates.enabled=true`, the rendered Argo
-  # `WorkflowTemplate` objects pin `serviceAccountName: argo-workflow`.
-  # The `argo-workflow` ServiceAccount + supplemental RBAC (Role
-  # `argo-workflow-executor` granting create/patch on
-  # `workflowtaskresults.argoproj.io`) are NOT shipped by this chart —
-  # they come from the gitops Argo Workflows system layer
-  # (`deploy/gitops/system/argo-workflows`, applied via `make system-argo`).
-  # Otherwise workflow submission fails with
-  # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
   toolboxImage: "ghcr.io/constructorfabric/insight-toolbox:2026.12.20.14.57-c9e5d50" # e.g. "ghcr.io/constructorfabric/insight-toolbox:2026.04.28.10.34-b08b460"

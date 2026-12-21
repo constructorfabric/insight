@@ -46,11 +46,7 @@ spec:
   securityContext:
     seccompProfile:
       type: RuntimeDefault
-  # Without this, manual `kubectl create -f` triggers fall back to the
-  # namespace default SA and fail on `workflowtaskresults.argoproj.io`
-  # RBAC (exit code 64). CronWorkflow callers also pin the same SA via
-  # render templates.
-  serviceAccountName: argo-workflow
+  serviceAccountName: {{ include "insight.workflowServiceAccount" . }}
   arguments:
     parameters:
       - name: connection_name
