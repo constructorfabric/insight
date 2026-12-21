@@ -69,8 +69,6 @@ class TestEmployeeRecords:
         assert "4021.0" not in record["raw_data"], f"should redact for deprecated={deprecated!r}"
 
     def test_a_sensitive_field_volunteered_under_its_id_is_not_stored(self):
-        # The report returns columns that were never requested, and answers a
-        # field asked for by numeric id under an indexed key.
         meta = [meta_field(17, alias="ssn"), meta_field(4001, alias="customTeam")]
         stream, _ = employees_stream([{**EMPLOYEE, "17.0": "000-00-0000", "17": "000-00-0000"}], meta=meta)
         (record,) = read(stream)
@@ -170,7 +168,6 @@ class TestSilentlyOmittedFields:
         assert record["unique_key"] == f"{TENANT}-{SOURCE}-42"
 
     def test_a_field_answered_under_an_indexed_key_is_not_an_omission(self):
-        # A field asked for by numeric id comes back as "<id>.0".
         meta = [meta_field(4463)]
         client = FakeClient(
             {

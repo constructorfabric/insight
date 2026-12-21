@@ -118,9 +118,9 @@ fn a_replication_factor_below_one_is_refused() {
 }
 
 #[test]
-fn the_defaults_keep_the_current_topic_settings() {
+fn the_defaults_keep_audit_events_for_seven_days() {
     let cfg = AuditConfig::default();
     assert_eq!(cfg.topic, "insight.audit.events");
-    assert_eq!(cfg.retention_ms, 86_400_000, "one day");
+    assert_eq!(cfg.retention_ms, 604_800_000, "seven days");
     assert_eq!(cfg.replication_factor, 1);
 }

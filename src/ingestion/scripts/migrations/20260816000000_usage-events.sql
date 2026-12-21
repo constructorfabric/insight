@@ -1,4 +1,4 @@
--- Product adoption events (#2573). Its own database: `presentation` is swept by
+-- Product adoption events. Its own database: `presentation` is swept by
 -- metric exports and customer extracts, which must never carry usage rows.
 --
 -- The tenant column is in the sort key, so ClickHouse cannot rename it. The

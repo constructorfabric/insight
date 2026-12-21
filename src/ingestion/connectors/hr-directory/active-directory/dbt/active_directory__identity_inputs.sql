@@ -5,9 +5,7 @@
     tags=['active-directory', 'silver', 'silver:identity_inputs']
 ) }}
 
-{# Emit identity signals from the on-prem Active Directory user directory.
-
-   `userPrincipalName` and `mail` both yield value_type='email' so the Identity
+{# `userPrincipalName` and `mail` both yield value_type='email' so the Identity
    Manager can match a person across services regardless of which email form a
    downstream connector recorded.
 
@@ -18,8 +16,7 @@
    GitLab self-hosted) where SAM is often the username.
 
    `proxyAddresses` is array-valued in Bronze; the macro operates on scalar
-   history rows, so alternate addresses are added in a follow-up
-   (REC-IR-07: array-valued identity inputs) — same limitation as ms-entra.
+   history rows — same limitation as ms-entra.
 #}
 
 {{ identity_inputs_from_history(

@@ -32,7 +32,7 @@ pub(crate) fn spawn(state: Arc<AppState>, cancel: CancellationToken) {
     });
 }
 
-/// Revokes the sessions and MCP refresh grants of each suspended tenant (#4390).
+/// Revokes the sessions and MCP refresh grants of each suspended tenant.
 /// The checks on each request refuse them anyway; this removes them at boot.
 pub(crate) async fn revoke_suspended(state: &AppState) -> anyhow::Result<()> {
     for tenant in state.cfg.idp.suspended_tenants() {

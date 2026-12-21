@@ -91,7 +91,7 @@ class TestPropertiesFor:
     def test_cached_per_object(self):
         hs = make_client([properties_page("email")])
         hs.properties_for("contacts")
-        hs.properties_for("contacts")  # second call must not hit HTTP
+        hs.properties_for("contacts")
         assert len(hs._http_client.calls) == 1
 
     def test_v2_bare_list_accepted(self):
@@ -202,7 +202,7 @@ class TestGenerateSchema:
         assert all(props[k] == {"type": ["string", "null"]} for k in expected)
 
     def test_schema_needs_no_portal_describe(self):
-        hs = make_client()  # no queued responses: any HTTP call raises
+        hs = make_client()
         hs.generate_schema("deals")
         assert hs._http_client.calls == []
 

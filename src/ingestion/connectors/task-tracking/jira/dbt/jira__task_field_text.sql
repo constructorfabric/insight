@@ -53,7 +53,7 @@ WITH long_text_fields AS (
 
 -- Current bodies, from the issue JSON. The JSON stream stays on the left of
 -- the join to `long_text_fields`; `query_plan_join_swap_table` is off so the
--- planner cannot hash it instead (#4370).
+-- planner cannot hash it instead.
 from_snapshot AS (
     SELECT
         {{ bronze_tenant('i.insight_tenant_id') }}        AS insight_tenant_id,

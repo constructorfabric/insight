@@ -26,7 +26,7 @@
 -- already held that content when the commit was written, which makes the
 -- match no evidence about the commit at all. One change is enough and scope
 -- lives on the commit, so without that test a restored file carries a whole
--- commit across. #3340
+-- commit across.
 --
 -- INVARIANT: content can only heal what SURVIVED into the default branch. A
 -- path a branch touched more than once keeps its intermediate versions

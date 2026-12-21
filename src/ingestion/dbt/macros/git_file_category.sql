@@ -12,10 +12,6 @@
    A `.md`, `.mdx`, `.rst` or `.adoc` file is docs.
    Labels are static product vocabulary, not source data. #}
 
-{# Single source of truth for the vendored/generated path patterns, shared by
-   every classifier call site so the exclusion is defined once and applied
-   consistently. Patterns are configurable via the `git_vendored_path_patterns`
-   dbt var (see dbt_project.yml) so the list evolves without a code change. #}
 {% macro git_vendored_path_regex() -%}
 {{ return(git_path_patterns_regex(var('git_vendored_path_patterns'))) }}
 {%- endmacro %}
@@ -97,7 +93,6 @@ multiIf(
 leftPad(toString(intDiv(toHour({{ ts_expr }}), 2) * 2), 2, '0')
 {% endmacro %}
 
-{# The same block, as the reader sees it: "08–10". #}
 {% macro hour_block_label(ts_expr) %}
 concat(
     leftPad(toString(intDiv(toHour({{ ts_expr }}), 2) * 2), 2, '0'),

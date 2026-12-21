@@ -10,7 +10,6 @@
         'remediation': 'A negative activity count is physically impossible and points to a broken transform or a bad source row; any metric that sums the column is corrupted. Inspect the stored failing rows by unique_key, trace back to the m365 sharepoint/onedrive feeder mapping, and fix the source. A NULL count (a column a product never emits, e.g. visited_page_count on OneDrive) is not a violation.'
     }
 ) }}
--- Business-rule data test (#1321 silver-layer integrity).
 -- Activity counts can never be negative; a negative value means a broken
 -- transform or bad source row and would corrupt any metric that sums them.
 -- NULL (not-ingested, e.g. visited_page_count on OneDrive) is intentionally

@@ -22,8 +22,7 @@ on:
       - "src/ingestion/tools/seed/insight_seed/profiles.py"
       - "src/ingestion/tools/seed/insight_seed/keycloak_realm.py"
       # A workspace-wide dependency bump can break the authenticator build
-      # without touching its sources (reqwest 0.12 -> 0.13 did, via
-      # openidconnect's pinned HTTP-client impls).
+      # without touching its sources.
       - "src/backend/Cargo.toml"
       - "src/backend/Cargo.lock"
       - "scripts/ci/api_coverage.py"
@@ -75,7 +74,7 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c8037a86dde8214a8310e9f54a8fc61ab362aa31 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: src/backend -> target
           key: authenticator-e2e
@@ -84,7 +83,7 @@ jobs:
       # run-e2e.sh generates the realm through `uv run --project`: the
       # generator is a console script of the seed package, and uv resolves and
       # installs it on first use. The runner has python3 but not uv.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           cache-suffix: authenticator-e2e
           save-cache: ${{ github.event_name == 'push' }}
@@ -112,7 +111,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Pure-Python analysis of the ledger — no Docker, no Rust, no app boot.
   # `!cancelled()` so it still reports when the suite itself failed.
   authenticator-endpoint-coverage-gate:
     name: Authenticator endpoint coverage gate
@@ -121,8 +119,6 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 10
     steps:
-      # Checkout only for the gate script + the committed OpenAPI spec (the
-      # coverage universe — kept fresh by the authenticator's own drift test).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

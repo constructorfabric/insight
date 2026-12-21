@@ -23,14 +23,14 @@ logger = logging.getLogger("airbyte")
 
 DATA_SOURCE = "hubspot"
 
-# Field names injected by the envelope. A HubSpot property that collides
+# A HubSpot property that collides
 # (unlikely but possible with custom flat-top properties) would otherwise be
 # silently overwritten; we log and drop it instead.
 _RESERVED_FIELD_NAMES = frozenset(
     {"insight_tenant_id", "insight_source_id", "unique_key", "data_source", "collected_at", "raw_data"}
 )
 
-# Per-property string truncation cap. Bounds the worst-case row width
+# Bounds the worst-case row width
 # regardless of how a portal customizes its CRM (some custom properties hold
 # multi-KB blobs of free-text or URL lists). Truncated suffix preserves the
 # signal that a value was clipped so downstream isn't fooled into thinking

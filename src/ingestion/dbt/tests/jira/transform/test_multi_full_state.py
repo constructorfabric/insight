@@ -50,9 +50,6 @@ ASSISTING_FIELD = field(
 )
 
 
-# ── string_array: the family with no id side ────────────────────────────────
-
-
 @case(
     fields=[LABELS_FIELD],
     issues=[issue("TST-1", fields={LABELS: ["alpha", "beta"]})],
@@ -112,9 +109,6 @@ def test_labels_cleared_to_empty_is_an_ordinary_event(scenario: Scenario) -> Non
     still names what was removed."""
     assert scenario.states(LABELS) == [["alpha", "beta"], []]
     assert scenario.round_trip_holds()
-
-
-# ── option_array: the bracketed-id family ──────────────────────────────────
 
 
 @case(
@@ -218,9 +212,6 @@ def test_a_display_only_item_keeps_the_event(scenario: Scenario) -> None:
     changed = [r for r in scenario.journal(field=ASSISTING) if r["event_kind"] == "changelog"][-1]
     assert changed["value_ids"] == ["Alice Alpha", "Bob Beta"]
     assert changed["value_displays"] == ["Alice Alpha", "Bob Beta"]
-
-
-# ── legacy_list: the one named exception ───────────────────────────────────
 
 
 @case(

@@ -347,6 +347,12 @@ and there is no read API.
 - `audit.topicRetentionMs` and `audit.topicReplicationFactor` apply only when
   the first producer creates the topic. To change a topic that exists, use
   `rpk topic alter-config`.
+- Keep the events for 7 days or more: the topic is the only copy of the
+  events. The default retention is 7 days. A topic that an earlier release
+  created keeps 1 day. Set 7 days on it:
+  `rpk topic alter-config insight.audit.events --set retention.ms=604800000`.
+- On a cluster with three brokers or more, set
+  `audit.topicReplicationFactor` to 3 before the first deploy.
 - [`docs/components/backend/audit/AUDIT-EVENTS.md`](../components/backend/audit/AUDIT-EVENTS.md)
   lists the events and the fields.
 
@@ -409,5 +415,5 @@ another tenant. Use them to examine an install or a release.
 |---|---|---|
 | [`tests/datapath/metrics/tenancy/`](../../tests/datapath/metrics/tenancy/) | Each gold metric family of a tenant beside a neighbour tenant with the same source, account and issue IDs | `tenancy` shard of [`e2e-bronze-to-api.yml`](../../.github/workflows/e2e-bronze-to-api.yml), in the release run |
 | [`tests/stand/api/tenancy/`](../../tests/stand/api/tenancy/) | API reads of a second tenant with twin persons on the compose stand | Compose stand, nightly or on dispatch ([`e2e-stand.yml`](../../.github/workflows/e2e-stand.yml)) |
-| [`two-tenant-transform.yml`](../../.github/workflows/two-tenant-transform.yml) | dbt models of the AI, collaboration and wiki connectors, with two tenants | Pull requests that change these connectors |
+| [`two-tenant-transform.yml`](../../.github/workflows/two-tenant-transform.yml) | dbt models of the AI, collaboration, wiki, git (GitLab, GitHub, Bitbucket Cloud, GitHub directory), HR (Active Directory, BambooHR, Entra) and quality (Compass, Allure) connectors, and the warehouse suite: silver unions, identity and gold, with two tenants | Pull requests that change these connectors, silver, identity or gold |
 | [`authenticator/tests/e2e_hostmap.rs`](../../src/backend/services/authenticator/tests/e2e_hostmap.rs) and the gateway e2e | Sign-in, sessions and API tokens of one tenant on the host of another tenant | [`authenticator.yml`](../../.github/workflows/authenticator.yml) and [`gateway.yml`](../../.github/workflows/gateway.yml) |

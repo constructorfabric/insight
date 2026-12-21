@@ -71,9 +71,8 @@ def test_tenant_source_stamping(http_mocker: HttpMocker) -> None:
     assert rec["insight_tenant_id"] == config["insight_tenant_id"]
     assert rec["insight_source_id"] == config["insight_source_id"]
     assert rec["unique_key"] == (f"{config['insight_tenant_id']}-{config['insight_source_id']}-10001")
-    # Flattening transformations declared in the manifest. CDK interpolation
-    # literal-evals the rendered Jinja value, so the numeric-string API id
-    # becomes an int — the schema accordingly declares project_id as number.
+    # CDK interpolation literal-evals the rendered Jinja value, so the numeric-string
+    # API id becomes an int — the schema accordingly declares project_id as number.
     assert rec["project_id"] == 10001
     assert rec["project_key"] == "PROJ1"
     assert rec["project_type"] == "software"

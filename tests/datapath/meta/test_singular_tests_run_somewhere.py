@@ -45,8 +45,7 @@ CI_SELECTED_DIRS = {
     "jira": (JIRA_SUITE_CONFTEST, 'def invariants_hold(self, select: str = "tests/jira")'),
 }
 
-#: Tests that run on no installation yet. Shrinks only: an entry whose test
-#: now carries a selection, or no longer exists, fails `test_the_allowlist_only_shrinks`.
+#: Tests that run on no installation yet.
 UNSELECTED_ALLOWLIST = frozenset(
     {
         "ai/assert_cursor_event_cost_attributed.sql",

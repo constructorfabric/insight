@@ -7,13 +7,11 @@
 ## stay available for one-off / rotation operations.
 ##
 
-# ─── Cluster targeting ─────────────────────────────────────────────────
 kubeContext: insight-local    # required. CLI KUBE_CTX=... overrides,
                               # then env var, then this value.
 protected: false              # true → `make deploy` requires
                               #   CONFIRM=yes-deploy-<env>
 
-# ─── Namespaces ────────────────────────────────────────────────────────
 namespaces:
   services: insight           # L3 app subcharts
   infra:    insight-infra     # L2 shared stateful
@@ -23,10 +21,8 @@ namespaces:
   # certManager:   cert-manager
   # sealedSecrets: kube-system
 
-# ─── L3 helm release ───────────────────────────────────────────────────
 release: insight
 
-# ─── L0 — cluster prereqs (drives `make bootstrap`) ────────────────────
 bootstrap:
   namespaces:    true
   envoyGateway:  true
@@ -37,7 +33,6 @@ bootstrap:
   # controller from starting.
   # certManagerGatewayShim: true
 
-# ─── L2 — shared infra (drives `make system`) ──────────────────────────
 system:
   mariadb:         true
   clickhouse:      true
@@ -60,7 +55,6 @@ system:
   alloyMetrics:     false
   grafana:         false
 
-# ─── Secrets (drives `make seal`) ──────────────────────────────────────
 secrets:
   infra:
     - { name: mariadb-creds,    enabled: true }

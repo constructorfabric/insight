@@ -1,6 +1,6 @@
 name: Keycloak realm — tenant claim contract
 
-# Guards the tenant contract (ADR-0003 / DD-AUTH-04, #4455): one realm per
+# Guards the tenant contract (ADR-0003 / DD-AUTH-04): one realm per
 # tenant, every identity provider pins the tenant of its realm, and one e-mail
 # in two tenants signs in as two users with their own tenants. Renders the
 # tenant realms with the chart and boots a throwaway Keycloak in docker.
@@ -39,7 +39,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.3.2'
 

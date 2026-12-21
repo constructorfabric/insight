@@ -73,9 +73,6 @@ def main() -> int:
     our_ids = {src.source_id for src in ours}
     for cid, src in orphans:
         if src.source_id in our_ids:
-            # `<unknown>` in the third column makes the diagnostic
-            # explicit; the previous `split("-")[0]` value falsely
-            # implied the connector slug had been parsed correctly.
             print("\t".join([cid, src.source_id, "<unknown>"]))
     return 0
 

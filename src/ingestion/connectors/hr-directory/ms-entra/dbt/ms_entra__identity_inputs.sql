@@ -5,14 +5,11 @@
     tags=['ms-entra', 'silver', 'silver:identity_inputs']
 ) }}
 
-{# Emit identity signals from the MS Entra user directory.
-
-   `userPrincipalName` and `mail` both yield value_type='email' rows so the
+{# `userPrincipalName` and `mail` both yield value_type='email' rows so the
    Identity Manager can match a person across services regardless of which
    email form a downstream connector recorded. `proxyAddresses` and
    `otherMails` are stored as arrays in Bronze; the macro operates on
-   scalar history rows and they're added separately in a follow-up
-   (REC-IR-07: array-valued identity inputs).
+   scalar history rows.
 
    `onPremisesSamAccountName` carries the legacy AD/SAM login — required to
    match users synced from on-premises AD (Entra Connect) against

@@ -101,7 +101,6 @@ class TestHttpStatuses:
         body = {"category": "OTHER", "message": "missing_scopes detected"}
         resolution = handler.interpret_response(make_response(403, body=body))
         assert "missing required" in resolution.error_message
-        # No scope list in the body → no scope hint.
         assert "Missing scopes:" not in resolution.error_message
 
     def test_403_generic_denied(self, handler):
@@ -114,7 +113,7 @@ class TestHttpStatuses:
         resolution = handler.interpret_response(make_response(429, headers={"Retry-After": "7"}))
         assert resolution.response_action == ResponseAction.RATE_LIMITED
         assert resolution.failure_type == FailureType.transient_error
-        assert no_sleep == [8.0]  # header + 1s safety margin
+        assert no_sleep == [8.0]
 
     def test_429_search_fallback_delay(self, handler, no_sleep):
         handler.interpret_response(make_response(429, url=SEARCH_URL, method="POST"))

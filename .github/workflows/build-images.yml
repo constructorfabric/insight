@@ -111,7 +111,6 @@ permissions:
 
 # Routing: .github/runners/README.md.
 jobs:
-  # ─── Backend / chart change detection ──────────────────────────────────────
   # Per-service filters so a single-service code change only rebuilds that one
   # image. Connector image builds are NOT handled here — see discover-images,
   # which scans every descriptor.yaml's `images:` block (ADR-0016).
@@ -141,12 +140,12 @@ jobs:
       export_artifacts: ${{ steps.tag.outputs.export_artifacts }}
       # Single push-policy switch consumed by every build/merge job below:
       # 'true' for a main push and for ANY workflow_dispatch (including a
-      # branch dispatch — that is what branch image builds are, #1994);
+      # branch dispatch — that is what branch image builds are);
       # 'false' for pull_request and merge_group runs, which build without
       # pushing.
       # Publishing side-effects are gated per-ref: bump-descriptors and
       # publish-chart run on main AND release-** (branch builds get pinned
-      # into the branch's chart, #1994 follow-up); the `latest` tag and the
+      # into the branch's chart); the `latest` tag and the
       # strict suffix-less appVersion regex stay main-only.
       should_push: ${{ steps.tag.outputs.should_push }}
       # Layer caches are written by the runs that build the tree main is
@@ -382,7 +381,7 @@ jobs:
       # would otherwise drift by up to a minute across parallel steps, and
       # subchart appVersion bumps would point at images that don't exist.
       #
-      # Branch builds (#1994) append `.<sanitized-branch>` after the sha so a
+      # Branch builds append `.<sanitized-branch>` after the sha so a
       # branch image can never be mistaken for (or `sort -V`-beat) a main
       # release tag — main keeps the suffix-less format, and publish-chart's
       # appVersion regex rejects the suffixed form on main as a backstop
@@ -416,8 +415,6 @@ jobs:
             fi
             BUILD_TAG="${BUILD_TAG}.${SAFE_BRANCH}"
           fi
-          # Pull request and merge-group builds export loadable validation
-          # artifacts without publishing. Push and workflow_dispatch publish.
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] || [ "${GITHUB_EVENT_NAME}" = "merge_group" ]; then
             SHOULD_PUSH=false
             EXPORT_ARTIFACTS=true
@@ -432,7 +429,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Build tag for this run: ${BUILD_TAG} (push: ${SHOULD_PUSH})"
 
-  # ─── Connector image discovery (ADR-0016) ──────────────────────────────────
   # Scan every src/ingestion/connectors/*/*/descriptor.yaml's `images:` map
   # and produce a matrix of {connector_dir, key, name, dockerfile, context,
   # image} entries to build in this run.
@@ -443,7 +439,7 @@ jobs:
   # `images.<key>.image` in descriptor.yaml on every successful push without
   # `[skip ci]`, and that push re-triggers this workflow. If the descriptor
   # itself fired image rebuilds, we'd loop forever.
-  # 
+  #
   # `workflow_dispatch` (full rebuild) emits every entry; PR runs use the same
   # path-filter logic as push runs. A frontend-only dispatch skips discovery
   # entirely — build-image, merge-image and bump-descriptors all key off
@@ -480,11 +476,6 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          # Determine base for the changed-paths diff:
-          # - push / workflow_dispatch: the connector baseline resolved in
-          #   `changes` — the last descriptor bump, else the last pin
-          # - pull_request: base sha of the PR
-          # - anything else: github.event.before, then a HEAD~1 fallback
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             BASE="$PR_BASE_SHA"
           elif [ -n "$CONNECTOR_BASE" ]; then
@@ -496,8 +487,6 @@ jobs:
             BASE="HEAD~1"
           fi
 
-          # Full-rebuild semantics on workflow_dispatch: emit every image entry
-          # regardless of changed paths.
           if ! git rev-parse "$BASE" >/dev/null 2>&1; then
             echo "WARN: base $BASE not resolvable; treating as no changes (matrix may be empty)" >&2
             : > "$RUNNER_TEMP/changed.txt"
@@ -527,12 +516,8 @@ jobs:
           echo "discovered $LEN image entries"
           echo "$MATRIX" | jq . || true
 
-  # ─── Backend per-service builds ────────────────────────────────────────────
-  # Split from a single matrix job so that a change touching only one service
-  # rebuilds only that image — and only that subchart's `appVersion` gets
-  # bumped downstream. This is what makes per-service granularity actually
-  # work in the gitops promotion flow (see publish-chart for the appVersion
-  # logic).
+  # A change touching only one service rebuilds only that image — and only
+  # that subchart's `appVersion` gets bumped downstream.
 
   # INVARIANT: PR validation builds amd64 only; publishing builds both supported
   # architectures. The Rust and frontend images build arm64 on x64 runners: their
@@ -555,7 +540,7 @@ jobs:
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -626,7 +611,7 @@ jobs:
           pattern: digests-analytics-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -666,7 +651,6 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-analytics
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-analytics:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
@@ -689,7 +673,7 @@ jobs:
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -755,7 +739,7 @@ jobs:
           pattern: digests-authenticator-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -795,7 +779,6 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-authenticator
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-authenticator:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
@@ -818,7 +801,7 @@ jobs:
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -879,7 +862,7 @@ jobs:
           pattern: digests-gateway-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -919,12 +902,10 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-gateway
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-gateway:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Git CLI Proxy (clone-based git extraction for nocode connectors) ─────
   backend-git-cli-proxy:
     needs: changes
     if: |
@@ -939,13 +920,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         if: matrix.arch != 'amd64'
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1012,7 +993,7 @@ jobs:
           pattern: digests-git-cli-proxy-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1052,12 +1033,10 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-git-cli-proxy
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-git-cli-proxy:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Identity Resolution (Rust identity service, epic #1602) ──────────────
   backend-identity-resolution:
     needs: changes
     if: |
@@ -1072,13 +1051,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         if: matrix.arch != 'amd64'
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1145,7 +1124,7 @@ jobs:
           pattern: digests-identity-resolution-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1185,7 +1164,6 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-identity-resolution
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-identity-resolution:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
@@ -1210,7 +1188,7 @@ jobs:
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1276,7 +1254,7 @@ jobs:
           pattern: digests-connectors-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1325,7 +1303,6 @@ jobs:
           IMAGE_REF: ${{ env.IMAGE_PREFIX }}/insight-connectors:${{ needs.changes.outputs.build_tag }}
         run: printf -- "- \`%s\`\n" "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Insight v3 core ───────────────────────────────────────────────────────
   # Not in the e2e compose rig, so no e2e-prebuilt export path.
   backend-insight-v3-core:
     needs: changes
@@ -1341,13 +1318,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         if: matrix.arch != 'amd64'
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1403,7 +1380,7 @@ jobs:
           pattern: digests-insight-v3-core-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1447,12 +1424,11 @@ jobs:
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-v3-core:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Frontend build ────────────────────────────────────────────────────────
   # The Dockerfile runs `pnpm build` on the build platform, so the arm64 leg
   # never runs it under QEMU. The image
   # is `insight-frontend` — a package created and owned by THIS repository.
   # The old `insight-front` package belongs to the retired insight-front
-  # repo's Actions ACL, so this repo's GITHUB_TOKEN cannot push it (#2247).
+  # repo's Actions ACL, so this repo's GITHUB_TOKEN cannot push it.
   #
   # The workflow_dispatch clause is load-bearing: bump-service-appversions.sh pins
   # this subchart on dispatch (FULL_REBUILD), so without it publish-chart would
@@ -1475,18 +1451,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # don't leave the token in .git/config
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         if: matrix.arch != 'amd64'
         with:
           platforms: ${{ matrix.arch }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # No `file:` — the Dockerfile is at the context root.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
         with:
@@ -1542,7 +1517,7 @@ jobs:
           pattern: digests-frontend-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1582,17 +1557,14 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-frontend
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-frontend:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Toolbox build (with dbt parse smoke) ──────────────────────────────────
   # Toolbox is special — it bakes every connector's descriptor.yaml and dbt
   # project at build time, so a descriptor-only change (commit A from
   # bump-descriptors) MUST re-trigger it. paths-filter for `toolbox` matches
   # `src/ingestion/**` (which includes descriptor.yaml).
-  #
   toolbox:
     needs: changes
     if: |
@@ -1609,7 +1581,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1716,7 +1688,7 @@ jobs:
           pattern: digests-toolbox-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1756,12 +1728,10 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-toolbox
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-toolbox:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Sample-data seeder build (with import smoke) ──────────────────────────
   # The seeder's own image, separate from the toolbox on purpose: the toolbox
   # runs migrations against real stands and a demo-data generator has no
   # business being installed there. Same build context (src/ingestion), a
@@ -1786,7 +1756,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1811,8 +1781,7 @@ jobs:
 
       - name: Validate the seeder (entry point, imports, tests, dbt)
         if: matrix.arch == 'amd64'
-        # The failure this catches is the one that made the seeder unrunnable
-        # on a stand in the first place: a module whose dependency is not
+        # The failure this catches: a module whose dependency is not
         # installed in the image. Importing every step module exercises the
         # whole dependency set (MariaDB and ClickHouse drivers included)
         # without touching a database, `--help` proves the console script is on
@@ -1881,7 +1850,7 @@ jobs:
           pattern: digests-seed-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1912,7 +1881,6 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/insight-seed
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/insight-seed:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
@@ -1922,25 +1890,21 @@ jobs:
     if: |
       needs.changes.outputs.ui_tests == 'true'
       || (github.event_name == 'workflow_dispatch' && !inputs.frontend_only)
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: ${{ fromJson(needs.changes.outputs.arches) }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || ((vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large') }}
+    # INVARIANT: CI and stands run the ui-tests image only on amd64.
+    runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build ui-tests image (load locally, amd64 only)
-        if: matrix.arch == 'amd64'
+      - name: Build ui-tests image (load locally)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1954,7 +1918,6 @@ jobs:
           cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:ui-tests-amd64,mode=max,ignore-error=true', env.BUILDCACHE) || '' }}
 
       - name: Validate suite collection, imports and Chromium
-        if: matrix.arch == 'amd64'
         run: |
           docker run --rm insight-ui-tests:ci-validate \
             --collect-only -q --confcutdir=/tests/stand/meta /tests/stand/meta
@@ -1968,11 +1931,11 @@ jobs:
         with:
           context: .
           file: deploy/compose/ui-tests.Dockerfile
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/amd64
           outputs: type=image,name=${{ env.IMAGE_PREFIX }}/insight-ui-tests,push-by-digest=true,name-canonical=true,push=${{ needs.changes.outputs.should_push == 'true' }}
           no-cache: ${{ needs.changes.outputs.no_cache == 'true' }}
-          cache-from: type=registry,ref=${{ env.BUILDCACHE }}:ui-tests-${{ matrix.arch }}
-          cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:ui-tests-{1},mode=max,ignore-error=true', env.BUILDCACHE, matrix.arch) || '' }}
+          cache-from: type=registry,ref=${{ env.BUILDCACHE }}:ui-tests-amd64
+          cache-to: ${{ needs.changes.outputs.write_cache == 'true' && format('type=registry,ref={0}:ui-tests-amd64,mode=max,ignore-error=true', env.BUILDCACHE) || '' }}
 
       - name: Export digest
         if: needs.changes.outputs.should_push == 'true'
@@ -1984,7 +1947,7 @@ jobs:
         if: needs.changes.outputs.should_push == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-ui-tests-${{ matrix.arch }}
+          name: digests-ui-tests-amd64
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -1998,7 +1961,7 @@ jobs:
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small-vm' }}
     timeout-minutes: 60
     steps:
-      - name: Require the platform builds to have passed
+      - name: Require the ui-tests build to have passed
         if: needs.ui-tests.result != 'success'
         run: |
           echo "::error::ui-tests finished '${{ needs.ui-tests.result }}' — nothing to merge."
@@ -2010,7 +1973,7 @@ jobs:
           pattern: digests-ui-tests-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -2022,7 +1985,7 @@ jobs:
           tags: |
             type=raw,value=${{ needs.changes.outputs.build_tag }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-      - name: Create multi-arch manifest and push
+      - name: Create manifest and push
         working-directory: ${{ runner.temp }}/digests
         run: |
           mapfile -t tags < <(jq -r '.tags[] | "-t", .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
@@ -2051,12 +2014,10 @@ jobs:
         run: |
           printf -- "- \`%s\`\n" "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
 
-  # ─── Connector image build (matrix-driven, descriptor-discovered) ──────────
   # One matrix leg per `descriptor.yaml.images.<key>` entry × arch that
   # fires this run (see discover-images for the firing rule). Build
   # identity (`name`, `dockerfile`, `context`) is read from the matrix
   # entry — there is no per-connector hardcode in this workflow.
-  #
   build-image:
     needs: [changes, discover-images]
     if: needs.discover-images.outputs.any == 'true'
@@ -2070,7 +2031,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -2131,7 +2092,7 @@ jobs:
           pattern: digests-${{ matrix.entry.name }}-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -2171,7 +2132,6 @@ jobs:
           subject-name: ${{ env.IMAGE_PREFIX }}/${{ matrix.entry.name }}
           subject-digest: ${{ steps.inspect.outputs.digest }}
           push-to-registry: true
-      # Copy-pastable pushed ref on the run's Summary page (#1994).
       - name: Report pushed image
         run: |
           echo '- `${{ env.IMAGE_PREFIX }}/${{ matrix.entry.name }}:${{ needs.changes.outputs.build_tag }}`' >> "$GITHUB_STEP_SUMMARY"
@@ -2234,7 +2194,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/workflows/scripts/wait-for-empty-merge-queue.sh 45
 
-  # ─── Connector descriptor bump ─────────────────────────────────────────────
   # After build-image succeeds on every matrix leg, patch each connector's
   # `descriptor.yaml.images.<key>.image` with the freshly pushed tag, then
   # commit + push WITHOUT [skip ci]. That push re-triggers this workflow:
@@ -2305,7 +2264,7 @@ jobs:
     steps:
       - name: Mint chart-release App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -2322,10 +2281,6 @@ jobs:
           MATRIX: ${{ needs.discover-images.outputs.matrix }}
         run: |
           set -euo pipefail
-          # Iterate every matrix entry (every built image this run) and patch
-          # `descriptor.yaml.images.<key>.image` with the new full ref.
-          # `field`/`repo` are not hardcoded in this workflow — they live in
-          # the descriptor. Multi-image connectors patch multiple keys.
           echo "$MATRIX" | jq -c '.[]' | while IFS= read -r entry; do
             desc="$(echo "$entry" | jq -r '.connector_dir')/descriptor.yaml"
             key="$(echo "$entry"  | jq -r '.key')"
@@ -2398,14 +2353,12 @@ jobs:
           git config user.email "ci@constructorfabric.local"
           git config user.name  "insight-ci"
 
-          # Stage every descriptor.yaml that was patched. `sort -u` because
-          # multi-image connectors appear once per image entry in the matrix.
+          # `sort -u` because multi-image connectors appear once per image entry in the matrix.
           echo "$MATRIX" \
             | jq -r '.[].connector_dir + "/descriptor.yaml"' \
             | sort -u \
             | xargs -r git add
 
-          # Stage any backend subchart appVersion bumps from the step above.
           # git add of an unchanged file is a harmless no-op.
           # The frontend chart must be here: otherwise a connector+frontend commit
           # bumps it, defers publish-chart, and the follow-up run sees no
@@ -2426,9 +2379,6 @@ jobs:
           fi
           echo "committed=true" >> "$GITHUB_OUTPUT"
 
-          # Connector slugs (basename of each connector_dir) — surface in
-          # the commit subject so a reader of `git log` sees what shipped
-          # without opening the diff.
           MODIFIED="$(echo "$MATRIX" \
             | jq -r '.[].connector_dir' \
             | sed 's|.*/||' | sort -u | paste -sd, -)"

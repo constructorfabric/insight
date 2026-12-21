@@ -10,7 +10,6 @@ for f in "${LIB_DIR}/reconcile.sh" "${LIB_DIR}/adopt.sh"; do
   while IFS= read -r line_info; do
     local_line=$(echo "$line_info" | cut -d: -f1)
     local_text=$(echo "$line_info" | cut -d: -f2-)
-    # Look for guard keyword within 6 lines BEFORE this line
     start=$(( local_line - 6 ))
     [[ $start -lt 1 ]] && start=1
     context=$(sed -n "${start},${local_line}p" "$f")
@@ -20,9 +19,7 @@ for f in "${LIB_DIR}/reconcile.sh" "${LIB_DIR}/adopt.sh"; do
       violations=$((violations + 1))
     fi
   # The exclusion pattern must match COMMENT-ONLY lines (whitespace then
-  # `#`), not lines with an inline trailing `#`. The old `:.*#` form
-  # silently dropped real destructive calls annotated with a trailing
-  # comment such as `ab_delete_source "$id"  # gc orphan`.
+  # `#`), not lines with an inline trailing `#`.
   done < <(grep -nE 'ab_(delete|create|update|patch)_|argo_(delete|apply|submit)_' "$f" \
            | grep -vE '^[^:]*:[[:space:]]*#')
 done

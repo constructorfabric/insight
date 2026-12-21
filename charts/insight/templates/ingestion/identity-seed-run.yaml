@@ -30,7 +30,7 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
-  # Loki labels every line of the pods with this tenant (#4392).
+  # Loki labels every line of the pods with this tenant.
   podMetadata:
     labels:
       insight.cyberfabric.com/tenant: {{ include "insight.tenantId" . | quote }}

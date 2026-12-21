@@ -155,9 +155,6 @@ def test_an_exact_entry_with_no_relation_is_stale_only_where_its_database_exists
     assert ts.violations(_store(INSTALL_EXACT), [], []) == []
 
 
-# Live rules: the stand after every migration and a dbt build of every model.
-
-
 @pytest.fixture(scope="module")
 def built(dbt_runner: DbtRunner) -> None:
     """Every dbt model exists only after a build, so the rules wait for one."""

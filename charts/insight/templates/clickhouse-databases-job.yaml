@@ -1,8 +1,4 @@
 {{/*
-==============================================================================
- ClickHouse databases and the access that reads them
-==============================================================================
-
 Helm Hook Job that runs `src/ingestion/scripts/create-databases.sh` — the one
 site that creates a ClickHouse database — against whatever `clickhouse.host`
 resolves to. ClickHouse is external (out-of-chart L2 — gitops L2, Constructor
@@ -13,7 +9,7 @@ Which databases a release holds is not an operator decision, so there is no
 list here: the script names them. The epic's cluster mechanism rests on this
 being the only creator — inside a `Replicated` database, DDL is logged in
 Keeper and replayed on every replica, and no other creation site may make a
-plain one first (#3556).
+plain one first.
 
 The grants ride along, because the script provisions the roles and grant-less
 users beside the databases they read. That is why this Hook carries the full
@@ -41,11 +37,6 @@ later runs, and every provisioning step the script runs converges rather than
 recreates. Connector bronze databases are not here and never will be: the
 Airbyte destination creates them at sync time from the connector's own
 catalogue.
-
-Gated on `clickhouse.createDatabases` (default true — an operator whose
-warehouse is provisioned out of band turns it off) AND the availability of
-`ingestion.toolboxImage` (the image that ships the script).
-==============================================================================
 */}}
 {{- if and .Values.clickhouse.createDatabases .Values.ingestion.toolboxImage }}
 apiVersion: batch/v1
@@ -72,9 +63,6 @@ spec:
         app.kubernetes.io/name: {{ include "insight.fullname" . }}-clickhouse-databases
         app.kubernetes.io/component: clickhouse-databases
     spec:
-      # Suppress the legacy `<SVC>_SERVICE_HOST/PORT/…` Docker-link env-vars
-      # kubelet auto-injects for every Service in the namespace at pod-start
-      # (see apiGateway deployment for the longer explanation).
       enableServiceLinks: false
       restartPolicy: Never
       {{- with .Values.global.imagePullSecrets }}

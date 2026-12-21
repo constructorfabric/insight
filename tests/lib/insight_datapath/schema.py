@@ -51,11 +51,9 @@ DATABASES = (
 
 def apply_all(cfg: InstanceConfig, *, repo_root: Path, project: str) -> int:
     """Bootstrap the warehouse, then apply every *.sql migration."""
-    # 1. Every database, as create-databases.sh makes them on a deployment
     ch.ensure_database(cfg, cfg.ch_database)
     for database in DATABASES:
         ch.ensure_database(cfg, database)
-    # 2. Bronze, from the connectors themselves
     create_bronze(cfg, repo_root=repo_root, project=project)
 
     migrations_dir = repo_root / "src/ingestion/scripts/migrations"

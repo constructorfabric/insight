@@ -5,10 +5,6 @@
     tags=['jira', 'staging', 'silver:class_task_sprints']
 ) }}
 
--- View, not table: bronze `jira_sprints` is MergeTree (full_refresh + overwrite),
--- so the current state of bronze is the current state of staging — no incremental
--- accumulation needed. Silver `class_task_sprints` is RMT(_version), reads via FINAL.
-
 -- Bronze `jira_sprints` doesn't carry `board_name` or `project_key` (Phase 1 SubstreamPartitionRouter
 -- limitation per jira/jira.md). Left NULL here.
 

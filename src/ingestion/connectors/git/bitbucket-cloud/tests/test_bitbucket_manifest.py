@@ -129,8 +129,6 @@ def test_the_call_budget_meters_only_the_vendor() -> None:
     matchers = [m for p in budget["policies"] for m in p["matchers"]]
     assert matchers, "the budget must scope itself with matchers"
     assert all(m.get("url_base") == "https://api.bitbucket.org" for m in matchers), matchers
-    # Bitbucket reports the reset as seconds remaining; the CDK reads that header
-    # with fromtimestamp(). Naming a header it never sends leaves the value unread.
     assert budget["ratelimit_reset_header"] != "x-ratelimit-reset"
     assert budget["ratelimit_remaining_header"] == "x-ratelimit-remaining"
 
@@ -145,7 +143,6 @@ def test_the_call_budget_limit_survives_a_string_valued_config() -> None:
     assert field["type"] == "string", "an integer here rejects every value a Secret can carry"
     assert isinstance(field["default"], str)
     rate = manifest["api_budget"]["policies"][0]["rates"][0]
-    # The fallback covers the key being absent entirely, which is the default path.
     assert "or 1000" in rate["limit"]
 
 
@@ -182,10 +179,6 @@ def test_every_repository_listing_projects_the_field_the_exclusion_reads() -> No
     """
     listings = _repository_listings(_streams())
     assert listings, "no repository listing found — the audit is not looking at anything"
-    # repository_visibility answers "does the token reach anything at all". It
-    # generates no partitions and clones nothing, and an excluded repository is
-    # an operator's choice rather than an access failure, so it deliberately
-    # reads the workspace unfiltered.
     missing = sorted(
         owner
         for owner, fields in listings

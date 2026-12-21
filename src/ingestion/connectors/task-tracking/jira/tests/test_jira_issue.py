@@ -80,7 +80,6 @@ def test_full_record_read(http_mocker: HttpMocker) -> None:
     assert rec["status_id"] == 3
     assert rec["assignee_id"] == "acc-1"
     assert rec["labels_csv"] == "backend,urgent"
-    # The full fields payload rides along for dbt extraction.
     # tojson stamps literal-eval back into a dict; the destination re-serializes
     # per the declared string schema.
     assert rec["custom_fields_json"]["status"]["name"] == "In Progress"

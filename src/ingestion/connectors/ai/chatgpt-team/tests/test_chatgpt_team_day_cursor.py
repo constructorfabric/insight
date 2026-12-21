@@ -60,9 +60,9 @@ def _windows(stream_name: str, now: str, start_date: str | None) -> list[tuple[s
     "start_date",
     [
         None,  # the manifest default, today - 7
-        "2026-08-18",  # one day of window
-        "2026-08-17",  # two days — an even span
-        "2026-08-01",  # a long backfill
+        "2026-08-18",
+        "2026-08-17",
+        "2026-08-01",
     ],
 )
 def test_every_request_window_stays_inside_one_day(stream_name, now, start_date):

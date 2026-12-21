@@ -38,7 +38,6 @@ snapshot_element_wise AS (
 ),
 
 
--- ── the element-wise kinds, whose state accumulates ────────────────────────
 -- Elements are carried as one string per element so ids and displays cannot
 -- drift apart; they are split back into the parallel arrays at the end.
 --
@@ -50,11 +49,11 @@ snapshot_element_wise AS (
 -- ordered operations therefore become the SPANS of events over which it is
 -- present, and the state after event k is every element whose span covers k.
 --
--- Why per element and not the set arithmetic this replaced. The closed form
--- `(initial ∪ additions up to k) \ removals up to k` is wrong for an element
--- added, removed and ADDED AGAIN: it stays subtracted forever, because it is
--- in "every removal". Reading the element's LATEST operation is correct for
--- any cycle — which is what a sequential fold bought, without its cost.
+-- The closed form `(initial ∪ additions up to k) \ removals up to k` is wrong
+-- for an element added, removed and ADDED AGAIN: it stays subtracted forever,
+-- because it is in "every removal". Reading the element's LATEST operation is
+-- correct for any cycle — which is what a sequential fold bought, without its
+-- cost.
 --
 -- COST (§13): a running list costs O(n^2) in the number of operations on one
 -- (issue, field), either by replaying the list per row or by appending to an
@@ -105,7 +104,6 @@ element_wise_extent AS (
     GROUP BY insight_tenant_id, insight_source_id, issue_id, field_id
 ),
 
--- One row per (issue, field, element), carrying that element's own operations.
 element_wise_element AS (
     SELECT
         i.insight_tenant_id                                       AS insight_tenant_id,
@@ -255,13 +253,9 @@ element_wise_spans AS (
 -- The state after each event, as the elements whose span covers it, ordered by
 -- when each element ENTERED the list: elements present at creation first, then
 -- each addition in event order, and a re-added element at the back because its
--- new span starts later. That is the order a running list produced, and
--- `test_multi_elementwise` asserts it.
+-- new span starts later. `test_multi_elementwise` asserts it.
 --
--- WITHIN the creation-time group the order is by element id. A running list
--- left that group in the reverse order of its first operations — an artefact of
--- rewinding the snapshot rather than a property of the data — so this group is
--- where the two differ; membership is the same either way, and the class
+-- WITHIN the creation-time group the order is by element id. The class
 -- contract reads these arrays as a set.
 element_wise_states AS (
     SELECT
@@ -316,7 +310,6 @@ element_wise_initial AS (
     GROUP BY insight_tenant_id, insight_source_id, issue_id, field_id
 ),
 
--- One row per operation again, with the state that operation produced.
 -- `ops_seq` is its position in the pair's sequence, which is what the changelog
 -- rows use to pick the state after the last item of an entry.
 element_wise_state AS (

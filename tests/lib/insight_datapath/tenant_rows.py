@@ -61,9 +61,6 @@ def _tenant_tables(
     return found
 
 
-# ClickHouse
-
-
 def clickhouse_tenant_tables(cfg: InstanceConfig, catalogue: ts.Catalogue) -> list[TenantTable]:
     stored = {
         f"{database}.{name}"
@@ -134,9 +131,6 @@ def clickhouse_count(cfg: InstanceConfig, table: TenantTable, tenant: uuid.UUID)
         f"WHERE lower(toString(`{table.column}`)) = {ch.literal(str(tenant))}",
     )
     return int(rows[0][0])
-
-
-# MariaDB
 
 
 @dataclass(frozen=True)

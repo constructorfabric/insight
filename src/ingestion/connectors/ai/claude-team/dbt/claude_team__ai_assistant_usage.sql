@@ -65,7 +65,7 @@ member_days AS (
           )
     {% if is_incremental() %}
       -- INVARIANT: the boundary is the extraction time, not `day`, so days a
-      -- backfill or a failed transform left behind are still admitted (#4297).
+      -- backfill or a failed transform left behind are still admitted.
       AND _airbyte_extracted_at > {{ instance_incremental_watermark('collected_at', ['insight_tenant_id', 'insight_source_id'], ['insight_tenant_id', 'insight_source_id'], '3 DAY') }}
     {% endif %}
 

@@ -1,10 +1,3 @@
-# GitHub organization directory — identity inputs only.
-#
-# Single purpose: give identity-resolution a GitHub account roster so a person
-# who signs in through a GitHub-brokered IdP resolves to an Insight person.
-# It collects no repository, pull-request or commit data; that is the separate
-# `github` connector's job.
-#
 # API facts that shape this manifest:
 #   - The org member roster with profile fields is GraphQL-only in one call.
 #     REST needs GET /orgs/{org}/members (login only) plus GET /users/{login}
@@ -94,7 +87,6 @@ check:
     - org_members
 
 streams:
-  # ── org_members ──────────────────────────────────────────────────────
   # Full refresh: a roster is current state, and membersWithRole offers no
   # change filter. Removed members simply stop appearing.
   - type: DeclarativeStream

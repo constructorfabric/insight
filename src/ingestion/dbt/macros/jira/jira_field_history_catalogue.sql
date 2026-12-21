@@ -7,7 +7,7 @@
   comment, and a run whose catalogue differs rebuilds the whole table.
 
   The record travels with the table: a table that carries none — a fresh
-  install, a dropped table, the first run after this mechanism landed — is
+  install or a dropped table — is
   rebuilt in full. It also carries `processed_ms` — how far into bronze the
   last run whose replacement completed had read — and `epoch_ms`, the floor
   every row's `_version` takes (FIELD-HISTORY-IN-DBT.md §7).
@@ -129,8 +129,8 @@
     EARLIER shape of the model, keyed by an issue id bronze never had; this
     removes exactly those.
 
-    Emptying the table instead would be shorter and is what the first draft
-    did. It is worse where it matters: the expensive half of a rebuild is
+    Emptying the table instead would be shorter. It is worse where it matters:
+    the expensive half of a rebuild is
     deriving the new rows, and a run that dies there — the memory ceiling this
     whole design exists to stay under — would leave the journal empty until the
     next night. Nothing destructive happens here until the derivation has

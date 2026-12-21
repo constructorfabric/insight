@@ -266,7 +266,7 @@ pub(crate) fn intensity_sql(grain: Grain, series: Series, scoped: bool) -> Strin
     // `toString(DateTime64)` formats in the SERVER's timezone. The column is
     // timezone-less, the struct calls the result UTC and the chart appends a
     // `Z` to it, so a cluster running on anything but UTC would slide every
-    // bucket by its offset. The zone is named here rather than assumed.
+    // bucket by its offset.
     format!(
         "SELECT toString({bucket}, 'UTC') AS bucket, {key} AS `key`, count() AS `rows` \
          FROM {VIEW} \

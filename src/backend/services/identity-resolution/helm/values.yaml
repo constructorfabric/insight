@@ -48,7 +48,7 @@ existingSecret: ""
 # disables the extra ref.
 migrateEnvSecret: ""
 
-# Gateway-JWT verification (cf-gears-oidc-authn-plugin, NGINX_BFF R1). These
+# Gateway-JWT verification (cf-gears-oidc-authn-plugin). These
 # render into the plugin's `jwt.trusted_issuers` / `expected_audience` in the
 # ConfigMap (nested/list-shaped, so not env-injectable). The plugin resolves the
 # JWKS via OIDC discovery on the issuer over https ONLY.
@@ -90,7 +90,7 @@ visibilityPolicy: "org_chart"
 # `identityResolution.rosterSourceType`.
 rosterSourceType: ""
 
-# Scheduled persons-seed (#1690): a CronJob runs `identity-resolution seed`
+# Scheduled persons-seed: a CronJob runs `identity-resolution seed`
 # to rebuild the identity org projection from ClickHouse identity_inputs.
 # Requires tenant_default_id in the config Secret (the seed refuses to run
 # without it). Manual run:
