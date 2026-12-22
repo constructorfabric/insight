@@ -7,6 +7,7 @@ use super::{formula_of, must_score, pillar};
 const CLOSED: &str = "closed";
 const STALE: &str = "stale";
 const REOPEN: &str = "reopen";
+const REVIEWS: &str = "reviews";
 const DELIVERY: &str = "delivery";
 const QUALITY: &str = "quality";
 const TASK_METRICS: [&str; 3] = [CLOSED, STALE, REOPEN];
@@ -234,6 +235,60 @@ fn each_window_reads_its_own_source_rows() {
         .unwrap_or_else(|| panic!("the quality pillar is on {change:?}"));
     assert_eq!(quality.was, 0, "{change:?}");
     assert!(metric_of(late, STALE).applicable, "{late:?}");
+}
+
+fn formula_with_reviews() -> Formula {
+    formula_of(vec![pillar(
+        QUALITY,
+        100,
+        vec![
+            entry(REVIEWS, Better::More, 50, None),
+            entry(STALE, Better::Less, 50, None),
+        ],
+    )])
+}
+
+fn reviewers_with_task_data() -> Vec<InputPerson> {
+    vec![
+        person("first", &[(REVIEWS, 10.0), (STALE, 2.0)], &[]),
+        person("second", &[(REVIEWS, 20.0), (STALE, 1.0)], &[]),
+    ]
+}
+
+fn reviewers_with_no_task_data() -> Vec<InputPerson> {
+    vec![
+        person("first", &[(REVIEWS, 10.0)], &[STALE]),
+        person("second", &[(REVIEWS, 20.0)], &[STALE]),
+    ]
+}
+
+#[test]
+fn a_source_with_rows_in_one_window_only_moves_no_part_of_an_unchanged_score() {
+    let windows = [
+        (
+            "only now",
+            reviewers_with_task_data(),
+            reviewers_with_no_task_data(),
+        ),
+        (
+            "only earlier",
+            reviewers_with_no_task_data(),
+            reviewers_with_task_data(),
+        ),
+    ];
+
+    for (name, now, prior) in windows {
+        let report = run(&formula_with_reviews(), &now, &prior);
+
+        let change = row(&report, "second")
+            .change
+            .as_ref()
+            .unwrap_or_else(|| panic!("second has a change: {name}"));
+
+        assert_eq!((change.was, change.now), (75, 75), "{name}: {change:?}");
+        assert_eq!(change.from_this_person, Some(0), "{name}: {change:?}");
+        assert_eq!(change.from_peers, Some(0), "{name}: {change:?}");
+    }
 }
 
 #[test]

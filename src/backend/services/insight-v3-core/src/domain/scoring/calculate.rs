@@ -372,10 +372,7 @@ fn metric_row(
     let rule = rule_of(rules, &metric.id)?;
     let raw = reading(person, metric, rule);
     let scale = prepared.scales.get(&metric.id);
-    let applicable = match rule {
-        NoValue::Zero => raw.is_some(),
-        NoValue::NotApplicable => raw.is_some() && scale.is_some(),
-    };
+    let applicable = raw.is_some() && scale.is_some();
     let percentile = raw.filter(|_| applicable).map_or(0.0, |value| {
         percentile_of(rule, metric.better, value, scale, prepared.cohort)
     });
