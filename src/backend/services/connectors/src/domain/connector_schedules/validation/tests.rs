@@ -140,7 +140,7 @@ fn cron_errors_name_the_expression_and_the_cron_field() {
             panic!("should reject: {value}");
         };
         assert_eq!(problem.field, "crons[1]", "{value}");
-        for detail in ["expression 1", value, name, "outside"] {
+        for detail in ["Schedule 2", value, name, "outside"] {
             assert!(
                 problem.problem.contains(detail),
                 "{value}: missing {detail}: {problem}"
@@ -155,7 +155,7 @@ fn whitespace_normalized_duplicates_identify_both_expressions() {
         panic!("should reject duplicate");
     };
     assert_eq!(problem.field, "crons[1]");
-    for detail in ["expression 1", "duplicates crons[0]", "0 6 * * *"] {
+    for detail in ["Schedule 2", "same as schedule 1"] {
         assert!(
             problem.problem.contains(detail),
             "missing {detail}: {problem}"
@@ -170,10 +170,10 @@ fn unsupported_cron_rules_report_the_specific_problem() {
         ("0\r 3 * * *", "control characters"),
         ("0\0 3 * * *", "control characters"),
         ("0\u{7f} 3 * * *", "control characters"),
-        ("@daily", "@ descriptors are not supported"),
-        ("@every 1h", "@ descriptors are not supported"),
-        ("TZ=UTC 0 3 * * *", "TZ= and CRON_TZ="),
-        ("CRON_TZ=UTC 0 3 * * *", "TZ= and CRON_TZ="),
+        ("@daily", "names that start with @ are not supported"),
+        ("@every 1h", "names that start with @ are not supported"),
+        ("TZ=UTC 0 3 * * *", "because schedules use UTC"),
+        ("CRON_TZ=UTC 0 3 * * *", "because schedules use UTC"),
     ] {
         let Err(error) = Crons::parse(&[value.to_owned()]) else {
             panic!("should reject: {value:?}");

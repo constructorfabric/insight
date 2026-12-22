@@ -264,11 +264,11 @@ with the current `ETag`; 409 when the counter is exhausted) → write → apply 
 | 503 | the database is unavailable, a pool connection, slot or instance lock is busy, or a client-refused or successfully fenced unchanged patch restores the previous row |
 
 A client-refused save or an unknown patch fenced at the confirmed previous schedule restores the
-previous row and returns 503 with a not-changed detail and the reason. Pool exhaustion before any
-write, a busy instance or exhausted save slots return a not-changed, try-again response. Reset without
-its deployment annotation returns 409. If restoration fails, the 503 detail says the request is saved but not
-applied and the service logs the failure. A patch timeout says the cluster did not answer in time;
-a server error says the cluster returned an error.
+previous row and returns 503. The detail says that the schedule did not change, and the service
+logs the reason. Pool exhaustion before any
+write, a busy instance or exhausted save slots return a response that says to try again. Reset without
+its deployment annotation returns 409. If restoration fails, the 503 detail says that the schedule is
+saved but not in use yet, and the service logs the failure. The detail names no cluster error.
 An accepted or unknown patch whose verification cannot be read keeps the saved request and returns
 200 with `status: null` and `read_error` (Unavailable). A readable job running a different schedule
 keeps the request as Waiting for reconcile unless a successful fence establishes that the previous schedule remains in effect. The editor

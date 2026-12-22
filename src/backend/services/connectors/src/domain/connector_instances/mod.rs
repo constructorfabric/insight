@@ -37,17 +37,17 @@ const OPERATOR_ONLY: &str = "Only an operator can add this connector.";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("The connector instance was not found.")]
+    #[error("The connector was not found.")]
     NotFound,
     #[error("The request has fields with problems.")]
     Invalid(Vec<Violation>),
     #[error(transparent)]
     Conflict(#[from] Conflict),
-    #[error("The connector instance changed after it was read. Reload it and try again.")]
+    #[error("The connector changed. Reload the page and try again.")]
     Stale,
-    #[error("Connector management is not available on this install.")]
+    #[error("Connectors cannot be managed here. Ask your operator.")]
     Unavailable,
-    #[error("Every status read slot is in use.")]
+    #[error("Insight is busy. Try again.")]
     Busy,
     #[error(transparent)]
     Store(StoreError),
@@ -61,13 +61,11 @@ pub(crate) enum Error {
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 pub(crate) enum Conflict {
-    #[error("Another connector instance of this tenant uses this source id.")]
+    #[error("Another connector already uses this ID. Enter a different name.")]
     SourceIdInUse,
-    #[error("The tenant has the largest number of connector instances it can have.")]
+    #[error("You cannot add more connectors. Remove one first.")]
     Limit,
-    #[error(
-        "An operator manages this connector instance. Only an operator can change or delete it."
-    )]
+    #[error("Your operator manages this connector. Only your operator can change or remove it.")]
     ReadOnly,
 }
 

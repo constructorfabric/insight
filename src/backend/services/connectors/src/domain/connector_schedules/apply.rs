@@ -7,6 +7,8 @@ use super::{Error, Instance, Resources, Tenant, repository, workflow};
 use crate::infra::cluster::Cluster;
 
 const UNREADABLE: &str = "the CronWorkflow could not be read back";
+pub(crate) const LIVE_UNREADABLE: &str = "The schedule in use cannot be read now.";
+const RESOURCES_UNREADABLE: &str = "The resource settings in use cannot be read now.";
 const MISMATCH: &str = "the sync job runs a different schedule";
 
 #[derive(Debug, Default)]
@@ -36,7 +38,10 @@ pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation,
         .as_ref()
         .err()
         .or_else(|| resource_defaults.as_ref().err())
-        .map(ToString::to_string);
+        .map(|error| {
+            tracing::warn!(%error, "Resource settings read of the sync job failed.");
+            RESOURCES_UNREADABLE.to_owned()
+        });
     Ok(Observation {
         live: object.map(workflow::live).transpose()?,
         inherited: object.and_then(workflow::inherited),
@@ -148,9 +153,12 @@ pub(super) async fn observe(
     instance: &Instance,
 ) -> Result<Observation, Error> {
     let result = async { observation(read(cluster, tenant, instance).await?.as_ref()) }.await;
-    Ok(result.unwrap_or_else(|error: Error| Observation {
-        read_error: Some(format!("the sync job cannot be read: {error}")),
-        ..Observation::default()
+    Ok(result.unwrap_or_else(|error: Error| {
+        tracing::warn!(%error, "Sync job read failed.");
+        Observation {
+            read_error: Some(LIVE_UNREADABLE.to_owned()),
+            ..Observation::default()
+        }
     }))
 }
 
@@ -504,13 +512,13 @@ async fn attempt_once(
 }
 
 fn unreadable(message: &str) -> (Observation, Option<String>) {
-    let message = format!("the sync job cannot be read: {message}");
+    tracing::warn!(error = message, "Sync job read failed.");
     (
         Observation {
-            read_error: Some(message.clone()),
+            read_error: Some(LIVE_UNREADABLE.to_owned()),
             ..Observation::default()
         },
-        Some(message),
+        Some(format!("the sync job cannot be read: {message}")),
     )
 }
 

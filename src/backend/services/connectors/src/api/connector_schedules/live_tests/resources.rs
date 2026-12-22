@@ -77,7 +77,7 @@ async fn refusing_resource_settings_restores_the_row_and_keeps_the_live_schedule
     assert!(
         body(refused).await?["detail"]
             .as_str()
-            .is_some_and(|v| v.contains("resources were not changed"))
+            .is_some_and(|v| v.contains("resource settings did not change"))
     );
     let after = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
