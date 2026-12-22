@@ -4,6 +4,12 @@ use super::*;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+const TENANT: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00a1);
+
+fn tenant() -> Tenant {
+    Tenant::new(TENANT).unwrap_or_else(|| panic!("the fixture tenant is not nil"))
+}
+
 fn tables(mock: &Mock) -> DatasetTables {
     DatasetTables::new(insight_clickhouse::Client::new(
         insight_clickhouse::Config::new(mock.url(), "insight_datasets"),
@@ -34,6 +40,40 @@ async fn a_table_of_the_ingest_shape_is_one_this_service_could_have_made() -> R 
     assert_eq!(tables(&mock).shape_of("ds_commits_1").await?, Shape::Ingest);
 
     Ok(())
+}
+
+#[tokio::test]
+async fn a_table_sorted_without_the_tenant_is_one_this_service_made_before_tenants() -> R {
+    let mock = Mock::new();
+    mock.add(handlers::provide(vec![ShapeRow {
+        sorting_key: LEGACY_SORTING_KEY.to_owned(),
+    }]));
+
+    assert_eq!(tables(&mock).shape_of("ds_commits_1").await?, Shape::Legacy);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_held_by_a_table_without_the_tenant_is_refused_until_the_migration_heals_it() {
+    let mock = Mock::new();
+    plain_database(&mock);
+    mock.add(handlers::provide(vec![ShapeRow {
+        sorting_key: LEGACY_SORTING_KEY.to_owned(),
+    }]));
+
+    let refused = tables(&mock).provision("ds_commits_1").await;
+
+    assert!(
+        matches!(&refused, Err(DatasetTableError::Unhealed(named)) if named == "ds_commits_1"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn the_nil_uuid_is_no_tenant() {
+    assert!(Tenant::new(Uuid::nil()).is_none());
+    assert_eq!(Tenant::new(TENANT).map(Tenant::uuid), Some(TENANT));
 }
 
 #[tokio::test]
@@ -80,9 +120,10 @@ async fn provisioning_makes_a_table_of_the_ingest_shape() -> R {
     assert!(ddl.contains("CREATE TABLE IF NOT EXISTS"), "{ddl}");
     assert!(ddl.contains("ds_commits_1"), "{ddl}");
     assert!(
-        ddl.contains("ORDER BY (table_name, received_at, id)"),
+        ddl.contains("ORDER BY (insight_tenant_id, table_name, received_at, id)"),
         "{ddl}"
     );
+    assert!(ddl.contains("insight_tenant_id UUID"), "{ddl}");
 
     Ok(())
 }
@@ -273,9 +314,11 @@ async fn record_inserts_and_preview_reads_carry_no_quorum_pair() -> R {
         order: "received_at DESC",
     };
 
-    tables.insert("ds_commits_1", "commits", "{}").await?;
-    tables.page("ds_commits_1", page).await?;
-    tables.count("ds_commits_1").await?;
+    tables
+        .insert("ds_commits_1", tenant(), "commits", "{}")
+        .await?;
+    tables.page("ds_commits_1", tenant(), page).await?;
+    tables.count("ds_commits_1", tenant()).await?;
 
     let received = capture.received();
     assert_eq!(received.len(), 3, "{received:?}");

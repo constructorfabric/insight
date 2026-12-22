@@ -868,6 +868,67 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
 }
 
 #[test]
+fn a_service_credential_without_the_install_tenant_is_refused() {
+    let mut keyed = valid_config();
+    keyed.service_token_endpoint =
+        "http://authenticator.example.test:8093/internal/token".to_owned();
+    keyed.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
+
+    assert!(matches!(
+        keyed.validate(),
+        Err(ConfigError::IncompleteServiceCredential)
+    ));
+}
+
+#[test]
+fn the_install_tenant_is_kept_without_a_service_credential() {
+    let tenant = "00000000-0000-4000-8000-000000000001";
+    let mut alone = valid_config();
+    alone.tenant_id = tenant.to_owned();
+    let Ok(validated) = alone.validate() else {
+        panic!("an install tenant alone validates");
+    };
+    assert!(validated.service_credential().is_none());
+
+    let mut stores = valid_config();
+    stores.tenant_id = tenant.to_owned();
+    let Ok(store) = stores.validate_stores() else {
+        panic!("the stores validate with an install tenant");
+    };
+    assert_eq!(
+        store.install_tenant().map(|id| id.to_string()),
+        Some(tenant.to_owned())
+    );
+}
+
+#[test]
+fn an_empty_tenant_id_means_no_install_tenant() {
+    let Ok(store) = valid_config().validate_stores() else {
+        panic!("the stores validate without an install tenant");
+    };
+    assert!(store.install_tenant().is_none());
+}
+
+#[test]
+fn a_tenant_id_that_is_not_a_usable_uuid_is_refused() {
+    for tenant in ["not-a-uuid", "00000000-0000-0000-0000-000000000000", " "] {
+        let mut config = valid_config();
+        config.tenant_id = tenant.to_owned();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::InstallTenant)),
+            "should refuse: {tenant:?}"
+        );
+
+        let mut stores = valid_config();
+        stores.tenant_id = tenant.to_owned();
+        assert!(
+            matches!(stores.validate_stores(), Err(ConfigError::InstallTenant)),
+            "the stores should refuse: {tenant:?}"
+        );
+    }
+}
+
+#[test]
 fn the_nightly_job_defaults_to_03_00_utc() {
     let validated = valid_config()
         .validate()

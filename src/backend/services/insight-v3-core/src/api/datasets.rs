@@ -22,6 +22,7 @@ use crate::domain::kinds::dataset::state::DatasetState;
 use crate::domain::tags::TagError;
 use crate::domain::violation::Violation;
 use crate::store::dataset_tables::Record;
+use crate::store::dataset_tables::Tenant;
 
 #[resource_error("gts.cf.insight.insight_v3_core.datasets.v1~")]
 struct DatasetApiError;
@@ -421,10 +422,12 @@ async fn dataset_records(
 ) -> Result<Response, CanonicalError> {
     admin_only(&state, &auth).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
+    let tenant = Tenant::new(auth.context().subject_tenant_id()).ok_or_else(not_admin)?;
 
     let preview = state
         .dataset_records()
         .page(
+            tenant,
             &name,
             &crate::domain::dataset_records::Look {
                 limit: look.limit,

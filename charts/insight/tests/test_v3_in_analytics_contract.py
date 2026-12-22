@@ -340,3 +340,19 @@ def test_the_gitops_composer_reads_the_v3_settings_the_chart_reads(
     config = secrets["v3-config-selected"]
     assert config["APP__gears__insight_v3_core__config__service_private_key_path"] == "/keys/insight-v3.key.pem"
     assert config["APP__gears__insight_v3_core__config__tenant_id"] == tenant["tenantId"]
+
+
+@pytest.mark.skipif(shutil.which("yq") is None, reason="compose-app-secrets.sh needs yq")
+def test_the_gitops_composer_gives_the_install_tenant_without_a_service_key(tmp_path: Path) -> None:
+    tenant = yaml.safe_load(TENANT_FIXTURE.read_text())["tenants"][0]
+    values = {
+        **GITOPS_VALUES,
+        "tenants": [tenant],
+        "global": {"insightV3Core": {"deploy": True}},
+        "insightV3Core": {"existingSecret": "v3-config", "serviceKey": {"secret": ""}},
+    }
+
+    config = compose_secrets(values, tmp_path)["v3-config"]
+
+    assert "APP__gears__insight_v3_core__config__service_private_key_path" not in config
+    assert config["APP__gears__insight_v3_core__config__tenant_id"] == tenant["tenantId"]

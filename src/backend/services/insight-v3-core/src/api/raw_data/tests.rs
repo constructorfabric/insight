@@ -23,8 +23,20 @@ use crate::domain::datasets::Datasets as _;
 use crate::domain::query::metric_query::MetricRunner;
 use crate::store::definitions::memory::MemoryDefinitions;
 
+const COLLECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn collected(
+    recording: handlers::RecordControl<CapturedRawDataRow>,
+) -> Vec<CapturedRawDataRow> {
+    tokio::time::timeout(COLLECT_TIMEOUT, recording.collect())
+        .await
+        .unwrap_or_else(|_| panic!("the ClickHouse mock got no insert in {COLLECT_TIMEOUT:?}"))
+}
+
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct CapturedRawDataRow {
+    #[serde(with = "clickhouse::serde::uuid")]
+    insight_tenant_id: Uuid,
     #[serde(with = "clickhouse::serde::uuid")]
     id: Uuid,
     table_name: String,
@@ -175,14 +187,93 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
         .oneshot(with_bearer(post(Body::from(body))))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
-    let rows: Vec<CapturedRawDataRow> = recording.collect().await;
+    let rows = collected(recording).await;
 
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(rows.len(), 1);
     assert_ne!(rows[0].id, Uuid::nil());
+    assert_eq!(
+        rows[0].insight_tenant_id,
+        crate::api::Authenticated::TEST_TENANT
+    );
     assert_eq!(rows[0].table_name, "synthetic_events");
     assert_eq!(rows[0].raw_data, r#"[1,{"nested":true}]"#);
     assert!(rows[0].received_at <= Utc::now());
+}
+
+fn of_tenant(tenant: Uuid) -> SecurityContext {
+    SecurityContext::builder()
+        .subject_id(crate::api::TEST_SUBJECT)
+        .subject_type("user")
+        .subject_tenant_id(tenant)
+        .build()
+        .unwrap_or_else(|error| panic!("the test context builds: {error}"))
+}
+
+#[tokio::test]
+async fn a_record_carries_the_tenant_of_the_token_and_never_one_from_the_body() {
+    let tenants = [
+        Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00a1),
+        Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00b2),
+    ];
+    let body = json!({
+        "dataset": "synthetic_events",
+        "raw_data": { "insight_tenant_id": tenants[1].to_string() },
+    })
+    .to_string();
+
+    for tenant in tenants {
+        let mock = Mock::new();
+        let recording = mock.add(handlers::record::<CapturedRawDataRow>());
+
+        let response = app(&mock)
+            .await
+            .oneshot(with_context(
+                post(Body::from(body.clone())),
+                of_tenant(tenant),
+            ))
+            .await
+            .unwrap_or_else(|error| panic!("router must respond: {error}"));
+        let rows = collected(recording).await;
+
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{tenant}");
+        let [row] = rows.as_slice() else {
+            panic!("one row for {tenant}, got {rows:?}");
+        };
+        assert_eq!(row.insight_tenant_id, tenant, "the row of {tenant}");
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_names_a_tenant_is_refused_and_stores_nothing() {
+    let mock = Mock::new();
+    let body = json!({
+        "dataset": "synthetic_events",
+        "raw_data": {},
+        "insight_tenant_id": Uuid::from_u128(0x00b2).to_string(),
+    })
+    .to_string();
+
+    let response = app(&mock)
+        .await
+        .oneshot(with_bearer(post(Body::from(body))))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_token_that_names_no_tenant_stores_nothing() {
+    let mock = Mock::new();
+
+    let response = app(&mock)
+        .await
+        .oneshot(with_context(post(record_body()), of_tenant(Uuid::nil())))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -195,7 +286,7 @@ async fn the_bearer_of_an_administrator_stores_a_record() {
         .oneshot(with_bearer(post(record_body())))
         .await
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
-    let rows: Vec<CapturedRawDataRow> = recording.collect().await;
+    let rows = collected(recording).await;
 
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(rows.len(), 1, "the administrator's record should be stored");
