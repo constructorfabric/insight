@@ -3,7 +3,7 @@ title: "Allure TestOps"
 type: nocode
 # The `allure_url` pattern escapes the slash in its character class, so
 # a browser form can compile it.
-version: "3.2.1"
+version: "3.2.2"
 schedule: "0 4 * * *"
 workflow: sync
 dbt_select: "tag:allure+"

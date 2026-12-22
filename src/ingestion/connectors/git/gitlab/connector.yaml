@@ -3055,44 +3055,33 @@ spec:
         order: 1
       gitlab_url:
         type: string
-        description: >-
-          Base URL of the GitLab instance, e.g. https://gitlab.com or
-          https://gitlab.example.com. The connector appends /api/v4 and
-          /api/graphql itself.
         title: GitLab URL
+        description: For example, https://gitlab.example.com.
         format: uri
         order: 2
       gitlab_token:
         type: string
+        title: Access token
         description: >-
-          Personal, group or project access token with the `read_api` scope
-          (the API) and `read_repository` (the clone the proxy performs on its
-          behalf). Group and project tokens see only their own scope; the
-          instance-wide and users listings need a personal token, and `email`
-          on users needs an administrator's. The same token is forwarded to
-          the proxy for the clone and never stored there.
-        title: GitLab Token
+          A personal, group or project access token with the permissions read_api and
+          read_repository. Only the personal token of an administrator can read user emails.
         airbyte_secret: true
         order: 3
       gitlab_groups:
         type: array
         items:
           type: string
-        description: >-
-          Full paths of groups to sync (e.g. acme or acme/platform); every
-          project in the group and its subgroups is included. Leave empty
-          together with gitlab_projects to sync every project the token can
-          see — not available on gitlab.com.
         title: Groups
+        description: >-
+          The path in the GitLab address, for example acme/platform. Leave groups and projects
+          empty to load every project the token can see, except on gitlab.com.
         order: 4
       gitlab_projects:
         type: array
         items:
           type: string
-        description: >-
-          Full paths of individual projects to sync (e.g. acme/tools/cli), for
-          projects outside the configured groups.
         title: Projects
+        description: Projects outside these groups, for example acme/tools/cli.
         order: 5
       gitlab_include_forks:
         # A string, not a boolean: a Secret's values reach the source config as
@@ -3100,32 +3089,25 @@ spec:
         type: string
         pattern: "^(true|false)$"
         default: "false"
-        description: >-
-          Sync forked projects. Off by default: a fork's history is its
-          upstream's, and counting it doubles the upstream's commits.
         title: Include forks
+        description: Enter true to load forked projects too.
         order: 6
       gitlab_exclude_projects:
         type: array
         items:
           type: string
+        title: Excluded projects
         description: >-
-          Regular expressions matched against a project's full path
-          (e.g. ^acme/sandbox/ or -archive$); a matching project is skipped.
-          Archived projects are always skipped.
-        title: Exclude projects
+          Projects whose path matches one of these regular expressions, for example
+          ^acme/sandbox/.
         order: 7
       gitlab_instance_users:
         type: string
         pattern: "^(true|false)$"
         default: "true"
+        title: Load all users
         description: >-
-          Sync the instance user directory (/users) for identity resolution.
-          A token that may not read it leaves the directory empty without
-          failing the sync; e-mail addresses are returned only to
-          administrators. Must be "false" on gitlab.com, where the directory
-          is every account on the platform.
-        title: Sync instance users
+          Enter true to load every user of your GitLab server. On gitlab.com, enter false.
         order: 8
       git_proxy_url:
         type: string
@@ -3146,33 +3128,21 @@ spec:
         order: 10
       gitlab_start_date:
         type: string
-        description: >-
-          Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds
-          the first-sync cost, so choosing it is a deployment decision.
-        title: Start Date
+        title: Start date
+        description: Insight loads data from this day on.
         format: date
         order: 11
       gitlab_concurrency:
         type: string
         pattern: "^[1-9][0-9]*$"
         default: "8"
-        description: >-
-          Worker threads the sync may use against the GitLab API. Self-hosted
-          instances without a request limit can raise it; the ceiling is 32.
-          The clone-backed streams are additionally paced by the
-          git-cli-proxy's own clone and page-serve caps, so raising this alone
-          does not speed them up.
-        title: Concurrency
+        title: Parallel requests
+        description: Raise it, up to 32, if your GitLab server has no request limit.
         order: 12
       gitlab_commit_email_hostname:
         type: string
-        description: >-
-          Host of the instance's private commit addresses,
-          `{id}-{username}@<host>`, when the administrator changed it from
-          the default `users.noreply.<GitLab host>`. A commit authored under
-          that form names its account outright; the same form on any other
-          host names an account elsewhere and is left unmatched.
-        title: Commit e-mail hostname
+        title: Commit email domain
+        description: Only if your administrator changed the domain of private commit emails.
         order: 13
     # On gitlab.com the instance-wide listing is every public project on the
     # platform and the user directory every account on it; the spec refuses

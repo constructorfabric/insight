@@ -1165,24 +1165,25 @@ spec:
         order: 1
       zoom_account_id:
         type: string
-        description: Zoom Server-to-Server OAuth account ID.
-        title: Zoom Account ID
+        title: Account ID
         order: 2
       zoom_client_id:
         type: string
-        description: Zoom Server-to-Server OAuth client ID.
-        title: Zoom Client ID
+        title: Client ID
+        description: >-
+          From a Server-to-Server OAuth app with the permissions dashboard:read:chat:admin,
+          dashboard:read:list_meetings:admin, dashboard:read:list_meeting_participants:admin,
+          user:read:list_users:admin and report:read:user:admin.
         order: 3
       zoom_client_secret:
         type: string
-        description: Zoom Server-to-Server OAuth client secret.
-        title: Zoom Client Secret
+        title: Client secret
         airbyte_secret: true
         order: 4
       page_size:
         type: integer
-        description: Requested page size for paginated Zoom endpoints.
-        title: Page Size
+        title: Page size
+        description: Records in one request.
         default: 100
         minimum: 1
         maximum: 300

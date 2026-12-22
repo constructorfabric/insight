@@ -26,23 +26,23 @@
       },
       "hubspot_access_token": {
         "type": "string",
-        "title": "Private App Access Token",
-        "description": "HubSpot Private App access token. Create under Settings → Integrations → Private Apps. Token must have CRM + properties read scopes for every enabled stream.",
+        "title": "Access token",
+        "description": "Create a private app in HubSpot under Settings > Integrations > Private Apps. Give it read permission for CRM objects, CRM schemas and tickets.",
         "airbyte_secret": true,
         "order": 2
       },
       "hubspot_start_date": {
         "type": "string",
-        "title": "Start Date",
-        "description": "UTC start (YYYY-MM-DD) for the initial incremental sync. Records with updatedAt older than this are skipped on first run. Leave blank to fall back to 2 years before now.",
+        "title": "Start date",
+        "description": "Insight loads data from this day on.",
         "format": "date",
         "examples": ["2024-01-01"],
         "order": 3
       },
       "hubspot_property_selection": {
         "type": "string",
-        "title": "Property Selection",
-        "description": "JSON object keyed by CRM object type. Each value has 'collect' and 'ignore' lists of property names. The connector requests its curated properties plus 'collect', and never a money property. A property in neither list is reported as unreviewed. The reconciler injects this value from the connector settings ConfigMap.",
+        "title": "Property selection",
+        "description": "Your operator sets this value.",
         "examples": ["{\"deals\": {\"collect\": [\"deal_type\"], \"ignore\": [\"internal_notes\"]}}"],
         "order": 4
       }

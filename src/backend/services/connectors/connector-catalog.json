@@ -7,7 +7,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Hostname or IP of a domain controller / LDAP endpoint (no scheme, no port). E.g. 'dc1.corp.example.com'.",
+          "description": "Its host name or IP address, for example dc1.corp.example.com.",
           "format": null,
           "items": null,
           "key": "ad_server_host",
@@ -16,13 +16,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Domain Controller Host",
+          "title": "Domain controller",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "LDAP port. Defaults to 636 when TLS is enabled, 389 otherwise.",
+          "description": "Empty means 636 with TLS and 389 without.",
           "format": null,
           "items": null,
           "key": "ad_port",
@@ -31,13 +31,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "LDAP Port",
+          "title": "Port",
           "type": "integer"
         },
         {
           "credential_route": true,
           "default": true,
-          "description": "Connect over LDAPS/TLS. Strongly recommended — a plaintext bind sends ad_bind_password in the clear.",
+          "description": "Without TLS, the password travels unencrypted.",
           "format": null,
           "items": null,
           "key": "ad_use_ssl",
@@ -46,13 +46,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Use LDAPS (TLS)",
+          "title": "Use TLS",
           "type": "boolean"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Service-account bind identity. Accepts a full DN ('CN=svc-insight,OU=Service,DC=corp,DC=example,DC=com') or a UPN ('svc-insight@corp.example.com'). Use a read-only account.",
+          "description": "A read-only account, for example svc-insight@corp.example.com.",
           "format": null,
           "items": null,
           "key": "ad_bind_dn",
@@ -61,13 +61,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Bind DN",
+          "title": "Bind account",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Password for the bind account.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "ad_bind_password",
@@ -76,13 +76,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Bind Password",
+          "title": "Bind password",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Base DN to search for users (e.g. 'DC=corp,DC=example,DC=com' or a narrower 'OU=Employees,DC=corp,DC=example,DC=com').",
+          "description": "Where to look for people, for example DC=corp,DC=example,DC=com.",
           "format": null,
           "items": null,
           "key": "ad_search_base",
@@ -91,13 +91,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Search Base DN",
+          "title": "Search base",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "(&(objectClass=user)(objectCategory=person)(!(sAMAccountName=krbtgt)))",
-          "description": "LDAP filter selecting user objects. Default targets enabled and disabled person accounts but excludes computers, contacts, and krbtgt.",
+          "description": "The LDAP filter that selects the people to load.",
           "format": null,
           "items": null,
           "key": "ad_user_filter",
@@ -106,13 +106,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "User LDAP Filter",
+          "title": "User filter",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": 500,
-          "description": "LDAP paged-results page size. AD's default MaxPageSize policy is 1000; 500 is safe.",
+          "description": "Records in one request.",
           "format": null,
           "items": null,
           "key": "ad_page_size",
@@ -122,7 +122,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Paged-Search Page Size",
+          "title": "Page size",
           "type": "integer"
         }
       ],
@@ -141,7 +141,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "HTTPS base URL of the Allure TestOps instance without a trailing slash, e.g. https://allure.example.com.",
+          "description": "For example, https://allure.example.com.",
           "format": null,
           "items": null,
           "key": "allure_url",
@@ -156,7 +156,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Allure TestOps API token, sent on every request as the header Authorization \"Api-Token <token>\".",
+          "description": "Create it in your Allure TestOps profile under API tokens.",
           "format": null,
           "items": null,
           "key": "allure_api_token",
@@ -165,13 +165,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Allure TestOps API Token",
+          "title": "API token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Optional. Numeric ids of the Allure TestOps projects to sync. Empty or unset syncs every project the token can see, including projects created later.",
+          "description": "Leave it empty to load every project the token can see.",
           "format": null,
           "items": "integer",
           "key": "allure_project_ids",
@@ -186,7 +186,7 @@
         {
           "credential_route": false,
           "default": "100",
-          "description": "Page size requested from every paginated Allure TestOps endpoint, 1 to 1000.",
+          "description": "Records in one request.",
           "format": null,
           "items": null,
           "key": "allure_page_size",
@@ -195,13 +195,13 @@
           "pattern": "^([1-9]|[1-9][0-9]{1,2}|1000)$",
           "required": false,
           "secret": false,
-          "title": "Page Size",
+          "title": "Page size",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Earliest lastModifiedDate (UTC, YYYY-MM-DD) the first sync of launches and test results reads from. Empty means 90 days back. Test cases are always read in full.",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "allure_start_date",
@@ -210,7 +210,7 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "required": false,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         }
       ],
@@ -229,7 +229,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "BambooHR API key for authentication. Found in BambooHR > Account > API Keys.",
+          "description": "Create it in BambooHR under Account > API Keys.",
           "format": null,
           "items": null,
           "key": "bamboohr_api_key",
@@ -239,13 +239,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "BambooHR API Key",
+          "title": "API key",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Your BambooHR subdomain (e.g., 'acme' from acme.bamboohr.com). The bare subdomain only — not a full hostname or URL.",
+          "description": "For example, acme in acme.bamboohr.com.",
           "format": null,
           "items": null,
           "key": "bamboohr_domain",
@@ -255,13 +255,13 @@
           "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$",
           "required": true,
           "secret": false,
-          "title": "BambooHR Domain",
+          "title": "Subdomain",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Start date for leave requests and Who's Out history (ISO format YYYY-MM-DD). Defaults to 2020-01-01 if not set.",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "bamboohr_start_date",
@@ -270,7 +270,7 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "required": false,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         }
       ],
@@ -289,7 +289,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Atlassian account email/username. Set it for personal API tokens (HTTP Basic username:token, both against the API and the clone the proxy performs). Leave empty for workspace, project and repository access tokens, which authenticate as Bearer.",
+          "description": "Only for an API token: the Atlassian account that owns it.",
           "format": null,
           "items": null,
           "key": "bitbucket_username",
@@ -298,13 +298,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Username / Email (personal API tokens only)",
+          "title": "Email",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "An Atlassian API token (`read:repository:bitbucket` and `read:pullrequest:bitbucket`) or a workspace / project / repository access token (`repository` and `pullrequest`). Neither read implies the other: granted only the repository one, the connector lists repositories while every pull-request call is refused and skipped. Forwarded to the proxy per request for the clone and never stored there.",
+          "description": "An API token needs the permissions read:repository:bitbucket and read:pullrequest:bitbucket. A workspace, project or repository access token needs repository and pullrequest.",
           "format": null,
           "items": null,
           "key": "bitbucket_token",
@@ -313,13 +313,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "API Token or Access Token",
+          "title": "API or access token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Workspace slugs to sync.",
+          "description": "The name in the Bitbucket address, for example acme.",
           "format": null,
           "items": "string",
           "key": "bitbucket_workspaces",
@@ -334,7 +334,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds the first-sync cost, so choosing it is a deployment decision. Nothing older than this is fetched by any stream.",
+          "description": "Insight loads data from this day on.",
           "format": "date",
           "items": null,
           "key": "bitbucket_start_date",
@@ -343,13 +343,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "https://api.bitbucket.org/2.0",
-          "description": "Bitbucket API base URL.",
+          "description": "Keep the default for Bitbucket Cloud.",
           "format": null,
           "items": null,
           "key": "bitbucket_api_base_url",
@@ -358,13 +358,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "API Base URL",
+          "title": "API URL",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "1000",
-          "description": "Requests per hour the connector may spend against the Bitbucket API, paced so the vendor never has to refuse one. The default is the documented floor for repository data; Bitbucket grants more to some endpoints and plans, and raising this to what the token actually has shortens a sync. Calls to the git-cli-proxy are not counted.",
+          "description": "Raise it if your Bitbucket plan allows more.",
           "format": null,
           "items": null,
           "key": "bitbucket_api_calls_per_hour",
@@ -373,13 +373,13 @@
           "pattern": "^[1-9][0-9]*$",
           "required": false,
           "secret": false,
-          "title": "API Calls Per Hour",
+          "title": "API requests per hour",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": [],
-          "description": "Regular expressions matched against a repository's slug; a repository matching any of them is never listed, cloned or walked. A workspace can carry thousands of mirrors whose updated_on moves without anyone committing, and the vendor exposes nothing that separates them — no archived flag, and they are not forks — so their name is the only signal. Matched with `search`, so anchor with `$` to mean \"ends with\". Empty collects everything.",
+          "description": "Repositories whose name matches one of these regular expressions, for example -archive$.",
           "format": null,
           "items": "string",
           "key": "bitbucket_exclude_repositories",
@@ -388,7 +388,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Exclude Repositories Matching",
+          "title": "Excluded repositories",
           "type": "array"
         }
       ],
@@ -407,7 +407,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "ChatGPT workspace account UUID — used by `/accounts/{account_id}/*`\nendpoints. Find it via the logged-in browser at\n`https://chatgpt.com/api/auth/session` or in DevTools.\n",
+          "description": "Sign in to ChatGPT and open chatgpt.com/api/auth/session to find it.",
           "format": null,
           "items": null,
           "key": "chatgpt_account_id",
@@ -416,13 +416,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "ChatGPT Account ID",
+          "title": "Account ID",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": "",
-          "description": "ChatGPT organization UUID (e.g. `org-...`) — used ONLY by the\nsubscription streams (`/subscriptions/{org_id}/*`). Optional:\nleave blank if the operator account lacks billing visibility\n(e.g. an `analytics-viewer` role) — the subscription streams are\nthen skipped and the seat/chat/Codex streams still run.\n",
+          "description": "It is on the same page as the account ID. Leave it empty to skip subscription costs.",
           "format": null,
           "items": null,
           "key": "chatgpt_org_id",
@@ -431,13 +431,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "ChatGPT Organization ID",
+          "title": "Organization ID",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Base URL of the chatgpt-team-proxy. The customer deploys and hosts this proxy, and Insight reaches it over the network. There is no default.",
+          "description": "The person who runs your ChatGPT proxy has this address.",
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -452,7 +452,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Shared bearer token used by Insight to authenticate to the\ncustomer-hosted proxy. Sent as `Authorization: Bearer <token>`\non every request. Matches the proxy's PROXY_AUTH_TOKEN env var.\n",
+          "description": "The person who runs your ChatGPT proxy has this token.",
           "format": null,
           "items": null,
           "key": "proxy_auth_token",
@@ -461,13 +461,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Proxy Auth Token",
+          "title": "Proxy token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "",
-          "description": "Earliest date (YYYY-MM-DD) the per-day ANALYTICS streams backfill\nfrom: chat_activity, codex_user_daily and codex_user_daily_org.\nDefault: 7 days ago. There is no floor — how far back it reaches is\nwhatever history the workspace still holds.\n\nIt does NOT reach the subscription streams. Those ask for a fixed\nrolling 30-day window ending today, whatever this is set to, so\nmoving it back does not load historical billing periods. Historical\nsubscription backfill is not supported and has not been confirmed\nagainst a live workspace.\n\nThe seat roster and account settings are full snapshots and have no\nwindow at all.\n",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
@@ -476,7 +476,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Start Date (daily analytics streams only)",
+          "title": "Start date",
           "type": "string"
         }
       ],
@@ -495,7 +495,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Enterprise Analytics API key with read:analytics scope. Created at claude.ai/analytics/api-keys by an organization Primary Owner.",
+          "description": "A Primary Owner creates it at claude.ai/analytics/api-keys with the permission read:analytics.",
           "format": null,
           "items": null,
           "key": "analytics_api_key",
@@ -504,13 +504,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Analytics API Key",
+          "title": "Analytics API key",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Optional earliest date to collect from (YYYY-MM-DD). Defaults to 14 days ago. Values earlier than 2026-01-01 are silently clamped to that floor (the API rejects pre-2026 dates).",
+          "description": "Insight loads data from this day on.",
           "format": "date",
           "items": null,
           "key": "start_date",
@@ -519,7 +519,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         }
       ],
@@ -538,7 +538,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "UUID of the claude.ai organisation to read from. Find it via\nDevTools console on claude.ai: `fetch('/api/organizations').then(r=>r.json()).then(console.table)`.\n",
+          "description": "The ID of your Claude organization, not its name.",
           "format": null,
           "items": null,
           "key": "claude_org_id",
@@ -547,13 +547,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Claude.ai Organisation UUID",
+          "title": "Organization ID",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Base URL of the claude-team-proxy. The customer deploys and hosts this proxy, and Insight reaches it over the network. There is no default.",
+          "description": "The person who runs your Claude proxy has this address.",
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -568,7 +568,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Shared bearer token used by Insight to authenticate to the\ncustomer-hosted proxy. Sent as `Authorization: Bearer <token>`\non every request. Matches the proxy's PROXY_AUTH_TOKEN env var.\n",
+          "description": "The person who runs your Claude proxy has this token.",
           "format": null,
           "items": null,
           "key": "proxy_auth_token",
@@ -577,13 +577,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Proxy Auth Token",
+          "title": "Proxy token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "",
-          "description": "Earliest date to backfill the daily streams\n(`claude_team_code_metrics`, `claude_team_member_activity` and\ntheir `_org` envelopes) from (YYYY-MM-DD). Default: 7 days ago.\nEach stream starts no earlier than its own floor: \"2025-11-24\"\nfor the Claude Code streams, \"2026-01-01\" for the member\nactivity streams. Has no effect on the three full-snapshot\nstreams.\n",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "start_date",
@@ -592,7 +592,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Start Date (daily streams)",
+          "title": "Start date",
           "type": "string"
         }
       ],
@@ -612,7 +612,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Base URL of the claude-team-proxy. The same proxy the claude-team connector uses; invoices are reached through its /api/* passthrough.",
+          "description": "The person who runs your Claude proxy has this address.",
           "format": null,
           "items": null,
           "key": "proxy_url",
@@ -621,13 +621,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Proxy base URL",
+          "title": "Proxy URL",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Shared bearer token the proxy expects.",
+          "description": "The person who runs your Claude proxy has this token.",
           "format": null,
           "items": null,
           "key": "proxy_auth_token",
@@ -636,13 +636,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Proxy bearer token",
+          "title": "Proxy token",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "UUID of the claude.ai organisation. Equals the Stripe customer id in the invoices path.",
+          "description": "The ID of your Claude organization, not its name.",
           "format": null,
           "items": null,
           "key": "claude_org_id",
@@ -651,7 +651,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "claude.ai organisation id",
+          "title": "Organization ID",
           "type": "string"
         }
       ],
@@ -670,7 +670,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Email of the Atlassian account owning the API token. Used as the Basic-auth username.",
+          "description": "The Atlassian account that owns the API token.",
           "format": null,
           "items": null,
           "key": "atlassian_email",
@@ -680,13 +680,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Atlassian Account Email",
+          "title": "Email",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Atlassian account API token (id.atlassian.com → Security → API tokens).\nThe account needs Compass product access; the Teams streams need no\nextra grant. No OAuth application is required.\n",
+          "description": "Create it at id.atlassian.com under Security > API tokens. The account needs access to Compass.",
           "format": null,
           "items": null,
           "key": "atlassian_api_token",
@@ -696,13 +696,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Atlassian API Token",
+          "title": "API token",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Site identifier required by every Compass field, and the basis of the\nsite-scoped ARI the Teams streams use. Read it from the site itself:\n`curl -s https://<your-site>.atlassian.net/_edge/tenant_info`.\nNot discoverable through the GraphQL gateway, so it must be supplied.\n",
+          "description": "Open acme.atlassian.net/_edge/tenant_info, with your site name in place of acme, to find it.",
           "format": null,
           "items": null,
           "key": "atlassian_cloud_id",
@@ -712,7 +712,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Atlassian Cloud ID",
+          "title": "Cloud ID",
           "type": "string"
         }
       ],
@@ -731,7 +731,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Confluence Cloud instance URL (e.g. https://myorg.atlassian.net). Do not include a trailing slash.",
+          "description": "For example, https://acme.atlassian.net.",
           "format": null,
           "items": null,
           "key": "confluence_instance_url",
@@ -740,13 +740,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Confluence Instance URL",
+          "title": "Confluence URL",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Email address associated with the Atlassian API token.",
+          "description": "The Atlassian account that owns the API token.",
           "format": null,
           "items": null,
           "key": "confluence_email",
@@ -755,13 +755,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Confluence Email",
+          "title": "Email",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Atlassian API token generated at id.atlassian.com.",
+          "description": "Create it at id.atlassian.com under Security > API tokens.",
           "format": null,
           "items": null,
           "key": "confluence_api_token",
@@ -770,13 +770,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Confluence API Token",
+          "title": "API token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Earliest date for incremental sync (YYYY-MM-DD). Defaults to 2020-01-01.",
+          "description": "Insight loads data from this day on.",
           "format": "date",
           "items": null,
           "key": "confluence_start_date",
@@ -785,13 +785,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": 100,
-          "description": "Number of results per API page (default 100, max 250).",
+          "description": "Records in one request.",
           "format": null,
           "items": null,
           "key": "confluence_page_size",
@@ -802,7 +802,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Page Size",
+          "title": "Page size",
           "type": "integer"
         }
       ],
@@ -821,7 +821,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Cursor team API key",
+          "description": "Create it in Cursor under Settings > Team > API.",
           "format": null,
           "items": null,
           "key": "cursor_api_key",
@@ -830,7 +830,7 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Cursor API Key",
+          "title": "Team API key",
           "type": "string"
         }
       ],
@@ -849,7 +849,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "GitHub personal access token or App installation token. Needs `repo`, `read:org` and `read:project` (classic) or equivalent fine-grained permissions; `read:project` is what the projects_v2 stream reads and is not implied by the other two. The same token is forwarded to the proxy for the clone and never stored there.",
+          "description": "A personal access token with the permissions repo, read:org and read:project.",
           "format": null,
           "items": null,
           "key": "github_token",
@@ -858,13 +858,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "GitHub Token",
+          "title": "Access token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "GitHub organization logins to sync.",
+          "description": "The name in the GitHub address, for example acme.",
           "format": null,
           "items": "string",
           "key": "github_organizations",
@@ -879,7 +879,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Earliest date for incremental sync (YYYY-MM-DD). Required: it bounds the first-sync cost, so choosing it is a deployment decision.",
+          "description": "Insight loads data from this day on.",
           "format": "date",
           "items": null,
           "key": "github_start_date",
@@ -888,7 +888,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         }
       ],
@@ -943,7 +943,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Jira Cloud instance URL (e.g., https://myorg.atlassian.net)",
+          "description": "For example, https://acme.atlassian.net.",
           "format": null,
           "items": null,
           "key": "jira_instance_url",
@@ -952,13 +952,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Jira Instance URL",
+          "title": "Jira URL",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Email for Jira API token authentication",
+          "description": "The Atlassian account that owns the API token.",
           "format": null,
           "items": null,
           "key": "jira_email",
@@ -967,13 +967,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Jira Email",
+          "title": "Email",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Create it at id.atlassian.com under Security > API tokens.",
           "format": null,
           "items": null,
           "key": "jira_api_token",
@@ -982,13 +982,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Jira API Token",
+          "title": "API token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Earliest date to sync issues from (YYYY-MM-DD). Default: 2020-01-01",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "jira_start_date",
@@ -997,13 +997,13 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Optional operator override for the instance-specific Story Points custom field ID (e.g., customfield_10016). Leave unset to let dbt resolve it automatically from the /rest/api/3/field metadata.",
+          "description": "For example, customfield_10016. Leave it empty to find it automatically.",
           "format": null,
           "items": null,
           "key": "jira_story_points_field_id",
@@ -1012,7 +1012,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Story Points Field ID (override)",
+          "title": "Story points field ID",
           "type": "string"
         }
       ],
@@ -1031,7 +1031,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": null,
+          "description": "The app needs the application permissions Reports.Read.All and User.Read.All, with admin consent.",
           "format": null,
           "items": null,
           "key": "azure_client_id",
@@ -1040,7 +1040,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Azure Client ID",
+          "title": "Application (client) ID",
           "type": "string"
         },
         {
@@ -1055,7 +1055,7 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Azure Tenant ID",
+          "title": "Directory (tenant) ID",
           "type": "string"
         },
         {
@@ -1070,7 +1070,7 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Azure Client Secret",
+          "title": "Client secret",
           "type": "string"
         }
       ],
@@ -1132,7 +1132,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Application (client) ID of the Entra App Registration. The app must have Microsoft Graph 'User.Read.All' as an APPLICATION permission with admin consent granted.",
+          "description": "The app needs the application permission User.Read.All, with admin consent.",
           "format": null,
           "items": null,
           "key": "azure_client_id",
@@ -1141,13 +1141,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Azure Client ID",
+          "title": "Application (client) ID",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Microsoft Entra tenant (directory) ID.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "azure_tenant_id",
@@ -1156,13 +1156,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Azure Tenant ID",
+          "title": "Directory (tenant) ID",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Client secret for the App Registration.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "azure_client_secret",
@@ -1171,7 +1171,7 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Azure Client Secret",
+          "title": "Client secret",
           "type": "string"
         }
       ],
@@ -1190,7 +1190,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Outline instance URL (e.g. https://app.getoutline.com for cloud or https://wiki.example.com for self-hosted). Do not include a trailing slash or the /api suffix.",
+          "description": "For example, https://wiki.example.com.",
           "format": null,
           "items": null,
           "key": "outline_instance_url",
@@ -1199,13 +1199,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Outline Instance URL",
+          "title": "Outline URL",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Outline API key generated in Settings -> API Keys. Sent as a Bearer token.",
+          "description": "Create it in Outline under Settings > API Keys.",
           "format": null,
           "items": null,
           "key": "outline_api_token",
@@ -1214,13 +1214,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Outline API Token",
+          "title": "API key",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "2020-01-01",
-          "description": "Earliest date for incremental sync (YYYY-MM-DD). Defaults to 2020-01-01.",
+          "description": "Insight loads data from this day on.",
           "format": "date",
           "items": null,
           "key": "outline_start_date",
@@ -1229,13 +1229,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": 100,
-          "description": "Number of results per API page (default 100, the Outline server-side maximum).",
+          "description": "Records in one request.",
           "format": null,
           "items": null,
           "key": "outline_page_size",
@@ -1246,7 +1246,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Page Size",
+          "title": "Page size",
           "type": "integer"
         }
       ],
@@ -1277,7 +1277,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Space requests evenly across all streams and retries in one sync. Omit this field for no client-side limit.",
+          "description": "Leave it empty for no limit.",
           "format": null,
           "items": null,
           "key": "max_requests_per_second",
@@ -1286,13 +1286,13 @@
           "pattern": "^[1-9][0-9]{0,8}$",
           "required": false,
           "secret": false,
-          "title": "Maximum requests per second",
+          "title": "Requests per second",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "The user needs the permissions Browse and See Source Code on the projects.",
           "format": null,
           "items": null,
           "key": "sonarqube_token",
@@ -1302,13 +1302,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Read token",
+          "title": "User token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "For example, https://sonarqube.example.com.",
           "format": null,
           "items": null,
           "key": "sonarqube_url",
@@ -1317,7 +1317,7 @@
           "pattern": "^(https://.+|http://127[.]0[.]0[.]1(:[0-9]+)?(/.*)?)$",
           "required": true,
           "secret": false,
-          "title": "Server URL",
+          "title": "SonarQube URL",
           "type": "string"
         }
       ],
@@ -1336,7 +1336,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Base service URL without the API path.",
+          "description": "For example, https://acme.youtrack.cloud.",
           "format": null,
           "items": null,
           "key": "youtrack_base_url",
@@ -1351,7 +1351,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": null,
+          "description": "Insight loads the projects this token can see.",
           "format": null,
           "items": null,
           "key": "youtrack_token",
@@ -1360,13 +1360,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "YouTrack Permanent Token",
+          "title": "Permanent token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Earliest UTC date included in incremental history reads.",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "youtrack_start_date",
@@ -1375,13 +1375,13 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "required": true,
           "secret": false,
-          "title": "Start Date",
+          "title": "Start date",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "100",
-          "description": "Maximum number of records requested from paginated resources.",
+          "description": "Records in one request.",
           "format": null,
           "items": null,
           "key": "youtrack_page_size",
@@ -1390,13 +1390,13 @@
           "pattern": "^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$",
           "required": false,
           "secret": false,
-          "title": "Page Size",
+          "title": "Page size",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "200",
-          "description": "Maximum number of activity records requested per page.",
+          "description": "Activity records in one request.",
           "format": null,
           "items": null,
           "key": "youtrack_activities_page_size",
@@ -1405,7 +1405,7 @@
           "pattern": "^([1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$",
           "required": false,
           "secret": false,
-          "title": "Activity Page Size",
+          "title": "Activity page size",
           "type": "string"
         }
       ],
@@ -1424,7 +1424,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "The `{subdomain}` of `{subdomain}.zendesk.com`.",
+          "description": "For example, acme in acme.zendesk.com.",
           "format": null,
           "items": null,
           "key": "zendesk_subdomain",
@@ -1433,13 +1433,13 @@
           "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$",
           "required": true,
           "secret": false,
-          "title": "Zendesk subdomain",
+          "title": "Subdomain",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Identifier of a confidential OAuth client created by an administrator, allowed the `read` scope.",
+          "description": "An administrator creates a confidential OAuth client with the permission read.",
           "format": null,
           "items": null,
           "key": "zendesk_client_id",
@@ -1469,7 +1469,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Earliest day to read (YYYY-MM-DD). Empty reads the whole account.",
+          "description": "Insight loads data from this day on. Use the format YYYY-MM-DD.",
           "format": null,
           "items": null,
           "key": "zendesk_start_date",
@@ -1484,7 +1484,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Only for an account on the Jira integration V2. Copy it from Admin Center, Apps and integrations, Integrations, Jira, Edit. Empty skips the V2 links.",
+          "description": "Only for the Jira integration V2. Copy it from Admin Center > Apps and integrations > Integrations > Jira > Edit.",
           "format": null,
           "items": null,
           "key": "zendesk_jira_external_id",
@@ -1493,7 +1493,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Jira integration V2 external ID",
+          "title": "Jira integration external ID",
           "type": "string"
         }
       ],
@@ -1517,7 +1517,7 @@
         {
           "credential_route": true,
           "default": null,
-          "description": "Zoom Server-to-Server OAuth account ID.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zoom_account_id",
@@ -1526,13 +1526,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Zoom Account ID",
+          "title": "Account ID",
           "type": "string"
         },
         {
           "credential_route": true,
           "default": null,
-          "description": "Zoom Server-to-Server OAuth client ID.",
+          "description": "From a Server-to-Server OAuth app with the permissions dashboard:read:chat:admin, dashboard:read:list_meetings:admin, dashboard:read:list_meeting_participants:admin, user:read:list_users:admin and report:read:user:admin.",
           "format": null,
           "items": null,
           "key": "zoom_client_id",
@@ -1541,13 +1541,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Zoom Client ID",
+          "title": "Client ID",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Zoom Server-to-Server OAuth client secret.",
+          "description": null,
           "format": null,
           "items": null,
           "key": "zoom_client_secret",
@@ -1556,13 +1556,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Zoom Client Secret",
+          "title": "Client secret",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": 100,
-          "description": "Requested page size for paginated Zoom endpoints.",
+          "description": "Records in one request.",
           "format": null,
           "items": null,
           "key": "page_size",
@@ -1573,7 +1573,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Page Size",
+          "title": "Page size",
           "type": "integer"
         }
       ],
@@ -1592,7 +1592,7 @@
         {
           "credential_route": false,
           "default": null,
-          "description": "Root URL of the Zulip-aggregating proxy. Must include scheme + host + API root (e.g. https://zulip.example.com/api). No trailing slash.",
+          "description": "The person who runs your Zulip proxy has this address.",
           "format": null,
           "items": null,
           "key": "zulip_proxy_base_url",
@@ -1601,13 +1601,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Zulip-Proxy Base URL",
+          "title": "Proxy URL",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Opaque Bearer token minted by the proxy operator. Rotated independently of upstream Zulip credentials; a 401 response from the proxy means this token must be rotated.",
+          "description": "The person who runs your Zulip proxy has this token.",
           "format": null,
           "items": null,
           "key": "zulip_proxy_api_key",
@@ -1616,13 +1616,13 @@
           "pattern": null,
           "required": true,
           "secret": true,
-          "title": "Zulip-Proxy Bearer Token",
+          "title": "Proxy token",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": null,
-          "description": "Earliest `created_at` to request from the proxy on the very first sync. Subsequent syncs resume from the persisted cursor and ignore this anchor.",
+          "description": "Insight loads data from this day on.",
           "format": "date",
           "items": null,
           "key": "zulip_proxy_start_date",
@@ -1631,13 +1631,13 @@
           "pattern": null,
           "required": true,
           "secret": false,
-          "title": "Backfill Start Date",
+          "title": "Start date",
           "type": "string"
         },
         {
           "credential_route": false,
           "default": "5000",
-          "description": "Server-side pacing hint forwarded to the proxy as the `throttle` query parameter on /messages requests. Controls the proxy's aggregation cadence, not the connector's client-side timer. Declared as string because K8s Secret stringData is always string; the proxy parses the value as an integer on its side.",
+          "description": "A higher value puts less load on your Zulip proxy.",
           "format": null,
           "items": null,
           "key": "zulip_proxy_throttle_ms",
@@ -1646,7 +1646,7 @@
           "pattern": null,
           "required": false,
           "secret": false,
-          "title": "Throttle Hint (ms)",
+          "title": "Request pause (ms)",
           "type": "string"
         }
       ],

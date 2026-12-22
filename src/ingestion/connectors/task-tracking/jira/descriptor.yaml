@@ -1,6 +1,6 @@
 name: jira
 title: "Jira"
-version: "19.2.0"
+version: "19.2.1"
 # 22:10 and 10:10 UTC: clear of the 02:00-06:00 daily block and of github's
 # 4-hourly ticks, which rebuild the same task chain; :10 misses the */15
 # reconcile and identity-seed ticks.

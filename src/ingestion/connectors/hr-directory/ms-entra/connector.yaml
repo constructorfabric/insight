@@ -220,22 +220,17 @@ spec:
       azure_client_id:
         type: string
         order: 2
-        title: Azure Client ID
-        description: >-
-          Application (client) ID of the Entra App Registration. The app must
-          have Microsoft Graph 'User.Read.All' as an APPLICATION permission
-          with admin consent granted.
+        title: Application (client) ID
+        description: The app needs the application permission User.Read.All, with admin consent.
       azure_tenant_id:
         type: string
         order: 3
-        title: Azure Tenant ID
-        description: Microsoft Entra tenant (directory) ID.
+        title: Directory (tenant) ID
       azure_client_secret:
         type: string
         order: 4
-        title: Azure Client Secret
+        title: Client secret
         airbyte_secret: true
-        description: Client secret for the App Registration.
     additionalProperties: true
 
 metadata:
