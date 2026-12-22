@@ -71,11 +71,20 @@ pub struct Route {
     #[serde(default)]
     pub strip_prefix: Option<bool>,
     #[serde(default)]
+    pub rewrite_prefix: Option<String>,
+    #[serde(default)]
     pub websocket: Option<bool>,
     #[serde(default)]
     pub mcp_scope: Option<String>,
     #[serde(default)]
     pub api_tokens: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpstreamPath {
+    Keep,
+    Strip,
+    Replace(String),
 }
 
 #[derive(Debug, Clone)]
@@ -84,7 +93,7 @@ pub struct ResolvedRoute {
     pub upstream: String,
     pub auth: Authentication,
     pub timeout_ms: u64,
-    pub strip_prefix: bool,
+    pub upstream_path: UpstreamPath,
     pub websocket: bool,
     pub mcp_scope: String,
     pub api_tokens: bool,
@@ -98,13 +107,26 @@ impl Route {
             upstream: self.upstream.clone(),
             auth: self.auth,
             timeout_ms: self.timeout_ms.unwrap_or(defaults.timeout_ms),
-            strip_prefix: self.strip_prefix.unwrap_or(defaults.strip_prefix),
+            upstream_path: self.upstream_path(defaults),
             websocket: self.websocket.unwrap_or(defaults.websocket),
             mcp_scope: self
                 .mcp_scope
                 .clone()
                 .unwrap_or_else(|| DEFAULT_MCP_SCOPE.to_owned()),
             api_tokens: self.api_tokens,
+        }
+    }
+}
+
+impl Route {
+    fn upstream_path(&self, defaults: &Defaults) -> UpstreamPath {
+        if let Some(prefix) = &self.rewrite_prefix {
+            return UpstreamPath::Replace(prefix.clone());
+        }
+        if self.strip_prefix.unwrap_or(defaults.strip_prefix) {
+            UpstreamPath::Strip
+        } else {
+            UpstreamPath::Keep
         }
     }
 }

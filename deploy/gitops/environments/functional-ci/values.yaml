@@ -15,6 +15,7 @@ global:
   # environment opts in.
   insightV3Core:
     deploy: true
+    inAnalytics: true
 
 clickhouse:
   host: clickhouse.insight-infra.svc.cluster.local
@@ -108,12 +109,12 @@ tenants:
       externalIdClaim: idp_sub
       passwordEnv: INSIGHT_SEED_PERSONA_PASSWORD
 
+# compose-app-secrets.sh composes the v3 config Secret only when the active
+# v3 settings name it.
 analytics:
   replicaCount: 1
-
-insightV3Core:
-  replicaCount: 1
-  existingSecret: insight-v3-core-config
+  v3:
+    existingSecret: insight-v3-core-config
 
 # The authenticator's login-bootstrap resolve (GET /internal/persons/
 # by-external-id / by-email-override) lives on identity-resolution, so it

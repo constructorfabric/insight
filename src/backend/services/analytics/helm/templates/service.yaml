@@ -17,5 +17,11 @@ spec:
       protocol: TCP
       name: mcp
     {{- end }}
+    {{- if and (include "insight-analytics.v3Enabled" .) .Values.global.mcp.enabled }}
+    - port: {{ include "insight-analytics.v3McpPort" . }}
+      targetPort: mcp-v3
+      protocol: TCP
+      name: mcp-v3
+    {{- end }}
   selector:
     {{- include "insight-analytics.selectorLabels" . | nindent 4 }}
