@@ -23,6 +23,8 @@ mcp:
   allowInsecurePrivateNetwork: false
 
 podAnnotations: {}
+# The umbrella renders the Deployment itself to add its own pod annotations.
+renderedByUmbrella: false
 
 image:
   repository: ghcr.io/constructorfabric/insight-v3-core

@@ -143,6 +143,7 @@ DefinitionKind::Metric,
         if alerts_on {
             state = state.with_alerts(crate::api::Alerts {
                 store: store.clone(),
+                tenants: store.clone(),
                 schedule: schedule.clone(),
                 deliveries: Arc::new(MemoryDeliveries::new()),
                 providers: BTreeMap::new(),
@@ -1012,6 +1013,7 @@ async fn a_check_records_what_its_metric_is_called_and_a_listing_shows_it() -> R
         .unwrap_or_else(|| panic!("alerts are on"));
     let evaluated = evaluator
         .evaluate(EvaluationJob {
+            tenant: crate::domain::access::TenantId::TEST,
             rule_id: uuid::Uuid::parse_str(&id)?,
             revision: 1,
         })

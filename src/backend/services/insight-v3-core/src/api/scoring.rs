@@ -48,14 +48,12 @@ pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
 
 pub(crate) struct ScoringService {
     client: authenticator_sdk::ServiceTokenClient,
-    context: toolkit_security::SecurityContext,
 }
 
 impl std::fmt::Debug for ScoringService {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ScoringService")
-            .field("tenant_id", &self.context.subject_tenant_id())
             .finish_non_exhaustive()
     }
 }
@@ -65,24 +63,23 @@ impl ScoringService {
         name: &str,
         key_path: &std::path::Path,
         endpoint: &str,
-        tenant_id: &str,
     ) -> Result<Self, CanonicalError> {
         let client =
             authenticator_sdk::ServiceTokenClient::from_key_file(name, key_path, endpoint)?;
-        let tenant = Uuid::parse_str(tenant_id).map_err(|error| {
-            CanonicalError::internal(format!("the scoring tenant is not a UUID: {error}")).create()
-        })?;
+
+        Ok(Self { client })
+    }
+
+    // SAFETY: the token names the tenant the run scores, so the run reads that
+    // tenant's people and values only.
+    async fn bearer(&self, tenant: TenantId) -> Result<Bearer, CanonicalError> {
         let context = toolkit_security::SecurityContext::builder()
             .subject_id(Uuid::now_v7())
-            .subject_tenant_id(tenant)
+            .subject_tenant_id(tenant.uuid())
             .build()
             .map_err(|error| CanonicalError::internal(error.to_string()).create())?;
 
-        Ok(Self { client, context })
-    }
-
-    async fn bearer(&self) -> Result<Bearer, CanonicalError> {
-        Bearer::service(&self.client, &self.context).await
+        Bearer::service(&self.client, &context).await
     }
 }
 
@@ -371,14 +368,6 @@ pub(crate) async fn run_calculation_on(
     by: &str,
     today: chrono::NaiveDate,
 ) -> Result<Value, CanonicalError> {
-    // SAFETY: the service credential reads the people of the install tenant
-    // only. A run for another tenant would store those people under it.
-    if state.install_tenant() != Some(caller.tenant) {
-        tracing::warn!("a scoring run for a tenant other than the install tenant was refused");
-        return Err(ScoringApiError::forbidden(
-            "scoring runs only for the install tenant",
-        ));
-    }
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent scoring runs at MAX_CONCURRENT_RUNS.
     let _permit = Arc::clone(state.scoring_slots())
@@ -636,7 +625,7 @@ async fn cohort(
         });
     }
 
-    let bearer = service_bearer(state).await?;
+    let bearer = service_bearer(state, caller.tenant).await?;
     let listed = state
         .identity()
         .tenant_people(&bearer)
@@ -761,7 +750,7 @@ async fn role_fields(
     let Some(field) = rule.field.as_deref() else {
         return Ok(HashMap::new());
     };
-    let bearer = service_bearer(state).await?;
+    let bearer = service_bearer(state, caller.tenant).await?;
     let ids: Vec<PersonId> = people
         .iter()
         .filter_map(|person| PersonId::parse(&person.id))
@@ -771,7 +760,6 @@ async fn role_fields(
         .profile_attribute(&bearer, &ids, field, rule.source.as_deref())
         .await
         .map_err(|error| identity_error(&error))?;
-    let _ = caller;
     Ok(values
         .into_iter()
         .map(|(person, value)| (person.to_string(), value))
@@ -2112,7 +2100,7 @@ fn analytics_detail(status: u16, body: &str) -> String {
     }
 }
 
-async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
+async fn service_bearer(state: &AppState, tenant: TenantId) -> Result<Bearer, CanonicalError> {
     #[cfg(test)]
     if let Some(token) = state.test_bearer() {
         return Ok(Bearer::synthetic(token));
@@ -2124,8 +2112,8 @@ async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
         )
         .create());
     };
-    service.bearer().await.map_err(|error| {
-        tracing::error!(%error, "the scoring service token was not issued");
+    service.bearer(tenant).await.map_err(|error| {
+        tracing::error!(%tenant, %error, "the scoring service token was not issued");
         ScoringApiError::internal()
     })
 }
@@ -2853,7 +2841,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_run_for_a_tenant_other_than_the_install_tenant_is_refused_and_stores_nothing() {
+    async fn a_run_of_one_tenant_stores_its_run_in_that_tenant_only() {
         use crate::domain::access::TenantId;
 
         let state = state();
@@ -2861,13 +2849,34 @@ mod tests {
         let other = TenantId::new(Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00b2))
             .unwrap_or_else(|| panic!("the tenant is not nil"));
 
-        let refused = super::run_calculation(&state, Caller::administrator(person, other)).await;
-        let installed = super::run_calculation(&state, Caller::admin(person)).await;
+        let of_b = super::run_calculation(&state, Caller::administrator(person, other)).await;
 
-        assert!(refused.is_err(), "{refused:?}");
-        assert!(super::published_run(&state, other).await.is_err());
-        assert!(installed.is_ok(), "{installed:?}");
-        assert!(super::published_run(&state, TenantId::TEST).await.is_ok());
+        assert!(of_b.is_ok(), "{of_b:?}");
+        assert!(
+            super::published_run(&state, other).await.is_ok(),
+            "B's run is stored in B"
+        );
+        assert!(
+            super::published_run(&state, TenantId::TEST).await.is_err(),
+            "A has no run until A is scored"
+        );
+
+        let of_a = super::run_calculation(&state, Caller::admin(person)).await;
+
+        assert!(of_a.is_ok(), "{of_a:?}");
+        let run_id = |run: &Result<Value, toolkit_canonical_errors::CanonicalError>| {
+            run.as_ref()
+                .map_or(Value::Null, |run| run["run_id"].clone())
+        };
+        assert_ne!(run_id(&of_a), run_id(&of_b), "each tenant has its own run");
+        let (b_document, _) = super::published_run(&state, other)
+            .await
+            .unwrap_or_else(|error| panic!("B's run stays: {error:?}"));
+        assert_eq!(
+            b_document["run_id"],
+            run_id(&of_b),
+            "A's run leaves B's run as it was"
+        );
     }
 
     #[tokio::test]
@@ -3473,7 +3482,12 @@ mod tests {
             prior: readings(1.0),
         }));
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let old = latest_run(&state).await.document;
         assert!(!label.is_empty());
@@ -3490,6 +3504,39 @@ mod tests {
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
         detail["person"]["pillars"][0]["metrics"][0]["source"].clone()
+    }
+
+    #[tokio::test]
+    async fn the_nightly_run_of_one_tenant_publishes_nothing_for_another() {
+        let tenant_b = crate::domain::access::TenantId::new(Uuid::from_u128(0xb))
+            .unwrap_or_else(|| panic!("not nil"));
+        let readings = vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)];
+        let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
+            now: readings.clone(),
+            prior: readings,
+        });
+        let has_run = |tenant| {
+            let state = &state;
+            async move {
+                state
+                    .of(tenant)
+                    .scoring()
+                    .has_run()
+                    .await
+                    .unwrap_or_else(|error| panic!("{error}"))
+            }
+        };
+
+        let ran =
+            crate::api::scoring_nightly::run_nightly(&state, tenant_b, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        assert!(has_run(tenant_b).await, "B's run is stored in B");
+        assert!(
+            !has_run(crate::domain::access::TenantId::TEST).await,
+            "A has no run until A is scored"
+        );
     }
 
     #[tokio::test]
@@ -3519,7 +3566,12 @@ mod tests {
         let (status, _) = send(app, "PUT", "/v1/scoring/config", Some(sample(2, 100))).await;
         assert_eq!(status, StatusCode::OK);
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
@@ -3570,7 +3622,12 @@ mod tests {
             now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
             prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
         });
-        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let first = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(first.is_ok(), "{first:?}");
         let state = state.with_preset_scores(PresetReadings {
             not_applicable: rates(),
@@ -3586,7 +3643,12 @@ mod tests {
             ],
         });
 
-        let later = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+        let later = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-04"),
+        )
+        .await;
 
         assert!(later.is_ok(), "{later:?}");
         let run = latest_run(&state).await;
@@ -3624,7 +3686,12 @@ mod tests {
             prior: readings(1.0),
         });
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
@@ -3665,7 +3732,12 @@ mod tests {
         let held = Arc::clone(state.scoring_slots()).try_acquire_owned();
         assert!(held.is_ok());
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         let Err(error) = ran else {
             panic!("the run should wait for the slot");
@@ -3925,7 +3997,12 @@ mod tests {
         else {
             panic!("the pin opens a main row: {rows:?}");
         };
-        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let first = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(first.is_ok(), "{first:?}");
 
         let cleared = scoring.clear_main(&person).await;
@@ -3941,7 +4018,12 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{between}");
         assert_eq!(between["person"]["scored"], true, "{between}");
 
-        let next = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+        let next = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-04"),
+        )
+        .await;
         assert!(next.is_ok(), "{next:?}");
 
         let rows = scoring
@@ -4531,7 +4613,12 @@ mod tests {
             config["config"]["pillars"][0]["metrics"][0]["no_value"], "not_applicable",
             "{config}"
         );
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
 
         let (status, detail) = send(
@@ -4602,7 +4689,12 @@ mod tests {
         }
         let (status, saved) = send(app.clone(), "PUT", "/v1/scoring/config", Some(formula)).await;
         assert_eq!(status, StatusCode::OK, "{saved}");
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
 
         let (status, detail) =
@@ -4640,7 +4732,12 @@ mod tests {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
 
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
 
         assert!(ran.is_ok(), "{ran:?}");
         let stored = latest_run(&state).await.document;
@@ -4658,7 +4755,12 @@ mod tests {
     async fn a_stored_run_without_the_new_fields_still_reads() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let current = latest_run(&state).await;
         let kept = current.document["reports"][0]["report"]["people"][0]["score"].clone();
@@ -4720,7 +4822,12 @@ mod tests {
     async fn a_night_run_uses_the_calculation_rule_with_no_manual_edit() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
 
         let (status, detail) =
@@ -4765,7 +4872,12 @@ mod tests {
             )
             .with_test_bearer("Bearer test-token"),
         );
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let stored = latest_run(&state).await;
         let Some(reports) = stored.document["reports"].as_array() else {
@@ -4807,7 +4919,12 @@ mod tests {
     async fn a_night_run_reads_the_calculation_from_analytics() {
         let url = serve_analytics(true, true).await;
         let state = Arc::new(live_scores(url));
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
         let (status, detail) =
@@ -4827,7 +4944,12 @@ mod tests {
     async fn a_night_run_gives_n_a_to_stale_work_when_the_task_source_has_no_row() {
         let url = serve_analytics(true, false).await;
         let state = Arc::new(live_scores(url));
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        let ran = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await;
         assert!(ran.is_ok(), "{ran:?}");
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
 
@@ -4849,7 +4971,12 @@ mod tests {
     async fn a_night_run_stops_when_analytics_omits_the_calculation() {
         let url = serve_analytics(false, true).await;
         let state = live_scores(url);
-        let Err(error) = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await
+        let Err(error) = crate::api::scoring_nightly::run_nightly(
+            &state,
+            crate::domain::access::TenantId::TEST,
+            day("2026-12-03"),
+        )
+        .await
         else {
             panic!("a missing calculation stops the run");
         };
@@ -5074,3 +5201,7 @@ mod tests {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "scoring_service_tests.rs"]
+mod service_tests;

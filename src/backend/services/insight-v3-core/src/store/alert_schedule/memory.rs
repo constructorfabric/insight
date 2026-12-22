@@ -4,11 +4,12 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::domain::alerts::schedule::{AlertSchedule, ScheduleError, Scheduled};
+use crate::domain::access::TenantId;
+use crate::domain::alerts::schedule::{AlertSchedule, RuleKey, ScheduleError, Scheduled};
 
 #[derive(Debug, Default)]
 pub(crate) struct MemorySchedule {
-    held: Mutex<BTreeMap<Uuid, Scheduled>>,
+    held: Mutex<BTreeMap<RuleKey, Scheduled>>,
     failing: bool,
 }
 
@@ -34,11 +35,32 @@ impl MemorySchedule {
         Ok(())
     }
 
+    pub(crate) fn hold_untenanted(&self, rule_id: Uuid) {
+        self.lock().insert(
+            RuleKey {
+                tenant: None,
+                rule_id,
+            },
+            Scheduled {
+                job: crate::domain::alerts::evaluation::EvaluationJob {
+                    tenant: TenantId::TEST,
+                    rule_id,
+                    revision: 1,
+                },
+                every_secs: 60,
+            },
+        );
+    }
+
+    pub(crate) fn keys(&self) -> Vec<RuleKey> {
+        self.lock().keys().copied().collect()
+    }
+
     pub(crate) fn entries(&self) -> Vec<Scheduled> {
         self.lock().values().copied().collect()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<Uuid, Scheduled>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<RuleKey, Scheduled>> {
         self.held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -49,26 +71,26 @@ impl MemorySchedule {
 impl AlertSchedule for MemorySchedule {
     async fn upsert(&self, scheduled: Scheduled) -> Result<(), ScheduleError> {
         self.check()?;
-        self.lock().insert(scheduled.job.rule_id, scheduled);
+        self.lock().insert(scheduled.key(), scheduled);
 
         Ok(())
     }
 
-    async fn remove(&self, rule_id: Uuid) -> Result<(), ScheduleError> {
+    async fn remove(&self, key: RuleKey) -> Result<(), ScheduleError> {
         self.check()?;
-        self.lock().remove(&rule_id);
+        self.lock().remove(&key);
 
         Ok(())
     }
 
-    async fn scheduled(&self) -> Result<Vec<Uuid>, ScheduleError> {
+    async fn scheduled(&self) -> Result<Vec<RuleKey>, ScheduleError> {
         Ok(self.lock().keys().copied().collect())
     }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct MemoryDeliveries {
-    queued: Mutex<Vec<Uuid>>,
+    queued: Mutex<Vec<(TenantId, Uuid)>>,
 }
 
 impl MemoryDeliveries {
@@ -77,6 +99,13 @@ impl MemoryDeliveries {
     }
 
     pub(crate) fn queued(&self) -> Vec<Uuid> {
+        self.queued_by_tenant()
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect()
+    }
+
+    pub(crate) fn queued_by_tenant(&self) -> Vec<(TenantId, Uuid)> {
         self.queued
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -86,13 +115,13 @@ impl MemoryDeliveries {
 
 #[async_trait]
 impl crate::domain::alerts::delivery::Deliveries for MemoryDeliveries {
-    async fn enqueue(&self, notification_id: Uuid) -> Result<(), ScheduleError> {
+    async fn enqueue(&self, tenant: TenantId, notification_id: Uuid) -> Result<(), ScheduleError> {
         let mut queued = self
             .queued
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !queued.contains(&notification_id) {
-            queued.push(notification_id);
+        if !queued.contains(&(tenant, notification_id)) {
+            queued.push((tenant, notification_id));
         }
 
         Ok(())

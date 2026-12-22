@@ -67,6 +67,10 @@ const SELECT_PENDING: &str = "SELECT {columns} FROM alert_notifications WHERE in
 const RECORD_ATTEMPT: &str = "UPDATE alert_notifications SET status = ?, attempts = attempts + 1, last_error = ?, provider_receipt = ?, updated_at = ? WHERE insight_tenant_id = {tenant} AND id = ? AND status = ?";
 const SELECT_NOTIFICATIONS: &str = "SELECT {columns} FROM alert_notifications WHERE insight_tenant_id = {tenant} AND rule_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
 
+// SAFETY: the only statement without the tenant. It reads tenant ids, never
+// a tenant's rows.
+const SELECT_TENANTS: &str = "SELECT HEX(insight_tenant_id) AS tenant FROM alert_rules WHERE enabled = 1 UNION SELECT HEX(insight_tenant_id) AS tenant FROM alert_notifications WHERE status = ?";
+
 fn rules_sql(template: &str) -> String {
     template.replace("{columns}", RULE_COLUMNS)
 }
@@ -887,6 +891,43 @@ impl SummaryRow {
 #[derive(Debug, FromQueryResult)]
 struct TotalRow {
     total: i64,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct TenantRow {
+    tenant: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct MariaAlertTenants {
+    db: DatabaseConnection,
+}
+
+impl MariaAlertTenants {
+    pub(crate) fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+}
+
+#[async_trait]
+impl crate::domain::alerts::rule::AlertTenants for MariaAlertTenants {
+    async fn tenants(&self) -> Result<Vec<TenantId>, AlertStoreError> {
+        let rows = TenantRow::find_by_statement(statement(
+            SELECT_TENANTS.to_owned(),
+            [NotificationStatus::Pending.as_str().into()],
+        ))
+        .all(&self.db)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                parse_id(&row.tenant)
+                    .ok()
+                    .and_then(TenantId::new)
+                    .ok_or_else(|| unreadable(&row.tenant))
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, FromQueryResult)]

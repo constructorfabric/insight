@@ -685,6 +685,7 @@ tenantDelete:
   tenantId: ""
   apply: false
 analytics:
+  renderedByUmbrella: true
   replicaCount: 2
   # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
   # The pod reads the password by secretKeyRef, so a change rolls the pods.
@@ -784,6 +785,7 @@ analytics:
 # API may create new physical tables, but every table uses the service's fixed
 # raw-data envelope; callers do not define ClickHouse columns or types.
 insightV3Core:
+  renderedByUmbrella: true
   replicaCount: 2
   # Gateway-JWT verification, as for analytics.
   gateway:
@@ -809,8 +811,10 @@ insightV3Core:
   clickhouseReaderUsername: insight_v3_reader
   existingSecret: "insight-v3-core-config"
   # Secret with the private key of the `insight-v3` service principal, which
-  # scoring uses to get a service token. Operator-supplied, with the public key
-  # and the tenant under `authenticator.serviceTokens.services.insight-v3`.
+  # scoring uses to get a service token of each tenant it scores. Operator-supplied.
+  # Register the public key under `authenticator.serviceTokens.services.insight-v3`.
+  # Its `tenants` must list every tenant of the install, or stay empty in an
+  # install with one tenant.
   serviceKey:
     secret: ""
     key: "key.pem"

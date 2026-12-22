@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::scoring::run_calculation_on;
-use crate::domain::access::{Caller, PersonId};
+use crate::domain::access::{Caller, PersonId, TenantId};
 
 pub(crate) const SYSTEM: &str = "system";
 
@@ -30,13 +30,9 @@ pub(crate) fn scoring_window(today: NaiveDate, days: u32) -> ScoringWindow {
 
 pub(crate) async fn run_nightly(
     state: &AppState,
+    tenant: TenantId,
     today: NaiveDate,
 ) -> Result<Value, CanonicalError> {
-    let Some(tenant) = state.install_tenant() else {
-        tracing::error!("nightly scoring needs the install tenant; the installation names none");
-        return Err(CanonicalError::internal("the installation names no tenant").create());
-    };
-    // Nightly scoring runs for the install tenant until it runs per tenant (#4598).
     let system = Caller::administrator(PersonId::new(Uuid::nil()), tenant);
     run_calculation_on(state, system, SYSTEM, today).await
 }
