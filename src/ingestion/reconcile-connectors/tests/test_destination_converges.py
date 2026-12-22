@@ -567,6 +567,7 @@ def test_reconcile_writes_a_masked_password_once_per_secret_revision(tmp_path: P
     reconcile_sweep_orphan_schedules() {{ :; }}
     reconcile_gc_orphans() {{ :; }}
     sweep_run() {{ :; }}
+    removals_rebuild() {{ :; }}
     _reconcile_one_connector() {{
       local config result
       local status=0
