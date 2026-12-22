@@ -58,23 +58,67 @@ def code_only(path: Path) -> str:
     return QUOTED_OR_COMMENT.sub(r"\1", source)
 
 
+def line_overrides(line: str) -> Iterator[str]:
+    unquoted = line.replace('"', "").replace("'", "")
+    for flag in OVERRIDE.finditer(INACTIVE_OVERRIDE.sub("", unquoted)):
+        yield flag[0]
+
+
 def kubectl_overrides(path: Path) -> Iterator[tuple[int, str]]:
     source = code_only(path)
     if not KUBECTL_CALL.search(source):
         return
 
     for number, line in enumerate(source.splitlines(), 1):
-        unquoted = line.replace('"', "").replace("'", "")
-        for flag in OVERRIDE.finditer(INACTIVE_OVERRIDE.sub("", unquoted)):
-            yield number, flag[0]
+        for flag in line_overrides(line):
+            yield number, flag
 
 
 def test_in_pod_kubectl_calls_keep_the_in_cluster_endpoint() -> None:
+    sources = list(toolbox_sources())
+    assert sources
+    assert INGESTION / "reconcile-connectors/lib/destination-credentials.sh" in sources
+
     violations = []
-    for path in toolbox_sources():
+    for path in sources:
         violations.extend(f"{path}:{number} {flag}" for number, flag in kubectl_overrides(path))
 
     assert not violations, f"Remove these kubectl overrides in the pod. Use a process timeout. {violations}"
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "flag"),
+    [
+        ("timeout.sh", "kubectl get pods --request-timeout=30s", "--request-timeout"),
+        ("separate.sh", "kubectl get pods --request-timeout 5s", "--request-timeout"),
+        ("user.sh", "kubectl --as=system:x get pods", "--as"),
+        ("compression.sh", "kubectl get pods --disable-compression", "--disable-compression"),
+        ("proxy.sh", "kubectl get pods --proxy-url=http://x", "--proxy-url"),
+        ("wrapper.sh", "disc_get_secret x --request-timeout=5s", "--request-timeout"),
+        ("argv.py", 'run(["kubectl", "get", "pods", "--request-timeout", "5s"])', "--request-timeout"),
+    ],
+)
+def test_guard_reports_active_kubectl_overrides(tmp_path: Path, name: str, source: str, flag: str) -> None:
+    path = tmp_path / name
+    path.write_text(source)
+    assert list(kubectl_overrides(path)) == [(1, flag)]
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("timeout.sh", "kubectl get pods --request-timeout=0"),
+        ("user.sh", 'kubectl --as="" get pods'),
+        ("proxy.sh", "kubectl get pods --proxy-url="),
+        ("compression.sh", "kubectl get pods --disable-compression=false"),
+        ("comment.sh", "kubectl get pods  # --request-timeout=30s"),
+        ("docstring.py", '"""Do not use --request-timeout=30s."""\nrun(["kubectl", "get", "pods"])'),
+    ],
+)
+def test_guard_ignores_inactive_kubectl_overrides_and_prose(tmp_path: Path, name: str, source: str) -> None:
+    path = tmp_path / name
+    path.write_text(source)
+    assert list(kubectl_overrides(path)) == []
 
 
 @pytest.mark.parametrize(
