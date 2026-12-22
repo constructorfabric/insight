@@ -1,0 +1,109 @@
+"""Every arm of a silver union names the one connector whose rows it holds.
+
+`union_by_tag` leaves out the rows of a removed connector instance. It takes the
+connector from the arm's tags. An arm without a connector tag, or with the tag of
+an unrelated connector, keeps the removed data or loses the data of an instance
+that still runs, and no build fails.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import yaml
+from insight_datapath.dbt_parse import REPO_ROOT, parse_project
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+CONNECTORS_DIR = REPO_ROOT / "src/ingestion/connectors"
+
+#: An arm that holds the rows of no connector instance: its source id is a constant.
+WITHOUT_AN_INSTANCE = frozenset({"seed_identity_inputs_from_cursor"})
+
+FILTERS = ("union_by_tag(", "without_removed_instances(")
+
+Tags = frozenset[str]
+
+
+def _main_connectors() -> dict[str, str]:
+    """Each connector with the connector whose Secret it uses: itself, unless it is bundled."""
+    mains: dict[str, str] = {}
+    for path in sorted(CONNECTORS_DIR.glob("*/*/descriptor.yaml")):
+        descriptor = yaml.safe_load(path.read_text(encoding="utf-8"))
+        name = descriptor["name"]
+        mains[name] = (descriptor.get("secret") or {}).get("from_connector") or name
+    return mains
+
+
+def _misnamed(arms: Mapping[str, Tags], mains: Mapping[str, str]) -> dict[str, list[str]]:
+    """The arms whose connector tags do not name exactly one instance.
+
+    A main connector and its bundled connectors share one instance: one Secret gives
+    them one source id, and reconcile removes them together.
+    """
+    named = {name: sorted(tags & mains.keys()) for name, tags in arms.items()}
+    return {name: tags for name, tags in named.items() if len({mains[tag] for tag in tags}) != 1}
+
+
+@pytest.fixture(scope="module")
+def models(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
+    nodes = parse_project(tmp_path_factory.mktemp("arms"))["nodes"]
+    return {key: node for key, node in nodes.items() if node["resource_type"] == "model"}
+
+
+@pytest.fixture(scope="module")
+def arms(models: dict[str, dict[str, Any]]) -> dict[str, Tags]:
+    return {
+        node["name"]: frozenset(node["tags"])
+        for node in models.values()
+        if any(tag.startswith("silver:") for tag in node["tags"])
+    }
+
+
+def test_every_silver_arm_names_one_connector(arms: dict[str, Tags]) -> None:
+    assert len(arms) > 100, f"only {len(arms)} arms parsed"
+
+    misnamed = _misnamed(arms, _main_connectors())
+
+    assert misnamed.keys() == WITHOUT_AN_INSTANCE, misnamed
+
+
+def test_every_model_that_reads_staging_leaves_out_the_removed_instances(
+    models: dict[str, dict[str, Any]],
+) -> None:
+    connector_models = {
+        key
+        for key, node in models.items()
+        if node["original_file_path"].startswith("../connectors/")
+    }
+    readers = [
+        node
+        for key, node in models.items()
+        if key not in connector_models
+        and connector_models.intersection(node["depends_on"]["nodes"])
+    ]
+    assert len(readers) > 50, f"only {len(readers)} readers parsed"
+
+    unfiltered = [
+        node["name"] for node in readers if not any(macro in node["raw_code"] for macro in FILTERS)
+    ]
+    assert unfiltered == []
+
+
+@pytest.mark.parametrize(
+    ("tags", "misnamed"),
+    [
+        ({"zoom", "silver:class_people"}, False),
+        ({"zoom", "zoom-joined", "silver:class_people"}, False),
+        ({"zoom", "slack", "silver:class_people"}, True),
+        ({"silver", "silver:class_people"}, True),
+    ],
+)
+def test_an_arm_with_the_tags_of_two_instances_or_none_is_misnamed(
+    tags: set[str], misnamed: bool
+) -> None:
+    mains = {"zoom": "zoom", "zoom-joined": "zoom", "slack": "slack"}
+
+    assert bool(_misnamed({"arm": frozenset(tags)}, mains)) == misnamed, tags

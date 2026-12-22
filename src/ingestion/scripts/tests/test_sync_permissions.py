@@ -16,6 +16,10 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1]
 DBT = SCRIPTS.parent / "dbt"
 ROOT = SCRIPTS.parents[2]
+sys.path.insert(0, str(DBT / "tests"))
+
+from removals import create_removals  # noqa: E402
+
 CONFIG_TABLES = (
     "task_field_roles",
     "task_value_map",
@@ -166,6 +170,7 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         "silver.class_crm_teams",
         "insight.bronze_insert_events",
         "dbt_test__audit.assert_changelog_items_not_double_encoded",
+        "ingestion_history.connector_removals",
     ]
     for name in isolated:
         assert sql(f"EXISTS DATABASE {name}") == "0", f"Fixture database already exists: {name}"
@@ -175,6 +180,7 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
     try:
         for name in schemas:
             sql(f"CREATE DATABASE IF NOT EXISTS {name}")
+        create_removals(sql)
         if provisioning == "chart":
             run(["bash", str(SCRIPTS / "bootstrap-db/provision-sync-access.sh")], env)
         else:

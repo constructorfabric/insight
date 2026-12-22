@@ -314,6 +314,7 @@ GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP V
 GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
 REVOKE CREATE DATABASE ON dbt_test__audit.* FROM insight_sync;
 GRANT SELECT ON config.* TO insight_sync;
+GRANT SELECT ON ingestion_history.connector_removals TO insight_sync;
 GRANT CREATE TABLE ON config.task_field_roles TO insight_sync;
 GRANT CREATE TABLE ON config.task_value_map TO insight_sync;
 GRANT CREATE TABLE ON config.field_value_map TO insight_sync;

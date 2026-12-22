@@ -48,6 +48,7 @@ def fresh_install(warehouse: Warehouse) -> Iterator[Warehouse]:
     )
     if created.returncode != 0:
         pytest.fail(f"create-databases.sh failed:\n{created.stdout[-4000:]}\n{created.stderr[-4000:]}", pytrace=False)
+    rig.create_removals(warehouse.execute)
     yield warehouse
 
 

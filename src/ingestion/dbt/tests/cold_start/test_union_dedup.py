@@ -4,6 +4,8 @@ It finds the latest version per key over the two narrow columns and keeps the
 rows holding it, rather than numbering every whole row in a window: the same
 rows, without sorting each wide row in memory. The window is the reference here.
 
+It also leaves out the rows of a connector instance that reconcile removed.
+
 The two staging arms of `class_support_tickets` are stood up by hand with a
 narrow shape: `union_by_tag` reads whatever its materialised contributors hold.
 """
@@ -16,6 +18,9 @@ import pytest
 from conftest import DBT_DIR, TIMEOUT_S, Warehouse
 
 TAG = "silver:class_support_tickets"
+TENANT = "22222222-2222-4222-8222-222222222222"
+OTHER_TENANT = "11111111-1111-4111-8111-111111111111"
+SOURCE = "example-main"
 ARMS = ("hubspot__support_tickets", "zendesk__support_tickets")
 ROWS = {
     "hubspot__support_tickets": [
@@ -43,7 +48,9 @@ WINDOW = f"SELECT * FROM ({UNION}) QUALIFY ROW_NUMBER() OVER (PARTITION BY uniqu
 def arms(fresh_install: Warehouse) -> Warehouse:
     for arm, rows in ROWS.items():
         fresh_install.execute(
-            "CREATE TABLE staging.{arm:Identifier} (unique_key Nullable(String), _version UInt64, payload String) "
+            "CREATE TABLE staging.{arm:Identifier} (unique_key Nullable(String), _version UInt64, payload String, "
+            "insight_tenant_id String DEFAULT '" + TENANT + "', "
+            "insight_source_id Nullable(String) DEFAULT '" + SOURCE + "') "
             "ENGINE = MergeTree ORDER BY tuple()",
             {"arm": arm},
         )
@@ -98,3 +105,41 @@ def test_the_union_keeps_the_rows_the_window_kept(arms: Warehouse) -> None:
     assert ("in-both-arms", 9, "zendesk, newer") in kept
     assert ("three-versions", 3, "newest") in kept
     assert [r[2] for r in kept if r[0] == "tied"] in (["one"], ["two"])
+
+
+def _kept(warehouse: Warehouse) -> set[str]:
+    return {payload for key, _, payload in _rows(warehouse, _union_by_tag(warehouse)) if key.startswith("instance-")}
+
+
+def test_the_union_leaves_out_only_the_removed_instance(arms: Warehouse) -> None:
+    hashed = "sipHash128({source:String})"
+    instances = {
+        "removed": ("hubspot__support_tickets", TENANT, "gone", False),
+        "removed, hashed id": ("hubspot__support_tickets", TENANT, "gone", True),
+        "other tenant": ("hubspot__support_tickets", OTHER_TENANT, "gone", False),
+        "other source": ("hubspot__support_tickets", TENANT, "stays", False),
+        "other connector": ("zendesk__support_tickets", TENANT, "gone", False),
+        "no source": ("hubspot__support_tickets", TENANT, None, False),
+    }
+    for name, (arm, tenant, source, as_hash) in instances.items():
+        value = f"UUIDNumToString({hashed})" if as_hash else "{source:Nullable(String)}"
+        # Two versions, so each of the three reads of the arm decides on this key.
+        for version in (1, 2):
+            arms.execute(
+                f"INSERT INTO staging.{arm} SELECT 'instance-{name}', {version}, {{name:String}}, "
+                f"{{tenant:String}}, {value}",
+                {"name": name, "tenant": tenant, "source": source},
+            )
+    assert _kept(arms) == set(instances)
+
+    arms.execute(
+        "INSERT INTO ingestion_history.connector_removals VALUES ({tenant:String}, 'hubspot', 'gone', true, now64(3), NULL, 1)",
+        {"tenant": TENANT},
+    )
+    assert _kept(arms) == set(instances) - {"removed", "removed, hashed id"}
+
+    arms.execute(
+        "INSERT INTO ingestion_history.connector_removals VALUES ({tenant:String}, 'hubspot', 'gone', false, now64(3), NULL, 2)",
+        {"tenant": TENANT},
+    )
+    assert _kept(arms) == set(instances), "an instance that is configured again counts again"
