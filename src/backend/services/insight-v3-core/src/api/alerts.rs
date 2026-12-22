@@ -573,10 +573,10 @@ fn denied() -> CanonicalError {
         .create()
 }
 
-fn alerts(
-    state: &AppState,
-) -> Result<crate::domain::alerts::rules::AlertRules<'_>, CanonicalError> {
-    state.alerts().ok_or_else(|| {
+fn alerts<'a>(
+    view: &'a crate::api::TenantState<'_>,
+) -> Result<crate::domain::alerts::rules::AlertRules<'a>, CanonicalError> {
+    view.alerts().ok_or_else(|| {
         AlertApiError::failed_precondition()
             .with_precondition_violation(
                 "alerts",
@@ -664,8 +664,9 @@ async fn list_alerts(
     auth: crate::api::Authenticated,
     Query(search): Query<Search>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let page = Page::parse(search.limit, search.offset).map_err(page_error)?;
     let found = alerts.page(&search.q, page).await.map_err(alerts_error)?;
@@ -684,10 +685,10 @@ async fn create_alert(
     auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let actor = crate::api::require_admin(&state, &auth, denied)
-        .await?
-        .person;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let actor = caller.person;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(body) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let draft: RuleDraft = serde_json::from_value(body)
@@ -707,10 +708,10 @@ async fn put_alert(
     auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let actor = crate::api::require_admin(&state, &auth, denied)
-        .await?
-        .person;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let actor = caller.person;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(body) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let id = parse_id(&id)?;
@@ -730,8 +731,9 @@ async fn preview_alert(
     auth: crate::api::Authenticated,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(body) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let draft: PreviewDraft = serde_json::from_value(body)
@@ -780,8 +782,9 @@ async fn get_alert(
     Path(id): Path<String>,
     auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let id = parse_id(&id)?;
     let rule = alerts.get(id).await.map_err(alerts_error)?;
@@ -794,8 +797,9 @@ async fn delete_alert(
     Path(id): Path<String>,
     auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let id = parse_id(&id)?;
     alerts.delete(id).await.map_err(alerts_error)?;
@@ -828,8 +832,9 @@ async fn set_enabled(
     body: Result<Json<EnabledRequest>, JsonRejection>,
     enabled: bool,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(state, auth, denied).await?;
-    let alerts = alerts(state)?;
+    let caller = crate::api::require_admin(state, auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
     let Json(request) = body.map_err(|error| AlertApiError::unreadable_body(&error))?;
 
     let id = parse_id(id)?;
@@ -847,8 +852,9 @@ async fn list_notifications(
     auth: crate::api::Authenticated,
     Query(paged): Query<Paged>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let page = Page::parse(paged.limit, paged.offset).map_err(page_error)?;
     let id = parse_id(&id)?;
@@ -869,8 +875,9 @@ async fn list_destinations(
     Extension(state): Extension<Arc<AppState>>,
     auth: crate::api::Authenticated,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &auth, denied).await?;
-    let alerts = alerts(&state)?;
+    let caller = crate::api::require_admin(&state, &auth, denied).await?;
+    let view = state.of(caller.tenant);
+    let alerts = alerts(&view)?;
 
     let destinations: Vec<DestinationResponse> = alerts
         .destinations()

@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
 use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use sea_orm::{
@@ -6,26 +9,93 @@ use sea_orm::{
 };
 use serde_json::Value;
 
-use super::catalog_write::write_changes;
+use super::catalog_write::{seed_builtins, write_changes};
 use super::changes::catalog_changes;
 use super::{ConfigMeta, NewRun, ScoringStore, StoreError, StoredConfig, StoredRun};
+use crate::domain::access::TenantId;
+use crate::domain::scoring::SEED_RULE_ID;
 use crate::store::scoring_catalog::Catalog;
+use crate::store::{TENANT, bound};
 
 const SELECT_ASSIGNMENTS: &str = "SELECT id, person_id, role_id, kind, source,
             CAST(valid_from AS CHAR) AS valid_from,
             CAST(valid_to AS CHAR) AS valid_to
-     FROM scoring_person_role";
-const TRIM_RUNS: &str = "DELETE FROM scoring_role_run WHERE id NOT IN (SELECT id FROM (SELECT id FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT ?) AS kept)";
+     FROM scoring_person_role WHERE insight_tenant_id = {tenant}";
+const SELECT_CONFIG: &str =
+    "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
+            created_by, created_at
+     FROM scoring_formula_version WHERE insight_tenant_id = {tenant} AND role_id = ?";
+const RULE_HELD: &str =
+    "SELECT id FROM scoring_main_role_rule WHERE insight_tenant_id = {tenant} AND id = ?";
+const RUNS_PAST_KEPT: &str = "SELECT id FROM scoring_role_run WHERE insight_tenant_id = {tenant}
+     ORDER BY created_at DESC, id DESC LIMIT 18446744073709551615 OFFSET ?";
 
 #[derive(Debug, Clone)]
 pub(crate) struct MariaScoring {
     db: DatabaseConnection,
     runs_kept: u64,
+    tenant: TenantId,
+    seeded: Arc<Mutex<HashSet<TenantId>>>,
+}
+
+impl crate::store::Tenants<dyn ScoringStore> for MariaScoring {
+    fn of(&self, tenant: TenantId) -> Arc<dyn ScoringStore> {
+        Arc::new(Self {
+            tenant,
+            ..self.clone()
+        })
+    }
 }
 
 impl MariaScoring {
-    pub(crate) fn new(db: DatabaseConnection, runs_kept: u64) -> Self {
-        Self { db, runs_kept }
+    pub(crate) fn new(db: DatabaseConnection, runs_kept: u64, tenant: TenantId) -> Self {
+        Self {
+            db,
+            runs_kept,
+            tenant,
+            seeded: Arc::default(),
+        }
+    }
+
+    fn bound(&self, statement: Statement) -> Statement {
+        bound(self.tenant, statement)
+    }
+
+    fn remember_seeded(&self, seeded: bool) {
+        let mut known = self
+            .seeded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seeded {
+            known.insert(self.tenant);
+        } else {
+            known.remove(&self.tenant);
+        }
+    }
+
+    async fn builtins(&self) -> Result<(), StoreError> {
+        let known = self
+            .seeded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&self.tenant);
+        if known {
+            return Ok(());
+        }
+        let held = self
+            .db
+            .query_one_raw(self.bound(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                RULE_HELD,
+                [SEED_RULE_ID.to_string().into()],
+            )))
+            .await
+            .map_err(failed)?;
+        if held.is_none() {
+            seed_builtins(&self.db, self.tenant).await?;
+        }
+        self.remember_seeded(true);
+        Ok(())
     }
 }
 
@@ -73,13 +143,15 @@ impl ScoringStore for MariaScoring {
             StoreError::Failed
         })?;
         let transaction = self.begin_write().await?;
-        let current = VersionOnly::find_by_statement(Statement::from_sql_and_values(
-            DatabaseBackend::MySql,
-            "SELECT CAST(MAX(version) AS SIGNED) AS version FROM scoring_formula_version
-             WHERE role_id = ? FOR UPDATE"
-                .to_owned(),
-            [role_id.to_string().into()],
-        ))
+        let current = VersionOnly::find_by_statement(
+            self.bound(Statement::from_sql_and_values(
+                DatabaseBackend::MySql,
+                "SELECT CAST(MAX(version) AS SIGNED) AS version FROM scoring_formula_version
+             WHERE insight_tenant_id = {tenant} AND role_id = ?"
+                    .to_owned(),
+                [role_id.to_string().into()],
+            )),
+        )
         .one(&transaction)
         .await
         .map_err(failed)?
@@ -94,10 +166,11 @@ impl ScoringStore for MariaScoring {
         let version = current_version.saturating_add(1);
         let stored = i64::try_from(version).map_err(|_| StoreError::Failed)?;
         transaction
-            .execute_raw(Statement::from_sql_and_values(
+            .execute_raw(self.bound(Statement::from_sql_and_values(
                 DbBackend::MySql,
-                "INSERT INTO scoring_formula_version (id, role_id, version, document, created_by, created_at)
-                 VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6))",
+                "INSERT INTO scoring_formula_version
+                    (insight_tenant_id, id, role_id, version, document, created_by, created_at)
+                 VALUES ({tenant}, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))",
                 [
                     uuid::Uuid::now_v7().to_string().into(),
                     role_id.to_string().into(),
@@ -105,23 +178,28 @@ impl ScoringStore for MariaScoring {
                     body.into(),
                     by.into(),
                 ],
-            ))
+            )))
             .await
             .map_err(failed)?;
-        change_catalog(&transaction, Assignments::None, |catalog, _| {
-            let differs = catalog
-                .roles
-                .iter()
-                .any(|role| role.id == role_id && role.formula_id != Some(formula_id));
-            if differs {
-                catalog.update_role(
-                    role_id,
-                    None,
-                    &crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)),
-                )?;
-            }
-            Ok(())
-        })
+        change_catalog(
+            &transaction,
+            self.tenant,
+            Assignments::None,
+            |catalog, _| {
+                let differs = catalog
+                    .roles
+                    .iter()
+                    .any(|role| role.id == role_id && role.formula_id != Some(formula_id));
+                if differs {
+                    catalog.update_role(
+                        role_id,
+                        None,
+                        &crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)),
+                    )?;
+                }
+                Ok(())
+            },
+        )
         .await?;
         transaction.commit().await.map_err(failed)?;
         Ok(version)
@@ -133,13 +211,12 @@ impl ScoringStore for MariaScoring {
         version: u64,
     ) -> Result<Option<StoredConfig>, StoreError> {
         let version = i64::try_from(version).map_err(|_| StoreError::Failed)?;
-        let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
+        self.builtins().await?;
+        let row = ConfigRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
-            "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
-                    created_by, created_at
-             FROM scoring_formula_version WHERE role_id = ? AND version = ?",
+            format!("{SELECT_CONFIG} AND version = ?"),
             [role_id.to_string().into(), version.into()],
-        ))
+        )))
         .one(&self.db)
         .await
         .map_err(failed)?;
@@ -147,14 +224,12 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError> {
-        let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
+        self.builtins().await?;
+        let row = ConfigRow::find_by_statement(self.bound(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
-                    created_by, created_at
-             FROM scoring_formula_version WHERE role_id = ? ORDER BY version DESC LIMIT 1"
-                .to_owned(),
+            format!("{SELECT_CONFIG} ORDER BY version DESC LIMIT 1"),
             [role_id.to_string().into()],
-        ))
+        )))
         .one(&self.db)
         .await
         .map_err(failed)?;
@@ -166,17 +241,22 @@ impl ScoringStore for MariaScoring {
         role_id: uuid::Uuid,
         formula_id: uuid::Uuid,
     ) -> Result<Option<StoredConfig>, StoreError> {
-        linked_config(&self.db, role_id, formula_id).await
+        self.builtins().await?;
+        linked_config(&self.db, self.tenant, role_id, formula_id).await
     }
 
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError> {
-        let rows = MetaRow::find_by_statement(Statement::from_sql_and_values(
-            DatabaseBackend::MySql,
-            "SELECT CAST(version AS SIGNED) AS version, created_by, created_at
-             FROM scoring_formula_version WHERE role_id = ? ORDER BY version DESC"
-                .to_owned(),
-            [role_id.to_string().into()],
-        ))
+        self.builtins().await?;
+        let rows = MetaRow::find_by_statement(
+            self.bound(Statement::from_sql_and_values(
+                DatabaseBackend::MySql,
+                "SELECT CAST(version AS SIGNED) AS version, created_by, created_at
+             FROM scoring_formula_version
+             WHERE insight_tenant_id = {tenant} AND role_id = ? ORDER BY version DESC"
+                    .to_owned(),
+                [role_id.to_string().into()],
+            )),
+        )
         .all(&self.db)
         .await
         .map_err(failed)?;
@@ -214,10 +294,15 @@ impl ScoringStore for MariaScoring {
     ) -> Result<(), StoreError> {
         let transaction = self.begin_write().await?;
 
-        change_catalog(&transaction, Assignments::Open, |catalog, run_published| {
-            catalog.apply_resolutions(resolved, on, run_published);
-            Ok(())
-        })
+        change_catalog(
+            &transaction,
+            self.tenant,
+            Assignments::Open,
+            |catalog, run_published| {
+                catalog.apply_resolutions(resolved, on, run_published);
+                Ok(())
+            },
+        )
         .await?;
         self.store_run(&transaction, run).await?;
         transaction.commit().await.map_err(failed)?;
@@ -225,12 +310,15 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
-        let row = RunRow::find_by_statement(Statement::from_string(
-            DatabaseBackend::MySql,
-            "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT 1"
-                .to_owned(),
-        ))
+        let row = RunRow::find_by_statement(
+            self.bound(Statement::from_string(
+                DatabaseBackend::MySql,
+                "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
+             FROM scoring_role_run WHERE insight_tenant_id = {tenant}
+             ORDER BY created_at DESC, id DESC LIMIT 1"
+                    .to_owned(),
+            )),
+        )
         .one(&self.db)
         .await
         .map_err(failed)?;
@@ -238,7 +326,7 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn has_run(&self) -> Result<bool, StoreError> {
-        run_exists(&self.db).await
+        run_exists(&self.db, self.tenant).await
     }
 
     async fn delete_role(
@@ -255,7 +343,10 @@ impl ScoringStore for MariaScoring {
     async fn list_roles(
         &self,
     ) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError> {
-        Ok(load_catalog(&self.db, Assignments::None).await?.roles)
+        self.builtins().await?;
+        Ok(load_catalog(&self.db, self.tenant, Assignments::None)
+            .await?
+            .roles)
     }
 
     async fn create_role(
@@ -274,7 +365,10 @@ impl ScoringStore for MariaScoring {
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
         let stored = match formula {
             crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) => {
-                linked_config(&self.db, id, formula_id).await?.is_some()
+                self.builtins().await?;
+                linked_config(&self.db, self.tenant, id, formula_id)
+                    .await?
+                    .is_some()
             }
             crate::store::scoring_catalog::FormulaLink::Set(None)
             | crate::store::scoring_catalog::FormulaLink::Unchanged => true,
@@ -288,7 +382,10 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn rule(&self) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {
-        Ok(load_catalog(&self.db, Assignments::None).await?.rule)
+        self.builtins().await?;
+        Ok(load_catalog(&self.db, self.tenant, Assignments::None)
+            .await?
+            .rule)
     }
 
     async fn save_rule(
@@ -306,27 +403,29 @@ impl ScoringStore for MariaScoring {
     async fn assignments(
         &self,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
-        Ok(load_catalog(&self.db, Assignments::All).await?.assignments)
+        Ok(load_catalog(&self.db, self.tenant, Assignments::All)
+            .await?
+            .assignments)
     }
 
     async fn open_assignments(
         &self,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
-        read_assignments(&self.db, Assignments::Open).await
+        read_assignments(&self.db, self.tenant, Assignments::Open).await
     }
 
     async fn open_assignments_of(
         &self,
         person_id: &str,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
-        read_assignments(&self.db, Assignments::OpenOf(person_id.trim())).await
+        read_assignments(&self.db, self.tenant, Assignments::OpenOf(person_id.trim())).await
     }
 
     async fn person_assignments(
         &self,
         person_id: &str,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
-        read_assignments(&self.db, Assignments::Of(person_id.trim())).await
+        read_assignments(&self.db, self.tenant, Assignments::Of(person_id.trim())).await
     }
 
     async fn set_main(
@@ -411,17 +510,25 @@ enum Assignments<'a> {
 
 impl MariaScoring {
     async fn begin_write(&self) -> Result<sea_orm::DatabaseTransaction, StoreError> {
+        self.builtins().await?;
         let transaction = self.db.begin().await.map_err(failed)?;
 
-        // INVARIANT: each write locks the one rule row before its first read.
-        // This lock puts the role writes and the run in one order.
-        transaction
-            .execute_raw(Statement::from_string(
+        // INVARIANT: each write locks the tenant's one rule row, by its full
+        // key, before its first read. This lock puts the tenant's role writes
+        // and runs in one order and leaves other tenants' rows unlocked.
+        let held = transaction
+            .query_one_raw(self.bound(Statement::from_sql_and_values(
                 DatabaseBackend::MySql,
-                "SELECT id FROM scoring_main_role_rule FOR UPDATE".to_owned(),
-            ))
+                format!("{RULE_HELD} FOR UPDATE"),
+                [SEED_RULE_ID.to_string().into()],
+            )))
             .await
             .map_err(failed)?;
+        if held.is_none() {
+            self.remember_seeded(false);
+            tracing::error!(tenant = %self.tenant, "the tenant holds no main role rule to lock");
+            return Err(StoreError::Failed);
+        }
         Ok(transaction)
     }
 
@@ -441,7 +548,7 @@ impl MariaScoring {
     ) -> Result<T, StoreError> {
         let transaction = self.begin_write().await?;
 
-        let result = change_catalog(&transaction, scope, change).await?;
+        let result = change_catalog(&transaction, self.tenant, scope, change).await?;
         transaction.commit().await.map_err(failed)?;
         Ok(result)
     }
@@ -451,19 +558,37 @@ impl MariaScoring {
         conn: &impl ConnectionTrait,
         run: NewRun<'_>,
     ) -> Result<(), StoreError> {
-        conn.execute_raw(Statement::from_sql_and_values(
+        conn.execute_raw(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
-            "INSERT INTO scoring_role_run (id, document, created_by, created_at)
-             VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
+            "INSERT INTO scoring_role_run (insight_tenant_id, id, document, created_by, created_at)
+             VALUES ({tenant}, ?, ?, ?, UTC_TIMESTAMP(6))",
             [run.id.into(), run.document.as_str().into(), run.by.into()],
-        ))
+        )))
         .await
         .map_err(failed)?;
-        conn.execute_raw(Statement::from_sql_and_values(
+        let past: Vec<sea_orm::Value> = conn
+            .query_all_raw(self.bound(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                RUNS_PAST_KEPT,
+                [self.runs_kept.into()],
+            )))
+            .await
+            .map_err(failed)?
+            .iter()
+            .map(|row| row.try_get::<String>("", "id").map(Into::into))
+            .collect::<Result<_, _>>()
+            .map_err(failed)?;
+        if past.is_empty() {
+            return Ok(());
+        }
+        let marks = vec!["?"; past.len()].join(", ");
+        conn.execute_raw(self.bound(Statement::from_sql_and_values(
             DbBackend::MySql,
-            TRIM_RUNS,
-            [self.runs_kept.into()],
-        ))
+            format!(
+                "DELETE FROM scoring_role_run WHERE insight_tenant_id = {TENANT} AND id IN ({marks})"
+            ),
+            past,
+        )))
         .await
         .map_err(failed)?;
         Ok(())
@@ -472,33 +597,36 @@ impl MariaScoring {
 
 async fn change_catalog<T>(
     conn: &impl ConnectionTrait,
+    tenant: TenantId,
     scope: Assignments<'_>,
     change: impl FnOnce(&mut Catalog, bool) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
-    let run_published = run_exists(conn).await?;
-    let stored = load_catalog(conn, scope).await?;
+    let run_published = run_exists(conn, tenant).await?;
+    let stored = load_catalog(conn, tenant, scope).await?;
     let mut catalog = stored.clone();
 
     let result = change(&mut catalog, run_published)?;
 
-    write_changes(conn, &catalog_changes(&stored, &catalog)).await?;
+    write_changes(conn, tenant, &catalog_changes(&stored, &catalog)).await?;
     Ok(result)
 }
 
 async fn linked_config(
     conn: &impl ConnectionTrait,
+    tenant: TenantId,
     role_id: uuid::Uuid,
     formula_id: uuid::Uuid,
 ) -> Result<Option<StoredConfig>, StoreError> {
-    let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
-        DatabaseBackend::MySql,
-        "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
-                created_by, created_at
-         FROM scoring_formula_version
-         WHERE role_id = ? AND LOWER(JSON_VALUE(document, '$.id')) = ?
-         ORDER BY version DESC LIMIT 1"
-            .to_owned(),
-        [role_id.to_string().into(), formula_id.to_string().into()],
+    let row = ConfigRow::find_by_statement(bound(
+        tenant,
+        Statement::from_sql_and_values(
+            DatabaseBackend::MySql,
+            format!(
+                "{SELECT_CONFIG} AND LOWER(JSON_VALUE(document, '$.id')) = ?
+                 ORDER BY version DESC LIMIT 1"
+            ),
+            [role_id.to_string().into(), formula_id.to_string().into()],
+        ),
     ))
     .one(conn)
     .await
@@ -564,11 +692,15 @@ pub(super) struct RuleSql {
     pub(super) default_role_id: Option<String>,
 }
 
-async fn run_exists(conn: &impl ConnectionTrait) -> Result<bool, StoreError> {
+async fn run_exists(conn: &impl ConnectionTrait, tenant: TenantId) -> Result<bool, StoreError> {
     let found = conn
-        .query_one_raw(Statement::from_string(
-            DatabaseBackend::MySql,
-            "SELECT 1 FROM scoring_role_run LIMIT 1".to_owned(),
+        .query_one_raw(bound(
+            tenant,
+            Statement::from_string(
+                DatabaseBackend::MySql,
+                "SELECT 1 FROM scoring_role_run WHERE insight_tenant_id = {tenant} LIMIT 1"
+                    .to_owned(),
+            ),
         ))
         .await
         .map_err(failed)?;
@@ -578,21 +710,29 @@ async fn run_exists(conn: &impl ConnectionTrait) -> Result<bool, StoreError> {
 
 async fn load_catalog(
     conn: &impl ConnectionTrait,
+    tenant: TenantId,
     scope: Assignments<'_>,
 ) -> Result<Catalog, StoreError> {
-    let roles = RoleSql::find_by_statement(Statement::from_string(
-        DatabaseBackend::MySql,
-        "SELECT id, name, formula_id FROM scoring_role".to_owned(),
+    let roles = RoleSql::find_by_statement(bound(
+        tenant,
+        Statement::from_string(
+            DatabaseBackend::MySql,
+            "SELECT id, name, formula_id FROM scoring_role WHERE insight_tenant_id = {tenant}"
+                .to_owned(),
+        ),
     ))
     .all(conn)
     .await
     .map_err(failed)?;
-    let assignments = load_assignments(conn, scope).await?;
-    let rule = RuleSql::find_by_statement(Statement::from_string(
-        DatabaseBackend::MySql,
-        "SELECT id, source, field_name, CAST(cases AS CHAR) AS cases, default_role_id
-         FROM scoring_main_role_rule LIMIT 1"
-            .to_owned(),
+    let assignments = load_assignments(conn, tenant, scope).await?;
+    let rule = RuleSql::find_by_statement(bound(
+        tenant,
+        Statement::from_sql_and_values(
+            DatabaseBackend::MySql,
+            "SELECT id, source, field_name, CAST(cases AS CHAR) AS cases, default_role_id
+             FROM scoring_main_role_rule WHERE insight_tenant_id = {tenant} AND id = ?",
+            [SEED_RULE_ID.to_string().into()],
+        ),
     ))
     .one(conn)
     .await
@@ -602,22 +742,23 @@ async fn load_catalog(
 
 async fn load_assignments(
     conn: &impl ConnectionTrait,
+    tenant: TenantId,
     scope: Assignments<'_>,
 ) -> Result<Vec<AssignmentSql>, StoreError> {
     let statement = match scope {
         Assignments::None => return Ok(Vec::new()),
         Assignments::Of(person_id) => Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            format!("{SELECT_ASSIGNMENTS} WHERE person_id = ? ORDER BY id"),
+            format!("{SELECT_ASSIGNMENTS} AND person_id = ? ORDER BY id"),
             [person_id.into()],
         ),
         Assignments::Open => Statement::from_string(
             DatabaseBackend::MySql,
-            format!("{SELECT_ASSIGNMENTS} WHERE valid_to IS NULL ORDER BY id"),
+            format!("{SELECT_ASSIGNMENTS} AND valid_to IS NULL ORDER BY id"),
         ),
         Assignments::OpenOf(person_id) => Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            format!("{SELECT_ASSIGNMENTS} WHERE person_id = ? AND valid_to IS NULL ORDER BY id"),
+            format!("{SELECT_ASSIGNMENTS} AND person_id = ? AND valid_to IS NULL ORDER BY id"),
             [person_id.into()],
         ),
         #[cfg(test)]
@@ -627,7 +768,7 @@ async fn load_assignments(
         ),
     };
 
-    AssignmentSql::find_by_statement(statement)
+    AssignmentSql::find_by_statement(bound(tenant, statement))
         .all(conn)
         .await
         .map_err(failed)
@@ -635,9 +776,10 @@ async fn load_assignments(
 
 async fn read_assignments(
     conn: &impl ConnectionTrait,
+    tenant: TenantId,
     scope: Assignments<'_>,
 ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
-    load_assignments(conn, scope)
+    load_assignments(conn, tenant, scope)
         .await?
         .into_iter()
         .map(assignment_of)

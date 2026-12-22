@@ -2,6 +2,7 @@ use chrono::NaiveDate;
 use uuid::Uuid;
 
 use super::{MariaScoring, MemoryScoring, ScoringStore};
+use crate::domain::access::TenantId;
 use crate::domain::scoring::roles::{PersonRole, RoleKind};
 
 fn day(month: u32, day_of_month: u32) -> NaiveDate {
@@ -159,7 +160,7 @@ async fn each_read_returns_only_the_rows_it_names_in_mariadb() {
     };
     let _turn = crate::live_mariadb::TURN.lock().await;
 
-    each_read_returns_only_the_rows_it_names(&MariaScoring::new(db, 90)).await;
+    each_read_returns_only_the_rows_it_names(&MariaScoring::new(db, 90, TenantId::TEST)).await;
 }
 
 #[tokio::test]

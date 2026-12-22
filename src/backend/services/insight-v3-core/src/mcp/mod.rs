@@ -39,6 +39,7 @@ pub(crate) fn router(
     surfaces: tools::CustomSurfaces,
     cancellation: CancellationToken,
 ) -> anyhow::Result<Router> {
+    let tenant = surfaces.tenant();
     let service: StreamableHttpService<tools::CustomSurfaces, LocalSessionManager> =
         StreamableHttpService::new(
             move || Ok(surfaces.clone()),
@@ -59,6 +60,7 @@ pub(crate) fn router(
 
     Ok(Router::new()
         .nest_service(auth::MCP_PATH, service)
+        .layer(middleware::from_fn_with_state(tenant, auth::same_tenant))
         .layer(middleware::from_fn_with_state(verifier, auth::authenticate)))
 }
 

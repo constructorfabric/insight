@@ -10,7 +10,7 @@ use crate::live_mariadb::{store_or_skip, unique};
 use crate::store::definitions::MariaDefinitions;
 
 fn a_person() -> Caller {
-    Caller::administrator(PersonId::new(Uuid::now_v7()))
+    Caller::admin(PersonId::new(Uuid::now_v7()))
 }
 
 fn dashboard(name: &str) -> DefinitionId {

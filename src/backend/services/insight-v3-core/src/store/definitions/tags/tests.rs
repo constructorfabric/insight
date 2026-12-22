@@ -16,7 +16,7 @@ fn a_tag_is_found_and_made_within_one_owners_scope() {
     );
     assert!(INSERT_TAG.contains("owner_person_id"), "{INSERT_TAG}");
     assert!(
-        COUNT_TAGS.ends_with("WHERE owner_scope = ?"),
+        COUNT_TAGS.ends_with("WHERE insight_tenant_id = {tenant} AND owner_scope = ?"),
         "{COUNT_TAGS}"
     );
 }

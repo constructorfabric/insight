@@ -100,7 +100,7 @@ impl Stand {
             Catalog::fixed(Vec::new()),
         ));
 
-        CustomSurfaces::new(state)
+        CustomSurfaces::new(state, crate::domain::access::TenantId::TEST)
     }
 
     async fn drop_database(&self) {

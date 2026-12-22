@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
 use super::{AppState, Authenticated, data_write};
+use crate::domain::access::Caller;
 
 pub(crate) const MAX_CONCURRENT_WRITES: usize = 64;
 pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
@@ -52,13 +53,13 @@ fn screen(request: &Request) -> Result<Authenticated, CanonicalError> {
     Authenticated::from_parts(request.extensions(), request.headers())
 }
 
-async fn admit_bearer(gate: &Gate, auth: &Authenticated) -> Result<(), CanonicalError> {
+async fn admit_bearer(gate: &Gate, auth: &Authenticated) -> Result<Caller, CanonicalError> {
     let admitted = data_write::admit_administrator(&gate.state, auth, admin_only).await?;
 
-    data_write::require_data_write(&admitted, data_write_refused).map(|_| ())
+    data_write::require_data_write(&admitted, data_write_refused)
 }
 
-async fn authenticate(State(gate): State<Gate>, request: Request, next: Next) -> Response {
+async fn authenticate(State(gate): State<Gate>, mut request: Request, next: Next) -> Response {
     let auth = match screen(&request) {
         Ok(auth) => auth,
         Err(refusal) => return no_store(refusal.into_response()),
@@ -66,9 +67,11 @@ async fn authenticate(State(gate): State<Gate>, request: Request, next: Next) ->
     let Ok(permit) = gate.admission.write_slots.clone().try_acquire_owned() else {
         return no_store(capacity_error().into_response());
     };
-    if let Err(refusal) = admit_bearer(&gate, &auth).await {
-        return no_store(refusal.into_response());
-    }
+    let caller = match admit_bearer(&gate, &auth).await {
+        Ok(caller) => caller,
+        Err(refusal) => return no_store(refusal.into_response()),
+    };
+    request.extensions_mut().insert(caller);
 
     // INVARIANT: the permit spans the identity call, body polling, preparation, and ClickHouse I/O.
     let response = next.run(request).await;

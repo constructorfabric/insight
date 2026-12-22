@@ -69,7 +69,7 @@ async fn with_boards(names: &[&str]) -> MemoryDefinitions {
 
 async fn listed(store: &MemoryDefinitions) -> Vec<(String, u64)> {
     store
-        .list_tags(Caller::administrator(me()))
+        .list_tags(Caller::admin(me()))
         .await
         .unwrap_or_else(|error| panic!("the tags must list: {error}"))
         .into_iter()
@@ -368,7 +368,7 @@ async fn a_page_by_tag_holds_the_dashboards_carrying_any_of_them() -> R {
 
     let found = store
         .page_dashboards(
-            Caller::administrator(me()),
+            Caller::admin(me()),
             &tagged("", None, any_of(&["alpha", "BETA"])),
             page,
         )
@@ -396,21 +396,21 @@ async fn a_page_by_tag_still_searches_and_keeps_to_its_folder() -> R {
 
     let searched = store
         .page_dashboards(
-            Caller::administrator(me()),
+            Caller::admin(me()),
             &tagged("deliv", None, alpha.clone()),
             page,
         )
         .await?;
     let filed = store
         .page_dashboards(
-            Caller::administrator(me()),
+            Caller::admin(me()),
             &tagged("", Some(FolderFilter::In(platform)), alpha.clone()),
             page,
         )
         .await?;
     let unfiled = store
         .page_dashboards(
-            Caller::administrator(me()),
+            Caller::admin(me()),
             &tagged("", Some(FolderFilter::Unfiled), alpha),
             page,
         )
@@ -432,7 +432,7 @@ async fn a_page_by_a_tag_nobody_carries_is_empty() -> R {
 
     let found = store
         .page_dashboards(
-            Caller::administrator(me()),
+            Caller::admin(me()),
             &tagged("", None, any_of(&["Omega"])),
             Page::parse(None, None)?,
         )
@@ -500,7 +500,7 @@ async fn two_owners_hold_tags_of_one_name_apart_and_a_filter_finds_both() -> R {
     assert_eq!(listed(&store).await, [("Delivery".to_owned(), 2)]);
     let found = store
         .page_dashboards(
-            Caller::administrator(me()),
+            Caller::admin(me()),
             &tagged("", None, any_of(&["DELIVERY"])),
             Page::parse(None, None)?,
         )

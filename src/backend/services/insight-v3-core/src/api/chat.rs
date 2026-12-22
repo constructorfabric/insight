@@ -124,8 +124,9 @@ async fn handle_chat(
     .await?;
     let Json(request) = request.map_err(|error| ChatApiError::unreadable_body(&error))?;
 
-    let briefing = state.assistant().briefing(caller).await;
-    let schemas = DatasetSchemas::new(state.datasets(), state.store());
+    let view = state.of(caller.tenant);
+    let briefing = view.assistant().briefing(caller).await;
+    let schemas = DatasetSchemas::new(view.datasets(), view.store());
     let proposal = state
         .chat()
         .propose(&Ask {
@@ -146,7 +147,7 @@ async fn handle_chat(
                 .as_ref()
                 .and_then(MetricQuery::dataset)
                 .map(str::to_owned);
-            let result = answered_with(&state, query).await?;
+            let result = answered_with(&view, query).await?;
             let reply = match &result {
                 Some(rows) if rows.rows.is_empty() => no_rows(queried.as_deref()),
                 _ => reply,
@@ -160,7 +161,7 @@ async fn handle_chat(
             widgets,
             dashboard,
         } => {
-            let stored = state
+            let stored = view
                 .surfaces(caller)
                 .store_proposal(metric, widgets, dashboard)
                 .await
@@ -208,14 +209,14 @@ fn no_rows(table: Option<&str>) -> String {
 }
 
 async fn answered_with(
-    state: &AppState,
+    view: &crate::api::TenantState<'_>,
     query: Option<MetricQuery>,
 ) -> Result<Option<RunResult>, CanonicalError> {
     let Some(query) = query else {
         return Ok(None);
     };
 
-    let answered = state
+    let answered = view
         .metric_runs()
         .answer(&query)
         .await
