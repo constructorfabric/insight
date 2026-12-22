@@ -130,7 +130,7 @@ DefinitionKind::Metric,
         let schedule = Arc::new(schedule);
         let store = Arc::new(alerts);
         let mut state = AppState::new(
-            crate::domain::query::metric_query::MetricRunner::new(
+            crate::domain::query::metric_query::Warehouse::for_tests(
                 client,
                 crate::domain::query::metric_query::People::new("identity"),
             ),
@@ -930,7 +930,7 @@ async fn a_notification_shows_its_delivery_state() -> R {
     Ok(())
 }
 
-const NO_ENGINE: &[u8] = b"\x01\x06engine\x06String";
+const NO_ENGINE: &[u8] = b"\x02\x06engine\x0etenant_columns\x06String\x06UInt64";
 
 async fn two_teams() -> (String, tokio::task::JoinHandle<()>) {
     use axum::Json;

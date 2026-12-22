@@ -18,7 +18,7 @@ use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel, D
 use crate::domain::personal::{
     Direction, MetricFormat, PersonalSettings, PersonalSettingsStore as _,
 };
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::domain::sharing::{Grant, Grants as _, Shared};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
@@ -215,7 +215,7 @@ impl Harness {
         let openapi = OpenApiRegistryImpl::new();
         let definitions = Arc::new(MemoryDefinitions::new());
         let state = Arc::new(AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(&url, "insight")),
                 People::new("identity"),
             ),

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{AppState, Authenticated, caller, verified, verified_as};
 use crate::chat::ChatClient;
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
@@ -19,7 +19,7 @@ fn state(identity: IdentityClient) -> Arc<AppState> {
     let url = "http://clickhouse.invalid";
 
     Arc::new(AppState::new(
-        MetricRunner::new(
+        Warehouse::for_tests(
             insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "insight")),
             People::new("identity"),
         ),

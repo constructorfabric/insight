@@ -15,7 +15,7 @@ use crate::chat::ChatClient;
 use crate::domain::access::PersonId;
 use crate::domain::kinds::dashboard::{HeadingItem, TextItem, WidgetItem, WidgetSize};
 use crate::domain::personal::{Direction, MetricFormat, PersonalSettings};
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::store::catalog::{Catalog, Column, Layer, TableSchema};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
@@ -111,7 +111,7 @@ fn built_with(
     });
 
     let state = Arc::new(AppState::new(
-        MetricRunner::new(client(), People::new("identity")),
+        Warehouse::for_tests(client(), People::new("identity")),
         Arc::new(MemoryDefinitions::new()),
         ChatClient::keyless(),
         identity,

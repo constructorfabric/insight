@@ -12,7 +12,7 @@ use super::*;
 use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::definition::Definitions as _;
-use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::query::metric_query::Warehouse;
 use crate::store::definitions::memory::MemoryDefinitions;
 
 fn commits() -> serde_json::Value {
@@ -81,7 +81,7 @@ impl TestHarness {
         let openapi = OpenApiRegistryImpl::new();
         let url = mock.url();
         let state = Arc::new(AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "insight")),
                 crate::domain::query::metric_query::People::new("identity"),
             ),

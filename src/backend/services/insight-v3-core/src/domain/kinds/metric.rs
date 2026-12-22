@@ -11,7 +11,9 @@ use crate::domain::query::composite::Composite;
 use crate::domain::query::metric::{COMBINE_KEY, Metric};
 use crate::domain::query::metric_query::TableEngine;
 use crate::domain::query::metric_query::over::Over;
-use crate::domain::query::metric_query::{CompiledQuery, MetricQuery, MetricQueryError, People};
+use crate::domain::query::metric_query::{
+    CompiledQuery, MetricQuery, MetricQueryError, QueryScope,
+};
 use crate::domain::query::time_window::Window;
 use crate::domain::violation::{Reason, Violation};
 
@@ -105,7 +107,7 @@ pub(crate) async fn compiled(
     };
 
     let Some(named) = query.dataset() else {
-        query.check_table().map_err(KindError::Compile)?;
+        query.check_table(over.people).map_err(KindError::Compile)?;
         return query
             .compile_window(over.people, &Window::legacy(), TableEngine::Other, None)
             .map_err(KindError::Compile);
@@ -128,12 +130,12 @@ pub(crate) async fn compiled(
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CompileAgainst<'a> {
     pub(crate) database: &'a str,
-    pub(crate) people: &'a People,
+    pub(crate) people: &'a QueryScope,
 }
 
 fn validate_by_compiling(
     metric: &MetricQuery,
-    people: &People,
+    people: &QueryScope,
     over: Option<Over<'_>>,
     dated: bool,
 ) -> Result<(), KindError> {
@@ -150,14 +152,14 @@ fn validate_by_compiling(
 
 fn compiles_windowed(
     metric: &MetricQuery,
-    people: &People,
+    people: &QueryScope,
     over: Option<Over<'_>>,
 ) -> Result<(), KindError> {
     metric
         .compile_window(people, &Window::EMPTY, WRITE_TIME_ENGINE, over)
         .map_err(KindError::Compile)?;
     metric
-        .undated_query(WRITE_TIME_ENGINE, over)
+        .undated_query(WRITE_TIME_ENGINE, over, people)
         .map_err(KindError::Compile)?;
 
     Ok(())

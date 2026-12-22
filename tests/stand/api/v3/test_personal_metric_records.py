@@ -53,7 +53,6 @@ def test_a_period_with_no_record_answers_an_empty_page(
 
 @writes_rows
 @pytest.mark.reliability
-@pytest.mark.xfail(strict=True, reason="tenant leak #4485")
 def test_the_records_of_a_personal_metric_page_by_cursor_to_the_last_record(
     lead_session: PersonaSession,
     personal_lines: PersonalLines,
@@ -79,7 +78,6 @@ def test_the_records_of_a_personal_metric_page_by_cursor_to_the_last_record(
 
 @writes_rows
 @pytest.mark.reliability
-@pytest.mark.xfail(strict=True, reason="tenant leak #4485")
 def test_the_records_refuse_a_cursor_they_did_not_issue(
     lead_session: PersonaSession,
     personal_lines: PersonalLines,

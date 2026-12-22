@@ -142,3 +142,57 @@ fn a_sparkline_row_cap_counts_the_periods_of_the_grain_the_metric_fixes() {
         assert_eq!(read, cap, "{token} pinned to {pinned:?}");
     }
 }
+
+#[tokio::test]
+async fn a_composite_refuses_a_closed_child_table_before_it_reads_the_warehouse() {
+    let definitions = crate::store::definitions::memory::MemoryDefinitions::new();
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(Utc::now());
+    let unreachable = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+        "http://127.0.0.1:1",
+        "insight",
+    ));
+    let runner = MetricRunner::for_tests(
+        unreachable,
+        crate::domain::query::metric_query::People::new("identity"),
+    );
+    let child = json!({
+        "table": "system.query_log",
+        "group_by": ["user"],
+        "fields": [
+            { "column": "user", "type": "string", "as_name": "user" },
+            { "column": "query_id", "type": "string", "agg": "count", "as_name": "queries" }
+        ]
+    });
+    let composite = json!({
+        "combine": { "a": "closed-child", "b": "closed-child" },
+        "group_by": ["user"],
+        "fields": [
+            { "as_name": "a_queries", "field": "a.queries" },
+            { "as_name": "b_queries", "field": "b.queries" },
+            { "as_name": "queries", "add": ["a_queries", "b_queries"] }
+        ]
+    });
+    for (name, body) in [("closed-child", &child), ("closed-composite", &composite)] {
+        let id =
+            DefinitionId::parse(name).unwrap_or_else(|error| panic!("`{name}` is an id: {error}"));
+        definitions
+            .seed(DefinitionKind::Metric, &id, body)
+            .await
+            .unwrap_or_else(|error| panic!("the store takes `{name}`: {error}"));
+    }
+    let runs = MetricRuns::new(&definitions, &runner, &datasets, "insight_datasets");
+    let id = DefinitionId::parse("closed-composite")
+        .unwrap_or_else(|error| panic!("the composite id parses: {error}"));
+    let request = WindowRequest::parse(None, None)
+        .unwrap_or_else(|error| panic!("an empty window parses: {error}"));
+
+    let refused = runs.run(&id, &request).await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(CustomError::Compile(MetricQueryError::OutsideScope(ref database))) if database == "system"
+        ),
+        "{refused:?}"
+    );
+}
