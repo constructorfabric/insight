@@ -16,7 +16,6 @@ import { saveError } from "./save-error";
 
 import { ConnectorScheduleHeader } from "@/components/portal/connector-schedule-header";
 import { ConnectorScheduleTooltip } from "../connector-schedule-tooltip";
-import { ConnectorScheduleDetails } from "../connector-schedule-details";
 import { resetScheduleTooltip } from "@/lib/portal/connector-schedule-tooltip";
 import { scheduleTimePhrase } from "@/lib/portal/connector-schedule-time";
 import { validateScheduleCrons } from "@/lib/portal/connector-schedule-validation";
@@ -81,7 +80,6 @@ export function ConnectorScheduleEditor({
   );
   const [error, setError] = useState<string | { kind: "conflict" }>("");
   const [fieldErrors, setFieldErrors] = useState<Violation[]>([]);
-  const [errorDetails, setErrorDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [validationAttempt, setValidationAttempt] = useState(0);
   const value = choice.kind === "hours" ? `hours-${choice.hours}` : choice.kind;
@@ -170,7 +168,6 @@ export function ConnectorScheduleEditor({
     if (busy || (!reset && (!canBuild || !changed))) return;
     setBusy(true);
     setError("");
-    setErrorDetails("");
     setFieldErrors([]);
     try {
       await save(current.etag, reset ? null : crons);
@@ -200,12 +197,7 @@ export function ConnectorScheduleEditor({
               ]
         );
       } else if (failure instanceof ConnectorsApiError) {
-        const failureMessage = saveError(
-          failure,
-          current.schedule.next_reconcile_at
-        );
-        setError(failureMessage.summary);
-        setErrorDetails(failureMessage.details);
+        setError(saveError(failure, current.schedule.next_reconcile_at));
         try {
           const next = await reload();
           const running = next.schedule.live?.crons;
@@ -248,7 +240,6 @@ export function ConnectorScheduleEditor({
       {message && (
         <Alert role="alert" data-refusal tabIndex={-1} variant="destructive">
           {message}
-          {errorDetails && <ConnectorScheduleDetails text={errorDetails} />}
         </Alert>
       )}
       <fieldset disabled={busy} className="min-w-0 space-y-3">
@@ -347,12 +338,6 @@ export function ConnectorScheduleEditor({
       {(choice.kind !== "custom" || canBuild) && (
         <div className="max-w-full min-w-0 space-y-1 justify-self-start rounded-lg bg-muted p-2.5 text-sm">
           <ConnectorScheduleRuns crons={canBuild ? crons : []} preview />
-          {choice.kind !== "custom" && canBuild && (
-            <p className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs text-muted-foreground">
-              <code className="min-w-0">{crons.join("; ")}</code>{" "}
-              <span className="shrink-0">{t("common.period.utc")}</span>
-            </p>
-          )}
           {!canBuild && choice.kind !== "custom" && (
             <p className="text-destructive">
               {t("connectors.editor.invalid_schedule")}

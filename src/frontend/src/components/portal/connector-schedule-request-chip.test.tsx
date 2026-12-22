@@ -135,21 +135,21 @@ describe.each([false, true])(
       [
         "no_cronworkflow",
         "Not scheduled yet",
-        "This instance has no sync schedule yet",
+        "Takes effect after the next check",
         "lucide-clock",
         "text-warning",
       ],
       [
         "awaiting_reconcile",
         "Pending",
-        "The deployment schedule is shown after the next check",
+        "The default schedule shows after the next check",
         "lucide-clock",
         "text-warning",
       ],
       [
         "different_schedule",
         "Pending",
-        "The sync job runs a different schedule",
+        "Takes effect after the next check",
         "lucide-clock",
         "text-warning",
       ],
@@ -333,10 +333,10 @@ it.each([false, true])(
     mocks.summaryStatus = "inherited";
     mocks.summaryError = "live sync job identity does not match";
     render(<ConnectorHealthPane />, { wrapper: AppTooltips });
-    const chip = screen.getByRole("img", { name: "Can't read" });
+    const chip = screen.getByRole("img", { name: "Unknown" });
     await userEvent.hover(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      mocks.summaryError
+      /^The schedule in use cannot be read now\.$/
     );
   }
 );

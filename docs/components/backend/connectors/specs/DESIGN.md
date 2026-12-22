@@ -559,8 +559,8 @@ A `connection` wait has no warning or timeout.
 If the result contains no matching run, `holder_started_at` is null and the page says that the run waits for another sync.
 
 The history API returns the flag for a capacity wait and the workflow name in `holder` for a writer lock (`lock`).
-The Connectors page shows the scheduler reason and renders a generic label from the flag.
-The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
+The Connectors page renders a generic label from the flag. It does not show the scheduler reason.
+The **Load data** step shows one line per withdrawn job. The line shows whether the sync waits to try again or has a new job.
 If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
@@ -582,7 +582,7 @@ If the observer misses the start of the latest Bronze attempt or all stage start
 It subtracts recorded waits on the first attempt.
 A later transformation start cannot replace a missing Bronze start.
 Before the first stage starts, the table shows **Queued** with the elapsed wait time.
-The selected run shows this time once in **Run steps**.
+The selected sync shows this time once in **Steps**.
 For a connection wait, the page shows `after HH:mm:ss` when the holder's start time is available.
 If the holder started on an earlier UTC day, the hint includes the day and month.
 The tooltip shows the full date and time in UTC.

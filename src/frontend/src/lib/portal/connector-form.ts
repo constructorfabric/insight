@@ -270,14 +270,9 @@ export function requiredProblems(
       draft.kind === "secret"
         ? !holdsValue(field, draft)
         : wireValue(field, draft) === undefined;
-    if (empty)
-      problems[field.key] = requiredSentence(t, field.title ?? field.key);
+    if (empty) problems[field.key] = t("connectors.manage.errors.required");
   }
   return problems;
-}
-
-export function requiredSentence(t: TFunction, title: string): string {
-  return t("connectors.manage.errors.required", { field: title });
 }
 
 export function limitProblems(

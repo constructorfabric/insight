@@ -94,7 +94,7 @@ it("shows a conflict even when the current job is already paused", () => {
   mocks.suspension.submittedAt = 1;
   render(pane());
   expect(screen.getByRole("alert")).toHaveTextContent(
-    "Someone changed the manual pause."
+    "Someone else paused or resumed this schedule."
   );
 });
 
@@ -115,9 +115,7 @@ it("shows the saved manual choice separately from the effective upgrade pause", 
   expect(
     screen.getByText("Paused during an upgrade. It resumes by itself.")
   ).toBeVisible();
-  expect(
-    screen.getByText("Waiting for the schedule to apply the change.")
-  ).toBeVisible();
+  expect(screen.getByText("The change takes effect soon.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
   expect(mocks.suspend).toHaveBeenLastCalledWith({
     suspended: true,
@@ -150,9 +148,7 @@ it("offers only the schedule action that the service lists", () => {
   listed.schedule.actions = ["resume"];
   mocks.query.data = listed;
   const view = render(pane());
-  expect(
-    screen.getByRole("button", { name: "Resume schedule" })
-  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Resume schedule" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
 
   const unread = read();

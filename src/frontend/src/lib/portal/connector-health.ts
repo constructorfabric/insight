@@ -2,6 +2,7 @@ import { Cron } from "croner";
 
 import type {
   AppliedSchedule,
+  ConnectorHealth,
   ConnectorHealthSummary,
   ConnectorInstanceRef,
   SyncFact,
@@ -9,6 +10,16 @@ import type {
 } from "@/api/connector-health-client";
 import i18n from "@/i18n";
 import { nextScheduledRun } from "@/lib/portal/connector-schedule";
+
+export function settingsBlockSync({
+  status,
+  actions,
+}: Pick<ConnectorHealth, "status" | "actions">): boolean {
+  return (
+    status?.state === "checking" ||
+    (status?.state === "failing" && actions?.includes("sync_now") !== true)
+  );
+}
 
 export function describeSchedule(schedule: AppliedSchedule): string {
   const timezone = schedule.timezone ?? i18n.t("connectors.controller_time");
@@ -158,7 +169,7 @@ export function describeRecording(
     return {
       state: "never_read",
       label: i18n.t("connectors.never_read"),
-      detail: i18n.t("connectors.never_read_detail"),
+      detail: "",
     };
   }
 
@@ -167,7 +178,7 @@ export function describeRecording(
     return {
       state: "unreadable",
       label: i18n.t("connectors.unreadable"),
-      detail: i18n.t("connectors.unreadable_detail"),
+      detail: "",
     };
   }
 
@@ -177,17 +188,15 @@ export function describeRecording(
     return {
       state: "unmeasured",
       label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
-      detail: i18n.t("connectors.last_checked_unmeasured"),
+      detail: "",
     };
   }
 
   if (age > threshold) {
     return {
       state: "stopped",
-      label: i18n.t("connectors.last_checked_stopped", {
-        age: describeAge(age),
-      }),
-      detail: i18n.t("connectors.stopped_detail"),
+      label: i18n.t("connectors.last_checked", { age: describeAge(age) }),
+      detail: i18n.t("connectors.may_be_old"),
     };
   }
 

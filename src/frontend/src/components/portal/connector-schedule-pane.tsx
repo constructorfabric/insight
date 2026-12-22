@@ -16,14 +16,14 @@ import { ConnectorScheduleHeader } from "./connector-schedule-header";
 import { ConnectorScheduleStatus } from "./connector-schedule-status";
 import { ConnectorScheduleEditor } from "./connector-schedule-editor";
 import { ConnectorScheduleRuns } from "./connector-schedule-runs";
-import { ConnectorScheduleDetails } from "./connector-schedule-details";
 import { saveError } from "./connector-schedule-editor/save-error";
 import {
-  conciseScheduleWords,
+  describeCrons,
   scheduleTransitionMessage,
 } from "@/lib/portal/connector-schedule-display";
+import { scheduleWords } from "@/lib/portal/connector-schedule-editor";
 import { scheduleTimePhrase } from "@/lib/portal/connector-schedule-time";
-import { instanceKey } from "@/lib/portal/connector-health";
+import { instanceKey, settingsBlockSync } from "@/lib/portal/connector-health";
 import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import {
   useConnectorSchedule,
@@ -49,9 +49,10 @@ export function ConnectorSchedulePane({
   const [failedRevision, setFailedRevision] = useState<number>();
   const [editing, setEditing] = useState(false);
   const [scheduleBody, captureScheduleHeight] = useHeightTransition(editing);
-  const [retryError, setRetryError] = useState<
-    (ReturnType<typeof saveError> & { read: ScheduleRead }) | null
-  >(null);
+  const [retryError, setRetryError] = useState<{
+    message: string;
+    read: ScheduleRead;
+  } | null>(null);
   const retrying = useRef(false);
   const editButton = useRef<HTMLButtonElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -158,13 +159,12 @@ export function ConnectorSchedulePane({
         if (reloadError || !data) return;
         setRetryError({
           read: data,
-          summary: t("connectors.schedule.overdue_conflict"),
-          details: "",
+          message: t("connectors.schedule.overdue_conflict"),
         });
       } else {
         setRetryError({
           read,
-          ...saveError(error, read.schedule.next_reconcile_at),
+          message: saveError(error, read.schedule.next_reconcile_at),
         });
       }
     } finally {
@@ -178,6 +178,7 @@ export function ConnectorSchedulePane({
   const live = schedule ? schedule.live : row.schedule;
   const pauseState = schedule?.suspension;
   const paused = row.status?.state === "paused" ? row.status : null;
+  const blocked = settingsBlockSync(row);
   const listed = schedule?.actions;
   const manualPaused = listed?.includes("resume")
     ? true
@@ -315,18 +316,14 @@ export function ConnectorSchedulePane({
               defaultUnknown={differs && !override}
             />
           </div>
-          {schedule?.status === "inherited" &&
-            schedule.inherited?.origin === "annotation" && (
-              <ConnectorScheduleDetails text="insight.cyberfabric.com/schedule" />
-            )}
           {!differs && live?.timezone && (
             <ConnectorScheduleRuns
               crons={live.crons}
               timezone={live.timezone}
-              suspended={live.suspended || paused !== null}
+              suspended={live.suspended || paused !== null || blocked}
             />
           )}
-          {schedule && (
+          {schedule && (schedule.read_error || !blocked) && (
             <ConnectorScheduleStatus
               schedule={schedule}
               reconcileIntervalSecs={reconcileIntervalSecs}
@@ -336,10 +333,7 @@ export function ConnectorSchedulePane({
           )}
           {visibleRetryError && (
             <Alert role="alert" variant="destructive">
-              {visibleRetryError.summary}
-              {visibleRetryError.details && (
-                <ConnectorScheduleDetails text={visibleRetryError.details} />
-              )}
+              {visibleRetryError.message}
             </Alert>
           )}
           {suspension.isError && !suspensionConfirmed && (
@@ -395,20 +389,14 @@ function ScheduleValue({
     return <span>{t("connectors.schedule.default_schedule")}</span>;
   return (
     <>
-      {schedule.timezone === "UTC" && (
-        <span className="font-medium">
-          {conciseScheduleWords(schedule.crons)}
-        </span>
+      <span className="font-medium">{describeCrons(schedule.crons)}</span>
+      {scheduleWords(schedule.crons) === null && (
+        <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+          {schedule.crons.join("; ")}
+        </code>
       )}
-      <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-        {schedule.crons.join("; ")}
-      </code>
       <span className="text-xs text-muted-foreground">
-        {!schedule.timezone && schedule.suspended
-          ? t("connectors.schedule_suspended", {
-              timezone: t("connectors.controller_time"),
-            })
-          : (schedule.timezone ?? t("connectors.controller_time"))}
+        {schedule.timezone ?? t("connectors.controller_time")}
       </span>
     </>
   );

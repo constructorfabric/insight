@@ -30,9 +30,7 @@ const steps = new Map<string, RunStep>([
 
 export const stepForStage = (stage: string) => steps.get(stage);
 export const stepLabel = (step: RunStep) =>
-  i18n.t(`connectors.runs.step.${step}.label`);
-export const stepDetail = (step: RunStep) =>
-  i18n.t(`connectors.runs.step.${step}.detail`);
+  i18n.t(`connectors.runs.step.${step}`);
 
 const states = {
   running: ["running", "active"],
@@ -65,38 +63,15 @@ const terminal = new Set(["succeeded", "cancelled", "coalesced", ...failures]);
 export const isTerminalRunStatus = (status: string) => terminal.has(status);
 const HOUR_MS = 3_600_000;
 
-const queryError = (stage: ConnectorRunStage) =>
-  /^clickhouse_query_error:(\d+):([A-Z0-9_]+)$/.exec(stage.reason ?? "");
-
-export function stageFailureReason(stage: ConnectorRunStage): string {
-  const error = queryError(stage);
-  if (error)
-    return i18n.t(
-      error[2] === "UNKNOWN_IDENTIFIER"
-        ? "connectors.runs.reason.unknown_identifier"
-        : "connectors.runs.reason.query_error"
-    );
+export function stageFailureReason(stage: ConnectorRunStage): string | null {
+  if (/^clickhouse_query_error:\d+:[A-Z0-9_]+$/.test(stage.reason ?? ""))
+    return i18n.t("connectors.runs.reason.query_error");
   if (stage.status === "wait_timeout")
     return i18n.t("connectors.runs.reason.wait_timeout");
   return stage.reason
-    ? i18n.t(`connectors.runs.reason.${stage.reason}`, {
-        defaultValue: i18n.t("connectors.runs.unfamiliar_failure_reason"),
-      })
-    : i18n.t("connectors.runs.no_failure_reason");
-}
-
-export function stageFailureDetails(stage: ConnectorRunStage): string[] {
-  const error = queryError(stage);
-  const details = [stage.stage];
-  if (error)
-    details.push(
-      i18n.t("connectors.runs.query_error_detail", {
-        code: error[1],
-        name: error[2],
-      })
-    );
-  else if (stage.reason) details.push(stage.reason);
-  return details;
+    ? i18n.t(`connectors.runs.reason.${stage.reason}`, { defaultValue: "" }) ||
+        null
+    : null;
 }
 
 function latestStageAttempts(stages: ConnectorRunStage[]): ConnectorRunStage[] {
@@ -241,23 +216,8 @@ export function queueReason(wait: StageWait): string {
       ? i18n.t("connectors.runs.queue_reason.connection")
       : i18n.t("connectors.runs.queue_reason.connection_holder", { started });
   }
-  if (wait.kind === "lock" && wait.holder)
-    return i18n.t("connectors.runs.queue_reason.lock_holder", {
-      holder: wait.holder,
-    });
-  if (wait.kind === "placement") {
-    const { blocked_by_sync, reason } = wait;
-    if (blocked_by_sync && reason)
-      return i18n.t("connectors.runs.queue_reason.placement_blocked_reason", {
-        reason,
-      });
-    if (blocked_by_sync)
-      return i18n.t("connectors.runs.queue_reason.placement_blocked");
-    if (reason)
-      return i18n.t("connectors.runs.queue_reason.placement_reason", {
-        reason,
-      });
-  }
+  if (wait.kind === "placement" && wait.blocked_by_sync)
+    return i18n.t("connectors.runs.queue_reason.placement_blocked");
   return i18n.t(`connectors.runs.queue_reason.${wait.kind}`);
 }
 

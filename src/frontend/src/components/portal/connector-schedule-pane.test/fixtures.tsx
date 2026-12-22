@@ -131,7 +131,7 @@ export function pane(instance = row) {
 export async function editCustom(text = "0 7 * * *") {
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickPreset("custom");
-  const field = screen.getByRole("textbox", { name: "Cron expression 1" });
+  const field = screen.getByRole("textbox", { name: "Expression 1" });
   await userEvent.clear(field);
   await userEvent.type(field, text);
   return field;

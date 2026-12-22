@@ -19,7 +19,6 @@ import { describeRunState } from "@/lib/portal/connector-run-view";
 import {
   isActiveRun,
   queueDetails,
-  stepDetail,
   stepLabel,
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
@@ -30,13 +29,11 @@ import { ConnectorRunPeriod } from "./connector-timestamp";
 function RunMetrics({
   run,
   title,
-  empty,
   asOf,
   current = false,
 }: {
   run?: ConnectorRun | null;
   title: string;
-  empty: string;
   asOf: string;
   current?: boolean;
 }) {
@@ -48,7 +45,7 @@ function RunMetrics({
   const metrics = timing
     ? timing.steps.map((step) => ({
         label: stepLabel(step.step),
-        details: [stepDetail(step.step)],
+        details: [] as string[],
         duration: step.duration,
         tone: null as ConnectorTone | null,
       }))
@@ -98,7 +95,7 @@ function RunMetrics({
                 finishedAt={detailsOpen ? run.finished_at : null}
               />
             ) : (
-              empty
+              t("connectors.runs.no_success")
             )}
           </p>
         </div>
@@ -170,20 +167,21 @@ export function ConnectorRunSummary({
   className: string;
 }) {
   const { t } = useTranslation();
+  const active = current && isActiveRun(current) ? current : null;
   if (!current && !successful) return null;
 
   return (
     <div className={className}>
-      <RunMetrics
-        title={t("connectors.runs.current")}
-        empty={t("connectors.runs.no_current")}
-        run={current && isActiveRun(current) ? current : null}
-        asOf={asOf}
-        current
-      />
+      {active && (
+        <RunMetrics
+          title={t("connectors.runs.current")}
+          run={active}
+          asOf={asOf}
+          current
+        />
+      )}
       <RunMetrics
         title={t("connectors.runs.latest_success")}
-        empty={t("connectors.runs.no_success")}
         run={successful}
         asOf={asOf}
       />

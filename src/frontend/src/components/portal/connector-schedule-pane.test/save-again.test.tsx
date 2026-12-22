@@ -136,10 +136,11 @@ it.each([
     status: 503,
     detail:
       "The schedule was not changed: the cluster refused the change because the sync job is locked.",
-    summary: "Schedule not changed: the platform refused the change.",
+    summary:
+      "The schedule did not change. Try again. If this repeats, ask your operator.",
   },
 ])(
-  "shows the editor summary and server reason for a $status retry failure",
+  "shows the editor sentence for a $status retry failure, without the service detail",
   async ({ status, detail, summary }) => {
     const schedule = overdueRequest(status === 409);
     schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
@@ -149,10 +150,8 @@ it.each([
     const retry = screen.getByRole("button", { name: "Save again" });
     await userEvent.click(retry);
 
-    const alert = (await screen.findByText(summary)).closest('[role="alert"]')!;
-    expect(within(alert as HTMLElement).getByText(detail)).not.toBeVisible();
-    await userEvent.click(within(alert as HTMLElement).getByText("Details"));
-    expect(screen.getByText(detail)).toBeVisible();
+    expect(await screen.findByText(summary)).toBeVisible();
+    expect(screen.queryByText(detail)).toBeNull();
     expect(retry).not.toHaveAttribute("aria-busy");
     expect(retry).not.toHaveAttribute("aria-disabled", "true");
   }
@@ -252,7 +251,7 @@ it("announces application after a successful retry at the revision of a failed e
 
   expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
     type: "success",
-    title: expect.stringMatching(/^Schedule applied/),
+    title: expect.stringMatching(/^Schedule saved/),
   });
 });
 
@@ -294,7 +293,7 @@ it("keeps the loaded pending schedule and actions above a background read error"
 
   expect(screen.queryByText("Not loaded")).not.toBeInTheDocument();
   expect(badge).toBeVisible();
-  expect(screen.getByText("0 6 * * *")).toBeVisible();
+  expect(screen.getByText("Every day at 06:00")).toBeVisible();
   expect(alert).toBeVisible();
   expect(retry).toBeEnabled();
   expect(edit).toBeEnabled();

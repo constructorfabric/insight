@@ -173,7 +173,7 @@ describe("connector run state", () => {
     ],
     [
       "airbyte_launch_unreadable",
-      "The list of running syncs did not load, so the start of the sync is not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
     ],
     [
       "airbyte_job_failed",
@@ -207,11 +207,11 @@ describe("connector run state", () => {
     ["wait_timeout", "Waited over 6 hours"],
     [
       "clickhouse_query_error:47:UNKNOWN_IDENTIFIER",
-      "A calculation refers to an unknown field",
+      "A metric could not be computed. The next scheduled sync tries again. If this repeats, ask your operator.",
     ],
     [
       "clickhouse_query_error:62:SYNTAX_ERROR",
-      "A calculation could not be completed",
+      "A metric could not be computed. The next scheduled sync tries again. If this repeats, ask your operator.",
     ],
   ])("gives %s its specific failure text", (reason, expected) => {
     expect(
@@ -225,7 +225,7 @@ describe("connector run state", () => {
   });
 
   it.each([
-    ["failed", "stage_failed", "The step failed"],
+    ["failed", "stage_failed", null],
     ["wait_timeout", null, "Waited over 6 hours"],
   ] as const)("explains %s with %s", (status, reason, expected) => {
     expect(
@@ -287,7 +287,7 @@ describe("connector run state", () => {
         "transform-staging",
         "lock",
         { holder: "another-sync" },
-        "Waiting for a lock held by another-sync",
+        "Waiting for another sync to finish",
       ],
       [
         "bronze",
@@ -296,7 +296,7 @@ describe("connector run state", () => {
         "Waiting for the sync that started at 19 Nov 2026 · 23:30:00 UTC",
       ],
       ["bronze", "connection", {}, "Waiting for another sync to finish"],
-      ["transform-staging", "lock", {}, "Waiting for a lock"],
+      ["transform-staging", "lock", {}, "Waiting for another sync to finish"],
       ["bronze", "placement", {}, "Waiting for free resources"],
     ] as const;
     for (const [stage, kind, detail, reason] of reasons) {

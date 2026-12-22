@@ -12,7 +12,7 @@ it.each([
     "Set by admin",
     "success",
     "lucide-check",
-    "Running · as of",
+    "In use · as of",
   ],
   [
     "pending",
@@ -20,7 +20,7 @@ it.each([
     "Pending",
     "warning",
     "lucide-clock",
-    "The sync job runs a different schedule",
+    "Takes effect after the next check",
   ],
   [
     "pending",
@@ -28,7 +28,7 @@ it.each([
     "Pending",
     "warning",
     "lucide-clock",
-    "The deployment schedule is shown after the next check",
+    "The default schedule shows after the next check",
   ],
   [
     "pending",
@@ -36,23 +36,16 @@ it.each([
     "Not scheduled yet",
     "warning",
     "lucide-clock",
-    "This instance has no sync schedule yet",
+    "Takes effect after the next check",
   ],
-  [
-    "pending",
-    null,
-    "Pending",
-    "warning",
-    "lucide-clock",
-    "Running · as of",
-  ],
+  ["pending", null, "Pending", "warning", "lucide-clock", "In use · as of"],
   [
     "inherited",
     null,
     "Default",
     "secondary",
     "lucide-minus",
-    "Runs the connector's default schedule.",
+    "The default schedule of this connector.",
   ],
 ] as const)(
   "uses one %s %s badge with an icon and details only in its tooltip",
@@ -101,7 +94,7 @@ it.each([
     "pending",
     "awaiting_reconcile",
     true,
-    "The deployment schedule is shown after 12:15 UTC.",
+    "The default schedule shows after 12:15 UTC.",
   ],
   ["pending", "no_cronworkflow", false, "Takes effect after the next check."],
   ["pending", null, false, "Takes effect after the next check."],
@@ -133,7 +126,7 @@ it.each(["applied"] as const)(
     const next = read();
     next.schedule.status = status;
     next.schedule.live!.crons = ["*/5 * * * *"];
-    const message = "Schedule applied · next sync 12:05 UTC";
+    const message = "Schedule saved · next sync 12:05 UTC";
     mocks.query.data = next;
     rerender(pane());
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
@@ -199,10 +192,13 @@ it("keeps drift waiting without a toast and reports unreadable jobs", () => {
   expect(screen.getByText("Pending")).toBeInTheDocument();
   expect(mocks.toast).not.toHaveBeenCalled();
   schedule.status = null;
-  schedule.read_error = "The live sync job cannot be read.";
+  schedule.read_error = "example service error";
   rerender(pane());
-  expect(screen.getByText("Can't read")).toBeInTheDocument();
-  expect(screen.getByText(schedule.read_error)).toBeInTheDocument();
-  expect(screen.getByText("0 6 * * *")).toBeInTheDocument();
+  expect(screen.getByText("Unknown")).toBeInTheDocument();
+  expect(
+    screen.getByText("The schedule in use cannot be read now.")
+  ).toBeInTheDocument();
+  expect(screen.queryByText("example service error")).toBeNull();
+  expect(screen.getByText("Every day at 06:00")).toBeInTheDocument();
   expect(mocks.toast).not.toHaveBeenCalled();
 });

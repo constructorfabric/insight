@@ -18,7 +18,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  DialogDescription,
   DialogHeader,
   DialogTitle,
   Input,
@@ -84,9 +83,6 @@ export function ConnectorPicker({
     <>
       <DialogHeader>
         <DialogTitle>{t("connectors.manage.pick_title")}</DialogTitle>
-        <DialogDescription>
-          {t("connectors.manage.pick_description")}
-        </DialogDescription>
       </DialogHeader>
       <div>
         <Input

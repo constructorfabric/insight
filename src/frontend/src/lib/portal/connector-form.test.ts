@@ -486,12 +486,12 @@ describe("requiredProblems", () => {
 
   it.each([
     [
-      "names each empty required field by its title or key",
+      "asks for a value in each empty required field",
       initialDrafts(entry),
       {
-        token: "Enter a value for API Token.",
-        orgs: "Enter a value for orgs.",
-        start: "Enter a value for Start.",
+        token: "Enter a value.",
+        orgs: "Enter a value.",
+        start: "Enter a value.",
       },
     ],
     [
@@ -573,7 +573,7 @@ describe("saveRefusal", () => {
     {
       error: conflict(409, "INSTANCE_LIMIT"),
       refusal: message(
-        "This organization has 20 connectors, the most it can have. Remove one to add another."
+        "You can have 20 connectors at most. Remove one to add another."
       ),
     },
     {

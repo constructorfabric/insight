@@ -28,7 +28,9 @@ it("does not announce Applied after a refused save reloads the same revision", a
   const { rerender } = render(pane());
   await editCustom("0 7 * * *");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The schedule did not change."
+  );
   rerender(pane());
   await waitFor(() => expect(mocks.query.refetch).toHaveBeenCalled());
   expect(mocks.toast).not.toHaveBeenCalled();
@@ -60,7 +62,7 @@ it("announces a newer revision becoming Applied after a failed save", async () =
     expect(mocks.toast).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "success",
-        title: expect.stringMatching(/^Schedule applied/),
+        title: expect.stringMatching(/^Schedule saved/),
       })
     )
   );
@@ -71,7 +73,7 @@ it("shows a neutral loading state until the schedule arrives", () => {
   mocks.query.isPending = true;
   const { rerender } = render(pane());
   expect(screen.getByText("Loading…")).toBeInTheDocument();
-  expect(screen.queryByText("Can't read")).not.toBeInTheDocument();
+  expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   mocks.query.data = read();
   mocks.query.isPending = false;
   rerender(pane());
@@ -80,40 +82,25 @@ it("shows a neutral loading state until the schedule arrives", () => {
 });
 
 it.each([
-  ["the instance is busy; try again", "Schedule not changed. Try again."],
-  [
-    "the cluster refused the change: synthetic private server detail",
-    "Schedule not changed: the platform refused the change.",
-  ],
-  [
-    "the cluster did not answer in time: synthetic timeout detail",
-    "Schedule not changed: the platform did not answer in time.",
-  ],
-  [
-    "the cluster returned an error: synthetic server detail",
-    "Schedule not changed: the platform returned an error.",
-  ],
-])(
-  "keeps a refused save concise with its full reason in Details: %s",
-  async (reason, summary) => {
-    const detail = `The schedule was not changed: ${reason}`;
-    mocks.query.refetch.mockResolvedValue({ data: read() });
-    mocks.save.mockRejectedValue(new ConnectorsApiError(503, { detail }));
-    render(pane());
-    await editCustom();
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(summary);
-    const details = alert.querySelector("details");
-    expect(details).not.toHaveAttribute("open");
-    expect(screen.getByText(detail)).not.toBeVisible();
-    await userEvent.click(screen.getByText("Details"));
-    expect(details).toHaveAttribute("open");
-    expect(screen.getByText(detail)).toBeVisible();
-  }
-);
+  "the instance is busy; try again",
+  "the cluster refused the change: synthetic private server detail",
+  "the cluster did not answer in time: synthetic timeout detail",
+])("states a refused save without the service detail: %s", async (reason) => {
+  mocks.query.refetch.mockResolvedValue({ data: read() });
+  mocks.save.mockRejectedValue(
+    new ConnectorsApiError(503, {
+      detail: `The schedule was not changed: ${reason}`,
+    })
+  );
+  render(pane());
+  await editCustom();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /^The schedule did not change\. Try again\. If this repeats, ask your operator\.$/
+  );
+});
 
-it("keeps a failed restoration concise and puts the cluster reason in Details", async () => {
+it("says that a saved schedule is not in use when the service could not restore the previous one", async () => {
   const detail =
     "The request is saved but not applied: the cluster refused the change: synthetic server detail; restoring the previous schedule failed";
   mocks.query.refetch.mockResolvedValue({ data: read() });
@@ -121,20 +108,13 @@ it("keeps a failed restoration concise and puts the cluster reason in Details", 
   render(pane());
   await editCustom();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(
-    "Request saved but not applied; restoring the previous schedule failed."
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /^The schedule is saved but not in use yet\. If this lasts, ask your operator\.$/
   );
-  const details = alert.querySelector("details");
-  expect(details).not.toHaveAttribute("open");
-  expect(screen.getByText(detail)).not.toBeVisible();
-  await userEvent.click(screen.getByText("Details"));
-  expect(details).toHaveAttribute("open");
-  expect(screen.getByText(detail)).toBeVisible();
 });
 
 it.each([409, 503])(
-  "keeps the server reason in Details when Reset loses its fallback: %s",
+  "says when to try again when Reset loses its fallback: %s",
   async (status) => {
     const reason =
       "Reset requires the deployment schedule annotation; run reconcile before resetting";
@@ -149,11 +129,7 @@ it.each([409, 503])(
     expect(alert).toHaveTextContent(
       "Can't reset yet. Try after the next check."
     );
-    expect(alert.querySelector("details")).not.toHaveAttribute("open");
-    expect(screen.getByText(detail)).not.toBeVisible();
-    await userEvent.click(screen.getByText("Details"));
-    expect(screen.getByText(detail)).toBeVisible();
-    expect(alert.textContent?.split("Details")[0]).not.toContain("Try again");
+    expect(alert).not.toHaveTextContent(/Try again|annotation|reconcile/);
   }
 );
 

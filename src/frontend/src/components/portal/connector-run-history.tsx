@@ -40,8 +40,6 @@ import {
   queueSeverity,
   representedJobs,
   runDuration,
-  stageFailureDetails,
-  stepDetail,
   stepLabel,
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
@@ -161,7 +159,6 @@ function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
           className="col-span-3 wrap-anywhere text-muted-foreground"
         >
           {t(message)}
-          {wait.reason && ` • ${wait.reason}`}
         </p>
       );
     });
@@ -228,14 +225,7 @@ function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {
                       )
                     }
                   >
-                    <RunTooltip
-                      lines={[
-                        stepDetail(step),
-                        ...(failure ? stageFailureDetails(failure) : []),
-                      ]}
-                    >
-                      <strong className="font-medium">{stepLabel(step)}</strong>
-                    </RunTooltip>
+                    <strong className="font-medium">{stepLabel(step)}</strong>
                   </StepEvent>
                 </Fragment>
               );

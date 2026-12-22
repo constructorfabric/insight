@@ -23,7 +23,7 @@ it("shows UTC next chips and UTC-only exact attribution and badge tooltips", asy
   const user = userEvent.setup();
   for (const [trigger, exact] of [
     [times[0], "23:30 UTC"],
-    [screen.getByText("Set by admin"), "Running · as of 12:00"],
+    [screen.getByText("Set by admin"), "In use · as of 12:00"],
   ] as const) {
     await user.hover(trigger.closest("[tabindex]")!);
     const tooltip = await screen.findByRole("tooltip");
@@ -38,7 +38,7 @@ it("keeps editor preview chips and their exact tooltip in UTC", async () => {
   const { container } = render(pane());
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   const times = screen
-    .getByText("Proposed runs (UTC)")
+    .getByText("Preview (UTC)")
     .parentElement!.querySelectorAll("time");
   expect(Array.from(times, (time) => time.textContent)).toEqual([
     "23:30",
@@ -58,7 +58,7 @@ it("announces the next sync in UTC in both toast and live region", () => {
   next.schedule.live!.crons = ["30 12 * * *"];
   mocks.query.data = next;
   view.rerender(pane());
-  const message = "Schedule applied · next sync 12:30 UTC";
+  const message = "Schedule saved · next sync 12:30 UTC";
   expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
     type: "success",
     title: message,
@@ -74,11 +74,11 @@ it("shows reconcile hints and their exact badge tooltip in UTC", async () => {
   mocks.query.data!.schedule.next_reconcile_at = "2026-01-15T12:15:00Z";
   const { container } = render(pane());
   expect(
-    screen.getByText("The deployment schedule is shown after 12:15 UTC.")
+    screen.getByText("The default schedule shows after 12:15 UTC.")
   ).toBeInTheDocument();
   await userEvent.hover(screen.getByText("Pending").closest("[tabindex]")!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "The deployment schedule is shown after 12:15 UTC."
+    "The default schedule shows after 12:15 UTC."
   );
   expect(container.textContent).not.toMatch(/your time|14:15/);
   expect(screen.getByRole("tooltip")).not.toHaveTextContent(/your time|14:15/);

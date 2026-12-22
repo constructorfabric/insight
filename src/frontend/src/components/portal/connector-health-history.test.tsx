@@ -61,16 +61,17 @@ afterEach(() => {
 });
 
 it("reports a history read error inside the expanded connector row", async () => {
-  const note = "Sync run history is unavailable.";
   vi.mocked(getConnectorSyncs).mockResolvedValue({
     connector: INSTANCE.connector,
     window: 50,
     syncs: [],
-    history_read_error: note,
+    history_read_error: "example service error",
   });
   const { panel } = await openHistory();
 
-  expect(await panel.findByRole("alert")).toHaveTextContent(note);
+  expect(await panel.findByRole("alert")).toHaveTextContent(
+    /^The sync history could not be loaded\.$/
+  );
   expect(panel.getByRole("heading", { name: "Recent syncs" })).toBeVisible();
 });
 

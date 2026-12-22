@@ -54,7 +54,9 @@ import {
   describeSchedule,
   instanceKey,
   panelIdFor,
+  settingsBlockSync,
 } from "@/lib/portal/connector-health";
+import { describeCrons } from "@/lib/portal/connector-schedule-display";
 import { canEdit, type ConnectorRow } from "@/lib/portal/connector-rows";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { useConnectorList } from "@/queries/connector-list";
@@ -145,12 +147,12 @@ export function ConnectorHealthPane() {
     >
       {data.schedule_read_error && (
         <p role="alert" className="text-sm text-warning">
-          {data.schedule_read_error}
+          {t("connectors.schedules_unread")}
         </p>
       )}
       {data.history_read_error && (
         <p role="alert" className="text-sm text-warning">
-          {data.history_read_error}
+          {t("connectors.history_unread")}
         </p>
       )}
       {rows.length === 0 ? (
@@ -206,7 +208,7 @@ export function ConnectorHealthPane() {
                 };
                 const editInsteadOfSync =
                   row.status?.state === "failing" &&
-                  row.actions?.includes("sync_now") !== true &&
+                  settingsBlockSync(row) &&
                   !(run && isActiveRun(run)) &&
                   canEdit(row, entry);
                 const key = instanceKey(row);
@@ -455,7 +457,11 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
         }
       : row.schedule;
   const schedule =
-    planned?.suspended || row.status?.state === "paused" ? null : planned;
+    planned?.suspended ||
+    row.status?.state === "paused" ||
+    settingsBlockSync(row)
+      ? null
+      : planned;
   const tooltipId = useId();
   const nextRun =
     schedule == null ? null : describeNextRun(schedule, new Date());
@@ -485,11 +491,7 @@ function ScheduleCell({ row }: { row: ConnectorHealth }) {
             </TooltipTrigger>
             <TooltipContent id={tooltipId} role="tooltip">
               <div className="flex flex-col">
-                {schedule.crons.map((cron, index) => (
-                  <span key={index} className="block font-mono">
-                    {cron}
-                  </span>
-                ))}
+                <span className="block">{describeCrons(schedule.crons)}</span>
                 <span className="block text-muted-foreground">
                   {describeSchedule(schedule)}
                 </span>

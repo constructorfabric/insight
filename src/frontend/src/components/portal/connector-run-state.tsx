@@ -41,7 +41,6 @@ import {
   queueDetails,
   queueReason,
   type ConnectionWait,
-  stageFailureDetails,
   stageFailureReason,
 } from "@/lib/portal/connector-runs";
 import { cn } from "@/lib/utils";
@@ -119,11 +118,7 @@ export function ConnectorRunState({
 }) {
   const view = describeRunState(run, asOf, timing);
   const detail =
-    view.kind === "queued"
-      ? queueDetails(view.queueReasons, view.tone)
-      : view.failure
-        ? stageFailureDetails(view.failure)
-        : [];
+    view.kind === "queued" ? queueDetails(view.queueReasons, view.tone) : [];
   const reason =
     view.kind !== "failed"
       ? null
@@ -140,18 +135,20 @@ export function ConnectorRunState({
         inlineReason && "sm:flex-nowrap"
       )}
     >
-      <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
-        <Badge
-          variant={TONE_BADGE[view.tone]}
-          data-tone={view.tone}
-          className={
-            inlineReason ? "sm:whitespace-nowrap" : "whitespace-normal"
-          }
-        >
-          {view.kind === "running" && <RunningSyncIndicator />}
-          {view.label}
-        </Badge>
-      </RunTooltip>
+      {!(inlineReason && view.kind === "failed") && (
+        <RunTooltip lines={inlineReason && view.connectionWait ? [] : detail}>
+          <Badge
+            variant={TONE_BADGE[view.tone]}
+            data-tone={view.tone}
+            className={
+              inlineReason ? "sm:whitespace-nowrap" : "whitespace-normal"
+            }
+          >
+            {view.kind === "running" && <RunningSyncIndicator />}
+            {view.label}
+          </Badge>
+        </RunTooltip>
+      )}
       {inlineReason && view.connectionWait && (
         <ConnectionHint
           wait={view.connectionWait}

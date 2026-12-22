@@ -4,7 +4,6 @@ import { Alert, Button } from "@gears-frontx/ui-kit";
 import type { ConnectorSchedule } from "@/api/connector-health-client";
 import {
   scheduleIsOverdue,
-  schedulePendingSentence,
   scheduleStartHint,
   scheduleUntilThen,
 } from "@/lib/portal/connector-schedule-display";
@@ -22,14 +21,16 @@ export function ConnectorScheduleStatus({
 }) {
   const { t } = useTranslation();
   if (schedule.read_error)
-    return <p className="text-sm text-warning">{schedule.read_error}</p>;
+    return (
+      <p className="text-sm text-warning">
+        {t("connectors.schedule.live_unreadable")}
+      </p>
+    );
   if (schedule.status !== "pending") return null;
-  const reason = schedulePendingSentence(schedule.pending_reason);
   const interval = schedule.reconcile_interval_secs ?? reconcileIntervalSecs;
   return (
     <>
       <p data-slot="schedule-hint" className="text-sm text-muted-foreground">
-        {reason && <>{reason} </>}
         <span>{scheduleStartHint(schedule)}</span>{" "}
         {scheduleUntilThen(schedule.live)}
       </p>

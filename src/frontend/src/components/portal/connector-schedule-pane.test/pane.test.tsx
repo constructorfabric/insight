@@ -11,6 +11,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import { badgeVariants } from "@gears-frontx/ui-kit";
+import type {
+  ConnectorHealth,
+  InstanceStatus,
+} from "@/api/connector-health-client";
 import { ConnectorsApiError } from "@/api/connectors-client";
 import { scheduleClock } from "@/lib/portal/connector-schedule-time";
 import { ConnectorSchedulePane } from "../connector-schedule-pane";
@@ -67,7 +71,7 @@ it("contains the custom field and wraps editor errors and help inside a nowrap t
   );
   expect(field.closest("fieldset")).toHaveClass("min-w-0");
   expect(field).toHaveClass("w-[24ch]", "min-w-0", "max-w-full");
-  for (const text of [description, /UTC · minute hour day month weekday/]) {
+  for (const text of [description, /Minute, hour, day, month, weekday/]) {
     expect(screen.getByText(text).closest("form"), String(text)).toBe(form);
     expect(screen.getByText(text), String(text)).not.toHaveClass(
       "whitespace-nowrap"
@@ -126,7 +130,7 @@ it("keeps recorded and requested schedules separate with compact attribution", (
   expect(screen.getByText(/Until then:/)).toHaveTextContent(
     "Until then: every day at 03:00"
   );
-  expect(screen.getByText("0 6 * * *")).toBeInTheDocument();
+  expect(screen.getByText("Every day at 06:00")).toBeInTheDocument();
   expect(screen.getByText("Saved by you at 12:00 UTC.")).toBeInTheDocument();
   expect(
     container.querySelector('[aria-live="polite"] > span')
@@ -157,7 +161,7 @@ it.each([false, true])(
       "attempted at"
     );
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      `Running · as of ${scheduleClock(NOW)}`
+      `In use · as of ${scheduleClock(NOW)}`
     );
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -179,7 +183,7 @@ it.each(["pending"] as const)(
       screen.getByText("Set by admin").closest("[tabindex]")!
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `Running · as of ${scheduleClock(observedAt)}`
+      `In use · as of ${scheduleClock(observedAt)}`
     );
     expect(mocks.toast).toHaveBeenCalledTimes(1);
   }
@@ -227,7 +231,9 @@ it("shows the running schedule without override attribution after an inherited c
   };
   render(pane());
 
-  expect(screen.getByText("0 3 * * *").parentElement).toHaveTextContent("UTC");
+  expect(
+    screen.getByText("Every day at 03:00").parentElement
+  ).toHaveTextContent("UTC");
   expect(screen.queryByText("Set by")).not.toBeInTheDocument();
   expect(screen.queryByText("Requested")).not.toBeInTheDocument();
   expect(
@@ -236,9 +242,9 @@ it("shows the running schedule without override attribution after an inherited c
 });
 
 it.each([
-  ["annotation", "Target · instance settings"],
-  ["descriptor", "Target · connector default"],
-  ["default", "Target · built-in default"],
+  ["annotation", "New · set by your operator"],
+  ["descriptor", "New · connector default"],
+  ["default", "New · built-in default"],
 ] as const)(
   "names the deployment schedule and origin for a pending reset from %s",
   async (origin, source) => {
@@ -250,7 +256,9 @@ it.each([
     };
     render(pane());
 
-    expect(screen.getByText("0 2 * * *; 0 14 * * *")).toBeInTheDocument();
+    expect(
+      screen.getByText("Every day at 02:00; every day at 14:00")
+    ).toBeInTheDocument();
     const badge = screen.getByText("Pending");
     await userEvent.hover(badge.closest("[tabindex]")!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(source);
@@ -284,7 +292,7 @@ it("submits the custom list with the last ETag, then closes and restores focus",
     screen.getByRole("button", { name: "+ Add expression" })
   );
   await userEvent.type(
-    screen.getByRole("textbox", { name: "Cron expression 2" }),
+    screen.getByRole("textbox", { name: "Expression 2" }),
     "0 18 * * *"
   );
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -472,11 +480,11 @@ it.each([true, false])(
     await userEvent.hover(reset.closest("[tabindex]")!);
     const tooltip = await screen.findByRole("tooltip");
     if (known) {
-      expect(tooltip).toHaveTextContent("Target · connector default");
-      expect(tooltip).toHaveTextContent("0 2 * * * UTC");
+      expect(tooltip).toHaveTextContent("New · connector default");
+      expect(tooltip).toHaveTextContent("Every day at 02:00 UTC");
     } else {
       expect(tooltip).toHaveTextContent(
-        "The deployment schedule is shown after the next check."
+        "The default schedule shows after the next check."
       );
     }
   }
@@ -494,7 +502,7 @@ it("shows the built-in reset schedule once in the editor tooltip", async () => {
   await userEvent.hover(reset.closest("[tabindex]")!);
   const tooltip = await screen.findByRole("tooltip");
   expect(within(tooltip).getByRole("listitem")).toHaveTextContent(
-    /^Target · built-in default 0 0 \* \* \* UTC$/
+    /^New · built-in default Every day at 00:00 UTC$/
   );
 });
 
@@ -509,12 +517,12 @@ it("shows the live schedule even when the summary still has the previous schedul
 it.each([
   {
     crons: ["0 3 * * *", "0 15 * * *"],
-    count: "2 cron expressions",
+    words: "every day at 03:00; every day at 15:00",
   },
-  { crons: ["H * * * *"], count: "1 cron expression" },
+  { crons: ["H * * * *"], words: "custom schedule" },
 ])(
-  "uses $count when the running crons have no short description",
-  ({ crons, count }) => {
+  "says what runs until a new schedule applies: $words",
+  ({ crons, words }) => {
     const schedule = mocks.query.data!.schedule;
     schedule.pending_reason = "different_schedule";
     schedule.requested!.crons = [];
@@ -526,18 +534,63 @@ it.each([
     render(pane());
 
     expect(screen.getByText(/Until then:/)).toHaveTextContent(
-      `Until then: ${count}, UTC.`
+      `Until then: ${words} UTC.`
     );
   }
 );
 
-it("counts cron expressions in the displayed schedule", () => {
-  mocks.query.data!.schedule.requested!.crons = ["0 3 * * *", "0 14 * * *"];
-  render(pane());
-  expect(screen.getByText("2 cron expressions", { exact: true })).toBeVisible();
+it("states a schedule in words, and shows its code only when no words exist", () => {
+  const requested = mocks.query.data!.schedule.requested!;
+  requested.crons = ["0 3 * * *", "0 14 * * *"];
+  const view = render(pane());
+  const value = () =>
+    view.container.querySelector('[data-slot="schedule-value"]');
+  expect(value()).toHaveTextContent(
+    /^Every day at 03:00; every day at 14:00UTC$/
+  );
+
+  requested.crons = ["H * * * *"];
+  view.rerender(pane());
+  expect(value()).toHaveTextContent(/^Custom scheduleH \* \* \* \*UTC$/);
 });
 
-it("lists the cron expressions together in the editor reset tooltip", async () => {
+it.each([
+  ["checking", { state: "checking" }, [], false],
+  [
+    "failing because of its settings",
+    { state: "failing", reason: "GitHub refused the credentials." },
+    ["pause"],
+    false,
+  ],
+  [
+    "failing because of a sync",
+    { state: "failing", reason: "The last sync failed." },
+    ["pause", "sync_now"],
+    true,
+  ],
+  ["working", { state: "working" }, ["pause", "sync_now"], true],
+] satisfies [
+  string,
+  InstanceStatus,
+  NonNullable<ConnectorHealth["actions"]>,
+  boolean,
+][])(
+  "lists coming runs only for a connector that syncs: %s",
+  (_case, status, actions, listed) => {
+    const schedule = mocks.query.data!.schedule;
+    schedule.status = "applied";
+    const view = render(pane({ ...row, status, actions }));
+    expect(screen.queryAllByText("Next (UTC)")).toHaveLength(listed ? 1 : 0);
+
+    schedule.status = "pending";
+    view.rerender(pane({ ...row, status, actions }));
+    expect(
+      view.container.querySelectorAll('[data-slot="schedule-hint"]')
+    ).toHaveLength(listed ? 1 : 0);
+  }
+);
+
+it("states every time of the default schedule in the editor reset tooltip", async () => {
   mocks.query.data!.schedule.inherited = {
     crons: ["0 3 * * *", "0 14 * * *"],
     origin: "annotation",
@@ -548,7 +601,7 @@ it("lists the cron expressions together in the editor reset tooltip", async () =
   const reset = screen.getByRole("button", { name: "Reset to default" });
   await userEvent.hover(reset.closest("[tabindex]")!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Target · instance settings 0 3 * * *; 0 14 * * * UTC"
+    "New · set by your operator Every day at 03:00; every day at 14:00 UTC"
   );
 });
 
@@ -557,7 +610,7 @@ it("does not present the summary schedule as live when no CronWorkflow exists", 
   mocks.query.data!.schedule.pending_reason = "no_cronworkflow";
   render(pane());
   expect(screen.queryByText(/Until then:/)).not.toBeInTheDocument();
-  expect(screen.getByText("0 6 * * *")).toBeInTheDocument();
+  expect(screen.getByText("Every day at 06:00")).toBeInTheDocument();
 });
 
 it.each(["initial query error", "no data", "no source id"] as const)(
@@ -571,7 +624,7 @@ it.each(["initial query error", "no data", "no source id"] as const)(
     );
 
     expect(screen.getByText("Not loaded")).toBeInTheDocument();
-    expect(screen.queryByText("Can't read")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Edit" })
     ).not.toBeInTheDocument();

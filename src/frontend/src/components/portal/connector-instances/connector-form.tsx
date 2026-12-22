@@ -37,7 +37,6 @@ import {
   patchFields,
   rebaseDrafts,
   requiredProblems,
-  requiredSentence,
   saveRefusal,
   secretsAgainProblems,
   shownDrafts,
@@ -117,11 +116,11 @@ export function ConnectorForm({
 
   useEffect(() => {
     if (refusal?.kind !== "fields") return;
-    form.current
-      ?.querySelector<HTMLElement>(
-        '[data-invalid="true"] :is(input, button, [tabindex="0"])'
-      )
+    const invalid = form.current?.querySelector('[data-invalid="true"]');
+    invalid
+      ?.querySelector<HTMLElement>(':is(input, button, [tabindex="0"])')
       ?.focus();
+    invalid?.scrollIntoView?.({ block: "nearest" });
   }, [refusal]);
 
   function change(key: string, next: FieldDraft) {
@@ -178,7 +177,7 @@ export function ConnectorForm({
     event.preventDefault();
     const local = {
       ...(name.trim() === ""
-        ? { display_name: requiredSentence(t, t("connectors.manage.name")) }
+        ? { display_name: t("connectors.manage.errors.required") }
         : {}),
       ...requiredProblems(t, entry, shown),
       ...limitProblems(t, entry, shown),
@@ -273,7 +272,7 @@ export function ConnectorForm({
           id={formId}
           noValidate
           onSubmit={submit}
-          className="max-h-[60vh] overflow-y-auto"
+          className="max-h-[calc(100dvh-14rem)] overflow-y-auto"
         >
           <FieldGroup>
             <Field data-invalid={problems.display_name ? true : undefined}>

@@ -27,12 +27,12 @@ it.each(["inherited", "pending"] as const)(
         { exact: true }
       )
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("textbox", { name: "Cron expression 1" })
-    ).toHaveValue("0 3 * * *");
-    expect(
-      screen.getByRole("textbox", { name: "Cron expression 2" })
-    ).toHaveValue("0 15 * * *");
+    expect(screen.getByRole("textbox", { name: "Expression 1" })).toHaveValue(
+      "0 3 * * *"
+    );
+    expect(screen.getByRole("textbox", { name: "Expression 2" })).toHaveValue(
+      "0 15 * * *"
+    );
     expect(
       screen.queryByRole("button", { name: /Reset to/ })
     ).not.toBeInTheDocument();
@@ -47,7 +47,7 @@ it("prefills Custom from the compiled preset and disables Save until the ordered
   const save = screen.getByRole("button", { name: "Save" });
   expect(save).toBeDisabled();
   await pickPreset("custom");
-  const field = screen.getByRole("textbox", { name: "Cron expression 1" });
+  const field = screen.getByRole("textbox", { name: "Expression 1" });
   expect(field).toHaveValue("0 6 * * *");
   expect(save).toBeDisabled();
   fireEvent.change(field, { target: { value: "0 7 * * *" } });
@@ -66,7 +66,7 @@ it("prefills Custom from the compiled preset and disables Save until the ordered
   expect(syntax).not.toBeVisible();
   expect(help).toHaveFocus();
   expect(
-    screen.getByText(/UTC · minute hour day month weekday/)
+    screen.getByText(/Minute, hour, day, month, weekday/)
   ).toBeInTheDocument();
 });
 
@@ -93,14 +93,16 @@ it("opens every stored expression as a row and warns before a preset replaces th
   ])
     expect(screen.queryByText(reading), reading).not.toBeInTheDocument();
   expect(
-    screen.queryByText("Replaces all 3 expressions")
+    screen.queryByText("Replaces the 3 custom expressions")
   ).not.toBeInTheDocument();
   expect(
     screen.queryByText("Syncs on 3 expressions (all UTC).")
   ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await pickPreset("daily");
-  expect(screen.getByText("Replaces all 3 expressions")).toBeInTheDocument();
+  expect(
+    screen.getByText("Replaces the 3 custom expressions")
+  ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 });
@@ -120,9 +122,9 @@ it("adds and removes independent rows and stops at ten", async () => {
     screen.getByRole("button", { name: "Remove expression 2" })
   );
   expect(screen.getAllByRole("textbox")).toHaveLength(9);
-  expect(
-    screen.getByRole("textbox", { name: "Cron expression 1" })
-  ).toHaveValue("0 7 * * *");
+  expect(screen.getByRole("textbox", { name: "Expression 1" })).toHaveValue(
+    "0 7 * * *"
+  );
   expect(add).toBeEnabled();
 });
 
@@ -142,7 +144,7 @@ it.each([1, 2, 3])(
     await userEvent.keyboard("{Enter}");
     expect(
       screen.getByRole("textbox", {
-        name: `Cron expression ${Math.max(1, removed - 1)}`,
+        name: `Expression ${Math.max(1, removed - 1)}`,
       })
     ).toHaveFocus();
   }
@@ -167,14 +169,14 @@ it.each([
     );
     render(pane());
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const input = screen.getByRole("textbox", { name: "Cron expression 2" });
+    const input = screen.getByRole("textbox", { name: "Expression 2" });
     fireEvent.change(input, { target: { value: "0 9 * * *" } });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     const error = await screen.findByText(description);
     expect(input).toHaveValue("0 9 * * *");
     expect(input).toHaveAttribute("aria-invalid", String(inline));
     expect(
-      screen.getByRole("textbox", { name: "Cron expression 1" })
+      screen.getByRole("textbox", { name: "Expression 1" })
     ).toHaveAttribute("aria-invalid", "false");
     if (inline) {
       expect(error.closest('[role="alert"]')).toBe(error);
@@ -255,7 +257,9 @@ it("renders compact UTC values with the save time and Edit in the header", () =>
   mocks.query.data!.schedule.status = "applied";
   render(pane());
   expect(screen.getByText("Every day at 03:00")).toBeInTheDocument();
-  expect(screen.getByText("0 3 * * *").parentElement).toHaveTextContent("UTC");
+  expect(
+    screen.getByText("Every day at 03:00").parentElement
+  ).toHaveTextContent("UTC");
   expect(screen.getByText("Saved by you at 12:00 UTC.")).toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Edit" }).closest("header")
@@ -263,15 +267,13 @@ it("renders compact UTC values with the save time and Edit in the header", () =>
   expect(screen.queryByText("Requested")).not.toBeInTheDocument();
 });
 
-it("groups the UTC cron and short run chips in one tinted preview", async () => {
+it("previews the coming runs without the schedule code", async () => {
   render(pane());
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickTime("09:00");
-  const preview = screen.getByText("0 9 * * *").parentElement!.parentElement!;
-  expect(preview).toHaveClass("bg-muted", "min-w-0");
-  expect(
-    within(preview).getByText("0 9 * * *").parentElement
-  ).toHaveTextContent("UTC");
+  const preview = screen.getByText("Preview (UTC)").parentElement!;
+  expect(preview.parentElement).toHaveClass("bg-muted", "min-w-0");
+  expect(preview.closest("form")).not.toHaveTextContent("0 9 * * *");
   expect(within(preview).getAllByRole("listitem")).toHaveLength(3);
   await pickPreset("custom");
   expect(screen.queryByText("At 09:00 UTC")).not.toBeInTheDocument();
@@ -291,7 +293,7 @@ it("opens a stepped cron on its hour preset with Save disabled", async () => {
   const save = screen.getByRole("button", { name: "Save" });
   expect(save).toBeDisabled();
   await pickPreset("custom");
-  fireEvent.change(screen.getByRole("textbox", { name: "Cron expression 1" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Expression 1" }), {
     target: { value: "0 */4 * * *" },
   });
   expect(save).toBeDisabled();
@@ -385,7 +387,6 @@ it.each(
         await pickTime(time);
       }
       expect(screen.getAllByText("UTC").length).toBeGreaterThan(0);
-      expect(screen.getByText(cron)).toHaveTextContent(cron);
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(mocks.save).toHaveBeenLastCalledWith({
         etag: '"2"',
@@ -399,7 +400,7 @@ it.each(
 );
 
 it.each(["save", "reset"])(
-  "shows the server's not-changed reason and reloads what runs after a refused %s",
+  "says that a refused %s changed nothing, without the service detail, and reloads what runs",
   async (operation) => {
     const reason =
       operation === "save"
@@ -420,9 +421,11 @@ it.each(["save", "reset"])(
       })
     );
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(reason)).not.toBeVisible();
-    await userEvent.click(within(alert).getByText("Details"));
-    expect(within(alert).getByText(reason)).toBeVisible();
+    expect(alert).toHaveTextContent(
+      operation === "save"
+        ? /^The schedule did not change\. Try again\./
+        : /^Can't reset yet\. Try after the next check\.$/
+    );
     expect(mocks.query.refetch).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("combobox", { name: "Hour" })).toHaveTextContent(
       "06"

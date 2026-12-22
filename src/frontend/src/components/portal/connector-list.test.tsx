@@ -636,8 +636,8 @@ describe("adding and changing a connector", () => {
     );
     expect(toastsOf(toast, "info")).toEqual([
       expect.objectContaining({
-        title: "Saved. Not confirmed yet.",
-        description: "The connection check runs now.",
+        title: "Saved",
+        description: "Insight checks the connection now.",
       }),
     ]);
     expect(toastsOf(toast, "success")).toEqual([]);
@@ -985,7 +985,7 @@ describe("adding and changing a connector", () => {
     );
   });
 
-  it("names each required field that is empty", async () => {
+  it("says that each empty required field needs a value", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(
@@ -996,22 +996,48 @@ describe("adding and changing a connector", () => {
     const form = await screen.findByRole("dialog", { name: "Add GitHub" });
     await user.click(within(form).getByRole("button", { name: "Save" }));
 
-    for (const [control, sentence] of [
-      [within(form).getByLabelText(/^Name/), "Enter a value for Name."],
-      [
-        within(form).getByLabelText(/GitHub Token/),
-        "Enter a value for GitHub Token.",
-      ],
-      [
-        within(form).getByRole("group", { name: "Start Date" }),
-        "Enter a value for Start Date.",
-      ],
-    ] as const)
+    for (const control of [
+      within(form).getByLabelText(/^Name/),
+      within(form).getByLabelText(/GitHub Token/),
+      within(form).getByRole("group", { name: "Start Date" }),
+    ])
       await waitFor(() =>
         expect(control).toHaveAccessibleDescription(
-          expect.stringContaining(sentence)
+          expect.stringContaining("Enter a value.")
         )
       );
+  });
+
+  it("brings a refused field into view with its message", async () => {
+    const shown = vi.fn();
+    Element.prototype.scrollIntoView = function () {
+      shown(this.textContent);
+    };
+    try {
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Add connector" })
+      );
+      await user.click(await screen.findByRole("button", { name: /^GitHub$/ }));
+      const form = await screen.findByRole("dialog", { name: "Add GitHub" });
+      await user.type(within(form).getByLabelText(/^Name/), "Example Lab");
+      await user.type(within(form).getByLabelText(/GitHub Token/), "x");
+      await user.type(
+        within(form).getByRole("combobox", { name: /Organizations/ }),
+        "example-org{Enter}"
+      );
+      shown.mockClear();
+      await user.click(within(form).getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(shown).toHaveBeenCalledWith(
+          expect.stringMatching(/^Start Date.*Enter a value\.$/)
+        )
+      );
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
   it("clears the error of a field when the admin changes that field", async () => {
@@ -1377,7 +1403,7 @@ describe("adding and changing a connector", () => {
     const full = await addGitHub(user, "Over limit", "example-token");
     expect(
       await within(full).findByText(
-        "This organization has 20 connectors, the most it can have. Remove one to add another."
+        "You can have 20 connectors at most. Remove one to add another."
       )
     ).toBeInTheDocument();
   });
@@ -1440,7 +1466,7 @@ describe("adding and changing a connector", () => {
       name: "Remove GitHub · Example Corp?",
     });
     expect(confirm).toHaveAccessibleDescription(
-      "Syncs stop. The data already loaded stays. The connector and its sync history leave this list."
+      "Syncs stop. The data already loaded stays."
     );
     await user.click(within(confirm).getByRole("button", { name: "Remove" }));
 

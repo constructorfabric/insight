@@ -26,20 +26,20 @@ describe("the recorded schedule", () => {
 
       expect(describeSchedule({ ...schedule, timezone: "UTC" })).toBe("UTC");
       expect(describeSchedule({ ...schedule, timezone: null })).toBe(
-        "controller time"
+        "server time"
       );
       expect(
         describeSchedule({ ...schedule, timezone: "UTC", suspended: true })
       ).toBe("UTC · paused");
       expect(
         describeSchedule({ ...schedule, timezone: null, suspended: true })
-      ).toBe("controller time · paused");
+      ).toBe("server time · paused");
     }
   );
 
   it.each([
     ["Europe/Sofia", "annotation", "Europe/Sofia · paused"],
-    [null, null, "controller time · paused"],
+    [null, null, "server time · paused"],
   ] as const)(
     "shows suspension with timezone %s without origin %s",
     (timezone, origin, text) => {
@@ -55,11 +55,11 @@ describe("the recorded schedule", () => {
   );
   it.each([
     ["Europe/Sofia", "annotation", "Europe/Sofia"],
-    [null, "descriptor", "controller time"],
-    [null, "default", "controller time"],
+    [null, "descriptor", "server time"],
+    [null, "default", "server time"],
     ["UTC", null, "UTC"],
-    [null, null, "controller time"],
-    [undefined, undefined, "controller time"],
+    [null, null, "server time"],
+    [undefined, undefined, "server time"],
   ] as const)(
     "describes timezone %s without origin %s",
     (timezone, origin, text) => {
@@ -397,7 +397,7 @@ describe("what the page says about its own freshness", () => {
     expect(view.state).toBe("unmeasured");
     expect(view.label).toMatch(/last checked 6 h ago/i);
     expect(view.label).not.toMatch(/stopped/i);
-    expect(view.detail).toMatch(/too few reads/i);
+    expect(view.detail).toBe("");
   });
 
   it("treats a zero measured interval as no measurement at all", () => {

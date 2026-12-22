@@ -10,8 +10,8 @@ import { isScheduleOverride } from "@/lib/portal/connector-schedule";
 import { scheduleStatusView } from "@/lib/portal/connector-schedule-status";
 import {
   deploymentScheduleAvailability,
+  describeCrons,
   inheritedScheduleSentence,
-  schedulePendingSentence,
   scheduleStartHint,
 } from "./connector-schedule-display";
 import {
@@ -24,7 +24,7 @@ interface ScheduleTooltipRow {
   kind: "running" | "target" | "deployment";
   label: string;
   qualifier: string;
-  crons: string[];
+  words: string;
   zone: string;
 }
 
@@ -43,7 +43,7 @@ function scheduleRow(
     kind,
     label: i18n.t(`connectors.schedule.tooltip.${kind}`),
     qualifier,
-    crons,
+    words: describeCrons(crons),
     zone,
   };
 }
@@ -88,8 +88,7 @@ function pendingTooltip(
         requested.crons
       )
     : null;
-  const reason = schedulePendingSentence(pending_reason);
-  const sentences = reason ? [reason, hint] : [hint];
+  const sentences = [hint];
 
   if (pending_reason === "no_cronworkflow") {
     sentences.push(i18n.t("connectors.schedule.no_job_until_then"));
@@ -113,7 +112,11 @@ export function scheduleTooltip(
 ): ScheduleTooltipContent {
   const notLoaded = i18n.t("connectors.schedule.not_loaded");
   if (!schedule) return { status: notLoaded, rows: [] };
-  if (schedule.read_error) return { status: schedule.read_error, rows: [] };
+  if (schedule.read_error)
+    return {
+      status: i18n.t("connectors.schedule.live_unreadable"),
+      rows: [],
+    };
 
   if (!("status" in schedule)) {
     const observation = schedule.last_observation;

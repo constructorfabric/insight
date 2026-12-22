@@ -108,7 +108,7 @@ async function open() {
   );
   await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
   await pickPreset("custom");
-  fireEvent.change(screen.getByRole("textbox", { name: "Cron expression 1" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Expression 1" }), {
     target: { value: "0 8 * * *" },
   });
 }
@@ -298,7 +298,7 @@ it("a stale GET resolving after a successful PUT cannot restore the old revision
       ])?.schedule.revision
     ).toBe(2)
   );
-  expect(screen.getByText(/0 8 \* \* \*/)).toBeInTheDocument();
+  expect(screen.getByText("Every day at 08:00")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickPreset("custom");
   expect(screen.getByRole("textbox")).toHaveValue("0 8 * * *");
@@ -313,7 +313,7 @@ it("an applied poll keeps the editor open and Cancel reveals applied status", as
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByText("Set by admin")).toBeInTheDocument();
   expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent(
-    /^Schedule applied/
+    /^Schedule saved/
   );
   expect(
     screen.queryByText(/Saved. Applying it to the sync job/)

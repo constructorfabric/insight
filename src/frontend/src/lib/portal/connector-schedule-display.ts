@@ -3,38 +3,16 @@ import i18n from "@/i18n";
 import type {
   ConnectorSchedule,
   ScheduleOrigin,
-  SchedulePendingReason,
 } from "@/api/connector-health-client";
-import { scheduleWords } from "./connector-schedule-editor";
+import { lowerFirst, scheduleWords } from "./connector-schedule-editor";
 import { scheduleRuns, scheduleTime } from "./connector-schedule-time";
 
-function cronExpressionCount(crons: string[]): string {
-  return i18n.t("connectors.schedule.concise.expressions", {
-    count: crons.length,
-  });
-}
-
-export function conciseScheduleWords(crons: string[]): string {
-  const words = scheduleWords(crons, true) ?? cronExpressionCount(crons);
-  return words.charAt(0).toUpperCase() + words.slice(1);
+export function describeCrons(crons: string[]): string {
+  return scheduleWords(crons) ?? i18n.t("connectors.schedule.custom");
 }
 
 export function inheritedScheduleSentence(origin: ScheduleOrigin): string {
   return i18n.t(`connectors.schedule.deployment_inherited.${origin}`);
-}
-
-export function schedulePendingSentence(
-  reason: SchedulePendingReason | null | undefined
-): string | null {
-  switch (reason) {
-    case "no_cronworkflow":
-    case "different_schedule":
-      return i18n.t(`connectors.schedule.pending_reason.${reason}`);
-    case "awaiting_reconcile":
-    case null:
-    case undefined:
-      return null;
-  }
 }
 
 export function deploymentScheduleAvailability(nextCheck?: string | null) {
@@ -57,11 +35,12 @@ export function scheduleStartHint(schedule: ConnectorSchedule) {
 
 export function scheduleUntilThen(live: ConnectorSchedule["live"]) {
   if (!live) return i18n.t("connectors.schedule.no_job_until_then");
+  const words = lowerFirst(describeCrons(live.crons));
   const schedule =
     live.timezone === "UTC"
-      ? runningScheduleInUtc(live.crons)
+      ? i18n.t("connectors.schedule.with_utc", { words })
       : i18n.t("connectors.schedule.with_timezone", {
-          crons: live.crons.join("; "),
+          words,
           timezone: live.timezone ?? i18n.t("connectors.controller_time"),
         });
   return i18n.t("connectors.schedule.until_then", {
@@ -69,15 +48,6 @@ export function scheduleUntilThen(live: ConnectorSchedule["live"]) {
       ? i18n.t("connectors.schedule_suspended", { timezone: schedule })
       : schedule,
   });
-}
-
-function runningScheduleInUtc(crons: string[]): string {
-  const words = scheduleWords(crons, true);
-  return words
-    ? i18n.t("connectors.schedule.with_utc", { words: words.toLowerCase() })
-    : i18n.t("connectors.schedule.expression_count_with_utc", {
-        expressions: cronExpressionCount(crons),
-      });
 }
 
 export function scheduleIsOverdue(

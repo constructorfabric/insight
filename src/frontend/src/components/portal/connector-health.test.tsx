@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  ConnectorHealth,
   ConnectorHealthSummary,
   ConnectorRun,
   ConnectorSyncHistory,
@@ -253,7 +254,9 @@ describe("the next sync is captured when the row renders", () => {
 
     expect(trigger).toHaveFocus();
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("0 * * * *UTC");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Every hour at :00UTC"
+    );
   });
 
   it("does not update after 30 seconds or after the scheduled start while open", async () => {
@@ -266,7 +269,9 @@ describe("the next sync is captured when the row renders", () => {
       trigger.focus();
     });
     expect(trigger).toHaveTextContent(/^in < 1 min$/);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("0 * * * *UTC");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Every hour at :00UTC"
+    );
 
     await act(async () => {
       vi.advanceTimersByTime(29_999);
@@ -277,7 +282,9 @@ describe("the next sync is captured when the row renders", () => {
       vi.advanceTimersByTime(1);
     });
     expect(trigger).toHaveTextContent(/^in < 1 min$/);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("0 * * * *UTC");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Every hour at :00UTC"
+    );
     expect(mocks.summary.refetch).not.toHaveBeenCalled();
   });
 
@@ -289,7 +296,9 @@ describe("the next sync is captured when the row renders", () => {
       trigger.focus();
     });
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("0 * * * *UTC");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Every hour at :00UTC"
+    );
 
     await act(async () => {
       trigger.blur();
@@ -303,7 +312,9 @@ describe("the next sync is captured when the row renders", () => {
       trigger.focus();
     });
     expect(trigger).toHaveTextContent(/^in ~40 min$/);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("0 * * * *UTC");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "Every hour at :00UTC"
+    );
   });
 
   it("recomputes against the viewer's clock when the row renders again", () => {
@@ -506,6 +517,7 @@ describe("the pane prints what it was served", () => {
 
     const rows = screen.getAllByRole("row", { expanded: false });
     expect(rows).toHaveLength(2);
+    const words = ["Every day at 05:00", "Every day at 17:00"];
     for (const [index, detail] of ["UTC", "Europe/Berlin"].entries()) {
       const cell = within(rows[index]).getAllByRole("cell")[4];
       const trigger = within(cell).getByRole("button");
@@ -516,15 +528,11 @@ describe("the pane prints what it was served", () => {
         trigger.focus();
       });
       const tooltip = await screen.findByRole("tooltip");
-      expect(within(tooltip).getByText(schedules[index].crons[0])).toHaveClass(
-        "font-mono"
-      );
+      expect(tooltip).toHaveTextContent(words[index]);
       expect(within(tooltip).getByText(detail)).toHaveClass(
         "text-muted-foreground"
       );
-      expect(
-        within(tooltip).queryByText(schedules[1 - index].crons[0])
-      ).not.toBeInTheDocument();
+      expect(tooltip).not.toHaveTextContent(words[1 - index]);
       expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
       await act(async () => {
         trigger.blur();
@@ -610,7 +618,7 @@ describe("the pane prints what it was served", () => {
 
       const tooltip = await screen.findByRole("tooltip");
       expect(trigger).toHaveTextContent(/^in ~8 h$/);
-      expect(within(tooltip).getByText("0 22 * * *")).toHaveClass("font-mono");
+      expect(within(tooltip).getByText("Every day at 22:00")).toBeVisible();
       expect(within(tooltip).getByText("Europe/Sofia")).toHaveClass(
         "text-muted-foreground"
       );
@@ -621,7 +629,54 @@ describe("the pane prints what it was served", () => {
       );
     }
   );
-  it("shows the next sync after the instance, with each tooltip cron on its own line", async () => {
+  it.each([
+    ["checking", { state: "checking" }, [], /^—$/],
+    [
+      "failing because of its settings",
+      { state: "failing", reason: "GitHub refused the credentials." },
+      ["pause"],
+      /^—$/,
+    ],
+    [
+      "failing because of a sync",
+      { state: "failing", reason: "The last sync failed." },
+      ["pause", "sync_now"],
+      /^in ~8 h$/,
+    ],
+    ["working", { state: "working" }, ["pause", "sync_now"], /^in ~8 h$/],
+  ] satisfies [
+    string,
+    ConnectorHealth["status"],
+    ConnectorHealth["actions"],
+    RegExp,
+  ][])(
+    "states a next sync only for a connector that syncs: %s",
+    (_case, status, actions, next) => {
+      mocks.summary.data = summary({
+        connectors: [
+          {
+            connector: "example-tracker",
+            configured: true,
+            schedule: {
+              crons: ["0 22 * * *"],
+              timezone: "Europe/Sofia",
+              suspended: false,
+            },
+            status,
+            actions,
+            last_sync: null,
+          },
+        ],
+      });
+      render(<ConnectorHealthPane />);
+
+      expect(
+        within(rowFor("example-tracker")).getAllByRole("cell")[4]
+      ).toHaveTextContent(next);
+    }
+  );
+
+  it("shows the next sync after the instance, and its tooltip states every scheduled time in words", async () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -657,21 +712,20 @@ describe("the pane prints what it was served", () => {
       trigger.focus();
     });
     const tooltip = await screen.findByRole("tooltip");
-    const first = within(tooltip).getByText("0 22 * * *");
-    const second = within(tooltip).getByText("0 10 * * *");
-    expectTooltipLines(tooltip, ["0 22 * * *", "0 10 * * *", "Europe/Sofia"]);
-    expect(first).toHaveClass("font-mono");
-    expect(second).toHaveClass("font-mono");
+    expectTooltipLines(tooltip, [
+      "Every day at 22:00; every day at 10:00",
+      "Europe/Sofia",
+    ]);
     expect(within(tooltip).getByText("Europe/Sofia")).toHaveClass(
       "text-muted-foreground"
     );
   });
 
   it.each([
-    [null, "descriptor", "controller time"],
-    [null, "default", "controller time"],
+    [null, "descriptor", "server time"],
+    [null, "default", "server time"],
     ["UTC", null, "UTC"],
-    [null, null, "controller time"],
+    [null, null, "server time"],
   ] as const)(
     "prints recorded timezone %s without origin %s",
     async (timezone, origin, detail) => {
@@ -706,13 +760,13 @@ describe("the pane prints what it was served", () => {
       expect(tooltip).not.toHaveTextContent(/descriptor|default/);
       if (timezone == null) {
         expect(tooltip).toHaveTextContent(
-          "The schedule has no recorded time zone."
+          "The time zone of the schedule is unknown."
         );
       }
     }
   );
 
-  it("explains an unreadable expression while preserving the recorded schedule", async () => {
+  it("says that a schedule it cannot describe is custom and cannot be read", async () => {
     mocks.summary.data = summary({
       connectors: [
         {
@@ -736,13 +790,10 @@ describe("the pane prints what it was served", () => {
     });
     const tooltip = await screen.findByRole("tooltip");
     expectTooltipLines(tooltip, [
-      "0 22 * * *",
-      "@every 5m",
+      "Custom schedule",
       "UTC",
-      "Next run unknown: a recorded expression cannot be read.",
+      "The schedule cannot be read.",
     ]);
-    expect(within(tooltip).getByText("0 22 * * *")).toHaveClass("font-mono");
-    expect(within(tooltip).getByText("@every 5m")).toHaveClass("font-mono");
     expect(within(tooltip).getByText("UTC")).toBeInTheDocument();
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
   });
@@ -767,9 +818,10 @@ describe("the pane prints what it was served", () => {
     expect(openTooltip()).toBeNull();
     expect(within(cell).queryByRole("button")).not.toBeInTheDocument();
     await userEvent.click(rowFor("example-tracker"));
-    expect(
-      screen.getByText(/no sync has been recorded/i).closest("td")
-    ).toHaveAttribute("colspan", "6");
+    expect(screen.getByText(/no syncs yet/i).closest("td")).toHaveAttribute(
+      "colspan",
+      "6"
+    );
   });
 
   it("keeps the order of the rows it is given", () => {
@@ -964,13 +1016,15 @@ describe("the pane prints what it was served", () => {
   });
 
   it("keeps the connector list visible when managed history is unavailable", () => {
-    const note = "Sync run history is unavailable.";
     mocks.summary.data = summary({
-      history_read_error: note,
+      history_read_error: "example service error",
       connectors: [{ connector: "alpha", configured: true }],
     });
     render(<ConnectorHealthPane />);
-    expect(screen.getByText(note)).toHaveAttribute("role", "alert");
+    expect(
+      screen.getByText("The sync history could not be loaded.")
+    ).toHaveAttribute("role", "alert");
+    expect(screen.queryByText("example service error")).toBeNull();
     expect(rowFor("alpha")).toBeVisible();
   });
 
@@ -982,10 +1036,7 @@ describe("the pane prints what it was served", () => {
     });
     render(<ConnectorHealthPane />);
 
-    expect(screen.getByText(/nothing has been read yet/i)).toBeInTheDocument();
-    expect(
-      screen.getByText("Sync records appear here after the first update.")
-    ).toBeVisible();
+    expect(screen.getByText(/no sync data yet/i)).toBeInTheDocument();
     expect(
       screen.queryByText(/healthy|up to date|fine/i)
     ).not.toBeInTheDocument();
@@ -1022,8 +1073,7 @@ describe("the pane dates itself", () => {
     render(<ConnectorHealthPane />);
 
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent(/recording appears to have stopped/i);
-    expect(region).toHaveTextContent(/may no longer be current/i);
+    expect(region).toHaveTextContent(/this list may be out of date/i);
   });
 
   it("says it cannot date the page when the two clocks disagree", () => {
@@ -1033,7 +1083,9 @@ describe("the pane dates itself", () => {
     });
     render(<ConnectorHealthPane />);
 
-    expect(screen.getByRole("status")).toHaveTextContent(/cannot tell when/i);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /time of the last check is unknown/i
+    );
   });
 });
 
@@ -1113,9 +1165,7 @@ describe("a read that failed says so", () => {
 
     await userEvent.click(rowFor("alpha"));
 
-    expect(
-      screen.getByText(/no sync has been recorded for this connector/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/no syncs yet/i)).toBeInTheDocument();
   });
 });
 
@@ -1425,7 +1475,7 @@ describe("connector workflow runs", () => {
     };
     render(<ConnectorHealthPane />);
     await userEvent.click(rowFor("example"));
-    const current = screen.queryByRole("button", { name: "Current run" });
+    const current = screen.queryByRole("button", { name: "Current sync" });
     if (current) await userEvent.click(current);
   }
 
@@ -1451,9 +1501,9 @@ describe("connector workflow runs", () => {
       ],
     });
 
-    const steps = within(screen.getByRole("list", { name: "Run steps (UTC)" }));
-    const bronze = steps.getByText("Bronze").closest("li")!;
-    const gold = steps.getByText("Gold").closest("li")!;
+    const steps = within(screen.getByRole("list", { name: "Steps (UTC)" }));
+    const bronze = steps.getByText("Load data").closest("li")!;
+    const gold = steps.getByText("Compute metrics").closest("li")!;
     expect(within(bronze).getByText("14 Jan 2026")).toBeVisible();
     expect(within(bronze).getByText("23:59:30")).toBeVisible();
     expect(within(gold).getByText("15 Jan 2026")).toBeVisible();
@@ -1523,10 +1573,8 @@ describe("connector workflow runs", () => {
 
     const table = screen.getByRole("table", { name: "Recent syncs" });
     const [latestRow, olderRow] = within(table).getAllByRole("row").slice(1);
-    const steps = () => screen.getByRole("list", { name: "Run steps (UTC)" });
-    expect(
-      screen.queryByRole("button", { name: "Run steps (UTC)" })
-    ).toBeNull();
+    const steps = () => screen.getByRole("list", { name: "Steps (UTC)" });
+    expect(screen.queryByRole("button", { name: "Steps (UTC)" })).toBeNull();
     expect(within(steps()).getByText("11:59:00")).toBeVisible();
     expect(
       steps().compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING
@@ -1550,7 +1598,7 @@ describe("connector workflow runs", () => {
     expect(within(steps()).getByText("11:59:00")).toBeVisible();
     expect(date).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByRole("region", { name: "Selected run" })
+      screen.getByRole("region", { name: "Selected sync" })
     ).toHaveAttribute("tabindex", "-1");
   });
 
@@ -1587,7 +1635,7 @@ describe("connector workflow runs", () => {
       await userEvent.click(rowFor("jira"));
       const table = screen.getByRole("table", { name: "Recent syncs" });
       const selectedRun = () =>
-        screen.getByRole("region", { name: "Selected run" });
+        screen.getByRole("region", { name: "Selected sync" });
       expect(table).not.toContainElement(selectedRun());
       const date = within(table).getByRole("button", {
         name: "15 Jan 2026 11:58:00",
@@ -1596,7 +1644,9 @@ describe("connector workflow runs", () => {
       expect(date.closest("tr")?.nextElementSibling).toContainElement(
         selectedRun()
       );
-      await userEvent.click(screen.getByRole("button", { name: "Older runs" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "Older syncs" })
+      );
       expect(table).not.toContainElement(selectedRun());
     } finally {
       vi.unstubAllGlobals();
@@ -1617,14 +1667,14 @@ describe("connector workflow runs", () => {
       ],
     });
     const rows = within(
-      screen.getByRole("list", { name: "Run steps (UTC)" })
+      screen.getByRole("list", { name: "Steps (UTC)" })
     ).getAllByRole("listitem");
     expect(rows).toHaveLength(4);
     for (const [index, [label, duration]] of [
-      ["Bronze", "5s"],
-      ["Silver", "25s"],
-      ["Identity", "3s"],
-      ["Gold", "27s"],
+      ["Load data", "5s"],
+      ["Prepare data", "25s"],
+      ["Match people", "3s"],
+      ["Compute metrics", "27s"],
     ].entries()) {
       expect(within(rows[index]).getByText(label)).toBeVisible();
       expect(within(rows[index]).getByText(duration)).toBeVisible();
@@ -1635,7 +1685,9 @@ describe("connector workflow runs", () => {
     const summary = screen
       .getByRole("heading", { name: "Last successful sync" })
       .closest("section")!;
-    expect(summary).toHaveTextContent(/Bronze5sSilver25sIdentity3sGold27s/);
+    expect(summary).toHaveTextContent(
+      /Load data5sPrepare data25sMatch people3sCompute metrics27s/
+    );
   });
 
   it("shows completed waits on the timeline and lists each stage once", async () => {
@@ -1658,14 +1710,14 @@ describe("connector workflow runs", () => {
       ],
     });
     const rows = within(
-      screen.getByRole("list", { name: "Run steps (UTC)" })
+      screen.getByRole("list", { name: "Steps (UTC)" })
     ).getAllByRole("listitem");
     expect(rows).toHaveLength(4);
     for (const [index, label] of [
-      "Bronze",
-      "Silver",
-      "Identity",
-      "Gold",
+      "Load data",
+      "Prepare data",
+      "Match people",
+      "Compute metrics",
     ].entries()) {
       expect(within(rows[index]).getByText(label)).toBeVisible();
     }
@@ -1675,7 +1727,7 @@ describe("connector workflow runs", () => {
     const queued = band.getByLabelText(/Queued · 20s/);
     await userEvent.hover(queued);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Waiting for a lock.*Waiting for free resources/s
+      /Waiting for another sync to finish.*Waiting for free resources/s
     );
     const gap = band.getByLabelText("15 Jan 2026 · 11:59:35 · Queued · 5s");
     expect(gap).toBeVisible();
@@ -1691,10 +1743,10 @@ describe("connector workflow runs", () => {
 
   const currentRun = () =>
     within(
-      screen.getByRole("heading", { name: "Current run" }).closest("section")!
+      screen.getByRole("heading", { name: "Current sync" }).closest("section")!
     );
   const runSteps = () =>
-    within(screen.getByRole("list", { name: "Run steps (UTC)" }));
+    within(screen.getByRole("list", { name: "Steps (UTC)" }));
   const runBand = () =>
     within(screen.getByRole("figure", { name: "Steps of the selected sync" }));
 
@@ -1707,17 +1759,13 @@ describe("connector workflow runs", () => {
     [
       true,
       "Insufficient memory",
-      "Waiting for free resources — another sync is active (Insufficient memory)",
+      "Waiting for free resources — another sync is active",
     ],
     [true, null, "Waiting for free resources — another sync is active"],
-    [
-      false,
-      "<scheduler> no room",
-      "Waiting for free resources (<scheduler> no room)",
-    ],
+    [false, "<scheduler> no room", "Waiting for free resources"],
     [false, null, "Waiting for free resources"],
   ])(
-    "shows the placement detail for blocked by sync %s and reason %s",
+    "hides the platform reason of a wait for blocked by sync %s and reason %s",
     async (blocked_by_sync, reason, detail) => {
       const started_at = stamp(-600);
       await openRun({
@@ -1744,13 +1792,9 @@ describe("connector workflow runs", () => {
   );
 
   it.each([
-    [
-      false,
-      null,
-      "Load cancelled: not enough free resources. Waiting to send again.",
-    ],
-    [true, "20", "Load cancelled: not enough free resources. Sent again."],
-    [true, null, "Load cancelled: not enough free resources."],
+    [false, null, "Not enough free resources. The sync waits to try again."],
+    [true, "20", "Not enough free resources at first. The sync tried again."],
+    [true, null, "Not enough free resources."],
   ])(
     "shows one neutral Bronze line for a withdrawal (closed %s, current job %s)",
     async (closed, job, message) => {
@@ -1791,10 +1835,10 @@ describe("connector workflow runs", () => {
         [{ job_id: "19", status: "cancelled", started_at: stamp(-550) }]
       );
 
-      const bronze = runSteps().getByText("Bronze").closest("li")!;
-      expect(within(bronze).getByText(/Load cancelled/).textContent).toBe(
-        `${message} • Insufficient memory`
-      );
+      const bronze = runSteps().getByText("Load data").closest("li")!;
+      expect(
+        within(bronze).getByText(/Not enough free resources/).textContent
+      ).toBe(message);
       expect(
         within(bronze).queryByRole("img", { name: /failed/i })
       ).not.toBeInTheDocument();
@@ -1855,11 +1899,11 @@ describe("connector workflow runs", () => {
       ],
     });
 
-    const bronze = runSteps().getByText("Bronze").closest("li")!;
-    const lines = within(bronze).getAllByText(/Load cancelled/);
+    const bronze = runSteps().getByText("Load data").closest("li")!;
+    const lines = within(bronze).getAllByText(/Not enough free resources/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: not enough free resources. Sent again. • Insufficient memory",
-      "Load cancelled: not enough free resources. Sent again.",
+      "Not enough free resources at first. The sync tried again.",
+      "Not enough free resources at first. The sync tried again.",
     ]);
   });
 
@@ -1895,11 +1939,11 @@ describe("connector workflow runs", () => {
       ],
     });
 
-    const bronze = runSteps().getByText("Bronze").closest("li")!;
-    const lines = within(bronze).getAllByText(/Load cancelled/);
+    const bronze = runSteps().getByText("Load data").closest("li")!;
+    const lines = within(bronze).getAllByText(/Not enough free resources/);
     expect(lines.map((line) => line.textContent)).toEqual([
-      "Load cancelled: not enough free resources. Sent again. • Insufficient memory",
-      "Load cancelled: not enough free resources. Waiting to send again.",
+      "Not enough free resources at first. The sync tried again.",
+      "Not enough free resources. The sync waits to try again.",
     ]);
   });
 
@@ -2042,7 +2086,7 @@ describe("connector workflow runs", () => {
       expectTone(state, "idle");
       await userEvent.hover(state);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        /^Waiting for a lock$/
+        /^Waiting for another sync to finish$/
       );
       await userEvent.unhover(state);
       const band = runBand().getByLabelText((label) =>
@@ -2055,11 +2099,9 @@ describe("connector workflow runs", () => {
       expect(queued.closest("li")).toHaveAttribute("aria-current", "step");
       await userEvent.hover(queued);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        /^Waiting for a lock$/
+        /^Waiting for another sync to finish$/
       );
-      expect(
-        screen.queryByText("Wait exceeded three hours")
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Waited over 3 hours")).not.toBeInTheDocument();
     }
   );
 
@@ -2070,17 +2112,19 @@ describe("connector workflow runs", () => {
       stages: [step("transform-legacy", -60, 0)],
     });
     const segment = runBand().getByLabelText(
-      "15 Jan 2026 · 11:59:00 · Gold · 1m 0s"
+      "15 Jan 2026 · 11:59:00 · Compute metrics · 1m 0s"
     );
     await act(async () => {
       segment.focus();
     });
     const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("15 Jan 2026 · 11:59:00 · Gold · 1m 0s");
-    expect(segment).toHaveAccessibleName(
-      "15 Jan 2026 · 11:59:00 · Gold · 1m 0s"
+    expect(tooltip).toHaveTextContent(
+      "15 Jan 2026 · 11:59:00 · Compute metrics · 1m 0s"
     );
-    expect(segment).toHaveAccessibleDescription("Metrics computed");
+    expect(segment).toHaveAccessibleName(
+      "15 Jan 2026 · 11:59:00 · Compute metrics · 1m 0s"
+    );
+    expect(segment).not.toHaveAccessibleDescription();
   });
 
   it("opens a managed row by clicking its last sync time", async () => {
@@ -2121,9 +2165,9 @@ describe("connector workflow runs", () => {
       expect(trigger).toHaveTextContent(/^Queued$/);
       await user.hover(queued);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        "Wait exceeded three hours"
+        "Waited over 3 hours"
       );
-      expect(trigger).toHaveAccessibleDescription("Wait exceeded three hours");
+      expect(trigger).toHaveAccessibleDescription("Waited over 3 hours");
       await user.unhover(queued);
       await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
       expect(runSteps().getByText("Queued").closest("li")).toHaveTextContent(
@@ -2240,7 +2284,7 @@ describe("connector workflow runs", () => {
       [
         "15 Jan 2026 · 08:40:00 UTC",
         "Waiting for free resources",
-        "Wait exceeded three hours",
+        "Waited over 3 hours",
       ],
     ],
   ] as const)(
@@ -2325,7 +2369,9 @@ describe("connector workflow runs", () => {
           .outerHTML.replace(` title="${outcome}"`, "")
       );
       expect(icon.previousElementSibling).toHaveTextContent("1 min ago");
-      expect(selectedRun().getByText(outcome)).toBeVisible();
+      expect(selectedRun().queryAllByText(outcome)).toHaveLength(
+        outcome === "Failed" ? 0 : 1
+      );
 
       const trigger = icon.closest<HTMLElement>("[tabindex]")!;
       await act(async () => {
@@ -2394,7 +2440,6 @@ describe("connector workflow runs", () => {
     });
 
     expect(rowFor("example")).not.toHaveTextContent(/Failed|memory/);
-    expectTone(selectedRun().getByText("Failed"), "failing");
     expect(selectedRun().getByText(/The sync ran out of memory/)).toBeVisible();
   });
 
@@ -2413,13 +2458,13 @@ describe("connector workflow runs", () => {
       ],
     });
     expect(currentRun().getByText("Running")).toBeVisible();
-    expect(runSteps().getByText("Silver").closest("li")).toHaveAttribute(
+    expect(runSteps().getByText("Prepare data").closest("li")).toHaveAttribute(
       "aria-current",
       "step"
     );
   });
 
-  it("shows a plain failure for an unfamiliar recorded reason and retains the reason for support", async () => {
+  it("shows a failed sync without its reason code when no sentence exists for it", async () => {
     await openRun({
       ...run(1),
       stages: [
@@ -2430,14 +2475,10 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    expect(rowFor("example")).not.toHaveTextContent(
-      /The step failed|dbt_compile_error/
-    );
-    expect(selectedRun().getByText("The step failed")).toBeVisible();
-    await userEvent.hover(selectedRun().getByText("Failed"));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "transform-legacydbt_compile_error"
-    );
+    expect(
+      screen.getByTestId("page-manage-connector-health").outerHTML
+    ).not.toContain("dbt_compile_error");
+    expect(runSteps().getByRole("img", { name: "Failed" })).toBeVisible();
   });
 
   it("counts overlapping Bronze attempts once and keeps a recovered run Succeeded", async () => {
@@ -2454,10 +2495,10 @@ describe("connector workflow runs", () => {
         step("transform-legacy", -100, 0),
       ],
     });
-    const bronze = runSteps().getByText("Bronze").closest("li")!;
+    const bronze = runSteps().getByText("Load data").closest("li")!;
     expect(bronze).toHaveTextContent("3m 20s");
     expect(within(bronze).getByRole("img", { name: "Complete" })).toBeVisible();
-    expect(runBand().getAllByLabelText(/Bronze · /)).toHaveLength(1);
+    expect(runBand().getAllByLabelText(/Load data · /)).toHaveLength(1);
     expect(selectedRun().getByText("Succeeded")).toBeVisible();
   });
 
@@ -2477,13 +2518,13 @@ describe("connector workflow runs", () => {
       ],
     });
     expect(runBand().queryByLabelText(/Queued/)).not.toBeInTheDocument();
-    expect(runBand().getByLabelText(/Silver · 5m 0s/)).toHaveStyle({
+    expect(runBand().getByLabelText(/Prepare data · 5m 0s/)).toHaveStyle({
       left: "50%",
       width: "50%",
     });
-    expect(runSteps().getByText("Silver").closest("li")).toHaveTextContent(
-      "5m 0s"
-    );
+    expect(
+      runSteps().getByText("Prepare data").closest("li")
+    ).toHaveTextContent("5m 0s");
     expect(currentRun().queryByText("Queued")).not.toBeInTheDocument();
   });
 
@@ -2502,19 +2543,21 @@ describe("connector workflow runs", () => {
       ],
     });
     expect(selectedRun().getByText("Cancelled")).toBeVisible();
-    expect(screen.getByText("No active run")).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Current sync" })
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", {
         name: "15 Jan 2026 · 11:50:00 · Cancelled",
       })
     ).toBeVisible();
-    const silver = runSteps().getByText("Silver").closest("li")!;
+    const silver = runSteps().getByText("Prepare data").closest("li")!;
     expect(silver).not.toHaveAttribute("aria-current");
     expect(
       within(silver).getByRole("img", { name: "Cancelled" })
     ).toBeVisible();
     expect(runBand().queryByLabelText(/Queued/)).not.toBeInTheDocument();
-    expect(runBand().getByLabelText(/Silver · 5m 0s/)).toBeVisible();
+    expect(runBand().getByLabelText(/Prepare data · 5m 0s/)).toBeVisible();
   });
 
   it("shows a queue timeout as one failed step in each view", async () => {
@@ -2545,13 +2588,9 @@ describe("connector workflow runs", () => {
       name: "Steps of the selected sync",
     });
     const header = within(band.closest("section")!);
-    expect(header.getByText("Failed")).toBeVisible();
     expect(header.getByText("Waited over 6 hours")).toBeVisible();
-    const silver = runSteps().getByText("Silver").closest("li")!;
+    const silver = runSteps().getByText("Prepare data").closest("li")!;
     expect(within(silver).getByRole("img", { name: "Failed" })).toBeVisible();
-    expect(
-      runBand().getByRole("button", { name: "Failed · Silver" })
-    ).toBeVisible();
     expect(runSteps().getByText("Queued").closest("li")).toHaveTextContent(
       "6h 40m"
     );
@@ -2577,7 +2616,7 @@ describe("connector workflow runs", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent(/Queued5m 0s/);
     expect(rows[0]).toHaveAttribute("aria-current", "step");
-    expect(rows[1]).toHaveTextContent("Bronze");
+    expect(rows[1]).toHaveTextContent("Load data");
   });
 
   it("keeps check memory failures off the page", async () => {
@@ -2613,9 +2652,7 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    const timeline = within(
-      screen.getByRole("list", { name: "Run steps (UTC)" })
-    );
+    const timeline = within(screen.getByRole("list", { name: "Steps (UTC)" }));
     expect(selectedRun().getByText("Succeeded")).toBeVisible();
     expect(timeline.queryByText("Queued")).not.toBeInTheDocument();
   });
@@ -2657,10 +2694,10 @@ describe("connector workflow runs", () => {
         .join(" ");
       expect(accessibleText).not.toMatch(/\bchecks\b/i);
       expect(selectedRun().getByText("Succeeded")).toBeVisible();
-      expect(screen.getByText("No active run")).toBeVisible();
       expect(
-        screen.queryByText("No successful sync yet")
+        screen.queryByRole("heading", { name: "Current sync" })
       ).not.toBeInTheDocument();
+      expect(screen.queryByText("None yet")).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", {
           name: "15 Jan 2026 · 11:59:00 · Succeeded",
@@ -2669,7 +2706,7 @@ describe("connector workflow runs", () => {
       const band = screen.getByRole("figure", {
         name: "Steps of the selected sync",
       });
-      expect(within(band).getByLabelText(/Gold · 50s/)).toHaveStyle({
+      expect(within(band).getByLabelText(/Compute metrics · 50s/)).toHaveStyle({
         width: "100%",
       });
       expect(
@@ -2679,10 +2716,10 @@ describe("connector workflow runs", () => {
         "15 Jan 2026 · 11:59:00 – 11:59:50 UTC"
       );
       const timeline = within(
-        screen.getByRole("list", { name: "Run steps (UTC)" })
+        screen.getByRole("list", { name: "Steps (UTC)" })
       );
       expect(timeline.getAllByRole("listitem")).toHaveLength(1);
-      expect(timeline.getByText("Gold")).toBeVisible();
+      expect(timeline.getByText("Compute metrics")).toBeVisible();
     }
   );
 
@@ -2699,7 +2736,7 @@ describe("connector workflow runs", () => {
     ],
     [
       "airbyte_launch_unreadable",
-      "The list of running syncs did not load, so the start of the sync is not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
+      "The start of the sync was not confirmed. The next scheduled sync tries again. If this repeats, ask your operator.",
       "starting",
     ],
     [
@@ -2734,23 +2771,22 @@ describe("connector workflow runs", () => {
           },
         ],
       });
-      const badge = selectedRun().getByText("Failed");
       expect(selectedRun().getByText(label)).toBeVisible();
       expect(screen.queryByText(reason)).not.toBeInTheDocument();
-      expect(screen.getByText("No active run")).toBeVisible();
+      expect(
+        screen.queryByRole("heading", { name: "Current sync" })
+      ).not.toBeInTheDocument();
       const timeline = within(
-        screen.getByRole("list", { name: "Run steps (UTC)" })
+        screen.getByRole("list", { name: "Steps (UTC)" })
       );
       expect(timeline.getByRole("img", { name: "Failed" })).toBeVisible();
-      expect(timeline.getByText("Bronze").closest("li")).toHaveTextContent("—");
-      await userEvent.hover(badge);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        `bronze${reason}`
+      expect(timeline.getByText("Load data").closest("li")).toHaveTextContent(
+        "—"
       );
     }
   );
 
-  it("shows a plain Gold failure and keeps the ClickHouse error and stage in the tooltip", async () => {
+  it("shows a plain sentence for a failed calculation, without the code or the stage", async () => {
     await openRun({
       ...run(1),
       stages: [
@@ -2761,21 +2797,12 @@ describe("connector workflow runs", () => {
         },
       ],
     });
-    const badge = selectedRun().getByText("Failed");
     expect(
-      selectedRun().getByText("A calculation refers to an unknown field")
+      selectedRun().getByText(/^A metric could not be computed\./)
     ).toBeVisible();
     expect(
-      selectedRun().queryByText(/UNKNOWN_IDENTIFIER|transform-jira-silver/)
-    ).not.toBeInTheDocument();
-    await userEvent.hover(badge);
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent(
-      /transform-jira-silver.*Error UNKNOWN_IDENTIFIER \(code 47\)/
-    );
-    expect(tooltip).not.toHaveTextContent(
-      "clickhouse_query_error:47:UNKNOWN_IDENTIFIER"
-    );
+      screen.getByTestId("page-manage-connector-health").outerHTML
+    ).not.toMatch(/UNKNOWN_IDENTIFIER|transform-jira-silver/);
   });
 
   it.each([
@@ -2896,14 +2923,14 @@ describe("connector workflow runs", () => {
       within(
         screen.getByRole("heading", { name: heading }).closest("section")!
       );
-    await userEvent.click(screen.getByRole("button", { name: "Current run" }));
+    await userEvent.click(screen.getByRole("button", { name: "Current sync" }));
     await userEvent.click(
       screen.getByRole("button", { name: "Last successful sync" })
     );
-    const current = card("Current run");
+    const current = card("Current sync");
     expect(current.getAllByText("Queued")).toHaveLength(1);
     expect(current.getByText("1m 0s")).toBeVisible();
-    expect(current.getByText("Bronze")).toBeVisible();
+    expect(current.getByText("Load data")).toBeVisible();
     expect(current.getByText("—")).toBeVisible();
     const success = card("Last successful sync");
     expect(success.getByText("2m 0s")).toBeVisible();
@@ -2919,8 +2946,8 @@ describe("connector workflow runs", () => {
     expect(marks).toHaveLength(50);
     expect(marks[0]).toHaveAttribute("aria-pressed", "true");
     const rows = () =>
-      within(screen.getByRole("list", { name: "Run steps (UTC)" }));
-    expect(rows().getByText("Bronze")).toBeVisible();
+      within(screen.getByRole("list", { name: "Steps (UTC)" }));
+    expect(rows().getByText("Load data")).toBeVisible();
     expect(rows().getByText("Queued").closest("li")).toHaveAttribute(
       "aria-current",
       "step"
@@ -2936,23 +2963,25 @@ describe("connector workflow runs", () => {
         }
       )
     );
-    expect(rows().getByText("Gold")).toBeVisible();
+    expect(rows().getByText("Compute metrics")).toBeVisible();
     expect(
       screen.getByText(
         "The sync ran out of memory. The next scheduled sync tries again. If this repeats, ask your operator."
       )
     ).toBeVisible();
-    expect(rows().queryByText("Bronze")).not.toBeInTheDocument();
+    expect(rows().queryByText("Load data")).not.toBeInTheDocument();
     const strip = within(
       screen.getByRole("figure", { name: "Steps of the selected sync" })
     );
     expect(strip.getByLabelText(/Queued · 20s/)).toHaveStyle({ left: "0%" });
-    expect(strip.getByLabelText(/Gold · 1m 40s/)).toHaveStyle({
+    expect(strip.getByLabelText(/Compute metrics · 1m 40s/)).toHaveStyle({
       width: "83.33333333333333%",
     });
     expect(rows().queryByText("Queued")).not.toBeInTheDocument();
     expect(rows().queryByText("Waiting")).not.toBeInTheDocument();
-    expect(rows().getByText("Gold").closest("li")).toHaveTextContent("1m 40s");
+    expect(rows().getByText("Compute metrics").closest("li")).toHaveTextContent(
+      "1m 40s"
+    );
   });
 
   it("keeps the 49 most recent historical loads alongside the first workflow", async () => {
@@ -2983,7 +3012,7 @@ describe("connector workflow runs", () => {
     );
     expect(marks[1]).toHaveAccessibleName("15 Jan 2026 · 11:58:00 · Failed");
     expect(marks[0]).toHaveAccessibleName("15 Jan 2026 · 11:59:00 · Succeeded");
-    const older = screen.getByRole("button", { name: "Older runs" });
+    const older = screen.getByRole("button", { name: "Older syncs" });
     for (let page = 1; page < 10; page++) await userEvent.click(older);
     expect(screen.getByText("46–50 of 50")).toBeVisible();
     const historyTable = screen.getByRole("table", { name: "Recent syncs" });
@@ -2993,7 +3022,9 @@ describe("connector workflow runs", () => {
     await userEvent.click(oldest);
     expect(oldest).toHaveAttribute("aria-pressed", "true");
     const details = within(
-      screen.getByRole("heading", { name: "Bronze (UTC)" }).closest("section")!
+      screen
+        .getByRole("heading", { name: "Load data (UTC)" })
+        .closest("section")!
     );
     expect(details.getByText("1,282")).toBeVisible();
     expect(details.getByText("3s")).toBeVisible();
@@ -3039,9 +3070,7 @@ describe("connector workflow runs", () => {
     mocks.syncs.data = { connector: "jira", syncs: [], window: 50, runs: [] };
     render(<ConnectorHealthPane />);
     await userEvent.click(rowFor("jira"));
-    expect(
-      screen.getByText("No sync has been recorded for this connector.")
-    ).toBeVisible();
+    expect(screen.getByText("No syncs yet.")).toBeVisible();
     expect(
       screen.queryByRole("button", { pressed: true })
     ).not.toBeInTheDocument();
@@ -3062,11 +3091,12 @@ describe("connector workflow runs", () => {
     };
     render(<ConnectorHealthPane />);
     await userEvent.click(rowFor("github"));
-    expect(screen.getByText("No active run")).toBeVisible();
-    expect(screen.getByText("No successful sync yet")).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Current sync" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("None yet")).toBeVisible();
     expect(screen.getByText("No recorded steps")).toBeVisible();
     expect(lastSync("github")).toHaveTextContent(/^1 min ago$/);
-    expectTone(selectedRun().getByText("Failed"), "failing");
     expect(selectedRun().getByText("Waited over 6 hours")).toBeVisible();
   });
 });

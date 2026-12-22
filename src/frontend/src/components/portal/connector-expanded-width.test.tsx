@@ -119,7 +119,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
   expectBounds();
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await pickPreset("custom");
-  const input = screen.getByRole("textbox", { name: "Cron expression 1" });
+  const input = screen.getByRole("textbox", { name: "Expression 1" });
   expect(input).toHaveClass("max-w-full", "min-w-0");
   expect(input.closest("form")).toHaveClass(
     "min-w-0",
@@ -127,7 +127,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     "[overflow-wrap:anywhere]"
   );
   expectBounds();
-  await userEvent.click(screen.getByRole("button", { name: "Older runs" }));
+  await userEvent.click(screen.getByRole("button", { name: "Older syncs" }));
   const history = screen.getByRole("table", { name: "Recent syncs" });
   expect(within(history).getAllByRole("row")).toHaveLength(6);
   expect(history).toHaveClass("w-full", "max-w-full", "table-fixed");
@@ -138,7 +138,7 @@ it("bounds expanded schedules, the editor and older history pages without wideni
     "[overflow-wrap:anywhere]"
   );
   const strip = screen.getByRole("list", {
-    name: "Recorded sync statuses in table order",
+    name: "Recent sync statuses",
   });
   expect(strip).toHaveClass("grid", "w-full", "min-w-0");
   expect(strip).toHaveStyle({

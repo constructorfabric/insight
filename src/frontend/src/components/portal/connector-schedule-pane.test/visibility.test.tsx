@@ -26,10 +26,10 @@ it.each(["no_cronworkflow", "awaiting_reconcile"] as const)(
       const copy = screen.getByText(
         known
           ? reason === "awaiting_reconcile"
-            ? "The deployment schedule is shown after 12:15 UTC."
+            ? "The default schedule shows after 12:15 UTC."
             : "Starts by 12:15 UTC."
           : reason === "awaiting_reconcile"
-            ? "The deployment schedule is shown after the next check."
+            ? "The default schedule shows after the next check."
             : "Takes effect after the next check."
       );
       expect(copy.closest("[data-slot]")).toHaveAttribute(
@@ -149,9 +149,9 @@ it("shows a default badge and keeps the reset origin in its tooltip", async () =
   expect(screen.queryByText(/Reset at/)).not.toBeInTheDocument();
   await userEvent.hover(screen.getByText("Default").closest("[tabindex]")!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Runs the connector's default schedule."
+    "The default schedule of this connector."
   );
-  expect(screen.getByText("Every day at 03:00")).not.toHaveTextContent("..");
+  expect(screen.getByRole("tooltip")).not.toHaveTextContent("..");
 });
 
 it("replaces the hourly minute, previews the draft and sends a numeric minute cron", async () => {
@@ -163,9 +163,8 @@ it("replaces the hourly minute, previews the draft and sends a numeric minute cr
   expect(minute).toHaveValue("00");
   await userEvent.type(minute, "22");
   expect(minute).toHaveValue("22");
-  expect(screen.getByText("22 * * * *")).toBeInTheDocument();
   expect(
-    screen.getByText("Proposed runs (UTC)").parentElement!.querySelector("time")
+    screen.getByText("Preview (UTC)").parentElement!.querySelector("time")
   ).toHaveTextContent("12:22");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(mocks.save).toHaveBeenCalledWith({
@@ -227,7 +226,7 @@ it.each(["daily", "hours-2", "weekdays"])(
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await pickTimePart("Minute", "30");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(screen.getAllByText("Proposed runs (UTC)")).toHaveLength(1);
+    expect(screen.getAllByText("Preview (UTC)")).toHaveLength(1);
     expect(screen.queryByText(/your time/)).not.toBeInTheDocument();
   }
 );

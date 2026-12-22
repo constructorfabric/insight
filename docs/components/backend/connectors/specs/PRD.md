@@ -71,11 +71,11 @@ request gets 401.
    - every day, or every weekday, at a chosen time;
    - custom: 1 to 10 cron expressions, five fields, UTC.
 2. Any frequency is allowed.
-3. Before saving, the editor shows the cron that will be stored and the next three runs.
+3. Before saving, the editor shows the next three runs. It shows cron only in the custom choice.
 4. An invalid value shows an error next to the field, and Save stays disabled.
 5. Save stores the schedule and applies it to the sync job at once, or changes nothing. If the sync job
    cannot take it, the saved schedule and the sync job keep their previous values, and the editor says
-   the schedule was not changed and why. An instance that has no sync job yet keeps the saved schedule,
+   the schedule did not change. The API answer holds the cause. An instance that has no sync job yet keeps the saved schedule,
    and the next reconcile pass creates the sync job with it.
 6. The badge says Applied only after the service has read the sync job back and found the saved schedule on it.
 7. If another admin changed the schedule in the meantime, the save is refused, and the editor
@@ -85,7 +85,7 @@ request gets 401.
 
 1. "Reset to default" removes the saved schedule.
 2. The sync job returns to the default schedule at once, and the badge says Default. If it cannot,
-   nothing changes, and the editor says why.
+   nothing changes, and the editor says so.
 3. Reset needs the default schedule recorded on the sync job by a reconcile pass; until then it is
    refused with that reason, and nothing changes.
 
@@ -124,7 +124,7 @@ request gets 401.
    The indicator stays still when the user requests less motion.
 
    Before the first stage starts, the table shows **Queued** with the wait time.
-   **Selected run** shows the wait time once in **Run steps**.
+   **Selected sync** shows the wait time once in **Steps**.
    The run duration starts when the first stage starts.
    For a connection lock, the page shows the earlier sync's UTC start time when available.
    The tooltip includes the date and time in UTC.
@@ -134,10 +134,10 @@ request gets 401.
    load shows the measurements that Airbyte recorded.
 5. For instances with only legacy loads, the heading states how many loads the table shows,
    for example "Latest 10 of 50 recorded".
-6. The timeline shows Bronze, Silver, Identity, and Gold.
+6. The timeline shows four steps: Load data, Prepare data, Match people, and Compute metrics.
    It distinguishes a connection lock, a writer lock and a wait for cluster capacity.
    The timeline counts capacity waits before and between Airbyte submissions as queued time.
-   The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
+   The page does not show the scheduler reason. It says when another sync holds the capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
    For a writer lock, the warning starts after three hours of waiting.
    A connection lock has no warning or timeout.

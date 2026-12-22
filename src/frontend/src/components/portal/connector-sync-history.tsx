@@ -176,7 +176,7 @@ function SyncFactsHistory({
     >
       {data.history_read_error && (
         <p role="alert" className="text-sm text-warning">
-          {data.history_read_error}
+          {t("connectors.history_unread")}
         </p>
       )}
       <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2">

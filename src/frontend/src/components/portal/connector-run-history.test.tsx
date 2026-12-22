@@ -114,7 +114,7 @@ it("includes the holder date across UTC midnight in the row and selected run", a
   render(history([next]));
   const text = "after 14 Jan · 22:30:00";
   const hint = within(rows()[0]).getByText(text);
-  const selected = screen.getByRole("region", { name: "Selected run" });
+  const selected = screen.getByRole("region", { name: "Selected sync" });
   expect(within(selected).getByText(text)).toBeVisible();
   await userEvent.hover(hint);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -154,12 +154,12 @@ it("separates the initial wait from duration and names the holder in UTC", async
   await userEvent.unhover(hint);
 
   await userEvent.click(segments()[1]);
-  const selected = screen.getByRole("region", { name: "Selected run" });
+  const selected = screen.getByRole("region", { name: "Selected sync" });
   expect(within(selected).getAllByText(/20m 0s/)).toHaveLength(1);
   expect(selected).not.toHaveTextContent("so far");
   expect(within(selected).getByText("after 11:10:00")).toBeVisible();
   expect(selected).not.toHaveTextContent(/Waiting/);
-  const steps = within(selected).getByRole("list", { name: "Run steps (UTC)" });
+  const steps = within(selected).getByRole("list", { name: "Steps (UTC)" });
   expect(within(steps).getByRole("listitem")).toHaveTextContent("Queued20m 0s");
   expect(steps).not.toHaveTextContent("Bronze");
 });

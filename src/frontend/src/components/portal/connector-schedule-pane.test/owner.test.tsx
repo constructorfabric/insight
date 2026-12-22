@@ -159,11 +159,13 @@ it.each([true, false])(
     );
     const scheduleButton = within(row).getByRole("button");
     await userEvent.hover(scheduleButton);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("0 9 * * 0");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "At 09:00, only on Sunday"
+    );
     await userEvent.unhover(scheduleButton);
     if (!expanded) await userEvent.click(row);
     await screen.findByText(/Saved by Example Admin/);
-    expect(screen.getByText("0 9 * * 0")).toBeInTheDocument();
+    expect(screen.getByText("At 09:00, only on Sunday")).toBeInTheDocument();
     expect(screen.queryByText(/overrides default/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(OTHER);
     expect(searchPersons).toHaveBeenCalledTimes(1);
@@ -179,7 +181,7 @@ it("preserves a draft's revision through summary refresh and reloads the other s
   await userEvent.click(await screen.findByRole("row", { expanded: false }));
   await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
   await pickPreset("custom");
-  fireEvent.change(screen.getByRole("textbox", { name: "Cron expression 1" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Expression 1" }), {
     target: { value: "0 8 * * *" },
   });
   anotherSave();
@@ -228,7 +230,7 @@ it.each(["loading", "failed"])(
     await waitFor(() => expect(api.getConnectorSchedule).toHaveBeenCalled());
     await userEvent.hover(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Target · saved by another admin"
+      "New · saved by another admin"
     );
     expect(screen.getByRole("tooltip")).not.toHaveTextContent(OTHER);
     await userEvent.unhover(chip);
@@ -237,7 +239,7 @@ it.each(["loading", "failed"])(
     const header = screen.getByText("Pending").closest("[tabindex]")!;
     await userEvent.hover(header);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Target · saved by another admin"
+      "New · saved by another admin"
     );
     expect(document.body.textContent).not.toContain(OTHER);
   }
@@ -274,14 +276,14 @@ it.each([
       );
     await userEvent.hover(within(row).getByRole("img", { name: "Pending" }));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `Target · saved by ${name}`
+      `New · saved by ${name}`
     );
     await userEvent.unhover(within(row).getByRole("img", { name: "Pending" }));
     await userEvent.click(row);
     await screen.findByText((text) => text.includes(`Saved by ${name}`));
     await userEvent.hover(screen.getByText("Pending").closest("[tabindex]")!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `Target · saved by ${name}`
+      `New · saved by ${name}`
     );
     expect(document.body.textContent).not.toContain(personId);
   }
