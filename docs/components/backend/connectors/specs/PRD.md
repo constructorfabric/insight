@@ -114,20 +114,30 @@ request gets 401.
      records), which expands to show the rest.
    The row shows **Ready** after a successful load when run history is absent.
 3. For workflows that connectors observes, the row shows the current run and the last successful run.
-   Each shows elapsed time waiting, loading and transforming. Select a bar to open its timeline.
+   Each shows the wait time, load time and transformation time.
+   The table and the **Recent syncs** strip show the same order.
+   The active sync comes first, then queued syncs, then completed syncs from newest to oldest.
+   The page selects the first sync by default. Select a row or a bar to open its timeline.
+   The page keeps the selection during a refresh if the sync stays in the list.
+   Only a sync in progress has the progress indicator in its row and bar.
+   The indicator stays still when the user requests less motion.
+
+   Before the first stage starts, the table, **Selected run** and **Run steps** show the wait time.
+   The run duration starts when the first stage starts.
+   For a connection lock, the page identifies the earlier sync by its UTC start time when available.
    Reports become available when the final transformation succeeds. The row shows **Ready**.
 4. The strip includes older loads and multiple runs on the same day, up to 50 in total.
    A load associated with a managed run by Airbyte Job ID appears once. Selecting an older
    load shows the measurements that Airbyte recorded.
 5. For instances with only legacy loads, the heading states how many loads the table shows,
    for example "Latest 10 of 50 recorded".
-6. The timeline shows Bronze, Silver, Identity, and Gold. It distinguishes two wait reasons.
-   These are a writer lock and cluster capacity.
+6. The timeline shows Bronze, Silver, Identity, and Gold.
+   It distinguishes a connection lock, a writer lock and a wait for cluster capacity.
    The timeline counts capacity waits before and between Airbyte submissions as queued time.
    The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
-   For a writer lock, the warning starts after three hours of waiting.
-7. Before Gold succeeds, the service stops a workflow after more than six hours of waiting for a writer lock.
+   For either lock, the warning starts after three hours of waiting.
+7. Before Gold succeeds, the service stops a workflow if a lock wait exceeds six hours.
    Post-sync checks run without Argo synchronization.
    A wait for cluster capacity stops the load at the configured limit. The default is six hours.
    The page shows the capacity wait timeout as a separate failure reason.

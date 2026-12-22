@@ -549,12 +549,26 @@ The observer records the largest query memory and preserves the pod memory failu
 The observer deletes old completed runs in batches. The foreign key removes their attempts and waits.
 History reads use the instance index to select the latest run and the latest successful run.
 
-The history API returns the flag for a capacity wait and the holder for a writer lock.
+The observer records a pending connection mutex on the `pipeline` DAG as a Bronze lock wait.
+It reads the mutex key from `synchronizationStatus.waiting` and the holder from the matching entry in `status.synchronization.mutex.waiting`.
+The wait starts at the DAG start time or, if absent, the queue time.
+The observer stores the holder's workflow name. The history API matches that name to a run of the same connector instance.
+For a connection lock, `holder` contains the UTC start time of that run in RFC 3339 format.
+If the result contains no matching run, `holder` is null and the page shows a generic lock message.
+
+The history API returns the flag for a capacity wait and the workflow name for a writer lock.
 The Connectors page shows the scheduler reason and renders a generic label from the flag.
 The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
 If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
+
+The page sorts the combined history before it applies the limit.
+Both the strip and the table show the sync in progress first, then queued syncs, then finished syncs in reverse time order.
+The first entry supplies the default selection. An explicit selection follows the run or job ID across refreshes.
+The timeline starts at the workflow start time and includes the initial wait.
+The run duration starts at the earliest stage start time and excludes post-sync checks.
+Until a stage starts, the page labels the elapsed time as a wait.
 
 ### 3.10 Starting and cancelling an instance sync
 

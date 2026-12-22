@@ -266,10 +266,12 @@ hold render as unknown.
 
 - [ ] `p2` - **ID**: `cpt-insightspec-connhealth-fr-sync-history`
 
-Expanding a row lists that connector's recent syncs newest first — each with its start time,
-duration, outcome and reported record count — so a one-off failure is distinguishable from a
-repeating one, and a shrinking record count is visible. The list is a bounded window and the
-page says so; it is not the full retained history.
+Expand a row to see the connector's recent syncs.
+The table and strip show the sync in progress first, then queued syncs, then finished syncs from newest to oldest.
+The page selects the first run by default and keeps a user selection while the run stays in the list.
+Each entry shows the UTC start time, duration, outcome and reported record count.
+Before the first stage starts, the page shows wait time in place of duration.
+The page shows the number of entries in the limited history.
 
 #### FR-7 — Facts, not verdicts
 
