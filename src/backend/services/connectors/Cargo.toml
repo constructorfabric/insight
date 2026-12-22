@@ -65,7 +65,7 @@ toolkit = { workspace = true, features = ["bootstrap"] }
 utoipa = { workspace = true, features = ["chrono", "uuid"] }
 
 [dev-dependencies]
-authz-resolver-sdk = { package = "cf-gears-authz-resolver-sdk", version = "0.6.3", features = ["rest-server"] }
+authz-resolver-sdk = { workspace = true, features = ["rest-server"] }
 base64 = { workspace = true }
 insight-audit = { workspace = true, features = ["test-support"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
