@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -165,6 +166,15 @@ class ChangedCliTests(unittest.TestCase):
             self.assertTrue(
                 any(fnmatch.fnmatch(probe, g) for g in push), f"ci.yml on.push.paths misses component path: {owned}"
             )
+
+    def test_every_backend_workspace_member_is_a_rust_component(self) -> None:
+        """An unregistered crate never gets its own fmt, clippy or test job in CI."""
+        with (ROOT / "src" / "backend" / "Cargo.toml").open("rb") as manifest:
+            members = tomllib.load(manifest)["workspace"]["members"]
+
+        registered = {path for c in COMPONENTS if c["lang"] == "rust" for path in c["paths"]}
+        missing = sorted(m for m in members if f"src/backend/{m}" not in registered)
+        self.assertEqual(missing, [], "workspace members without a components.py entry")
 
     def test_lockfile_change_runs_every_openapi_drift_test(self) -> None:
         completed = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout="src/backend/Cargo.lock\n")
