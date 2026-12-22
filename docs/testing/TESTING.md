@@ -121,6 +121,23 @@ metric-coverage gate still run. Use one pytest process per stand. Add the `share
 marker only to read-only person-metric scenarios; new fixture fields or configuration tables
 require an isolation review.
 
+**Bronze DDL cache.** The destination creates bronze from every connector's `discover`. This takes minutes and
+gives the same tables for the same tree. The first run dumps the DDL of every `bronze_*` database. Later runs
+replay that dump. The key is a hash of the inputs that shape bronze:
+
+- every file under `src/ingestion/connectors/` and `src/ingestion/scripts/bootstrap-db/` (pins, connector config,
+  catalogue scripts)
+- `src/ingestion/reconcile-connectors/python/compose_destination_config.py`
+- `tests/lib/insight_datapath/bronze.py` and `bronze_cache.py`
+- the ClickHouse image of `docker-compose.yml`
+- `CLICKHOUSE_CLUSTER_MODE` and `CLICKHOUSE_CLUSTER_NAME`
+
+The dump also records the ClickHouse version. A dump for another version is not used. Local dumps go to
+`~/.cache/insight/bronze-ddl/`. Set `INSIGHT_BRONZE_DDL_CACHE` to another directory, or to `off` to run the
+connectors each time. CI keeps the dumps on S3 (`.github/actions/ci-cache`); only a push to `main` writes them.
+When an input that shapes bronze is not in the key, the cache gives a stale shape. Add the input to `KEY_PATHS`
+in `bronze_cache.py` and to `tests/datapath/meta/test_bronze_ddl_key.py`.
+
 **CI:** `e2e-bronze-to-api.yml` — one shard per metric class plus one for identity, each on a minimal stand of
 its own, and a blocking metric-coverage gate (`tests/lib/insight_datapath/metric_coverage.py`: every builtin
 metric the catalogue serves is asserted by some spec). OpenAPI drift is a unit test in each service crate (`ci.yml`);
