@@ -73,8 +73,7 @@
       "clear": "Clear",
       "shrink": "Shrink",
       "edit": "Edit",
-      "save": "Save",
-      "details": "Details"
+      "save": "Save"
     },
     "period_presets": {
       "7d": "7d",
