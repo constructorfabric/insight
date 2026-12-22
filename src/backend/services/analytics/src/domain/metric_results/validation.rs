@@ -516,7 +516,7 @@ fn validate_view_with_context(
             })
         }
         MetricViewRequest::Unattributed => validate_unattributed_view(def),
-        MetricViewRequest::SourcePresence => Ok(ValidatedMetricView::SourcePresence),
+        MetricViewRequest::SourcePresence => validate_source_presence_view(def, filters),
     }
 }
 
@@ -542,6 +542,22 @@ fn validate_unattributed_view(
         );
     }
     Ok(ValidatedMetricView::Unattributed)
+}
+
+fn validate_source_presence_view(
+    def: &MetricDefinition,
+    filters: &[ValidatedDimensionFilter],
+) -> Result<ValidatedMetricView, CanonicalError> {
+    if !filters.is_empty() {
+        return invalid(
+            "metrics.filters",
+            format!(
+                "metric {} does not support filters with the source presence view; it reads the entire source",
+                def.key()
+            ),
+        );
+    }
+    Ok(ValidatedMetricView::SourcePresence)
 }
 
 #[cfg(test)]
@@ -1518,6 +1534,26 @@ mod tests {
                 "should reject: {name}"
             );
         }
+    }
+
+    #[test]
+    fn source_presence_view_refuses_a_filtered_metric() {
+        let def = sum_definition(vec!["tool"]);
+        let definitions = std::collections::HashMap::from([(def.key().to_owned(), def.clone())]);
+        let filters = vec![ValidatedDimensionFilter {
+            dimension: "tool".to_owned(),
+            values: vec!["tool-a".to_owned()],
+        }];
+        let validate = |view, filters: &[ValidatedDimensionFilter]| {
+            validate_view_with_context(&def, view, &definitions, filters)
+        };
+
+        assert!(matches!(
+            validate(MetricViewRequest::SourcePresence, &[]),
+            Ok(ValidatedMetricView::SourcePresence)
+        ));
+        assert!(validate(MetricViewRequest::SourcePresence, &filters).is_err());
+        assert!(validate(MetricViewRequest::Period, &filters).is_ok());
     }
 
     #[test]
