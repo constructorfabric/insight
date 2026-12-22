@@ -22,6 +22,8 @@ on:
       - "src/ingestion/connectors/**"
       - "scripts/ci/**"
       - ".github/workflows/ci.yml"
+      # The rust job uses this composite action.
+      - ".github/actions/ci-cache/**"
       # The rust matrix boots live_ch entries' ClickHouse through this script.
       - ".github/workflows/scripts/start-clickhouse.sh"
       # The ingestion-scripts component root; also holds connectors-config.yaml
