@@ -333,6 +333,69 @@ async fn tenants_do_not_see_or_change_each_others_rows_in_mariadb() {
     );
 }
 
+async fn seed_rules_held(db: &sea_orm::DatabaseConnection, tenant: TenantId) -> usize {
+    let held = ok(
+        db.query_all_raw(crate::store::bound(
+            tenant,
+            Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "SELECT id FROM scoring_main_role_rule WHERE insight_tenant_id = {tenant}",
+                [],
+            ),
+        ))
+        .await,
+        "the rule rows read",
+    );
+
+    held.len()
+}
+
+#[tokio::test]
+async fn every_view_of_a_tenant_remembers_that_it_is_seeded() {
+    let Some(db) = crate::live_mariadb::database_or_skip().await else {
+        return;
+    };
+    let _turn = crate::live_mariadb::TURN.lock().await;
+    let (first, second) = (tenant(), tenant());
+    let tenants = MariaScoring::tenants(db.clone(), 90);
+    ok(
+        tenants.of(first).latest_config(IC_ROLE_ID).await,
+        "A is seeded",
+    );
+    ok(
+        db.execute_raw(crate::store::bound(
+            first,
+            Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "DELETE FROM scoring_main_role_rule WHERE insight_tenant_id = {tenant}",
+                [],
+            ),
+        ))
+        .await,
+        "A's seed rule is deleted",
+    );
+
+    ok(
+        tenants.of(first).latest_config(IC_ROLE_ID).await,
+        "A's roles read again",
+    );
+    ok(
+        tenants.of(second).latest_config(IC_ROLE_ID).await,
+        "B is seeded",
+    );
+
+    assert_eq!(
+        seed_rules_held(&db, first).await,
+        0,
+        "a new view of a seeded tenant does not seed it again"
+    );
+    assert_eq!(
+        seed_rules_held(&db, second).await,
+        1,
+        "another tenant is still seeded once"
+    );
+}
+
 #[tokio::test]
 async fn a_write_does_not_wait_for_another_tenants_rule_lock() {
     let Some(db) = crate::live_mariadb::database_or_skip().await else {

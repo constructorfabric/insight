@@ -15,7 +15,7 @@ use super::{ConfigMeta, NewRun, ScoringStore, StoreError, StoredConfig, StoredRu
 use crate::domain::access::TenantId;
 use crate::domain::scoring::SEED_RULE_ID;
 use crate::store::scoring_catalog::Catalog;
-use crate::store::{TENANT, bound};
+use crate::store::{ByTenant, TENANT, bound};
 
 const SELECT_ASSIGNMENTS: &str = "SELECT id, person_id, role_id, kind, source,
             CAST(valid_from AS CHAR) AS valid_from,
@@ -48,6 +48,7 @@ impl crate::store::Tenants<dyn ScoringStore> for MariaScoring {
 }
 
 impl MariaScoring {
+    #[cfg(test)]
     pub(crate) fn new(db: DatabaseConnection, runs_kept: u64, tenant: TenantId) -> Self {
         Self {
             db,
@@ -55,6 +56,22 @@ impl MariaScoring {
             tenant,
             seeded: Arc::default(),
         }
+    }
+
+    pub(crate) fn tenants(
+        db: DatabaseConnection,
+        runs_kept: u64,
+    ) -> ByTenant<impl Fn(TenantId) -> Arc<dyn ScoringStore> + Send + Sync> {
+        let seeded: Arc<Mutex<HashSet<TenantId>>> = Arc::default();
+
+        ByTenant(move |tenant| {
+            Arc::new(Self {
+                db: db.clone(),
+                runs_kept,
+                tenant,
+                seeded: Arc::clone(&seeded),
+            }) as Arc<dyn ScoringStore>
+        })
     }
 
     fn bound(&self, statement: Statement) -> Statement {

@@ -140,13 +140,9 @@ fn with_scoring_settings(
     db: sea_orm::DatabaseConnection,
 ) -> crate::api::AppState {
     let runs_kept = scoring.runs_kept;
-    app.with_scoring(Arc::new(crate::store::ByTenant(move |tenant| {
-        Arc::new(crate::store::scoring::MariaScoring::new(
-            db.clone(),
-            runs_kept,
-            tenant,
-        )) as Arc<dyn crate::store::scoring::ScoringStore>
-    })))
+    app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::tenants(
+        db, runs_kept,
+    )))
     .with_scoring_window_days(scoring.window_days)
 }
 
