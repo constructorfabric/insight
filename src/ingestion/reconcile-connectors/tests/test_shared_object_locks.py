@@ -14,6 +14,7 @@ Run: pytest src/ingestion/reconcile-connectors/tests
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -164,7 +165,6 @@ def test_a_busy_destination_lock_gives_no_result_and_the_next_tick_retries(tmp_p
 
 
 def test_each_call_under_the_destination_lock_has_a_time_limit(tmp_path: Path) -> None:
-    (tmp_path / "timeouts").touch()
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "curl").write_text(
         """#!/usr/bin/env bash
@@ -185,7 +185,7 @@ esac
     {sync_user(tmp_path / "sync-user")}
     ab__token_for_request() {{ printf example-bearer; }}
     ab_destination_credentials_init || exit 1
-    timeout() {{ printf '%s\\n' "$*" >> "$STATE/timeouts"; command timeout "$@"; }}
+    timeout() {{ TEST_TIMEOUT_SECS="$1" command timeout "$@"; }}
     ab_ensure_destination clickhouse-bronze def-clickhouse '{{"host": "clickhouse.example.test"}}'
     """
     env = {
@@ -200,10 +200,13 @@ esac
     calls = (tmp_path / "curl").read_text().splitlines()
     assert len(calls) == 3, calls
     assert all("--max-time 60" in call for call in calls), calls
-    patches = [call for call in (tmp_path / "timeouts").read_text().splitlines() if " patch " in call]
+    log = (tmp_path / "sync-user" / "kubectl.jsonl").read_text().splitlines()
+    patches = [call for call in map(json.loads, log) if "patch" in call["argv"]]
     assert len(patches) == 1, patches
-    assert patches[0].startswith("60 kubectl -n example patch configmap example-destination-state ")
-    assert "--request-timeout" not in patches[0]
+    assert patches[0]["timeout"] == "60"
+    argv = patches[0]["argv"]
+    assert argv[:5] == ["-n", "example", "patch", "configmap", "example-destination-state"]
+    assert not any(arg.startswith("--request-timeout") for arg in argv), argv
 
 
 def test_a_timed_out_destination_patch_reports_failure_and_leaves_the_write_incomplete(tmp_path: Path) -> None:

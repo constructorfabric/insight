@@ -81,6 +81,7 @@ def sync_user(directory: Path, *current: str, username: str = "etl", password: s
     kubectl = directory / "kubectl"
     kubectl.write_text(
         f"""#!/usr/bin/env bash
+jq -cn --args '{{timeout: env.TEST_TIMEOUT_SECS, argv: $ARGS.positional}}' -- "$@" >> '{directory / "kubectl.jsonl"}'
 [[ "$3 $4 $5" == "patch configmap example-destination-state" ]] || exit 1
 jq --argjson patch "$8" '. * $patch' '{state}' > '{state}.next' || exit 1
 mv '{state}.next' '{state}'
