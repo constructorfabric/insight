@@ -44,6 +44,18 @@ def trigger_paths(workflow: str, trigger: str) -> list[str]:
     return globs
 
 
+def rust_matrix(*paths: str, reverse: dict[str, set[str]] | None = None) -> list[dict]:
+    """The rust matrix changed.py emits for a diff of `paths`, over the real Cargo
+    graph or over the synthetic `reverse` graph."""
+    completed = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout="".join(f"{p}\n" for p in paths))
+    graph = changed.backend_reverse_dependencies() if reverse is None else reverse
+    with (
+        patch.object(changed.subprocess, "run", return_value=completed),
+        patch.object(changed, "backend_reverse_dependencies", return_value=graph),
+    ):
+        return changed.changed_components("origin/main", COMPONENTS)["rust"]
+
+
 class ChangedCliTests(unittest.TestCase):
     def test_insight_v3_core_health_allows_a_cold_ci_build(self) -> None:
         self.assertIn("for _ in {1..240}; do", HEALTH_SCRIPT.read_text())
@@ -102,13 +114,12 @@ class ChangedCliTests(unittest.TestCase):
             },
         )
 
-    def test_only_insight_v3_core_and_connectors_run_their_ignored_live_suites(self) -> None:
-        """identity-resolution's live tests are never #[ignore]d (they skip when
-        the URL is unset), so the flag must stay off everywhere else."""
+    def test_only_analytics_insight_v3_core_and_connectors_run_their_ignored_live_suites(self) -> None:
+        """The plain test step passes `--include-ignored` only for these crates."""
         matrix = changed.all_components(COMPONENTS)
 
         flagged = {job["name"] for job in matrix["rust"] if job["include_ignored"]}
-        self.assertEqual(flagged, {"insight-v3-core", "connectors"})
+        self.assertEqual(flagged, {"analytics", "insight-v3-core", "connectors"})
 
     def test_only_ingestion_scripts_gets_a_clickhouse_among_python_jobs(self) -> None:
         """The tenant migration's integration suite skips without a ClickHouse,
@@ -177,16 +188,62 @@ class ChangedCliTests(unittest.TestCase):
         missing = sorted(m for m in members if f"src/backend/{m}" not in registered)
         self.assertEqual(missing, [], "workspace members without a components.py entry")
 
-    def test_lockfile_change_runs_every_openapi_drift_test(self) -> None:
-        completed = subprocess.CompletedProcess(args=["git", "diff"], returncode=0, stdout="src/backend/Cargo.lock\n")
+    def test_workspace_file_change_tests_every_backend_crate_without_coverage(self) -> None:
+        backend = sorted(c["name"] for c in COMPONENTS if c["lang"] == "rust" and c["root"] == "src/backend")
+        for path in ("src/backend/Cargo.lock", "src/backend/Cargo.toml", "src/backend/clippy.toml"):
+            matrix = rust_matrix(path)
 
-        with patch.object(changed.subprocess, "run", return_value=completed):
-            matrix = changed.changed_components("origin/main", COMPONENTS)
+            tested = sorted(job["name"] for job in matrix if job["test"])
+            self.assertEqual(tested, backend, f"should test every backend crate: {path}")
+            self.assertFalse(any(job["cover"] for job in matrix), f"should not collect coverage: {path}")
 
-        tested = sorted(job["name"] for job in matrix["rust"] if job["test"])
-        drift_gated = sorted(c["name"] for c in COMPONENTS if c.get("drift_test"))
-        self.assertEqual(tested, drift_gated)
-        self.assertFalse(any(job["cover"] for job in matrix["rust"]))
+    def test_lib_change_tests_only_its_dependents_and_covers_only_the_lib(self) -> None:
+        reverse = {"insight-http-client": {"authenticator-sdk"}, "authenticator-sdk": {"analytics"}}
+
+        matrix = rust_matrix("src/backend/libs/insight-http-client/src/lib.rs", reverse=reverse)
+
+        tested = sorted(job["name"] for job in matrix if job["test"])
+        covered = [job["name"] for job in matrix if job["cover"]]
+        self.assertEqual(tested, ["analytics", "authenticator-sdk", "insight-http-client"])
+        self.assertEqual(covered, ["insight-http-client"])
+
+    def test_service_change_without_dependents_runs_only_that_service(self) -> None:
+        matrix = rust_matrix("src/backend/services/git-cli-proxy/src/main.rs", reverse={})
+
+        self.assertEqual([(job["name"], job["test"], job["cover"]) for job in matrix], [("git-cli-proxy", True, True)])
+
+    def test_service_change_tests_the_services_that_link_it(self) -> None:
+        matrix = rust_matrix("src/backend/services/insight-v3-core/src/gear.rs")
+
+        analytics = next(job for job in matrix if job["name"] == "analytics")
+        self.assertEqual((analytics["test"], analytics["cover"]), (True, False))
+        self.assertTrue(analytics["include_ignored"], "a dependent run must still run the live suites")
+
+    def test_a_crate_file_outside_the_workspace_does_not_test_dependents(self) -> None:
+        matrix = rust_matrix(
+            "src/frontend/src/lib/custom/range-grains.json", reverse={"insight-v3-core": {"analytics"}}
+        )
+
+        self.assertEqual([job["name"] for job in matrix], ["insight-v3-core"])
+
+    def test_dependents_are_found_through_intermediate_crates(self) -> None:
+        reverse = {"base": {"middle"}, "middle": {"top"}, "top": set()}
+
+        self.assertEqual(changed.transitive_dependents(["base"], reverse), {"middle", "top"})
+
+    def test_every_dependency_table_and_renamed_dependency_counts(self) -> None:
+        workspace_dependencies = {"renamed": {"package": "real-name", "path": "libs/real-name"}}
+        manifest = {
+            "dependencies": {"plain": "1", "renamed": {"workspace": True}},
+            "dev-dependencies": {"dev-only": {"workspace": True}},
+            "build-dependencies": {"build-only": "1"},
+            "target": {"cfg(unix)": {"dependencies": {"unix-only": "1"}}},
+        }
+
+        self.assertEqual(
+            changed._manifest_dependencies(manifest, workspace_dependencies),
+            {"plain", "real-name", "dev-only", "build-only", "unix-only"},
+        )
 
     def test_connectors_changes_run_ignored_clickhouse_tests_without_coverage(self) -> None:
         completed = subprocess.CompletedProcess(

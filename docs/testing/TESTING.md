@@ -83,7 +83,7 @@ cd src/ingestion/connectors/<domain>/<name> && pytest        # Python connector
 cargo fmt --check && cargo clippy --all-targets              # lint
 ```
 
-**CI:** `ci.yml` — fmt + clippy + coverage, per changed component.
+**CI:** `ci.yml` — fmt + clippy + coverage, per changed component. A changed backend crate also runs fmt, clippy and tests for each crate that depends on it. A change to `Cargo.lock`, `Cargo.toml` or `clippy.toml` in `src/backend` runs fmt, clippy and tests for every backend crate. Coverage stays on the changed crates only.
 
 ---
 
