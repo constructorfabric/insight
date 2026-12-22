@@ -188,7 +188,7 @@ After the last tenant, the run starts one Workflow of the WorkflowTemplate
 `insight.cyberfabric.com/removals` of the Workflow names them. While a rebuild
 runs, reconcile starts no other one. A later tick reads the finished Workflow and
 sets `rebuilt_at` in the removal rows. After a failed rebuild, a full
-tick logs an ERROR, counts a failure, and starts a new one after 1 hour. Each more
+tick logs an ERROR, counts a failure, and starts a new one after 1 hour. Each further
 failure doubles the wait, up to 24 hours. A run for one instance logs a WARN and
 counts no failure. To start a rebuild sooner, correct the cause and delete the failed
 `connector-removal-rebuild` Workflows. Reconcile leaves a connector that Insight no
