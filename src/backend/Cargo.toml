@@ -111,6 +111,8 @@ pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 sha2 = "0.11"
 
 authn-resolver-sdk = { package = "cf-gears-authn-resolver-sdk", version = "0.3.41" }
+# INVARIANT: this version must match the cf-gears-authz-resolver-sdk version that authz-resolver depends on.
+authz-resolver-sdk = { package = "cf-gears-authz-resolver-sdk", version = "0.6.3" }
 types-registry-sdk = { package = "cf-gears-types-registry-sdk", version = "0.5.0" }
 
 api_gateway = { package = "cf-gears-api-gateway", version = "0.7.2" }
